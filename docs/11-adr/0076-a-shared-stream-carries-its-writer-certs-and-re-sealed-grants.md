@@ -18,7 +18,9 @@ shared Stream, not from a vault-meta log it cannot read).
 reads, by #1336. §3's replica, §4's expiry and the recording of a
 withdrawal, by [#1337](https://github.com/justin13888/Sunrise/issues/1337).
 Subscribing through the grant, and finding which share a withdrawal names,
-are [#1341](https://github.com/justin13888/Sunrise/issues/1341).
+by [#1341](https://github.com/justin13888/Sunrise/issues/1341). Reading a
+gap from the owner's snapshot into the replica, and the replica's rebuild,
+are [#1343](https://github.com/justin13888/Sunrise/issues/1343).
 
 ## Context
 

@@ -826,11 +826,13 @@ pub mod share {
         out
     }
 
-    /// This device keeps the Stream's key and applies what it reads of the Stream apart from your own, but sync does not read it through the relay grant yet, so `sunrise share accepted` lists it with nothing read.
+    /// ```text
+    /// This device keeps the Stream's key, and `sunrise sync` reads it through the relay grant, apart from your own Streams; `sunrise share accepted` lists how far it was read, and `sunrise share tasks <stream>` its Tasks. Attachments' bytes, and ops the relay no longer retains, are not read yet.
+    /// ```
     #[must_use]
-    pub fn not_yet_read() -> String {
+    pub fn read_on_sync() -> String {
         let mut out = String::new();
-        out.push_str("This device keeps the Stream's key and applies what it reads of the Stream apart from your own, but sync does not read it through the relay grant yet, so `sunrise share accepted` lists it with nothing read.");
+        out.push_str("This device keeps the Stream's key, and `sunrise sync` reads it through the relay grant, apart from your own Streams; `sunrise share accepted` lists how far it was read, and `sunrise share tasks <stream>` its Tasks. Attachments' bytes, and ops the relay no longer retains, are not read yet.");
         out
     }
 

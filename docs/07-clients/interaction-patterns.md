@@ -383,9 +383,12 @@ The CLI makes and takes the link
 > the Stream carries what a recipient verifies and keys it with
 > ([#1336](https://github.com/justin13888/Sunrise/issues/1336), ADR-0076);
 > Core applies it in a replica of the recipient's own and the CLI lists it
-> ([#1337](https://github.com/justin13888/Sunrise/issues/1337)); syncing it is
-> [#1341](https://github.com/justin13888/Sunrise/issues/1341), and the Apple
-> accept sheet [#1338](https://github.com/justin13888/Sunrise/issues/1338).
+> ([#1337](https://github.com/justin13888/Sunrise/issues/1337)); sync reads it
+> through the relay grant
+> ([#1341](https://github.com/justin13888/Sunrise/issues/1341)); the rest of
+> syncing it is [#1343](https://github.com/justin13888/Sunrise/issues/1343),
+> and the Apple accept sheet
+> [#1338](https://github.com/justin13888/Sunrise/issues/1338).
 
 ## Conflict-of-shortcut handling
 

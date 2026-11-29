@@ -2583,7 +2583,8 @@ mismatch = "the relay's grant is for another Stream than the link's, so it was d
 # {grant} is the relay's id for the grant in hex; {error} what the relay said.
 mismatch_held = "the relay's grant is for another Stream than the link's, and declining it failed ({error}), so this account still holds relay grant {grant}; do not trust the link, and ask whoever sent it to withdraw that grant"
 not_held = "the relay holds no share under this link for this account: it was withdrawn, it expired, another account accepted it first, or it is your own"
-not_yet_read = "This device keeps the Stream's key and applies what it reads of the Stream apart from your own, but sync does not read it through the relay grant yet, so `sunrise share accepted` lists it with nothing read."
+# `accept`'s closing note, once the key is held.
+read_on_sync = "This device keeps the Stream's key, and `sunrise sync` reads it through the relay grant, apart from your own Streams; `sunrise share accepted` lists how far it was read, and `sunrise share tasks <stream>` its Tasks. Attachments' bytes, and ops the relay no longer retains, are not read yet."
 # `share accepted`, one line per Stream shared with this account, on stdout.
 # {stream} is the owner's Stream id, {name} the name the owner sealed,
 # {identity} the owner's identity id in hex, and {state} one of the
