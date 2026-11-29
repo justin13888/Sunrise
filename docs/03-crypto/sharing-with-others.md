@@ -66,14 +66,18 @@ A build at `DOC_SCHEMA_V` 32 parks the three new ops, so its own rotation still 
 * A share stops being read once it expires on this account's clock, or once `Core::record_shared_grant_revoked` records the relay's `RELAY_GRANT_REVOKED`; what was applied stays until the share is declined, which deletes the replica with the keys (`Core::drop_held_share`).
 * `Core::accepted_streams` lists every Stream shared with the account and how far it was read; `Core::shared_stream_tasks` answers the Stream's Tasks from its replica. The CLI's `sunrise share accepted` and `sunrise share tasks <stream>` print them.
 
+**Built** ([#1338](https://github.com/justin13888/Sunrise/issues/1338), `crates/sunrise-core-bindings/src/shares.rs`): steps 5 and 6 on Apple, up to the subscription.
+
+* Over FFI, `SunriseCore.open_share_link` opens a link's grant and sends nothing; `accept_share_link` opens it, claims the relay viewer grant, withdraws a claimed grant on another Stream than the link's, and holds the key, in the CLI's order; `shared_streams` lists `Core::accepted_streams`; `decline_shared_stream` withdraws every relay grant the share records and only then drops the key. Every refusal the person can act on is a `ShareRefusal` value the client words.
+* The Apple app routes `sunrise://share/<token>` to an accept sheet: the Stream's name, the granter's identity id in full for the out-of-band check, and the end date, before Accept reaches the relay. Settings lists the held shares under Shared with you, with Decline.
+
 **Not built:**
 
 * A re-seal while no device holding `ID_S_priv` is online. Until one learns the epoch, a paired device's rotation reaches no share recipient, and says so (`core.share.reseal_skipped`).
 * The recipient's side of a decline: the signed message that carries it to the owner, and the recipient discarding post-cutoff ops on applying a revocation.
 * The `persons` table `0013_baseline.sql` creates is still read and written by nothing: a share names its `Person` by ref, derived from the recipient's identity, and no row is written for it.
 * Syncing a shared Stream ([#1341](https://github.com/justin13888/Sunrise/issues/1341)): the sync driver's subscription through the grant (the wire protocol's `Subscribe` entry carries no grant yet), routing its frames to `Core::apply_shared_envelope`, finding which share a `RELAY_GRANT_REVOKED` names, a cursor gap read from the owner's pinned snapshot, blob reads with `?grant=`, and rebuilding a replica when the fold's version moves. Nothing calls `apply_shared_envelope` but its tests, so an accepted Stream is listed with nothing read. The relay half is built ([ADR-0074](../11-adr/0074-a-viewer-reads-a-shared-stream-through-a-relay-grant.md), the threat model for all of sharing): an owner registers a grant on a Stream under a claim token, one other account claims it, and that account's sessions read the owner's channel and can write nothing into it. The same grant reads the owner's pinned snapshot and blobs, and a publish wakes the accounts holding one ([#1322](https://github.com/justin13888/Sunrise/issues/1322)).
-* The Apple route for the `sunrise://share/<token>` link and its accept sheet; the Apple parser refuses the link ([#1338](https://github.com/justin13888/Sunrise/issues/1338)).
-* Revoking, declining and listing shares from a client other than the CLI, and holding an accepted share's key anywhere but the CLI (above).
+* Revoking and listing a Stream's shares, as its owner, from a client other than the CLI; the web client's side of any of it.
 * The `editor` role. It is decided ([ADR-0075](../11-adr/0075-an-editor-writes-a-shared-streams-contents-and-every-replica-is-the-boundary.md), [#1321](https://github.com/justin13888/Sunrise/issues/1321)) and none of it is built. Every build refuses an `editor` grant until all of that ADR's §8 is built (§Roles).
 
 ADR-0024 decision 4 — independently random per-`(stream_id, epoch)` keys distributed by HPKE — is what makes selective sharing expressible at all, and it is built.

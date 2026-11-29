@@ -317,8 +317,8 @@ is resolved to a sidebar selection on macOS and to a tab plus a stack on iOS
 screen, and then the screen is only half of it: `DeepLink.reveal`
 (`DeepLink.swift`) carries the id through, and the shell reads it out of the
 vault — a Task opens its editor, a Block moves the grid onto the day it is on
-(`CalendarModel.reveal(_:)`). One row below, the share link, is taken by the
-CLI and refused by both Apple apps.
+(`CalendarModel.reveal(_:)`). One row below, the share link, names no screen:
+it opens an accept sheet over whatever is on screen.
 
 | Link | Status | Notes |
 |---|---|---|
@@ -328,14 +328,14 @@ CLI and refused by both Apple apps.
 | `sunrise://entity/<EntityRef>` | **live** | Opens the screen the entity lives on **and the entity on it** — a Block routes to the calendar, moved onto the block's own day; a Task routes to Today and opens its editor, which shows the task whether or not Today happens to hold it. This is the link a block reminder carries and the one "Copy permalink" writes ([`../02-domain/identifiers.md`](../02-domain/identifiers.md)). An id this vault does not hold opens the screen and reveals nothing. |
 | `sunrise://task/<id>?action=…` | **live** | `complete`, `open`, or a snooze span. This is what a notification action button fires. |
 | `sunrise://focus/<TaskId>` | **live** | Starts a one-pomodoro session on that task and opens Focus — the same write `F` on a row makes. It declines while another session is running rather than opening a second one the screen cannot show; you land on Focus either way, so what is running is the first thing you see. Also reachable by `F` on a row and from the sidebar. |
-| `sunrise://share/<token>` | **CLI only** | `sunrise accept <link>`; the Apple app refuses it. See below. |
+| `sunrise://share/<token>` | **live** | `sunrise accept <link>` on the CLI; an accept sheet on Apple. See below. |
 
 All deep links are validated; unknown shapes are ignored (no shell injection).
 A link naming an entity that does not exist resolves to the nearest sensible
 screen rather than an error dialog, because a notification tapped after its task
 was deleted elsewhere is an ordinary event, not a failure.
 
-### `sunrise://share/<token>` — accepted by the CLI, refused by the Apple app
+### `sunrise://share/<token>` — accepted by the CLI and the Apple app
 
 The link an owner hands the person a Stream is shared with
 ([`../03-crypto/sharing-with-others.md`](../03-crypto/sharing-with-others.md)
@@ -373,19 +373,32 @@ The CLI makes and takes the link
   Opening needs `ID_D_priv`, which only the device that created the account
   holds.
 
-> **Not routed on Apple, and not read anywhere.** Accepting claims the relay
-> grant and holds the Stream key the grant seals, and stops there: no client
-> reads the Stream through the grant, so an accepted Stream appears in no
-> list. The Apple app's parser still refuses the shape, because a sheet that
-> accepted the link with nowhere to take it would be the one failure this
-> section rules out: a link that goes somewhere plausible and wrong. The CLI
-> holds the key ([#1335](https://github.com/justin13888/Sunrise/issues/1335));
-> the Stream carries what a recipient verifies and keys it with
-> ([#1336](https://github.com/justin13888/Sunrise/issues/1336), ADR-0076);
-> Core applies it in a replica of the recipient's own and the CLI lists it
-> ([#1337](https://github.com/justin13888/Sunrise/issues/1337)); syncing it is
-> [#1341](https://github.com/justin13888/Sunrise/issues/1341), and the Apple
-> accept sheet [#1338](https://github.com/justin13888/Sunrise/issues/1338).
+The Apple app takes it too
+([#1338](https://github.com/justin13888/Sunrise/issues/1338)).
+`DeepLink.swift` reads the token through the client layer's parser
+(`parseDeepLink`), so both parsers refuse the same shapes. The link opens
+no screen: it opens an accept sheet over the open vault, and a link that
+arrives while the vault is locked waits for the unlock. The sheet makes the
+same checks in the same order as `sunrise accept`, through
+`sunrise-core-bindings`' `shares.rs`:
+
+* It opens the grant first, which sends nothing. It shows the Stream's name,
+  the granter's identity id in full, a request to check that id out of band,
+  and when the share ends.
+* Accept claims the relay grant, withdraws a claimed grant on another Stream
+  than the link's, and holds the key.
+* A link that does not open for this account is not dropped in silence the
+  way an unknown shape is. The parser read it as a share, so the sheet says
+  why it did not open and whom to ask.
+* Settings lists every accepted share under Shared with you, with Decline.
+
+> **Not read anywhere yet.** Accepting claims the relay grant and holds the
+> Stream key the grant seals. Core applies what it reads in a replica of the
+> recipient's own ([#1337](https://github.com/justin13888/Sunrise/issues/1337)),
+> but no sync reads the Stream through the grant
+> ([#1341](https://github.com/justin13888/Sunrise/issues/1341)). An accepted
+> Stream is listed (`sunrise share accepted`, and Settings on Apple) with
+> nothing read, and the sheet and the list both say so.
 
 ## Conflict-of-shortcut handling
 
