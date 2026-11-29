@@ -230,6 +230,42 @@ impl Db {
         })
     }
 
+    /// Create the directory a database at `path` is to be opened in, with
+    /// every directory above it that is missing: [`Self::open`] creates the
+    /// file and not the folder, so a database a vault keeps in a folder of
+    /// its own beside `vault.db` needs this first.
+    ///
+    /// # Errors
+    /// The I/O error creating a directory returned.
+    pub fn create_parent_dir(path: &Path) -> std::io::Result<()> {
+        match path.parent() {
+            Some(dir) => std::fs::create_dir_all(dir),
+            None => Ok(()),
+        }
+    }
+
+    /// Delete the database at `path`, with the `-wal` and `-shm` files
+    /// SQLite keeps beside it. A file that is not there is not an error. The
+    /// caller holds no connection on it.
+    ///
+    /// # Errors
+    /// The first I/O error deleting one of the three returned; the others
+    /// are deleted all the same.
+    pub fn remove_files(path: &Path) -> std::io::Result<()> {
+        let mut first = Ok(());
+        for suffix in ["", "-wal", "-shm"] {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            match std::fs::remove_file(PathBuf::from(file)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound && first.is_ok() => {
+                    first = Err(e);
+                }
+                _ => {}
+            }
+        }
+        first
+    }
+
     /// Open an in-memory DB (used by tests and for non-persisted vaults).
     ///
     /// Checked like [`Self::open`], and never backed up: there is no file to

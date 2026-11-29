@@ -286,23 +286,12 @@ impl Core {
             )?;
         }
         self.shared_replicas.lock().remove(&key);
-        let path = self.replica_path(key);
-        for file in [
-            path.clone(),
-            path.with_extension("db-wal"),
-            path.with_extension("db-shm"),
-        ] {
-            match std::fs::remove_file(&file) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    tracing::warn!(
-                        ev = "core.share.replica_remove_failed",
-                        cause = %e,
-                        "a removed share's replica file could not be deleted"
-                    );
-                }
-            }
+        if let Err(e) = Db::remove_files(&self.replica_path(key)) {
+            tracing::warn!(
+                ev = "core.share.replica_remove_failed",
+                cause = %e,
+                "a removed share's replica file could not be deleted"
+            );
         }
         Ok(())
     }
@@ -324,11 +313,8 @@ impl Core {
     ) -> Result<&'a mut Db, CoreError> {
         if let std::collections::hash_map::Entry::Vacant(slot) = replicas.entry(key) {
             let path = self.replica_path(key);
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| {
-                    EngineError::Invalid(format!("the shared replica's folder: {e}"))
-                })?;
-            }
+            Db::create_parent_dir(&path)
+                .map_err(|e| EngineError::Invalid(format!("the shared replica's folder: {e}")))?;
             slot.insert(self.engine.keychain().open_share_replica(&path)?);
         }
         Ok(replicas
@@ -521,7 +507,7 @@ fn save_reader(db: &Db, key: ShareKey, reader: &SharedStreamReader) -> rusqlite:
 /// whole until the cert lands, and an envelope at an epoch from before the
 /// share never reads at all. 4096 covers a Stream with that much history at
 /// one epoch. Overflow evicts the oldest, for `DEFERRED_TOTAL_CAP`'s reasons
-/// in `engine::sync`: junk is pushed out again by ordinary traffic.
+/// in `engine::deferred`: junk is pushed out again by ordinary traffic.
 pub(crate) const SHARED_WAITING_PER_SHARE_CAP: i64 = 4096;
 
 /// How many envelopes every share together may keep waiting: four full
@@ -529,7 +515,7 @@ pub(crate) const SHARED_WAITING_PER_SHARE_CAP: i64 = 4096;
 pub(crate) const SHARED_WAITING_TOTAL_CAP: i64 = 16_384;
 
 /// How long a waiting envelope is kept, on this account's clock, before it is
-/// swept away: thirty days, as `DEFERRED_TTL_MS` in `engine::sync`. One that
+/// swept away: thirty days, as `DEFERRED_TTL_MS` in `engine::deferred`. One that
 /// waits this long waits on a cert or a key that is not coming, most often
 /// an epoch from before the share or one after its recipient was revoked.
 pub(crate) const SHARED_WAITING_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
