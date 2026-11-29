@@ -1396,7 +1396,11 @@ impl Core {
                     last_applied_seq: u64::try_from(seq).unwrap_or(0),
                 });
             }
-            entries.push(SubscribeEntry { cursors, stream_id });
+            entries.push(SubscribeEntry {
+                grant: None,
+                cursors,
+                stream_id,
+            });
         }
         Ok(entries)
     }

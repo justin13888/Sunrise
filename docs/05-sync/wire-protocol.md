@@ -341,9 +341,17 @@ POST /sync/session          Authorization: Bearer <oidc_jwt>
     DOC_SCHEMA_TOO_OLD or CAPABILITY_REQUIRED_MISSING
 
 POST /sync/subscribe        X-Sunrise-Session: <session_id>
-  { streams: [ { stream_id, cursors: [ { device_id, last_applied_seq } ] } ] }
+  { streams: [ { stream_id, cursors: [ { device_id, last_applied_seq } ],
+                 grant? } ] }
   → 204. Replaces the session's stream set; takes effect on the next
     GET /sync/events.
+  → 403 RELAY_GRANT_REVOKED where an entry's grant is not in force; the
+    whole set is refused and the session keeps the set it had.
+    `grant` is a viewer grant's id, 32 lowercase hex (ADR-0074): the entry
+    is then another account's Stream shared with this one, read from the
+    owner's channel. The `Subscribe` frame's entry carries it as the
+    optional 16-byte `grant`, first in canonical key order and absent for
+    one of the account's own streams.
 
 GET  /sync/events           X-Sunrise-Session, optional Last-Event-ID
   → 400 `SYNC_RESUME_CONFLICT` where a non-zero Last-Event-ID is presented on

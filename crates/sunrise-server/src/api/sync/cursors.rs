@@ -88,8 +88,12 @@ pub async fn subscribe(
     let mut shared = Vec::new();
     for s in &body.streams {
         let stream_id = parse_hex16(&s.stream_id, "stream_id")?;
-        if let Some(grant) = &s.grant {
-            let grant_id = parse_hex16(grant, "grant")?;
+        let grant = s
+            .grant
+            .as_deref()
+            .map(|g| parse_hex16(g, "grant"))
+            .transpose()?;
+        if let Some(grant_id) = grant {
             let g = super::grants::in_force(
                 &state,
                 &grant_id,
@@ -106,6 +110,7 @@ pub async fn subscribe(
             });
         }
         streams.push(SubscribeEntry {
+            grant,
             stream_id,
             cursors: s
                 .cursors

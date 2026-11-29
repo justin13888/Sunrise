@@ -137,10 +137,17 @@ impl Transport for SseTransport {
                     .streams
                     .iter()
                     .map(|s| {
-                        serde_json::json!({
+                        let mut entry = serde_json::json!({
                             "stream_id": hex::encode(s.stream_id),
                             "cursors": s.cursors.iter().map(cursor_json).collect::<Vec<_>>(),
-                        })
+                        });
+                        // A shared Stream is read through its viewer grant
+                        // (ADR-0074); an own stream's entry names none, and
+                        // carries no `grant` key at all.
+                        if let Some(grant) = s.grant {
+                            entry["grant"] = serde_json::Value::String(hex::encode(grant));
+                        }
+                        entry
                     })
                     .collect();
                 let reply = self

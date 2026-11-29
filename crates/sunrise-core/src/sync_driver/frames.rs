@@ -101,6 +101,7 @@ pub(super) fn encode_subscribe_session(
         .collect();
     unlisted.sort_unstable();
     entries.extend(unlisted.into_iter().map(|stream_id| SubscribeEntry {
+        grant: None,
         cursors: Vec::new(),
         stream_id,
     }));

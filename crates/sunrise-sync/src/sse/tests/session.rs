@@ -173,13 +173,24 @@ async fn a_subscribe_drops_the_open_stream_and_its_resume_point() {
     assert!(!t.buf.is_empty(), "and half an event is still buffered");
 
     let payload = super::SubscribePayload {
-        streams: vec![sunrise_wire_protocol::SubscribeEntry {
-            cursors: vec![super::CursorEntry {
-                device_id: [0x7bu8; 16],
-                last_applied_seq: 42,
-            }],
-            stream_id: [0xabu8; 16],
-        }],
+        streams: vec![
+            sunrise_wire_protocol::SubscribeEntry {
+                grant: None,
+                cursors: vec![super::CursorEntry {
+                    device_id: [0x7bu8; 16],
+                    last_applied_seq: 42,
+                }],
+                stream_id: [0xabu8; 16],
+            },
+            sunrise_wire_protocol::SubscribeEntry {
+                grant: Some([0x5cu8; 16]),
+                cursors: vec![super::CursorEntry {
+                    device_id: [0x7du8; 16],
+                    last_applied_seq: 3,
+                }],
+                stream_id: [0xcdu8; 16],
+            },
+        ],
     }
     .encode()
     .expect("an encodable subscribe");
@@ -207,6 +218,13 @@ async fn a_subscribe_drops_the_open_stream_and_its_resume_point() {
         "7b".repeat(16)
     );
     assert_eq!(sent["streams"][0]["cursors"][0]["last_applied_seq"], 42);
+    // An own stream names no grant at all, rather than a null one; a shared
+    // Stream's entry names its viewer grant as 32 lowercase hex, beside its
+    // own cursors.
+    assert!(sent["streams"][0].get("grant").is_none());
+    assert_eq!(sent["streams"][1]["stream_id"], "cd".repeat(16));
+    assert_eq!(sent["streams"][1]["grant"], "5c".repeat(16));
+    assert_eq!(sent["streams"][1]["cursors"][0]["last_applied_seq"], 3);
 }
 
 /// A batch goes up as base64 and comes back acked with the relay's
