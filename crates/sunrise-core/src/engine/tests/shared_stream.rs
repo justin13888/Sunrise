@@ -442,6 +442,71 @@ fn a_grant_that_does_not_decode_does_not_hold_the_set_unsettled() {
     assert!(copies(&e, &db, other).is_empty());
 }
 
+/// A device apart from the test's own that shares one of its Streams with
+/// `ada`, and the envelope of the vault-meta grant that logs. Every test
+/// keychain holds one identity, so the vault-meta genesis key is shared;
+/// the stranger mints a random epoch above it first, so the grant is sealed
+/// under a key no other replica holds.
+fn stranger_grant(ada: &Recipient) -> (Engine, Vec<u8>) {
+    let (stranger, mut sdb) = founder([2u8; 32]);
+    let theirs = work_stream(&stranger, &mut sdb);
+    sdb.with_tx(|tx| {
+        stranger
+            .keychain
+            .mint_epoch(tx, &META_STREAM, &SystemRng, T0)
+            .map(|_| ())
+    })
+    .unwrap();
+    stranger
+        .share_stream(&mut sdb, theirs, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    let envelope = sdb
+        .conn()
+        .query_row(
+            "SELECT envelope FROM ops WHERE stream_id = ? AND inner_kind = 'share.grant'",
+            params![&META_STREAM[..]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    (stranger, envelope)
+}
+
+/// Where this replica holds a cert for a grant's sender but no key the
+/// grant opens under, settling leaves every Stream named: the fold could
+/// count that grant once the key is handed over, with no apply to name its
+/// Stream.
+#[test]
+fn a_grant_no_held_key_opens_keeps_every_stream_named() {
+    let (e, mut db) = founder([1u8; 32]);
+    let shared = work_stream(&e, &mut db);
+    let other = work_stream(&e, &mut db);
+    let ada = Recipient::new(0x31);
+    e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    let (stranger, envelope) = stranger_grant(&ada);
+    trust(&e, &mut db, &stranger);
+    assert!(
+        e.device_signing_keys(db.conn())
+            .unwrap()
+            .contains_key(&stranger.keychain.device_id()),
+        "the sender's cert is here"
+    );
+    log_foreign_grant(&db, &envelope);
+    db.conn()
+        .execute_batch(
+            "DELETE FROM share_named_streams;
+             INSERT INTO share_named_streams (stream_id) VALUES (X'');",
+        )
+        .unwrap();
+
+    task_in(&e, &mut db, other, "elsewhere");
+    // The grants opened before it may already be named; the `X''` row that
+    // names every Stream must stay.
+    assert!(named(&db).contains(&Vec::new()), "{:?}", named(&db));
+    assert!(share_may_name(db.conn(), other.bytes()).unwrap());
+    assert!(copies(&e, &db, other).is_empty());
+}
+
 /// Where a grant in the log does not open on this replica, because it holds
 /// no cert for its sender, settling leaves every Stream named: the fold
 /// could count that grant once the cert lands.
@@ -453,19 +518,7 @@ fn a_grant_that_does_not_open_keeps_every_stream_named() {
     let ada = Recipient::new(0x31);
     e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
         .unwrap();
-    let (stranger, mut sdb) = founder([2u8; 32]);
-    let theirs = work_stream(&stranger, &mut sdb);
-    stranger
-        .share_stream(&mut sdb, theirs, &ada.person(), ada.dh.public_bytes(), None)
-        .unwrap();
-    let envelope: Vec<u8> = sdb
-        .conn()
-        .query_row(
-            "SELECT envelope FROM ops WHERE stream_id = ? AND inner_kind = 'share.grant'",
-            params![&META_STREAM[..]],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let (_, envelope) = stranger_grant(&ada);
     log_foreign_grant(&db, &envelope);
     db.conn()
         .execute_batch(
