@@ -693,7 +693,14 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// account, apart from `stream_keys`, and `share_relay_grants`, the relay
 /// viewer grant ids this device registered for its outgoing shares. Both
 /// start empty; no row is rewritten and no projection moves.
-pub const STORAGE_V: u16 = 56;
+///
+/// `57` is migration `0057_shared_stream_readers.sql` (#1337, ADR-0076):
+/// `shared_stream_readers`, `shared_stream_identities`,
+/// `shared_stream_writers` and `shared_stream_pending`, what a recipient
+/// believes about each shared Stream it reads and the envelopes of one still
+/// waiting on a cert or a key. All four start empty; no row is rewritten and
+/// no projection moves.
+pub const STORAGE_V: u16 = 57;
 
 #[cfg(test)]
 mod tests;

@@ -15,6 +15,8 @@ const DEFERRED_OP: [u8; 16] = [0x0d; 16];
 const PARKED_OP: [u8; 16] = [0x0e; 16];
 const NEXT_IDENTITY: [u8; 16] = [0x2a; 16];
 const SHARE_RELAY_GRANT: [u8; 16] = [0x3f; 16];
+const SHARED_GRANTER_KEY: [u8; 32] = [0x4b; 32];
+const SHARED_WRITER: [u8; 16] = [0x4c; 16];
 
 pub(super) const ROWS: &[SeedRow] = &[
     SeedRow {
@@ -156,6 +158,48 @@ pub(super) const ROWS: &[SeedRow] = &[
             ("recipient_identity_id", B(&NEXT_IDENTITY)),
             ("relay_grant_id", B(&SHARE_RELAY_GRANT)),
             ("created_at_ms", I(198)),
+        ],
+    },
+    SeedRow {
+        // 0057: the reader of the held share above, with its granter's key.
+        table: "shared_stream_readers",
+        values: &[
+            ("granter_identity_id", B(&NEXT_IDENTITY)),
+            ("stream_id", B(&STREAM_BETA)),
+            ("granter_id_s_pub", B(&SHARED_GRANTER_KEY)),
+            ("grant_revoked_at_ms", I(199)),
+        ],
+    },
+    SeedRow {
+        // 0057: an identity of the owner's the reader believes.
+        table: "shared_stream_identities",
+        values: &[
+            ("granter_identity_id", B(&NEXT_IDENTITY)),
+            ("stream_id", B(&STREAM_BETA)),
+            ("identity_id", B(&NEXT_IDENTITY)),
+            ("id_s_pub", B(&SHARED_GRANTER_KEY)),
+        ],
+    },
+    SeedRow {
+        // 0057: a writer cert of the owner's the reader believes.
+        table: "shared_stream_writers",
+        values: &[
+            ("granter_identity_id", B(&NEXT_IDENTITY)),
+            ("stream_id", B(&STREAM_BETA)),
+            ("device_id", B(&SHARED_WRITER)),
+            ("d_s_pub", B(&SHARED_GRANTER_KEY)),
+        ],
+    },
+    SeedRow {
+        // 0057: an envelope of the shared Stream waiting on its writer.
+        table: "shared_stream_pending",
+        values: &[
+            ("granter_identity_id", B(&NEXT_IDENTITY)),
+            ("stream_id", B(&STREAM_BETA)),
+            ("device_id", B(&SHARED_WRITER)),
+            ("seq", I(4)),
+            ("envelope", B(b"pending envelope")),
+            ("received_at_ms", I(200)),
         ],
     },
     SeedRow {

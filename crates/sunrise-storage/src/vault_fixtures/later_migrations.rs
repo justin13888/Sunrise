@@ -668,3 +668,49 @@ fn a_v55_vault_gains_empty_share_tables_beside_its_own_stream_keys() {
     assert_eq!(row_count(&db, "held_share_keys"), 1);
     assert_eq!(row_count(&db, "share_relay_grants"), 1);
 }
+
+/// Migration 0057 (#1337) over a real v56 vault: the shared-Stream readers
+/// and what they believe start empty, the held share keys the fixture holds
+/// survive, and a reader keyed like a held share sits beside it.
+#[test]
+fn a_v56_vault_gains_empty_shared_stream_readers_beside_its_held_shares() {
+    let (_dir, db) = open_migrated(&fixture_name(56));
+    for table in [
+        "shared_stream_readers",
+        "shared_stream_identities",
+        "shared_stream_writers",
+        "shared_stream_pending",
+    ] {
+        assert_eq!(row_count(&db, table), 0, "{table} starts empty");
+    }
+    let held = row_count(&db, "held_share_keys");
+    assert!(held > 0, "the fixture's held share keys survive");
+
+    let (granter, stream_id): (Vec<u8>, Vec<u8>) = db
+        .conn()
+        .query_row(
+            "SELECT granter_identity_id, stream_id FROM held_share_keys LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO shared_stream_readers (granter_identity_id, stream_id,
+                 granter_id_s_pub, grant_revoked_at_ms)
+             VALUES (?1, ?2, X'05', NULL)",
+            rusqlite::params![granter, stream_id],
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO shared_stream_pending (granter_identity_id, stream_id,
+                 device_id, seq, envelope, received_at_ms)
+             VALUES (?1, ?2, X'06', 1, X'07', 1)",
+            rusqlite::params![granter, stream_id],
+        )
+        .unwrap();
+    assert_eq!(row_count(&db, "held_share_keys"), held);
+    assert_eq!(row_count(&db, "shared_stream_readers"), 1);
+    assert_eq!(row_count(&db, "shared_stream_pending"), 1);
+}
