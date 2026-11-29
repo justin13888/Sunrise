@@ -871,8 +871,9 @@ fn a_replay_reparks_for_the_fingerprint_or_releases_once_the_registry_agrees() {
 /// A shared Stream's replica (`Engine::apply_shared_op`) skips what this
 /// build parks: an op whose field 13 disagrees with the registry is neither
 /// logged nor folded and leaves its writer's cursor where it was, so a later
-/// build applies it when it is delivered again. The same op under a matching
-/// fingerprint applies, which is what the skip is measured against.
+/// build applies it when it is delivered again. So is a `Patch` this build
+/// parks. The same op under a matching fingerprint applies, which is what
+/// the skip is measured against.
 #[test]
 fn a_shared_replica_skips_a_fingerprint_mismatch_and_leaves_its_cursor() {
     use crate::engine::ReplicaApply;
@@ -916,6 +917,20 @@ fn a_shared_replica_skips_a_fingerprint_mismatch_and_leaves_its_cursor() {
     let (ea, _eb, _dbb, _task, bytes) = schema_bound_create(current, doc_schema_fp_prefix(current));
     let (env, inner) = opened(&ea, &bytes);
     let mut replica = db_root(ROOT);
+    // A Patch this build parks, of a Note it models but does not sync, under
+    // a fingerprint that matches: skipped just the same.
+    let note = super::conflicts::versioned(
+        EntityRef::new(EntityKind::Note, [0x7c; 16]),
+        &[("deleted", ciborium::value::Value::Bool(true))],
+        None,
+        false,
+    );
+    assert_eq!(
+        Engine::apply_shared_op(&mut replica, &env, &bytes, note, T0).unwrap(),
+        ReplicaApply::Skipped
+    );
+    assert_eq!(op_count(&replica), 0, "a parkable Patch is not logged");
+    assert_eq!(cursor_for(&replica, &env.stream_id, &env.device_id), 0);
     assert!(matches!(
         Engine::apply_shared_op(&mut replica, &env, &bytes, inner, T0).unwrap(),
         ReplicaApply::Applied(_)
