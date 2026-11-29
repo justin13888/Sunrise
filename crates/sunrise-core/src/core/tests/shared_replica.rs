@@ -134,11 +134,26 @@ async fn a_recipient_applies_the_owners_tasks_in_a_replica_of_its_own() {
         })
     );
     assert_eq!((first.applied, first.waiting), (0, 1));
-    assert_eq!(apply_all(&recipient, &owner, s, &envs[1..]), 2);
+    assert_eq!(
+        apply_all(&recipient, &owner, s, &envs[1..]),
+        3,
+        "the cert, then both tasks"
+    );
     assert_eq!(
         titles(&recipient, &owner, s),
         vec!["after the share", "before the share"]
     );
+    // The cert is logged too, so the replica's cursor runs over the owner's
+    // whole chain in the Stream with no hole where it stood.
+    let cursor: i64 = recipient.shared_replicas.lock()[&(owner.identity_id(), *s.bytes())]
+        .conn()
+        .query_row(
+            "SELECT last_applied_seq FROM sync_cursors WHERE stream_id = ?",
+            rusqlite::params![&s.bytes()[..]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cursor, i64::try_from(envs.len()).unwrap());
     assert_eq!(
         apply_all(&recipient, &owner, s, &envs),
         0,
@@ -153,10 +168,7 @@ async fn a_recipient_applies_the_owners_tasks_in_a_replica_of_its_own() {
     assert_eq!(accepted[0].name, "Garden");
     assert!(accepted[0].readable);
     assert_eq!(accepted[0].waiting, 0);
-    assert_eq!(
-        accepted[0].ops_applied, 2,
-        "two tasks; a cert is believed, not applied"
-    );
+    assert_eq!(accepted[0].ops_applied, 3, "two tasks and the cert");
     assert_eq!(accepted[0].grant_revoked_at_ms, None);
 }
 
@@ -171,7 +183,11 @@ async fn the_reader_is_kept_across_a_reopen() {
     share_and_accept(&owner, s, &recipient, None);
     task(&owner, s, "one").await;
     let envs = envelopes(&owner, s);
-    assert_eq!(apply_all(&recipient, &owner, s, &envs), 1);
+    assert_eq!(
+        apply_all(&recipient, &owner, s, &envs),
+        2,
+        "the cert and the task"
+    );
     recipient.close().await.unwrap();
 
     let recipient = account(db.path()).await;
@@ -202,7 +218,11 @@ async fn waiting_ops_apply_once_the_cert_and_the_next_epoch_land() {
 
     let mut envs = envelopes(&owner, s);
     envs.reverse();
-    assert_eq!(apply_all(&ada, &owner, s, &envs), 2, "both tasks");
+    assert_eq!(
+        apply_all(&ada, &owner, s, &envs),
+        5,
+        "both tasks, two certs and a grant copy"
+    );
     assert_eq!(titles(&ada, &owner, s), vec!["one", "under the next epoch"]);
     assert_eq!(ada.accepted_streams().unwrap()[0].waiting, 0);
 
@@ -272,7 +292,7 @@ async fn an_expired_share_applies_nothing_more() {
     let s = stream(&owner, "Garden").await;
     share_and_accept(&owner, s, &recipient, Some(T + 60_000));
     task(&owner, s, "one").await;
-    assert_eq!(apply_all(&recipient, &owner, s, &envelopes(&owner, s)), 1);
+    assert_eq!(apply_all(&recipient, &owner, s, &envelopes(&owner, s)), 2);
 
     *clock.0.lock() = T + 60_000;
     task(&owner, s, "two").await;

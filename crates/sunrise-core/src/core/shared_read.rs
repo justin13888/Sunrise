@@ -312,8 +312,14 @@ impl Core {
             Err(InnerOpError::UnknownKind(_)) => None,
             Err(e) => return Err(invalid(format!("inner op: {e}"))),
         };
+        // A cert or a grant copy that reads is returned opened too, so a
+        // replica logs it as the control op it is: its writer's chain in the
+        // replica then has no hole where it stood.
         if let Some(InnerOp::StreamWriterCert(p)) = &inner {
-            return Ok((reader.believe_cert(&env, p).map_err(invalid)?, None));
+            let read = reader.believe_cert(&env, p).map_err(invalid)?;
+            let opened = matches!(read, SharedRead::WriterCert { .. });
+            let inner = inner.filter(|_| opened);
+            return Ok((read, inner.map(|inner| OpenedOp { env, inner })));
         }
         let Some(signer) = reader.writers.get(&env.device_id).copied() else {
             let read = SharedRead::Pending(SharedPending::UnknownWriter {
@@ -340,7 +346,11 @@ impl Core {
         };
         let relay_grant_id = held.relay_grant_ids.first().copied().unwrap_or_default();
         let read = self.hold_grant_copy(db, reader, p, relay_grant_id, now_ms)?;
-        Ok((read, None))
+        let opened = matches!(
+            read,
+            SharedRead::EpochHeld { .. } | SharedRead::OtherRecipient
+        );
+        Ok((read, opened.then_some(OpenedOp { env, inner })))
     }
 
     /// Open the grant copy `p` read from `reader`'s Stream, if it is to this

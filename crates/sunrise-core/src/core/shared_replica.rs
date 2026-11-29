@@ -48,8 +48,8 @@ type Waiting = ([u8; 16], i64, Vec<u8>);
 pub struct SharedApplied {
     /// What the envelope read as.
     pub read: SharedRead,
-    /// Ops newly applied in the replica: this envelope's, and every waiting
-    /// one it released.
+    /// Ops newly logged in the replica, writer certs and grant copies among
+    /// them: this envelope's, and every waiting one it released.
     pub applied: u32,
     /// Envelopes of the share still waiting on a cert or a key.
     pub waiting: u32,
@@ -78,7 +78,7 @@ pub struct AcceptedStream {
     pub readable: bool,
     /// When the relay ended reading through the share's grant, if it did.
     pub grant_revoked_at_ms: Option<u64>,
-    /// Ops applied in the replica.
+    /// Ops logged in the replica, writer certs and grant copies among them.
     pub ops_applied: u64,
     /// Envelopes waiting on a cert or a key.
     pub waiting: u32,
@@ -127,14 +127,15 @@ impl Core {
         let mut applied = 0;
         match &read {
             SharedRead::Pending(_) => keep_waiting(&db, key, envelope, now_ms)?,
-            SharedRead::Op { .. } => {
+            SharedRead::Op { .. } | SharedRead::OtherRecipient => {
                 applied += Self::apply_opened(replica, opened, envelope, now_ms)?;
             }
             SharedRead::WriterCert { .. } | SharedRead::EpochHeld { .. } => {
+                applied += Self::apply_opened(replica, opened, envelope, now_ms)?;
                 save_reader(&db, key, &reader)?;
                 applied += self.release_waiting(&db, replica, key, &mut reader, &held, now_ms)?;
             }
-            SharedRead::OtherRecipient | SharedRead::Expired | SharedRead::GrantRevoked => {}
+            SharedRead::Expired | SharedRead::GrantRevoked => {}
         }
         Ok(SharedApplied {
             read,
