@@ -82,7 +82,7 @@ use crate::control_op::{
 };
 use crate::inner_op::{decode_inner_op, InnerOp};
 use crate::keychain::KeychainError;
-use rusqlite::{params_from_iter, Connection, Transaction};
+use rusqlite::{params, params_from_iter, Connection, Transaction};
 use std::collections::BTreeMap;
 use sunrise_cbor::hlc::Hlc;
 use sunrise_crypto::op_envelope::open_envelope;
@@ -219,6 +219,36 @@ impl Refusal {
 /// domain hold the account's own state, never a Stream a Person reads.
 pub(super) fn unshareable(stream_id: &[u8; 16]) -> bool {
     *stream_id == META_STREAM || *stream_id == PRIVATE_DOMAIN_BYTES
+}
+
+/// The `share_named_streams` row that stands for every Stream: written by
+/// migration 0058 where the log already held a grant it could not read, and
+/// replaced by [`Engine::settle_share_named_streams`].
+const ANY_STREAM: &[u8] = &[];
+
+/// Add the Stream `grant` names to `share_named_streams`, whether or not the
+/// share fold believes it: the set is a superset of the Streams with a share
+/// in force (migration 0058). A grant that does not decode names nothing,
+/// and the fold never counts one.
+pub(super) fn note_share_named_stream(conn: &Connection, grant: &[u8]) -> rusqlite::Result<()> {
+    let Ok(grant) = decode_share_grant(grant) else {
+        return Ok(());
+    };
+    conn.execute(
+        "INSERT OR IGNORE INTO share_named_streams (stream_id) VALUES (?)",
+        params![&grant.terms().stream_id[..]],
+    )?;
+    Ok(())
+}
+
+/// Whether a share grant in the log may name `stream_id`. Where it says no,
+/// the Stream has no share in force and the share fold need not run.
+pub(super) fn share_may_name(conn: &Connection, stream_id: &[u8; 16]) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM share_named_streams WHERE stream_id IN (?, ?))",
+        params![&stream_id[..], ANY_STREAM],
+        |r| r.get(0),
+    )
 }
 
 impl Engine {
@@ -544,6 +574,65 @@ impl Engine {
         Ok(ops)
     }
 
+    /// Replace the [`ANY_STREAM`] row of `share_named_streams` with the
+    /// Stream each vault-meta grant in the log names. Nothing to do on a
+    /// vault migration 0058 found no grant in, and on one already settled.
+    ///
+    /// A grant whose envelope or inner op does not decode is passed over: it
+    /// never opens, here or later, and the fold never counts it, so it
+    /// cannot hold the row for good. Where one decodes but this replica
+    /// holds no cert for its sender, or no key it opens under, the row
+    /// stays: the fold passes such a grant over today, and could count it
+    /// once the cert or key arrives, with no apply to add its Stream. The
+    /// next write without a logged cert tries again, and settles once
+    /// nothing is pending; every sender is checked before any grant is
+    /// opened, so a missing cert costs no decryption.
+    pub(super) fn settle_share_named_streams(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        let unsettled: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM share_named_streams WHERE stream_id = ?)",
+            params![ANY_STREAM],
+            |r| r.get(0),
+        )?;
+        if !unsettled {
+            return Ok(());
+        }
+        let envelopes: Vec<Vec<u8>> = {
+            let mut stmt =
+                tx.prepare("SELECT envelope FROM ops WHERE stream_id = ? AND inner_kind = ?")?;
+            let rows = stmt.query_map(params![&META_STREAM[..], SHARE_GRANT_KIND], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let signers = self.device_signing_keys(tx).map_err(to_sql)?;
+        let mut sealed = Vec::with_capacity(envelopes.len());
+        for bytes in &envelopes {
+            let Ok(env) = decode_envelope(bytes) else {
+                continue;
+            };
+            let Some(signer) = signers.get(&env.device_id) else {
+                return Ok(());
+            };
+            sealed.push((env, signer));
+        }
+        for (env, signer) in &sealed {
+            let Some(inner) = self
+                .keychain
+                .stream_keys_at(&env.stream_id, env.epoch)
+                .iter()
+                .find_map(|k| open_envelope(env, signer, Some(k)).ok())
+            else {
+                return Ok(());
+            };
+            if let Ok(InnerOp::ShareGrant(p)) = decode_inner_op(&inner) {
+                note_share_named_stream(tx, &p.grant)?;
+            }
+        }
+        tx.execute(
+            "DELETE FROM share_named_streams WHERE stream_id = ?",
+            params![ANY_STREAM],
+        )?;
+        Ok(())
+    }
+
     /// The shares of `stream_id` in force, as [`Self::stream_shares`] lists
     /// them, read inside a transaction.
     pub(super) fn stream_shares_on(
@@ -684,6 +773,10 @@ impl Engine {
         sender: &[u8; 16],
         now_ms: u64,
     ) -> rusqlite::Result<()> {
+        // Before the fold's judgement, which may change as the chain and the
+        // bounds this replica holds do: the set must hold every Stream a
+        // grant could come to count for.
+        note_share_named_stream(tx, &p.grant)?;
         let chain = self.chain_identities(tx)?;
         match self.believe_share_grant(tx, &chain, p, sender)? {
             Ok(grant) => {

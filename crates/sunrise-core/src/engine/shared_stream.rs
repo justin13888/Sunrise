@@ -26,8 +26,8 @@
 //! and store nothing: the vault-meta log already tells them the same.
 
 use super::merge::to_sql;
-use super::share_grant::unshareable;
-use super::{Engine, META_STREAM};
+use super::share_grant::{share_may_name, unshareable};
+use super::Engine;
 use crate::bytes::{hex_short, to16};
 use crate::control_op::{StreamShareGrantPayload, StreamWriterCertPayload};
 use crate::inner_op::{encode_inner_op, InnerOp};
@@ -51,26 +51,19 @@ fn skipped(reason: &str, stream_id: &[u8; 16], epoch: u32) {
 impl Engine {
     /// Whether `stream_id` has a share in force on this replica.
     ///
-    /// Not cheap, and every write into a Stream whose log holds no cert of
-    /// this device under the live epoch asks it: `ops` has no index on
-    /// `inner_kind`, so the `EXISTS` below walks every vault-meta op, and
-    /// once any share exists the whole share fold runs, grant signatures
-    /// included. An index on `ops (stream_id, inner_kind)` is the fix; it is
-    /// a storage migration of its own (#1339).
+    /// Every write into a Stream whose log holds no cert of this device
+    /// under the live epoch asks it, which is every write into a Stream
+    /// never shared. Such a Stream is answered by one key lookup in
+    /// `share_named_streams`, every Stream a grant in the log has named
+    /// (migration 0058, #1339): one not in it has no share in force. Only a
+    /// Stream a grant named runs the share fold, whose vault-meta read seeks
+    /// `ops_by_stream_inner_kind`.
     pub(super) fn has_share_in_force(
         &self,
         conn: &Connection,
         stream_id: &[u8; 16],
     ) -> rusqlite::Result<bool> {
-        if unshareable(stream_id) {
-            return Ok(false);
-        }
-        let any: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM ops WHERE stream_id = ? AND inner_kind = 'share.grant')",
-            params![&META_STREAM[..]],
-            |r| r.get(0),
-        )?;
-        if !any {
+        if unshareable(stream_id) || !share_may_name(conn, stream_id)? {
             return Ok(false);
         }
         Ok(!self
@@ -93,9 +86,13 @@ impl Engine {
             return Ok(());
         }
         let me = self.keychain.device_id();
-        if writer_cert_logged(tx, stream_id, &me, epoch)?
-            || !self.has_share_in_force(tx, stream_id)?
-        {
+        if writer_cert_logged(tx, stream_id, &me, epoch)? {
+            return Ok(());
+        }
+        // A vault whose log held a grant before migration 0058 names every
+        // Stream until the grants are read once.
+        self.settle_share_named_streams(tx)?;
+        if !self.has_share_in_force(tx, stream_id)? {
             return Ok(());
         }
         let cert = self.keychain.cert_blob();

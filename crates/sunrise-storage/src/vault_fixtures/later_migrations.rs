@@ -1,9 +1,12 @@
 //! The tests of later migrations, each over the committed fixture at the
 //! version before it.
 
-use super::contents::{STREAM_ALPHA, TASK_IN_ALPHA};
+use std::fs;
+
+use super::contents::{STREAM_ALPHA, TASK_IN_ALPHA, VAULT_META_STREAM};
 use super::seed::{BLOCK_NO_STREAM, INBOX_SENTINEL, TASK_NO_STREAM};
-use super::{fixture_name, open_migrated, row_count};
+use super::{fixture_dir, fixture_key, fixture_name, open_migrated, row_count, stamped_storage_v};
+use crate::db::Db;
 
 /// Migration 0041 (#506, ADR-0066 §2) over a real v40 vault: the routine's
 /// times gain the kinds their bare instants mean, a zoned anchor and end in
@@ -713,4 +716,72 @@ fn a_v56_vault_gains_empty_shared_stream_readers_beside_its_held_shares() {
     assert_eq!(row_count(&db, "held_share_keys"), held);
     assert_eq!(row_count(&db, "shared_stream_readers"), 1);
     assert_eq!(row_count(&db, "shared_stream_pending"), 1);
+}
+
+/// Migration 0058 (#1339) over a real v57 vault whose log holds no share
+/// grant: the index on `ops (stream_id, inner_kind)` exists and a read of
+/// one stream's ops by kind seeks it, the op log survives, and no Stream is
+/// named.
+#[test]
+fn a_v57_vault_without_a_share_grant_gains_the_kind_index_and_names_no_stream() {
+    let (_dir, db) = open_migrated(&fixture_name(57));
+    let indexed: bool = db
+        .conn()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                 WHERE type = 'index' AND name = 'ops_by_stream_inner_kind')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(indexed);
+    assert_eq!(row_count(&db, "ops"), 1, "the fixture's op survives");
+    assert_eq!(row_count(&db, "share_named_streams"), 0);
+
+    let plan: Vec<String> = db
+        .conn()
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT 1 FROM ops
+             WHERE stream_id = ? AND inner_kind = 'share.grant'",
+        )
+        .unwrap()
+        .query_map([&VAULT_META_STREAM[..]], |r| r.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(
+        plan.iter().any(|p| p.contains("ops_by_stream_inner_kind")),
+        "the read by stream and kind seeks the index: {plan:?}"
+    );
+}
+
+/// Migration 0058 (#1339) over a v57 vault whose log already holds a share
+/// grant: the Stream the grant names is sealed inside its envelope, so the
+/// set holds only the empty blob that stands for every Stream.
+#[test]
+fn a_v57_vault_with_a_share_grant_names_every_stream_until_the_engine_reads_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let name = fixture_name(57);
+    let path = dir.path().join(&name);
+    fs::copy(fixture_dir().join(&name), &path).expect("copy");
+    {
+        let raw = Db::open_unmigrated(&path, &fixture_key()).expect("key the copy");
+        assert_eq!(stamped_storage_v(&raw), 57);
+        raw.conn()
+            .execute(
+                "UPDATE ops SET stream_id = ?, inner_kind = 'share.grant', target_kind = 'person'",
+                [&VAULT_META_STREAM[..]],
+            )
+            .unwrap();
+    }
+    let db = Db::open(&path, &fixture_key()).expect("migrate the copy");
+    let named: Vec<Vec<u8>> = db
+        .conn()
+        .prepare("SELECT stream_id FROM share_named_streams")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(named, vec![Vec::<u8>::new()]);
 }
