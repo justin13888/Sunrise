@@ -95,9 +95,11 @@ still stands, and is kept here:
   offers a share and accepts one (`sunrise share`, `sunrise accept`,
   [#1333](https://github.com/justin13888/Sunrise/issues/1333)), but nothing
   reads or writes the `persons` table, no other client offers or accepts a
-  share, and no client applies or syncs a shared Stream
-  ([#1337](https://github.com/justin13888/Sunrise/issues/1337),
-  [#1338](https://github.com/justin13888/Sunrise/issues/1338)); the Stream
+  share, and no client syncs a shared Stream
+  ([#1341](https://github.com/justin13888/Sunrise/issues/1341),
+  [#1338](https://github.com/justin13888/Sunrise/issues/1338)), though Core
+  applies what it reads in a replica of the recipient's own and the CLI lists
+  it ([#1337](https://github.com/justin13888/Sunrise/issues/1337)); the Stream
   carries what a recipient verifies and keys it with
   ([#1336](https://github.com/justin13888/Sunrise/issues/1336)). Closing it is a
   second, security-critical epic — a sharing model that is almost right in an

@@ -177,6 +177,21 @@ registered for each share, keyed by `(stream_id, recipient_identity_id,
 relay_grant_id)`, which a revocation withdraws. Both are local source state no
 op carries.
 
+### Shared Stream readers — `shared_stream_readers`, `shared_stream_identities`, `shared_stream_writers`, `shared_stream_pending`
+
+Migration 0057 (ADR-0076 §1, §3 and §4). The recipient's, keyed by the share
+as `held_share_keys` is, `(granter_identity_id, stream_id)`.
+`shared_stream_readers` keeps the granter's `ID_S_pub` from the link, and
+when the relay ended reading through the share's grant
+(`grant_revoked_at_ms`); `shared_stream_identities` and
+`shared_stream_writers` are the owner's identities and writer certs the
+recipient believes; `shared_stream_pending` holds an envelope waiting on a
+cert or a key. What a share reads is not applied here: it goes into a vault
+file of its own, `shared/<granter_identity_id>-<stream_id>.db` beside
+`vault.db`, keyed by the same vault root and migrated to the same schema,
+whose op log, rows and cursors share nothing with this one. All four are
+local source state no op carries.
+
 ### FTS — `search_docs`, `search_words`, `search_tri`
 
 Two FTS5 indexes over every searchable kind (migration 0040,

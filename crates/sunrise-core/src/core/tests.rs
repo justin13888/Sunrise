@@ -1754,3 +1754,8 @@ mod share;
 /// Reading a shared Stream as its recipient (ADR-0076).
 #[cfg(test)]
 mod shared_read;
+
+/// Applying a shared Stream in a replica of the recipient's own (ADR-0076
+/// §3 and §4).
+#[cfg(test)]
+mod shared_replica;

@@ -642,12 +642,12 @@ pub mod share {
     use super::rt;
 
     /// ```text
-    /// usage: share key | share <stream> <share-key> [--days <n>] | share list <stream> | share revoke <stream> <identity> | share declined <stream> <identity> | share decline <stream> | accept <sunrise://share/...>
+    /// usage: share key | share <stream> <share-key> [--days <n>] | share list <stream> | share revoke <stream> <identity> | share declined <stream> <identity> | share decline <stream> | share accepted | share tasks <stream> | accept <sunrise://share/...>
     /// ```
     #[must_use]
     pub fn usage() -> String {
         let mut out = String::new();
-        out.push_str("usage: share key | share <stream> <share-key> [--days <n>] | share list <stream> | share revoke <stream> <identity> | share declined <stream> <identity> | share decline <stream> | accept <sunrise://share/...>");
+        out.push_str("usage: share key | share <stream> <share-key> [--days <n>] | share list <stream> | share revoke <stream> <identity> | share declined <stream> <identity> | share decline <stream> | share accepted | share tasks <stream> | accept <sunrise://share/...>");
         out
     }
 
@@ -826,11 +826,115 @@ pub mod share {
         out
     }
 
-    /// Reading a shared Stream is not built yet: this account holds the grant and the Stream's key, and no Stream appears in your lists.
+    /// This device keeps the Stream's key and applies what it reads of the Stream apart from your own, but sync does not read it through the relay grant yet, so `sunrise share accepted` lists it with nothing read.
     #[must_use]
     pub fn not_yet_read() -> String {
         let mut out = String::new();
-        out.push_str("Reading a shared Stream is not built yet: this account holds the grant and the Stream's key, and no Stream appears in your lists.");
+        out.push_str("This device keeps the Stream's key and applies what it reads of the Stream apart from your own, but sync does not read it through the relay grant yet, so `sunrise share accepted` lists it with nothing read.");
+        out
+    }
+
+    /// {stream}  "{name}"  from {identity}  {state}
+    #[must_use]
+    pub fn accepted_line(stream: &str, name: &str, identity: &str, state: &str) -> String {
+        let mut out = String::new();
+        out.push_str(stream);
+        out.push_str("  \"");
+        out.push_str(name);
+        out.push_str("\"  from ");
+        out.push_str(identity);
+        out.push_str("  ");
+        out.push_str(state);
+        out
+    }
+
+    /// read-only, {ops, plural, one {# op} other {# ops}} read, {waiting} waiting
+    #[must_use]
+    pub fn accepted_state_read(ops: i64, waiting: &str) -> String {
+        let mut out = String::new();
+        out.push_str("read-only, ");
+        match rt::plural("en", ops) {
+            rt::Category::One => {
+                out.push_str(&rt::number("en", ops));
+                out.push_str(" op");
+            }
+            _ => {
+                out.push_str(&rt::number("en", ops));
+                out.push_str(" ops");
+            }
+        }
+        out.push_str(" read, ");
+        out.push_str(waiting);
+        out.push_str(" waiting");
+        out
+    }
+
+    /// read-only until {date}, {ops, plural, one {# op} other {# ops}} read, {waiting} waiting
+    #[must_use]
+    pub fn accepted_state_until(date: &str, ops: i64, waiting: &str) -> String {
+        let mut out = String::new();
+        out.push_str("read-only until ");
+        out.push_str(date);
+        out.push_str(", ");
+        match rt::plural("en", ops) {
+            rt::Category::One => {
+                out.push_str(&rt::number("en", ops));
+                out.push_str(" op");
+            }
+            _ => {
+                out.push_str(&rt::number("en", ops));
+                out.push_str(" ops");
+            }
+        }
+        out.push_str(" read, ");
+        out.push_str(waiting);
+        out.push_str(" waiting");
+        out
+    }
+
+    /// not readable on this device: accept its link again
+    #[must_use]
+    pub fn accepted_state_unreadable() -> String {
+        let mut out = String::new();
+        out.push_str("not readable on this device: accept its link again");
+        out
+    }
+
+    /// ended {date}; what was read stays
+    #[must_use]
+    pub fn accepted_state_expired(date: &str) -> String {
+        let mut out = String::new();
+        out.push_str("ended ");
+        out.push_str(date);
+        out.push_str("; what was read stays");
+        out
+    }
+
+    /// the relay ended this share {date}; what was read stays
+    #[must_use]
+    pub fn accepted_state_revoked(date: &str) -> String {
+        let mut out = String::new();
+        out.push_str("the relay ended this share ");
+        out.push_str(date);
+        out.push_str("; what was read stays");
+        out
+    }
+
+    /// no Stream is shared with this account
+    #[must_use]
+    pub fn accepted_none() -> String {
+        let mut out = String::new();
+        out.push_str("no Stream is shared with this account");
+        out
+    }
+
+    /// nothing of "{name}" has been read on this device yet
+    #[must_use]
+    pub fn tasks_none(name: &str) -> String {
+        let mut out = String::new();
+        out.push_str("nothing of \"");
+        out.push_str(name);
+        out.push_str("\" has been read on this device yet");
         out
     }
 

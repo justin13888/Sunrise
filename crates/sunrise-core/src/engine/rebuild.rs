@@ -203,6 +203,13 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         // carries either.
         ("held_share_keys", Source),
         ("share_relay_grants", Source),
+        // What this account believes about each shared Stream it reads, and
+        // the envelopes of one still waiting: read off the owner's channel,
+        // never this account's op log.
+        ("shared_stream_readers", Source),
+        ("shared_stream_identities", Source),
+        ("shared_stream_writers", Source),
+        ("shared_stream_pending", Source),
         // Local-only state no op carries.
         ("device_preferences", Source),
         ("notes", Source),

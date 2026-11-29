@@ -229,6 +229,19 @@ async fn the_old_checks_refuse(core: &Core, task: EntityRef) {
         "forget_share_relay_grant",
         core.forget_share_relay_grant(shared, [3; 16], [4; 16]),
     );
+    refused(
+        "apply_shared_envelope",
+        core.apply_shared_envelope([3; 16], [7; 16], b"x"),
+    );
+    refused("accepted_streams", core.accepted_streams());
+    refused(
+        "shared_stream_tasks",
+        core.shared_stream_tasks([3; 16], [7; 16]),
+    );
+    refused(
+        "record_shared_grant_revoked",
+        core.record_shared_grant_revoked([3; 16], [7; 16]),
+    );
     refused("deadline_candidates", core.deadline_candidates());
     refused("security_events", core.security_events());
     refused("oldest_unacked_ms", core.oldest_unacked_ms());

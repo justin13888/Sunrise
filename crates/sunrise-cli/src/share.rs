@@ -17,7 +17,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use sunrise_core::keychain::HeldShare;
-use sunrise_core::{CoreError, KeychainError};
+use sunrise_core::{AcceptedStream, CoreError, KeychainError};
 use sunrise_crypto::ShareGrantError;
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_relay_client::grants::GrantError;
@@ -141,6 +141,46 @@ pub fn held_stream_ref(share: &HeldShare) -> EntityRef {
     EntityRef::new(EntityKind::Stream, share.stream_id)
 }
 
+/// The held shares `typed` names, refused where it names none or more than
+/// one Stream. Two granters naming the same Stream id are both returned:
+/// nothing else on the command line tells them apart.
+///
+/// # Errors
+/// The refusal to print.
+pub fn one_held_stream<'a>(
+    held: &'a [HeldShare],
+    typed: &str,
+) -> Result<Vec<&'a HeldShare>, String> {
+    let named = held_matching(held, typed);
+    let mut streams: Vec<String> = named.iter().map(|h| held_stream_ref(h).to_str()).collect();
+    streams.sort_unstable();
+    streams.dedup();
+    match streams.len() {
+        0 => Err(strings::share::nothing_held(typed)),
+        1 => Ok(named),
+        _ => Err(strings::share::held_ambiguous(typed, &streams.join(", "))),
+    }
+}
+
+/// What `share accepted` says of `s` at `now_ms`, with `at` rendering an
+/// instant in the reader's zone.
+#[must_use]
+pub fn accepted_state(s: &AcceptedStream, now_ms: u64, at: impl Fn(u64) -> String) -> String {
+    if !s.readable {
+        return strings::share::accepted_state_unreadable();
+    }
+    if let Some(when) = s.grant_revoked_at_ms {
+        return strings::share::accepted_state_revoked(&at(when));
+    }
+    let ops = i64::try_from(s.ops_applied).unwrap_or(i64::MAX);
+    let waiting = s.waiting.to_string();
+    match s.expires_at_ms {
+        Some(end) if now_ms >= end => strings::share::accepted_state_expired(&at(end)),
+        Some(end) => strings::share::accepted_state_until(&at(end), ops, &waiting),
+        None => strings::share::accepted_state_read(ops, &waiting),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +212,73 @@ mod tests {
         assert!(held_matching(&shares, "Attic").is_empty());
         let unheld = EntityRef::new(EntityKind::Stream, [5; 16]).to_str();
         assert!(held_matching(&shares, &unheld).is_empty());
+    }
+
+    #[test]
+    fn one_held_stream_refuses_none_and_two_streams_under_one_name() {
+        let shares = [held(7, "Garden"), held(8, "Kitchen"), held(9, "garden")];
+        assert_eq!(one_held_stream(&shares, "kitchen").unwrap().len(), 1);
+        let none = one_held_stream(&shares, "Attic").unwrap_err();
+        assert_eq!(none, strings::share::nothing_held("Attic"));
+        let two = one_held_stream(&shares, "Garden").unwrap_err();
+        assert!(two.contains(&held_stream_ref(&shares[0]).to_str()), "{two}");
+        assert!(two.contains(&held_stream_ref(&shares[2]).to_str()), "{two}");
+
+        let mut again = held(7, "Garden");
+        again.granter_identity_id = [2; 16];
+        let both = [held(7, "Garden"), again];
+        assert_eq!(
+            one_held_stream(&both, "Garden").unwrap().len(),
+            2,
+            "one Stream id from two granters"
+        );
+    }
+
+    fn accepted(readable: bool) -> AcceptedStream {
+        AcceptedStream {
+            granter_identity_id: [1; 16],
+            stream_id: [7; 16],
+            name: "Garden".to_owned(),
+            color: "teal".to_owned(),
+            epoch: 2,
+            expires_at_ms: None,
+            relay_grant_ids: vec![[4; 16]],
+            readable,
+            grant_revoked_at_ms: None,
+            ops_applied: 3,
+            waiting: 1,
+        }
+    }
+
+    #[test]
+    fn an_accepted_stream_says_how_far_it_was_read_and_why_it_stopped() {
+        let at = |ms: u64| format!("@{ms}");
+        assert_eq!(
+            accepted_state(&accepted(true), 10, at),
+            strings::share::accepted_state_read(3, "1")
+        );
+        let mut until = accepted(true);
+        until.expires_at_ms = Some(20);
+        assert_eq!(
+            accepted_state(&until, 10, at),
+            strings::share::accepted_state_until("@20", 3, "1")
+        );
+        assert_eq!(
+            accepted_state(&until, 20, at),
+            strings::share::accepted_state_expired("@20")
+        );
+        let mut revoked = until.clone();
+        revoked.grant_revoked_at_ms = Some(15);
+        assert_eq!(
+            accepted_state(&revoked, 30, at),
+            strings::share::accepted_state_revoked("@15")
+        );
+        let mut unreadable = revoked;
+        unreadable.readable = false;
+        assert_eq!(
+            accepted_state(&unreadable, 30, at),
+            strings::share::accepted_state_unreadable()
+        );
     }
 
     #[test]

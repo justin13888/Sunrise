@@ -15,8 +15,10 @@ and [`../03-crypto/data-encryption-format.md`](../03-crypto/data-encryption-form
 shared Stream, not from a vault-meta log it cannot read).
 **Answers** [#1336](https://github.com/justin13888/Sunrise/issues/1336).
 **Built:** §1 and §2, and the recipient's verification and keying of what it
-reads, by #1336. §3's replica and §4's withdrawal handling are
-[#1337](https://github.com/justin13888/Sunrise/issues/1337).
+reads, by #1336. §3's replica, §4's expiry and the recording of a
+withdrawal, by [#1337](https://github.com/justin13888/Sunrise/issues/1337).
+Subscribing through the grant, and finding which share a withdrawal names,
+are [#1341](https://github.com/justin13888/Sunrise/issues/1341).
 
 ## Context
 

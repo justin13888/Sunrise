@@ -252,6 +252,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "share_keys_and_relay_grants",
         sql: include_str!("../migrations/0056_share_keys_and_relay_grants.sql"),
     },
+    Migration {
+        id: 57,
+        name: "shared_stream_readers",
+        sql: include_str!("../migrations/0057_shared_stream_readers.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

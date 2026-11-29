@@ -382,8 +382,9 @@ The CLI makes and takes the link
 > holds the key ([#1335](https://github.com/justin13888/Sunrise/issues/1335));
 > the Stream carries what a recipient verifies and keys it with
 > ([#1336](https://github.com/justin13888/Sunrise/issues/1336), ADR-0076);
-> applying and syncing it is
-> [#1337](https://github.com/justin13888/Sunrise/issues/1337), and the Apple
+> Core applies it in a replica of the recipient's own and the CLI lists it
+> ([#1337](https://github.com/justin13888/Sunrise/issues/1337)); syncing it is
+> [#1341](https://github.com/justin13888/Sunrise/issues/1341), and the Apple
 > accept sheet [#1338](https://github.com/justin13888/Sunrise/issues/1338).
 
 ## Conflict-of-shortcut handling
