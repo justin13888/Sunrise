@@ -173,3 +173,30 @@ fn declining_a_share_not_held_is_refused() {
         stderr(&out)
     );
 }
+
+/// With nothing shared with it, an account lists no accepted Stream and
+/// refuses to list the Tasks of one, with no relay needed for either; its
+/// own Stream of the same name is not one.
+#[test]
+fn an_account_with_no_accepted_share_lists_none() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(run(dir.path(), &["streams", "create", "Garden"])
+        .status
+        .success());
+    let out = run(dir.path(), &["share", "accepted"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("no Stream is shared with this account"),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = run(dir.path(), &["share", "tasks", "Garden"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        stderr(&out).contains("holds no share of \"Garden\""),
+        "{}",
+        stderr(&out)
+    );
+}

@@ -13,15 +13,19 @@
 //! `share list` shows a Stream's shares; `share revoke` ends one with a key
 //! rotation and withdraws the relay grants this device recorded for it;
 //! `share declined` records a recipient's decline; and the recipient's
-//! `share decline` withdraws its relay grant and drops the held key.
+//! `share decline` withdraws its relay grant and drops the held key and
+//! what was read. The recipient's `share accepted` lists the Streams shared
+//! with it and how far each was read, and `share tasks` lists the Tasks
+//! read of one, from the share's replica (`Core::accepted_streams`,
+//! `Core::shared_stream_tasks`).
 //!
 //! stdout carries what a script reads (the key, the link, the list); the
 //! narration is on stderr.
 
 use sunrise_cli::i18n::strings;
 use sunrise_cli::share::{
-    decode_share_key, encode_share_key, expiry_after_days, held_matching, held_stream_ref,
-    mismatch_refusal, open_refusal, parse_identity_id, withdrawal_settled,
+    accepted_state, decode_share_key, encode_share_key, expiry_after_days, mismatch_refusal,
+    one_held_stream, open_refusal, parse_identity_id, withdrawal_settled,
 };
 use sunrise_cli::{livesync, login};
 use sunrise_client_core::links::{DeepLink, ShareLink};
@@ -70,10 +74,12 @@ impl Relay {
 
 /// `share key` | `share <stream> <share-key> [--days <n>]` |
 /// `share list <stream>` | `share revoke <stream> <identity>` |
-/// `share declined <stream> <identity>` | `share decline <stream>`.
+/// `share declined <stream> <identity>` | `share decline <stream>` |
+/// `share accepted` | `share tasks <stream>`.
 ///
 /// The verbs are matched before a Stream name, as `key` always was: a
-/// Stream named `list` or `decline` is shared by its `str_` id or `#name`.
+/// Stream named `list`, `tasks` or `decline` is shared by its `str_` id or
+/// `#name`.
 pub(super) async fn share(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let words = positionals(rest, &["--days"], &[]);
     match words.as_slice() {
@@ -86,6 +92,8 @@ pub(super) async fn share(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             eprintln!("{}", strings::share::key_note(&hex16(&core.identity_id())));
             Ok(())
         }
+        [verb] if verb == "accepted" => accepted(ctx),
+        [verb, stream] if verb == "tasks" => shared_tasks(ctx, stream),
         [verb, stream] if verb == "list" => list(ctx, stream).await,
         [verb, stream] if verb == "decline" => decline(ctx, stream).await,
         [verb, stream, identity] if verb == "revoke" => {
@@ -384,15 +392,7 @@ async fn end(ctx: &Ctx<'_>, stream: &str, identity: &str, how: End) -> CmdResult
 async fn decline(ctx: &Ctx<'_>, typed: &str) -> CmdResult {
     let core = ctx.core;
     let held = core.held_shares()?;
-    let named = held_matching(&held, typed);
-    let mut streams: Vec<String> = named.iter().map(|h| held_stream_ref(h).to_str()).collect();
-    streams.sort_unstable();
-    streams.dedup();
-    match streams.len() {
-        0 => return Err(strings::share::nothing_held(typed).into()),
-        1 => {}
-        _ => return Err(strings::share::held_ambiguous(typed, &streams.join(", ")).into()),
-    }
+    let named = one_held_stream(&held, typed)?;
     let relay = Relay::from_env(ctx)?;
     for share in named {
         for grant in &share.relay_grant_ids {
@@ -413,6 +413,51 @@ async fn decline(ctx: &Ctx<'_>, typed: &str) -> CmdResult {
             strings::share::declined(&share.name, &hex16(&share.granter_identity_id))
         );
     }
+    Ok(())
+}
+
+/// `share accepted`: every Stream shared with this account, one line each
+/// on stdout, with how far this device read it and why it stopped.
+fn accepted(ctx: &Ctx<'_>) -> CmdResult {
+    let core = ctx.core;
+    let streams = core.accepted_streams()?;
+    if streams.is_empty() {
+        eprintln!("{}", strings::share::accepted_none());
+        return Ok(());
+    }
+    let now = core.now_ms();
+    for s in &streams {
+        let stream = sunrise_id::EntityRef::new(sunrise_id::EntityKind::Stream, s.stream_id);
+        let state = accepted_state(s, now, |ms| local_time(ctx, ms));
+        println!(
+            "{}",
+            strings::share::accepted_line(
+                &stream.to_str(),
+                &s.name,
+                &hex16(&s.granter_identity_id),
+                &state
+            )
+        );
+    }
+    Ok(())
+}
+
+/// `share tasks <stream>`: the Tasks this device read of a Stream shared
+/// with it, from the share's replica, as `tasks` lists one of its own.
+fn shared_tasks(ctx: &Ctx<'_>, typed: &str) -> CmdResult {
+    let core = ctx.core;
+    let held = core.held_shares()?;
+    let mut tasks = Vec::new();
+    let mut name = String::new();
+    for share in one_held_stream(&held, typed)? {
+        tasks.extend(core.shared_stream_tasks(share.granter_identity_id, share.stream_id)?);
+        name.clone_from(&share.name);
+    }
+    if tasks.is_empty() && !ctx.json {
+        eprintln!("{}", strings::share::tasks_none(&name));
+        return Ok(());
+    }
+    super::tasks::list(ctx, sunrise_core::QueryResult::StreamTasks(tasks));
     Ok(())
 }
 

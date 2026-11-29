@@ -2546,7 +2546,7 @@ ready = "Account {identity} ({email}) ready; this device is {device}."
 paired_no_code = "this vault was paired into an existing account, so it holds no identity key and cannot produce a recovery code. The device that created the account is the one that can."
 
 [cli.share]
-usage = "usage: share key | share <stream> <share-key> [--days <n>] | share list <stream> | share revoke <stream> <identity> | share declined <stream> <identity> | share decline <stream> | accept <sunrise://share/...>"
+usage = "usage: share key | share <stream> <share-key> [--days <n>] | share list <stream> | share revoke <stream> <identity> | share declined <stream> <identity> | share decline <stream> | share accepted | share tasks <stream> | accept <sunrise://share/...>"
 # {raw} is what the user typed where an identity id was expected.
 bad_identity = "not an identity id: {raw}; use the 32 hex digits `sunrise share list` shows"
 # {var} is the environment variable that names the relay.
@@ -2583,7 +2583,28 @@ mismatch = "the relay's grant is for another Stream than the link's, so it was d
 # {grant} is the relay's id for the grant in hex; {error} what the relay said.
 mismatch_held = "the relay's grant is for another Stream than the link's, and declining it failed ({error}), so this account still holds relay grant {grant}; do not trust the link, and ask whoever sent it to withdraw that grant"
 not_held = "the relay holds no share under this link for this account: it was withdrawn, it expired, another account accepted it first, or it is your own"
-not_yet_read = "Reading a shared Stream is not built yet: this account holds the grant and the Stream's key, and no Stream appears in your lists."
+not_yet_read = "This device keeps the Stream's key and applies what it reads of the Stream apart from your own, but sync does not read it through the relay grant yet, so `sunrise share accepted` lists it with nothing read."
+# `share accepted`, one line per Stream shared with this account, on stdout.
+# {stream} is the owner's Stream id, {name} the name the owner sealed,
+# {identity} the owner's identity id in hex, and {state} one of the
+# accepted_state_* strings below.
+accepted_line = "{stream}  \"{name}\"  from {identity}  {state}"
+# {ops} is how many of the owner's ops this device applied; {waiting} how
+# many wait on a key or a writer's certificate.
+accepted_state_read = "read-only, {ops, plural, one {# op} other {# ops}} read, {waiting} waiting"
+# {date} is the instant the share ends, as YYYY-MM-DD HH:MM in the reader's zone.
+accepted_state_until = "read-only until {date}, {ops, plural, one {# op} other {# ops}} read, {waiting} waiting"
+# The share was accepted before this device kept the owner's key.
+accepted_state_unreadable = "not readable on this device: accept its link again"
+# {date} as above: when the share ended on this account's clock.
+accepted_state_expired = "ended {date}; what was read stays"
+# {date} as above: when the relay ended reading through the share's grant.
+accepted_state_revoked = "the relay ended this share {date}; what was read stays"
+# stderr, when `share accepted` has nothing to show.
+accepted_none = "no Stream is shared with this account"
+# stderr, when `share tasks` finds an accepted Stream with no Tasks read.
+# {name} is the name the owner sealed.
+tasks_none = "nothing of \"{name}\" has been read on this device yet"
 # stderr, after `claimed`. {stream} is the owner's Stream id.
 decline_hint = "To decline it later: sunrise share decline {stream}"
 # The relay grant is claimed but the key could not be kept on this device.
