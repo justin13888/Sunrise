@@ -122,7 +122,7 @@ final class ShareAcceptModel {
         case let .unopenable(detail): L10n.Sharing.unopenable(detail: detail)
         case .notHeld: L10n.Sharing.notHeld
         case .mismatch: L10n.Sharing.mismatch
-        case let .mismatchHeld(grant, detail): L10n.Sharing.mismatchHeld(grant: grant, detail: detail)
+        case let .mismatchHeld(grant, detail): L10n.Sharing.mismatchHeld(detail: detail, grant: grant)
         case let .holdFailed(_, detail): L10n.Sharing.holdFailed(detail: detail)
         }
     }
