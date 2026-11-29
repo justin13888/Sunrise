@@ -19,7 +19,7 @@ struct ShareAcceptModelTests {
         expiresAtMs: nil
     )
 
-    private func model(
+    private func makeModel(
         open: ShareOpening? = nil,
         accept: @escaping @MainActor () async throws -> ShareAcceptance? = { nil }
     ) -> ShareAcceptModel {
@@ -32,7 +32,7 @@ struct ShareAcceptModelTests {
 
     @Test
     func anOfferIsShownThenAccepted() async {
-        let model = model(accept: { .accepted(offer: self.offer, relayGrant: "9e") })
+        let model = makeModel(accept: { .accepted(offer: self.offer, relayGrant: "9e") })
         #expect(model.phase == .opening)
         await model.open()
         #expect(model.phase == .offered(offer))
@@ -46,7 +46,7 @@ struct ShareAcceptModelTests {
     /// A link this account cannot open says why and offers nothing to accept.
     @Test
     func aLinkThatDoesNotOpenIsRefusedByName() async {
-        let model = model(open: .refused(refusal: .otherRecipient))
+        let model = makeModel(open: .refused(refusal: .otherRecipient))
         await model.open()
         #expect(model.phase == .refused(L10n.Sharing.otherRecipient))
         await model.accept()
@@ -57,7 +57,7 @@ struct ShareAcceptModelTests {
     /// the person can set one up and try again.
     @Test
     func noRelayLeavesTheOfferOnScreen() async {
-        let model = model()
+        let model = makeModel()
         await model.open()
         await model.accept()
         #expect(model.phase == .failed(offer, L10n.Sharing.noRelay))
@@ -71,17 +71,19 @@ struct ShareAcceptModelTests {
         struct Unreachable: LocalizedError {
             var errorDescription: String? { "offline" }
         }
-        let unreachable = model(accept: { throw Unreachable() })
+        let unreachable = makeModel(accept: { throw Unreachable() })
         await unreachable.open()
         await unreachable.accept()
         #expect(unreachable.phase == .failed(offer, L10n.Sharing.relayFailed(detail: "offline")))
 
-        let notHeld = model(accept: { .refused(refusal: .notHeld) })
+        let notHeld = makeModel(accept: { .refused(refusal: .notHeld) })
         await notHeld.open()
         await notHeld.accept()
         #expect(notHeld.phase == .refused(L10n.Sharing.notHeld))
 
-        let holdFailed = model(accept: { .refused(refusal: .holdFailed(grant: "9e", detail: "disk full")) })
+        let holdFailed = makeModel(accept: {
+            .refused(refusal: .holdFailed(grant: "9e", detail: "disk full"))
+        })
         await holdFailed.open()
         await holdFailed.accept()
         #expect(holdFailed.phase == .failed(offer, L10n.Sharing.holdFailed(detail: "disk full")))
@@ -158,7 +160,7 @@ struct SharedStreamsModelTests {
     @Test
     func eachRowSaysHowItReads() {
         let now = Date(timeIntervalSince1970: 1_000)
-        let state = { SharedStreamsModel.state(of: $0, now: now) }
+        let state = { (shared: SharedStream) in SharedStreamsModel.state(of: shared, now: now) }
         #expect(state(row()) == L10n.Sharing.stateOpen)
         #expect(state(row(readable: false, revokedAt: 5)) == L10n.Sharing.stateUnreadable)
         #expect(state(row(revokedAt: 5, endsAt: 2_000_000)).hasPrefix("The owner ended"))
