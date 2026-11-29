@@ -575,13 +575,18 @@ impl Engine {
     }
 
     /// Replace the [`ANY_STREAM`] row of `share_named_streams` with the
-    /// Stream each vault-meta grant in the log names, where every one of them
-    /// opens and decodes here. Nothing to do on a vault migration 0058 found
-    /// no grant in, and on one already settled.
+    /// Stream each vault-meta grant in the log names. Nothing to do on a
+    /// vault migration 0058 found no grant in, and on one already settled.
     ///
-    /// Where one does not open, because this replica holds no key for its
-    /// sender, the row stays: the fold passes such a grant over today, and
-    /// could count it once the key arrives, with no apply to add its Stream.
+    /// A grant whose envelope or inner op does not decode is passed over: it
+    /// never opens, here or later, and the fold never counts it, so it
+    /// cannot hold the row for good. Where one decodes but this replica
+    /// holds no cert for its sender, or no key it opens under, the row
+    /// stays: the fold passes such a grant over today, and could count it
+    /// once the cert or key arrives, with no apply to add its Stream. The
+    /// next write without a logged cert tries again, and settles once
+    /// nothing is pending; every sender is checked before any grant is
+    /// opened, so a missing cert costs no decryption.
     pub(super) fn settle_share_named_streams(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
         let unsettled: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM share_named_streams WHERE stream_id = ?)",
@@ -591,17 +596,33 @@ impl Engine {
         if !unsettled {
             return Ok(());
         }
-        let logged: usize = tx.query_row(
-            "SELECT COUNT(*) FROM ops WHERE stream_id = ? AND inner_kind = ?",
-            params![&META_STREAM[..], SHARE_GRANT_KIND],
-            |r| r.get(0),
-        )?;
-        let grants = self.meta_ops(tx, &[SHARE_GRANT_KIND]).map_err(to_sql)?;
-        if grants.len() != logged {
-            return Ok(());
+        let envelopes: Vec<Vec<u8>> = {
+            let mut stmt =
+                tx.prepare("SELECT envelope FROM ops WHERE stream_id = ? AND inner_kind = ?")?;
+            let rows = stmt.query_map(params![&META_STREAM[..], SHARE_GRANT_KIND], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let signers = self.device_signing_keys(tx).map_err(to_sql)?;
+        let mut sealed = Vec::with_capacity(envelopes.len());
+        for bytes in &envelopes {
+            let Ok(env) = decode_envelope(bytes) else {
+                continue;
+            };
+            let Some(signer) = signers.get(&env.device_id) else {
+                return Ok(());
+            };
+            sealed.push((env, signer));
         }
-        for (_, op) in &grants {
-            if let InnerOp::ShareGrant(p) = op {
+        for (env, signer) in &sealed {
+            let Some(inner) = self
+                .keychain
+                .stream_keys_at(&env.stream_id, env.epoch)
+                .iter()
+                .find_map(|k| open_envelope(env, signer, Some(k)).ok())
+            else {
+                return Ok(());
+            };
+            if let Ok(InnerOp::ShareGrant(p)) = decode_inner_op(&inner) {
                 note_share_named_stream(tx, &p.grant)?;
             }
         }

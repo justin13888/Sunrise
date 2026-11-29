@@ -405,8 +405,46 @@ fn a_vault_migrated_with_a_grant_is_settled_by_its_next_write() {
     assert!(copies(&e, &db, other).is_empty());
 }
 
-/// Where a grant in the log does not open on this replica, settling leaves
-/// every Stream named: the fold could count that grant once its key lands.
+/// Log `envelope` on `db` as a vault-meta `share.grant` op this replica
+/// never applied, under a fresh op id.
+fn log_foreign_grant(db: &Db, envelope: &[u8]) {
+    db.conn()
+        .execute(
+            "INSERT INTO ops (op_id, stream_id, device_id, seq, ts_ms, envelope,
+                 inner_kind, target_kind, applied_at, received_at)
+             VALUES (X'77777777777777777777777777777777', ?, X'88888888888888888888888888888888',
+                 1, 1, ?, 'share.grant', 'person', 1, 1)",
+            params![&META_STREAM[..], envelope],
+        )
+        .unwrap();
+}
+
+/// A grant in the log that does not decode never opens, so it cannot keep
+/// every Stream named: the next write settles the set as if it were absent.
+#[test]
+fn a_grant_that_does_not_decode_does_not_hold_the_set_unsettled() {
+    let (e, mut db) = founder([1u8; 32]);
+    let shared = work_stream(&e, &mut db);
+    let other = work_stream(&e, &mut db);
+    let ada = Recipient::new(0x31);
+    e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    log_foreign_grant(&db, &[0x00]);
+    db.conn()
+        .execute_batch(
+            "DELETE FROM share_named_streams;
+             INSERT INTO share_named_streams (stream_id) VALUES (X'');",
+        )
+        .unwrap();
+
+    task_in(&e, &mut db, other, "elsewhere");
+    assert_eq!(named(&db), vec![shared.bytes().to_vec()]);
+    assert!(copies(&e, &db, other).is_empty());
+}
+
+/// Where a grant in the log does not open on this replica, because it holds
+/// no cert for its sender, settling leaves every Stream named: the fold
+/// could count that grant once the cert lands.
 #[test]
 fn a_grant_that_does_not_open_keeps_every_stream_named() {
     let (e, mut db) = founder([1u8; 32]);
@@ -415,15 +453,20 @@ fn a_grant_that_does_not_open_keeps_every_stream_named() {
     let ada = Recipient::new(0x31);
     e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
         .unwrap();
-    db.conn()
-        .execute(
-            "INSERT INTO ops (op_id, stream_id, device_id, seq, ts_ms, envelope,
-                 inner_kind, target_kind, applied_at, received_at)
-             VALUES (X'77777777777777777777777777777777', ?, X'88888888888888888888888888888888',
-                 1, 1, X'00', 'share.grant', 'person', 1, 1)",
+    let (stranger, mut sdb) = founder([2u8; 32]);
+    let theirs = work_stream(&stranger, &mut sdb);
+    stranger
+        .share_stream(&mut sdb, theirs, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    let envelope: Vec<u8> = sdb
+        .conn()
+        .query_row(
+            "SELECT envelope FROM ops WHERE stream_id = ? AND inner_kind = 'share.grant'",
             params![&META_STREAM[..]],
+            |r| r.get(0),
         )
         .unwrap();
+    log_foreign_grant(&db, &envelope);
     db.conn()
         .execute_batch(
             "DELETE FROM share_named_streams;
