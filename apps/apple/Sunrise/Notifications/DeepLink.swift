@@ -11,7 +11,7 @@ import Foundation
 ///
 /// Two of the cases are the views issue #9 asks a notification to open into.
 /// They are not in the doc's list because they did not exist when it was
-/// written; the rest are its list, minus the one noted on ``init(url:)``.
+/// written; the rest are its list.
 enum DeepLink: Equatable, Sendable {
     /// `sunrise://morning` — the morning summary.
     case morningSummary
@@ -38,22 +38,30 @@ enum DeepLink: Equatable, Sendable {
     case devices
     /// `sunrise://settings/security` — the recovery code, from its alert.
     case security
+    /// `sunrise://share/<token>` — a Stream another account shared with this
+    /// one, which the accept sheet opens. The token as the link carries it:
+    /// it holds the relay grant's claim token, a credential, so it is never
+    /// logged.
+    case share(token: String)
 
     /// The scheme, lowercase. Registered in `apps/apple/project.yml`.
     static let scheme = "sunrise"
 
     /// Parse a URL, or refuse it.
-    ///
-    /// One documented shape is deliberately **not** parsed:
-    /// `sunrise://share/<token>`. Sharing is deferred by ADR-0020, so
-    /// there is no grant this app could resolve a token against — and a
-    /// parser case whose router arm does nothing is a link that silently
-    /// fails rather than one that is honestly ignored.
     init?(url: URL) {
         guard url.scheme?.lowercased() == Self.scheme,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               // `sunrise://morning` puts "morning" in `host`, not in `path`.
               let route = parts.host?.lowercased() else { return nil }
+        // A share link's token is read by the client layer's own parser
+        // (`links::ShareLink`), which every client shares: its version byte,
+        // its head and the grant it carries are checked there, not
+        // approximated here.
+        if route == "share" {
+            guard case let .share(token)? = parseDeepLink(url: url.absoluteString) else { return nil }
+            self = .share(token: token)
+            return
+        }
         // These routes take at most one path segment.
         let segments = parts.path
             .split(separator: "/", omittingEmptySubsequences: true)
@@ -138,6 +146,9 @@ enum DeepLink: Equatable, Sendable {
         case .security:
             parts.host = "settings"
             parts.path = "/security"
+        case let .share(token):
+            parts.host = "share"
+            parts.path = "/\(token)"
         }
         return parts.url
     }
@@ -168,13 +179,14 @@ enum DeepLink: Equatable, Sendable {
     /// task from a notification button must not drag a window forward, which
     /// is what `docs/07-clients/interaction-patterns.md` means by "translates
     /// to a CRDT op without opening UI when possible". `nil` too for the links
-    /// that open a ``sheet``.
+    /// that open a ``sheet``, and for a share, whose accept sheet the window
+    /// presents over whatever it shows (``AppSurfaces/pendingShare``).
     var destination: Destination? {
         switch self {
         case .morningSummary: .morning
         case .endOfDayPlan: .evening
         case .upcoming: .calendar
-        case .capture, .triage, .sync, .devices, .security: nil
+        case .capture, .triage, .sync, .devices, .security, .share: nil
         case let .entity(id): Self.home(of: id)
         case let .task(_, action): action == .open ? .list(.todayAll) : nil
         case .focus: .focus
@@ -196,7 +208,7 @@ enum DeepLink: Equatable, Sendable {
         case let .entity(id): id
         case let .task(id, action): action == .open ? id : nil
         case .morningSummary, .endOfDayPlan, .capture, .focus,
-             .triage, .upcoming, .sync, .devices, .security: nil
+             .triage, .upcoming, .sync, .devices, .security, .share: nil
         }
     }
 

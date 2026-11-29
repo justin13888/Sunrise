@@ -56,6 +56,21 @@ struct RootView: View {
                             // inherit the old one's.
                             await surfaces.startRoutineTimer()
                         }
+                        // A share link's accept sheet, over the open vault on
+                        // either platform. Here rather than with `onOpenURL`
+                        // below: a link that arrives while the vault is
+                        // locked waits for the unlock, because opening a
+                        // grant needs the vault's identity key.
+                        .sheet(item: Binding(
+                            get: { surfaces.pendingShare },
+                            set: { surfaces.pendingShare = $0 }
+                        )) { invite in
+                            if let calls = session.shareCalls() {
+                                ShareAcceptView(invite: invite, calls: calls) {
+                                    surfaces.pendingShare = nil
+                                }
+                            }
+                        }
                 }
             case let .failed(message):
                 // A vault that would not open for a reason the core names
@@ -109,7 +124,9 @@ struct RootView: View {
         // to deliver it, which is exactly what a tapped reminder should do.
         //
         // Anything the parser refuses is dropped in silence, per
-        // `docs/07-clients/interaction-patterns.md`.
+        // `docs/07-clients/interaction-patterns.md`. A share link the parser
+        // reads but this account cannot open is not: the accept sheet says
+        // why, because the person holding it has someone to ask.
         .onOpenURL { url in
             guard let link = DeepLink(url: url) else { return }
             surfaces.open(link)
