@@ -82,7 +82,7 @@ use crate::control_op::{
 };
 use crate::inner_op::{decode_inner_op, InnerOp};
 use crate::keychain::KeychainError;
-use rusqlite::{params_from_iter, Connection, Transaction};
+use rusqlite::{params, params_from_iter, Connection, Transaction};
 use std::collections::BTreeMap;
 use sunrise_cbor::hlc::Hlc;
 use sunrise_crypto::op_envelope::open_envelope;
@@ -219,6 +219,36 @@ impl Refusal {
 /// domain hold the account's own state, never a Stream a Person reads.
 pub(super) fn unshareable(stream_id: &[u8; 16]) -> bool {
     *stream_id == META_STREAM || *stream_id == PRIVATE_DOMAIN_BYTES
+}
+
+/// The `share_named_streams` row that stands for every Stream: written by
+/// migration 0058 where the log already held a grant it could not read, and
+/// replaced by [`Engine::settle_share_named_streams`].
+const ANY_STREAM: &[u8] = &[];
+
+/// Add the Stream `grant` names to `share_named_streams`, whether or not the
+/// share fold believes it: the set is a superset of the Streams with a share
+/// in force (migration 0058). A grant that does not decode names nothing,
+/// and the fold never counts one.
+pub(super) fn note_share_named_stream(conn: &Connection, grant: &[u8]) -> rusqlite::Result<()> {
+    let Ok(grant) = decode_share_grant(grant) else {
+        return Ok(());
+    };
+    conn.execute(
+        "INSERT OR IGNORE INTO share_named_streams (stream_id) VALUES (?)",
+        params![&grant.terms().stream_id[..]],
+    )?;
+    Ok(())
+}
+
+/// Whether a share grant in the log may name `stream_id`. Where it says no,
+/// the Stream has no share in force and the share fold need not run.
+pub(super) fn share_may_name(conn: &Connection, stream_id: &[u8; 16]) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM share_named_streams WHERE stream_id IN (?, ?))",
+        params![&stream_id[..], ANY_STREAM],
+        |r| r.get(0),
+    )
 }
 
 impl Engine {
@@ -544,6 +574,44 @@ impl Engine {
         Ok(ops)
     }
 
+    /// Replace the [`ANY_STREAM`] row of `share_named_streams` with the
+    /// Stream each vault-meta grant in the log names, where every one of them
+    /// opens and decodes here. Nothing to do on a vault migration 0058 found
+    /// no grant in, and on one already settled.
+    ///
+    /// Where one does not open, because this replica holds no key for its
+    /// sender, the row stays: the fold passes such a grant over today, and
+    /// could count it once the key arrives, with no apply to add its Stream.
+    pub(super) fn settle_share_named_streams(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        let unsettled: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM share_named_streams WHERE stream_id = ?)",
+            params![ANY_STREAM],
+            |r| r.get(0),
+        )?;
+        if !unsettled {
+            return Ok(());
+        }
+        let logged: usize = tx.query_row(
+            "SELECT COUNT(*) FROM ops WHERE stream_id = ? AND inner_kind = ?",
+            params![&META_STREAM[..], SHARE_GRANT_KIND],
+            |r| r.get(0),
+        )?;
+        let grants = self.meta_ops(tx, &[SHARE_GRANT_KIND]).map_err(to_sql)?;
+        if grants.len() != logged {
+            return Ok(());
+        }
+        for (_, op) in &grants {
+            if let InnerOp::ShareGrant(p) = op {
+                note_share_named_stream(tx, &p.grant)?;
+            }
+        }
+        tx.execute(
+            "DELETE FROM share_named_streams WHERE stream_id = ?",
+            params![ANY_STREAM],
+        )?;
+        Ok(())
+    }
+
     /// The shares of `stream_id` in force, as [`Self::stream_shares`] lists
     /// them, read inside a transaction.
     pub(super) fn stream_shares_on(
@@ -684,6 +752,10 @@ impl Engine {
         sender: &[u8; 16],
         now_ms: u64,
     ) -> rusqlite::Result<()> {
+        // Before the fold's judgement, which may change as the chain and the
+        // bounds this replica holds do: the set must hold every Stream a
+        // grant could come to count for.
+        note_share_named_stream(tx, &p.grant)?;
         let chain = self.chain_identities(tx)?;
         match self.believe_share_grant(tx, &chain, p, sender)? {
             Ok(grant) => {
