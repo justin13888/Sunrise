@@ -24,6 +24,7 @@ mod replay_ledger;
 mod scheduling;
 mod session;
 mod session_end;
+mod shared_streams;
 mod snapshot_recovery;
 
 use super::{

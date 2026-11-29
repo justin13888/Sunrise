@@ -3,7 +3,8 @@
 
 use std::collections::HashSet;
 
-use crate::core::Core;
+use crate::bytes::hex_short;
+use crate::core::{Core, SharedSubscription};
 use crate::events::DomainEvent;
 use sunrise_cbor::version::{CRYPTO_SUITE_V, DOC_SCHEMA_FLOOR, DOC_SCHEMA_V, WIRE_PROTO_V};
 use sunrise_id::EntityKind;
@@ -72,8 +73,7 @@ pub(super) fn encode_hello(h: &Hello) -> Result<Vec<u8>, ()> {
 /// relay replaces the session's stream set with the one named here, and
 /// replays only what the cursors do not already cover.
 pub(crate) fn encode_subscribe_all(core: &Core) -> Result<Vec<u8>, ()> {
-    let entries = core.sync_subscribe_entries().map_err(|_| ())?;
-    encode_subscribe(entries)
+    SubscribeSet::of(core, &HashSet::new())?.encode_recorded(core)
 }
 
 /// A `Subscribe` for the whole of `subscribed`: every stream the vault knows,
@@ -92,25 +92,93 @@ pub(super) fn encode_subscribe_session(
     core: &Core,
     subscribed: &HashSet<[u8; 16]>,
 ) -> Result<Vec<u8>, ()> {
-    let mut entries = core.sync_subscribe_entries().map_err(|_| ())?;
-    let listed: HashSet<[u8; 16]> = entries.iter().map(|e| e.stream_id).collect();
-    let mut unlisted: Vec<[u8; 16]> = subscribed
-        .iter()
-        .filter(|s| !listed.contains(*s))
-        .copied()
-        .collect();
-    unlisted.sort_unstable();
-    entries.extend(unlisted.into_iter().map(|stream_id| SubscribeEntry {
-        grant: None,
-        cursors: Vec::new(),
-        stream_id,
-    }));
-    encode_subscribe(entries)
+    SubscribeSet::of(core, subscribed)?.encode_recorded(core)
 }
 
-fn encode_subscribe(streams: Vec<SubscribeEntry>) -> Result<Vec<u8>, ()> {
-    let bytes = SubscribePayload { streams }.encode().map_err(|_| ())?;
-    encode_frame(MsgKind::Subscribe, FrameFlags::EMPTY, &bytes).map_err(|_| ())
+/// What one `Subscribe` names: the account's own streams, and beside them
+/// every held share a session reads through its relay grant (#1341).
+pub(crate) struct SubscribeSet {
+    /// Every stream the vault knows, with its cursors, then any stream the
+    /// session took on that the vault does not list yet, from the start.
+    pub(crate) own: Vec<SubscribeEntry>,
+    /// The held shares, each naming its grant, none of them with an id in
+    /// `own` and no two with one id.
+    pub(crate) shares: Vec<SharedSubscription>,
+}
+
+impl SubscribeSet {
+    /// The set for a session that has taken on `subscribed`.
+    ///
+    /// A share whose Stream id is one of the account's own is left out, and
+    /// so is a second share of an id already named: the relay refuses a set
+    /// naming a granted stream's id twice, and its frames would not say
+    /// which of the two they were. Each is said once per driver
+    /// (`sync.share.skipped`).
+    pub(crate) fn of(core: &Core, subscribed: &HashSet<[u8; 16]>) -> Result<Self, ()> {
+        let mut own = core.sync_subscribe_entries().map_err(|_| ())?;
+        let listed: HashSet<[u8; 16]> = own.iter().map(|e| e.stream_id).collect();
+        let mut unlisted: Vec<[u8; 16]> = subscribed
+            .iter()
+            .filter(|s| !listed.contains(*s))
+            .copied()
+            .collect();
+        unlisted.sort_unstable();
+        own.extend(unlisted.into_iter().map(|stream_id| SubscribeEntry {
+            grant: None,
+            cursors: Vec::new(),
+            stream_id,
+        }));
+        let mut named: HashSet<[u8; 16]> = own.iter().map(|e| e.stream_id).collect();
+        let mut shares = Vec::new();
+        for share in core.sync_shared_subscriptions().map_err(|_| ())? {
+            let stream = share.entry.stream_id;
+            if !named.insert(stream) {
+                if core
+                    .sync_live()
+                    .first_collision(share.granter_identity_id, stream)
+                {
+                    tracing::warn!(
+                        ev = "sync.share.skipped",
+                        stream_h = hex_short(&stream),
+                        "a Stream shared with this account has the id of one this session already reads, so sync does not read the share"
+                    );
+                }
+                continue;
+            }
+            shares.push(share);
+        }
+        Ok(Self { own, shares })
+    }
+
+    /// A `Subscribe` naming the own streams and `shares`.
+    pub(crate) fn encode_with(&self, shares: &[SharedSubscription]) -> Result<Vec<u8>, ()> {
+        let streams = self
+            .own
+            .iter()
+            .cloned()
+            .chain(shares.iter().map(|s| s.entry.clone()))
+            .collect();
+        let bytes = SubscribePayload { streams }.encode().map_err(|_| ())?;
+        encode_frame(MsgKind::Subscribe, FrameFlags::EMPTY, &bytes).map_err(|_| ())
+    }
+
+    /// The whole set's `Subscribe`, recording its shares as the ones the
+    /// session reads: a frame on one of their ids is applied in the share's
+    /// replica from now on.
+    pub(crate) fn encode_recorded(&self, core: &Core) -> Result<Vec<u8>, ()> {
+        let frame = self.encode_with(&self.shares)?;
+        record_granted(core, &self.shares);
+        Ok(frame)
+    }
+}
+
+/// Record `shares` as the ones the relay now serves the session.
+pub(crate) fn record_granted(core: &Core, shares: &[SharedSubscription]) {
+    core.sync_live().set_granted(
+        shares
+            .iter()
+            .map(|s| (s.entry.stream_id, s.granter_identity_id)),
+    );
 }
 
 /// Queue a `Subscribe` when a delivery just taught this device about a Stream,

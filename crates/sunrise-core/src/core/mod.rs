@@ -736,6 +736,12 @@ impl Core {
         self.sync_shared.last_refusal()
     }
 
+    /// The driver's live state: what a `Subscribe` built from this core
+    /// records it named, read where a frame for one of those Streams lands.
+    pub(crate) fn sync_live(&self) -> &SyncShared {
+        &self.sync_shared
+    }
+
     /// Mark the core closed; subsequent submit/query calls fail with
     /// [`CoreError::Closed`]. Signals the sync driver (if running) to stop and
     /// joins it, then drops the vault lock when this `Core` drops.
@@ -1696,6 +1702,7 @@ mod snapshot;
 
 pub use share::ReceivedShare;
 pub use shared_read::{SharedPending, SharedRead, SharedStreamReader};
+pub(crate) use shared_replica::SharedSubscription;
 pub use shared_replica::{AcceptedStream, SharedApplied};
 
 pub use place::TaskPlaceStatus;
