@@ -365,7 +365,10 @@ impl Core {
         loop {
             let mut released = false;
             for (device_id, seq, envelope) in waiting_envelopes(db, key)? {
-                match self.read_held(db, reader, held, &envelope, now_ms) {
+                // A refusal is the envelope's, whether reading it or applying
+                // what it read refused it, so both drop it the same way: one
+                // left waiting would fail every later landing that re-reads it.
+                let outcome = match self.read_held(db, reader, held, &envelope, now_ms) {
                     Ok((SharedRead::Pending(_), _)) => continue,
                     Ok((SharedRead::Expired, _)) => return Ok(applied),
                     Ok((read, opened)) => {
@@ -375,8 +378,12 @@ impl Core {
                         ) {
                             save_reader(db, key, reader)?;
                         }
-                        applied += Self::apply_opened(replica, opened, &envelope, now_ms)?;
+                        Self::apply_opened(replica, opened, &envelope, now_ms)
                     }
+                    Err(e) => Err(e),
+                };
+                match outcome {
+                    Ok(n) => applied += n,
                     Err(e) if is_refusal(&e) => {
                         tracing::warn!(
                             ev = "core.share.waiting_refused",

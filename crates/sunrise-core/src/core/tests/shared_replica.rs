@@ -172,6 +172,53 @@ async fn a_recipient_applies_the_owners_tasks_in_a_replica_of_its_own() {
     assert_eq!(accepted[0].grant_revoked_at_ms, None);
 }
 
+/// `envelope` with one byte of its signature flipped: it decodes as the
+/// original does, and verifies under nobody's key.
+fn forged(envelope: &[u8]) -> Vec<u8> {
+    let sig = sunrise_crypto::decode_envelope(envelope).unwrap().sig;
+    let at = envelope
+        .windows(sig.len())
+        .position(|w| w == sig)
+        .expect("the signature is in the bytes");
+    let mut out = envelope.to_vec();
+    out[at] ^= 0x01;
+    out
+}
+
+/// An envelope kept waiting on its writer's cert that is refused once the
+/// cert lands, here a forgery, is dropped: the landing succeeds, nothing of
+/// the forgery reaches the replica, and the real envelope still applies.
+#[tokio::test]
+async fn a_waiting_envelope_refused_when_read_again_is_dropped() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (owner, recipient) = (account(da.path()).await, account(db.path()).await);
+    let s = stream(&owner, "Garden").await;
+    task(&owner, s, "real").await;
+    share_and_accept(&owner, s, &recipient, None);
+    let envs = envelopes(&owner, s);
+
+    let first = recipient
+        .apply_shared_envelope(owner.identity_id(), *s.bytes(), &forged(&envs[0]))
+        .unwrap();
+    assert!(matches!(
+        first.read,
+        SharedRead::Pending(SharedPending::UnknownWriter { .. })
+    ));
+    assert_eq!(rows(&recipient, "shared_stream_pending"), 1);
+
+    let cert = recipient
+        .apply_shared_envelope(owner.identity_id(), *s.bytes(), &envs[1])
+        .unwrap();
+    assert!(matches!(cert.read, SharedRead::WriterCert { .. }));
+    assert_eq!((cert.applied, cert.waiting), (1, 0), "the cert alone");
+    assert_eq!(rows(&recipient, "shared_stream_pending"), 0);
+    assert!(titles(&recipient, &owner, s).is_empty());
+    assert_eq!(recipient.accepted_streams().unwrap()[0].ops_applied, 1);
+
+    assert_eq!(apply_all(&recipient, &owner, s, &envs[..1]), 1);
+    assert_eq!(titles(&recipient, &owner, s), vec!["real"]);
+}
+
 /// What the reader believes outlives the vault's close: after a reopen, an
 /// op of a writer already believed applies at once.
 #[tokio::test]
