@@ -521,7 +521,7 @@ fn save_reader(db: &Db, key: ShareKey, reader: &SharedStreamReader) -> rusqlite:
 /// whole until the cert lands, and an envelope at an epoch from before the
 /// share never reads at all. 4096 covers a Stream with that much history at
 /// one epoch. Overflow evicts the oldest, for `DEFERRED_TOTAL_CAP`'s reasons
-/// in `engine::sync`: junk is pushed out again by ordinary traffic.
+/// in `engine::deferred`: junk is pushed out again by ordinary traffic.
 pub(crate) const SHARED_WAITING_PER_SHARE_CAP: i64 = 4096;
 
 /// How many envelopes every share together may keep waiting: four full
@@ -529,7 +529,7 @@ pub(crate) const SHARED_WAITING_PER_SHARE_CAP: i64 = 4096;
 pub(crate) const SHARED_WAITING_TOTAL_CAP: i64 = 16_384;
 
 /// How long a waiting envelope is kept, on this account's clock, before it is
-/// swept away: thirty days, as `DEFERRED_TTL_MS` in `engine::sync`. One that
+/// swept away: thirty days, as `DEFERRED_TTL_MS` in `engine::deferred`. One that
 /// waits this long waits on a cert or a key that is not coming, most often
 /// an epoch from before the share or one after its recipient was revoked.
 pub(crate) const SHARED_WAITING_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;

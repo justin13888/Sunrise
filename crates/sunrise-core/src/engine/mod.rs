@@ -64,6 +64,7 @@ mod compaction;
 mod conflicts;
 mod context;
 mod day_schedule;
+mod deferred;
 mod export;
 mod features;
 mod focus;
