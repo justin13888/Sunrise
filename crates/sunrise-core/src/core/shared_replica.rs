@@ -286,23 +286,12 @@ impl Core {
             )?;
         }
         self.shared_replicas.lock().remove(&key);
-        let path = self.replica_path(key);
-        for file in [
-            path.clone(),
-            path.with_extension("db-wal"),
-            path.with_extension("db-shm"),
-        ] {
-            match std::fs::remove_file(&file) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    tracing::warn!(
-                        ev = "core.share.replica_remove_failed",
-                        cause = %e,
-                        "a removed share's replica file could not be deleted"
-                    );
-                }
-            }
+        if let Err(e) = Db::remove_files(&self.replica_path(key)) {
+            tracing::warn!(
+                ev = "core.share.replica_remove_failed",
+                cause = %e,
+                "a removed share's replica file could not be deleted"
+            );
         }
         Ok(())
     }
@@ -324,11 +313,8 @@ impl Core {
     ) -> Result<&'a mut Db, CoreError> {
         if let std::collections::hash_map::Entry::Vacant(slot) = replicas.entry(key) {
             let path = self.replica_path(key);
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| {
-                    EngineError::Invalid(format!("the shared replica's folder: {e}"))
-                })?;
-            }
+            Db::create_parent_dir(&path)
+                .map_err(|e| EngineError::Invalid(format!("the shared replica's folder: {e}")))?;
             slot.insert(self.engine.keychain().open_share_replica(&path)?);
         }
         Ok(replicas
