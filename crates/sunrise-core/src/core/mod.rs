@@ -163,6 +163,10 @@ pub struct Core {
     /// Memory only: emptied at shutdown, so a reopened vault answers
     /// `PLAN_UNKNOWN` and the client previews again.
     plans: Mutex<planner::PlanCache>,
+    /// The replica of each shared Stream this account reads, by
+    /// `(granter_identity_id, stream_id)`, opened on first use
+    /// (`shared_replica.rs`, ADR-0076 §3). Locked after `db`, never before.
+    shared_replicas: Mutex<shared_replica::Replicas>,
     closed: Mutex<bool>,
 }
 
@@ -386,6 +390,7 @@ impl Core {
             reader_clock,
             place_presence: Mutex::new(sunrise_domain::Presence::new()),
             plans: Mutex::new(planner::PlanCache::default()),
+            shared_replicas: Mutex::new(std::collections::HashMap::new()),
             closed: Mutex::new(false),
         };
         // ADR-0053 §5: eviction runs at launch. A cache over its limit is not
@@ -775,6 +780,7 @@ impl Core {
         *self.closed.lock() = true;
         self.place_presence.lock().clear();
         self.plans.lock().clear();
+        self.shared_replicas.lock().clear();
         self.sync_shared.request_shutdown();
         let handle = self.sync_handle.lock().take();
         if let Some(h) = handle {
@@ -1681,10 +1687,12 @@ mod repair;
 mod share;
 mod share_records;
 mod shared_read;
+mod shared_replica;
 mod snapshot;
 
 pub use share::ReceivedShare;
 pub use shared_read::{SharedPending, SharedRead, SharedStreamReader};
+pub use shared_replica::{AcceptedStream, SharedApplied};
 
 pub use place::TaskPlaceStatus;
 pub use planner::{PlanCommitResult, PlanUndoResult, PLAN_CACHE_SIZE};

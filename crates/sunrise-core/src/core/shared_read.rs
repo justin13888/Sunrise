@@ -21,15 +21,16 @@
 //! ([`SharedRead::Expired`]), whatever the relay sends.
 //!
 //! [`SharedStreamReader`] is what a recipient believes about one shared
-//! Stream, kept in memory by its caller. Applying what it reads, in a
-//! replica of the recipient's own (ADR-0076 §3), is not built here: an op
-//! read is reported, not materialized.
+//! Stream, kept in memory by its caller. [`Core::read_shared_envelope`]
+//! reports an op and materializes nothing; `Core::apply_shared_envelope`
+//! (`shared_replica.rs`) keeps the reader in the vault and applies what it
+//! reads in a replica of the recipient's own (ADR-0076 §3).
 
 use super::{Core, CoreError};
 use crate::control_op::{StreamShareGrantPayload, StreamWriterCertPayload};
 use crate::engine::EngineError;
 use crate::inner_op::{decode_inner_op, InnerOp, InnerOpError};
-use crate::keychain::{held_shares, HoldShareKey, KeychainError};
+use crate::keychain::{held_shares, HeldShare, HoldShareKey, KeychainError};
 use std::collections::BTreeMap;
 use sunrise_crypto::{
     decode_envelope, decode_share_grant, identity_id_from_pub, open_envelope_unverified,
@@ -84,6 +85,10 @@ pub enum SharedRead {
     /// The share has expired on this account's clock, and nothing of it is
     /// read.
     Expired,
+    /// The relay ended reading through the share's relay grant
+    /// (`RELAY_GRANT_REVOKED`), and nothing more of it is read
+    /// (`Core::apply_shared_envelope` alone answers it).
+    GrantRevoked,
 }
 
 /// What an envelope of a shared Stream waits for.
@@ -187,6 +192,56 @@ impl SharedStreamReader {
     }
 }
 
+impl SharedStreamReader {
+    /// A reader believing `identities` and `writers` already, as a caller
+    /// that kept them restores it.
+    pub(super) fn restored(
+        granter_id_s_pub: [u8; 32],
+        stream_id: [u8; 16],
+        identities: impl IntoIterator<Item = Identity>,
+        writers: impl IntoIterator<Item = ([u8; 16], [u8; 32])>,
+    ) -> Self {
+        let mut reader = Self::new(granter_id_s_pub, stream_id);
+        reader.identities.extend(identities);
+        reader.writers.extend(writers);
+        reader
+    }
+
+    /// Every identity of the owner's it believes, granter's included.
+    pub(super) fn identities(&self) -> impl Iterator<Item = (&[u8; 16], &[u8; 32])> {
+        self.identities.iter()
+    }
+
+    /// Every writer whose cert it believes, with the key the cert names.
+    pub(super) fn writers(&self) -> impl Iterator<Item = (&[u8; 16], &[u8; 32])> {
+        self.writers.iter()
+    }
+}
+
+/// An op of the owner's that read: its envelope and what it opened to.
+#[derive(Debug)]
+pub(super) struct OpenedOp {
+    pub(super) env: OpEnvelope,
+    pub(super) inner: InnerOp,
+}
+
+/// The share `reader` follows, as `held_share_keys` holds it.
+fn held_share_of(
+    db: &sunrise_storage::Db,
+    reader: &SharedStreamReader,
+) -> Result<HeldShare, CoreError> {
+    held_shares(db)?
+        .into_iter()
+        .find(|h| {
+            h.granter_identity_id == reader.granter_identity_id && h.stream_id == reader.stream_id
+        })
+        .ok_or_else(|| {
+            CoreError::Engine(EngineError::Invalid(
+                "no share of the Stream is held from that granter".into(),
+            ))
+        })
+}
+
 /// A shared Stream's envelope that does not read, as the engine names one.
 fn invalid(why: impl Into<String>) -> CoreError {
     CoreError::Engine(EngineError::RemoteOpInvalid(why.into()))
@@ -213,19 +268,23 @@ impl Core {
         self.ensure_open()?;
         let now_ms = self.now_ms();
         let db = self.db.lock();
-        let held = held_shares(&db)?
-            .into_iter()
-            .find(|h| {
-                h.granter_identity_id == reader.granter_identity_id
-                    && h.stream_id == reader.stream_id
-            })
-            .ok_or_else(|| {
-                CoreError::Engine(EngineError::Invalid(
-                    "no share of the Stream is held from that granter".into(),
-                ))
-            })?;
+        let held = held_share_of(&db, reader)?;
+        Ok(self.read_held(&db, reader, &held, envelope, now_ms)?.0)
+    }
+
+    /// [`Self::read_shared_envelope`] of `held`, under the account's locked
+    /// `db`, returning beside what it read the envelope and its opened op
+    /// where it read as an op of a kind this build knows.
+    pub(super) fn read_held(
+        &self,
+        db: &sunrise_storage::Db,
+        reader: &mut SharedStreamReader,
+        held: &HeldShare,
+        envelope: &[u8],
+        now_ms: u64,
+    ) -> Result<(SharedRead, Option<OpenedOp>), CoreError> {
         if held.expires_at_ms.is_some_and(|at| now_ms >= at) {
-            return Ok(SharedRead::Expired);
+            return Ok((SharedRead::Expired, None));
         }
         let env = decode_envelope(envelope).map_err(|e| invalid(format!("decode: {e}")))?;
         if env.stream_id != reader.stream_id {
@@ -233,15 +292,14 @@ impl Core {
         }
         let keychain = self.engine.keychain();
         let Some(key) = keychain.held_share_key(
-            &db,
+            db,
             &reader.granter_identity_id,
             &reader.stream_id,
             env.epoch,
         )?
         else {
-            return Ok(SharedRead::Pending(SharedPending::NoKey {
-                epoch: env.epoch,
-            }));
+            let read = SharedRead::Pending(SharedPending::NoKey { epoch: env.epoch });
+            return Ok((read, None));
         };
         // The AEAD tag authenticates the payload to a holder of the key; the
         // signature, checked before anything is believed or reported, says
@@ -255,30 +313,34 @@ impl Core {
             Err(e) => return Err(invalid(format!("inner op: {e}"))),
         };
         if let Some(InnerOp::StreamWriterCert(p)) = &inner {
-            return reader.believe_cert(&env, p).map_err(invalid);
+            return Ok((reader.believe_cert(&env, p).map_err(invalid)?, None));
         }
         let Some(signer) = reader.writers.get(&env.device_id).copied() else {
-            return Ok(SharedRead::Pending(SharedPending::UnknownWriter {
+            let read = SharedRead::Pending(SharedPending::UnknownWriter {
                 device_id: env.device_id,
-            }));
+            });
+            return Ok((read, None));
         };
         verify_envelope(&env, &signer).map_err(|e| invalid(format!("verify: {e}")))?;
         let Some(inner) = inner else {
-            return Ok(SharedRead::Op {
+            let read = SharedRead::Op {
                 device_id: env.device_id,
                 seq: env.seq,
                 kind: "unknown",
-            });
+            };
+            return Ok((read, None));
         };
         let InnerOp::StreamShareGrant(p) = &inner else {
-            return Ok(SharedRead::Op {
+            let read = SharedRead::Op {
                 device_id: env.device_id,
                 seq: env.seq,
                 kind: inner.inner_kind(),
-            });
+            };
+            return Ok((read, Some(OpenedOp { env, inner })));
         };
         let relay_grant_id = held.relay_grant_ids.first().copied().unwrap_or_default();
-        self.hold_grant_copy(&db, reader, p, relay_grant_id, now_ms)
+        let read = self.hold_grant_copy(db, reader, p, relay_grant_id, now_ms)?;
+        Ok((read, None))
     }
 
     /// Open the grant copy `p` read from `reader`'s Stream, if it is to this

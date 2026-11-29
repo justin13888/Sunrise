@@ -92,6 +92,7 @@ mod routine;
 mod saved_view;
 mod search;
 mod share_grant;
+mod shared_replica;
 mod shared_stream;
 mod shift;
 mod snapshot;
@@ -130,6 +131,7 @@ pub use self::rebuild::RebuildReport;
 pub(crate) use self::revocation::{adopt_sponsor_read_bounds, read_bounds_for_pairing};
 pub use self::search::SearchReindex;
 pub use self::share_grant::{EndedShare, ShareEnd, StreamShare};
+pub(crate) use self::shared_replica::ReplicaApply;
 pub use self::snapshot::{SnapshotApplied, StreamRecord, SNAPSHOT_FORMAT_V};
 
 /// Vault-meta op-log stream id: 16 zero bytes.

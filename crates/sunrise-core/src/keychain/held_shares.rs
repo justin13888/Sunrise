@@ -220,6 +220,22 @@ pub(crate) fn drop_held_share(
     )
 }
 
+impl Keychain {
+    /// Open (or create) the replica of a shared Stream at `path`, keyed by
+    /// this vault's root as the vault itself is (ADR-0076 §3). The root never
+    /// leaves the keychain; the replica is a vault database of the account's
+    /// schema that holds nothing of the account's.
+    ///
+    /// # Errors
+    /// As [`Db::open`].
+    pub(crate) fn open_share_replica(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<Db, sunrise_storage::DbError> {
+        Db::open(path, &self.vault_root)
+    }
+}
+
 /// A time for an `INTEGER` column: SQLite's integers are signed.
 fn clamp_ms(ms: u64) -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX)

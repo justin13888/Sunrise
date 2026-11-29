@@ -54,6 +54,9 @@ impl Core {
             &key,
             self.rng(),
         )?;
+        // What reading the share through its relay grant verifies against
+        // (ADR-0076 §1): `held_share_keys` keeps only the identity's hash.
+        Self::keep_share_reader(&db, granter_id_s_pub, &share.stream_id)?;
         Ok(share)
     }
 
@@ -72,7 +75,8 @@ impl Core {
     /// Drop every key held for the owner's `stream_id` from
     /// `granter_identity_id`: the recipient's side of a decline. Withdrawing
     /// the relay grants the share records ([`HeldShare::relay_grant_ids`])
-    /// is the caller's, first. Returns whether anything was held.
+    /// is the caller's, first. The share's reader and its replica go with
+    /// the keys (`shared_replica.rs`). Returns whether anything was held.
     ///
     /// # Errors
     /// [`CoreError::Closed`] after close; storage failures.
@@ -84,6 +88,9 @@ impl Core {
         self.ensure_open()?;
         let db = self.db.lock();
         let dropped = drop_held_share(&db, &granter_identity_id, &stream_id)?;
+        // And everything read through it: a decline is how a person removes
+        // a share, and what was applied stays only until then (ADR-0076 §4).
+        self.forget_share_replica(&db, granter_identity_id, stream_id)?;
         Ok(dropped > 0)
     }
 
