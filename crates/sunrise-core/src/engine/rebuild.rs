@@ -203,6 +203,9 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         // carries either.
         ("held_share_keys", Source),
         ("share_relay_grants", Source),
+        // Every Stream a share grant in the log named: a control-op fold the
+        // entity refold never writes, so a rebuild must not clear it.
+        ("share_named_streams", Source),
         // What this account believes about each shared Stream it reads, and
         // the envelopes of one still waiting: read off the owner's channel,
         // never this account's op log.

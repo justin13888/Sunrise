@@ -700,7 +700,14 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// believes about each shared Stream it reads and the envelopes of one still
 /// waiting on a cert or a key. All four start empty; no row is rewritten and
 /// no projection moves.
-pub const STORAGE_V: u16 = 57;
+///
+/// `58` is migration `0058_ops_by_stream_inner_kind.sql` (#1339): the index
+/// `ops_by_stream_inner_kind` on `ops (stream_id, inner_kind)`, and
+/// `share_named_streams`, every Stream id a share grant in the log has named,
+/// which starts with one empty-blob row meaning "any Stream" where the log
+/// already holds a grant. No row is otherwise rewritten and no projection
+/// moves.
+pub const STORAGE_V: u16 = 58;
 
 #[cfg(test)]
 mod tests;
