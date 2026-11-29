@@ -7,7 +7,10 @@
 //! and the writer certs it believes, live in `shared_stream_readers`,
 //! `shared_stream_identities` and `shared_stream_writers`, keyed by the share
 //! as `held_share_keys` is. An envelope that waits on a cert or a key is kept
-//! in `shared_stream_pending` and read again when one lands.
+//! in `shared_stream_pending` and read again when one lands, within a cap
+//! per share and across every share, and for thirty days at most
+//! ([`SHARED_WAITING_PER_SHARE_CAP`], [`SHARED_WAITING_TOTAL_CAP`],
+//! [`SHARED_WAITING_TTL_MS`]).
 //!
 //! What a share reads is applied in a vault file of its own,
 //! `shared/<granter_identity_id>-<stream_id>.db` beside `vault.db`, keyed by
@@ -24,7 +27,7 @@
 
 use super::shared_read::OpenedOp;
 use super::{Core, CoreError, SharedRead, SharedStreamReader};
-use crate::bytes::{hex_bytes, to16};
+use crate::bytes::{hex_bytes, hex_short, to16};
 use crate::engine::{Engine, EngineError, ReplicaApply};
 use crate::keychain::{held_shares, HeldShare, KeychainError};
 use crate::queries::{Query, QueryResult};
@@ -92,7 +95,9 @@ impl Core {
     ///
     /// An envelope that waits ([`SharedRead::Pending`]) is kept and read
     /// again whenever a later one believes a cert or holds an epoch; each it
-    /// then reads is applied, and one it then refuses is dropped. Nothing is
+    /// then reads is applied, and one it then refuses is dropped. What waits
+    /// is bounded: past a cap per share or across every share the oldest is
+    /// dropped, and one kept longer than thirty days is swept. Nothing is
     /// read once the share has expired ([`SharedRead::Expired`]) or the relay
     /// ended its grant ([`SharedRead::GrantRevoked`]).
     ///
@@ -114,6 +119,7 @@ impl Core {
         let db = self.db.lock();
         let held = held_share(&db, key)?;
         let (mut reader, revoked) = load_reader(&db, key)?.ok_or_else(unreadable)?;
+        sweep_waiting(&db, now_ms)?;
         if revoked.is_some() {
             return Ok(SharedApplied {
                 read: SharedRead::GrantRevoked,
@@ -503,12 +509,38 @@ fn save_reader(db: &Db, key: ShareKey, reader: &SharedStreamReader) -> rusqlite:
     Ok(())
 }
 
-/// Keep `envelope`, which waits, to read again. Read already as waiting, so
-/// it decodes.
+/// How many envelopes one share may keep waiting.
+///
+/// A waiting envelope has verified nothing: its writer's cert or its epoch's
+/// key is what is missing, so its device, `seq`, epoch and bytes are whatever
+/// the relay sent. Without a ceiling the relay could fill the vault, and every
+/// envelope kept is read again on each cert or epoch landing of its share.
+///
+/// The honest population is larger than `deferred_ops`' burst: a Stream's
+/// history at the shared epoch, delivered before its writer's cert, waits
+/// whole until the cert lands, and an envelope at an epoch from before the
+/// share never reads at all. 4096 covers a Stream with that much history at
+/// one epoch. Overflow evicts the oldest, for `DEFERRED_TOTAL_CAP`'s reasons
+/// in `engine::sync`: junk is pushed out again by ordinary traffic.
+pub(crate) const SHARED_WAITING_PER_SHARE_CAP: i64 = 4096;
+
+/// How many envelopes every share together may keep waiting: four full
+/// shares, so a recipient of several busy Streams is bounded too.
+pub(crate) const SHARED_WAITING_TOTAL_CAP: i64 = 16_384;
+
+/// How long a waiting envelope is kept, on this account's clock, before it is
+/// swept away: thirty days, as `DEFERRED_TTL_MS` in `engine::sync`. One that
+/// waits this long waits on a cert or a key that is not coming, most often
+/// an epoch from before the share or one after its recipient was revoked.
+pub(crate) const SHARED_WAITING_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Keep `envelope`, which waits, to read again, within the caps above. Read
+/// already as waiting, so it decodes.
 fn keep_waiting(db: &Db, key: ShareKey, envelope: &[u8], now_ms: u64) -> Result<(), CoreError> {
     let env = sunrise_crypto::decode_envelope(envelope)
         .map_err(|e| EngineError::RemoteOpInvalid(format!("decode: {e}")))?;
-    db.conn().execute(
+    let tx = db.conn().unchecked_transaction()?;
+    tx.execute(
         "INSERT OR IGNORE INTO shared_stream_pending
              (granter_identity_id, stream_id, device_id, seq, envelope, received_at_ms)
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -520,6 +552,50 @@ fn keep_waiting(db: &Db, key: ShareKey, envelope: &[u8], now_ms: u64) -> Result<
             envelope,
             i64::try_from(now_ms).unwrap_or(i64::MAX)
         ],
+    )?;
+    // `received_at_ms` does not order rows within one millisecond, so the
+    // rest of the key breaks the tie and keeps the eviction total.
+    let mut evicted = tx.execute(
+        "DELETE FROM shared_stream_pending
+         WHERE (granter_identity_id, stream_id, device_id, seq) IN (
+             SELECT granter_identity_id, stream_id, device_id, seq
+             FROM shared_stream_pending
+             WHERE granter_identity_id = ?1 AND stream_id = ?2
+             ORDER BY received_at_ms DESC, device_id DESC, seq DESC
+             LIMIT -1 OFFSET ?3
+         )",
+        params![&key.0[..], &key.1[..], SHARED_WAITING_PER_SHARE_CAP],
+    )?;
+    evicted += tx.execute(
+        "DELETE FROM shared_stream_pending
+         WHERE (granter_identity_id, stream_id, device_id, seq) IN (
+             SELECT granter_identity_id, stream_id, device_id, seq
+             FROM shared_stream_pending
+             ORDER BY received_at_ms DESC, granter_identity_id DESC, stream_id DESC,
+                      device_id DESC, seq DESC
+             LIMIT -1 OFFSET ?1
+         )",
+        params![SHARED_WAITING_TOTAL_CAP],
+    )?;
+    tx.commit()?;
+    if evicted > 0 {
+        tracing::warn!(
+            ev = "core.share.waiting_evicted",
+            n_dropped = evicted,
+            stream_h = hex_short(&key.1),
+            "the shared Streams' waiting envelopes are full; the oldest were dropped"
+        );
+    }
+    Ok(())
+}
+
+/// Drop every waiting envelope, of any share, kept longer than
+/// [`SHARED_WAITING_TTL_MS`].
+fn sweep_waiting(db: &Db, now_ms: u64) -> rusqlite::Result<()> {
+    let cutoff = i64::try_from(now_ms.saturating_sub(SHARED_WAITING_TTL_MS)).unwrap_or(i64::MAX);
+    db.conn().execute(
+        "DELETE FROM shared_stream_pending WHERE received_at_ms < ?",
+        params![cutoff],
     )?;
     Ok(())
 }

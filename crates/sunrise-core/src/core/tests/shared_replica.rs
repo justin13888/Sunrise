@@ -219,6 +219,143 @@ async fn a_waiting_envelope_refused_when_read_again_is_dropped() {
     assert_eq!(titles(&recipient, &owner, s), vec!["real"]);
 }
 
+/// Keeps `n` junk rows waiting under the share `(granter, stream)`, received
+/// at `at_ms`, with `seq` from 1.
+fn junk_waiting(core: &Core, granter: [u8; 16], stream: [u8; 16], n: i64, at_ms: u64) {
+    let db = core.db.lock();
+    let tx = db.conn().unchecked_transaction().unwrap();
+    for seq in 1..=n {
+        tx.execute(
+            "INSERT INTO shared_stream_pending
+                 (granter_identity_id, stream_id, device_id, seq, envelope, received_at_ms)
+             VALUES (?, ?, ?, ?, x'00', ?)",
+            rusqlite::params![
+                &granter[..],
+                &stream[..],
+                &[0xee_u8; 16][..],
+                seq,
+                i64::try_from(at_ms).unwrap()
+            ],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+fn waiting_rows(core: &Core, granter: [u8; 16], stream: [u8; 16]) -> i64 {
+    let db = core.db.lock();
+    db.conn()
+        .query_row(
+            "SELECT COUNT(*) FROM shared_stream_pending
+             WHERE granter_identity_id = ? AND stream_id = ?",
+            rusqlite::params![&granter[..], &stream[..]],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// Waiting envelopes are bounded per share and across every share: past
+/// either cap the oldest are dropped and the one just kept stays.
+#[tokio::test]
+async fn waiting_envelopes_are_capped_oldest_first() {
+    use crate::core::shared_replica::{SHARED_WAITING_PER_SHARE_CAP, SHARED_WAITING_TOTAL_CAP};
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clock = Arc::new(FakeClock(PLMutex::new(T)));
+    let owner = account(da.path()).await;
+    let recipient = account_at(db.path(), &clock).await;
+    let s = stream(&owner, "Garden").await;
+    task(&owner, s, "waits").await;
+    share_and_accept(&owner, s, &recipient, None);
+    let envs = envelopes(&owner, s);
+    let share = (owner.identity_id(), *s.bytes());
+
+    junk_waiting(
+        &recipient,
+        share.0,
+        share.1,
+        SHARED_WAITING_PER_SHARE_CAP,
+        T - 1,
+    );
+    let other = ([0x77; 16], [0x78; 16]);
+    junk_waiting(
+        &recipient,
+        other.0,
+        other.1,
+        SHARED_WAITING_TOTAL_CAP - SHARED_WAITING_PER_SHARE_CAP,
+        T - 2,
+    );
+    let kept = recipient
+        .apply_shared_envelope(share.0, share.1, &envs[0])
+        .unwrap();
+    assert!(matches!(kept.read, SharedRead::Pending(_)));
+    assert_eq!(
+        waiting_rows(&recipient, share.0, share.1),
+        SHARED_WAITING_PER_SHARE_CAP,
+        "the share's oldest was dropped"
+    );
+    assert_eq!(
+        rows(&recipient, "shared_stream_pending"),
+        SHARED_WAITING_TOTAL_CAP
+    );
+    let newest_kept: i64 = recipient
+        .db
+        .lock()
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM shared_stream_pending WHERE received_at_ms = ?",
+            rusqlite::params![i64::try_from(T).unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(newest_kept, 1, "the envelope just kept stays");
+
+    // A third share's row overflows the total, and the next keep, here a
+    // re-delivery, drops the oldest row of any share: the other share's.
+    junk_waiting(&recipient, [0x79; 16], [0x7a; 16], 1, T);
+    let kept = recipient
+        .apply_shared_envelope(share.0, share.1, &envs[0])
+        .unwrap();
+    assert!(matches!(kept.read, SharedRead::Pending(_)));
+    assert_eq!(
+        rows(&recipient, "shared_stream_pending"),
+        SHARED_WAITING_TOTAL_CAP
+    );
+    assert_eq!(
+        waiting_rows(&recipient, other.0, other.1),
+        SHARED_WAITING_TOTAL_CAP - SHARED_WAITING_PER_SHARE_CAP - 1
+    );
+}
+
+/// A waiting envelope kept past the TTL is swept by the next delivery of any
+/// share, and none younger is.
+#[tokio::test]
+async fn a_waiting_envelope_past_the_ttl_is_swept() {
+    use crate::core::shared_replica::SHARED_WAITING_TTL_MS;
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clock = Arc::new(FakeClock(PLMutex::new(T)));
+    let owner = account(da.path()).await;
+    let recipient = account_at(db.path(), &clock).await;
+    let s = stream(&owner, "Garden").await;
+    share_and_accept(&owner, s, &recipient, None);
+    task(&owner, s, "one").await;
+    let envs = envelopes(&owner, s);
+    let other = ([0x77; 16], [0x78; 16]);
+    junk_waiting(&recipient, other.0, other.1, 2, T);
+
+    *clock.0.lock() = T + SHARED_WAITING_TTL_MS;
+    assert_eq!(apply_all(&recipient, &owner, s, &envs[..1]), 1, "the cert");
+    assert_eq!(
+        rows(&recipient, "shared_stream_pending"),
+        2,
+        "not yet past it"
+    );
+
+    *clock.0.lock() = T + SHARED_WAITING_TTL_MS + 1;
+    assert_eq!(apply_all(&recipient, &owner, s, &envs[1..]), 1, "the task");
+    assert_eq!(rows(&recipient, "shared_stream_pending"), 0);
+    assert_eq!(titles(&recipient, &owner, s), vec!["one"]);
+}
+
 /// What the reader believes outlives the vault's close: after a reopen, an
 /// op of a writer already believed applies at once.
 #[tokio::test]

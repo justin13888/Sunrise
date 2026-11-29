@@ -21,7 +21,9 @@
 --
 -- `shared_stream_pending` holds an envelope that verified nothing yet because
 -- no key at its epoch, or no cert of its writer, was held. It is read again
--- when a cert or a key lands, and deleted once it reads or is refused.
+-- when a cert or a key lands, and deleted once it reads or is refused, or
+-- once the core's caps (per share and across every share, oldest first) or
+-- its thirty-day age drop it: nothing in a waiting row has verified.
 CREATE TABLE shared_stream_readers (
     granter_identity_id BLOB    NOT NULL,
     stream_id           BLOB    NOT NULL,
