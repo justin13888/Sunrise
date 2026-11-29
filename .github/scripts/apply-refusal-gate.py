@@ -132,6 +132,14 @@ PROPAGATES: dict[str, str] = {
     # Feature folds (features.rs). A malformed id is skipped and logged.
     "apply_vault_requires": "vault_required_features write",
     "apply_device_features": "device_features write",
+    # Share ops (share_grant.rs). Nothing is stored beside a share op: a grant,
+    # end or re-seal request the share fold would not believe is logged and is
+    # Ok, and what can raise is the fold's reads and the re-seal ops a
+    # backfill logs, each a statement or an encoding failure mapped onto one.
+    "apply_share_grant": "share fold read, share_named_streams write; a refused grant is logged",
+    "apply_share_end": "device_read_bounds read; a refused end is logged",
+    "apply_share_reseal_request": "share fold read and backfill; a refused request is logged",
+    "backfill_share_grants": "share fold read, re-seal ShareGrant op writes; a skipped re-seal is logged",
     # Entity rows (lww.rs and the per-kind writers it calls).
     "read_row_lww": "entity row read",
     "ensure_stream_row": "streams row write",
