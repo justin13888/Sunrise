@@ -244,6 +244,59 @@ async fn a_snapshot_pin_is_read_absent_and_pinned() {
     assert_json_binding(&seen[2]);
 }
 
+/// A shared Stream's pin and blob are read through the viewer grant: each
+/// request carries `?grant=` as 32 lowercase hex, and the binding signs the
+/// query with the path, as the relay verifies it (ADR-0074 §6).
+#[tokio::test]
+async fn a_shared_streams_pin_and_blob_are_read_through_its_grant() {
+    let stream = [0x5a; 16];
+    let grant = [0xc3; 16];
+    let pin = format!(
+        r#"{{"stream_id":"{}","blob_id":"blb_{}","size_bytes":3,"published_at_ms":1}}"#,
+        "5a".repeat(16),
+        "0f".repeat(16)
+    );
+    let relay = relay::start(vec![
+        relay::Canned::json(200, &pin),
+        relay::Canned::json(200, "abc"),
+        relay::Canned::empty(404),
+    ])
+    .await;
+    let mut t = dial(&relay);
+
+    let read = t
+        .snapshot_latest_granted(&stream, &grant)
+        .await
+        .expect("a pin")
+        .expect("there is one");
+    assert_eq!(read.blob_id, [0x0f; 16]);
+    let body = t
+        .blob_fetch_granted(&read.blob_id, &grant)
+        .await
+        .expect("served")
+        .expect("there");
+    assert_eq!(body, b"abc");
+    assert_eq!(
+        t.blob_fetch_granted(&[0x10; 16], &grant)
+            .await
+            .expect("404"),
+        None
+    );
+
+    let seen = relay.seen();
+    let g = "c3".repeat(16);
+    assert_eq!(
+        seen[0].path,
+        format!("/api/v1/snapshots/{}?grant={g}", "5a".repeat(16))
+    );
+    assert_json_binding(&seen[0]);
+    assert_eq!(
+        seen[1].path,
+        format!("/api/v1/blobs/blb_{}?grant={g}", "0f".repeat(16))
+    );
+    assert_byte_binding(&seen[1]);
+}
+
 /// A refusal on these routes is read from what the relay sent, not from the
 /// generated client's typed error: a documented status whose body is not a
 /// problem document reaches the generated client's caller with no status at

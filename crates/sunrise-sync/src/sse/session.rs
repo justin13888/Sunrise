@@ -389,14 +389,30 @@ impl Transport for SseTransport {
     }
 
     async fn blob_fetch(&mut self, blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
-        self.fetch_blob(blob_id).await
+        self.fetch_blob(blob_id, None).await
+    }
+
+    async fn blob_fetch_granted(
+        &mut self,
+        blob_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        self.fetch_blob(blob_id, Some(grant)).await
     }
 
     async fn snapshot_latest(
         &mut self,
         stream_id: &[u8; 16],
     ) -> Result<Option<SnapshotPin>, TransportError> {
-        self.latest_snapshot(stream_id).await
+        self.latest_snapshot(stream_id, None).await
+    }
+
+    async fn snapshot_latest_granted(
+        &mut self,
+        stream_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<SnapshotPin>, TransportError> {
+        self.latest_snapshot(stream_id, Some(grant)).await
     }
 
     async fn snapshot_pin(
