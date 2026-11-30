@@ -21,7 +21,7 @@
 # ~18 minutes. ci.yml passes `false` on a pull request, so one job, under one
 # check name, is the fast gate there and the whole gate on `master`.
 name: Rust checks
-description: Format, lint, test and document both cargo workspaces on the toolchain file's stable.
+description: Format, lint, test and document both cargo workspaces on stable.
 
 inputs:
   full:
