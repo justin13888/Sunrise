@@ -8,6 +8,8 @@ import SwiftUI
 struct RootView: View {
     let session: SessionModel
     let surfaces: AppSurfaces
+    /// The share link this window took from ``AppSurfaces/pendingShare`` and is presenting.
+    @State private var acceptingShare: ShareInvite?
 
     var body: some View {
         Group {
@@ -61,13 +63,20 @@ struct RootView: View {
                         // below: a link that arrives while the vault is
                         // locked waits for the unlock, because opening a
                         // grant needs the vault's identity key.
-                        .sheet(item: Binding(
-                            get: { surfaces.pendingShare },
-                            set: { surfaces.pendingShare = $0 }
-                        )) { invite in
+                        //
+                        // Taken into this window's own state, as the shell
+                        // takes `pendingSheet`: with several macOS windows
+                        // open, only the first to take the invite presents
+                        // it, and dismissing it touches no other window.
+                        // `initial` so a link that waited out the lock is
+                        // taken when the vault opens.
+                        .onChange(of: surfaces.pendingShare, initial: true) { _, _ in
+                            if let invite = surfaces.takeShare() { acceptingShare = invite }
+                        }
+                        .sheet(item: $acceptingShare) { invite in
                             if let calls = session.shareCalls() {
                                 ShareAcceptView(invite: invite, calls: calls) {
-                                    surfaces.pendingShare = nil
+                                    acceptingShare = nil
                                 }
                             }
                         }

@@ -131,8 +131,9 @@ final class AppSurfaces {
     /// A link asked for a sheet (``DeepLink/sheet``): Settings, from a sync or security notification,
     /// or the triage queue. Taken and cleared like ``pendingDestination``, by the shell that presents it.
     private(set) var pendingSheet: DeepLink.Sheet?
-    /// A share link, for the accept sheet ``RootView`` presents over an open vault; it clears this.
-    var pendingShare: ShareInvite?
+    /// A share link, for the accept sheet ``RootView`` presents over an open vault. One window takes
+    /// it through ``takeShare()``, which clears it, so a second macOS window presents no sheet of its own.
+    private(set) var pendingShare: ShareInvite?
 
     /// Notification and vim-mode settings: the core's preferences, read through whichever vault
     /// is open. One each for the life of the app, shared by every window; `attach` binds each.
@@ -432,6 +433,17 @@ final class AppSurfaces {
     /// The shell has presented the sheet a link asked for; stop asking.
     func sheetTaken() {
         pendingSheet = nil
+    }
+
+    /// Hand the pending share link to the window that asks first, and to no other.
+    ///
+    /// Returns the invite rather than only clearing it, unlike ``sheetTaken()``: every open window
+    /// observes ``pendingShare`` in the same update, and the one whose call clears it must be the
+    /// only one holding it, so its accept sheet is the window's own and "Not now" in another window
+    /// cannot dismiss it mid-accept.
+    func takeShare() -> ShareInvite? {
+        defer { pendingShare = nil }
+        return pendingShare
     }
 
     /// The shell has taken the entity to reveal. Cleared for the reason

@@ -439,4 +439,21 @@ extension DeepLinkTests {
         surfaces.open(.share(token: Self.shareToken))
         #expect(surfaces.pendingShare?.id != first, "the same link twice is two requests")
     }
+
+    /// One window takes the invite, and every window asking after it gets
+    /// nothing: two macOS windows never present the same accept sheet.
+    @Test @MainActor
+    func aShareLinkIsTakenByOneWindowOnly() {
+        let surfaces = AppSurfaces()
+        surfaces.open(.share(token: Self.shareToken))
+        let pending = surfaces.pendingShare
+
+        let first = surfaces.takeShare()
+        let second = surfaces.takeShare()
+
+        #expect(first != nil)
+        #expect(first == pending)
+        #expect(second == nil, "a second window must not present the same invite")
+        #expect(surfaces.pendingShare == nil)
+    }
 }
