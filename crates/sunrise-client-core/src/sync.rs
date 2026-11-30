@@ -219,6 +219,22 @@ impl Transport for KickableTransport {
         self.inner.blob_fetch(blob_id).await
     }
 
+    async fn blob_fetch_granted(
+        &mut self,
+        blob_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        self.inner.blob_fetch_granted(blob_id, grant).await
+    }
+
+    async fn snapshot_latest_granted(
+        &mut self,
+        stream_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
+        self.inner.snapshot_latest_granted(stream_id, grant).await
+    }
+
     async fn snapshot_latest(
         &mut self,
         stream_id: &[u8; 16],

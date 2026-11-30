@@ -182,6 +182,20 @@ impl Transport for Echo {
     async fn blob_fetch(&mut self, _blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
         Err(echoed("blob_fetch"))
     }
+    async fn blob_fetch_granted(
+        &mut self,
+        _blob_id: &[u8; 16],
+        _grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        Err(echoed("blob_fetch_granted"))
+    }
+    async fn snapshot_latest_granted(
+        &mut self,
+        _stream_id: &[u8; 16],
+        _grant: &[u8; 16],
+    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
+        Err(echoed("snapshot_latest_granted"))
+    }
     async fn snapshot_latest(
         &mut self,
         _stream_id: &[u8; 16],
@@ -274,6 +288,14 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
             t.blob_finalize("u", &digest, &[digest]).await.map(drop),
         ),
         ("blob_fetch", t.blob_fetch(&id).await.map(drop)),
+        (
+            "blob_fetch_granted",
+            t.blob_fetch_granted(&id, &id).await.map(drop),
+        ),
+        (
+            "snapshot_latest_granted",
+            t.snapshot_latest_granted(&id, &id).await.map(drop),
+        ),
         ("snapshot_latest", t.snapshot_latest(&id).await.map(drop)),
         ("snapshot_pin", t.snapshot_pin(&id, &id).await.map(drop)),
         ("key_bundle_latest", t.key_bundle_latest().await.map(drop)),
