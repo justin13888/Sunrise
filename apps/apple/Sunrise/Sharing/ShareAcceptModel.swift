@@ -17,7 +17,7 @@ struct ShareInvite: Identifiable, Equatable {
 /// update, and ``take()`` hands the invite to the first that asks and clears
 /// it, so exactly one window presents the accept sheet and "Not now" in it
 /// dismisses no other window's sheet mid-accept.
-struct ShareInbox: Equatable {
+struct ShareInviteInbox: Equatable {
     private(set) var pending: ShareInvite?
 
     /// A link arrived; it replaces any invite no window has taken yet.

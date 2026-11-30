@@ -131,8 +131,8 @@ final class AppSurfaces {
     /// A link asked for a sheet (``DeepLink/sheet``): Settings, from a sync or security notification,
     /// or the triage queue. Taken and cleared like ``pendingDestination``, by the shell that presents it.
     private(set) var pendingSheet: DeepLink.Sheet?
-    /// A share link, for the accept sheet over an open vault; one window takes it (``ShareInbox/take()``).
-    var shareInbox = ShareInbox()
+    /// A share link, for the accept sheet over an open vault; one window takes it (``ShareInviteInbox/take()``).
+    var shareInbox = ShareInviteInbox()
 
     /// Notification and vim-mode settings: the core's preferences, read through whichever vault
     /// is open. One each for the life of the app, shared by every window; `attach` binds each.
