@@ -704,6 +704,109 @@ enum L10n {
         }
     }
 
+    enum Sharing {
+        /// A Stream shared with you
+        static var title: String { L10n.tr("apple.sharing.title") }
+        /// Opening the share link…
+        static var opening: String { L10n.tr("apple.sharing.opening") }
+        /// “{name}” is shared with you, read-only.
+        static func offered(name: String) -> String {
+            L10n.tr("apple.sharing.offered", name)
+        }
+        /// Shared by identity
+        static var fromLabel: String { L10n.tr("apple.sharing.from_label") }
+        /// Before you accept, check this id with whoever sent the link, over another channel: a call, or in person. The link alone does not prove who sent it.
+        static var checkHint: String { L10n.tr("apple.sharing.check_hint") }
+        /// The share ends {date}.
+        static func ends(date: String) -> String {
+            L10n.tr("apple.sharing.ends", date)
+        }
+        /// Accept
+        static var accept: String { L10n.tr("apple.sharing.accept") }
+        /// Not now
+        static var notNow: String { L10n.tr("apple.sharing.not_now") }
+        /// Accepting…
+        static var accepting: String { L10n.tr("apple.sharing.accepting") }
+        /// Accepted. “{name}” is listed in Settings under Shared with you. This device keeps its key and syncs the Stream, but the app does not show a shared Stream's contents yet.
+        static func accepted(name: String) -> String {
+            L10n.tr("apple.sharing.accepted", name)
+        }
+        /// This share link does not open
+        static var refusedTitle: String { L10n.tr("apple.sharing.refused_title") }
+        /// This is not a Sunrise share link, or part of it was lost when it was copied.
+        static var notALink: String { L10n.tr("apple.sharing.not_a_link") }
+        /// Only the device that created this account can accept a share. Open the link on that device.
+        static var noIdentityKey: String { L10n.tr("apple.sharing.no_identity_key") }
+        /// This link was made for another account. Ask whoever sent it to share with this account's share key.
+        static var otherRecipient: String { L10n.tr("apple.sharing.other_recipient") }
+        /// This link was not signed by the key it names, so it cannot be trusted. Ask whoever sent it for a new link.
+        static var badSignature: String { L10n.tr("apple.sharing.bad_signature") }
+        /// This share has already ended. Ask whoever sent it for a new link.
+        static var expired: String { L10n.tr("apple.sharing.expired") }
+        /// This share does not open: {detail}
+        static func unopenable(detail: String) -> String {
+            L10n.tr("apple.sharing.unopenable", detail)
+        }
+        /// The relay holds no share under this link for this account: it was withdrawn, it expired, another account accepted it first, or it is your own.
+        static var notHeld: String { L10n.tr("apple.sharing.not_held") }
+        /// The relay's share is for a different Stream than the link's, so it was declined again. Nothing is accepted.
+        static var mismatch: String { L10n.tr("apple.sharing.mismatch") }
+        /// The relay's share is for a different Stream than the link's, and declining it failed ({detail}). This account still holds relay grant {grant}: do not trust the link, and ask whoever sent it to withdraw that grant.
+        static func mismatchHeld(detail: String, grant: String) -> String {
+            L10n.tr("apple.sharing.mismatch_held", detail, grant)
+        }
+        /// This account claimed the share, but this device could not keep its key ({detail}). Try again.
+        static func holdFailed(detail: String) -> String {
+            L10n.tr("apple.sharing.hold_failed", detail)
+        }
+        /// Accepting a share needs this device signed in to a relay and synced once. Set that up in Settings, then open the link again.
+        static var noRelay: String { L10n.tr("apple.sharing.no_relay") }
+        /// The relay did not answer: {detail}
+        static func relayFailed(detail: String) -> String {
+            L10n.tr("apple.sharing.relay_failed", detail)
+        }
+        /// Shared with you
+        static var section: String { L10n.tr("apple.sharing.section") }
+        /// No Stream is shared with this account.
+        static var none: String { L10n.tr("apple.sharing.none") }
+        /// Streams other accounts shared with you, read-only. The app does not show their contents yet.
+        static var caption: String { L10n.tr("apple.sharing.caption") }
+        /// From {identity}
+        static func rowFrom(identity: String) -> String {
+            L10n.tr("apple.sharing.row_from", identity)
+        }
+        /// Read-only
+        static var stateOpen: String { L10n.tr("apple.sharing.state_open") }
+        /// Read-only until {date}
+        static func stateUntil(date: String) -> String {
+            L10n.tr("apple.sharing.state_until", date)
+        }
+        /// Ended {date}. What was read stays.
+        static func stateExpired(date: String) -> String {
+            L10n.tr("apple.sharing.state_expired", date)
+        }
+        /// The owner ended this share {date}. What was read stays.
+        static func stateRevoked(date: String) -> String {
+            L10n.tr("apple.sharing.state_revoked", date)
+        }
+        /// Not readable on this device. Open its link again to accept it.
+        static var stateUnreadable: String { L10n.tr("apple.sharing.state_unreadable") }
+        /// Decline
+        static var decline: String { L10n.tr("apple.sharing.decline") }
+        /// Decline “{name}”?
+        static func declineTitle(name: String) -> String {
+            L10n.tr("apple.sharing.decline_title", name)
+        }
+        /// The relay stops sending it to this account, and this device forgets its key and what it read. Only a new link from its owner shares it again.
+        static var declineMessage: String { L10n.tr("apple.sharing.decline_message") }
+        /// Declining needs this device signed in to a relay, which then stops sending the Stream. Set that up in Settings first.
+        static var declineNoRelay: String { L10n.tr("apple.sharing.decline_no_relay") }
+        /// Declining did not finish ({detail}). Nothing was dropped; try again.
+        static func declineFailed(detail: String) -> String {
+            L10n.tr("apple.sharing.decline_failed", detail)
+        }
+    }
+
     enum Pairing {
         /// Pair this {device}
         static func titleJoin(device: String) -> String {

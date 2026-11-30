@@ -197,8 +197,8 @@ struct DeepLinkTests {
             // task is the sidebar's own destination written as a URL.
             "sunrise://focus/\(block)",
             "sunrise://focus",
-            // Sharing is deferred by ADR-0020: there is no grant a
-            // token could name, so the link is dropped rather than routed.
+            // Not a share token: the client layer's parser reads none of it.
+            // More of the shape in `aShareTokenThatIsNotOneIsIgnored`.
             "sunrise://share/abc123"
         ]
         for raw in refused {
@@ -371,5 +371,89 @@ struct DeepLinkRoutingTests {
         #expect(running?.start.taskId == first.entity)
         surfaces.detach()
         await vault.bridge.shutdown()
+    }
+}
+
+/// `sunrise://share/<token>`, which the accept sheet opens.
+///
+/// The token is `sunrise-client-core`'s own fixture (`links.rs`, `share()`):
+/// a viewer grant from one fixed identity to another, so it reads as a share
+/// link and opens for no vault a test makes.
+extension DeepLinkTests {
+    static let shareToken = """
+        AcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBiojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1ynAVBaWlpa\
+        WlpaWlpaWlpaWlpaAgQDUAffdEIH5dNQGils4uSHuHAEZnZpZXdlcgUbAAABumDTOAAGWGWisD_4vkLENJ5i8ogXHI8jp753\
+        Q0fx69wQ8d1MqzyVUJ1R-7qM_NcdVP461TYpRP8JnWsoqCVq1X9SgVWKiJnvYvkUZE7N3ZzVH7rRK0fDo1WHUpu8jqtmNsI8\
+        3VY29ofuD8LFiQdYQDOg6aVxaYLqe9fCea_nKTW0NwfxvuimaZH4Z4wPnF68_EmZi1ayKh_9Z4UUq0tow4WoQ4ofLWozpJ5w\
+        ivsGnQo
+        """
+
+    /// Parsed by the client layer's parser, as the CLI's `sunrise accept`
+    /// parses it, and written back the same.
+    @Test
+    func aShareLinkCarriesItsTokenAndRoundTrips() {
+        let parsed = link("sunrise://share/\(Self.shareToken)")
+        #expect(parsed == .share(token: Self.shareToken))
+        #expect(parsed?.url?.absoluteString == "sunrise://share/\(Self.shareToken)")
+        #expect(parsed?.url.flatMap(DeepLink.init(url:)) == parsed)
+    }
+
+    /// What it opens is the accept sheet: no screen, no Settings, nothing to
+    /// reveal.
+    @Test
+    func aShareLinkOpensNoScreen() {
+        let share = DeepLink.share(token: Self.shareToken)
+        #expect(share.destination == nil)
+        #expect(share.sheet == nil)
+        #expect(share.reveal == nil)
+    }
+
+    /// Each refusal `links.rs` makes, met through this parser too.
+    @Test
+    func aShareTokenThatIsNotOneIsIgnored() {
+        let token = Self.shareToken
+        let refused = [
+            "sunrise://share",
+            "sunrise://share/\(token)=",
+            "sunrise://share/\(token)/x",
+            "sunrise://share/\(token.dropLast(8))",
+            "sunrise://share/B\(token.dropFirst())"
+        ]
+        for raw in refused {
+            #expect(link(raw) == nil, "\(raw) should be ignored")
+        }
+    }
+
+    /// The link leaves a request for the accept sheet, and asks for no
+    /// screen and no other sheet.
+    @Test @MainActor
+    func aShareLinkAsksForTheAcceptSheet() {
+        let surfaces = AppSurfaces()
+
+        surfaces.open(.share(token: Self.shareToken))
+
+        #expect(surfaces.shareInbox.pending?.token == Self.shareToken)
+        #expect(surfaces.pendingSheet == nil)
+        #expect(surfaces.pendingDestination == nil)
+        let first = surfaces.shareInbox.pending?.id
+        surfaces.open(.share(token: Self.shareToken))
+        #expect(surfaces.shareInbox.pending?.id != first, "the same link twice is two requests")
+    }
+
+    /// One window takes the invite, and every window asking after it gets
+    /// nothing: two macOS windows never present the same accept sheet.
+    @Test @MainActor
+    func aShareLinkIsTakenByOneWindowOnly() {
+        let surfaces = AppSurfaces()
+        surfaces.open(.share(token: Self.shareToken))
+        let pending = surfaces.shareInbox.pending
+
+        let first = surfaces.shareInbox.take()
+        let second = surfaces.shareInbox.take()
+
+        #expect(first != nil)
+        #expect(first == pending)
+        #expect(second == nil, "a second window must not present the same invite")
+        #expect(surfaces.shareInbox.pending == nil)
     }
 }

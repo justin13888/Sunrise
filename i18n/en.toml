@@ -638,6 +638,63 @@ sign_in_not_configured = "Add your sign-in provider in Settings first. The relay
 # {path} is a file path on disk. Must keep that nothing was deleted.
 original_not_put_back = "The restore did not complete, and your existing vault could not be moved back into place. Nothing was deleted: it is at {path}."
 
+[apple.sharing]
+# The sheet a sunrise://share link opens: someone shared one of their
+# Streams with this account, read-only. "Stream" is a product term.
+title = "A Stream shared with you"
+opening = "Opening the share link…"
+# {name} is the Stream's name as its owner set it.
+offered = "“{name}” is shared with you, read-only."
+# Label beside the owner's identity id, 32 hex digits shown under it.
+from_label = "Shared by identity"
+# Under the identity id. Must keep: compare it with the owner over another
+# channel before accepting; the link alone does not prove who sent it.
+check_hint = "Before you accept, check this id with whoever sent the link, over another channel: a call, or in person. The link alone does not prove who sent it."
+# {date} is an already formatted date and time.
+ends = "The share ends {date}."
+accept = "Accept"
+not_now = "Not now"
+accepting = "Accepting…"
+# After accepting. Must keep that the app does not show the Stream yet.
+accepted = "Accepted. “{name}” is listed in Settings under Shared with you. This device keeps its key and syncs the Stream, but the app does not show a shared Stream's contents yet."
+refused_title = "This share link does not open"
+# Why a link did not open or was not accepted, one per reason.
+not_a_link = "This is not a Sunrise share link, or part of it was lost when it was copied."
+no_identity_key = "Only the device that created this account can accept a share. Open the link on that device."
+other_recipient = "This link was made for another account. Ask whoever sent it to share with this account's share key."
+bad_signature = "This link was not signed by the key it names, so it cannot be trusted. Ask whoever sent it for a new link."
+expired = "This share has already ended. Ask whoever sent it for a new link."
+# {detail} is what the core said, in English.
+unopenable = "This share does not open: {detail}"
+not_held = "The relay holds no share under this link for this account: it was withdrawn, it expired, another account accepted it first, or it is your own."
+mismatch = "The relay's share is for a different Stream than the link's, so it was declined again. Nothing is accepted."
+# {grant} is the relay's id for the share in hex; {detail} what the relay said.
+mismatch_held = "The relay's share is for a different Stream than the link's, and declining it failed ({detail}). This account still holds relay grant {grant}: do not trust the link, and ask whoever sent it to withdraw that grant."
+# {detail} is what went wrong, in English.
+hold_failed = "This account claimed the share, but this device could not keep its key ({detail}). Try again."
+no_relay = "Accepting a share needs this device signed in to a relay and synced once. Set that up in Settings, then open the link again."
+# {detail} is what the relay or the network said, in English.
+relay_failed = "The relay did not answer: {detail}"
+# Settings section listing the Streams other accounts shared with this one.
+section = "Shared with you"
+none = "No Stream is shared with this account."
+caption = "Streams other accounts shared with you, read-only. The app does not show their contents yet."
+# Under a shared Stream's name. {identity} is its owner's identity id in hex.
+row_from = "From {identity}"
+state_open = "Read-only"
+# {date} is an already formatted date and time.
+state_until = "Read-only until {date}"
+state_expired = "Ended {date}. What was read stays."
+state_revoked = "The owner ended this share {date}. What was read stays."
+state_unreadable = "Not readable on this device. Open its link again to accept it."
+decline = "Decline"
+# {name} is the Stream's name.
+decline_title = "Decline “{name}”?"
+decline_message = "The relay stops sending it to this account, and this device forgets its key and what it read. Only a new link from its owner shares it again."
+decline_no_relay = "Declining needs this device signed in to a relay, which then stops sending the Stream. Set that up in Settings first."
+# {detail} is what the relay said, in English. Must keep that nothing was dropped.
+decline_failed = "Declining did not finish ({detail}). Nothing was dropped; try again."
+
 [apple.pairing]
 # Pairing sheet titles: joining this device, or adding another. {device} is
 # the platform's word for this device.

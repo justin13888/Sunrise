@@ -138,6 +138,7 @@ struct AccountView: View {
             }
 
             if let bridge = session?.bridge {
+                SharedStreamsSection(bridge: bridge) { session?.shareRelayTarget() }
                 ParkedOpsSection(bridge: bridge)
             }
         }

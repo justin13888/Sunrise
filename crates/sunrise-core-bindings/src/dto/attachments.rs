@@ -290,7 +290,12 @@ fn fixed_bytes<const N: usize>(raw: &[u8], field: &str) -> Result<[u8; N], crate
     <[u8; N]>::try_from(raw).map_err(|_| bad_width::<N>(field))
 }
 
-fn from_hex<const N: usize>(s: &str, field: &str) -> Result<[u8; N], crate::BindingError> {
+/// `N` bytes from `2 * N` hex digits of either case, or
+/// [`crate::BindingError::BadFixedBytes`] naming `field`.
+pub(crate) fn from_hex<const N: usize>(
+    s: &str,
+    field: &str,
+) -> Result<[u8; N], crate::BindingError> {
     let mut out = [0u8; N];
     if s.len() != N * 2 {
         return Err(bad_width::<N>(field));

@@ -18,9 +18,8 @@ import SwiftUI
 /// iCal, the routine timer, deep-link routing, `commitCapture` — is identical
 /// on both platforms, and a second class would have meant re-declaring all of
 /// it to vary the four things that actually differ. Those four are marked
-/// `#if os(macOS)` below, and each says what the other platform does instead.
-/// The surfaces with no counterpart at all (the menu bar scene, the hotkey,
-/// the borderless panel) are whole files under `macOS/`, not conditionals.
+/// `#if os(macOS)` below, and each says what the other platform does instead. The surfaces with
+/// no counterpart at all (the menu bar scene, the hotkey, the borderless panel) are whole files under `macOS/`.
 @MainActor
 @Observable
 final class AppSurfaces {
@@ -129,11 +128,11 @@ final class AppSurfaces {
     /// and the window picks it up.
     private(set) var pendingCommand: AppAction?
 
-    /// A link asked for a sheet: Settings, from a sync or security
-    /// notification, or the triage queue, from the triage nudge or Open
-    /// Triage (``DeepLink/sheet``). Taken and cleared like
-    /// ``pendingDestination``, by the shell that presents the sheet.
+    /// A link asked for a sheet (``DeepLink/sheet``): Settings, from a sync or security notification,
+    /// or the triage queue. Taken and cleared like ``pendingDestination``, by the shell that presents it.
     private(set) var pendingSheet: DeepLink.Sheet?
+    /// A share link, for the accept sheet over an open vault; one window takes it (``ShareInviteInbox/take()``).
+    var shareInbox = ShareInviteInbox()
 
     /// Notification and vim-mode settings: the core's preferences, read through whichever vault
     /// is open. One each for the life of the app, shared by every window; `attach` binds each.
@@ -343,6 +342,7 @@ final class AppSurfaces {
         if case let .focus(entity) = link {
             _Concurrency.Task { await beginFocus(on: entity) }
         }
+        if case let .share(token) = link { shareInbox.post(ShareInvite(token: token)) }
         if let sheet = link.sheet {
             pendingSheet = sheet
             if raisingAWindow { raiseWindow(for: link) }

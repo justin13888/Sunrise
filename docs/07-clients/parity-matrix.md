@@ -93,14 +93,15 @@ still stands, and is kept here:
   and ends a share by `share_revoke` or `share_decline`
   ([#1325](https://github.com/justin13888/Sunrise/issues/1325)). The CLI
   offers a share and accepts one (`sunrise share`, `sunrise accept`,
-  [#1333](https://github.com/justin13888/Sunrise/issues/1333)), but nothing
-  reads or writes the `persons` table, no other client offers or accepts a
-  share, so only the CLI holds a shared Stream's key and syncs it, through
-  its relay grant
-  ([#1341](https://github.com/justin13888/Sunrise/issues/1341); the Apple
-  accept sheet is [#1338](https://github.com/justin13888/Sunrise/issues/1338),
-  and a gap, blobs and the replica's rebuild
-  [#1343](https://github.com/justin13888/Sunrise/issues/1343)). Core applies
+  [#1333](https://github.com/justin13888/Sunrise/issues/1333)), and the Apple
+  app accepts one from its accept sheet, lists it in Settings and declines it
+  ([#1338](https://github.com/justin13888/Sunrise/issues/1338)). Nothing
+  reads or writes the `persons` table and no other client offers a share.
+  Sync reads an accepted Stream through its relay grant
+  ([#1341](https://github.com/justin13888/Sunrise/issues/1341); a gap, blobs
+  and the replica's rebuild
+  [#1343](https://github.com/justin13888/Sunrise/issues/1343)), and only the
+  CLI shows what it read (`sunrise share tasks`). Core applies
   what it reads in a replica of the recipient's own and the CLI lists it
   ([#1337](https://github.com/justin13888/Sunrise/issues/1337)); the Stream
   carries what a recipient verifies and keys it with
