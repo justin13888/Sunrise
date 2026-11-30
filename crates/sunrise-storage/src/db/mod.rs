@@ -266,6 +266,19 @@ impl Db {
         first
     }
 
+    /// Delete the directory at `dir` and everything under it, as a store a
+    /// vault keeps in a folder of its own beside its databases is dropped.
+    /// A directory that is not there is not an error.
+    ///
+    /// # Errors
+    /// The I/O error removing it returned.
+    pub fn remove_dir(dir: &Path) -> std::io::Result<()> {
+        match std::fs::remove_dir_all(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     /// Open an in-memory DB (used by tests and for non-persisted vaults).
     ///
     /// Checked like [`Self::open`], and never backed up: there is no file to

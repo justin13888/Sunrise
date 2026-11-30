@@ -372,10 +372,7 @@ impl Core {
             )?;
         }
         self.shared_replicas.lock().remove(&key);
-        let blobs = match std::fs::remove_dir_all(self.shared_blob_dir(key)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        };
+        let blobs = Db::remove_dir(&self.shared_blob_dir(key));
         let path = self.replica_path(key);
         // A rebuild or a migration left a copy of the replica beside it,
         // which holds the owner's data as the replica did.
