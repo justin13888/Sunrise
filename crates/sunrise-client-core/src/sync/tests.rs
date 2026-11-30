@@ -124,6 +124,189 @@ async fn a_kick_spares_a_session_dialled_after_it() {
     assert!(matches!(ended, Ok(None)), "{ended:?}");
 }
 
+/// A transport that answers every [`Transport`] method with an error naming
+/// that method, so a caller can tell which method of `Echo` it reached.
+struct Echo;
+
+fn echoed(method: &str) -> TransportError {
+    TransportError::Protocol(method.to_string())
+}
+
+#[async_trait::async_trait]
+impl Transport for Echo {
+    async fn send_frame(&mut self, _frame: Vec<u8>) -> Result<(), TransportError> {
+        Err(echoed("send_frame"))
+    }
+    async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        Err(echoed("recv_frame"))
+    }
+    async fn close(&mut self) -> Result<(), TransportError> {
+        Err(echoed("close"))
+    }
+    async fn revoke_device(
+        &mut self,
+        _device_id: [u8; 16],
+    ) -> Result<RevokeOutcome, TransportError> {
+        Err(echoed("revoke_device"))
+    }
+    async fn reinstate_device(
+        &mut self,
+        _device_id: [u8; 16],
+    ) -> Result<ReinstateOutcome, TransportError> {
+        Err(echoed("reinstate_device"))
+    }
+    async fn blob_init(
+        &mut self,
+        _stream_id: &[u8; 16],
+        _chunk_count: u32,
+        _size_bytes: u64,
+    ) -> Result<String, TransportError> {
+        Err(echoed("blob_init"))
+    }
+    async fn blob_put_chunk(
+        &mut self,
+        _upload_id: &str,
+        _chunk_idx: u32,
+        _bytes: &[u8],
+    ) -> Result<(), TransportError> {
+        Err(echoed("blob_put_chunk"))
+    }
+    async fn blob_finalize(
+        &mut self,
+        _upload_id: &str,
+        _ciphertext_hash: &[u8; 32],
+        _chunk_hashes: &[[u8; 32]],
+    ) -> Result<BlobCommit, TransportError> {
+        Err(echoed("blob_finalize"))
+    }
+    async fn blob_fetch(&mut self, _blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
+        Err(echoed("blob_fetch"))
+    }
+    async fn snapshot_latest(
+        &mut self,
+        _stream_id: &[u8; 16],
+    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
+        Err(echoed("snapshot_latest"))
+    }
+    async fn snapshot_pin(
+        &mut self,
+        _stream_id: &[u8; 16],
+        _blob_id: &[u8; 16],
+    ) -> Result<sunrise_sync::SnapshotPin, TransportError> {
+        Err(echoed("snapshot_pin"))
+    }
+    async fn key_bundle_latest(
+        &mut self,
+    ) -> Result<Option<sunrise_sync::KeyBundlePin>, TransportError> {
+        Err(echoed("key_bundle_latest"))
+    }
+    async fn key_bundle_pin(
+        &mut self,
+        _blob_id: &[u8; 16],
+        _manifest_digest: &[u8; 32],
+        _replaces: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::KeyBundlePinned, TransportError> {
+        Err(echoed("key_bundle_pin"))
+    }
+    async fn identity_chain_latest(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        Err(echoed("identity_chain_latest"))
+    }
+    async fn identity_chain_pin(
+        &mut self,
+        _chain: &[u8],
+        _replaces: Option<&[u8; 32]>,
+    ) -> Result<sunrise_sync::IdentityChainPinned, TransportError> {
+        Err(echoed("identity_chain_pin"))
+    }
+    async fn recovery_blob_replace(&mut self, _blob: &[u8]) -> Result<(), TransportError> {
+        Err(echoed("recovery_blob_replace"))
+    }
+}
+
+/// The names of the methods `pub trait Transport` declares, read from its
+/// source, so a method added to the trait shows up here without anyone
+/// remembering to list it.
+fn transport_trait_methods() -> Vec<String> {
+    let source = include_str!("../../../sunrise-sync/src/transport.rs");
+    let body = source
+        .split_once("pub trait Transport: Send + Sync {\n")
+        .expect("the trait is declared in transport.rs")
+        .1;
+    let body = body
+        .split_once("\n}\n")
+        .expect("the trait body is closed at column 0")
+        .0;
+    body.lines()
+        .filter_map(|line| line.strip_prefix("    async fn "))
+        .map(|rest| {
+            rest.split(['(', '<'])
+                .next()
+                .expect("a method has a name")
+                .to_string()
+        })
+        .collect()
+}
+
+/// Every [`Transport`] method reaches the wrapped transport through a
+/// [`SyncLink`]. A method the wrapper leaves to the trait default answers
+/// `Unsupported` instead, which is how the snapshot and key-bundle routes
+/// were lost on every client before (#1344).
+///
+/// The list of calls is checked against the trait's own source, so a
+/// method added to the trait fails this test until the wrapper, [`Echo`]
+/// and the list below all carry it.
+#[tokio::test]
+async fn a_wrapped_transport_forwards_every_trait_method() {
+    let link = SyncLink::new();
+    let mut t = link.wrap(Box::new(Echo));
+    let id = [7u8; 16];
+    let digest = [9u8; 32];
+    let answers: Vec<(&str, Result<(), TransportError>)> = vec![
+        ("send_frame", t.send_frame(vec![1]).await),
+        ("recv_frame", t.recv_frame().await.map(drop)),
+        ("close", t.close().await),
+        ("revoke_device", t.revoke_device(id).await.map(drop)),
+        ("reinstate_device", t.reinstate_device(id).await.map(drop)),
+        ("blob_init", t.blob_init(&id, 1, 1).await.map(drop)),
+        ("blob_put_chunk", t.blob_put_chunk("u", 0, &[1]).await),
+        (
+            "blob_finalize",
+            t.blob_finalize("u", &digest, &[digest]).await.map(drop),
+        ),
+        ("blob_fetch", t.blob_fetch(&id).await.map(drop)),
+        ("snapshot_latest", t.snapshot_latest(&id).await.map(drop)),
+        ("snapshot_pin", t.snapshot_pin(&id, &id).await.map(drop)),
+        ("key_bundle_latest", t.key_bundle_latest().await.map(drop)),
+        (
+            "key_bundle_pin",
+            t.key_bundle_pin(&id, &digest, Some(&id)).await.map(drop),
+        ),
+        (
+            "identity_chain_latest",
+            t.identity_chain_latest().await.map(drop),
+        ),
+        (
+            "identity_chain_pin",
+            t.identity_chain_pin(&[1], Some(&digest)).await.map(drop),
+        ),
+        ("recovery_blob_replace", t.recovery_blob_replace(&[1]).await),
+    ];
+    for (method, answer) in &answers {
+        assert!(
+            matches!(answer, Err(TransportError::Protocol(m)) if m == method),
+            "{method} did not reach the wrapped transport: {answer:?}"
+        );
+    }
+    let mut called: Vec<String> = answers.iter().map(|(m, _)| (*m).to_string()).collect();
+    let mut declared = transport_trait_methods();
+    called.sort();
+    declared.sort();
+    assert_eq!(
+        called, declared,
+        "every Transport method must be forwarded and exercised here"
+    );
+}
+
 /// A vault with no driver running is never `Live`, so the wait runs out
 /// its budget against the core's clock and hands back the last status.
 #[tokio::test]
