@@ -726,3 +726,103 @@ async fn a_replica_that_does_not_rebuild_is_started_again() {
         "so it is read from the start"
     );
 }
+
+/// The owner's snapshot record of `s`, written by compacting everything it
+/// holds: what its relay pins for the Stream.
+fn owner_record(owner: &Core, s: sunrise_id::EntityRef) -> Vec<u8> {
+    owner.set_compaction_policy(crate::engine::CompactionPolicy {
+        retention_ms: 0,
+        known_device_window_ms: 1,
+        snapshot_every_ms: 0,
+    });
+    owner.compact_op_log().unwrap();
+    owner
+        .stream_snapshot(*s.bytes())
+        .unwrap()
+        .expect("compaction wrote a record of the Stream")
+}
+
+/// A replica that never read the owner's ops is caught up from the owner's
+/// snapshot record alone: the writer cert it carries is believed, the
+/// record verifies under it, its Tasks render, and the replica's cursor
+/// rises to its frontier, so the ops below it are covered and the next one
+/// applies on top. Nothing reaches the account's own vault.
+#[tokio::test]
+async fn a_replica_is_caught_up_from_the_owners_snapshot() {
+    use crate::engine::SnapshotApplied;
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (owner, recipient) = (account(da.path()).await, account(db.path()).await);
+    let s = stream(&owner, "Garden").await;
+    task(&owner, s, "before the share").await;
+    share_and_accept(&owner, s, &recipient, None);
+    task(&owner, s, "after the share").await;
+    let envs = envelopes(&owner, s);
+    let record = owner_record(&owner, s);
+    let (ops, tasks) = (rows(&recipient, "ops"), rows(&recipient, "tasks"));
+
+    let applied = recipient
+        .apply_shared_snapshot(owner.identity_id(), *s.bytes(), &record)
+        .unwrap();
+    assert!(
+        matches!(applied, SnapshotApplied::Applied { .. }),
+        "{applied:?}"
+    );
+    assert_eq!(
+        titles(&recipient, &owner, s),
+        vec!["after the share", "before the share"]
+    );
+    let subs = recipient.sync_shared_subscriptions().unwrap();
+    assert_eq!(
+        subs[0].entry.cursors[0].last_applied_seq,
+        u64::try_from(envs.len()).unwrap(),
+        "the cursor stands at the record's frontier"
+    );
+    assert_eq!(
+        apply_all(&recipient, &owner, s, &envs),
+        0,
+        "every op below the frontier is covered"
+    );
+    assert_eq!(
+        recipient
+            .apply_shared_snapshot(owner.identity_id(), *s.bytes(), &record)
+            .unwrap(),
+        SnapshotApplied::Covered
+    );
+    task(&owner, s, "later").await;
+    let later = envelopes(&owner, s);
+    assert_eq!(
+        apply_all(&recipient, &owner, s, &later[later.len() - 1..]),
+        1
+    );
+    assert_eq!(titles(&recipient, &owner, s).len(), 3);
+    assert_eq!(rows(&recipient, "ops"), ops);
+    assert_eq!(rows(&recipient, "tasks"), tasks);
+}
+
+/// A record is applied only as the share it names: one of another Stream is
+/// refused, and one of a share the relay ended is not read.
+#[tokio::test]
+async fn a_snapshot_of_another_stream_or_an_ended_share_is_refused() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (owner, recipient) = (account(da.path()).await, account(db.path()).await);
+    let s = stream(&owner, "Garden").await;
+    let other = stream(&owner, "Shed").await;
+    share_and_accept(&owner, s, &recipient, None);
+    share_and_accept(&owner, other, &recipient, None);
+    task(&owner, other, "in the shed").await;
+    let shed = owner_record(&owner, other);
+
+    assert!(matches!(
+        recipient.apply_shared_snapshot(owner.identity_id(), *s.bytes(), &shed),
+        Err(CoreError::Engine(EngineError::Invalid(_)))
+    ));
+    assert!(titles(&recipient, &owner, s).is_empty());
+    recipient
+        .record_shared_grant_revoked(owner.identity_id(), *other.bytes())
+        .unwrap();
+    assert!(matches!(
+        recipient.apply_shared_snapshot(owner.identity_id(), *other.bytes(), &shed),
+        Err(CoreError::Engine(EngineError::Invalid(_)))
+    ));
+    assert!(titles(&recipient, &owner, other).is_empty());
+}

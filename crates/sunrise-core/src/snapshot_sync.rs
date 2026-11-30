@@ -16,6 +16,11 @@
 //!   it. Applying it raises the stream's floors and cursors to its frontier,
 //!   so the re-subscribe that follows asks the relay only for what it still
 //!   holds. [`recover_gaps`] runs that for every gap a session is told of.
+//! - **Recover a share.** A gap on a Stream the session reads through a
+//!   share is its replica's (ADR-0074 §6). [`recover_shared`] reads the
+//!   owner's pin and its blob through the share's relay grant and applies the
+//!   record in the replica (`Core::apply_shared_snapshot`). It never latches
+//!   the account's own sync state.
 //!
 //! What the record proves is the engine's to check: its signature, its
 //! writer, its frontier against this replica's own chain. This module checks
@@ -29,7 +34,7 @@ use sunrise_sync::{SyncState, Transport, TransportError};
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError};
 use crate::engine::{EngineError, SnapshotApplied};
-use crate::sync_driver::{encode_subscribe_all, Outgoing, SyncShared};
+use crate::sync_driver::{encode_subscribe_all, note_shared_gap as note_gap, Outgoing, SyncShared};
 
 /// The largest chunk a record is uploaded in: the relay's per-chunk ceiling
 /// (`crates/sunrise-server/src/api/blobs/mod.rs#MAX_CHUNK_BYTES`).
@@ -208,6 +213,68 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
     outcome
 }
 
+/// Fetch, check and apply the owner's pinned snapshot record of `stream`, a
+/// Stream shared with this account by `granter`, in the share's replica,
+/// reading the pin and its blob through the share's relay grant (ADR-0074
+/// §6).
+pub(crate) async fn recover_shared<T: Transport + ?Sized>(
+    core: &Core,
+    transport: &mut T,
+    granter: [u8; 16],
+    stream: [u8; 16],
+) -> Recovery {
+    let Ok(Some(grant)) = core.shared_relay_grant(granter, stream) else {
+        return Recovery::Failed("no_grant");
+    };
+    let pin = match transport.snapshot_latest_granted(&stream, &grant).await {
+        Ok(Some(pin)) => pin,
+        Ok(None) => return Recovery::Failed("no_snapshot"),
+        Err(TransportError::Unsupported) => return Recovery::Failed("unsupported"),
+        Err(e) if is_grant_refusal(&e) => return Recovery::Failed("grant_revoked"),
+        Err(_) => return Recovery::Deferred("transport"),
+    };
+    let record = match transport.blob_fetch_granted(&pin.blob_id, &grant).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Recovery::Deferred("not_on_relay"),
+        Err(TransportError::Unsupported) => return Recovery::Failed("unsupported"),
+        Err(e) if is_grant_refusal(&e) => return Recovery::Failed("grant_revoked"),
+        Err(_) => return Recovery::Deferred("transport"),
+    };
+    if blob_id_of(&record) != pin.blob_id {
+        return Recovery::Failed("rejected");
+    }
+    let outcome = match core.apply_shared_snapshot(granter, stream, &record) {
+        Ok(SnapshotApplied::Applied { .. }) => Recovery::Applied,
+        Ok(SnapshotApplied::Covered) => Recovery::Failed("covered"),
+        Ok(SnapshotApplied::NoKey) => Recovery::Deferred("no_key"),
+        Ok(SnapshotApplied::Pending { .. }) => Recovery::Deferred("pending"),
+        Err(CoreError::Engine(EngineError::UnknownDevice)) => Recovery::Deferred("unknown_device"),
+        Err(_) => Recovery::Failed("rejected"),
+    };
+    match outcome {
+        Recovery::Applied => tracing::info!(
+            ev = "sync.share.snapshot_recovered",
+            stream_h = hex_short(&stream),
+            blob_h = hex_short(&pin.blob_id),
+            n_bytes = record.len() as u64,
+            "a shared Stream the relay could no longer replay was caught up from the owner's snapshot record"
+        ),
+        Recovery::Deferred(reason) => tracing::warn!(
+            ev = "sync.share.snapshot_deferred",
+            stream_h = hex_short(&stream),
+            reason,
+            "a shared Stream's snapshot record cannot be applied in its replica yet; the next gap report tries again"
+        ),
+        Recovery::Failed(_) => {}
+    }
+    outcome
+}
+
+/// Whether `e` is the relay refusing the grant a read named.
+fn is_grant_refusal(e: &TransportError) -> bool {
+    matches!(e, TransportError::Server { code, .. } if *code == ErrorCode::RelayGrantRevoked.as_str())
+}
+
 /// What catching gapped streams up from their snapshot records came to in
 /// one session (ADR-0068).
 #[derive(Debug, Default)]
@@ -220,6 +287,10 @@ pub(crate) struct GapRecovery {
     deferred: HashSet<[u8; 16]>,
     /// Streams nothing in this session can catch up.
     failed: HashSet<[u8; 16]>,
+    /// Shared Streams whose replica this session caught up from the owner's
+    /// record, or could not: a second gap on one is said and not fetched
+    /// again (ADR-0074 §6).
+    shared_done: HashSet<[u8; 16]>,
     /// Whether this session already fetched the account's key bundle
     /// (ADR-0069). Once per session: the relay pins one, and asking again
     /// inside the session cannot produce another.
@@ -245,6 +316,28 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
 ) {
     let mut resubscribe = false;
     while let Some(stream) = gaps.pop() {
+        // A Stream the session reads through a share: the replica's gap,
+        // caught up from the owner's record into the replica, and never one
+        // that latches the account's own sync state.
+        if let Some(granter) = shared.granter_of(&stream) {
+            let outcome = if recovery.shared_done.contains(&stream) {
+                Recovery::Failed("below_snapshot")
+            } else {
+                recover_shared(core, transport, granter, stream).await
+            };
+            match outcome {
+                Recovery::Applied => {
+                    recovery.shared_done.insert(stream);
+                    resubscribe = true;
+                }
+                Recovery::Deferred(reason) => note_gap(&stream, reason),
+                Recovery::Failed(reason) => {
+                    recovery.shared_done.insert(stream);
+                    note_gap(&stream, reason);
+                }
+            }
+            continue;
+        }
         let outcome = if recovery.applied.contains(&stream) {
             Recovery::Failed("below_snapshot")
         } else if recovery.failed.contains(&stream) {

@@ -35,6 +35,11 @@ struct GrantRelay {
     batches: Vec<[u8; 16]>,
     /// Refuse every `Subscribe` with this code and `Retry-After`.
     refuse_with: Option<(ErrorCode, Option<Duration>)>,
+    /// The record each owner pinned for a shared Stream, read through its
+    /// grant.
+    snapshots: HashMap<[u8; 16], Vec<u8>>,
+    /// Every grant a pin or a blob was read through, in order.
+    granted_reads: Vec<[u8; 16]>,
 }
 
 type Relay = Arc<parking_lot::Mutex<GrantRelay>>;
@@ -154,6 +159,36 @@ impl Transport for GrantTransport {
 
     async fn close(&mut self) -> Result<(), TransportError> {
         Ok(())
+    }
+
+    async fn snapshot_latest_granted(
+        &mut self,
+        stream_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
+        let mut relay = self.relay.lock();
+        relay.granted_reads.push(*grant);
+        Ok(relay
+            .snapshots
+            .get(stream_id)
+            .map(|record| sunrise_sync::SnapshotPin {
+                blob_id: crate::snapshot_sync::blob_id_of(record),
+                size_bytes: record.len() as u64,
+            }))
+    }
+
+    async fn blob_fetch_granted(
+        &mut self,
+        blob_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        let mut relay = self.relay.lock();
+        relay.granted_reads.push(*grant);
+        Ok(relay
+            .snapshots
+            .values()
+            .find(|r| crate::snapshot_sync::blob_id_of(r) == *blob_id)
+            .cloned())
     }
 }
 
@@ -509,6 +544,50 @@ async fn a_gap_on_a_shared_stream_does_not_degrade_the_accounts_sync() {
     let seen = collect_until_live(&mut status).await;
     assert!(!seen.contains(&SyncState::Degraded), "{seen:?}");
     assert_eq!(titles(&recipient, &owner, s).len(), 2);
+}
+
+/// A cursor gap on a shared Stream the relay retains nothing of is caught
+/// up from the owner's pinned record, read through the share's grant, into
+/// the replica; the re-subscribe asks from the cursor the record raised, and
+/// the account's own sync is never latched `Degraded`.
+#[tokio::test(start_paused = true)]
+async fn a_gap_on_a_shared_stream_is_caught_up_from_the_owners_snapshot() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let (s, envs) = shared_stream(&owner, &recipient, "Garden", GRANT_A).await;
+    owner.set_compaction_policy(crate::engine::CompactionPolicy {
+        retention_ms: 0,
+        known_device_window_ms: 1,
+        snapshot_every_ms: 0,
+    });
+    owner.compact_op_log().unwrap();
+    let record = owner.stream_snapshot(s).unwrap().expect("a record");
+
+    let relay: Relay = Arc::default();
+    relay.lock().snapshots.insert(s, record);
+    relay.lock().gap_on_shared = true;
+    let wake = Arc::new(Notify::new());
+    let mut status = recipient.sync_status();
+    recipient.start_sync(grant_factory(&relay, &wake)).unwrap();
+    let seen = collect_until_live(&mut status).await;
+    assert!(!seen.contains(&SyncState::Degraded), "{seen:?}");
+
+    assert_eq!(
+        titles(&recipient, &owner, s),
+        ["Garden: after", "Garden: before"],
+        "the replica holds what the record states"
+    );
+    let relay = relay.lock();
+    assert!(!relay.granted_reads.is_empty());
+    assert!(relay.granted_reads.iter().all(|g| *g == GRANT_A));
+    let last = relay.accepted.last().cloned().unwrap();
+    let entry = names(&last, s).expect("the share is subscribed to again");
+    assert_eq!(
+        entry.cursors[0].last_applied_seq,
+        u64::try_from(envs.len()).unwrap(),
+        "from the frontier the record raised"
+    );
 }
 
 /// A share whose Stream id is one the session already reads as the

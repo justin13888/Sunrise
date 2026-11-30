@@ -25,6 +25,8 @@
 //! ([`Core::record_shared_grant_revoked`]); what was applied stays until the
 //! share is removed ([`Core::drop_held_share`]).
 
+mod snapshot;
+
 use super::shared_read::OpenedOp;
 use super::{Core, CoreError, SharedRead, SharedStreamReader};
 use crate::bytes::{hex_bytes, hex_short, to16};
@@ -140,25 +142,48 @@ impl Core {
         }
         let mut replicas = self.shared_replicas.lock();
         let replica = self.share_replica(&db, &mut replicas, key)?;
-        let (read, opened) = self.read_held(&db, &mut reader, &held, envelope, now_ms)?;
-        let mut applied = 0;
-        match &read {
-            SharedRead::Pending(_) => keep_waiting(&db, key, envelope, now_ms)?,
-            SharedRead::Op { .. } | SharedRead::OtherRecipient => {
-                applied += self.apply_opened(&db, replica, &reader, opened, envelope, now_ms)?;
-            }
-            SharedRead::WriterCert { .. } | SharedRead::EpochHeld { .. } => {
-                applied += self.apply_opened(&db, replica, &reader, opened, envelope, now_ms)?;
-                save_reader(&db, key, &reader)?;
-                applied += self.release_waiting(&db, replica, key, &mut reader, &held, now_ms)?;
-            }
-            SharedRead::Expired | SharedRead::GrantRevoked => {}
-        }
+        let (read, applied) =
+            self.apply_held_envelope(&db, replica, key, &mut reader, &held, envelope, now_ms)?;
         Ok(SharedApplied {
             read,
             applied,
             waiting: waiting(&db, key)?,
         })
+    }
+
+    /// Read `envelope` of the share `key` under `reader` and apply what it
+    /// reads in `replica`: an envelope that waits is kept, and a cert or an
+    /// epoch that lands releases what waited on it. Returns what it read and
+    /// how many ops were newly applied.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the vault, the replica and the share's reader are each held by the caller's locks"
+    )]
+    pub(super) fn apply_held_envelope(
+        &self,
+        db: &Db,
+        replica: &mut Db,
+        key: ShareKey,
+        reader: &mut SharedStreamReader,
+        held: &HeldShare,
+        envelope: &[u8],
+        now_ms: u64,
+    ) -> Result<(SharedRead, u32), CoreError> {
+        let (read, opened) = self.read_held(db, reader, held, envelope, now_ms)?;
+        let mut applied = 0;
+        match &read {
+            SharedRead::Pending(_) => keep_waiting(db, key, envelope, now_ms)?,
+            SharedRead::Op { .. } | SharedRead::OtherRecipient => {
+                applied += self.apply_opened(db, replica, reader, opened, envelope, now_ms)?;
+            }
+            SharedRead::WriterCert { .. } | SharedRead::EpochHeld { .. } => {
+                applied += self.apply_opened(db, replica, reader, opened, envelope, now_ms)?;
+                save_reader(db, key, reader)?;
+                applied += self.release_waiting(db, replica, key, reader, held, now_ms)?;
+            }
+            SharedRead::Expired | SharedRead::GrantRevoked => {}
+        }
+        Ok((read, applied))
     }
 
     /// Every Stream another account shared with this one and this account

@@ -120,6 +120,7 @@ use sunrise_sync::{Backoff, SyncState, Transport, TransportError};
 pub(crate) use frames::{encode_subscribe_all, Outgoing};
 pub(crate) use schedule::{MonotonicClock, TokioClock};
 pub(crate) use shared::SyncShared;
+pub(crate) use shared_streams::note_gap as note_shared_gap;
 pub use sunrise_sync::{CredentialRead, TokenSource, TokenWatch};
 use sunrise_wire_protocol::{
     decode_frame, encode_frame, AckPayload, BacklogPayload, Capability, CapabilityBits,
@@ -1388,12 +1389,9 @@ fn on_error(shared: &SyncShared, err: &ErrorPayload, gaps: &mut Vec<[u8; 16]>) {
     // a gap that names its stream is handed to `recover_gaps`, which
     // latches the same state only if the record cannot be applied.
     if err.code == ErrorCode::SyncCursorGap {
-        // A shared Stream's gap is the replica's, and the account's own
-        // snapshot recovery would apply the owner's record to the vault.
-        if let Some(stream) = err.stream_id.filter(|s| shared.granter_of(s).is_some()) {
-            shared_streams::note_gap(&stream);
-            return;
-        }
+        // A shared Stream's gap is the replica's: `recover_gaps` reads the
+        // owner's record into the replica through the share's grant, and
+        // never latches the account's own state for it.
         if let Some(stream) = err.stream_id {
             gaps.push(stream);
             return;
