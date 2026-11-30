@@ -31,6 +31,10 @@ struct GrantRelay {
     connects: u32,
     /// Report a cursor gap on each shared Stream before its replay.
     gap_on_shared: bool,
+    /// The stream of every `OpBatch` the driver sent, in order.
+    batches: Vec<[u8; 16]>,
+    /// Refuse every `Subscribe` with this code and `Retry-After`.
+    refuse_with: Option<(ErrorCode, Option<Duration>)>,
 }
 
 type Relay = Arc<parking_lot::Mutex<GrantRelay>>;
@@ -65,6 +69,14 @@ impl Transport for GrantTransport {
             }
             MsgKind::Subscribe => {
                 let sub = SubscribePayload::decode(&payload).unwrap();
+                if let Some((code, retry_after)) = relay.refuse_with {
+                    relay.refused += 1;
+                    return Err(TransportError::Server {
+                        code: code.as_str(),
+                        message: format!("refused: {code}"),
+                        retry_after,
+                    });
+                }
                 if sub
                     .streams
                     .iter()
@@ -114,6 +126,7 @@ impl Transport for GrantTransport {
             }
             MsgKind::OpBatch => {
                 let batch = OpBatchPayload::decode(&payload).unwrap();
+                relay.batches.push(batch.stream_id);
                 let ack = AckPayload {
                     batch_id: batch.batch_id,
                     stream_id: batch.stream_id,
@@ -395,6 +408,86 @@ async fn a_grant_that_lapses_mid_session_ends_that_share_and_not_the_session() {
         2,
         "what was read stays"
     );
+}
+
+/// A queued `Subscribe` (here the one a Stream created mid-session queues
+/// ahead of its first batch) refused for a grant withdrawn since the last
+/// one: the share is recorded, the own streams, the new one among them, stay
+/// subscribed on the same session, and the batch queued behind the refused
+/// `Subscribe` still goes out.
+#[tokio::test(start_paused = true)]
+async fn a_queued_subscribe_refused_for_a_grant_keeps_what_was_queued_behind_it() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let (s, envs) = shared_stream(&owner, &recipient, "Garden", GRANT_A).await;
+
+    let relay: Relay = Arc::default();
+    relay.lock().shared_ops.insert(s, envs);
+    let wake = Arc::new(Notify::new());
+    let mut status = recipient.sync_status();
+    recipient.start_sync(grant_factory(&relay, &wake)).unwrap();
+    collect_until_live(&mut status).await;
+    assert!(!revoked(&recipient, s));
+    assert_eq!(relay.lock().refused, 0);
+
+    // Withdrawn with no close: only the next `Subscribe` finds out.
+    relay.lock().withdrawn.insert(GRANT_A);
+    let mine = new_stream(&recipient, "Mine").await;
+    task_in(&recipient, mine, "my own").await;
+    timeout(Duration::from_secs(10), async {
+        while !revoked(&recipient, s) || !relay.lock().batches.contains(mine.bytes()) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the share is recorded and the new stream's batch is sent");
+
+    let relay = relay.lock();
+    assert_eq!(relay.connects, 1, "one session throughout");
+    assert!(relay.refused >= 1, "the queued `Subscribe` was refused");
+    let last = relay.accepted.last().unwrap();
+    assert!(names(last, s).is_none(), "the share is not named again");
+    assert!(
+        names(last, *mine.bytes()).is_some(),
+        "the stream created mid-session is subscribed"
+    );
+    assert!(names(last, crate::engine::META_STREAM).is_some());
+    assert!(last.iter().all(|e| e.grant.is_none()));
+}
+
+/// The session's first `Subscribe` refused for a reason that is no grant's
+/// ends the session as the relay's refusal, as a refused `Hello` does: its
+/// code is recorded for readers, and the reconnect waits out its
+/// `Retry-After` rather than re-hitting the relay on the backoff schedule.
+#[tokio::test(start_paused = true)]
+async fn a_first_subscribe_refused_ends_the_session_as_that_refusal() {
+    let db = tempfile::tempdir().unwrap();
+    let recipient = open_arc(db.path()).await;
+    let relay: Relay = Arc::default();
+    relay.lock().refuse_with = Some((ErrorCode::RateLimited, Some(Duration::from_secs(5))));
+    let wake = Arc::new(Notify::new());
+    recipient.start_sync(grant_factory(&relay, &wake)).unwrap();
+    timeout(Duration::from_secs(10), async {
+        while recipient.sync_last_refusal().is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the refusal is recorded");
+    assert_eq!(
+        recipient.sync_last_refusal(),
+        Some(ErrorCode::RateLimited.as_str())
+    );
+
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(relay.lock().connects, 1, "inside the relay's Retry-After");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(relay.lock().connects >= 2, "and reconnected after it");
+    match recipient.query(Query::SyncStatus).await.unwrap() {
+        QueryResult::SyncStatus(st) => assert_ne!(st.state, SyncState::Stopped),
+        other => panic!("expected sync status, got {other:?}"),
+    }
 }
 
 /// A cursor gap on a shared Stream is the replica's: it is not handed to the
