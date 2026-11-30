@@ -360,6 +360,98 @@ async fn the_exports_check_the_link_and_the_relay_before_sending_anything() {
     );
 }
 
+/// The recipient accepts the share at two epochs, through relay grants
+/// `0x9e` and `0x9f`, so the held share records both: the owner revokes and
+/// shares again between the two, which rotates the Stream key.
+async fn held_twice(a: &Accounts) -> Vec<[u8; 16]> {
+    for id in [0x9e, 0x9f] {
+        if id == 0x9f {
+            a.owner
+                .inner
+                .revoke_share(a.stream, a.recipient.inner.identity_id())
+                .expect("revoke rotates the key");
+        }
+        let grant = ViewerGrant {
+            grant_id: [id; 16],
+            ..relay_grant(a.stream)
+        };
+        let accepted = accept_through(
+            &a.recipient.inner,
+            &a.link(),
+            std::future::ready(Ok(grant)),
+            never_withdraw,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(accepted, ShareAcceptance::Accepted { .. }));
+    }
+    let held = a.recipient.inner.held_shares().unwrap();
+    assert_eq!(held.len(), 1);
+    held[0].relay_grant_ids.clone()
+}
+
+#[tokio::test]
+async fn declining_withdraws_every_relay_grant_and_then_drops_the_key() {
+    let a = accounts().await;
+    let grants = held_twice(&a).await;
+    assert_eq!(grants, vec![[0x9e; 16], [0x9f; 16]]);
+    let withdrew = std::sync::Mutex::new(Vec::new());
+    let declined = decline_through(
+        &a.recipient.inner,
+        a.owner.inner.identity_id(),
+        *a.stream.bytes(),
+        grants,
+        |grant| {
+            withdrew.lock().unwrap().push(grant);
+            // One the relay already let go of settles like one it withdraws.
+            std::future::ready(if grant == [0x9e; 16] {
+                Err(GrantError::NotHeld)
+            } else {
+                Ok(())
+            })
+        },
+    )
+    .await
+    .unwrap();
+    assert!(declined);
+    assert_eq!(*withdrew.lock().unwrap(), vec![[0x9e; 16], [0x9f; 16]]);
+    assert!(a.recipient.shared_streams().unwrap().is_empty());
+    assert!(a.recipient.inner.held_shares().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_withdrawal_keeps_the_share_for_a_retry() {
+    let a = accounts().await;
+    let grants = held_twice(&a).await;
+    let withdrew = std::sync::Mutex::new(Vec::new());
+    let refused = decline_through(
+        &a.recipient.inner,
+        a.owner.inner.identity_id(),
+        *a.stream.bytes(),
+        grants.clone(),
+        |grant| {
+            withdrew.lock().unwrap().push(grant);
+            std::future::ready(Err(GrantError::Relay("unreachable".into())))
+        },
+    )
+    .await;
+    assert!(
+        matches!(&refused, Err(BindingError::Relay(why)) if why.contains("unreachable")),
+        "{refused:?}"
+    );
+    assert_eq!(
+        *withdrew.lock().unwrap(),
+        vec![[0x9e; 16]],
+        "nothing past the first refusal is sent"
+    );
+    let listed = a.recipient.shared_streams().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].stream, a.stream);
+    let held = a.recipient.inner.held_shares().unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].relay_grant_ids, grants);
+}
+
 #[test]
 fn a_grant_the_relay_no_longer_holds_is_as_good_as_withdrawn() {
     assert!(withdrawal_settled(&Ok(())));

@@ -401,22 +401,48 @@ impl SunriseCore {
             return Ok(false);
         };
         let relay = Relay::new(&relay_url, bearer, relay_device_id)?;
-        for grant in held.relay_grant_ids {
+        let caller = relay.caller();
+        let withdraw = |grant| {
             let core = Arc::clone(&self.inner);
-            let outcome = grants::withdraw_viewer_grant(
-                &relay.caller(),
-                grant,
-                self.inner.now_ms(),
-                move |m| core.sign_with_device_key(m),
-            )
-            .await;
-            if !withdrawal_settled(&outcome) {
-                let why = outcome.err().map(|e| e.to_string()).unwrap_or_default();
-                return Err(BindingError::Relay(why));
-            }
-        }
-        Ok(self.inner.drop_held_share(granter, *stream.bytes())?)
+            grants::withdraw_viewer_grant(&caller, grant, self.inner.now_ms(), move |m| {
+                core.sign_with_device_key(m)
+            })
+        };
+        decline_through(
+            &self.inner,
+            granter,
+            *stream.bytes(),
+            held.relay_grant_ids,
+            withdraw,
+        )
+        .await
     }
+}
+
+/// The held-share half of [`SunriseCore::decline_shared_stream`], with the
+/// relay's withdrawal handed in as [`accept_through`] takes it: withdraw
+/// every grant in `relay_grants`, in order, and drop the key only once each
+/// has settled. The first refusal returns before the drop, so the share
+/// stays held for a retry.
+async fn decline_through<W, WF>(
+    core: &Core,
+    granter: [u8; 16],
+    stream_id: [u8; 16],
+    relay_grants: Vec<[u8; 16]>,
+    mut withdraw: W,
+) -> Result<bool, BindingError>
+where
+    W: FnMut([u8; 16]) -> WF,
+    WF: Future<Output = Result<(), GrantError>>,
+{
+    for grant in relay_grants {
+        let outcome = withdraw(grant).await;
+        if !withdrawal_settled(&outcome) {
+            let why = outcome.err().map(|e| e.to_string()).unwrap_or_default();
+            return Err(BindingError::Relay(why));
+        }
+    }
+    Ok(core.drop_held_share(granter, stream_id)?)
 }
 
 #[cfg(test)]
