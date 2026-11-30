@@ -18,13 +18,16 @@
 //! (`Engine::apply_shared_op`). Nothing in it is a row of the account's: an
 //! owner that names one of this account's own Stream, entity or device ids
 //! writes into the replica alone. Nothing writes to it but this path, and
-//! nothing in it is published or pushed.
+//! nothing in it is published or pushed. A gap in it is caught up from the
+//! owner's pinned snapshot (`snapshot`), and its attachments' bytes are kept
+//! in a blob store of the share's own beside it (`blobs`).
 //!
 //! A share stops being read when it expires on this account's clock or when
 //! the relay ends reading through its grant
 //! ([`Core::record_shared_grant_revoked`]); what was applied stays until the
 //! share is removed ([`Core::drop_held_share`]).
 
+mod blobs;
 mod snapshot;
 
 use super::shared_read::OpenedOp;
@@ -369,7 +372,11 @@ impl Core {
             )?;
         }
         self.shared_replicas.lock().remove(&key);
-        if let Err(e) = Db::remove_files(&self.replica_path(key)) {
+        let blobs = match std::fs::remove_dir_all(self.shared_blob_dir(key)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+        if let Err(e) = Db::remove_files(&self.replica_path(key)).and(blobs) {
             tracing::warn!(
                 ev = "core.share.replica_remove_failed",
                 cause = %e,

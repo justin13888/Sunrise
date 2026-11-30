@@ -40,6 +40,8 @@ struct GrantRelay {
     snapshots: HashMap<[u8; 16], Vec<u8>>,
     /// Every grant a pin or a blob was read through, in order.
     granted_reads: Vec<[u8; 16]>,
+    /// The owners' committed blobs, by relay id.
+    blobs: HashMap<[u8; 16], Vec<u8>>,
 }
 
 type Relay = Arc<parking_lot::Mutex<GrantRelay>>;
@@ -188,6 +190,7 @@ impl Transport for GrantTransport {
             .snapshots
             .values()
             .find(|r| crate::snapshot_sync::blob_id_of(r) == *blob_id)
+            .or_else(|| relay.blobs.get(blob_id))
             .cloned())
     }
 }
@@ -588,6 +591,76 @@ async fn a_gap_on_a_shared_stream_is_caught_up_from_the_owners_snapshot() {
         u64::try_from(envs.len()).unwrap(),
         "from the frontier the record raised"
     );
+}
+
+/// An attachment of the owner's in a shared Stream has its bytes fetched by
+/// the drain through the share's grant, and they read back through the share.
+#[tokio::test(start_paused = true)]
+async fn a_shared_attachments_bytes_are_fetched_through_its_grant() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let s = new_stream(&owner, "Garden").await;
+    let link = owner
+        .share_stream(
+            s,
+            &recipient.identity_signing_pub(),
+            recipient.identity_dh_pub(),
+            None,
+        )
+        .unwrap();
+    recipient
+        .accept_share(&owner.identity_signing_pub(), &link, GRANT_A)
+        .unwrap();
+    task_in(&owner, s, "plant").await;
+    let task = owner
+        .query(crate::queries::Query::StreamTasks(s))
+        .await
+        .unwrap();
+    let crate::queries::QueryResult::StreamTasks(tasks) = task else {
+        panic!("tasks");
+    };
+    let att = owner
+        .attach_file(
+            tasks[0].id,
+            "bed.txt".into(),
+            "text/plain".into(),
+            b"tomatoes",
+        )
+        .await
+        .unwrap();
+    let body = owner
+        .sealed_chunks(&att.blob_id, att.chunk_count)
+        .unwrap()
+        .unwrap()
+        .concat();
+    let envs = owner
+        .sync_outbox_grouped(&HashSet::new())
+        .unwrap()
+        .into_iter()
+        .filter(|(stream, _)| stream == s.bytes())
+        .flat_map(|(_, ops)| ops.into_iter().map(|(_, env)| env))
+        .collect();
+
+    let relay: Relay = Arc::default();
+    relay.lock().shared_ops.insert(*s.bytes(), envs);
+    relay
+        .lock()
+        .blobs
+        .insert(att.relay_blob_id().expect("a relay id"), body);
+    let wake = Arc::new(Notify::new());
+    let mut status = recipient.sync_status();
+    recipient.start_sync(grant_factory(&relay, &wake)).unwrap();
+    collect_until_live(&mut status).await;
+
+    assert_eq!(
+        recipient
+            .shared_attachment_bytes(owner.identity_id(), *s.bytes(), att.id)
+            .unwrap()
+            .as_deref(),
+        Some(&b"tomatoes"[..])
+    );
+    assert!(relay.lock().granted_reads.iter().all(|g| *g == GRANT_A));
 }
 
 /// A share whose Stream id is one the session already reads as the

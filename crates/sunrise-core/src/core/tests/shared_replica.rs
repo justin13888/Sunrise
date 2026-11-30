@@ -826,3 +826,73 @@ async fn a_snapshot_of_another_stream_or_an_ended_share_is_refused() {
     ));
     assert!(titles(&recipient, &owner, other).is_empty());
 }
+
+/// An attachment of the owner's in a shared Stream is offered for fetch
+/// through the share's grant, its bytes are checked to be the attachment's
+/// before they are kept, and they are kept in the share's own blob store,
+/// readable through the share and gone with it.
+#[tokio::test]
+async fn a_shared_attachments_bytes_are_fetched_through_the_grant_into_the_shares_store() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (owner, recipient) = (account(da.path()).await, account(db.path()).await);
+    let s = stream(&owner, "Garden").await;
+    share_and_accept(&owner, s, &recipient, None);
+    let t = task_ref(&owner, s, "plant").await;
+    let att = owner
+        .attach_file(t, "bed.txt".into(), "text/plain".into(), b"tomatoes")
+        .await
+        .unwrap();
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+
+    let wanted = recipient.shared_blobs_awaiting_bytes(4).unwrap();
+    assert_eq!(wanted.len(), 1);
+    assert_eq!(wanted[0].share, (owner.identity_id(), *s.bytes()));
+    assert_eq!(
+        wanted[0].grant, [0x5a; 16],
+        "the grant the share was claimed under"
+    );
+    assert_eq!(wanted[0].blob.blob_id, att.blob_id);
+    assert_eq!(
+        recipient
+            .shared_attachment_bytes(owner.identity_id(), *s.bytes(), att.id)
+            .unwrap(),
+        None,
+        "nothing is here before the fetch"
+    );
+
+    let body: Vec<u8> = owner
+        .sealed_chunks(&att.blob_id, att.chunk_count)
+        .unwrap()
+        .unwrap()
+        .concat();
+    let mut forged = body.clone();
+    *forged.last_mut().unwrap() ^= 1;
+    assert!(!recipient.store_fetched_shared(&wanted[0], &forged).unwrap());
+    assert!(recipient.store_fetched_shared(&wanted[0], &body).unwrap());
+    assert_eq!(
+        recipient
+            .shared_attachment_bytes(owner.identity_id(), *s.bytes(), att.id)
+            .unwrap()
+            .as_deref(),
+        Some(&b"tomatoes"[..])
+    );
+    assert!(recipient.shared_blobs_awaiting_bytes(4).unwrap().is_empty());
+    assert!(
+        !sunrise_storage::BlobStore::new(db.path())
+            .unwrap()
+            .has_all(&att.blob_id, att.chunk_count)
+            .unwrap(),
+        "nothing was written in the account's own blob store"
+    );
+
+    recipient
+        .drop_held_share(owner.identity_id(), *s.bytes())
+        .unwrap();
+    assert_eq!(
+        std::fs::read_dir(db.path().join("shared"))
+            .map(Iterator::count)
+            .unwrap_or(0),
+        0,
+        "the share's blob store goes with it"
+    );
+}
