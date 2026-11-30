@@ -727,7 +727,7 @@ enum L10n {
         static var notNow: String { L10n.tr("apple.sharing.not_now") }
         /// Accepting…
         static var accepting: String { L10n.tr("apple.sharing.accepting") }
-        /// Accepted. “{name}” is listed in Settings under Shared with you. This device keeps its key, but sync does not read shared Streams yet, so nothing of it shows up yet.
+        /// Accepted. “{name}” is listed in Settings under Shared with you. This device keeps its key and syncs the Stream, but the app does not show a shared Stream's contents yet.
         static func accepted(name: String) -> String {
             L10n.tr("apple.sharing.accepted", name)
         }
@@ -769,7 +769,7 @@ enum L10n {
         static var section: String { L10n.tr("apple.sharing.section") }
         /// No Stream is shared with this account.
         static var none: String { L10n.tr("apple.sharing.none") }
-        /// Streams other accounts shared with you, read-only. Sync does not read them yet.
+        /// Streams other accounts shared with you, read-only. The app does not show their contents yet.
         static var caption: String { L10n.tr("apple.sharing.caption") }
         /// From {identity}
         static func rowFrom(identity: String) -> String {

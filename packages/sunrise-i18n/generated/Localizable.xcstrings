@@ -11999,7 +11999,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Accepted. “%1$@” is listed in Settings under Shared with you. This device keeps its key, but sync does not read shared Streams yet, so nothing of it shows up yet."
+            "value": "Accepted. “%1$@” is listed in Settings under Shared with you. This device keeps its key and syncs the Stream, but the app does not show a shared Stream's contents yet."
           }
         }
       }
@@ -12032,7 +12032,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Streams other accounts shared with you, read-only. Sync does not read them yet."
+            "value": "Streams other accounts shared with you, read-only. The app does not show their contents yet."
           }
         }
       }

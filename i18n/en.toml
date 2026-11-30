@@ -655,8 +655,8 @@ ends = "The share ends {date}."
 accept = "Accept"
 not_now = "Not now"
 accepting = "Accepting…"
-# After accepting. Must keep that sync does not read the Stream yet.
-accepted = "Accepted. “{name}” is listed in Settings under Shared with you. This device keeps its key, but sync does not read shared Streams yet, so nothing of it shows up yet."
+# After accepting. Must keep that the app does not show the Stream yet.
+accepted = "Accepted. “{name}” is listed in Settings under Shared with you. This device keeps its key and syncs the Stream, but the app does not show a shared Stream's contents yet."
 refused_title = "This share link does not open"
 # Why a link did not open or was not accepted, one per reason.
 not_a_link = "This is not a Sunrise share link, or part of it was lost when it was copied."
@@ -678,7 +678,7 @@ relay_failed = "The relay did not answer: {detail}"
 # Settings section listing the Streams other accounts shared with this one.
 section = "Shared with you"
 none = "No Stream is shared with this account."
-caption = "Streams other accounts shared with you, read-only. Sync does not read them yet."
+caption = "Streams other accounts shared with you, read-only. The app does not show their contents yet."
 # Under a shared Stream's name. {identity} is its owner's identity id in hex.
 row_from = "From {identity}"
 state_open = "Read-only"
