@@ -708,7 +708,7 @@ impl Engine {
             // The join can bring the last members a held group was waiting
             // for, as versions whose ops were compacted away.
             events.extend(
-                self.complete_ready_groups(tx)?
+                self.complete_ready_groups(tx, super::LogKeys::Account)?
                     .into_iter()
                     .map(|(t, e)| event_of(t, e)),
             );

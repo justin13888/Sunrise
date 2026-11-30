@@ -19,25 +19,26 @@
 //!   this account reads.
 //! - The owner's HLC reading is not observed: no op of this account's is
 //!   stamped after it, so it cannot skew one.
-//! - A member of a group is folded as it arrives rather than held for the
-//!   rest of its group. Completing a held group re-opens its members from
-//!   the log under the account's own Stream keys
-//!   (`Engine::fold_received`), which never hold the share's. The fields
-//!   each op writes merge the same in any order, so the replica ends where
-//!   the owner's does once the group has arrived; until then it can show
-//!   part of one.
+//! - A member of a group is held until the rest of its group has arrived,
+//!   as in the account's vault (`Engine::fold_received`, ADR-0065 §6), so the
+//!   replica shows a group whole or not at all. Completing it re-opens the
+//!   held members from the replica's log under [`ShareKeys`]: the writers
+//!   the share's reader believes and the keys held for the share, never the
+//!   account's devices or Stream keys. The same keys open the replica's log
+//!   when it is rebuilt (`Engine::rebuild_if_stale_with`).
 //! - An op this build parks (a field-op kind it cannot merge, a schema
 //!   fingerprint it disagrees with) is not applied and not logged, so a
 //!   later build that reads it applies it when it arrives again.
 
 use super::chain::{check_covered, check_links};
-use super::groups::event_of;
-use super::lww::{materialize_remote, remap_legacy_inbox, LwwStamp};
+use super::groups::{event_of, Folded};
+use super::lww::{remap_legacy_inbox, LwwStamp};
 use super::merge::{check_patch, PatchProblem};
 use super::oplog::{remote_op_id, upsert_sync_cursor};
 use super::park::schema_fp_mismatch;
+use super::snapshot::in_tx;
 use super::sync::oplog_to_sqlite;
-use super::{Engine, EngineError};
+use super::{Engine, EngineError, LogKeys, ShareKeys};
 use crate::events::DomainEvent;
 use crate::inner_op::{InnerOp, OpEffect};
 use sunrise_crypto::OpEnvelope;
@@ -57,14 +58,19 @@ pub(crate) enum ReplicaApply {
 
 impl Engine {
     /// Log `inner`, read from `env` (whose bytes are `envelope_bytes`), in
-    /// the shared Stream `replica`, and fold it into its entity there. See
-    /// the [module docs](self) for what this does not do.
+    /// the shared Stream `replica`, and fold it into its entity there, or
+    /// hold it until its group is complete; `keys` open the held members
+    /// again then. See the [module docs](self) for what this does not do.
     ///
     /// # Errors
     /// [`EngineError::RemoteOpInvalid`] for a `Patch` that does not read;
-    /// storage failures.
+    /// [`EngineError::Invalid`] when a held member of the group it completes
+    /// does not open under `keys`; storage failures. Either way nothing is
+    /// logged.
     pub(crate) fn apply_shared_op(
+        &self,
         replica: &mut Db,
+        keys: &ShareKeys,
         env: &OpEnvelope,
         envelope_bytes: &[u8],
         mut inner: InnerOp,
@@ -91,9 +97,9 @@ impl Engine {
         let op_id = remote_op_id(&env.stream_id, &env.device_id, env.seq);
         let target = inner.target_ref();
         let entity_op = !inner.is_control() && !matches!(inner, InnerOp::StreamDigest(_));
-        let applied = replica.with_tx(|tx| -> rusqlite::Result<bool> {
+        let applied = in_tx(replica, |tx| -> Result<Option<Vec<Folded>>, EngineError> {
             if check_covered(tx, env, envelope_bytes, now_ms)? {
-                return Ok(false);
+                return Ok(None);
             }
             OpLog::insert(
                 tx,
@@ -113,23 +119,32 @@ impl Engine {
             )
             .map_err(oplog_to_sqlite)?;
             if tx.changes() == 0 {
-                return Ok(false);
+                return Ok(None);
             }
             check_links(tx, &op_id, env, envelope_bytes, now_ms)?;
-            if entity_op {
-                materialize_remote(tx, &inner, &lww, &env.stream_id)?;
-            }
+            let folded = if entity_op {
+                self.fold_received(
+                    tx,
+                    LogKeys::Share(keys),
+                    &inner,
+                    &lww,
+                    &env.stream_id,
+                    now_ms,
+                )?
+            } else {
+                Vec::new()
+            };
             upsert_sync_cursor(tx, &env.stream_id, &env.device_id, now_ms)?;
-            Ok(true)
+            Ok(Some(folded))
         })?;
-        if !applied {
+        let Some(folded) = applied else {
             return Ok(ReplicaApply::Duplicate);
-        }
+        };
         let events = match inner.effect() {
-            OpEffect::Create | OpEffect::Update | OpEffect::Delete if entity_op => {
-                vec![event_of(target, inner.effect())]
+            OpEffect::Create | OpEffect::Update | OpEffect::Delete => {
+                folded.iter().map(|&(t, e)| event_of(t, e)).collect()
             }
-            _ => Vec::new(),
+            OpEffect::Control => Vec::new(),
         };
         Ok(ReplicaApply::Applied(events))
     }

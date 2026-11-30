@@ -574,3 +574,155 @@ async fn a_share_with_no_reader_kept_is_not_read() {
     ));
     assert!(titles(&recipient, &owner, s).is_empty());
 }
+
+async fn task_ref(core: &Core, s: sunrise_id::EntityRef, title: &str) -> sunrise_id::EntityRef {
+    core.submit(Command::CreateTask(TaskDraft {
+        title: title.into(),
+        stream_id: Some(s),
+        ..Default::default()
+    }))
+    .await
+    .unwrap()
+    .entity
+}
+
+/// Completes `ids` in one commit: a group of one op per task.
+async fn complete_all(core: &Core, ids: &[sunrise_id::EntityRef]) {
+    core.submit(Command::BulkTasks(
+        ids.iter()
+            .map(|id| crate::BulkTaskItem {
+                id: *id,
+                action: crate::BulkTaskAction::Complete,
+            })
+            .collect(),
+    ))
+    .await
+    .unwrap();
+}
+
+/// How many of the share's Tasks the replica shows done.
+fn done(recipient: &Core, owner: &Core, s: sunrise_id::EntityRef) -> usize {
+    recipient
+        .shared_stream_tasks(owner.identity_id(), *s.bytes())
+        .unwrap()
+        .iter()
+        .filter(|t| t.state == sunrise_domain::TaskState::Done)
+        .count()
+}
+
+/// Runs `sql` on the replica of the share of `s` from `owner`.
+fn on_replica(recipient: &Core, owner: &Core, s: sunrise_id::EntityRef, sql: &str) {
+    recipient.shared_replicas.lock()[&(owner.identity_id(), *s.bytes())]
+        .conn()
+        .execute_batch(sql)
+        .unwrap();
+}
+
+/// A group the owner committed shows in the replica whole or not at all: its
+/// first member is held until the last arrives, and the last folds both,
+/// opened under the share's keys (ADR-0065 §6).
+#[tokio::test]
+async fn a_group_shows_in_the_replica_only_once_it_is_whole() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (owner, recipient) = (account(da.path()).await, account(db.path()).await);
+    let s = stream(&owner, "Garden").await;
+    share_and_accept(&owner, s, &recipient, None);
+    let a = task_ref(&owner, s, "a").await;
+    let b = task_ref(&owner, s, "b").await;
+    complete_all(&owner, &[a, b]).await;
+    let envs = envelopes(&owner, s);
+    let (head, last) = envs.split_at(envs.len() - 1);
+
+    assert_eq!(
+        apply_all(&recipient, &owner, s, head),
+        4,
+        "the cert, two tasks, one member"
+    );
+    assert_eq!(titles(&recipient, &owner, s), vec!["a", "b"]);
+    assert_eq!(
+        done(&recipient, &owner, s),
+        0,
+        "half a group shows nothing of it"
+    );
+    assert_eq!(apply_all(&recipient, &owner, s, last), 1);
+    assert_eq!(
+        done(&recipient, &owner, s),
+        2,
+        "the last member folds the whole group"
+    );
+    // Nothing of the account's own holds a group row for it.
+    assert_eq!(rows(&recipient, "pending_groups"), 0);
+}
+
+/// A replica a build with another fold opens is rebuilt from its log under
+/// the share's keys: what a cleared projection lost comes back, the group
+/// with it, and the rebuild is recorded at this build's fold.
+#[tokio::test]
+async fn a_stale_replica_is_rebuilt_under_the_shares_keys() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = account(da.path()).await;
+    let recipient = account(db.path()).await;
+    let s = stream(&owner, "Garden").await;
+    share_and_accept(&owner, s, &recipient, None);
+    let a = task_ref(&owner, s, "a").await;
+    let b = task_ref(&owner, s, "b").await;
+    complete_all(&owner, &[a, b]).await;
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    assert_eq!(done(&recipient, &owner, s), 2);
+    // As a build with another fold left it: no record of this fold, and a
+    // projection the rebuild must re-derive.
+    on_replica(
+        &recipient,
+        &owner,
+        s,
+        "UPDATE projection_rebuild SET fold_v = 0; DELETE FROM tasks;",
+    );
+    assert!(titles(&recipient, &owner, s).is_empty());
+    recipient.close().await.unwrap();
+
+    let recipient = account(db.path()).await;
+    assert_eq!(titles(&recipient, &owner, s), vec!["a", "b"]);
+    assert_eq!(done(&recipient, &owner, s), 2);
+    let fold_v: i64 = recipient.shared_replicas.lock()[&(owner.identity_id(), *s.bytes())]
+        .conn()
+        .query_row("SELECT fold_v FROM projection_rebuild", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(fold_v, i64::from(crate::engine::FOLD_V));
+}
+
+/// A replica whose log no longer opens under what the share holds is dropped
+/// and started again empty, cursors and all, so the next `Subscribe` reads
+/// the Stream again rather than the open failing.
+#[tokio::test]
+async fn a_replica_that_does_not_rebuild_is_started_again() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = account(da.path()).await;
+    let recipient = account(db.path()).await;
+    let s = stream(&owner, "Garden").await;
+    share_and_accept(&owner, s, &recipient, None);
+    task(&owner, s, "one").await;
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    on_replica(
+        &recipient,
+        &owner,
+        s,
+        "UPDATE projection_rebuild SET fold_v = 0;",
+    );
+    recipient
+        .db
+        .lock()
+        .conn()
+        .execute("DELETE FROM shared_stream_writers", [])
+        .unwrap();
+    recipient.close().await.unwrap();
+
+    let recipient = account(db.path()).await;
+    assert!(titles(&recipient, &owner, s).is_empty());
+    let accepted = recipient.accepted_streams().unwrap();
+    assert_eq!(accepted[0].ops_applied, 0, "the replica holds nothing");
+    let subs = recipient.sync_shared_subscriptions().unwrap();
+    assert!(
+        subs[0].entry.cursors.is_empty(),
+        "so it is read from the start"
+    );
+}

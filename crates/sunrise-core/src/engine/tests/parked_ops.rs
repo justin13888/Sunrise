@@ -876,7 +876,7 @@ fn a_replay_reparks_for_the_fingerprint_or_releases_once_the_registry_agrees() {
 /// the skip is measured against.
 #[test]
 fn a_shared_replica_skips_a_fingerprint_mismatch_and_leaves_its_cursor() {
-    use crate::engine::ReplicaApply;
+    use crate::engine::{ReplicaApply, ShareKeys};
     use sunrise_cbor::version::{doc_schema_fp_prefix, DOC_SCHEMA_V};
     let current = u32::from(DOC_SCHEMA_V);
     let opened = |ea: &Engine, bytes: &[u8]| {
@@ -895,7 +895,8 @@ fn a_shared_replica_skips_a_fingerprint_mismatch_and_leaves_its_cursor() {
     let (env, inner) = opened(&ea, &bytes);
     let mut replica = db_root(ROOT);
     assert_eq!(
-        Engine::apply_shared_op(&mut replica, &env, &bytes, inner, T0).unwrap(),
+        ea.apply_shared_op(&mut replica, &ShareKeys::default(), &env, &bytes, inner, T0)
+            .unwrap(),
         ReplicaApply::Skipped
     );
     assert_eq!(op_count(&replica), 0, "not logged");
@@ -926,13 +927,15 @@ fn a_shared_replica_skips_a_fingerprint_mismatch_and_leaves_its_cursor() {
         false,
     );
     assert_eq!(
-        Engine::apply_shared_op(&mut replica, &env, &bytes, note, T0).unwrap(),
+        ea.apply_shared_op(&mut replica, &ShareKeys::default(), &env, &bytes, note, T0)
+            .unwrap(),
         ReplicaApply::Skipped
     );
     assert_eq!(op_count(&replica), 0, "a parkable Patch is not logged");
     assert_eq!(cursor_for(&replica, &env.stream_id, &env.device_id), 0);
     assert!(matches!(
-        Engine::apply_shared_op(&mut replica, &env, &bytes, inner, T0).unwrap(),
+        ea.apply_shared_op(&mut replica, &ShareKeys::default(), &env, &bytes, inner, T0)
+            .unwrap(),
         ReplicaApply::Applied(_)
     ));
     assert_eq!(op_count(&replica), 1);
