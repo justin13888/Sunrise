@@ -584,6 +584,16 @@ reads the account's key bundle with `GET /api/v1/accounts/me/key_bundle` and
 the blob it names, absorbs the keys, and retries the record
 ([ADR-0069](../11-adr/0069-the-accounts-keys-travel-as-an-identity-sealed-bundle.md)).
 
+A gap on a Stream another account shared with this one, which the session
+reads through its viewer grant, is the share's replica's. The client reads the
+owner's pinned record with `GET /api/v1/snapshots/{stream_id}?grant=` and its
+blob with `GET /api/v1/blobs/{blob_id}?grant=`, the grant in 32 lowercase hex
+and signed with the path, and applies it in the replica under the share's
+writer certs and held keys (`Core::apply_shared_snapshot`,
+[`../03-crypto/sharing-with-others.md`](../03-crypto/sharing-with-others.md)).
+A gap no record covers is said (`sync.share.gap`) and never latches the
+account's own sync state.
+
 ## Atomic batches
 
 `OpBatch` may carry multiple ops, and a batch is the unit of *relay durability*

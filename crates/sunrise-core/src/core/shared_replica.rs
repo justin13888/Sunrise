@@ -18,17 +18,22 @@
 //! (`Engine::apply_shared_op`). Nothing in it is a row of the account's: an
 //! owner that names one of this account's own Stream, entity or device ids
 //! writes into the replica alone. Nothing writes to it but this path, and
-//! nothing in it is published or pushed.
+//! nothing in it is published or pushed. A gap in it is caught up from the
+//! owner's pinned snapshot (`snapshot`), and its attachments' bytes are kept
+//! in a blob store of the share's own beside it (`blobs`).
 //!
 //! A share stops being read when it expires on this account's clock or when
 //! the relay ends reading through its grant
 //! ([`Core::record_shared_grant_revoked`]); what was applied stays until the
 //! share is removed ([`Core::drop_held_share`]).
 
+mod blobs;
+mod snapshot;
+
 use super::shared_read::OpenedOp;
 use super::{Core, CoreError, SharedRead, SharedStreamReader};
 use crate::bytes::{hex_bytes, hex_short, to16};
-use crate::engine::{Engine, EngineError, ReplicaApply};
+use crate::engine::{EngineError, LogKeys, ReplicaApply, ShareKeys};
 use crate::keychain::{held_shares, HeldShare, KeychainError};
 use crate::queries::{Query, QueryResult};
 use rusqlite::{params, OptionalExtension};
@@ -139,26 +144,49 @@ impl Core {
             });
         }
         let mut replicas = self.shared_replicas.lock();
-        let replica = self.share_replica(&mut replicas, key)?;
-        let (read, opened) = self.read_held(&db, &mut reader, &held, envelope, now_ms)?;
-        let mut applied = 0;
-        match &read {
-            SharedRead::Pending(_) => keep_waiting(&db, key, envelope, now_ms)?,
-            SharedRead::Op { .. } | SharedRead::OtherRecipient => {
-                applied += Self::apply_opened(replica, opened, envelope, now_ms)?;
-            }
-            SharedRead::WriterCert { .. } | SharedRead::EpochHeld { .. } => {
-                applied += Self::apply_opened(replica, opened, envelope, now_ms)?;
-                save_reader(&db, key, &reader)?;
-                applied += self.release_waiting(&db, replica, key, &mut reader, &held, now_ms)?;
-            }
-            SharedRead::Expired | SharedRead::GrantRevoked => {}
-        }
+        let replica = self.share_replica(&db, &mut replicas, key)?;
+        let (read, applied) =
+            self.apply_held_envelope(&db, replica, key, &mut reader, &held, envelope, now_ms)?;
         Ok(SharedApplied {
             read,
             applied,
             waiting: waiting(&db, key)?,
         })
+    }
+
+    /// Read `envelope` of the share `key` under `reader` and apply what it
+    /// reads in `replica`: an envelope that waits is kept, and a cert or an
+    /// epoch that lands releases what waited on it. Returns what it read and
+    /// how many ops were newly applied.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the vault, the replica and the share's reader are each held by the caller's locks"
+    )]
+    pub(super) fn apply_held_envelope(
+        &self,
+        db: &Db,
+        replica: &mut Db,
+        key: ShareKey,
+        reader: &mut SharedStreamReader,
+        held: &HeldShare,
+        envelope: &[u8],
+        now_ms: u64,
+    ) -> Result<(SharedRead, u32), CoreError> {
+        let (read, opened) = self.read_held(db, reader, held, envelope, now_ms)?;
+        let mut applied = 0;
+        match &read {
+            SharedRead::Pending(_) => keep_waiting(db, key, envelope, now_ms)?,
+            SharedRead::Op { .. } | SharedRead::OtherRecipient => {
+                applied += self.apply_opened(db, replica, reader, opened, envelope, now_ms)?;
+            }
+            SharedRead::WriterCert { .. } | SharedRead::EpochHeld { .. } => {
+                applied += self.apply_opened(db, replica, reader, opened, envelope, now_ms)?;
+                save_reader(db, key, reader)?;
+                applied += self.release_waiting(db, replica, key, reader, held, now_ms)?;
+            }
+            SharedRead::Expired | SharedRead::GrantRevoked => {}
+        }
+        Ok((read, applied))
     }
 
     /// Every Stream another account shared with this one and this account
@@ -176,7 +204,7 @@ impl Core {
             let reader = load_reader(&db, key)?;
             let ops_applied = if reader.is_some() && self.replica_path(key).exists() {
                 let mut replicas = self.shared_replicas.lock();
-                let replica = self.share_replica(&mut replicas, key)?;
+                let replica = self.share_replica(&db, &mut replicas, key)?;
                 replica_op_count(replica)?
             } else {
                 0
@@ -217,7 +245,7 @@ impl Core {
             return Ok(Vec::new());
         }
         let mut replicas = self.shared_replicas.lock();
-        let replica = self.share_replica(&mut replicas, key)?;
+        let replica = self.share_replica(&db, &mut replicas, key)?;
         let stream = EntityRef::new(EntityKind::Stream, stream_id);
         match self.engine.query(replica, Query::StreamTasks(stream))? {
             QueryResult::StreamTasks(tasks) => Ok(tasks),
@@ -285,7 +313,7 @@ impl Core {
             };
             let cursors = if self.replica_path(key).exists() {
                 let mut replicas = self.shared_replicas.lock();
-                replica_cursors(self.share_replica(&mut replicas, key)?, &key.1)?
+                replica_cursors(self.share_replica(&db, &mut replicas, key)?, &key.1)?
             } else {
                 Vec::new()
             };
@@ -323,8 +351,8 @@ impl Core {
     }
 
     /// Forget everything read of the share of `stream_id` from
-    /// `granter_identity_id`: its reader, what it believes and waits on, and
-    /// its replica file.
+    /// `granter_identity_id`: its reader, what it believes and waits on, its
+    /// replica file with every copy of it, and its blob store.
     pub(super) fn forget_share_replica(
         &self,
         db: &Db,
@@ -344,7 +372,17 @@ impl Core {
             )?;
         }
         self.shared_replicas.lock().remove(&key);
-        if let Err(e) = Db::remove_files(&self.replica_path(key)) {
+        let blobs = match std::fs::remove_dir_all(self.shared_blob_dir(key)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+        let path = self.replica_path(key);
+        // A rebuild or a migration left a copy of the replica beside it,
+        // which holds the owner's data as the replica did.
+        let copies = Db::backups(&path)
+            .iter()
+            .try_for_each(|copy| Db::remove_files(&copy.path));
+        if let Err(e) = Db::remove_files(&path).and(copies).and(blobs) {
             tracing::warn!(
                 ev = "core.share.replica_remove_failed",
                 cause = %e,
@@ -363,9 +401,16 @@ impl Core {
         ))
     }
 
-    /// The replica of the share `key`, opened on first use.
+    /// The replica of the share `key`, opened on first use, and rebuilt under
+    /// the share's own keys when a build whose fold differs opens it.
+    ///
+    /// A replica whose log does not rebuild under them is dropped and
+    /// started again empty: its cursors go with it, so the next `Subscribe`
+    /// reads the Stream again from the relay, and the owner's pinned
+    /// snapshot covers what the relay no longer holds.
     fn share_replica<'a>(
         &self,
+        db: &Db,
         replicas: &'a mut Replicas,
         key: ShareKey,
     ) -> Result<&'a mut Db, CoreError> {
@@ -373,17 +418,59 @@ impl Core {
             let path = self.replica_path(key);
             Db::create_parent_dir(&path)
                 .map_err(|e| EngineError::Invalid(format!("the shared replica's folder: {e}")))?;
-            slot.insert(self.engine.keychain().open_share_replica(&path)?);
+            let keychain = self.engine.keychain();
+            let mut replica = keychain.open_share_replica(&path)?;
+            let keys = self.share_keys(db, key, None)?;
+            if let Err(e) = self
+                .engine
+                .rebuild_if_stale_with(&mut replica, LogKeys::Share(&keys))
+            {
+                tracing::warn!(
+                    ev = "core.share.replica_rebuild_failed",
+                    stream_h = hex_short(&key.1),
+                    cause = %e,
+                    "a shared Stream's replica did not rebuild under its keys; it is read again from the relay"
+                );
+                drop(replica);
+                Db::remove_files(&path)
+                    .map_err(|e| EngineError::Invalid(format!("the shared replica's file: {e}")))?;
+                replica = keychain.open_share_replica(&path)?;
+                self.engine
+                    .rebuild_if_stale_with(&mut replica, LogKeys::Share(&keys))?;
+            }
+            slot.insert(replica);
         }
         Ok(replicas
             .get_mut(&key)
             .unwrap_or_else(|| unreachable!("inserted above")))
     }
 
-    /// Apply `opened`, read from `envelope`, in `replica`: 1 where it was
-    /// newly applied.
+    /// What the replica of the share `key` opens its logged ops under: the
+    /// writers `reader` believes, or the vault keeps for the share where no
+    /// reader is at hand, and every key held for the share.
+    fn share_keys(
+        &self,
+        db: &Db,
+        key: ShareKey,
+        reader: Option<&SharedStreamReader>,
+    ) -> Result<ShareKeys, CoreError> {
+        let writers = match reader {
+            Some(reader) => reader.writers().map(|(d, pk)| (*d, *pk)).collect(),
+            None => pairs(db, "shared_stream_writers", "device_id, d_s_pub", key)?
+                .into_iter()
+                .collect(),
+        };
+        let keys = self.engine.keychain().held_share_keys(db, &key.0, &key.1)?;
+        Ok(ShareKeys { writers, keys })
+    }
+
+    /// Apply `opened`, read from `envelope` by `reader`, in `replica`: 1
+    /// where it was newly applied.
     fn apply_opened(
+        &self,
+        db: &Db,
         replica: &mut Db,
+        reader: &SharedStreamReader,
         opened: Option<OpenedOp>,
         envelope: &[u8],
         now_ms: u64,
@@ -391,8 +478,13 @@ impl Core {
         let Some(OpenedOp { env, inner }) = opened else {
             return Ok(0);
         };
+        let key = (reader.granter_identity_id(), env.stream_id);
+        let keys = self.share_keys(db, key, Some(reader))?;
         Ok(
-            match Engine::apply_shared_op(replica, &env, envelope, inner, now_ms)? {
+            match self
+                .engine
+                .apply_shared_op(replica, &keys, &env, envelope, inner, now_ms)?
+            {
                 ReplicaApply::Applied(_) => 1,
                 ReplicaApply::Duplicate | ReplicaApply::Skipped => 0,
             },
@@ -428,7 +520,7 @@ impl Core {
                         ) {
                             save_reader(db, key, reader)?;
                         }
-                        Self::apply_opened(replica, opened, &envelope, now_ms)
+                        self.apply_opened(db, replica, reader, opened, &envelope, now_ms)
                     }
                     Err(e) => Err(e),
                 };

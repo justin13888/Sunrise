@@ -35,6 +35,13 @@ struct GrantRelay {
     batches: Vec<[u8; 16]>,
     /// Refuse every `Subscribe` with this code and `Retry-After`.
     refuse_with: Option<(ErrorCode, Option<Duration>)>,
+    /// The record each owner pinned for a shared Stream, read through its
+    /// grant.
+    snapshots: HashMap<[u8; 16], Vec<u8>>,
+    /// Every grant a pin or a blob was read through, in order.
+    granted_reads: Vec<[u8; 16]>,
+    /// The owners' committed blobs, by relay id.
+    blobs: HashMap<[u8; 16], Vec<u8>>,
 }
 
 type Relay = Arc<parking_lot::Mutex<GrantRelay>>;
@@ -154,6 +161,44 @@ impl Transport for GrantTransport {
 
     async fn close(&mut self) -> Result<(), TransportError> {
         Ok(())
+    }
+
+    async fn snapshot_latest_granted(
+        &mut self,
+        stream_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
+        let mut relay = self.relay.lock();
+        relay.granted_reads.push(*grant);
+        if relay.withdrawn.contains(grant) {
+            return Err(TransportError::Server {
+                code: ErrorCode::RelayGrantRevoked.as_str(),
+                message: "403 Forbidden: RELAY_GRANT_REVOKED".into(),
+                retry_after: None,
+            });
+        }
+        Ok(relay
+            .snapshots
+            .get(stream_id)
+            .map(|record| sunrise_sync::SnapshotPin {
+                blob_id: crate::snapshot_sync::blob_id_of(record),
+                size_bytes: record.len() as u64,
+            }))
+    }
+
+    async fn blob_fetch_granted(
+        &mut self,
+        blob_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        let mut relay = self.relay.lock();
+        relay.granted_reads.push(*grant);
+        Ok(relay
+            .snapshots
+            .values()
+            .find(|r| crate::snapshot_sync::blob_id_of(r) == *blob_id)
+            .or_else(|| relay.blobs.get(blob_id))
+            .cloned())
     }
 }
 
@@ -509,6 +554,226 @@ async fn a_gap_on_a_shared_stream_does_not_degrade_the_accounts_sync() {
     let seen = collect_until_live(&mut status).await;
     assert!(!seen.contains(&SyncState::Degraded), "{seen:?}");
     assert_eq!(titles(&recipient, &owner, s).len(), 2);
+}
+
+/// A cursor gap on a shared Stream the relay retains nothing of is caught
+/// up from the owner's pinned record, read through the share's grant, into
+/// the replica; the re-subscribe asks from the cursor the record raised, and
+/// the account's own sync is never latched `Degraded`.
+#[tokio::test(start_paused = true)]
+async fn a_gap_on_a_shared_stream_is_caught_up_from_the_owners_snapshot() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let (s, envs) = shared_stream(&owner, &recipient, "Garden", GRANT_A).await;
+    owner.set_compaction_policy(crate::engine::CompactionPolicy {
+        retention_ms: 0,
+        known_device_window_ms: 1,
+        snapshot_every_ms: 0,
+    });
+    owner.compact_op_log().unwrap();
+    let record = owner.stream_snapshot(s).unwrap().expect("a record");
+
+    let relay: Relay = Arc::default();
+    relay.lock().snapshots.insert(s, record);
+    relay.lock().gap_on_shared = true;
+    let wake = Arc::new(Notify::new());
+    let mut status = recipient.sync_status();
+    recipient.start_sync(grant_factory(&relay, &wake)).unwrap();
+    let seen = collect_until_live(&mut status).await;
+    assert!(!seen.contains(&SyncState::Degraded), "{seen:?}");
+
+    assert_eq!(
+        titles(&recipient, &owner, s),
+        ["Garden: after", "Garden: before"],
+        "the replica holds what the record states"
+    );
+    let relay = relay.lock();
+    assert!(!relay.granted_reads.is_empty());
+    assert!(relay.granted_reads.iter().all(|g| *g == GRANT_A));
+    let last = relay.accepted.last().cloned().unwrap();
+    let entry = names(&last, s).expect("the share is subscribed to again");
+    assert_eq!(
+        entry.cursors[0].last_applied_seq,
+        u64::try_from(envs.len()).unwrap(),
+        "from the frontier the record raised"
+    );
+}
+
+/// The owner's record of `s`, written by compacting everything it holds.
+fn owner_record(owner: &Core, s: [u8; 16]) -> Vec<u8> {
+    owner.set_compaction_policy(crate::engine::CompactionPolicy {
+        retention_ms: 0,
+        known_device_window_ms: 1,
+        snapshot_every_ms: 0,
+    });
+    owner.compact_op_log().unwrap();
+    owner.stream_snapshot(s).unwrap().expect("a record")
+}
+
+fn grant_transport(relay: &Relay) -> GrantTransport {
+    GrantTransport {
+        relay: Arc::clone(relay),
+        wake: Arc::new(Notify::new()),
+    }
+}
+
+/// A shared Stream's gap the owner pins no record for, or whose grant the
+/// relay refuses on the pin read, fails with that reason and reads no blob.
+#[tokio::test]
+async fn a_shared_gap_with_no_pin_or_a_refused_grant_fails_with_its_reason() {
+    use crate::snapshot_sync::{recover_shared, Recovery};
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let (s, _) = shared_stream(&owner, &recipient, "Garden", GRANT_A).await;
+    let relay: Relay = Arc::default();
+    let granter = owner.identity_id();
+
+    assert_eq!(
+        recover_shared(&recipient, &mut grant_transport(&relay), granter, s).await,
+        Recovery::Failed("no_snapshot")
+    );
+    assert_eq!(relay.lock().granted_reads, [GRANT_A], "the pin alone");
+
+    relay.lock().snapshots.insert(s, owner_record(&owner, s));
+    relay.lock().withdrawn.insert(GRANT_A);
+    assert_eq!(
+        recover_shared(&recipient, &mut grant_transport(&relay), granter, s).await,
+        Recovery::Failed("grant_revoked")
+    );
+    assert_eq!(
+        relay.lock().granted_reads,
+        [GRANT_A, GRANT_A],
+        "no blob is read past a refused pin"
+    );
+    assert!(titles(&recipient, &owner, s).is_empty());
+}
+
+/// A second gap on a shared Stream whose replica the session already caught
+/// up from the owner's record is below that record: it is said, not fetched
+/// again, and asks for no second re-subscribe.
+#[tokio::test]
+async fn a_second_shared_gap_in_a_session_is_not_fetched_again() {
+    use crate::snapshot_sync::{recover_gaps, GapRecovery};
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let (s, _) = shared_stream(&owner, &recipient, "Garden", GRANT_A).await;
+    let relay: Relay = Arc::default();
+    relay.lock().snapshots.insert(s, owner_record(&owner, s));
+    let shared = SyncShared::new(broadcast::channel(8).0, 0);
+    shared.set_granted([(s, owner.identity_id())]);
+    let mut transport = grant_transport(&relay);
+    let mut recovery = GapRecovery::default();
+    let (mut sends, mut subscribed) = (Vec::new(), HashSet::new());
+
+    recover_gaps(
+        &recipient,
+        &shared,
+        &mut transport,
+        &mut vec![s],
+        &mut recovery,
+        &mut sends,
+        &mut subscribed,
+    )
+    .await;
+    assert_eq!(
+        titles(&recipient, &owner, s).len(),
+        2,
+        "the first is caught up"
+    );
+    assert_eq!(sends.len(), 1, "and re-subscribed");
+    let reads = relay.lock().granted_reads.len();
+    assert_eq!(reads, 2, "the pin and its blob");
+
+    recover_gaps(
+        &recipient,
+        &shared,
+        &mut transport,
+        &mut vec![s],
+        &mut recovery,
+        &mut sends,
+        &mut subscribed,
+    )
+    .await;
+    assert_eq!(
+        relay.lock().granted_reads.len(),
+        reads,
+        "nothing is fetched again"
+    );
+    assert_eq!(sends.len(), 1, "no second re-subscribe");
+    assert_ne!(shared.current_state(), SyncState::Degraded);
+}
+
+/// An attachment of the owner's in a shared Stream has its bytes fetched by
+/// the drain through the share's grant, and they read back through the share.
+#[tokio::test(start_paused = true)]
+async fn a_shared_attachments_bytes_are_fetched_through_its_grant() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let s = new_stream(&owner, "Garden").await;
+    let link = owner
+        .share_stream(
+            s,
+            &recipient.identity_signing_pub(),
+            recipient.identity_dh_pub(),
+            None,
+        )
+        .unwrap();
+    recipient
+        .accept_share(&owner.identity_signing_pub(), &link, GRANT_A)
+        .unwrap();
+    task_in(&owner, s, "plant").await;
+    let task = owner
+        .query(crate::queries::Query::StreamTasks(s))
+        .await
+        .unwrap();
+    let crate::queries::QueryResult::StreamTasks(tasks) = task else {
+        panic!("tasks");
+    };
+    let att = owner
+        .attach_file(
+            tasks[0].id,
+            "bed.txt".into(),
+            "text/plain".into(),
+            b"tomatoes",
+        )
+        .await
+        .unwrap();
+    let body = owner
+        .sealed_chunks(&att.blob_id, att.chunk_count)
+        .unwrap()
+        .unwrap()
+        .concat();
+    let envs = owner
+        .sync_outbox_grouped(&HashSet::new())
+        .unwrap()
+        .into_iter()
+        .filter(|(stream, _)| stream == s.bytes())
+        .flat_map(|(_, ops)| ops.into_iter().map(|(_, env)| env))
+        .collect();
+
+    let relay: Relay = Arc::default();
+    relay.lock().shared_ops.insert(*s.bytes(), envs);
+    relay
+        .lock()
+        .blobs
+        .insert(att.relay_blob_id().expect("a relay id"), body);
+    let wake = Arc::new(Notify::new());
+    let mut status = recipient.sync_status();
+    recipient.start_sync(grant_factory(&relay, &wake)).unwrap();
+    collect_until_live(&mut status).await;
+
+    assert_eq!(
+        recipient
+            .shared_attachment_bytes(owner.identity_id(), *s.bytes(), att.id)
+            .unwrap()
+            .as_deref(),
+        Some(&b"tomatoes"[..])
+    );
+    assert!(relay.lock().granted_reads.iter().all(|g| *g == GRANT_A));
 }
 
 /// A share whose Stream id is one the session already reads as the

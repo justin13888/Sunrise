@@ -44,12 +44,14 @@ use super::oplog::remote_op_id;
 use super::{Engine, EngineError};
 use crate::events::DomainEvent;
 use crate::inner_op::{decode_inner_op, GroupWire, InnerOp, OpEffect, FULL_STATE_GROUP_KEY};
+use crate::keychain::Keychain;
 use ciborium::value::Value;
 use rusqlite::{params, Transaction};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use sunrise_cbor::hlc::Hlc;
-use sunrise_crypto::decode_envelope;
 use sunrise_crypto::op_envelope::open_envelope;
+use sunrise_crypto::{decode_envelope, OpEnvelope, StreamKey};
 use sunrise_domain::{CborValue, Unknowns};
 use sunrise_id::EntityRef;
 
@@ -69,6 +71,62 @@ impl Group {
 
 /// An entity a fold wrote, and how: what a caller reports as an event.
 pub(super) type Folded = (EntityRef, OpEffect);
+
+/// What a vault's logged ops are opened under again, when a held group
+/// completes or the projection is rebuilt.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LogKeys<'a> {
+    /// This account's vault: its devices' signing keys and its own Stream
+    /// keys.
+    Account,
+    /// A share's replica (ADR-0076 §3): the writers the share's reader
+    /// believes and the keys held for the share, never the account's.
+    Share(&'a ShareKeys),
+}
+
+/// The keys a share's replica opens its logged ops under: the owner's writers
+/// as the share's reader believes them, and the key held for each epoch.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ShareKeys {
+    /// Each writer's `D_s_pub`, by device.
+    pub(crate) writers: BTreeMap<[u8; 16], [u8; 32]>,
+    /// The share's key at each epoch held.
+    pub(crate) keys: BTreeMap<u32, StreamKey>,
+}
+
+/// [`LogKeys`] resolved against one transaction: who signs, and what opens.
+pub(super) struct Opener<'a> {
+    signers: Cow<'a, BTreeMap<[u8; 16], [u8; 32]>>,
+    keys: OpenKeys<'a>,
+}
+
+enum OpenKeys<'a> {
+    Account(&'a Keychain),
+    Share(&'a BTreeMap<u32, StreamKey>),
+}
+
+impl Opener<'_> {
+    /// The inner op of the logged `env`, verified under its writer and opened
+    /// under a key held at its epoch, or why not.
+    pub(super) fn open(&self, env: &OpEnvelope) -> Result<Vec<u8>, &'static str> {
+        let signer = self
+            .signers
+            .get(&env.device_id)
+            .ok_or("has no known signer")?;
+        let opened = match self.keys {
+            OpenKeys::Account(keychain) => keychain
+                .stream_keys_at(&env.stream_id, env.epoch)
+                .iter()
+                .map(Some)
+                .chain([None])
+                .find_map(|k| open_envelope(env, signer, k).ok()),
+            OpenKeys::Share(keys) => keys
+                .get(&env.epoch)
+                .and_then(|k| open_envelope(env, signer, Some(k)).ok()),
+        };
+        opened.ok_or("does not open")
+    }
+}
 
 /// The event a client is told for one folded entity op.
 pub(super) const fn event_of(target: EntityRef, effect: OpEffect) -> DomainEvent {
@@ -203,15 +261,36 @@ struct Held {
 }
 
 impl Engine {
+    /// `keys` resolved against `conn`: for the account, its devices' signing
+    /// keys as `conn` holds them.
+    pub(super) fn opener<'a>(
+        &'a self,
+        conn: &rusqlite::Connection,
+        keys: LogKeys<'a>,
+    ) -> Result<Opener<'a>, EngineError> {
+        Ok(match keys {
+            LogKeys::Account => Opener {
+                signers: Cow::Owned(self.device_signing_keys(conn)?),
+                keys: OpenKeys::Account(&self.keychain),
+            },
+            LogKeys::Share(share) => Opener {
+                signers: Cow::Borrowed(&share.writers),
+                keys: OpenKeys::Share(&share.keys),
+            },
+        })
+    }
+
     /// Fold one received or replayed entity op: at once, or, for a member of
     /// a group not yet complete, not until it is. See the [module
-    /// docs](self).
+    /// docs](self). A completed group's members are opened again under
+    /// `keys`.
     ///
     /// Returns every entity the call folded, which is none for a member held
     /// back, and the whole group for the member that completes it.
     pub(super) fn fold_received(
         &self,
         tx: &Transaction<'_>,
+        keys: LogKeys<'_>,
         inner: &InnerOp,
         lww: &LwwStamp,
         stream: &[u8; 16],
@@ -227,12 +306,17 @@ impl Engine {
             return Ok(vec![(inner.target_ref(), inner.effect())]);
         };
         record(tx, group, at, lww.hlc, false, received_at_ms)?;
-        self.try_complete(tx, group)
+        self.try_complete(tx, keys, group)
     }
 
     /// Fold every held member of `group` once at least its `size` members are
     /// present, in stamp order, and mark them applied.
-    fn try_complete(&self, tx: &Transaction<'_>, group: Group) -> Result<Vec<Folded>, EngineError> {
+    fn try_complete(
+        &self,
+        tx: &Transaction<'_>,
+        keys: LogKeys<'_>,
+        group: Group,
+    ) -> Result<Vec<Folded>, EngineError> {
         let present: i64 = tx.query_row(
             "SELECT COUNT(*) FROM pending_groups WHERE group_id = ? AND group_size = ?",
             params![&group.id[..], group.size],
@@ -261,10 +345,10 @@ impl Engine {
         if held.is_empty() {
             return Ok(Vec::new());
         }
-        let signers = self.device_signing_keys(tx)?;
+        let opener = self.opener(tx, keys)?;
         let mut folded = Vec::with_capacity(held.len());
         for member in held {
-            let (inner, lww) = self.open_logged(tx, &signers, member.at)?;
+            let (inner, lww) = open_logged(tx, &opener, member.at)?;
             materialize_member(tx, &inner, &lww, &member.at.stream, Some(group.pair()))?;
             tx.execute(
                 "UPDATE pending_groups SET applied = 1
@@ -286,6 +370,7 @@ impl Engine {
     pub(super) fn complete_ready_groups(
         &self,
         tx: &Transaction<'_>,
+        keys: LogKeys<'_>,
     ) -> Result<Vec<Folded>, EngineError> {
         let ready: Vec<Group> = {
             let mut stmt = tx.prepare(
@@ -304,49 +389,38 @@ impl Engine {
         };
         let mut folded = Vec::new();
         for group in ready {
-            folded.extend(self.try_complete(tx, group)?);
+            folded.extend(self.try_complete(tx, keys, group)?);
         }
         Ok(folded)
     }
+}
 
-    /// The op this replica logged at `at`, opened and decoded, with the stamp
-    /// its envelope carries.
-    fn open_logged(
-        &self,
-        tx: &Transaction<'_>,
-        signers: &BTreeMap<[u8; 16], [u8; 32]>,
-        at: OpRef,
-    ) -> Result<(InnerOp, LwwStamp), EngineError> {
-        let damaged = |why: &str| {
-            EngineError::Invalid(format!("a held group member at seq {} {why}", at.seq))
-        };
-        let bytes: Vec<u8> = tx.query_row(
-            "SELECT envelope FROM ops WHERE stream_id = ? AND device_id = ? AND seq = ?",
-            params![&at.stream[..], &at.device[..], at.seq],
-            |r| r.get(0),
-        )?;
-        let env = decode_envelope(&bytes).map_err(|_| damaged("does not decode"))?;
-        let signer = signers
-            .get(&env.device_id)
-            .ok_or_else(|| damaged("has no known signer"))?;
-        let keys = self.keychain.stream_keys_at(&env.stream_id, env.epoch);
-        let inner_cbor = keys
-            .iter()
-            .map(Some)
-            .chain([None])
-            .find_map(|k| open_envelope(&env, signer, k).ok())
-            .ok_or_else(|| damaged("does not open"))?;
-        let mut inner = decode_inner_op(&inner_cbor).map_err(|_| damaged("does not decode"))?;
-        remap_legacy_inbox(&mut inner);
-        Ok((
-            inner,
-            LwwStamp {
-                hlc: env.hlc,
-                device: env.device_id,
-                seq: env.seq,
-            },
-        ))
-    }
+/// The op this replica logged at `at`, opened under `opener` and decoded,
+/// with the stamp its envelope carries.
+fn open_logged(
+    tx: &Transaction<'_>,
+    opener: &Opener<'_>,
+    at: OpRef,
+) -> Result<(InnerOp, LwwStamp), EngineError> {
+    let damaged =
+        |why: &str| EngineError::Invalid(format!("a held group member at seq {} {why}", at.seq));
+    let bytes: Vec<u8> = tx.query_row(
+        "SELECT envelope FROM ops WHERE stream_id = ? AND device_id = ? AND seq = ?",
+        params![&at.stream[..], &at.device[..], at.seq],
+        |r| r.get(0),
+    )?;
+    let env = decode_envelope(&bytes).map_err(|_| damaged("does not decode"))?;
+    let inner_cbor = opener.open(&env).map_err(damaged)?;
+    let mut inner = decode_inner_op(&inner_cbor).map_err(|_| damaged("does not decode"))?;
+    remap_legacy_inbox(&mut inner);
+    Ok((
+        inner,
+        LwwStamp {
+            hlc: env.hlc,
+            device: env.device_id,
+            seq: env.seq,
+        },
+    ))
 }
 
 /// Record a local member, folded in the transaction that appends it.

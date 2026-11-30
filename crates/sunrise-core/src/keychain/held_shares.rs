@@ -134,6 +134,43 @@ impl Keychain {
             })
             .transpose()
     }
+
+    /// Every key held for `stream_id` from `granter_identity_id`, by epoch:
+    /// what the share's replica opens its logged ops under again, when a
+    /// group completes or the replica is rebuilt (ADR-0076 §3).
+    ///
+    /// # Errors
+    /// [`KeychainError::UnreadableRow`] for a row whose wrap does not open
+    /// under this vault's root; storage errors.
+    pub(crate) fn held_share_keys(
+        &self,
+        db: &Db,
+        granter_identity_id: &[u8; 16],
+        stream_id: &[u8; 16],
+    ) -> Result<std::collections::BTreeMap<u32, StreamKey>, KeychainError> {
+        use sunrise_crypto::unwrap_stream_key;
+
+        let mut stmt = db.conn().prepare(
+            "SELECT epoch, wrapped FROM held_share_keys
+             WHERE granter_identity_id = ? AND stream_id = ?",
+        )?;
+        let rows = stmt
+            .query_map(params![&granter_identity_id[..], &stream_id[..]], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = std::collections::BTreeMap::new();
+        for (epoch, wrapped) in rows {
+            // An epoch outside `u32` names no envelope's key.
+            let Ok(epoch) = u32::try_from(epoch) else {
+                continue;
+            };
+            let key = unwrap_stream_key(&self.vault_root, &wrapped, stream_id, epoch)
+                .map_err(|_| KeychainError::UnreadableRow("held_share_keys.wrapped"))?;
+            out.insert(epoch, key);
+        }
+        Ok(out)
+    }
 }
 
 /// Every share this account holds a key for, one per `(granter, stream)` at

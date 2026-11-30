@@ -513,7 +513,14 @@ impl Engine {
                 //    the group is complete, and the member that completes it
                 //    folds every one (ADR-0065 §6).
                 folded = self
-                    .fold_received(tx, &inner, &lww, &env.stream_id, now_ms)
+                    .fold_received(
+                        tx,
+                        super::LogKeys::Account,
+                        &inner,
+                        &lww,
+                        &env.stream_id,
+                        now_ms,
+                    )
                     .map_err(to_sql)?;
             }
             // g. Advance the sync cursor to the end of the contiguous prefix.

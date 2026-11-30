@@ -114,6 +114,7 @@ mod zone;
 pub(crate) use self::attachment::read_attachment;
 pub use self::chain::ChainIntegrity;
 pub use self::compaction::{CompactionPolicy, CompactionReport};
+pub(crate) use self::groups::{LogKeys, ShareKeys};
 pub use self::identity_chain::ChainSeeded;
 pub use self::key_bundle::KeyBundleApplied;
 pub(crate) use self::key_bundle::{KeyBundlePlan, PinnedKeyBundle};

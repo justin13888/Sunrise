@@ -437,73 +437,12 @@ impl Core {
     /// Storage or blob store failures.
     pub(crate) fn attachments_awaiting_bytes(&self) -> Result<Vec<BlobRef>, CoreError> {
         let policy = self.current_auto_fetch_policy();
-        let mut candidates: Vec<BlobRef> = Vec::new();
-        {
+        let candidates = {
             let db = self.db();
-            let scan = i64::try_from(MAX_FETCH_SCAN).unwrap_or(i64::MAX);
-            if policy.thumbnails {
-                let ids = ids_where(
-                    db.conn(),
-                    "SELECT id FROM attachments
-                     WHERE deleted = 0 AND thumbnail_blob_id IS NOT NULL
-                     ORDER BY created_at_ms DESC, id DESC
-                     LIMIT ?",
-                    rusqlite::params![scan],
-                )?;
-                for raw in ids {
-                    let Some(id) = attachment_id(&raw) else {
-                        continue;
-                    };
-                    if let Some(a) = read_attachment(db.conn(), &id)? {
-                        candidates.extend(BlobRef::thumbnail(&a));
-                    }
-                }
-            }
-            if policy.originals {
-                // An evicted original stays evicted until somebody opens it:
-                // fetching it back unasked would undo the eviction on the next
-                // drain and hold the cache at its limit by churning it.
-                let ids = ids_where(
-                    db.conn(),
-                    "SELECT a.id FROM attachments a
-                     WHERE a.deleted = 0 AND a.size_bytes <= ?
-                       AND NOT EXISTS (SELECT 1 FROM blob_cache c
-                                       WHERE c.blob_id = a.blob_id
-                                         AND c.evicted_at_ms IS NOT NULL)
-                     ORDER BY a.created_at_ms DESC, a.id DESC
-                     LIMIT ?",
-                    rusqlite::params![
-                        i64::try_from(AUTO_FETCH_MAX_BYTES).unwrap_or(i64::MAX),
-                        scan
-                    ],
-                )?;
-                for raw in ids {
-                    let Some(id) = attachment_id(&raw) else {
-                        continue;
-                    };
-                    if let Some(a) = read_attachment(db.conn(), &id)? {
-                        if a.is_fetchable() {
-                            candidates.push(BlobRef::original(&a));
-                        }
-                    }
-                }
-            }
-        }
-
+            fetch_candidates(db.conn(), policy)?
+        };
         let store = BlobStore::new(self.vault_dir()).map_err(CoreError::from)?;
-        let mut out = Vec::new();
-        for blob in candidates {
-            if out.len() >= MAX_FETCHES_PER_DRAIN {
-                break;
-            }
-            if !store
-                .has_all(&blob.blob_id, blob.chunk_count)
-                .map_err(CoreError::from)?
-            {
-                out.push(blob);
-            }
-        }
-        Ok(out)
+        missing_from(&store, candidates, MAX_FETCHES_PER_DRAIN)
     }
 
     /// Store a blob body fetched from the relay, after checking it really is
@@ -542,31 +481,138 @@ impl Core {
     /// # Errors
     /// Blob store failures.
     pub(crate) fn store_fetched(&self, blob: &BlobRef, body: &[u8]) -> Result<bool, CoreError> {
-        let Some(sealed) = split_sealed(body, blob.chunk_count) else {
-            return Ok(false);
-        };
-        let mut plaintext = Vec::with_capacity(usize::try_from(blob.size_bytes).unwrap_or(0));
-        for (idx, piece) in sealed.iter().enumerate() {
-            let idx = u32::try_from(idx).unwrap_or(u32::MAX);
-            match open_chunk(&blob.blob_key, &blob.blob_id, idx, blob.chunk_count, piece) {
-                Ok(bytes) => plaintext.extend_from_slice(&bytes),
-                Err(_) => return Ok(false),
-            }
-        }
-        if verify_content(&plaintext, &blob.content_hash).is_err() {
-            return Ok(false);
-        }
-
         let store = BlobStore::new(self.vault_dir()).map_err(CoreError::from)?;
-        for (idx, piece) in sealed.iter().enumerate() {
-            let idx = u32::try_from(idx).unwrap_or(u32::MAX);
-            store
-                .put_chunk(&blob.blob_id, idx, piece)
-                .map_err(CoreError::from)?;
+        if !store_checked(&store, blob, body)? {
+            return Ok(false);
         }
         self.note_blob_cached(blob)?;
         Ok(true)
     }
+}
+
+/// The plaintext of `sealed`, `blob`'s chunks in order, once every chunk
+/// opens under its key and the whole is its content hash; `None` otherwise.
+pub(crate) fn open_checked(blob: &BlobRef, sealed: &[&[u8]]) -> Option<Vec<u8>> {
+    let mut plaintext = Vec::with_capacity(usize::try_from(blob.size_bytes).unwrap_or(0));
+    for (idx, piece) in sealed.iter().enumerate() {
+        let idx = u32::try_from(idx).unwrap_or(u32::MAX);
+        let bytes = open_chunk(&blob.blob_key, &blob.blob_id, idx, blob.chunk_count, piece).ok()?;
+        plaintext.extend_from_slice(&bytes);
+    }
+    verify_content(&plaintext, &blob.content_hash).ok()?;
+    Some(plaintext)
+}
+
+/// Write `body`, a fetched blob, into `store` as `blob`'s chunks, once it is
+/// checked to be `blob`'s ([`open_checked`]). Returns whether it was.
+///
+/// # Errors
+/// Blob store failures.
+pub(crate) fn store_checked(
+    store: &BlobStore,
+    blob: &BlobRef,
+    body: &[u8],
+) -> Result<bool, CoreError> {
+    let Some(sealed) = split_sealed(body, blob.chunk_count) else {
+        return Ok(false);
+    };
+    if open_checked(blob, &sealed).is_none() {
+        return Ok(false);
+    }
+    for (idx, piece) in sealed.iter().enumerate() {
+        let idx = u32::try_from(idx).unwrap_or(u32::MAX);
+        store
+            .put_chunk(&blob.blob_id, idx, piece)
+            .map_err(CoreError::from)?;
+    }
+    Ok(true)
+}
+
+/// The blobs of the live attachments `conn` holds that `policy` fetches
+/// unasked: thumbnails first, whatever their attachment's size, then
+/// originals under [`AUTO_FETCH_MAX_BYTES`] that have not been evicted, each
+/// scan newest first and bounded by [`MAX_FETCH_SCAN`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn fetch_candidates(
+    conn: &rusqlite::Connection,
+    policy: crate::blob_cache::AutoFetchPolicy,
+) -> Result<Vec<BlobRef>, CoreError> {
+    let mut candidates: Vec<BlobRef> = Vec::new();
+    let scan = i64::try_from(MAX_FETCH_SCAN).unwrap_or(i64::MAX);
+    if policy.thumbnails {
+        let ids = ids_where(
+            conn,
+            "SELECT id FROM attachments
+             WHERE deleted = 0 AND thumbnail_blob_id IS NOT NULL
+             ORDER BY created_at_ms DESC, id DESC
+             LIMIT ?",
+            rusqlite::params![scan],
+        )?;
+        for raw in ids {
+            let Some(id) = attachment_id(&raw) else {
+                continue;
+            };
+            if let Some(a) = read_attachment(conn, &id)? {
+                candidates.extend(BlobRef::thumbnail(&a));
+            }
+        }
+    }
+    if policy.originals {
+        // An evicted original stays evicted until somebody opens it:
+        // fetching it back unasked would undo the eviction on the next
+        // drain and hold the cache at its limit by churning it.
+        let ids = ids_where(
+            conn,
+            "SELECT a.id FROM attachments a
+             WHERE a.deleted = 0 AND a.size_bytes <= ?
+               AND NOT EXISTS (SELECT 1 FROM blob_cache c
+                               WHERE c.blob_id = a.blob_id
+                                 AND c.evicted_at_ms IS NOT NULL)
+             ORDER BY a.created_at_ms DESC, a.id DESC
+             LIMIT ?",
+            rusqlite::params![
+                i64::try_from(AUTO_FETCH_MAX_BYTES).unwrap_or(i64::MAX),
+                scan
+            ],
+        )?;
+        for raw in ids {
+            let Some(id) = attachment_id(&raw) else {
+                continue;
+            };
+            if let Some(a) = read_attachment(conn, &id)? {
+                if a.is_fetchable() {
+                    candidates.push(BlobRef::original(&a));
+                }
+            }
+        }
+    }
+    Ok(candidates)
+}
+
+/// The first `limit` of `candidates` whose chunks `store` does not hold.
+///
+/// # Errors
+/// Blob store failures.
+pub(crate) fn missing_from(
+    store: &BlobStore,
+    candidates: Vec<BlobRef>,
+    limit: usize,
+) -> Result<Vec<BlobRef>, CoreError> {
+    let mut out = Vec::new();
+    for blob in candidates {
+        if out.len() >= limit {
+            break;
+        }
+        if !store
+            .has_all(&blob.blob_id, blob.chunk_count)
+            .map_err(CoreError::from)?
+        {
+            out.push(blob);
+        }
+    }
+    Ok(out)
 }
 
 /// The raw ids one `SELECT id …` returns.
@@ -626,6 +672,62 @@ pub(crate) async fn drain<T: Transport + ?Sized>(core: &Core, transport: &mut T)
         return;
     }
     fetch_missing_blobs(core, transport).await;
+    fetch_shared_blobs(core, transport).await;
+}
+
+/// Pull the ciphertext of the attachments Streams shared with this account
+/// name, through each share's relay grant (ADR-0074), into the share's own
+/// blob store. The same bound and outcomes as [`fetch_missing_blobs`]; a
+/// grant the relay no longer holds in force is the subscribe path's to
+/// record, so here it is a failed fetch like any other.
+async fn fetch_shared_blobs<T: Transport + ?Sized>(core: &Core, transport: &mut T) {
+    let Ok(wanted) = core.shared_blobs_awaiting_bytes(MAX_FETCHES_PER_DRAIN) else {
+        return;
+    };
+    for shared in wanted {
+        let blob = &shared.blob;
+        match transport
+            .blob_fetch_granted(&blob.relay_id, &shared.grant)
+            .await
+        {
+            Ok(None) => {}
+            Ok(Some(body)) => match core.store_fetched_shared(&shared, &body) {
+                Ok(true) => tracing::info!(
+                    ev = "sync.share.blob_fetched",
+                    stream_h = hex_short(&shared.share.1),
+                    blob_h = hex_short(&blob.blob_id),
+                    "an attachment of a Stream shared with this account is now readable here"
+                ),
+                Ok(false) => tracing::warn!(
+                    ev = "sync.share.blob_fetch_rejected",
+                    err_code = "SYNC_OP_INVALID",
+                    err_kind = "user",
+                    retryable = true,
+                    stream_h = hex_short(&shared.share.1),
+                    blob_h = hex_short(&blob.blob_id),
+                    "the relay returned bytes that are not this shared attachment's; nothing was stored"
+                ),
+                Err(e) => tracing::warn!(
+                    ev = "sync.share.blob_fetch_not_stored",
+                    stream_h = hex_short(&shared.share.1),
+                    blob_h = hex_short(&blob.blob_id),
+                    cause = %e,
+                    "a shared attachment's bytes arrived and could not be written locally"
+                ),
+            },
+            Err(TransportError::Unsupported) => return,
+            Err(e) => tracing::warn!(
+                ev = "sync.share.blob_fetch_failed",
+                err_code = "SYNC_NETWORK_UNAVAILABLE",
+                err_kind = "transient",
+                retryable = true,
+                stream_h = hex_short(&shared.share.1),
+                blob_h = hex_short(&blob.blob_id),
+                cause = %e,
+                "a shared attachment's bytes could not be fetched; the next drain tries again"
+            ),
+        }
+    }
 }
 
 /// `init` → `PUT` → `finalize`, for up to `MAX_UPLOADS_PER_DRAIN` queued blobs.

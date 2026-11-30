@@ -159,12 +159,12 @@ pub(super) fn apply_batch(core: &Core, granter: [u8; 16], batch: &OpBatchPayload
     applied
 }
 
-/// A cursor gap on a Stream the session reads through a grant: its retained
-/// ops no longer reach the replica's cursors. The owner's pinned snapshot
-/// would cover it (ADR-0074 §6), but a snapshot record opens under the
-/// account's own Stream keys, so nothing here reads it into the replica yet;
-/// the gap is said, and the account's own sync state is not latched for it.
-pub(super) fn note_gap(stream: &[u8; 16]) {
+/// A cursor gap on a Stream the session reads through a grant that the
+/// owner's pinned snapshot did not cover (`snapshot_sync::recover_shared`,
+/// ADR-0074 §6), for `reason`: the replica stays missing the ops the relay
+/// no longer retains. It is said, and the account's own sync state is not
+/// latched for it.
+pub(crate) fn note_gap(stream: &[u8; 16], reason: &'static str) {
     tracing::warn!(
         ev = "sync.share.gap",
         err_code = %ErrorCode::SyncCursorGap,
@@ -172,6 +172,7 @@ pub(super) fn note_gap(stream: &[u8; 16]) {
         retryable = false,
         result = "degraded",
         stream_h = hex_short(stream),
-        "the relay cannot supply ops of a shared Stream its replica never received"
+        reason,
+        "the relay cannot supply ops of a shared Stream its replica never received, and the owner's snapshot did not cover them"
     );
 }

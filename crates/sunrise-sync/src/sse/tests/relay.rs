@@ -174,6 +174,7 @@ impl Canned {
 #[derive(Debug, Clone)]
 pub(super) struct Seen {
     pub(super) method: String,
+    /// The target as sent, its query included: what a binding signs.
     pub(super) path: String,
     pub(super) body: Vec<u8>,
     headers: Vec<(String, String)>,
@@ -294,7 +295,10 @@ pub(super) async fn start(script: Vec<Canned>) -> Relay {
                     let queue = Arc::clone(&queue);
                     async move {
                         let method = req.method().to_string();
-                        let path = req.uri().path().to_owned();
+                        let path = req
+                            .uri()
+                            .path_and_query()
+                            .map_or_else(|| req.uri().path().to_owned(), ToString::to_string);
                         let headers = req
                             .headers()
                             .iter()
