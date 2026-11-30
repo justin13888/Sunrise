@@ -170,6 +170,13 @@ impl Transport for GrantTransport {
     ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
         let mut relay = self.relay.lock();
         relay.granted_reads.push(*grant);
+        if relay.withdrawn.contains(grant) {
+            return Err(TransportError::Server {
+                code: ErrorCode::RelayGrantRevoked.as_str(),
+                message: "403 Forbidden: RELAY_GRANT_REVOKED".into(),
+                retry_after: None,
+            });
+        }
         Ok(relay
             .snapshots
             .get(stream_id)
@@ -591,6 +598,112 @@ async fn a_gap_on_a_shared_stream_is_caught_up_from_the_owners_snapshot() {
         u64::try_from(envs.len()).unwrap(),
         "from the frontier the record raised"
     );
+}
+
+/// The owner's record of `s`, written by compacting everything it holds.
+fn owner_record(owner: &Core, s: [u8; 16]) -> Vec<u8> {
+    owner.set_compaction_policy(crate::engine::CompactionPolicy {
+        retention_ms: 0,
+        known_device_window_ms: 1,
+        snapshot_every_ms: 0,
+    });
+    owner.compact_op_log().unwrap();
+    owner.stream_snapshot(s).unwrap().expect("a record")
+}
+
+fn grant_transport(relay: &Relay) -> GrantTransport {
+    GrantTransport {
+        relay: Arc::clone(relay),
+        wake: Arc::new(Notify::new()),
+    }
+}
+
+/// A shared Stream's gap the owner pins no record for, or whose grant the
+/// relay refuses on the pin read, fails with that reason and reads no blob.
+#[tokio::test]
+async fn a_shared_gap_with_no_pin_or_a_refused_grant_fails_with_its_reason() {
+    use crate::snapshot_sync::{recover_shared, Recovery};
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let (s, _) = shared_stream(&owner, &recipient, "Garden", GRANT_A).await;
+    let relay: Relay = Arc::default();
+    let granter = owner.identity_id();
+
+    assert_eq!(
+        recover_shared(&recipient, &mut grant_transport(&relay), granter, s).await,
+        Recovery::Failed("no_snapshot")
+    );
+    assert_eq!(relay.lock().granted_reads, [GRANT_A], "the pin alone");
+
+    relay.lock().snapshots.insert(s, owner_record(&owner, s));
+    relay.lock().withdrawn.insert(GRANT_A);
+    assert_eq!(
+        recover_shared(&recipient, &mut grant_transport(&relay), granter, s).await,
+        Recovery::Failed("grant_revoked")
+    );
+    assert_eq!(
+        relay.lock().granted_reads,
+        [GRANT_A, GRANT_A],
+        "no blob is read past a refused pin"
+    );
+    assert!(titles(&recipient, &owner, s).is_empty());
+}
+
+/// A second gap on a shared Stream whose replica the session already caught
+/// up from the owner's record is below that record: it is said, not fetched
+/// again, and asks for no second re-subscribe.
+#[tokio::test]
+async fn a_second_shared_gap_in_a_session_is_not_fetched_again() {
+    use crate::snapshot_sync::{recover_gaps, GapRecovery};
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let (s, _) = shared_stream(&owner, &recipient, "Garden", GRANT_A).await;
+    let relay: Relay = Arc::default();
+    relay.lock().snapshots.insert(s, owner_record(&owner, s));
+    let shared = SyncShared::new(broadcast::channel(8).0, 0);
+    shared.set_granted([(s, owner.identity_id())]);
+    let mut transport = grant_transport(&relay);
+    let mut recovery = GapRecovery::default();
+    let (mut sends, mut subscribed) = (Vec::new(), HashSet::new());
+
+    recover_gaps(
+        &recipient,
+        &shared,
+        &mut transport,
+        &mut vec![s],
+        &mut recovery,
+        &mut sends,
+        &mut subscribed,
+    )
+    .await;
+    assert_eq!(
+        titles(&recipient, &owner, s).len(),
+        2,
+        "the first is caught up"
+    );
+    assert_eq!(sends.len(), 1, "and re-subscribed");
+    let reads = relay.lock().granted_reads.len();
+    assert_eq!(reads, 2, "the pin and its blob");
+
+    recover_gaps(
+        &recipient,
+        &shared,
+        &mut transport,
+        &mut vec![s],
+        &mut recovery,
+        &mut sends,
+        &mut subscribed,
+    )
+    .await;
+    assert_eq!(
+        relay.lock().granted_reads.len(),
+        reads,
+        "nothing is fetched again"
+    );
+    assert_eq!(sends.len(), 1, "no second re-subscribe");
+    assert_ne!(shared.current_state(), SyncState::Degraded);
 }
 
 /// An attachment of the owner's in a shared Stream has its bytes fetched by
