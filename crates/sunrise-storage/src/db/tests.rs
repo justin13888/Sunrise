@@ -132,6 +132,20 @@ fn a_database_in_a_missing_folder_opens_once_the_folder_is_made_and_is_removed_w
 }
 
 #[test]
+fn a_store_folder_is_removed_with_everything_under_it_and_a_missing_one_is_not_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("shared").join("store");
+    std::fs::create_dir_all(store.join("ab")).unwrap();
+    std::fs::write(store.join("ab").join("blob"), b"x").unwrap();
+    let beside = dir.path().join("shared").join("replica.db");
+    std::fs::write(&beside, b"").unwrap();
+    Db::remove_dir(&store).unwrap();
+    assert!(!store.exists());
+    assert!(beside.exists(), "only the folder named goes");
+    Db::remove_dir(&store).unwrap();
+}
+
+#[test]
 fn wrong_key_rejects() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault.db");

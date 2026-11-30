@@ -31,7 +31,26 @@ import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 GATE = HERE / "grep-gate.sh"
-BASH = shutil.which("bash") or "/bin/bash"
+
+def real_bash() -> str:
+    """The bash executable itself, not whatever `bash` on PATH is.
+
+    On a machine whose PATH resolves `bash` to a version manager's shim
+    (mise's, say), the shim needs the environment it was installed into.
+    The case that runs the gate with PATH at an empty directory hands it
+    none, so the shim exited 1 with its error on stderr and the gate never
+    ran: the case failed on a missing `grep exited 127` it had not been
+    given the chance to print. Asking bash for `$BASH` names the binary
+    the shim execs, which runs under any environment.
+    """
+    found = shutil.which("bash") or "/bin/bash"
+    resolved = subprocess.run(
+        [found, "-c", 'printf %s "$BASH"'], capture_output=True, text=True
+    ).stdout
+    return resolved if resolved and pathlib.Path(resolved).is_file() else found
+
+
+BASH = real_bash()
 
 NAME = "banned-call"
 PATTERN = r"banned\("
