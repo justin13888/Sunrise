@@ -36,6 +36,7 @@ use std::collections::HashMap;
 use sunrise_domain::Task;
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
+use sunrise_wire_protocol::{CursorEntry, SubscribeEntry};
 
 /// A share's key: the identity it was accepted from and the owner's Stream.
 type ShareKey = ([u8; 16], [u8; 16]);
@@ -56,6 +57,16 @@ pub struct SharedApplied {
     pub applied: u32,
     /// Envelopes of the share still waiting on a cert or a key.
     pub waiting: u32,
+}
+
+/// A held share as a sync session subscribes to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SharedSubscription {
+    /// The identity the share was accepted from: whose share a frame on
+    /// `entry.stream_id` is applied as.
+    pub(crate) granter_identity_id: [u8; 16],
+    /// The `Subscribe` entry, naming its relay grant.
+    pub(crate) entry: SubscribeEntry,
 }
 
 /// A Stream another account shared with this one, as this account holds it.
@@ -243,6 +254,53 @@ impl Core {
         Ok(changed > 0)
     }
 
+    /// Every held share a sync session reads through its relay grant, each as
+    /// the `Subscribe` entry that names it: the owner's Stream, the relay
+    /// grant claimed at the newest epoch held, and the replica's own cursors
+    /// for the Stream, which gate nothing of the account's (ADR-0074).
+    ///
+    /// A share is left out where nothing it delivered could be read: its
+    /// granter's key was not kept (accepted before migration 0057), the relay
+    /// ended its grant ([`Self::record_shared_grant_revoked`]), or it expired
+    /// on this account's clock. Ordered by granter and then Stream.
+    ///
+    /// # Errors
+    /// [`CoreError::Closed`] after close; storage failures.
+    pub(crate) fn sync_shared_subscriptions(&self) -> Result<Vec<SharedSubscription>, CoreError> {
+        self.ensure_open()?;
+        let now_ms = self.now_ms();
+        let db = self.db.lock();
+        let mut out = Vec::new();
+        for held in held_shares(&db)? {
+            let key = (held.granter_identity_id, held.stream_id);
+            if held.expires_at_ms.is_some_and(|at| now_ms >= at) {
+                continue;
+            }
+            match load_reader(&db, key)? {
+                Some((_, None)) => {}
+                Some((_, Some(_))) | None => continue,
+            }
+            let Some(grant) = newest_relay_grant(&db, key)? else {
+                continue;
+            };
+            let cursors = if self.replica_path(key).exists() {
+                let mut replicas = self.shared_replicas.lock();
+                replica_cursors(self.share_replica(&mut replicas, key)?, &key.1)?
+            } else {
+                Vec::new()
+            };
+            out.push(SharedSubscription {
+                granter_identity_id: key.0,
+                entry: SubscribeEntry {
+                    grant: Some(grant),
+                    cursors,
+                    stream_id: key.1,
+                },
+            });
+        }
+        Ok(out)
+    }
+
     /// Keep the granter's `ID_S_pub` for the share of `stream_id` it signed,
     /// as a share is accepted, and read it again if the relay had ended its
     /// grant: the accept claimed one.
@@ -421,6 +479,47 @@ fn held_share(db: &Db, key: ShareKey) -> Result<HeldShare, CoreError> {
                 "no share of the Stream is held from that granter".into(),
             ))
         })
+}
+
+/// The relay grant the share `key` was claimed under at its newest epoch: the
+/// one a rotation's re-sealed link claimed last, and so the one the owner's
+/// relay holds in force for the Stream.
+fn newest_relay_grant(db: &Db, key: ShareKey) -> rusqlite::Result<Option<[u8; 16]>> {
+    let grant: Option<Vec<u8>> = db
+        .conn()
+        .query_row(
+            "SELECT relay_grant_id FROM held_share_keys
+             WHERE granter_identity_id = ? AND stream_id = ?
+             ORDER BY epoch DESC LIMIT 1",
+            params![&key.0[..], &key.1[..]],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(grant.as_deref().and_then(to16))
+}
+
+/// The replica's cursors for `stream_id`: how far it holds each owner
+/// device's ops without a hole, as the account's own `sync_cursors` say for
+/// its streams.
+fn replica_cursors(replica: &Db, stream_id: &[u8; 16]) -> rusqlite::Result<Vec<CursorEntry>> {
+    let mut stmt = replica.conn().prepare(
+        "SELECT device_id, last_applied_seq FROM sync_cursors
+         WHERE stream_id = ? ORDER BY device_id",
+    )?;
+    let rows = stmt
+        .query_map(params![&stream_id[..]], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(dev, seq)| {
+            Some(CursorEntry {
+                device_id: to16(&dev)?,
+                last_applied_seq: u64::try_from(seq).unwrap_or(0),
+            })
+        })
+        .collect())
 }
 
 /// The reader kept for the share `key`, and when the relay ended its grant.

@@ -71,6 +71,7 @@ async fn a_subscribe_the_relay_refused_discards_no_resume_point() {
 
     let payload = super::SubscribePayload {
         streams: vec![sunrise_wire_protocol::SubscribeEntry {
+            grant: None,
             cursors: Vec::new(),
             stream_id: [0xabu8; 16],
         }],

@@ -237,7 +237,7 @@ pub(super) async fn accept(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     eprintln!("{}", strings::share::decline_hint(&stream.to_str()));
     eprintln!(
         "{}",
-        strings::general::note(&strings::share::not_yet_read())
+        strings::general::note(&strings::share::read_on_sync())
     );
     Ok(())
 }

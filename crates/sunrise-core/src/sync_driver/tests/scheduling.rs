@@ -448,6 +448,122 @@ async fn a_batch_deadline_starts_when_its_send_returns() {
     assert_eq!(out, vec![Outgoing::Batch(1)]);
 }
 
+/// A transport that refuses the one send whose frame is `fail`, once, and
+/// records every frame it took.
+struct FailsOnce {
+    fail: Option<Vec<u8>>,
+    sent: Vec<Vec<u8>>,
+}
+
+#[async_trait::async_trait]
+impl Transport for FailsOnce {
+    async fn send_frame(&mut self, frame: Vec<u8>) -> Result<(), TransportError> {
+        if self.fail.as_ref() == Some(&frame) {
+            self.fail = None;
+            return Err(TransportError::Unavailable("refused once".into()));
+        }
+        self.sent.push(frame);
+        Ok(())
+    }
+    async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        Ok(None)
+    }
+    async fn close(&mut self) -> Result<(), TransportError> {
+        Ok(())
+    }
+}
+
+fn unsent_batch(frame: Vec<u8>) -> InflightBatch {
+    InflightBatch {
+        op_ids: vec![[frame[0]; 16]],
+        frame,
+        backoff: Backoff::canonical(),
+        due_at: Due::AfterSend(Duration::from_millis(100)),
+    }
+}
+
+/// A send that fails keeps every frame queued behind it, in order, for a
+/// caller that goes on with the session. A batch whose own send failed is
+/// queued again ahead of them, its deadline still unarmed, because only a
+/// send arms it; a plain frame that failed is dropped.
+#[tokio::test]
+async fn a_failed_send_keeps_what_was_queued_behind_it() {
+    let clock = ManualClock::started();
+    let deadlines = Deadlines::new(
+        Duration::from_secs(300),
+        Arc::clone(&clock) as Arc<dyn MonotonicClock>,
+    );
+    let mut inflight =
+        HashMap::from([(1, unsent_batch(vec![0xa1])), (2, unsent_batch(vec![0xa2]))]);
+    let queued = || {
+        vec![
+            Outgoing::Frame(vec![0xf0]),
+            Outgoing::Batch(1),
+            Outgoing::Frame(vec![0xf1]),
+            Outgoing::Batch(2),
+        ]
+    };
+
+    // The batch's send fails.
+    let mut transport = FailsOnce {
+        fail: Some(vec![0xa1]),
+        sent: Vec::new(),
+    };
+    let mut pending = queued();
+    assert!(
+        send_pending(&mut transport, &mut pending, &mut inflight, &deadlines)
+            .await
+            .is_err()
+    );
+    assert_eq!(transport.sent, vec![vec![0xf0]]);
+    assert_eq!(
+        pending,
+        vec![
+            Outgoing::Batch(1),
+            Outgoing::Frame(vec![0xf1]),
+            Outgoing::Batch(2),
+        ],
+        "the failed batch is queued again, ahead of what was behind it"
+    );
+    assert_eq!(
+        inflight[&1].due_at,
+        Due::AfterSend(Duration::from_millis(100)),
+        "a send that failed armed no deadline"
+    );
+    send_pending(&mut transport, &mut pending, &mut inflight, &deadlines)
+        .await
+        .unwrap();
+    assert!(pending.is_empty());
+    assert_eq!(
+        transport.sent,
+        vec![vec![0xf0], vec![0xa1], vec![0xf1], vec![0xa2]],
+        "the next turn sends the rest in the order queued"
+    );
+    assert!(matches!(inflight[&1].due_at, Due::At(_)));
+
+    // A plain frame's send fails.
+    let mut transport = FailsOnce {
+        fail: Some(vec![0xf0]),
+        sent: Vec::new(),
+    };
+    let mut pending = queued();
+    assert!(
+        send_pending(&mut transport, &mut pending, &mut inflight, &deadlines)
+            .await
+            .is_err()
+    );
+    assert!(transport.sent.is_empty());
+    assert_eq!(
+        pending,
+        vec![
+            Outgoing::Batch(1),
+            Outgoing::Frame(vec![0xf1]),
+            Outgoing::Batch(2),
+        ],
+        "the failed frame is dropped and the rest are kept"
+    );
+}
+
 /// Exhausting a batch's policy is reported to the caller, which tears the
 /// session down rather than retrying forever on a link that is not
 /// delivering.
