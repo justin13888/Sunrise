@@ -520,15 +520,41 @@ async fn an_expired_share_is_left_out_of_the_sync_subscriptions() {
     );
 }
 
-/// A decline removes the share's reader and its replica file with its keys.
+/// A decline removes the share's reader and its replica file with its keys,
+/// and the copy of the replica a rebuild took, which holds the owner's data
+/// as the replica did.
 #[tokio::test]
 async fn dropping_a_share_removes_its_replica() {
     let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (owner, recipient) = (account(da.path()).await, account(db.path()).await);
+    let owner = account(da.path()).await;
+    let recipient = account(db.path()).await;
     let s = stream(&owner, "Garden").await;
     share_and_accept(&owner, s, &recipient, None);
     task(&owner, s, "one").await;
     apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    // As a build with another fold left it, so the next open rebuilds it.
+    on_replica(
+        &recipient,
+        &owner,
+        s,
+        "UPDATE projection_rebuild SET fold_v = 0;",
+    );
+    recipient.close().await.unwrap();
+    let recipient = account(db.path()).await;
+    assert_eq!(titles(&recipient, &owner, s), vec!["one"]);
+    let copies = || {
+        std::fs::read_dir(db.path().join("shared"))
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".bak")
+            })
+            .count()
+    };
+    assert!(copies() > 0, "the rebuild copied the replica first");
     let files = || {
         std::fs::read_dir(db.path().join("shared"))
             .map(Iterator::count)

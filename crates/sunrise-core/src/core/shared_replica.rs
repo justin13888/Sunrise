@@ -351,8 +351,8 @@ impl Core {
     }
 
     /// Forget everything read of the share of `stream_id` from
-    /// `granter_identity_id`: its reader, what it believes and waits on, and
-    /// its replica file.
+    /// `granter_identity_id`: its reader, what it believes and waits on, its
+    /// replica file with every copy of it, and its blob store.
     pub(super) fn forget_share_replica(
         &self,
         db: &Db,
@@ -376,7 +376,13 @@ impl Core {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
-        if let Err(e) = Db::remove_files(&self.replica_path(key)).and(blobs) {
+        let path = self.replica_path(key);
+        // A rebuild or a migration left a copy of the replica beside it,
+        // which holds the owner's data as the replica did.
+        let copies = Db::backups(&path)
+            .iter()
+            .try_for_each(|copy| Db::remove_files(&copy.path));
+        if let Err(e) = Db::remove_files(&path).and(copies).and(blobs) {
             tracing::warn!(
                 ev = "core.share.replica_remove_failed",
                 cause = %e,
