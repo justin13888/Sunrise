@@ -1332,7 +1332,7 @@ class FlagsGateContract(unittest.TestCase):
         # PER FILE and not per line, deliberately. Line numbers move for
         # reasons that have nothing to do with this gate; what must not
         # move unnoticed is WHICH FILES the gate is failing to read, and
-        # how much of each. The four `- name:` prose entries in the
+        # how much of each. The five `- name:` prose entries in the
         # workflows are the live half of a limit the module docstring
         # states as latent — prose the gate cannot tell from shell — and
         # a reader who believes the old sentence never learns they exist.
@@ -1353,10 +1353,10 @@ class FlagsGateContract(unittest.TestCase):
         self.assertEqual(
             derived,
             {
-                "mise.toml": 65,
+                "mise.toml": 67,
                 ".github/scripts/grep-gate.sh": 4,
                 ".github/scripts/sparkle-tools.sh": 3,
-                ".github/workflows/ci.yml": 8,
+                ".github/workflows/ci.yml": 9,
                 ".github/workflows/release.yml": 2,
             },
             "the unlexable tally's composition moved. Correct the "
@@ -1364,11 +1364,11 @@ class FlagsGateContract(unittest.TestCase):
             "docs/10-cross-cutting/testing.md in the same change, and "
             "check whether a file has started going unread rather than "
             "only editing this mapping to match.")
-        # And the two kinds inside `mise.toml`: 62 unbalanced quotations
-        # to a shell lexer — 60 fences, plus the opening and closing lines
+        # And the two kinds inside `mise.toml`: 64 unbalanced quotations
+        # to a shell lexer — 62 fences, plus the opening and closing lines
         # of the single-quoted `python3 -c` program `ios-app` picks its
-        # simulator with — and three unclosed `$(`: `:912` and `:1274`,
-        # each continued with `\\` inside a `"""` string, and `:618`,
+        # simulator with — and three unclosed `$(`: `:930` and `:1301`,
+        # each continued with `\\` inside a `"""` string, and `:634`,
         # `fuzz-smoke`'s target list, continued by a trailing `|`. They
         # are counted together by the gate and stated separately by its
         # docstring, so they are asserted separately here.
@@ -1379,9 +1379,44 @@ class FlagsGateContract(unittest.TestCase):
             except ValueError as error:
                 if not gate.INVOCATION.search(line):
                     kinds[str(error)] = kinds.get(str(error), 0) + 1
-        self.assertEqual(kinds.get("no closing quotation"), 62)
+        self.assertEqual(kinds.get("no closing quotation"), 64)
         self.assertEqual(
             kinds.get("no closing `)` for a command substitution"), 3)
+        # No file has started going unread: every skipped line is one of
+        # the kinds the docstring names. A TOML fence and a `- name:`
+        # scalar are recognised by their text; what remains in each file
+        # is the multi-line quoted programs and unclosed `$(` the
+        # docstring lists one by one, and that residue is asserted per
+        # file. A count that moved because a new fence or a new
+        # apostrophe in a step name arrived leaves it alone; a stretch of
+        # shell the gate has stopped reading lands in it and fails here,
+        # naming the lines, rather than being absorbed by a mapping edit.
+        fence = re.compile(r"""\s*(\w+\s*=\s*)?('''|\"\"\")\s*""")
+        prose = re.compile(r"\s*- name:.*'")
+        residue: dict[str, list[int]] = {}
+        for name in derived:
+            path = root / name
+            template = path.suffix in gate.TEMPLATE_SUFFIXES
+            for number, line in gate.logical_lines(path.read_text()):
+                try:
+                    gate.commands(line, template=template)
+                except ValueError:
+                    if (name == "mise.toml" and fence.fullmatch(line)) or (
+                            template and prose.match(line)):
+                        continue
+                    residue.setdefault(name, []).append(number)
+        self.assertEqual(
+            {name: len(lines) for name, lines in residue.items()},
+            {
+                "mise.toml": 5,
+                ".github/scripts/grep-gate.sh": 4,
+                ".github/scripts/sparkle-tools.sh": 3,
+                ".github/workflows/ci.yml": 6,
+            },
+            f"a skipped line is neither a TOML fence nor `- name:` prose "
+            f"and is not one the docstring lists: {residue}. Read those "
+            "lines before changing this mapping; one may be shell the "
+            "gate has stopped reading.")
         # Finally, the number the gate PRINTS is the sum of the parts.
         # The docstring's total and its breakdown are one claim.
         printed = subprocess.run(
