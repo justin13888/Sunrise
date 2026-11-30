@@ -89,9 +89,11 @@ impl Core {
                 Err(e) => return Err(e),
             }
         }
-        let waiting = still_coming(&db, replica, key, &keys, &snap.retained)?;
         // What the retained ops taught the reader: a writer cert, an epoch.
+        // An op is counted as waiting only on what these still lack, so one
+        // whose writer's cert came in the same record is not.
         let keys = self.share_keys(&db, key, Some(&reader))?;
+        let waiting = still_coming(&db, replica, key, &keys, &snap.retained)?;
         Ok(self
             .engine
             .join_shared_snapshot(replica, &keys, &snap, record, waiting)?)

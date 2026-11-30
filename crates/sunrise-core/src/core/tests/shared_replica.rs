@@ -896,3 +896,240 @@ async fn a_shared_attachments_bytes_are_fetched_through_the_grant_into_the_share
         "the share's blob store goes with it"
     );
 }
+
+/// `from`'s own envelopes in its log's order, each with its Stream and kind.
+fn own_ops(from: &Core) -> Vec<([u8; 16], String, Vec<u8>)> {
+    let me = from.engine.keychain().device_id();
+    let db = from.db.lock();
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT stream_id, inner_kind, envelope FROM ops WHERE device_id = ? ORDER BY seq")
+        .unwrap();
+    stmt.query_map(rusqlite::params![&me[..]], |r| {
+        let stream: Vec<u8> = r.get(0)?;
+        Ok((stream.try_into().unwrap(), r.get(1)?, r.get(2)?))
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+/// `from`'s own envelopes in `s`, in its log's order.
+fn own_in(from: &Core, s: sunrise_id::EntityRef) -> Vec<Vec<u8>> {
+    own_ops(from)
+        .into_iter()
+        .filter(|(stream, _, _)| stream == s.bytes())
+        .map(|(_, _, env)| env)
+        .collect()
+}
+
+/// Delivers every one of `from`'s own envelopes to `to`: its device cert
+/// first, which every other one is verified under, then the rest in order.
+async fn deliver(from: &Core, to: &Core) {
+    let mut ops = own_ops(from);
+    ops.sort_by_key(|(_, kind, _)| kind != "device.cert");
+    for (_, kind, env) in ops {
+        if let Err(e) = to.apply_remote(&env).await {
+            panic!(
+                "{kind} from {:?} to {:?}: {e:?}",
+                from.engine.keychain().device_id(),
+                to.engine.keychain().device_id()
+            );
+        }
+    }
+}
+
+/// A second device of `owner`'s account, paired in process, holding every
+/// op `owner` wrote so far, and known to `owner` in turn.
+async fn sibling(owner: &Core, dir: &std::path::Path) -> Core {
+    let payload = owner
+        .pair_device_in_process("sibling".into(), "test".into(), [0x71; 32], [0x72; 32])
+        .unwrap();
+    let sibling = Core::open(
+        cfg(dir),
+        Unlock::DevicePaired {
+            root: VaultRootKey::from_bytes([2u8; 32]),
+            paired: Some(Box::new(payload)),
+        },
+    )
+    .await
+    .unwrap();
+    deliver(owner, &sibling).await;
+    deliver(&sibling, owner).await;
+    sibling
+}
+
+/// The share's cursors, as its next `Subscribe` names them.
+fn cursors(recipient: &Core) -> Vec<([u8; 16], u64)> {
+    recipient.sync_shared_subscriptions().unwrap()[0]
+        .entry
+        .cursors
+        .iter()
+        .map(|c| (c.device_id, c.last_applied_seq))
+        .collect()
+}
+
+/// How many snapshot floors the replica of the share of `s` holds.
+fn floors(recipient: &Core, owner: &Core, s: sunrise_id::EntityRef) -> i64 {
+    recipient.shared_replicas.lock()[&(owner.identity_id(), *s.bytes())]
+        .conn()
+        .query_row("SELECT COUNT(*) FROM compaction_floor", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// A writer cert the record's own retained ops carry counts for every other
+/// op it retains: one from before the share, which can never be read here,
+/// does not hold the join back once its writer is believed.
+#[tokio::test]
+async fn a_writer_cert_in_the_record_counts_for_its_other_retained_ops() {
+    use crate::engine::SnapshotApplied;
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let owner = account(dirs[0].path()).await;
+    let bob = account(dirs[1].path()).await;
+    let recipient = account(dirs[2].path()).await;
+    let s = stream(&owner, "Garden").await;
+    task(&owner, s, "before the share").await;
+    // An earlier share, ended: the owner's cert under the epoch it rotated
+    // away from is retained, and this share never reads that epoch.
+    share_and_accept(&owner, s, &bob, None);
+    owner.revoke_share(s, bob.identity_id()).unwrap();
+    share_and_accept(&owner, s, &recipient, None);
+    task(&owner, s, "after the share").await;
+    let record = owner_record(&owner, s);
+    // The share believes no writer until the record teaches it one.
+    recipient
+        .db
+        .lock()
+        .conn()
+        .execute("DELETE FROM shared_stream_writers", [])
+        .unwrap();
+
+    let applied = recipient
+        .apply_shared_snapshot(owner.identity_id(), *s.bytes(), &record)
+        .unwrap();
+    assert!(
+        matches!(applied, SnapshotApplied::Applied { .. }),
+        "{applied:?}"
+    );
+    assert_eq!(
+        titles(&recipient, &owner, s),
+        vec!["after the share", "before the share"]
+    );
+}
+
+/// A record the share cannot verify is refused whole: one whose signature
+/// fails, and one signed by a writer the share believes no cert of. Neither
+/// joins a Task or raises a cursor or a floor.
+#[tokio::test]
+async fn a_shared_snapshot_with_a_bad_signature_or_an_unknown_writer_is_refused() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let owner = account(dirs[0].path()).await;
+    let s = stream(&owner, "Garden").await;
+    // Written before the pairing, so the sibling holds the Stream's key.
+    task(&owner, s, "first").await;
+    let theirs = sibling(&owner, dirs[1].path()).await;
+    let recipient = account(dirs[2].path()).await;
+    share_and_accept(&owner, s, &recipient, None);
+    task(&owner, s, "one").await;
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    task(&owner, s, "two").await;
+    let (before, at) = (titles(&recipient, &owner, s), cursors(&recipient));
+    let unchanged = |why: &str| {
+        assert_eq!(titles(&recipient, &owner, s), before, "{why}");
+        assert_eq!(cursors(&recipient), at, "{why}");
+        assert_eq!(floors(&recipient, &owner, s), 0, "{why}");
+    };
+
+    let mut forged = owner_record(&owner, s);
+    *forged.last_mut().unwrap() ^= 1;
+    assert!(matches!(
+        recipient.apply_shared_snapshot(owner.identity_id(), *s.bytes(), &forged),
+        Err(CoreError::Engine(EngineError::Invalid(_)))
+    ));
+    unchanged("a bad signature");
+
+    // The sibling never learnt of the share, so logged no cert of its own
+    // into the Stream, and its record carries none.
+    task(&theirs, s, "theirs").await;
+    let unknown = theirs
+        .engine
+        .write_stream_snapshot(&mut theirs.db.lock(), s.bytes())
+        .unwrap()
+        .expect("the sibling holds the Stream");
+    assert!(matches!(
+        recipient.apply_shared_snapshot(owner.identity_id(), *s.bytes(), &unknown),
+        Err(CoreError::Engine(EngineError::UnknownDevice))
+    ));
+    unchanged("an unknown writer");
+}
+
+/// A retained op that waits on a cert still to come holds the record back:
+/// nothing of it is joined and no floor or cursor rises past the op, so it
+/// is not dropped when it is released. Once its writer's cert lands the op
+/// applies, and the record then joins.
+#[tokio::test]
+async fn a_shared_snapshot_waits_for_the_cert_of_a_retained_ops_writer() {
+    use crate::engine::SnapshotApplied;
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let owner = account(dirs[0].path()).await;
+    let s = stream(&owner, "Garden").await;
+    // Written before the pairing, so the sibling holds the Stream's key.
+    task(&owner, s, "first").await;
+    let theirs = sibling(&owner, dirs[1].path()).await;
+    let recipient = account(dirs[2].path()).await;
+    share_and_accept(&owner, s, &recipient, None);
+    // The sibling has not learnt of the share, so logs no cert into the
+    // Stream, and the owner holds the first member of its group alone: the
+    // owner's record retains it, with no cert of its writer.
+    let x = task_ref(&theirs, s, "x").await;
+    let y = task_ref(&theirs, s, "y").await;
+    complete_all(&theirs, &[x, y]).await;
+    let written = own_in(&theirs, s);
+    let (held, last) = written.split_at(written.len() - 1);
+    for env in held {
+        owner.apply_remote(env).await.unwrap();
+    }
+    let record = owner
+        .engine
+        .write_stream_snapshot(&mut owner.db.lock(), s.bytes())
+        .unwrap()
+        .expect("the owner holds the Stream");
+    apply_all(&recipient, &owner, s, &own_in(&owner, s));
+    let at = cursors(&recipient);
+
+    assert_eq!(
+        recipient
+            .apply_shared_snapshot(owner.identity_id(), *s.bytes(), &record)
+            .unwrap(),
+        SnapshotApplied::Pending { missing: 1 }
+    );
+    assert_eq!(
+        titles(&recipient, &owner, s),
+        vec!["first"],
+        "nothing is joined"
+    );
+    assert_eq!(cursors(&recipient), at, "no cursor rises");
+    assert_eq!(floors(&recipient, &owner, s), 0, "no floor rises");
+
+    // Told of the share, the sibling logs its cert at its next write.
+    deliver(&owner, &theirs).await;
+    task(&theirs, s, "z").await;
+    let cert = own_ops(&theirs)
+        .into_iter()
+        .find(|(stream, kind, _)| stream == s.bytes() && kind == "stream.writer_cert")
+        .map(|(_, _, env)| env)
+        .expect("the sibling logged its cert");
+    let released = recipient
+        .apply_shared_envelope(owner.identity_id(), *s.bytes(), &cert)
+        .unwrap();
+    assert_eq!(released.waiting, 0, "the held member is released");
+    assert!(matches!(
+        recipient
+            .apply_shared_snapshot(owner.identity_id(), *s.bytes(), &record)
+            .unwrap(),
+        SnapshotApplied::Applied { .. }
+    ));
+    assert_eq!(titles(&recipient, &owner, s), vec!["first", "x", "y"]);
+    apply_all(&recipient, &owner, s, last);
+    assert_eq!(done(&recipient, &owner, s), 2, "the group is whole");
+}
