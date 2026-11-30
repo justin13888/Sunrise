@@ -6,7 +6,8 @@ use super::share_grant::{
     deliver_where, founder, founders, rotate, shares, work_stream, Recipient,
 };
 use super::*;
-use crate::control_op::{StreamShareGrantPayload, StreamWriterCertPayload};
+use crate::control_op::{ShareGrantOpPayload, StreamShareGrantPayload, StreamWriterCertPayload};
+use crate::engine::share_grant::share_may_name;
 use sunrise_crypto::{
     decode_envelope, decode_share_grant, open_envelope_unverified, DeviceCert, IdentityChain,
 };
@@ -288,4 +289,250 @@ fn the_shared_stream_copies_round_trip_with_unknown_fields_and_are_control_ops()
         assert_eq!(op.inner_kind(), kind);
         assert!(op.is_control());
     }
+}
+
+/// Every row of `share_named_streams` on `db`, sorted.
+fn named(db: &Db) -> Vec<Vec<u8>> {
+    db.conn()
+        .prepare("SELECT stream_id FROM share_named_streams ORDER BY stream_id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn in_force(e: &Engine, db: &Db, stream: EntityRef) -> bool {
+    e.has_share_in_force(db.conn(), stream.bytes()).unwrap()
+}
+
+/// Sharing one Stream names it, and only it: a write into another Stream of
+/// the same account finds it unnamed, so the share fold does not run for
+/// it, and it gets no copies.
+#[test]
+fn a_share_names_its_stream_and_a_write_into_another_skips_the_fold() {
+    let (e, mut db) = founder([1u8; 32]);
+    let shared = work_stream(&e, &mut db);
+    let other = work_stream(&e, &mut db);
+    assert!(named(&db).is_empty(), "nothing shared, nothing named");
+
+    let ada = Recipient::new(0x31);
+    e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    assert_eq!(named(&db), vec![shared.bytes().to_vec()]);
+
+    task_in(&e, &mut db, other, "elsewhere");
+    assert!(!share_may_name(db.conn(), other.bytes()).unwrap());
+    assert!(!in_force(&e, &db, other));
+    assert!(copies(&e, &db, other).is_empty());
+    assert!(in_force(&e, &db, shared));
+
+    // A revoked share's grant stays in the log, and so does its name.
+    e.revoke_share(&mut db, shared, ada.identity_id()).unwrap();
+    assert_eq!(named(&db), vec![shared.bytes().to_vec()]);
+    assert!(!in_force(&e, &db, shared));
+}
+
+/// A sibling names the Stream of a grant when it applies it.
+#[test]
+fn a_sibling_names_the_stream_of_a_grant_it_applies() {
+    let (ea, mut dba, eb, mut dbb) = founders();
+    let stream = work_stream(&ea, &mut dba);
+    let ada = Recipient::new(0x31);
+    ea.share_stream(&mut dba, stream, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    assert!(named(&dbb).is_empty());
+    deliver_where(&ea, &dba, &eb, &mut dbb, |_| true);
+    assert_eq!(named(&dbb), vec![stream.bytes().to_vec()]);
+    assert!(in_force(&eb, &dbb, stream));
+}
+
+/// A grant the fold refuses still names its Stream, since what the fold
+/// believes can change after the apply; one that does not decode names
+/// nothing.
+#[test]
+fn a_grant_the_fold_refuses_still_names_its_stream() {
+    let (e, mut db) = founder([1u8; 32]);
+    let stream = work_stream(&e, &mut db);
+    let ada = Recipient::new(0x31);
+    e.share_stream(&mut db, stream, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    let grant = shares(&e, &db, stream).remove(0).grant;
+
+    let (other, mut other_db) = founder([2u8; 32]);
+    let sender = e.keychain.device_id();
+    other_db
+        .with_tx(|tx| {
+            for grant in [b"not a grant".to_vec(), grant.clone()] {
+                let p = ShareGrantOpPayload {
+                    // Not a Person: the fold refuses it.
+                    person: stream,
+                    recipient_id_d_pub: ada.dh.public_bytes(),
+                    grant,
+                    reseal: false,
+                    unknown: Unknowns::new(),
+                };
+                other.apply_share_grant(tx, &p, &sender, T0)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(named(&other_db), vec![stream.bytes().to_vec()]);
+}
+
+/// A vault migration 0058 found a grant in names every Stream, so the fold
+/// runs for each, until a write reads every grant in the log and names
+/// exactly the Streams they name.
+#[test]
+fn a_vault_migrated_with_a_grant_is_settled_by_its_next_write() {
+    let (e, mut db) = founder([1u8; 32]);
+    let shared = work_stream(&e, &mut db);
+    let other = work_stream(&e, &mut db);
+    let ada = Recipient::new(0x31);
+    e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    db.conn()
+        .execute_batch(
+            "DELETE FROM share_named_streams;
+             INSERT INTO share_named_streams (stream_id) VALUES (X'');",
+        )
+        .unwrap();
+    assert!(share_may_name(db.conn(), other.bytes()).unwrap());
+    assert!(!in_force(&e, &db, other), "the fold still answers right");
+
+    task_in(&e, &mut db, other, "elsewhere");
+    assert_eq!(named(&db), vec![shared.bytes().to_vec()]);
+    assert!(copies(&e, &db, other).is_empty());
+}
+
+/// Log `envelope` on `db` as a vault-meta `share.grant` op this replica
+/// never applied, under a fresh op id.
+fn log_foreign_grant(db: &Db, envelope: &[u8]) {
+    db.conn()
+        .execute(
+            "INSERT INTO ops (op_id, stream_id, device_id, seq, ts_ms, envelope,
+                 inner_kind, target_kind, applied_at, received_at)
+             VALUES (X'77777777777777777777777777777777', ?, X'88888888888888888888888888888888',
+                 1, 1, ?, 'share.grant', 'person', 1, 1)",
+            params![&META_STREAM[..], envelope],
+        )
+        .unwrap();
+}
+
+/// A grant in the log that does not decode never opens, so it cannot keep
+/// every Stream named: the next write settles the set as if it were absent.
+#[test]
+fn a_grant_that_does_not_decode_does_not_hold_the_set_unsettled() {
+    let (e, mut db) = founder([1u8; 32]);
+    let shared = work_stream(&e, &mut db);
+    let other = work_stream(&e, &mut db);
+    let ada = Recipient::new(0x31);
+    e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    log_foreign_grant(&db, &[0x00]);
+    db.conn()
+        .execute_batch(
+            "DELETE FROM share_named_streams;
+             INSERT INTO share_named_streams (stream_id) VALUES (X'');",
+        )
+        .unwrap();
+
+    task_in(&e, &mut db, other, "elsewhere");
+    assert_eq!(named(&db), vec![shared.bytes().to_vec()]);
+    assert!(copies(&e, &db, other).is_empty());
+}
+
+/// A device apart from the test's own that shares one of its Streams with
+/// `ada`, and the envelope of the vault-meta grant that logs. Every test
+/// keychain holds one identity, so the vault-meta genesis key is shared;
+/// the stranger mints a random epoch above it first, so the grant is sealed
+/// under a key no other replica holds.
+fn stranger_grant(ada: &Recipient) -> (Engine, Vec<u8>) {
+    let (stranger, mut sdb) = founder([2u8; 32]);
+    let theirs = work_stream(&stranger, &mut sdb);
+    sdb.with_tx(|tx| {
+        stranger
+            .keychain
+            .mint_epoch(tx, &META_STREAM, &SystemRng, T0)
+            .map(|_| ())
+    })
+    .unwrap();
+    stranger
+        .share_stream(&mut sdb, theirs, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    let envelope = sdb
+        .conn()
+        .query_row(
+            "SELECT envelope FROM ops WHERE stream_id = ? AND inner_kind = 'share.grant'",
+            params![&META_STREAM[..]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    (stranger, envelope)
+}
+
+/// Where this replica holds a cert for a grant's sender but no key the
+/// grant opens under, settling leaves every Stream named: the fold could
+/// count that grant once the key is handed over, with no apply to name its
+/// Stream.
+#[test]
+fn a_grant_no_held_key_opens_keeps_every_stream_named() {
+    let (e, mut db) = founder([1u8; 32]);
+    let shared = work_stream(&e, &mut db);
+    let other = work_stream(&e, &mut db);
+    let ada = Recipient::new(0x31);
+    e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    let (stranger, envelope) = stranger_grant(&ada);
+    trust(&e, &mut db, &stranger);
+    assert!(
+        e.device_signing_keys(db.conn())
+            .unwrap()
+            .contains_key(&stranger.keychain.device_id()),
+        "the sender's cert is here"
+    );
+    log_foreign_grant(&db, &envelope);
+    db.conn()
+        .execute_batch(
+            "DELETE FROM share_named_streams;
+             INSERT INTO share_named_streams (stream_id) VALUES (X'');",
+        )
+        .unwrap();
+
+    task_in(&e, &mut db, other, "elsewhere");
+    // The grants opened before it may already be named; the `X''` row that
+    // names every Stream must stay.
+    assert!(named(&db).contains(&Vec::new()), "{:?}", named(&db));
+    assert!(share_may_name(db.conn(), other.bytes()).unwrap());
+    assert!(copies(&e, &db, other).is_empty());
+}
+
+/// Where a grant in the log does not open on this replica, because it holds
+/// no cert for its sender, settling leaves every Stream named: the fold
+/// could count that grant once the cert lands.
+#[test]
+fn a_grant_that_does_not_open_keeps_every_stream_named() {
+    let (e, mut db) = founder([1u8; 32]);
+    let shared = work_stream(&e, &mut db);
+    let other = work_stream(&e, &mut db);
+    let ada = Recipient::new(0x31);
+    e.share_stream(&mut db, shared, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    let (_, envelope) = stranger_grant(&ada);
+    log_foreign_grant(&db, &envelope);
+    db.conn()
+        .execute_batch(
+            "DELETE FROM share_named_streams;
+             INSERT INTO share_named_streams (stream_id) VALUES (X'');",
+        )
+        .unwrap();
+
+    task_in(&e, &mut db, other, "elsewhere");
+    assert_eq!(named(&db), vec![Vec::<u8>::new()]);
+    assert!(copies(&e, &db, other).is_empty());
+    task_in(&e, &mut db, shared, "shared");
+    assert!(
+        certs(&copies(&e, &db, shared)).len() == 1,
+        "the shared Stream still gets its writer's cert"
+    );
 }

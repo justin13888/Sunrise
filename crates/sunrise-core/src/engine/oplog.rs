@@ -20,6 +20,7 @@ use sunrise_storage::{Db, OpLog, Outbox};
 use super::chain::{fold_chain, hash_of_stored, set_op_hash, writer_links};
 use super::compaction::floor_seq;
 use super::lww::LwwStamp;
+use super::share_grant::note_share_named_stream;
 use super::{Engine, EngineError, META_STREAM};
 #[cfg(test)]
 use crate::bytes::hex_short;
@@ -581,6 +582,11 @@ impl Engine {
         let op_id = self.fresh_op_id(now_ms);
         let seq = self.next_seq_tx(tx, &META_STREAM)?;
         let hlc = self.hlc.send();
+        // A grant this device logs is never applied here, so the set of
+        // Streams a grant has named learns of it now (migration 0058).
+        if let InnerOp::ShareGrant(p) = inner {
+            note_share_named_stream(tx, &p.grant)?;
+        }
         self.ops_insert_at(
             tx,
             &op_id,
@@ -981,9 +987,9 @@ pub(super) fn ops_run_end(
 /// asks for it there —
 /// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor` is where the
 /// start is computed;
-/// `crates/sunrise-core/src/engine/oplog.rs:739#ops_run_end` is parameterised
+/// `crates/sunrise-core/src/engine/oplog.rs:747#ops_run_end` is parameterised
 /// on `start` at
-/// `crates/sunrise-core/src/engine/oplog.rs:745#ops_run_end` and hard-codes
+/// `crates/sunrise-core/src/engine/oplog.rs:751#ops_run_end` and hard-codes
 /// nothing. So an op delivered with a gap below it is in the log and outside
 /// the prefix: with the log holding `{2}` the `ELSE ?3 - 1` arm writes 0, and with
 /// it holding `{1, 3}` the run ends at 1. Refused or applied makes no

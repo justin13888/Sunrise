@@ -107,6 +107,31 @@ fn open_persistent_round_trips() {
 }
 
 #[test]
+fn a_database_in_a_missing_folder_opens_once_the_folder_is_made_and_is_removed_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared").join("deep").join("replica.db");
+    assert!(Db::open(&path, &vault_key()).is_err());
+    Db::create_parent_dir(&path).unwrap();
+    {
+        let db = Db::open(&path, &vault_key()).unwrap();
+        db.conn().execute_batch("CREATE TABLE t (x)").unwrap();
+    }
+    let sidecar = |s: &str| {
+        dir.path()
+            .join("shared/deep")
+            .join(format!("replica.db{s}"))
+    };
+    std::fs::write(sidecar("-wal"), b"").unwrap();
+    std::fs::write(sidecar("-shm"), b"").unwrap();
+    std::fs::write(sidecar(".bak"), b"").unwrap();
+    Db::remove_files(&path).unwrap();
+    assert!(!path.exists() && !sidecar("-wal").exists() && !sidecar("-shm").exists());
+    assert!(sidecar(".bak").exists(), "only the database's own files go");
+    // Nothing left to remove is not an error.
+    Db::remove_files(&path).unwrap();
+}
+
+#[test]
 fn wrong_key_rejects() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault.db");

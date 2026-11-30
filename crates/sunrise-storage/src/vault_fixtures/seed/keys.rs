@@ -203,6 +203,11 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
+        // 0058: the Stream the outgoing share above names.
+        table: "share_named_streams",
+        values: &[("stream_id", B(&STREAM_ALPHA))],
+    },
+    SeedRow {
         table: "identity_transitions",
         values: &[
             ("to_identity_id", B(&NEXT_IDENTITY)),

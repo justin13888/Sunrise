@@ -281,6 +281,21 @@ pub trait Transport: Send + Sync {
         Err(TransportError::Unsupported)
     }
 
+    /// `GET /api/v1/blobs/{blob_id}?grant=`: [`Transport::blob_fetch`] of a
+    /// blob in a Stream another account shared with this one, read through
+    /// the viewer grant `grant` this account claimed for it (ADR-0074). The
+    /// relay serves it from the account that registered the grant.
+    ///
+    /// `Ok(None)` as for [`Transport::blob_fetch`]. A grant not in force for
+    /// this account is `RELAY_GRANT_REVOKED`.
+    async fn blob_fetch_granted(
+        &mut self,
+        _blob_id: &[u8; 16],
+        _grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
     /// `GET /api/v1/snapshots/{stream_id}`: the stream's pinned snapshot
     /// record, or `Ok(None)` when the relay holds none.
     ///
@@ -290,6 +305,22 @@ pub trait Transport: Send + Sync {
     async fn snapshot_latest(
         &mut self,
         _stream_id: &[u8; 16],
+    ) -> Result<Option<SnapshotPin>, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
+    /// `GET /api/v1/snapshots/{stream_id}?grant=`: the snapshot record the
+    /// owner of a Stream shared with this account pinned for it, read through
+    /// the viewer grant `grant` this account claimed (ADR-0074 §6). The pin
+    /// names a blob of the owner's, which [`Transport::blob_fetch_granted`]
+    /// reads under the same grant.
+    ///
+    /// `Ok(None)` when the owner pins none. A grant not in force for this
+    /// account and Stream is `RELAY_GRANT_REVOKED`.
+    async fn snapshot_latest_granted(
+        &mut self,
+        _stream_id: &[u8; 16],
+        _grant: &[u8; 16],
     ) -> Result<Option<SnapshotPin>, TransportError> {
         Err(TransportError::Unsupported)
     }
@@ -462,6 +493,20 @@ mod tests {
                 Err(TransportError::Unsupported)
             ),
             "`Ok(None)` here would read as 'the relay does not hold it' about a relay that was never asked"
+        );
+        assert!(
+            matches!(
+                t.blob_fetch_granted(&[0u8; 16], &[1u8; 16]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "a shared blob a loopback said was absent would be one no owner's relay was asked for"
+        );
+        assert!(
+            matches!(
+                t.snapshot_latest_granted(&[0u8; 16], &[1u8; 16]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "`Ok(None)` here would read as 'the owner pins no snapshot' about a relay that was never asked"
         );
     }
 }

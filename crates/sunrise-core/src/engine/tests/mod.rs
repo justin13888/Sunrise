@@ -20,6 +20,7 @@ use support::*;
 use super::attachment::*;
 use super::block::*;
 use super::context::*;
+use super::deferred::{DEFERRED_PER_EPOCH_CAP, DEFERRED_TTL_MS};
 use super::focus::*;
 use super::identity::{
     SiblingRank, MAX_ROSTER_ENTRIES, MAX_SIBLINGS_PER_PREDECESSOR, MAX_SIBLING_CANDIDATES,
@@ -30,7 +31,7 @@ use super::lww::*;
 use super::oplog::*;
 use super::routine::*;
 use super::stream::*;
-use super::sync::{DEFERRED_PER_EPOCH_CAP, DEFERRED_TTL_MS, MAX_EPOCH_LEAP};
+use super::sync::MAX_EPOCH_LEAP;
 use super::task::*;
 use crate::bytes::to16;
 use crate::commands::{Command, CommandResult, FocusStartDraft};

@@ -71,6 +71,7 @@ fn session(deadline_ms: Option<u64>, seen_ms: u64) -> Session {
             server_time_ms: 0,
         },
         streams: vec![sunrise_wire_protocol::SubscribeEntry {
+            grant: None,
             cursors: vec![sunrise_wire_protocol::CursorEntry {
                 device_id: [9; 16],
                 last_applied_seq: 42,

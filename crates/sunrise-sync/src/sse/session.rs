@@ -137,10 +137,17 @@ impl Transport for SseTransport {
                     .streams
                     .iter()
                     .map(|s| {
-                        serde_json::json!({
+                        let mut entry = serde_json::json!({
                             "stream_id": hex::encode(s.stream_id),
                             "cursors": s.cursors.iter().map(cursor_json).collect::<Vec<_>>(),
-                        })
+                        });
+                        // A shared Stream is read through its viewer grant
+                        // (ADR-0074); an own stream's entry names none, and
+                        // carries no `grant` key at all.
+                        if let Some(grant) = s.grant {
+                            entry["grant"] = serde_json::Value::String(hex::encode(grant));
+                        }
+                        entry
                     })
                     .collect();
                 let reply = self
@@ -382,14 +389,30 @@ impl Transport for SseTransport {
     }
 
     async fn blob_fetch(&mut self, blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
-        self.fetch_blob(blob_id).await
+        self.fetch_blob(blob_id, None).await
+    }
+
+    async fn blob_fetch_granted(
+        &mut self,
+        blob_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        self.fetch_blob(blob_id, Some(grant)).await
     }
 
     async fn snapshot_latest(
         &mut self,
         stream_id: &[u8; 16],
     ) -> Result<Option<SnapshotPin>, TransportError> {
-        self.latest_snapshot(stream_id).await
+        self.latest_snapshot(stream_id, None).await
+    }
+
+    async fn snapshot_latest_granted(
+        &mut self,
+        stream_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<SnapshotPin>, TransportError> {
+        self.latest_snapshot(stream_id, Some(grant)).await
     }
 
     async fn snapshot_pin(

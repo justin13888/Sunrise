@@ -23,6 +23,13 @@ struct SharedState {
     /// session handshakes. Not part of [`SyncStatus`], which crosses the FFI:
     /// it is read through `Core::sync_last_refusal` (#1036).
     last_refusal: Option<&'static str>,
+    /// The held shares the latest `Subscribe` named, by the owner's Stream
+    /// id, each with the identity it was accepted from: a frame on one of
+    /// these ids is the share's, applied in its replica (#1341).
+    granted: HashMap<[u8; 16], [u8; 16]>,
+    /// Shares left out of a `Subscribe` because one of the account's own
+    /// streams has their id, already said once for this driver.
+    collisions_reported: HashSet<([u8; 16], [u8; 16])>,
 }
 
 /// A session's catch-up, counted in ops (#459).
@@ -69,6 +76,8 @@ impl SyncShared {
                 peers: HashSet::new(),
                 replay: ReplayLedger::default(),
                 last_refusal: None,
+                granted: HashMap::new(),
+                collisions_reported: HashSet::new(),
             }),
             sync_tx,
             submit: Notify::new(),
@@ -217,6 +226,32 @@ impl SyncShared {
     /// A session handshaked: whatever refused an earlier attempt is over.
     pub(super) fn clear_refusal(&self) {
         self.inner.lock().last_refusal = None;
+    }
+
+    /// A `Subscribe` naming exactly these shares, `(stream, granter)`, is
+    /// what the relay now serves.
+    pub(crate) fn set_granted(&self, granted: impl IntoIterator<Item = ([u8; 16], [u8; 16])>) {
+        self.inner.lock().granted = granted.into_iter().collect();
+    }
+
+    /// The identity whose share `stream` is read as, when the session reads
+    /// it through a grant.
+    pub(crate) fn granter_of(&self, stream: &[u8; 16]) -> Option<[u8; 16]> {
+        self.inner.lock().granted.get(stream).copied()
+    }
+
+    /// The owner's Streams the session reads through a grant.
+    pub(crate) fn granted_streams(&self) -> Vec<[u8; 16]> {
+        self.inner.lock().granted.keys().copied().collect()
+    }
+
+    /// Whether the share `(granter, stream)` was not yet said to be left out
+    /// for its id; true once per share.
+    pub(crate) fn first_collision(&self, granter: [u8; 16], stream: [u8; 16]) -> bool {
+        self.inner
+            .lock()
+            .collisions_reported
+            .insert((granter, stream))
     }
 
     /// The code the relay refused the latest attempt with, while no session

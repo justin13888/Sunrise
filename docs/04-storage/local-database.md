@@ -177,6 +177,14 @@ registered for each share, keyed by `(stream_id, recipient_identity_id,
 relay_grant_id)`, which a revocation withdraws. Both are local source state no
 op carries.
 
+`share_named_streams` (migration 0058, #1339) is every Stream id a decodable
+`share.grant` op in the log has named, believed or not: a superset of the
+Streams with a share in force, so a write into a Stream not in it skips the
+share fold. The engine adds a row where it logs or applies a grant and never
+removes one. A vault whose log held a grant before 0058 starts with the empty
+blob, meaning any Stream, until the engine has read every grant there. It is
+a control-op fold the rebuild keeps.
+
 ### Shared Stream readers — `shared_stream_readers`, `shared_stream_identities`, `shared_stream_writers`, `shared_stream_pending`
 
 Migration 0057 (ADR-0076 §1, §3 and §4). The recipient's, keyed by the share
@@ -248,6 +256,7 @@ is named. The ones that carry a read path rather than merely a foreign key:
 | `ops_by_stream (stream_id, seq)` | Replay and backfill in causal order. |
 | `ops_unapplied (applied_at) WHERE applied_at IS NULL` | The reconciliation pass. |
 | `ops_by_ts (ts_ms)` (migration 0021) | The HLC restore at open. Without it the two queries `Engine::prime_hlc` runs are full scans of `ops`, which is 2.0 s on a million-op vault. |
+| `ops_by_stream_inner_kind (stream_id, inner_kind)` (migration 0058) | The share fold's read of the vault-meta stream's grants, revocations and declines, and the writer-cert lookup in a Stream, both asked on writes into a shared Stream. |
 | `tasks_by_due (hard_due_at_ms) WHERE hard_due_at_ms IS NOT NULL` | Today, lateness and the deadline views (the hard deadline; migration 0045 renamed its column). |
 | `tasks_by_target (target_at_ms) WHERE target_at_ms IS NOT NULL` | The same, for the soft deadline (migration 0045). |
 | `task_blockers_by_blocker` | The reverse dependency direction. |

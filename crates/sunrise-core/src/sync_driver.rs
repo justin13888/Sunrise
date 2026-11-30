@@ -78,6 +78,10 @@
 //!   deadline, and the reconnect backoff.
 //! - `shared` — the driver's live state, shared with `Core` across the task
 //!   boundary.
+//! - `shared_streams` — the Streams other accounts shared with this one, read
+//!   through their relay grants: the `Subscribe` that names them, finding
+//!   which grant a `RELAY_GRANT_REVOKED` was about, and applying their frames
+//!   in each share's replica.
 //! - `tests` — driver tests against an in-process fake relay, one file per
 //!   concern.
 //!
@@ -90,6 +94,7 @@
 mod frames;
 mod schedule;
 mod shared;
+mod shared_streams;
 #[cfg(test)]
 mod tests;
 
@@ -115,11 +120,12 @@ use sunrise_sync::{Backoff, SyncState, Transport, TransportError};
 pub(crate) use frames::{encode_subscribe_all, Outgoing};
 pub(crate) use schedule::{MonotonicClock, TokioClock};
 pub(crate) use shared::SyncShared;
+pub(crate) use shared_streams::note_gap as note_shared_gap;
 pub use sunrise_sync::{CredentialRead, TokenSource, TokenWatch};
 use sunrise_wire_protocol::{
     decode_frame, encode_frame, AckPayload, BacklogPayload, Capability, CapabilityBits,
     CaughtUpPayload, ClosePayload, ErrorPayload, FrameFlags, MsgKind, OpBatchPayload,
-    RefreshTokenAckPayload, RefreshTokenPayload, SubscribePayload,
+    RefreshTokenAckPayload, RefreshTokenPayload,
 };
 
 /// Boxed transport produced by a [`TransportFactory`].
@@ -837,20 +843,17 @@ async fn session(
     note_marked_at_connect(marked_at_connect.take());
 
     // ---- Subscribe to all known streams with their cursors ----
+    //
+    // And to every held share through its relay grant, beside them
+    // (`shared_streams`). `subscribed` is the account's own: a share's
+    // Stream id is never one of them.
     let Ok(entries) = core.sync_subscribe_entries() else {
         return SessionEnd::Disconnected;
     };
     let mut subscribed: HashSet<[u8; 16]> = entries.iter().map(|e| e.stream_id).collect();
     shared.reset_replay();
-    let sub = SubscribePayload { streams: entries };
-    let Ok(sub_bytes) = sub.encode() else {
-        return SessionEnd::Disconnected;
-    };
-    let Ok(sub_frame) = encode_frame(MsgKind::Subscribe, FrameFlags::EMPTY, &sub_bytes) else {
-        return SessionEnd::Disconnected;
-    };
-    if transport.send_frame(sub_frame).await.is_err() {
-        return SessionEnd::Disconnected;
+    if let Err(end) = shared_streams::subscribe_now(core, transport.as_mut(), &subscribed).await {
+        return end;
     }
     shared.set_state(SyncState::CatchingUp);
 
@@ -929,16 +932,27 @@ async fn session(
     // Sends happen sequentially at the top of the loop (no recv future alive),
     // so the transport is never mutably borrowed by two branches at once.
     loop {
-        if send_pending(
+        match send_pending(
             transport.as_mut(),
             &mut pending_sends,
             &mut inflight,
             &deadlines,
         )
         .await
-        .is_err()
         {
-            return SessionEnd::Disconnected;
+            Ok(()) => {}
+            // A queued `Subscribe` named a share whose grant the relay no
+            // longer honours. The frames queued behind it are kept, and go
+            // out on the next turn.
+            Err(e) if shared_streams::is_grant_refusal(&e) => {
+                if let Err(end) =
+                    shared_streams::subscribe_now(core, transport.as_mut(), &subscribed).await
+                {
+                    return end;
+                }
+                continue;
+            }
+            Err(_) => return SessionEnd::Disconnected,
         }
 
         let wake_at = next_deadline(&inflight, &deadlines);
@@ -1055,6 +1069,7 @@ async fn session(
                 }
             }
             SessionEvent::Recv(Ok(Some(bytes))) => {
+                let mut regrant = false;
                 if let Err(end) = handle_frame(
                     core,
                     shared,
@@ -1066,10 +1081,22 @@ async fn session(
                     &mut pending_sends,
                     &mut deadlines,
                     &mut gaps,
+                    &mut regrant,
                 )
                 .await
                 {
                     return end;
+                }
+                // The relay ended the event stream because a grant the
+                // session reads through lapsed. The session is kept: the
+                // re-subscribe finds which share it was and drops it, and the
+                // stream reopens on the set that is left.
+                if regrant {
+                    if let Err(end) =
+                        shared_streams::subscribe_now(core, transport.as_mut(), &subscribed).await
+                    {
+                        return end;
+                    }
                 }
                 // A gap the relay named a stream for is caught up from that
                 // stream's snapshot record before the next frame is read, so
@@ -1179,26 +1206,43 @@ fn encode_refresh_token(credential: &TokenSource) -> Option<Vec<u8>> {
 /// its send returns, so the time a send spends blocked is not counted against
 /// the ack it is waiting for. A batch that is no longer in flight has been
 /// acked since it was queued, and there is nothing left to send for it.
+///
+/// A send that fails leaves every frame queued behind it in
+/// `pending_sends`, for a caller that goes on with the session. The frame it
+/// failed on is dropped, unless it is a batch's.
 async fn send_pending(
     transport: &mut dyn Transport,
     pending_sends: &mut Vec<Outgoing>,
     inflight: &mut HashMap<u64, InflightBatch>,
     deadlines: &Deadlines,
 ) -> Result<(), TransportError> {
-    for out in pending_sends.drain(..) {
-        match out {
-            Outgoing::Frame(frame) => transport.send_frame(frame).await?,
+    let mut queue = std::mem::take(pending_sends).into_iter();
+    while let Some(out) = queue.next() {
+        let sent = match out {
+            Outgoing::Frame(frame) => transport.send_frame(frame).await,
             Outgoing::Batch(batch_id) => {
                 let Some(frame) = inflight.get(&batch_id).map(|b| b.frame.clone()) else {
                     continue;
                 };
-                transport.send_frame(frame).await?;
-                if let Some(batch) = inflight.get_mut(&batch_id) {
-                    if let Due::AfterSend(delay) = batch.due_at {
-                        batch.due_at = Due::At(deadlines.now() + delay);
+                let sent = transport.send_frame(frame).await;
+                match sent {
+                    Ok(()) => {
+                        if let Some(batch) = inflight.get_mut(&batch_id) {
+                            if let Due::AfterSend(delay) = batch.due_at {
+                                batch.due_at = Due::At(deadlines.now() + delay);
+                            }
+                        }
                     }
+                    // A batch is never dropped: its deadline is armed only
+                    // by a send, so one dropped here would never be resent.
+                    Err(_) => pending_sends.push(Outgoing::Batch(batch_id)),
                 }
+                sent
             }
+        };
+        if let Err(e) = sent {
+            pending_sends.extend(queue);
+            return Err(e);
         }
     }
     Ok(())
@@ -1218,6 +1262,7 @@ async fn handle_frame(
     pending_sends: &mut Vec<Outgoing>,
     deadlines: &mut Deadlines,
     gaps: &mut Vec<[u8; 16]>,
+    regrant: &mut bool,
 ) -> Result<(), SessionEnd> {
     let Ok((header, payload)) = decode_frame(bytes) else {
         // Junk frame: keep the session, but a frame that will not decode means
@@ -1251,6 +1296,15 @@ async fn handle_frame(
                 return Ok(());
             };
             shared.note_replayed(batch.stream_id, batch.ops.len() as u64);
+            // A Stream another account shared with this one: the owner's
+            // ops, applied in the share's replica and never in the vault.
+            // Its devices are not this account's peers.
+            if let Some(granter) = shared.granter_of(&batch.stream_id) {
+                if shared_streams::apply_batch(core, granter, &batch) {
+                    shared.mark_synced(core.now_ms());
+                }
+                return Ok(());
+            }
             for env in &batch.ops {
                 // Peer accounting (best-effort): decode the envelope header.
                 if let Ok(oe) = sunrise_crypto::decode_envelope(env) {
@@ -1300,6 +1354,11 @@ async fn handle_frame(
         // `AUTH_TOKEN_EXPIRED` does, and a revoked device, unavailable relay
         // storage or an unreadable code parks the driver in `Stopped`
         // (`docs/05-sync/wire-protocol.md` §Connection lifecycle).
+        //
+        // Except `RELAY_GRANT_REVOKED` while the session reads a share: the
+        // relay ended the event stream for a grant that lapsed, and keeps the
+        // session (`shared_streams`).
+        MsgKind::Close if shared_streams::is_grant_close(shared, &payload) => *regrant = true,
         MsgKind::Close => return Err(SessionEnd::from_close(&payload)),
         MsgKind::Error => {
             let Ok(err) = ErrorPayload::decode(&payload) else {
@@ -1330,6 +1389,9 @@ fn on_error(shared: &SyncShared, err: &ErrorPayload, gaps: &mut Vec<[u8; 16]>) {
     // a gap that names its stream is handed to `recover_gaps`, which
     // latches the same state only if the record cannot be applied.
     if err.code == ErrorCode::SyncCursorGap {
+        // A shared Stream's gap is the replica's: `recover_gaps` reads the
+        // owner's record into the replica through the share's grant, and
+        // never latches the account's own state for it.
         if let Some(stream) = err.stream_id {
             gaps.push(stream);
             return;
@@ -1455,7 +1517,14 @@ async fn maybe_live<T: Transport + ?Sized>(
         return;
     }
     let pending = core.sync_pending().unwrap_or(0);
-    if pending == 0 && subscribed.iter().all(|s| caught_up.contains(s)) {
+    // A share the session reads holds `Live` as one of the account's own
+    // streams does, so a sync that ends at `Live` has read it too.
+    if pending == 0
+        && subscribed
+            .iter()
+            .chain(shared.granted_streams().iter())
+            .all(|s| caught_up.contains(s))
+    {
         // Caught up with ops still waiting for a key, on a vault restored
         // from a recovery code in this process: the identity copies of the
         // epochs before a rotation are sealed to an identity it does not

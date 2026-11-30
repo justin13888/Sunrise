@@ -131,6 +131,11 @@ impl std::fmt::Debug for SyncLink {
 /// session down and dial again on its first backoff step. Nothing about the
 /// driver changes for this to work, which is the point — the kick rides a path
 /// every disconnection already exercises.
+///
+/// Every other [`Transport`] method forwards to `inner`. One left to the
+/// trait's default would answer [`TransportError::Unsupported`] on every
+/// client that dials through a [`SyncLink`], whatever `inner` supports, so the
+/// tests hold this impl to the trait's whole method list.
 struct KickableTransport {
     inner: BoxTransport,
     kick: watch::Receiver<u64>,
@@ -212,6 +217,54 @@ impl Transport for KickableTransport {
 
     async fn blob_fetch(&mut self, blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
         self.inner.blob_fetch(blob_id).await
+    }
+
+    async fn blob_fetch_granted(
+        &mut self,
+        blob_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        self.inner.blob_fetch_granted(blob_id, grant).await
+    }
+
+    async fn snapshot_latest_granted(
+        &mut self,
+        stream_id: &[u8; 16],
+        grant: &[u8; 16],
+    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
+        self.inner.snapshot_latest_granted(stream_id, grant).await
+    }
+
+    async fn snapshot_latest(
+        &mut self,
+        stream_id: &[u8; 16],
+    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
+        self.inner.snapshot_latest(stream_id).await
+    }
+
+    async fn snapshot_pin(
+        &mut self,
+        stream_id: &[u8; 16],
+        blob_id: &[u8; 16],
+    ) -> Result<sunrise_sync::SnapshotPin, TransportError> {
+        self.inner.snapshot_pin(stream_id, blob_id).await
+    }
+
+    async fn key_bundle_latest(
+        &mut self,
+    ) -> Result<Option<sunrise_sync::KeyBundlePin>, TransportError> {
+        self.inner.key_bundle_latest().await
+    }
+
+    async fn key_bundle_pin(
+        &mut self,
+        blob_id: &[u8; 16],
+        manifest_digest: &[u8; 32],
+        replaces: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::KeyBundlePinned, TransportError> {
+        self.inner
+            .key_bundle_pin(blob_id, manifest_digest, replaces)
+            .await
     }
 
     async fn identity_chain_latest(&mut self) -> Result<Option<Vec<u8>>, TransportError> {

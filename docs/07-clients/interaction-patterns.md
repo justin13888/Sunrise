@@ -392,13 +392,15 @@ same checks in the same order as `sunrise accept`, through
   why it did not open and whom to ask.
 * Settings lists every accepted share under Shared with you, with Decline.
 
-> **Not read anywhere yet.** Accepting claims the relay grant and holds the
-> Stream key the grant seals. Core applies what it reads in a replica of the
-> recipient's own ([#1337](https://github.com/justin13888/Sunrise/issues/1337)),
-> but no sync reads the Stream through the grant
-> ([#1341](https://github.com/justin13888/Sunrise/issues/1341)). An accepted
-> Stream is listed (`sunrise share accepted`, and Settings on Apple) with
-> nothing read, and the sheet and the list both say so.
+> **Not shown on Apple yet.** Accepting claims the relay grant and holds the
+> Stream key the grant seals. Sync reads the Stream through the grant into a
+> replica of the recipient's own
+> ([#1337](https://github.com/justin13888/Sunrise/issues/1337),
+> [#1341](https://github.com/justin13888/Sunrise/issues/1341),
+> [#1343](https://github.com/justin13888/Sunrise/issues/1343)), and the CLI
+> prints its Tasks (`sunrise share tasks`). No Apple screen shows a shared
+> Stream's contents: Settings lists it, and the sheet and the list both say
+> so.
 
 ## Conflict-of-shortcut handling
 

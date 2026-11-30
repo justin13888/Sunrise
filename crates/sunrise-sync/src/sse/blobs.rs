@@ -94,17 +94,26 @@ impl SseTransport {
         })
     }
 
+    /// `GET /api/v1/blobs/{blob_id}`, through the viewer grant `grant` where
+    /// one is given (ADR-0074). The query is signed with the path.
     pub(super) async fn fetch_blob(
         &self,
         blob_id: &[u8; 16],
+        grant: Option<&[u8; 16]>,
     ) -> Result<Option<Vec<u8>>, TransportError> {
         let id = format!("blb_{}", hex::encode(blob_id));
-        let binding = self.sign_bytes("GET", &format!("/api/v1/blobs/{id}"), &[]);
+        let grant = grant.map(hex::encode);
+        let binding = self.sign_bytes(
+            "GET",
+            &granted(&format!("/api/v1/blobs/{id}"), grant.as_deref()),
+            &[],
+        );
         let exchange = self.exchange(BLOB_FETCH)?;
-        let result = exchange
-            .client()
-            .fetch_blob(id, bind!(api::FetchBlobParams::default(), binding))
-            .await;
+        let mut params = bind!(api::FetchBlobParams::default(), binding);
+        if let Some(grant) = grant {
+            params = params.grant(grant);
+        }
+        let result = exchange.client().fetch_blob(id, params).await;
         let reply = match settle(&exchange, result)? {
             // `Vec::from` takes the buffer over when this `Bytes` is its sole
             // owner, which a freshly fetched body is; `to_vec` would copy the
@@ -123,19 +132,25 @@ impl SseTransport {
         Err(self.refuse(&reply))
     }
 
+    /// `GET /api/v1/snapshots/{stream_id}`, through the viewer grant `grant`
+    /// where one is given (ADR-0074 §6). The query is signed with the path.
     pub(super) async fn latest_snapshot(
         &self,
         stream_id: &[u8; 16],
+        grant: Option<&[u8; 16]>,
     ) -> Result<Option<SnapshotPin>, TransportError> {
         let stream = hex::encode(stream_id);
-        let binding = self.sign_empty("GET", &format!("/api/v1/snapshots/{stream}"))?;
+        let grant = grant.map(hex::encode);
+        let path = granted(&format!("/api/v1/snapshots/{stream}"), grant.as_deref());
+        let binding = self.sign_empty("GET", &path)?;
         let exchange = self.exchange(DOCUMENT_CALL)?;
+        let mut params = bind!(api::FetchStreamSnapshotParams::default(), binding);
+        if let Some(grant) = grant {
+            params = params.grant(grant);
+        }
         let result = exchange
             .client()
-            .fetch_stream_snapshot(
-                stream,
-                bind!(api::FetchStreamSnapshotParams::default(), binding),
-            )
+            .fetch_stream_snapshot(stream, params)
             .await;
         let reply = match settle(&exchange, result)? {
             Settled::Value(pin) => return snapshot_pin_of(&pin).map(Some),
@@ -171,6 +186,15 @@ impl SseTransport {
             Settled::Value(pin) => snapshot_pin_of(&pin),
             Settled::Refused(reply) => Err(self.refuse(&reply)),
         }
+    }
+}
+
+/// `path` with the `?grant=` query a read through a viewer grant carries, as
+/// the relay verifies the signature over it: its `path_and_query`.
+fn granted(path: &str, grant: Option<&str>) -> String {
+    match grant {
+        Some(grant) => format!("{path}?grant={grant}"),
+        None => path.to_owned(),
     }
 }
 
