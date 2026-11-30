@@ -432,12 +432,12 @@ extension DeepLinkTests {
 
         surfaces.open(.share(token: Self.shareToken))
 
-        #expect(surfaces.pendingShare?.token == Self.shareToken)
+        #expect(surfaces.shareInbox.pending?.token == Self.shareToken)
         #expect(surfaces.pendingSheet == nil)
         #expect(surfaces.pendingDestination == nil)
-        let first = surfaces.pendingShare?.id
+        let first = surfaces.shareInbox.pending?.id
         surfaces.open(.share(token: Self.shareToken))
-        #expect(surfaces.pendingShare?.id != first, "the same link twice is two requests")
+        #expect(surfaces.shareInbox.pending?.id != first, "the same link twice is two requests")
     }
 
     /// One window takes the invite, and every window asking after it gets
@@ -446,14 +446,14 @@ extension DeepLinkTests {
     func aShareLinkIsTakenByOneWindowOnly() {
         let surfaces = AppSurfaces()
         surfaces.open(.share(token: Self.shareToken))
-        let pending = surfaces.pendingShare
+        let pending = surfaces.shareInbox.pending
 
-        let first = surfaces.takeShare()
-        let second = surfaces.takeShare()
+        let first = surfaces.shareInbox.take()
+        let second = surfaces.shareInbox.take()
 
         #expect(first != nil)
         #expect(first == pending)
         #expect(second == nil, "a second window must not present the same invite")
-        #expect(surfaces.pendingShare == nil)
+        #expect(surfaces.shareInbox.pending == nil)
     }
 }

@@ -180,7 +180,7 @@ enum DeepLink: Equatable, Sendable {
     /// is what `docs/07-clients/interaction-patterns.md` means by "translates
     /// to a CRDT op without opening UI when possible". `nil` too for the links
     /// that open a ``sheet``, and for a share, whose accept sheet the window
-    /// presents over whatever it shows (``AppSurfaces/pendingShare``).
+    /// presents over whatever it shows (``AppSurfaces/shareInbox``).
     var destination: Destination? {
         switch self {
         case .morningSummary: .morning

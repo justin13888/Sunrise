@@ -11,6 +11,27 @@ struct ShareInvite: Identifiable, Equatable {
     let token: String
 }
 
+/// The share link waiting for a window to take it.
+///
+/// Taken, not read: every open window observes ``pending`` in the same
+/// update, and ``take()`` hands the invite to the first that asks and clears
+/// it, so exactly one window presents the accept sheet and "Not now" in it
+/// dismisses no other window's sheet mid-accept.
+struct ShareInbox: Equatable {
+    private(set) var pending: ShareInvite?
+
+    /// A link arrived; it replaces any invite no window has taken yet.
+    mutating func post(_ invite: ShareInvite) {
+        pending = invite
+    }
+
+    /// The pending invite, for the caller alone; `nil` to every later one.
+    mutating func take() -> ShareInvite? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
 /// Where a share's relay calls go, and as whom.
 struct ShareRelayTarget: Equatable {
     let relayURL: String
