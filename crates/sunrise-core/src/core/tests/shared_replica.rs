@@ -488,6 +488,38 @@ async fn an_expired_share_applies_nothing_more() {
     assert_eq!(titles(&recipient, &owner, s), vec!["one"]);
 }
 
+/// A sync session names a held share up to its expiry on this account's
+/// clock and not from then on, so the relay never refuses a `Subscribe` for
+/// it and the share is never recorded as revoked for having expired.
+#[tokio::test]
+async fn an_expired_share_is_left_out_of_the_sync_subscriptions() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clock = Arc::new(FakeClock(PLMutex::new(T)));
+    let owner = account(da.path()).await;
+    let recipient = account_at(db.path(), &clock).await;
+    let s = stream(&owner, "Garden").await;
+    share_and_accept(&owner, s, &recipient, Some(T + 60_000));
+
+    *clock.0.lock() = T + 59_999;
+    let subs = recipient.sync_shared_subscriptions().unwrap();
+    assert_eq!(subs.len(), 1, "named until its expiry");
+    assert_eq!(subs[0].granter_identity_id, owner.identity_id());
+    assert_eq!(subs[0].entry.stream_id, *s.bytes());
+    assert_eq!(subs[0].entry.grant, Some([0x5a; 16]));
+
+    *clock.0.lock() = T + 60_000;
+    assert!(
+        recipient.sync_shared_subscriptions().unwrap().is_empty(),
+        "left out from its expiry on"
+    );
+    assert!(
+        recipient.accepted_streams().unwrap()[0]
+            .grant_revoked_at_ms
+            .is_none(),
+        "an expiry is not a revocation"
+    );
+}
+
 /// A decline removes the share's reader and its replica file with its keys.
 #[tokio::test]
 async fn dropping_a_share_removes_its_replica() {
