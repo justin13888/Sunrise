@@ -124,13 +124,28 @@ struct TaskPlaceRequirementModel {
         }
     }
 
+    /// Which core limit leaves ``add(_:)`` no room, so the editor can say the
+    /// true one.
+    enum AddLimit: Equatable {
+        /// The owned constraint names ``maxPlacesPerConstraint`` places.
+        case places
+        /// There is no owned constraint, and the task already carries
+        /// ``maxConstraints`` constraints, so a first place has nowhere to go.
+        case constraints
+    }
+
+    /// The limit that stops another place, or `nil` while there is room.
+    var addLimit: AddLimit? {
+        if let owned {
+            return constraints[owned].atPlace.count < Self.maxPlacesPerConstraint ? nil : .places
+        }
+        return constraints.count < Self.maxConstraints ? nil : .constraints
+    }
+
     /// Whether ``add(_:)`` has room for another place: the owned constraint
     /// is below ``maxPlacesPerConstraint``, or there is none yet and the task
     /// is below ``maxConstraints``.
-    var canAdd: Bool {
-        if let owned { return constraints[owned].atPlace.count < Self.maxPlacesPerConstraint }
-        return constraints.count < Self.maxConstraints
-    }
+    var canAdd: Bool { addLimit == nil }
 
     /// Require `place` too. Any one of the owned constraint's places
     /// satisfies it, so this widens where the task can be done. Does nothing

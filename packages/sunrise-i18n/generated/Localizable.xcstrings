@@ -13611,6 +13611,17 @@
         }
       }
     },
+    "apple.task_editor.place_add_constraint_limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This task already has %1$@ scheduling rules, the most a task can have, so it has no room for a place."
+          }
+        }
+      }
+    },
     "apple.task_editor.place_add_limit": {
       "extractionState": "manual",
       "localizations": {
