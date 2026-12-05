@@ -219,6 +219,70 @@ async fn a_waiting_envelope_refused_when_read_again_is_dropped() {
     assert_eq!(titles(&recipient, &owner, s), vec!["real"]);
 }
 
+/// `envelope` with one byte of its signature moved by `step`, wrapping: it
+/// decodes as the original does, verifies under nobody's key, and sorts
+/// below the original for -1 and above it for +1, at the first byte that
+/// does not wrap.
+fn forged_by(envelope: &[u8], step: i8) -> Vec<u8> {
+    let sig = sunrise_crypto::decode_envelope(envelope).unwrap().sig;
+    let start = envelope
+        .windows(sig.len())
+        .position(|w| w == sig)
+        .expect("the signature is in the bytes");
+    let at = (start..start + sig.len())
+        .find(|&i| envelope[i].checked_add_signed(step).is_some())
+        .expect("a signature byte that moves without wrapping");
+    let mut out = envelope.to_vec();
+    out[at] = out[at].wrapping_add_signed(step);
+    out
+}
+
+/// A forged envelope that claims a writer's device and `seq` and arrives
+/// first does not shadow the real one for them (#1346): every one waits, and
+/// once the cert lands each forgery is refused and the real op applies,
+/// whether a forgery is read again before the real envelope or after it.
+#[tokio::test]
+async fn a_forged_waiting_envelope_does_not_shadow_the_real_one() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (owner, recipient) = (account(da.path()).await, account(db.path()).await);
+    let s = stream(&owner, "Garden").await;
+    task(&owner, s, "real").await;
+    share_and_accept(&owner, s, &recipient, None);
+    let envs = envelopes(&owner, s);
+    let (below, above) = (forged_by(&envs[0], -1), forged_by(&envs[0], 1));
+    assert!(below < envs[0] && envs[0] < above);
+
+    for envelope in [below, above, envs[0].clone()] {
+        let read = recipient
+            .apply_shared_envelope(owner.identity_id(), *s.bytes(), &envelope)
+            .unwrap();
+        assert!(matches!(
+            read.read,
+            SharedRead::Pending(SharedPending::UnknownWriter { .. })
+        ));
+    }
+    assert_eq!(
+        rows(&recipient, "shared_stream_pending"),
+        3,
+        "both forgeries and the real envelope wait"
+    );
+    let again = recipient
+        .apply_shared_envelope(owner.identity_id(), *s.bytes(), &envs[0])
+        .unwrap();
+    assert_eq!(again.waiting, 3, "the same bytes again are one row");
+
+    let cert = recipient
+        .apply_shared_envelope(owner.identity_id(), *s.bytes(), &envs[1])
+        .unwrap();
+    assert!(matches!(cert.read, SharedRead::WriterCert { .. }));
+    assert_eq!(
+        (cert.applied, cert.waiting),
+        (2, 0),
+        "the cert and the real op"
+    );
+    assert_eq!(titles(&recipient, &owner, s), vec!["real"]);
+}
+
 /// Keeps `n` junk rows waiting under the share `(granter, stream)`, received
 /// at `at_ms`, with `seq` from 1.
 fn junk_waiting(core: &Core, granter: [u8; 16], stream: [u8; 16], n: i64, at_ms: u64) {

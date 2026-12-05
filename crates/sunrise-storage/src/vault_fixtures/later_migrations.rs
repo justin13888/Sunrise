@@ -785,3 +785,59 @@ fn a_v57_vault_with_a_share_grant_names_every_stream_until_the_engine_reads_it()
         .unwrap();
     assert_eq!(named, vec![Vec::<u8>::new()]);
 }
+
+/// Migration 0059 (#1346) over a real v58 vault: the waiting envelope the
+/// fixture holds is copied as it is, and another envelope claiming the same
+/// device and `seq` now sits beside it, while the same bytes again are still
+/// one row.
+#[test]
+fn a_v58_vaults_waiting_envelope_survives_and_a_sibling_sits_beside_it() {
+    let (_dir, db) = open_migrated(&fixture_name(58));
+    let kept = pending_rows(&db);
+    assert_eq!(kept.len(), 1, "the fixture's waiting envelope survives");
+    let (granter, stream_id, device_id, seq, envelope, received_at_ms) = kept[0].clone();
+    assert_eq!(envelope, b"pending envelope".to_vec());
+    assert_eq!((seq, received_at_ms), (4, 200));
+
+    let keep = |bytes: &[u8]| -> usize {
+        db.conn()
+            .execute(
+                "INSERT OR IGNORE INTO shared_stream_pending (granter_identity_id, stream_id,
+                     device_id, seq, envelope, received_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 201)",
+                rusqlite::params![granter, stream_id, device_id, seq, bytes],
+            )
+            .unwrap()
+    };
+    assert_eq!(keep(b"another envelope"), 1, "a sibling is kept beside it");
+    assert_eq!(keep(&envelope), 0, "the same bytes are one row");
+    let after = pending_rows(&db);
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[1], kept[0], "the copied row is unchanged");
+}
+
+/// A row of `shared_stream_pending`, every column in its declared order.
+type Pending = (Vec<u8>, Vec<u8>, Vec<u8>, i64, Vec<u8>, i64);
+
+/// Every waiting row, ordered by its envelope's bytes.
+fn pending_rows(db: &Db) -> Vec<Pending> {
+    db.conn()
+        .prepare(
+            "SELECT granter_identity_id, stream_id, device_id, seq, envelope, received_at_ms
+             FROM shared_stream_pending ORDER BY envelope",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}

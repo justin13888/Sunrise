@@ -262,6 +262,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "ops_by_stream_inner_kind",
         sql: include_str!("../migrations/0058_ops_by_stream_inner_kind.sql"),
     },
+    Migration {
+        id: 59,
+        name: "shared_stream_pending_by_envelope",
+        sql: include_str!("../migrations/0059_shared_stream_pending_by_envelope.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

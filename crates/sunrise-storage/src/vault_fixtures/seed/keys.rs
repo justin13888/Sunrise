@@ -191,7 +191,8 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
-        // 0057: an envelope of the shared Stream waiting on its writer.
+        // 0057: an envelope of the shared Stream waiting on its writer; 0059
+        // keys it by its bytes too, and copies it as it is.
         table: "shared_stream_pending",
         values: &[
             ("granter_identity_id", B(&NEXT_IDENTITY)),

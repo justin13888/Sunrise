@@ -194,7 +194,10 @@ when the relay ended reading through the share's grant
 (`grant_revoked_at_ms`); `shared_stream_identities` and
 `shared_stream_writers` are the owner's identities and writer certs the
 recipient believes; `shared_stream_pending` holds an envelope waiting on a
-cert or a key. What a share reads is not applied here: it goes into a vault
+cert or a key, keyed since migration 0059 (#1346) by its bytes as well as the
+device and `seq` its unverified header claims, so a forgery that claims a
+writer's device and `seq` waits beside the real envelope rather than in its
+place. What a share reads is not applied here: it goes into a vault
 file of its own, `shared/<granter_identity_id>-<stream_id>.db` beside
 `vault.db`, keyed by the same vault root and migrated to the same schema,
 whose op log, rows and cursors share nothing with this one. All four are

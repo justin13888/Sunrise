@@ -532,7 +532,7 @@ impl Core {
                     }
                     Err(e) => return Err(e),
                 }
-                stop_waiting(db, key, &device_id, seq)?;
+                stop_waiting(db, key, &device_id, seq, &envelope)?;
                 released = true;
             }
             if !released {
@@ -710,6 +710,12 @@ pub(crate) const SHARED_WAITING_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Keep `envelope`, which waits, to read again, within the caps above. Read
 /// already as waiting, so it decodes.
+///
+/// A row is keyed by the envelope's bytes as well as the device and `seq` it
+/// claims (migration 0059), since neither has verified: an envelope claiming
+/// a writer's device and `seq` is kept beside, never instead of, another
+/// claiming the same ones, and the one that verifies applies once a cert or
+/// key lands. The same bytes delivered again are one row.
 fn keep_waiting(db: &Db, key: ShareKey, envelope: &[u8], now_ms: u64) -> Result<(), CoreError> {
     let env = sunrise_crypto::decode_envelope(envelope)
         .map_err(|e| EngineError::RemoteOpInvalid(format!("decode: {e}")))?;
@@ -731,22 +737,22 @@ fn keep_waiting(db: &Db, key: ShareKey, envelope: &[u8], now_ms: u64) -> Result<
     // rest of the key breaks the tie and keeps the eviction total.
     let mut evicted = tx.execute(
         "DELETE FROM shared_stream_pending
-         WHERE (granter_identity_id, stream_id, device_id, seq) IN (
-             SELECT granter_identity_id, stream_id, device_id, seq
+         WHERE (granter_identity_id, stream_id, device_id, seq, envelope) IN (
+             SELECT granter_identity_id, stream_id, device_id, seq, envelope
              FROM shared_stream_pending
              WHERE granter_identity_id = ?1 AND stream_id = ?2
-             ORDER BY received_at_ms DESC, device_id DESC, seq DESC
+             ORDER BY received_at_ms DESC, device_id DESC, seq DESC, envelope DESC
              LIMIT -1 OFFSET ?3
          )",
         params![&key.0[..], &key.1[..], SHARED_WAITING_PER_SHARE_CAP],
     )?;
     evicted += tx.execute(
         "DELETE FROM shared_stream_pending
-         WHERE (granter_identity_id, stream_id, device_id, seq) IN (
-             SELECT granter_identity_id, stream_id, device_id, seq
+         WHERE (granter_identity_id, stream_id, device_id, seq, envelope) IN (
+             SELECT granter_identity_id, stream_id, device_id, seq, envelope
              FROM shared_stream_pending
              ORDER BY received_at_ms DESC, granter_identity_id DESC, stream_id DESC,
-                      device_id DESC, seq DESC
+                      device_id DESC, seq DESC, envelope DESC
              LIMIT -1 OFFSET ?1
          )",
         params![SHARED_WAITING_TOTAL_CAP],
@@ -775,12 +781,13 @@ fn sweep_waiting(db: &Db, now_ms: u64) -> rusqlite::Result<()> {
 }
 
 /// The envelopes the share `key` keeps waiting, in the order their writers
-/// wrote them.
+/// claim to have written them, and those claiming the same device and `seq`
+/// by their bytes.
 fn waiting_envelopes(db: &Db, key: ShareKey) -> rusqlite::Result<Vec<Waiting>> {
     let mut stmt = db.conn().prepare(
         "SELECT device_id, seq, envelope FROM shared_stream_pending
          WHERE granter_identity_id = ? AND stream_id = ?
-         ORDER BY device_id, seq",
+         ORDER BY device_id, seq, envelope",
     )?;
     let rows = stmt
         .query_map(params![&key.0[..], &key.1[..]], |r| {
@@ -797,11 +804,20 @@ fn waiting_envelopes(db: &Db, key: ShareKey) -> rusqlite::Result<Vec<Waiting>> {
         .collect())
 }
 
-fn stop_waiting(db: &Db, key: ShareKey, device_id: &[u8; 16], seq: i64) -> rusqlite::Result<()> {
+/// Drop the one waiting row of `envelope`, leaving any other envelope that
+/// claims the same device and `seq` to be read on its own.
+fn stop_waiting(
+    db: &Db,
+    key: ShareKey,
+    device_id: &[u8; 16],
+    seq: i64,
+    envelope: &[u8],
+) -> rusqlite::Result<()> {
     db.conn().execute(
         "DELETE FROM shared_stream_pending
-         WHERE granter_identity_id = ? AND stream_id = ? AND device_id = ? AND seq = ?",
-        params![&key.0[..], &key.1[..], &device_id[..], seq],
+         WHERE granter_identity_id = ? AND stream_id = ? AND device_id = ? AND seq = ?
+           AND envelope = ?",
+        params![&key.0[..], &key.1[..], &device_id[..], seq, envelope],
     )?;
     Ok(())
 }
