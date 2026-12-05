@@ -56,6 +56,7 @@ struct TaskRows: View {
     @State private var targeted: EntityRef?
     @State private var foldedSections: Set<Int> = [TodaySection.overdue.rank]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.editGate) private var editGate
 
     /// The rows the keyboard can reach: what is drawn, folded sections
     /// excluded. A cursor inside a collapsed section would be a cursor nobody
@@ -235,13 +236,23 @@ struct TaskRows: View {
     /// dropped on the row is rescheduled there, as one dropped on the
     /// section's heading is.
     func row(_ task: TaskItem, day: UpcomingTarget? = nil) -> some View {
-        TaskRowView(
-            facets: model.facets(for: task),
+        let facets = model.facets(for: task)
+        return TaskRowView(
+            facets: facets,
             isCursor: selection.cursor == task.id,
             isTicked: selection.explicit.contains(task.id),
             complete: { await model.complete(task) },
             edit: { sheets.editing = task },
-            onDrag: day == nil ? nil : { model.upcomingPlanner.beginDrag([task.id]) }
+            onDrag: day == nil ? nil : { model.upcomingPlanner.beginDrag([task.id]) },
+            actions: TaskRowActions(
+                // Read as `disabledUnlessEditable` reads it: no gate is an
+                // open one.
+                offered: TaskRowAction.offered(
+                    isDone: facets.isDone,
+                    editable: editGate?.allows(.task) ?? true
+                ),
+                perform: { perform($0, on: task) }
+            )
         )
         .tag(task.id)
         // **Task → Task (reorder).** Dropping a row onto another puts it
@@ -303,23 +314,19 @@ struct TaskRows: View {
     private func rowMenu(_ task: TaskItem) -> some View {
         Group {
             if task.state == .done || task.state == .cancelled {
-                Button(L10n.Tasks.reopen) { Task { await model.reopen(task) } }
+                Button(L10n.Tasks.reopen) { perform(.reopen, on: task) }
             } else {
-                Button(labelled(L10n.Tasks.complete, .markDone)) { Task { await model.complete(task) } }
+                Button(labelled(L10n.Tasks.complete, .markDone)) { perform(.complete, on: task) }
             }
         }
         .disabledUnlessEditable(.task)
         Button(labelled(L10n.Tasks.editEllipsis, .openDetail)) { sheets.editing = task }
         Divider()
         Group {
-            Button(labelled(L10n.Tasks.deferTomorrow, .deferTask)) {
-                Task { await model.defer_(task, byDays: 1) }
-            }
+            Button(labelled(L10n.Tasks.deferTomorrow, .deferTask)) { perform(.deferTomorrow, on: task) }
             Button(L10n.Tasks.deferWeek) { Task { await model.defer_(task, byDays: 7) } }
-            Button(labelled(L10n.Tasks.scheduleEllipsis, .schedule)) { sheets.scheduling = TaskBatch([task]) }
-            Button(labelled(L10n.Tasks.moveToStreamEllipsis, .moveToStream)) {
-                sheets.moving = TaskBatch([task])
-            }
+            Button(labelled(L10n.Tasks.scheduleEllipsis, .schedule)) { perform(.schedule, on: task) }
+            Button(labelled(L10n.Tasks.moveToStreamEllipsis, .moveToStream)) { perform(.move, on: task) }
         }
         .disabledUnlessEditable(.task)
         Button(labelled(L10n.Tasks.startFocus, .focusMode)) {
@@ -332,6 +339,19 @@ struct TaskRows: View {
         Divider()
         Button(L10n.Action.delete, role: .destructive) { Task { await model.delete(task) } }
             .disabledUnlessEditable(.task)
+    }
+
+    /// What a `rowMenu` entry and the row's accessibility action of the same
+    /// name both run (#1352), so the two cannot come to mean different
+    /// things.
+    private func perform(_ action: TaskRowAction, on task: TaskItem) {
+        switch action {
+        case .complete: Task { await model.complete(task) }
+        case .reopen: Task { await model.reopen(task) }
+        case .deferTomorrow: Task { await model.defer_(task, byDays: 1) }
+        case .schedule: sheets.scheduling = TaskBatch([task])
+        case .move: sheets.moving = TaskBatch([task])
+        }
     }
 
     /// A menu title with its key beside it.

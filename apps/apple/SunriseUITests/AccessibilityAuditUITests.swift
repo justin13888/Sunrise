@@ -85,7 +85,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     func testTheTaskEditorPassesTheAudit() throws {
         createVault()
         capture("Renew passport")
-        let row = app.staticTexts["Renew passport"]
+        let row = taskRow("Renew passport")
         XCTAssertTrue(row.appears(within: 10), "the captured row is on screen")
         row.doubleClick()
         XCTAssertTrue(app.sheets.firstMatch.appears(within: 10), "double-clicking the row opened the editor")
@@ -101,17 +101,24 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
 
     // MARK: - Names VoiceOver reads
 
-    /// A task row's completion control says which task it completes. The
-    /// circle is an image, so without this label VoiceOver reads "button" on
-    /// every row of the list.
-    func testATaskRowsCompleteButtonNamesItsTask() throws {
+    /// A task row is one element VoiceOver reads by the task's title, with
+    /// its state and chips as the value (#1352). Its completion circle is
+    /// folded into it, so there is no separate unnamed button to land on.
+    ///
+    /// XCUITest has no query for an element's custom actions, so Complete,
+    /// Defer, Schedule and Move are pinned in `TaskRowAccessibilityTests`,
+    /// and each runs its context-menu entry's handler.
+    func testATaskRowIsOneElementNamedByItsTitle() throws {
         createVault()
         capture("Renew passport")
 
-        XCTAssertTrue(
-            app.buttons["Complete “Renew passport”"].appears(within: 10),
-            "the row's completion button is labelled with the task's title"
+        let row = taskRow("Renew passport")
+        XCTAssertTrue(row.appears(within: 10), "the row is one element named by the task's title")
+        XCTAssertFalse(
+            app.buttons["Complete “Renew passport”"].exists,
+            "the completion button is folded into the row, which completes through its action"
         )
+        try audit("Today with a task")
     }
 
     /// The window's icon-only toolbar buttons and every fixed sidebar row
@@ -160,6 +167,14 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     }
 
     // MARK: - Helpers
+
+    /// A task row in the list, found as the one element it is: identified as
+    /// a row and labelled with the task's title alone.
+    private func taskRow(_ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'task-row' AND label == %@", title)
+        ).firstMatch
+    }
 
     /// Select a sidebar row and wait until it is the selection, so the audit
     /// reads the screen the row opens rather than the one it replaced.

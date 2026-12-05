@@ -1864,6 +1864,16 @@ enum L10n {
         static func deferred(count: Int) -> String {
             L10n.tr("apple.task_row.deferred", count)
         }
+        /// Complete
+        static var actionComplete: String { L10n.tr("apple.task_row.action_complete") }
+        /// Reopen
+        static var actionReopen: String { L10n.tr("apple.task_row.action_reopen") }
+        /// Defer to tomorrow
+        static var actionDefer: String { L10n.tr("apple.task_row.action_defer") }
+        /// Schedule
+        static var actionSchedule: String { L10n.tr("apple.task_row.action_schedule") }
+        /// Move to stream
+        static var actionMove: String { L10n.tr("apple.task_row.action_move") }
     }
 
     enum Focus {
