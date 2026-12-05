@@ -119,8 +119,9 @@ struct BlockChip: View {
     /// What VoiceOver reads for a block: its title, when it runs and the
     /// stream it is filed in — "Studio hours, 4:00 – 5:00 AM, Work". The time
     /// range is the grid's, in the grid's zone; a stream whose name has not
-    /// loaded is left out rather than read as an id.
-    static func spokenLabel(
+    /// loaded is left out rather than read as an id. Nonisolated: it reads
+    /// nothing of the view, and a test calls it off the main actor.
+    nonisolated static func spokenLabel(
         title: String?,
         startMs: Int64,
         endMs: Int64,
