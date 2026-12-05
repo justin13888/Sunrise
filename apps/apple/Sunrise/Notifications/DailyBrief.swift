@@ -64,6 +64,18 @@ final class MorningSummaryModel {
         }
     }
 
+    /// The ``PlaceMonitor/presenceRevision`` this brief last re-read for; see
+    /// ``TaskListModel/presenceChanged(to:)``.
+    private var presenceSeen = 0
+
+    /// Re-read the brief because presence moved, so its "not actionable
+    /// here" chips follow a place crossing that no vault change announces.
+    func presenceChanged(to revision: Int?) async {
+        guard let revision, revision != presenceSeen else { return }
+        presenceSeen = revision
+        await refresh()
+    }
+
     /// The report, in the order the morning reads.
     ///
     /// Yesterday first — the day that closed — then the two things that need a
@@ -202,6 +214,15 @@ final class EndOfDayPlanModel {
             guard !batch.isClosed else { return }
             await refresh()
         }
+    }
+
+    /// As ``MorningSummaryModel/presenceChanged(to:)``.
+    private var presenceSeen = 0
+
+    func presenceChanged(to revision: Int?) async {
+        guard let revision, revision != presenceSeen else { return }
+        presenceSeen = revision
+        await refresh()
     }
 
     var sections: [BriefSection] {

@@ -294,6 +294,53 @@ struct BriefNotActionableHereTests {
         #expect(here.values.allSatisfy { !$0 })
         await vault.bridge.shutdown()
     }
+
+    /// A place crossing reaches an open brief with no vault write in between,
+    /// through the same ``VaultModels/presenceChanged(to:)`` both shells call
+    /// for the task list (#1349), and once per revision.
+    @Test
+    func aPresenceChangeReachesBothBriefs() async throws {
+        let vault = try await TestVault()
+        let suite = "sunrise-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let gym = try await seed(vault.bridge)
+        let monitor = PlaceMonitor(
+            bridge: vault.bridge,
+            monitor: FakeRegionMonitor(access: .always),
+            defaults: defaults
+        )
+        await monitor.optIn()
+        let models = VaultModels(
+            bridge: vault.bridge, account: AccountModel(store: StubCredentialStore())
+        )
+        let morning = models.morning
+        let evening = models.evening
+        await morning.refresh()
+        await evening.refresh()
+        func lift() throws -> (Bool?, Bool?) {
+            (
+                try rows(morning.sections.first { $0.id == "triage" }, morning.facets(for:))["Lift"],
+                try rows(evening.sections.first { $0.id == "backlog" }, evening.facets(for:))["Lift"]
+            )
+        }
+        #expect(try lift() == (false, false), "unknown before any crossing")
+
+        await monitor.handle(.exited(gym))
+        #expect(try lift() == (false, false), "nothing re-read the briefs yet")
+        await models.presenceChanged(to: monitor.presenceRevision)
+        #expect(try lift() == (true, true))
+
+        // A revision already read for is not read again.
+        try await vault.bridge.onPlacePresence(gym, present: true)
+        await models.presenceChanged(to: monitor.presenceRevision)
+        #expect(try lift() == (true, true))
+
+        await monitor.handle(.entered(gym))
+        await models.presenceChanged(to: monitor.presenceRevision)
+        #expect(try lift() == (false, false))
+        await vault.bridge.shutdown()
+    }
 }
 
 /// Both briefs are reachable without ever allowing a notification.
