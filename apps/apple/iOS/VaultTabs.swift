@@ -61,6 +61,12 @@ struct VaultTabs: View {
                 deviceID: $deviceID,
                 startSync: startSync
             ))
+            // Presence is not a vault change, so the change feed never
+            // re-reads the rows for it; "not actionable here" follows it this
+            // way (#1349).
+            .task(id: surfaces.places?.presenceRevision) {
+                await models.presenceChanged(to: surfaces.places?.presenceRevision)
+            }
     }
 
     /// Split out of `body`: with the six modifiers above inline, the type checker gives up.

@@ -274,6 +274,11 @@ struct VaultWindow: View {
         .task { await undo.follow() }
         .task { await savedViews.load() }
         .task { await daySchedule.follow() }
+        // Presence is not a vault change, so the change feed never re-reads
+        // the rows for it; "not actionable here" follows it this way (#1349).
+        .task(id: surfaces.places?.presenceRevision) {
+            await models.presenceChanged(to: surfaces.places?.presenceRevision)
+        }
         .onChange(of: settings.relayURL) { Task { await startSync() } }
         .onChange(of: account.accessToken) { _, token in
             Task { await bridge.setSyncCredential(token) }

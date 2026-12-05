@@ -268,6 +268,57 @@ struct TaskListModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// Walking out of and back into a required place moves "not actionable
+    /// here" with no vault write in between (#1349). A crossing reaches the
+    /// core's presence, which no change-feed batch announces; the list hears
+    /// of it only through the monitor's revision, and re-reads once per
+    /// revision.
+    @Test
+    func aPresenceChangeReachesTheList() async throws {
+        let vault = try await TestVault()
+        let suite = "sunrise-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let gym = try await vault.bridge.submit(.createPlace(draft: PlaceDraftIn(
+            name: "Gym", latE7: 436_532_000, lonE7: -793_832_000, radiusM: nil, addressLabel: nil
+        ))).entity
+        var lift = draft("Lift")
+        lift.schedulingConstraints = [Constraint(
+            timeOfDay: nil, daysOfWeek: [], dateRange: nil,
+            severity: .hard, atPlace: [gym], extra: nil
+        )]
+        _ = try await vault.bridge.submit(.createTask(draft: lift))
+        let monitor = PlaceMonitor(
+            bridge: vault.bridge,
+            monitor: FakeRegionMonitor(access: .always),
+            defaults: defaults
+        )
+        await monitor.optIn()
+        let model = TaskListModel(bridge: vault.bridge, kind: .inbox)
+        await model.refresh()
+        let row = try #require(model.tasks.first)
+        #expect(!model.facets(for: row).notActionableHere, "unknown before any crossing")
+
+        await monitor.handle(.exited(gym))
+        #expect(!model.facets(for: row).notActionableHere, "nothing re-read the list yet")
+        await model.presenceChanged(to: monitor.presenceRevision)
+        #expect(model.facets(for: row).notActionableHere)
+
+        // A revision already read for is not read again: presence moved in
+        // the core without the monitor, and the row keeps what it showed.
+        try await vault.bridge.onPlacePresence(gym, present: true)
+        await model.presenceChanged(to: monitor.presenceRevision)
+        #expect(model.facets(for: row).notActionableHere)
+        await model.presenceChanged(to: nil)
+        #expect(model.facets(for: row).notActionableHere, "no monitor, no re-read")
+
+        await monitor.handle(.exited(gym))
+        await monitor.handle(.entered(gym))
+        await model.presenceChanged(to: monitor.presenceRevision)
+        #expect(!model.facets(for: row).notActionableHere)
+        await vault.bridge.shutdown()
+    }
+
     // MARK: - Helpers
 
     private func draft(

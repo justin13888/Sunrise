@@ -85,6 +85,15 @@ enum EntityReveal: Equatable {
 }
 
 extension VaultModels {
+    /// Presence moved: re-read every task list a shell draws rows from — the
+    /// list and Search's results — so their "not actionable here" chips
+    /// follow it. Both shells call this on ``PlaceMonitor/presenceRevision``;
+    /// see ``TaskListModel/presenceChanged(to:)``.
+    func presenceChanged(to revision: Int?) async {
+        await list.presenceChanged(to: revision)
+        await search.results.presenceChanged(to: revision)
+    }
+
     /// Find the entity a link named, and put the screen it lives on in front
     /// of it.
     ///
