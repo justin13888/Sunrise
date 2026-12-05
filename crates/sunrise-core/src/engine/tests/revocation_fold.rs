@@ -261,6 +261,7 @@ fn the_register_is_the_same_whichever_order_the_two_revocations_arrive() {
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let ec = engine_seeded(ROOT, [3u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let er = engine_seeded(ROOT, [4u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
+    let er2 = engine_seeded(ROOT, [5u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let (a_id, c_id) = (ea.keychain.device_id(), ec.keychain.device_id());
 
     // Replica one: B-revokes-A first, then A-revokes-C.
@@ -268,15 +269,16 @@ fn the_register_is_the_same_whichever_order_the_two_revocations_arrive() {
     revoke(&er, &mut one, &eb, a_id, T0);
     revoke(&er, &mut one, &ea, c_id, T0 + 60_000);
 
-    // Replica two: the same two ops, delivered the other way round. A's op
-    // lands while A is still, as far as this replica knows, a member.
+    // Replica two, another device: the same two ops, delivered the other way
+    // round. A's op lands while A is still, as far as this replica knows, a
+    // member.
     let mut two = db_root(ROOT);
-    revoke(&er, &mut two, &ea, c_id, T0 + 60_000);
+    revoke(&er2, &mut two, &ea, c_id, T0 + 60_000);
     assert!(
         revocation_row(&two, &c_id).is_some(),
         "before it knows better, this replica believes A's op"
     );
-    revoke(&er, &mut two, &eb, a_id, T0);
+    revoke(&er2, &mut two, &eb, a_id, T0);
 
     assert_eq!(revocation_row(&one, &a_id), revocation_row(&two, &a_id));
     assert_eq!(
@@ -290,54 +292,52 @@ fn the_register_is_the_same_whichever_order_the_two_revocations_arrive() {
         "and learning the sender was revoked undoes what it had already written"
     );
 
-    // **The register converges and the read bound does not, and that is the
-    // shipped behaviour rather than an oversight.**
+    // **The read bound converges too, through the claim `two` makes.**
     //
-    // This test builds the two arrival orders that separate them, so asserting
-    // only the register leaves the interesting half unobserved. `one` applied
-    // `B -> A` first: its first fold produced the register `{A}`, its second
-    // already gated `A -> C`, so C never entered a register on this replica and
-    // the `INSERT OR IGNORE` had nothing to write. `two` applied `A -> C` first,
-    // bounded C on that fold, and keeps the row forever because nothing deletes
-    // from `device_read_bounds`.
-    //
-    // Pinned as the **known current behaviour**, not as the behaviour anyone
-    // wants: on `two` the bound holds C out of every recipient set, and on `one`
-    // C is an ordinary member that will be sealed every epoch this replica
-    // mints. #282 closed the systematic case, a joiner that paired with
-    // nothing (`a_joiner_keeps_its_sponsors_bound_on_c_whichever_order_it_meets_the_ops`
-    // below). These two replicas already exist. Where the holder signs
-    // `A -> C` (ADR-0058) they become equal:
+    // This test builds the two arrival orders that used to separate them.
+    // `one` applied `B -> A` first: its first fold produced the register
+    // `{A}`, its second already gated `A -> C`, so C never entered a register
+    // on this replica and its own fold never bounds C. `two` applied `A -> C`
+    // first and bounded C on that fold. Over the ledger alone they stay apart
+    // (#1167, and #411 says why no ledger rule closes it). Where the holder
+    // signs `A -> C` (ADR-0058) they are equal already:
     // `the_read_bound_is_the_same_whichever_order_an_authority_revocation_arrives`
-    // in `revocation_authority.rs` asserts it
-    // ([#411](https://github.com/justin13888/Sunrise/issues/411)). Here
-    // `A -> C` is an ordinary row, and closing
-    // [#1167](https://github.com/justin13888/Sunrise/issues/1167) means these
-    // assertions turn red, which is the point of writing them down rather than
-    // leaving the gap undiscovered.
+    // in `revocation_authority.rs` asserts it. Here `A -> C` is an ordinary
+    // row, and ADR-0078 closes it
+    // ([#1246](https://github.com/justin13888/Sunrise/issues/1246)): `two`
+    // claims in a `device.read_bound` op that its fold bounded C from A's
+    // pair, and `one` believes it, because nothing revokes `two` and A's pair
+    // is live in its ledger, gated or not.
     assert_eq!(
         read_bound_row(&one, &c_id),
         None,
-        "known gap (#1167): the replica that learned of A's own revocation first \
-         never bounds C, so it goes on sealing C every epoch it mints"
+        "before the claim arrives"
+    );
+    super::revocation_read_bound::deliver_claims(&er2, &two, &er, &mut one);
+    super::revocation_read_bound::deliver_claims(&er, &one, &er2, &mut two);
+    assert_eq!(
+        read_bound_row(&one, &c_id).is_some(),
+        read_bound_row(&two, &c_id).is_some(),
+        "the replica that learned of A's own revocation first bounds C as well"
     );
     assert!(
         read_bound_row(&two, &c_id).is_some(),
-        "while the replica that believed A's op first keeps the bound, because \
+        "and the replica that believed A's op first keeps the bound, because \
          the ratchet never gives a row back"
     );
-    assert!(
-        read_bound_row(&one, &a_id).is_some() && read_bound_row(&two, &a_id).is_some(),
-        "both replicas bound A, which is why the divergence is C's alone and not \
-         a difference in what either replica believes about the ledger"
+    assert_eq!(
+        read_bound_row(&one, &a_id).is_some(),
+        read_bound_row(&two, &a_id).is_some(),
+        "both replicas bound A"
     );
+    assert!(read_bound_row(&one, &a_id).is_some());
 }
 
 /// **A device paired from the replica that bounded C keeps C bounded, whatever
 /// order it then meets the ops in** (#282).
 ///
-/// The test above leaves two existing replicas apart. What pairing can close is
-/// the systematic case: a joiner used to start with no bound and learn both ops
+/// The test above brings two existing replicas together through a claim.
+/// Pairing closes the systematic case on its own, with no claim: a joiner used to start with no bound and learn both ops
 /// from the relay later, so it met `A -> C` already gated and never bounded C —
 /// the weakest replica in the account by construction. `sponsor` here is `two`
 /// above, which bounded C; the joiner adopts its bound at vault creation, then
