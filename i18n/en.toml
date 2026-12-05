@@ -1021,6 +1021,17 @@ reach_all = "All events"
 block_fixed = "Fixed"
 block_flexible = "Flexible"
 block_repeats = "Repeats"
+# The actions VoiceOver offers on a block: the planning keys, for a reader who
+# cannot press them or drag. Each previews where the block goes and what moves
+# out of its way, as the key does; nothing is written until "Apply plan".
+action_earlier = "Move earlier"
+action_later = "Move later"
+action_shorter = "End earlier"
+action_longer = "End later"
+action_previous_day = "Move to the day before"
+action_next_day = "Move to the day after"
+action_commit = "Apply plan"
+action_cancel = "Discard plan"
 # A banner when a Resolve action cannot take a repeating block: merging one
 # event would remove the whole series.
 note_merge_repeating = "A repeating block cannot be merged. Adjust its times instead."
