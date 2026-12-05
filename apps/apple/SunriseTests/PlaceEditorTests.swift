@@ -91,7 +91,8 @@ struct PlaceEditorTests {
 
     @Test
     func theHereLinkOpensThePlacesSheet() throws {
-        let link = try #require(DeepLink(url: try #require(URL(string: "sunrise://here"))))
+        let url = try #require(URL(string: "sunrise://here"))
+        let link = try #require(DeepLink(url: url))
         #expect(link == .hereNow)
         #expect(link.sheet == .places)
         #expect(link.destination == nil)
