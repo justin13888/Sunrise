@@ -220,7 +220,8 @@ struct TaskEditorView: View {
             .disabled(!places.canAdd)
             .accessibilityIdentifier("taskEditor.place.add")
             if !places.canAdd {
-                Text(L10n.TaskEditor.placeAddLimit(count: TaskPlaceRequirementModel.maxPlacesPerConstraint))
+                let limit = String(TaskPlaceRequirementModel.maxPlacesPerConstraint)
+                Text(L10n.TaskEditor.placeAddLimit(count: limit))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
