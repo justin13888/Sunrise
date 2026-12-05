@@ -81,8 +81,10 @@ Accessibility is a baseline, not a feature. Every release passes the checks in t
 
 What it does not cover yet:
 
+- **It has never run.** It was written and compiled without a Mac that could run it unattended: enabling automation mode asks for a user's authentication, so `mise run macos-uitest` stopped at "Timed out while enabling automation mode". Nobody knows yet whether the ten screens pass, or whether the waits it leans on hold: a sidebar row's `isSelected` after it is clicked, and the task editor and Settings appearing under `app.sheets`. Its first run may fail on those waits rather than on the audit. #1348 carries that run.
 - **It is not a pull-request gate.** The macOS UI test target is compiled on every `mise run macos-app` but skipped there. It runs under `mise run macos-uitest`, which needs developer mode and the one-time automation grant for Xcode Helper.
 - **No iOS twin.** `mise run ios-app` runs the iOS UI tests on every build, so an audit there waits until the fixes it would demand have landed.
+- **A task row's label and actions.** Only the completion button's name is asserted. A task row is not one accessibility element and has no custom actions: Complete, Defer, Schedule and Move live only in the context menu, the swipe actions and the list's keys (`apps/apple/Sunrise/Views/TaskListView.swift`), and `apps/apple/Sunrise` has no `accessibilityAction` at all. Building them is a change to the row, not to this test, and goes to #1348 with the assertion that reads them.
 - **Not yet asserted:** a calendar block's label and its move and resize actions, Dynamic Type at `accessibility5`, Reduce Motion and the keyboard-only walk. These are checked by hand with the [checklist template](../../qa/a11y-checklist-template.md) until tests exist for them.
 
 ## Reduced-functionality fallbacks

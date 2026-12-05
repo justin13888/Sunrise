@@ -138,6 +138,10 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
 
     /// Select a sidebar row and wait until it is the selection, so the audit
     /// reads the screen the row opens rather than the one it replaced.
+    ///
+    /// Unproven: this suite has never run (#1348), so whether a sidebar row
+    /// reports `isSelected` once clicked is untested. If its first run fails
+    /// here, wait on an element of the opened screen instead.
     private func open(_ sidebarRow: String, file: StaticString = #filePath, line: UInt = #line) {
         let row = app.descendants(matching: .any)["sidebar.\(sidebarRow)"].firstMatch
         activate(row, named: "the \(sidebarRow) row in the sidebar", file: file, line: line)
