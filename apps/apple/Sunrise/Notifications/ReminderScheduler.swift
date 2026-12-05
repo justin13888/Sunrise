@@ -58,9 +58,10 @@ final class ReminderScheduler {
     /// about twice.
     static let changeDebounce: Duration = .milliseconds(500)
 
-    private let bridge: CoreBridge
-    private let center: any NotificationCenterClient
-    private let preferences: NotificationPreferences
+    // Internal for `Places/PlaceArrivalNotification.swift`, which posts `place_arrival`.
+    let bridge: CoreBridge
+    let center: any NotificationCenterClient
+    let preferences: NotificationPreferences
     /// Where a tapped notification goes. Supplied rather than reached for: the
     /// scheduler has no view, and the surface that does own one is the app.
     private let route: @MainActor (DeepLink) -> Void

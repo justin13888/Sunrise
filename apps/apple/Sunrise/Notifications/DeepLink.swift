@@ -43,6 +43,9 @@ enum DeepLink: Equatable, Sendable {
     /// it holds the relay grant's claim token, a credential, so it is never
     /// logged.
     case share(token: String)
+    /// `sunrise://here` — "Here now", the open tasks whose place requirement
+    /// is satisfied, which `place_arrival`'s Open "Here now" opens.
+    case hereNow
 
     /// The scheme, lowercase. Registered in `apps/apple/project.yml`.
     static let scheme = "sunrise"
@@ -110,7 +113,8 @@ enum DeepLink: Equatable, Sendable {
         "triage": .triage,
         "upcoming": .upcoming,
         "sync": .sync,
-        "devices": .devices
+        "devices": .devices,
+        "here": .hereNow
     ]
 
     /// The link itself, for a notification's payload.
@@ -149,6 +153,8 @@ enum DeepLink: Equatable, Sendable {
         case let .share(token):
             parts.host = "share"
             parts.path = "/\(token)"
+        case .hereNow:
+            parts.host = "here"
         }
         return parts.url
     }
@@ -161,6 +167,8 @@ enum DeepLink: Equatable, Sendable {
         /// The triage queue. A sheet rather than a sidebar screen because it
         /// is a decision to take and then leave, from wherever the user was.
         case triage
+        /// "Here now" and the places, from `place_arrival` or the toolbar.
+        case places
     }
 
     /// The sheet this link opens, if it opens one — and then it is not a
@@ -169,6 +177,7 @@ enum DeepLink: Equatable, Sendable {
         switch self {
         case .sync, .devices, .security: .settings
         case .triage: .triage
+        case .hereNow: .places
         default: nil
         }
     }
@@ -186,7 +195,7 @@ enum DeepLink: Equatable, Sendable {
         case .morningSummary: .morning
         case .endOfDayPlan: .evening
         case .upcoming: .calendar
-        case .capture, .triage, .sync, .devices, .security, .share: nil
+        case .capture, .triage, .sync, .devices, .security, .share, .hereNow: nil
         case let .entity(id): Self.home(of: id)
         case let .task(_, action): action == .open ? .list(.todayAll) : nil
         case .focus: .focus
@@ -208,7 +217,7 @@ enum DeepLink: Equatable, Sendable {
         case let .entity(id): id
         case let .task(id, action): action == .open ? id : nil
         case .morningSummary, .endOfDayPlan, .capture, .focus,
-             .triage, .upcoming, .sync, .devices, .security, .share: nil
+             .triage, .upcoming, .sync, .devices, .security, .share, .hereNow: nil
         }
     }
 

@@ -204,6 +204,7 @@ struct VaultTabs: View {
                     menuLink(to: .morning)
                     menuLink(to: .evening)
                     Button(L10n.Triage.title, systemImage: "tray.full") { surfaces.open(.triage) }
+                    Button(L10n.Places.title, systemImage: "mappin.and.ellipse") { surfaces.open(.hereNow) }
                 }
                 Section {
                     menuLink(to: .routines)

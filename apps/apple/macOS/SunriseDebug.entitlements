@@ -15,10 +15,11 @@
   restricted, so an ad-hoc build that carries it still launches.
   `$(SUNRISE_APP_GROUP)` is spelled in project.yml.
 
-  Release also writes out `com.apple.security.device.camera`; Debug is
-  granted it all the same, by the `ENABLE_RESOURCE_ACCESS_CAMERA` build
-  setting project.yml sets on the target, which Xcode merges into what it
-  signs.
+  Release also writes out `com.apple.security.device.camera` and
+  `com.apple.security.personal-information.location`; Debug is granted both
+  all the same, by the `ENABLE_RESOURCE_ACCESS_CAMERA` and
+  `ENABLE_RESOURCE_ACCESS_LOCATION` build settings project.yml sets on the
+  target, which Xcode merges into what it signs.
 -->
 <plist version="1.0">
 <dict>

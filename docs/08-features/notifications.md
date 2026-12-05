@@ -101,7 +101,7 @@ Linux have no client yet ([`../07-clients/parity-matrix.md`](../07-clients/parit
 | 15 | Recovery code used or changed | **built** for a rotation that retires the code (Review Security opens Settings); a fetch of the blob is blocked on a server account event | same | no client | no client | no client |
 | 16 | Calendar reconnect | not built; blocked on [#930](https://github.com/justin13888/Sunrise/issues/930) | not built; same | no client | no client | no client |
 | 17 | Shared change | not built; blocked on sharing ([#133](https://github.com/justin13888/Sunrise/issues/133)) | not built; same | no client | no client | no client |
-| 18 | Place arrival | not built; blocked on Places ([#339](https://github.com/justin13888/Sunrise/issues/339)) | not built; same | no client | no client | no client |
+| 18 | Place arrival | **built** (posted at once on a region enter by `PlaceMonitor`, under one alert identifier that names no place; Open "Here Now" opens the Here Now sheet; Mark Done when one task). Nothing requires a place from an Apple task editor yet ([#1347](https://github.com/justin13888/Sunrise/issues/1347)) | **built** (same) | no client | no client | no client |
 
 What exists today, read from the tree:
 

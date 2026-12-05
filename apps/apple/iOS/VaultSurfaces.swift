@@ -29,6 +29,7 @@ extension VaultTabs {
         let showSettings: () -> Void
 
         @State private var showingTriage = false
+        @State private var showingPlaces = false
 
         func body(content: Content) -> some View {
             content
@@ -56,9 +57,17 @@ extension VaultTabs {
                     switch sheet {
                     case .settings: showSettings()
                     case .triage: showingTriage = true
+                    case .places: showingPlaces = true
                     }
                 }
                 .sheet(isPresented: $showingTriage) { TriageSheet(model: triage) }
+                // "Here now" and the places, from `place_arrival` or the
+                // overflow menu.
+                .sheet(isPresented: $showingPlaces) {
+                    if let vault = surfaces.vault {
+                        HereNowSheet(bridge: vault, monitor: surfaces.places)
+                    }
+                }
                 .onChange(of: surfaces.notifications.policy) {
                     Task { await surfaces.reminders?.reconcile() }
                 }

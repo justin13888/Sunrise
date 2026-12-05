@@ -25,6 +25,11 @@
   `ENABLE_RESOURCE_ACCESS_CAMERA` build setting in apps/apple/project.yml;
   it is written here as well so the shipped entitlements say it.
 
+  `com.apple.security.personal-information.location` is the hardened
+  runtime's gate on location, which region monitoring for places needs
+  (ADR-0051 §3), asked for only after the user opts in. Like the camera it is
+  not restricted: Debug gets it from `ENABLE_RESOURCE_ACCESS_LOCATION`.
+
   `com.apple.security.application-groups` is the App Group the widgets read
   the app's snapshot through. It is the one key this file shares with
   macOS/SunriseDebug.entitlements, which Debug signs with; keep the two in
@@ -51,6 +56,8 @@
 	<key>com.apple.developer.usernotifications.time-sensitive</key>
 	<true/>
 	<key>com.apple.security.device.camera</key>
+	<true/>
+	<key>com.apple.security.personal-information.location</key>
 	<true/>
 	<key>keychain-access-groups</key>
 	<array>
