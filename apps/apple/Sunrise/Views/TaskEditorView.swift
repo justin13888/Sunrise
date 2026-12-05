@@ -40,6 +40,11 @@ struct TaskEditorView: View {
     @State private var activity: ActivityModel
     @State private var note: NoteEditorModel
     @State private var fields: TaskEditorFields
+    @State private var places: TaskPlaceRequirementModel
+    /// The live places, read when the details pane appears; a ref the task
+    /// holds that is not here shows as a deleted place.
+    @State private var catalogue: [PlaceItem] = []
+    private let bridge: CoreBridge
 
     init(
         task: TaskItem,
@@ -50,12 +55,14 @@ struct TaskEditorView: View {
         self.task = task
         self.apply = apply
         self.delete = delete
+        self.bridge = bridge
         _attachments = State(initialValue: AttachmentsModel(bridge: bridge, task: task.id))
         // Seeded from the task's own body. The editor decides for itself
         // whether that body is one it may write back — see `NoteEditorModel`.
         _note = State(initialValue: NoteEditorModel(body: task.body))
         _activity = State(initialValue: ActivityModel(bridge: bridge, entity: task.id))
         _fields = State(initialValue: TaskEditorFields(task: task))
+        _places = State(initialValue: TaskPlaceRequirementModel(task: task))
     }
 
     var body: some View {
@@ -120,6 +127,8 @@ struct TaskEditorView: View {
                 )
             }
 
+            placesSection
+
             Section {
                 HStack {
                     Button(L10n.Action.delete, role: .destructive) {
@@ -142,6 +151,9 @@ struct TaskEditorView: View {
                         // actually changed; a body it could not fully read
                         // is one it must leave exactly as it found it.
                         note.apply(to: &edit)
+                        // The whole constraint list, and only when a place
+                        // was added, removed, or its severity changed.
+                        places.apply(to: &edit)
                         Task {
                             await apply(edit)
                             dismiss()
@@ -154,6 +166,65 @@ struct TaskEditorView: View {
             }
         }
         .formStyle(.grouped)
+        // A catalogue that cannot be read leaves every named place reading
+        // as deleted until the sheet reopens; it never blocks a save.
+        .task { catalogue = (try? await bridge.places()) ?? [] }
+    }
+
+    /// The places the task requires, any one of which satisfies it, and how
+    /// strongly (`docs/02-domain/places.md` §Requirement).
+    private var placesSection: some View {
+        Section {
+            let rows = places.rows(catalogue: catalogue)
+            if places.hasOwnedPlaces || rows.isEmpty {
+                Picker(L10n.TaskEditor.placeSeverity, selection: $places.severity) {
+                    ForEach(places.severityChoices, id: \.self) { severity in
+                        Text(Self.label(severity)).tag(severity)
+                    }
+                }
+            }
+            ForEach(rows) { row in
+                HStack {
+                    Label(
+                        row.name ?? L10n.TaskEditor.placeDeleted,
+                        systemImage: row.isDeleted ? "mappin.slash" : "mappin.and.ellipse"
+                    )
+                    .foregroundStyle(row.isDeleted ? .secondary : .primary)
+                    Spacer()
+                    Button(
+                        L10n.TaskEditor.placeRemove(place: row.name ?? L10n.TaskEditor.placeDeleted),
+                        systemImage: "minus.circle"
+                    ) {
+                        places.remove(row.ref)
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                }
+                .accessibilityIdentifier("taskEditor.place.\(row.ref)")
+            }
+            let addable = places.addable(catalogue: catalogue)
+            Menu(L10n.TaskEditor.placeAdd, systemImage: "plus") {
+                if addable.isEmpty {
+                    Text(L10n.TaskEditor.placeAddNone)
+                }
+                ForEach(addable, id: \.id) { place in
+                    Button(place.name) { places.add(place.id) }
+                }
+            }
+            .accessibilityIdentifier("taskEditor.place.add")
+        } header: {
+            Text(L10n.TaskEditor.placesSection)
+        } footer: {
+            Text(L10n.TaskEditor.placesFooter)
+        }
+    }
+
+    private static func label(_ severity: ConstraintSeverity) -> String {
+        switch severity {
+        case .hard: L10n.TaskEditor.placeHard
+        case .soft: L10n.TaskEditor.placeSoft
+        case .unknown: L10n.TaskEditor.placeSeverityOther
+        }
     }
 }
 

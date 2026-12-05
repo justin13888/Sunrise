@@ -1791,6 +1791,28 @@ enum L10n {
         static var hasDeadline: String { L10n.tr("apple.task_editor.has_deadline") }
         /// Due
         static var due: String { L10n.tr("apple.task_editor.due") }
+        /// Places
+        static var placesSection: String { L10n.tr("apple.task_editor.places_section") }
+        /// Any one of these places satisfies the task.
+        static var placesFooter: String { L10n.tr("apple.task_editor.places_footer") }
+        /// Requirement
+        static var placeSeverity: String { L10n.tr("apple.task_editor.place_severity") }
+        /// Required
+        static var placeHard: String { L10n.tr("apple.task_editor.place_hard") }
+        /// Preferred
+        static var placeSoft: String { L10n.tr("apple.task_editor.place_soft") }
+        /// As set elsewhere
+        static var placeSeverityOther: String { L10n.tr("apple.task_editor.place_severity_other") }
+        /// Require a Place
+        static var placeAdd: String { L10n.tr("apple.task_editor.place_add") }
+        /// No other places. Add one in Here Now.
+        static var placeAddNone: String { L10n.tr("apple.task_editor.place_add_none") }
+        /// Deleted place
+        static var placeDeleted: String { L10n.tr("apple.task_editor.place_deleted") }
+        /// Remove {place}
+        static func placeRemove(place: String) -> String {
+            L10n.tr("apple.task_editor.place_remove", place)
+        }
     }
 
     enum TaskRow {

@@ -32,6 +32,9 @@ final class TaskListModel {
     private(set) var names = NameBook()
     private(set) var nowMs: UInt64 = 0
     private(set) var errorMessage: String?
+    /// Open tasks whose `hard` place requirement evaluates `Violated` now,
+    /// read with every refresh. A status, never a filter: the rows stay.
+    private(set) var notActionableHere: Set<EntityRef> = []
 
     /// The device's zone, resolved once per refresh so two rows in one list
     /// cannot disagree about what "today" is.
@@ -86,6 +89,11 @@ final class TaskListModel {
         timeZone = TimeZone.current.identifier
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
+        // Advisory: a read that fails shows no row as not actionable rather
+        // than failing the list.
+        notActionableHere = Set(((try? await bridge.placeRequirements()) ?? [])
+            .filter(\.notActionableHere)
+            .map(\.task))
         guard kind.isWorthQuerying else {
             tasks = []
             groups = []
@@ -198,7 +206,13 @@ final class TaskListModel {
     }
 
     func facets(for task: TaskItem) -> TaskFacets {
-        TaskFacets(task: task, nowMs: nowMs, timeZone: timeZone, names: names)
+        TaskFacets(
+            task: task,
+            nowMs: nowMs,
+            timeZone: timeZone,
+            names: names,
+            notActionableHere: notActionableHere.contains(task.id)
+        )
     }
 
     /// The rows in the order they are drawn.

@@ -131,6 +131,11 @@ struct TaskRowView: View {
 
     private var chipTexts: [Chip] {
         var chips: [Chip] = []
+        // First, and drawn like a late date: it is the one fact on the row
+        // about where the user is now. It blocks nothing.
+        if facets.notActionableHere {
+            chips.append(Chip(text: L10n.Places.notActionable, isLate: true))
+        }
         if let stream = facets.streamName { chips.append(Chip(text: "#\(stream)")) }
         chips.append(contentsOf: facets.contextNames.map { Chip(text: "@\($0)") })
         if let due = facets.due {

@@ -13512,6 +13512,116 @@
         }
       }
     },
+    "apple.task_editor.place_add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Require a Place"
+          }
+        }
+      }
+    },
+    "apple.task_editor.place_add_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No other places. Add one in Here Now."
+          }
+        }
+      }
+    },
+    "apple.task_editor.place_deleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted place"
+          }
+        }
+      }
+    },
+    "apple.task_editor.place_hard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Required"
+          }
+        }
+      }
+    },
+    "apple.task_editor.place_remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %1$@"
+          }
+        }
+      }
+    },
+    "apple.task_editor.place_severity": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requirement"
+          }
+        }
+      }
+    },
+    "apple.task_editor.place_severity_other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As set elsewhere"
+          }
+        }
+      }
+    },
+    "apple.task_editor.place_soft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preferred"
+          }
+        }
+      }
+    },
+    "apple.task_editor.places_footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any one of these places satisfies the task."
+          }
+        }
+      }
+    },
+    "apple.task_editor.places_section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Places"
+          }
+        }
+      }
+    },
     "apple.task_editor.priority": {
       "extractionState": "manual",
       "localizations": {
