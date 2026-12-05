@@ -30,6 +30,8 @@ final class MorningSummaryModel {
     private(set) var nowMs: UInt64 = 0
     private(set) var timeZone: String = TimeZone.current.identifier
     private(set) var errorMessage: String?
+    /// Tasks whose `hard` place requirement is known not to be met here.
+    private(set) var notActionableHere: Set<EntityRef> = []
 
     /// For the editor sheet a row opens, as ``TaskListModel`` exposes it.
     let bridge: CoreBridge
@@ -42,6 +44,7 @@ final class MorningSummaryModel {
         timeZone = TimeZone.current.identifier
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
+        notActionableHere = await DailyBrief.notActionableHere(bridge: bridge)
         do {
             if case let .morningSummary(report) = try await bridge.query(
                 .morningSummary(nowMs: nowMs)
@@ -59,6 +62,18 @@ final class MorningSummaryModel {
             guard !batch.isClosed else { return }
             await refresh()
         }
+    }
+
+    /// The ``PlaceMonitor/presenceRevision`` this brief last re-read for; see
+    /// ``TaskListModel/presenceChanged(to:)``.
+    private var presenceSeen = 0
+
+    /// Re-read the brief because presence moved, so its "not actionable
+    /// here" chips follow a place crossing that no vault change announces.
+    func presenceChanged(to revision: Int?) async {
+        guard let revision, revision != presenceSeen else { return }
+        presenceSeen = revision
+        await refresh()
     }
 
     /// The report, in the order the morning reads.
@@ -105,6 +120,14 @@ final class MorningSummaryModel {
                 tasks: report.dueToday
             )
         ]
+    }
+
+    /// What a row of this brief shows, as ``DailyBriefBody`` builds it.
+    func facets(for task: TaskItem) -> TaskFacets {
+        DailyBrief.facets(
+            for: task, nowMs: nowMs, timeZone: timeZone, names: names,
+            notActionableHere: notActionableHere
+        )
     }
 
     /// The one line the header says.
@@ -160,6 +183,8 @@ final class EndOfDayPlanModel {
     private(set) var nowMs: UInt64 = 0
     private(set) var timeZone: String = TimeZone.current.identifier
     private(set) var errorMessage: String?
+    /// Tasks whose `hard` place requirement is known not to be met here.
+    private(set) var notActionableHere: Set<EntityRef> = []
 
     let bridge: CoreBridge
 
@@ -171,6 +196,7 @@ final class EndOfDayPlanModel {
         timeZone = TimeZone.current.identifier
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
+        notActionableHere = await DailyBrief.notActionableHere(bridge: bridge)
         do {
             if case let .endOfDayPlan(plan) = try await bridge.query(
                 .endOfDayPlan(nowMs: nowMs)
@@ -188,6 +214,15 @@ final class EndOfDayPlanModel {
             guard !batch.isClosed else { return }
             await refresh()
         }
+    }
+
+    /// As ``MorningSummaryModel/presenceChanged(to:)``.
+    private var presenceSeen = 0
+
+    func presenceChanged(to revision: Int?) async {
+        guard let revision, revision != presenceSeen else { return }
+        presenceSeen = revision
+        await refresh()
     }
 
     var sections: [BriefSection] {
@@ -213,6 +248,14 @@ final class EndOfDayPlanModel {
                 tasks: plan.unscheduled
             )
         ]
+    }
+
+    /// What a row of this brief shows, as ``DailyBriefBody`` builds it.
+    func facets(for task: TaskItem) -> TaskFacets {
+        DailyBrief.facets(
+            for: task, nowMs: nowMs, timeZone: timeZone, names: names,
+            notActionableHere: notActionableHere
+        )
     }
 
     var headline: String {
@@ -297,5 +340,35 @@ enum DailyBrief {
         let now = await bridge.nowMs()
         let target = snoozeTargetMs(fromMs: now, span: span, tz: TimeZone.current.identifier)
         return target <= 0 ? now : UInt64(target)
+    }
+
+    /// The tasks whose `hard` place requirement is known not to be met here.
+    ///
+    /// The one read behind every "not actionable here" chip: the briefs and
+    /// ``TaskListModel`` both call it, so the list and a brief cannot disagree
+    /// about a row. Advisory: a read that fails shows no row as not actionable
+    /// rather than failing the screen.
+    static func notActionableHere(bridge: CoreBridge) async -> Set<EntityRef> {
+        Set(((try? await bridge.placeRequirements()) ?? [])
+            .filter(\.notActionableHere)
+            .map(\.task))
+    }
+
+    /// A brief row's facets. One construction, so the view and the models'
+    /// ``MorningSummaryModel/facets(for:)`` cannot build a row differently.
+    static func facets(
+        for task: TaskItem,
+        nowMs: UInt64,
+        timeZone: String,
+        names: NameBook,
+        notActionableHere: Set<EntityRef>
+    ) -> TaskFacets {
+        TaskFacets(
+            task: task,
+            nowMs: nowMs,
+            timeZone: timeZone,
+            names: names,
+            notActionableHere: notActionableHere.contains(task.id)
+        )
     }
 }

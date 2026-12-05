@@ -90,10 +90,8 @@ final class TaskListModel {
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
         // Advisory: a read that fails shows no row as not actionable rather
-        // than failing the list.
-        notActionableHere = Set(((try? await bridge.placeRequirements()) ?? [])
-            .filter(\.notActionableHere)
-            .map(\.task))
+        // than failing the list. The briefs read it through the same helper.
+        notActionableHere = await DailyBrief.notActionableHere(bridge: bridge)
         guard kind.isWorthQuerying else {
             tasks = []
             groups = []
