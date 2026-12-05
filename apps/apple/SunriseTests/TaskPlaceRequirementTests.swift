@@ -157,7 +157,8 @@ struct TaskPlaceRequirementTests {
     func anOwnedConstraintAmongAFullSetNamesThePlaceLimit() {
         var weekday = atPlace([])
         weekday.daysOfWeek = [.mo]
-        let held = Array(repeating: weekday, count: TaskPlaceRequirementModel.maxConstraints - 1) + [atPlace([gym])]
+        let others = Array(repeating: weekday, count: TaskPlaceRequirementModel.maxConstraints - 1)
+        let held = others + [atPlace([gym])]
         var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
         #expect(model.addLimit == nil, "the owned constraint has room")
         model.add(office)
