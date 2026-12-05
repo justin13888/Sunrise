@@ -290,4 +290,52 @@ pub const DOC_SCHEMA_REGISTRY: &[(u16, [u8; 32])] = &[
         22,
         crate::hex("878b79742cd6b1884edbbdc4977f89c29391aebff25cb005d9e1cfcaae9a9454"),
     ),
+    (
+        23,
+        crate::hex("7f0884f51ccdb23cf36769d87c42284780101d1a4ddd0bee5afedcd78437be56"),
+    ),
+    (
+        24,
+        crate::hex("38b444fd794761d78a30a88636ba3d97fbe997c2152ff079db31e176013cdf67"),
+    ),
+    (
+        25,
+        crate::hex("c963f3ddbe7a950b0de0689ce797ae92f62c2ba0931e688926dcb45affd4d041"),
+    ),
+    (
+        26,
+        crate::hex("9dd27252fdf8a718cd9c7c956e2e3f02db6965debe1a4fd3b05d34aabf5b5bdd"),
+    ),
+    (
+        27,
+        crate::hex("13933824b64ec592adc2f55fa355339b331e8661fb7b9cc159444107289396f8"),
+    ),
+    (
+        28,
+        crate::hex("66507bdffc4e9ba02fe2fc0857d1fefd0c3815af2495b455180e0508fe602979"),
+    ),
+    (
+        29,
+        crate::hex("3602cfdc5e1d3bf31bc5948d33e3b89decf056299021c75c329b2f727dd5830d"),
+    ),
+    (
+        30,
+        crate::hex("5b3ed22a960742f10993af4cc6396424c46f4234a1ee1e5a207bc5856dd6e8e0"),
+    ),
+    (
+        31,
+        crate::hex("8594c078d9f1afcc5e9e6b430b6220b3e1a68b6064a050599b093ff81799539e"),
+    ),
+    (
+        32,
+        crate::hex("ec0dc7290af1db0ecfc1501eaf2ad6f31a9139d68b80c02bec4ee163f2f0a474"),
+    ),
+    (
+        33,
+        crate::hex("6c7c0cb5311f7c7a64f148aff800c1b7402bfe5536fb16f912c3d78074201ea5"),
+    ),
+    (
+        34,
+        crate::hex("3e1717301ffda3a0c63af64bb36570d1b08e6225f8a447fb3232ef53afd6d6ab"),
+    ),
 ];

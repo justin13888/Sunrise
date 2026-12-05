@@ -18,9 +18,8 @@ import SwiftUI
 /// iCal, the routine timer, deep-link routing, `commitCapture` — is identical
 /// on both platforms, and a second class would have meant re-declaring all of
 /// it to vary the four things that actually differ. Those four are marked
-/// `#if os(macOS)` below, and each says what the other platform does instead.
-/// The surfaces with no counterpart at all (the menu bar scene, the hotkey,
-/// the borderless panel) are whole files under `macOS/`, not conditionals.
+/// `#if os(macOS)` below, and each says what the other platform does instead. The surfaces with
+/// no counterpart at all (the menu bar scene, the hotkey, the borderless panel) are whole files under `macOS/`.
 @MainActor
 @Observable
 final class AppSurfaces {
@@ -37,7 +36,10 @@ final class AppSurfaces {
 
     private(set) var menuBar: MenuBarModel?
     let widgets: WidgetFeed?
-    init(widgets: WidgetFeed? = nil) { self.widgets = widgets }
+    init(widgets: WidgetFeed? = nil) {
+        self.widgets = widgets
+        installCaptureRequestPresenter()
+    }
 
     #if os(macOS)
     /// Whether ⌘⇧N is registered with the window server. iOS has no global
@@ -126,10 +128,16 @@ final class AppSurfaces {
     /// and the window picks it up.
     private(set) var pendingCommand: AppAction?
 
-    /// Notification settings are per device and never sync, so they live
-    /// beside the vault rather than in it — and they are read before the vault
-    /// is open, which is why this is not created in `attach`.
+    /// A link asked for a sheet (``DeepLink/sheet``): Settings, from a sync or security notification,
+    /// or the triage queue. Taken and cleared like ``pendingDestination``, by the shell that presents it.
+    private(set) var pendingSheet: DeepLink.Sheet?
+    /// A share link, for the accept sheet over an open vault; one window takes it (``ShareInviteInbox/take()``).
+    var shareInbox = ShareInviteInbox()
+
+    /// Notification and vim-mode settings: the core's preferences, read through whichever vault
+    /// is open. One each for the life of the app, shared by every window; `attach` binds each.
     let notifications = NotificationPreferences()
+    let keyboard = KeyboardPreferences()
 
     /// The capture field's model, shared by whichever surface is presenting
     /// it. Held here rather than by that surface so a `sunrise://capture?text=`
@@ -199,6 +207,9 @@ final class AppSurfaces {
             // one route that may have no window to land in.
             self?.open(link, raisingAWindow: true)
         }
+        // Not awaited: `attach` cannot, and the windows watch what each read changes.
+        _Concurrency.Task { [notifications] in await notifications.bind(to: bridge) }
+        _Concurrency.Task { [keyboard] in await keyboard.bind(to: bridge) }
         #if os(macOS)
         hotkey.register()
         hotkeyStatus = hotkey.status
@@ -212,6 +223,7 @@ final class AppSurfaces {
             }
         }
         #endif
+        answerPendingCaptureRequest()
     }
 
     /// Start the core's periodic routine materialization against the vault
@@ -330,6 +342,12 @@ final class AppSurfaces {
         if case let .focus(entity) = link {
             _Concurrency.Task { await beginFocus(on: entity) }
         }
+        if case let .share(token) = link { shareInbox.post(ShareInvite(token: token)) }
+        if let sheet = link.sheet {
+            pendingSheet = sheet
+            if raisingAWindow { raiseWindow(for: link) }
+            return
+        }
         guard let destination = link.destination else { return }
         pendingDestination = destination
         pendingReveal = link.reveal
@@ -411,6 +429,11 @@ final class AppSurfaces {
         pendingDestination = nil
     }
 
+    /// The shell has presented the sheet a link asked for; stop asking.
+    func sheetTaken() {
+        pendingSheet = nil
+    }
+
     /// The shell has taken the entity to reveal. Cleared for the reason
     /// ``destinationTaken()`` clears its own request: the same link twice is
     /// two requests, and the second one has to reopen what the first closed.
@@ -464,7 +487,10 @@ final class AppSurfaces {
         #endif
         capture = nil
         menuBar = nil
+        reminders?.stopObservingTimeChanges()
         reminders = nil
+        notifications.unbind()
+        keyboard.unbind()
         ical = nil
         timeZone?.stop()
         timeZone = nil
@@ -490,42 +516,5 @@ final class AppSurfaces {
         hotkey.unregister()
         hotkeyStatus = hotkey.status
         #endif
-    }
-}
-
-/// Whether the core's routine-materialization timer is running, and against
-/// which vault.
-///
-/// The vault is carried in the value rather than kept beside it so the two
-/// cannot drift: "running" with no vault attached is exactly the state that let
-/// a timer bound to a closed `Core` pass for a working one.
-enum RoutineTimerState: Equatable, Sendable {
-    case stopped
-    case running(vault: ObjectIdentifier)
-    /// The seam refused to start it. Held rather than dropped so a screen can
-    /// say why recurrence is not advancing.
-    case failed(String)
-
-    /// What a settings screen prints.
-    var summary: String {
-        switch self {
-        case .stopped: L10n.App.routineTimerStopped
-        case .running: L10n.App.routineTimerRunning
-        case let .failed(message): L10n.App.routineTimerFailed(message: message)
-        }
-    }
-}
-
-/// Why a capture could not be written.
-enum CaptureError: Error, Equatable, LocalizedError {
-    /// No vault is open — the window between one being closed and the next
-    /// being opened, which multi-account switching made reachable.
-    case noOpenVault
-
-    var errorDescription: String? {
-        switch self {
-        case .noOpenVault:
-            L10n.App.noOpenVault
-        }
     }
 }

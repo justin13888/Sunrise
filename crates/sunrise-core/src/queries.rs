@@ -2,11 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 use sunrise_domain::search::{Highlighted, NoticeKind, SearchKind};
+use sunrise_domain::AwaySummary;
 use sunrise_domain::{
     ActivityEvent, Attachment, Block, Context, DailyReview, EffectiveTaskState, EndOfDayPlan,
     Energy, EnergyFit, ExportDataset, ExportFormat, FocusSession, FocusStats, MorningSummary,
-    ReminderIntent, ReminderSettings, ResolvedPref, ReviewSnapshot, Routine, SavedView,
-    SessionPlan, Stream, StreamColor, Task, Trends, UnblockCascade, WeeklyReview,
+    Place, ReminderIntent, ReminderSettings, ResolvedPref, ReviewSnapshot, Routine, SavedView,
+    SessionPlan, Shift, Stream, StreamColor, Task, Trends, UnblockCascade, WeeklyReview,
 };
 use sunrise_id::EntityRef;
 
@@ -208,7 +209,8 @@ pub enum Query {
     /// that contains `day_ms`, in the device's zone.
     ///
     /// Overlap, not containment — a block that started yesterday evening and
-    /// runs past midnight belongs on today's grid.
+    /// runs past midnight belongs on today's grid. A recurring block is one
+    /// row per occurrence, each with its key ([`BlockRow::occurrence_key`]).
     DayBlocks {
         /// Any instant inside the day to show (ms since epoch).
         day_ms: u64,
@@ -349,6 +351,18 @@ pub enum Query {
     /// it is: the tasks it matches, in its order. The result is never stored
     /// (`docs/08-features/planning-views.md` §Saved views).
     SavedView(EntityRef),
+    /// Every live Place (ADR-0051), by name and then id. Holds no presence:
+    /// whether the user is at one is `Core`'s, in memory only.
+    Places,
+    /// Every live context shift (ADR-0073 §1), by start and then id: the
+    /// ones that ended and the ones still to come included.
+    Shifts,
+    /// The one shift in force now ([`sunrise_domain::active_shift`]), if any.
+    ActiveShift,
+    /// "While you were away" over a shift's window (ADR-0073 §6): the
+    /// routine occurrences missed, the deadlines that passed and the tasks
+    /// captured, read now in this device's zone.
+    AwaySummary(EntityRef),
     /// Today as ADR-0047 composes it (`docs/08-features/planning-views.md`
     /// §Today): each task in Today with its [`sunrise_domain::TodayGroup`]
     /// (planned, carried over, due today, late) and its lateness for the
@@ -372,6 +386,13 @@ pub enum Query {
     /// `LateSoft` or `Stale` for the reader now, not kept since that state
     /// began and not in a paused stream, with its lateness, `LateHard` first,
     /// then `LateSoft`, then `Stale`, each oldest first, then by id.
+    ///
+    /// Every open task whose plan breaks a `hard` scheduling constraint in
+    /// the reader's zone now is in it too, flagged
+    /// ([`TriageRow::hard_violation`]), whatever its lateness and whether or
+    /// not it was kept, unless its stream is paused or it is a lapsed
+    /// occurrence; flagged rows come first
+    /// (`docs/02-domain/scheduling-constraints.md` §Hard and soft, #1084).
     Triage,
     /// The routine occurrences the catch-up policy lapses now: past, open
     /// and untouched occurrences that Today, the stream and context lists
@@ -479,6 +500,16 @@ pub enum QueryResult {
     Lateness(Vec<TaskLateness>),
     /// `Triage` returns the queue, in its order.
     Triage(Vec<TriageRow>),
+    /// `Places` returns the live places; `EntityById` of a `plc_` id returns
+    /// the one place, deleted or not.
+    Places(Vec<Place>),
+    /// `Shifts` returns the live shifts; `EntityById` of a `shf_` id returns
+    /// the one shift, deleted or not.
+    Shifts(Vec<Shift>),
+    /// `ActiveShift` returns the shift in force now, if any.
+    ActiveShift(Option<Shift>),
+    /// `AwaySummary` returns what accrued during the shift.
+    AwaySummary(AwaySummary),
 }
 
 /// One row of [`Query::Triage`].
@@ -489,6 +520,10 @@ pub struct TriageRow {
     /// Its lateness for the reader now: why it needs a decision, and since
     /// when.
     pub lateness: sunrise_domain::LatenessState,
+    /// Whether its plan breaks a `hard` scheduling constraint for the reader
+    /// now, recomputed on this read in the reader's zone. Only a re-plan, a
+    /// completion or a drop clears it; Keep does not.
+    pub hard_violation: bool,
 }
 
 /// One row of [`Query::TodayView`].
@@ -636,6 +671,14 @@ pub struct BlockRow {
     /// `block.tasks` order. Shorter than `block.tasks` when a binding names a
     /// Task whose op has not arrived yet — a valid state, not a repair case.
     pub task_titles: Vec<String>,
+    /// For one occurrence of a recurring block, its key
+    /// (`YYYY-MM-DDTHH:MM`, `docs/02-domain/time-blocks.md` §Recurring
+    /// blocks): `block` then holds that occurrence's start, end and
+    /// exception fields ([`Block::at_occurrence`]), and an edit of it names
+    /// the key in its [`sunrise_domain::EditScope`]. `None` for a block that
+    /// does not recur, and for a recurring block read by id, whose `block`
+    /// is the series as stored.
+    pub occurrence_key: Option<String>,
 }
 
 /// What [`Query::Upcoming`] returns: the domain's view, each day's blocks
@@ -804,8 +847,9 @@ pub struct IdentityStatus {
 
 /// One row of [`Query::DeviceList`].
 ///
-/// Four independent bools, and `struct_excessive_bools` is allowed rather than
-/// obeyed. The lint's remedy is a state machine or two-variant enums, which is
+/// Six bools, and `struct_excessive_bools` is allowed rather than obeyed.
+/// Four are independent; `revoked_by_authority` refines `revoked`, and
+/// `withdrawable` is a fact about this device's own claim on the row. The lint's remedy is a state machine or two-variant enums, which is
 /// the wrong shape here: these are not four positions of one state but four
 /// orthogonal facts, and every pair of them is reachable in both combinations.
 /// `revoked` and `read_bounded` disagreeing is the whole subject of migration
@@ -853,6 +897,22 @@ pub struct DeviceRow {
     /// `read_bounded: false, revoked: true` cannot happen: the fold takes the
     /// bound over the register it is about to write.
     pub read_bounded: bool,
+    /// Whether this device is revoked **by the account identity**: an
+    /// authority row names it at the register's last fold (ADR-0058 §7).
+    ///
+    /// A revocation signed by the `ID_S_priv` of the identity in force is
+    /// never gated and seats a revoker the discount never removes, so only
+    /// the device holding that identity withdraws it, while that identity is
+    /// in force, and a rotation carries it forward. Every other revocation is ordinary, and a
+    /// later op can take it back off the list (ADR-0041). This is what lets a
+    /// user tell the two apart.
+    ///
+    /// It is a fact about the register and not about the row that won it: the
+    /// cut and `revoked_by` still follow the LWW rule over every ungated row,
+    /// so a later ordinary revocation of the same device can win the row
+    /// while this stays true. `revoked_by_authority: true, revoked: false`
+    /// cannot happen.
+    pub revoked_by_authority: bool,
     /// Whether this device is certified under the account identity **in
     /// force**, and therefore a member.
     ///
@@ -895,4 +955,16 @@ pub struct DeviceRow {
     /// the certificate in different orders disagree, exactly as they do about
     /// the log line. Nothing derives standing from it.
     pub admitted_after_revocation: bool,
+    /// Whether **this** device holds a live revocation of this row's device
+    /// that it can withdraw with `Command::WithdrawRevocation` (ADR-0056 §6):
+    /// an ordinary one, or one it signed as the account identity where it
+    /// still holds the identity in force, which signs the withdrawal
+    /// (ADR-0058 §6).
+    ///
+    /// The only rows on which a client offers "Withdraw revocation". A
+    /// revocation another device made is withdrawn by that device, and this
+    /// is `false` for it even while `revoked` is true. So is an authority
+    /// revocation on a device that no longer holds the identity in force.
+    #[serde(default)]
+    pub withdrawable: bool,
 }

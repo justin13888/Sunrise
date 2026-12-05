@@ -27,9 +27,9 @@ use std::fmt::Debug;
 use std::path::Path;
 use sunrise_cbor::{decode_canonical, encode_canonical};
 use sunrise_domain::{
-    ConstraintSeverity, Energy, FocusKind, Frequency, InterruptionReason, LatenessPart, RRule,
-    RoutineCatchupPolicy, StreamColor, StreamReviewCadence, TaskState, ViewKind, ViewSort, Weekday,
-    WindowField,
+    BlockKind, BlockSource, ConstraintSeverity, Energy, FocusKind, Frequency, InterruptionReason,
+    LatenessPart, RRule, RoutineCatchupPolicy, ShiftPolicy, StreamColor, StreamReviewCadence,
+    TaskState, ViewKind, ViewSort, Weekday, WindowField,
 };
 
 /// Arbitrary strings, weighted toward `known` spellings and near misses.
@@ -141,6 +141,7 @@ lossless_enums! {
     constraint_severity, ConstraintSeverity, ["hard", "soft"];
     stream_review_cadence, StreamReviewCadence, ["weekly", "biweekly", "monthly", "none"];
     routine_catchup_policy, RoutineCatchupPolicy, ["skip", "merge", "queue"];
+    shift_policy, ShiftPolicy, ["pause", "shift_tz", "skip", "unchanged"];
     focus_kind, FocusKind, ["work", "break"];
     interruption_reason, InterruptionReason, ["self", "meeting", "blocked", "other"];
     stream_color, StreamColor,
@@ -148,14 +149,16 @@ lossless_enums! {
     frequency, Frequency, ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
     weekday, Weekday, ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
     view_kind, ViewKind, [
-        "today", "inbox", "stream", "search", "calendar", "focus", "routines", "review",
-        "morning", "evening",
+        "today", "inbox", "stream", "search", "calendar", "upcoming", "focus", "routines",
+        "review", "morning", "evening",
     ];
     view_sort, ViewSort, [
         "default", "manual", "created", "updated", "title", "priority", "due", "scheduled",
     ];
     window_field, WindowField, ["scheduled", "due", "target"];
     lateness_part, LatenessPart, ["late_hard", "late_soft", "stale", "on_track"];
+    block_kind, BlockKind, ["fixed", "flexible"];
+    block_source, BlockSource, ["sunrise", "import:ics"];
 }
 
 /// Collect the enum named by each `lossy_enum!` call under `dir`.
@@ -265,6 +268,10 @@ fn unknown_values_read_as_their_safe_fallback() {
         StreamColor::Slate
     );
     assert_eq!(ViewSort::from_raw("rank").effective(), ViewSort::Default);
+    assert_eq!(
+        BlockKind::from_raw("tentative").effective(),
+        BlockKind::Fixed
+    );
     // …and the value itself still says what it is.
     assert_eq!(TaskState::from_raw("archived").as_str(), "archived");
 }
@@ -281,6 +288,7 @@ fn an_unknown_severity_survives_its_constraint_and_reads_as_soft() {
         time_of_day: None,
         days_of_week: WeekdaySet::from_days([Weekday::Mo]),
         date_range: None,
+        at_place: Vec::new(),
         severity: ConstraintSeverity::from_raw("critical"),
         unknown: sunrise_domain::Unknowns::new(),
     };

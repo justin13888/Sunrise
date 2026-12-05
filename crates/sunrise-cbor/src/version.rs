@@ -55,6 +55,10 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// it is a **forward-compatible** act: older readers keep decoding, and see
 /// fields they do not know as preserved unknowns.
 ///
+/// The entries below are the only record of what each version changed;
+/// `docs/10-cross-cutting/protocol-versioning.md` §2 states the rule they
+/// follow and links here. A bump adds its entry in the same change.
+///
 /// `2` re-typed `Task.scheduled_at` / `due_at` / `completed_at` and
 /// `Block.starts_at` / `ends_at` from a bare instant to a tagged
 /// `SunriseTime` (issue #6, ADR-0017). A v1 payload still decodes: the bare
@@ -119,8 +123,11 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// replica's frontier in one stream and its digest, which a receiver compares
 /// with its own chain roots. Every v8 shape is unchanged, so the floor does
 /// not move. A v8 build parks a `StreamDigest` and replays it after an
-/// upgrade. Envelope fields 14 and 15 land with it, but they are container
-/// fields, not document schema, and move nothing here.
+/// upgrade. It is emitted without a feature gate, because a build that parks
+/// one loses no data: a digest changes no entity, and the parked op only
+/// delays that replica's comparison until it upgrades. Envelope fields 14 and
+/// 15 land with it, but they are container fields, not document schema, and
+/// move nothing here.
 ///
 /// `10` adds the two feature control families, `VaultRequires` and
 /// `DeviceFeatures`, and the feature registry to the canonical schema
@@ -241,145 +248,103 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// build keeps as an unknown field and writes back unchanged, so it needs no
 /// feature. Every v1..v21 payload shape is unchanged, so the floor does not
 /// move.
-pub const DOC_SCHEMA_V: u16 = 22;
-
-/// The first [`DOC_SCHEMA_V`] that has a fingerprint (ADR-0045 §3, `N_fp`).
 ///
-/// An envelope below it carries no field 13 and is read under the legacy
-/// rules. A writer at or above it MUST emit field 13.
-pub const DOC_SCHEMA_FP_FIRST: u16 = 7;
-
-// The build's own version is fingerprinted, so its writer can stamp field 13.
-const _: () = assert!(DOC_SCHEMA_V >= DOC_SCHEMA_FP_FIRST);
-
-/// BLAKE3 `derive_key` context for the document-schema fingerprint
-/// (ADR-0045 §2): `fp = BLAKE3::derive_key(this, JCS(schema))`.
-pub const DOC_SCHEMA_FP_DOMAIN: &str = "sunrise.doc_schema.fingerprint.v1";
-
-/// How many leading bytes of the fingerprint envelope field 13 carries.
-pub const DOC_SCHEMA_FP_PREFIX_LEN: usize = 8;
-
-/// Every document-schema version that has a fingerprint, to that fingerprint,
-/// in version order. **Append-only.**
+/// `23` adds the control family `DeviceRevokeByIdentity` (ADR-0058, issue
+/// #454): a device revocation signed by the account identity in force, which
+/// the revocation fold never gates and whose revoker the discount never
+/// removes. Its feature, the structural `core.revoke_authority`, names it, and
+/// the op is emitted only into a vault that requires it, because a build
+/// that cannot read it parks it and would fold a different register. Every
+/// v1..v22 payload shape is unchanged, so the floor does not move.
 ///
-/// This is the build's registry: the writer stamps envelope field 13 from it,
-/// and a receiver compares field 13 against it. It is committed as
-/// `schemas/doc-schema/registry.json`, and each entry is frozen as a literal
-/// in `sunrise-crypto-test-vectors` (`protocol::DOC_SCHEMA_REGISTRY`), so an
-/// entry that is edited or removed fails a test. An entry is what every build
-/// that shipped it believes its version means; changing one makes two builds
-/// disagree while their version numbers say they agree, which is the failure
-/// the fingerprint exists to catch.
-pub const DOC_SCHEMA_FINGERPRINTS: &[(u16, [u8; 32])] = &[
-    (
-        7,
-        hex32("fb893b62bb2f9bf7d9adf7ba95d5bee20498a63aa0e03c4f14a7a28a7d0d6fcb"),
-    ),
-    (
-        8,
-        hex32("69a555bc13a1b05143608bf16370bb6fcdb0268e514efdbc30df070049dbf58d"),
-    ),
-    (
-        9,
-        hex32("875fc9a8b8d426ff9c52dd6fa5ce2da8685903353fc58f98446c4825c2d7de01"),
-    ),
-    (
-        10,
-        hex32("e9a6d82f484ef86b75291f8d58f28e1a04bc6ee5f877de89da5afe0af03ff12c"),
-    ),
-    (
-        11,
-        hex32("3c75fc18c3369d0481d746a3534a34028ad1068a02ee6816e3062b830e6debd4"),
-    ),
-    (
-        12,
-        hex32("1be56767d868335916e893ff50e7a6097d942957f1687109b8cc17fb4e2176f1"),
-    ),
-    (
-        13,
-        hex32("09ede17ec2962b1bc05b1214681c7fc1f4af325955535c27119d709c35a2cf05"),
-    ),
-    (
-        14,
-        hex32("300fb530ec0d3b3c3e5e24ed878fb9cc866cb4f2a3496bd37388369887f3749b"),
-    ),
-    (
-        15,
-        hex32("953c59ed8729b185b79ca821da37d40facc115054b8c11150d19d8e0b6999de4"),
-    ),
-    (
-        16,
-        hex32("ac96923d0675fabe2162d286f5ba5af7cb15cc4c32a4311bcc36e2fa6ad6c9ef"),
-    ),
-    (
-        17,
-        hex32("2fc9c2a11793f1e1940133d9d5949ddff676fa2cb73fbfd65f2175c0215a2531"),
-    ),
-    (
-        18,
-        hex32("4093cc32794e193cf86235c9d79e31437b4e46f694f9b419e7f9414845617015"),
-    ),
-    (
-        19,
-        hex32("46ee3fe735d8a27674e96e7ea8962031c544c790aba22921c260dca4afee084e"),
-    ),
-    (
-        20,
-        hex32("7f0c318d6bb81e2f7d2c755d5271f3c229854133bbe21c1dbcf0a0da24979fc9"),
-    ),
-    (
-        21,
-        hex32("35b2c6020668ba962d8f799f533beebf2c3ee14d0237a05734b6cad8bb50cebe"),
-    ),
-    (
-        22,
-        hex32("878b79742cd6b1884edbbdc4977f89c29391aebff25cb005d9e1cfcaae9a9454"),
-    ),
-];
+/// `24` adds the eight optional Block fields of
+/// `docs/02-domain/time-blocks.md` §Fields (issue #1147), each absent when
+/// unset: `kind` and `source`, lossless enums (`BlockKind`, whose unknown
+/// value reads as `fixed`, and `BlockSource`); a recurring block's `rrule`,
+/// `exceptions` (a map of `BlockException` registers, one per occurrence key)
+/// and `split_from`; and `location`, `notes` and `external_id`. An op carrying
+/// `rrule`, `exceptions` or `split_from` uses the new feature
+/// `block.recurrence`: a v23 build keeps them as unknown fields but draws the
+/// block as its anchor alone, so none is written until every device has
+/// advertised it. The other five a v23 build keeps and writes back unchanged,
+/// so they need no feature. Every v1..v23 payload shape is unchanged, so the
+/// floor does not move.
+///
+/// `25` adds the Block's `occurrence_tasks` (#1162), an OR-set of `[occurrence-key,
+/// entity-ref]` pairs, behind the new feature `block.occurrence_tasks`: a v24 build
+/// keeps it unknown and shows no task on the occurrence. The floor does not move.
+///
+/// `26` adds the Place entity (`plc_`, tag `place`, #1128, ADR-0051), written
+/// only by `Patch` behind the new feature `place.entity`, and the optional
+/// `at_place` list of `plc_` refs on `ScheduleConstraint`. A v25 build keeps
+/// `at_place` as an unknown field, where it restricts nothing, which is what
+/// an unknown place evaluates to anyway, so it needs no feature. The floor
+/// does not move.
+///
+/// `27` adds the feature `stream.civil_times` (#788): a stream op whose
+/// `paused_until` is `floating`, `zoned` or `all_day` uses it, and is written
+/// only into a vault that requires it. An instant expiry is still the bare
+/// timestamp every build reads, so no payload shape changes and the floor
+/// does not move.
+///
+/// `28` adds the control family `DeviceRevokeWithdraw` (ADR-0056, issue
+/// #383): a device withdrawing its own revocation of another, which the
+/// revocation fold reads as the head of that sender's pair. Its feature, the
+/// structural `core.revoke_withdraw`, names it, and the op is emitted only
+/// into a vault that requires it, because a build that cannot read it parks
+/// it and would keep the device revoked. Every v1..v27 payload shape is
+/// unchanged, so the floor does not move.
+///
+/// `29` adds `upcoming` to `ViewKind` (#1229), unknown to v28: no feature or floor.
+///
+/// `30` adds the control family `DeviceRevokeWithdrawByIdentity` (ADR-0058 §6,
+/// issue #1239): the account identity in force withdrawing its own authority
+/// revocation, which the revocation fold reads in the sender's authority pair.
+/// Its feature, the structural `core.revoke_withdraw_authority`, names it, and
+/// the op is emitted only into a vault that requires it, because a build that
+/// cannot read it parks it and would keep the device revoked. Every v1..v29
+/// payload shape is unchanged, so the floor does not move.
+///
+/// `31` adds the Shift entity (`shf_`, tag `shift`, #1244, ADR-0073), written
+/// only by `Patch` behind the new feature `shift.entity`, and the Routine's
+/// `shift_policy`, a lossless string enum behind the new feature
+/// `routine.shift_policy`. `pause` is never written, so a routine that keeps
+/// it encodes as it did at v30; a v30 build keeps any other value as an
+/// unknown field and writes it back verbatim. The floor does not move.
+///
+/// `32` adds the control family `ShareGrant` (#1318,
+/// `docs/03-crypto/sharing-with-others.md`): the account's record of one
+/// Stream shared with one Person, carrying the sealed viewer grant and the
+/// recipient key a rotation re-seals to. It needs no feature: it writes no
+/// entity, and a build that cannot read it parks it and only fails to
+/// re-seal the share, which a device without `ID_S_priv` cannot do either.
+/// Every v1..v31 payload shape is unchanged, so the floor does not move.
+///
+/// `33` adds the control families `ShareRevoke` and `ShareDecline` (#1325),
+/// which end a share, `ShareResealRequest`, by which a device without
+/// `ID_S_priv` names the shares a holder is to re-seal its epoch to, and the
+/// `reseal` flag on `ShareGrant`, absent when false, which marks a grant that
+/// carries a share forward rather than sharing anew. A v32 grant decodes as
+/// fresh, which every v32 grant made by `share_stream` is. A v32 build parks
+/// the three new families, so its own rotation still re-seals to a share they
+/// ended; no client shares yet. The floor does not move.
+///
+/// `34` adds the control families `StreamWriterCert` and `StreamShareGrant`
+/// (ADR-0076, #1336), logged in a shared Stream's own log rather than the
+/// vault-meta stream: a device's identity-signed cert, and a copy of a
+/// re-sealed grant, each beside the account's identity chain record, for a
+/// recipient that reads only that Stream. They need no feature: the
+/// account's own replicas store nothing from either, and a v33 build parks
+/// them at no cost to itself. The floor does not move.
+pub const DOC_SCHEMA_V: u16 = 34;
 
-/// The registered fingerprint of document schema `v`, or `None` for a version
-/// this build has no entry for: one before [`DOC_SCHEMA_FP_FIRST`], or one
-/// newer than this build.
-#[must_use]
-pub fn doc_schema_fingerprint(v: u32) -> Option<[u8; 32]> {
-    DOC_SCHEMA_FINGERPRINTS
-        .iter()
-        .find(|(known, _)| u32::from(*known) == v)
-        .map(|(_, fp)| *fp)
-}
-
-/// What envelope field 13 carries for document schema `v`: the first
-/// [`DOC_SCHEMA_FP_PREFIX_LEN`] bytes of its registered fingerprint, or `None`
-/// where [`doc_schema_fingerprint`] has no entry.
-#[must_use]
-pub fn doc_schema_fp_prefix(v: u32) -> Option<[u8; DOC_SCHEMA_FP_PREFIX_LEN]> {
-    doc_schema_fingerprint(v).map(|fp| {
-        let mut prefix = [0u8; DOC_SCHEMA_FP_PREFIX_LEN];
-        prefix.copy_from_slice(&fp[..DOC_SCHEMA_FP_PREFIX_LEN]);
-        prefix
-    })
-}
-
-/// Decode 64 lowercase hex digits at compile time. A wrong length or digit in
-/// a registry entry is a compile error.
-const fn hex32(s: &str) -> [u8; 32] {
-    const fn nibble(c: u8) -> u8 {
-        match c {
-            b'0'..=b'9' => c - b'0',
-            b'a'..=b'f' => c - b'a' + 10,
-            _ => panic!("registry fingerprints are lowercase hex"),
-        }
-    }
-    let b = s.as_bytes();
-    assert!(b.len() == 64, "a fingerprint is 64 hex digits");
-    let mut out = [0u8; 32];
-    let mut i = 0;
-    while i < 32 {
-        out[i] = (nibble(b[2 * i]) << 4) | nibble(b[2 * i + 1]);
-        i += 1;
-    }
-    out
-}
+mod fingerprint;
+#[cfg(test)]
+use fingerprint::hex32;
+pub use fingerprint::{
+    doc_schema_fingerprint, doc_schema_fp_prefix, DOC_SCHEMA_FINGERPRINTS, DOC_SCHEMA_FP_DOMAIN,
+    DOC_SCHEMA_FP_FIRST, DOC_SCHEMA_FP_PREFIX_LEN,
+};
 
 /// Lowest [`DOC_SCHEMA_V`] this build can still interpret.
 ///
@@ -682,60 +647,67 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `Core::open` after it rebuilds the projection, because the fold's version
 /// moved with it, which moves either value a build before it kept as an
 /// unknown field into its column.
-pub const STORAGE_V: u16 = 47;
+///
+/// `48` is migration `0048_device_revoke_authority.sql` (issue #454,
+/// ADR-0058 §3): `device_revoke_ops` gains `authority_identity_id` and
+/// `authority_sig`, NULL on every existing row, and the identity it names
+/// joins the row's identity, so the table is rebuilt with that identity as a
+/// unique index; `device_revocations` gains `by_authority`, 0 on every
+/// existing row. No row is otherwise rewritten, and no projection moves.
+///
+/// `49` is migration `0049_block_series_fields.sql` (issue #1147): `blocks`
+/// gains `kind`, `rrule_cbor`, `exceptions`, `split_from`, `location`,
+/// `notes`, `source` and `external_id`, NULL for every existing block.
+/// Schema-only in what it writes; the first `Core::open` after it rebuilds
+/// the projection, because the fold's version moved with it, which moves any
+/// of them a build before it kept as an unknown field into its column.
+///
+/// `50` is migration `0050_planner_commit_inverse.sql` (issue #1158):
+/// `planner_commits` and `planner_commit_fields`, the local-only inverse of
+/// each planner commit that `plan_undo` restores from. Both start empty; no
+/// row is rewritten and no projection moves.
+///
+/// `51` is migration `0051_block_occurrence_tasks.sql` (#1162): `block_tasks` gains
+/// `occurrence_key` in its primary key, empty (the whole block) on every existing row.
+///
+/// `52` is migration `0052_places.sql` (#1128, ADR-0051): `places`, the Place
+/// entity's projection. It starts empty; no row is rewritten.
+///
+/// `53` is migration `0053_device_revoke_ops_kind.sql` (#383, ADR-0056 §2):
+/// `device_revoke_ops` gains `kind`, `revoke` on every existing row, and the
+/// column joins the row's unique identity, so a revocation and a withdrawal at
+/// one stamp are two rows. No row is otherwise rewritten, and no projection
+/// moves.
+///
+/// `54` is migration `0054_shift.sql` (#1244, ADR-0073): `shifts`, the Shift
+/// entity's projection, which starts empty, and `routines.shift_policy`,
+/// `pause` on every existing row. No row is otherwise rewritten.
+///
+/// `55` is migration `0055_relay_reinstatement_intents.sql` (#1299, ADR-0056
+/// §5): `relay_reinstatement_intents`, the local queue that asks the relay to
+/// accept a device whose revocation this device withdrew. It starts empty; no
+/// row is rewritten and no projection moves.
+///
+/// `56` is migration `0056_share_keys_and_relay_grants.sql` (#1335):
+/// `held_share_keys`, the Stream keys accepted share grants sealed to this
+/// account, apart from `stream_keys`, and `share_relay_grants`, the relay
+/// viewer grant ids this device registered for its outgoing shares. Both
+/// start empty; no row is rewritten and no projection moves.
+///
+/// `57` is migration `0057_shared_stream_readers.sql` (#1337, ADR-0076):
+/// `shared_stream_readers`, `shared_stream_identities`,
+/// `shared_stream_writers` and `shared_stream_pending`, what a recipient
+/// believes about each shared Stream it reads and the envelopes of one still
+/// waiting on a cert or a key. All four start empty; no row is rewritten and
+/// no projection moves.
+///
+/// `58` is migration `0058_ops_by_stream_inner_kind.sql` (#1339): the index
+/// `ops_by_stream_inner_kind` on `ops (stream_id, inner_kind)`, and
+/// `share_named_streams`, every Stream id a share grant in the log has named,
+/// which starts with one empty-blob row meaning "any Stream" where the log
+/// already holds a grant. No row is otherwise rewritten and no projection
+/// moves.
+pub const STORAGE_V: u16 = 58;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// v22's registered fingerprint, written out byte by byte rather than
-    /// decoded, so the lookup is checked against something `hex32` did not
-    /// produce. Its hex form uses every digit `0`-`9` and `a`-`f`.
-    const V22: [u8; 32] = [
-        0x87, 0x8b, 0x79, 0x74, 0x2c, 0xd6, 0xb1, 0x88, 0x4e, 0xdb, 0xbd, 0xc4, 0x97, 0x7f, 0x89,
-        0xc2, 0x93, 0x91, 0xae, 0xbf, 0xf2, 0x5c, 0xb0, 0x05, 0xd9, 0xe1, 0xcf, 0xca, 0xae, 0x9a,
-        0x94, 0x54,
-    ];
-
-    #[test]
-    fn hex32_decodes_every_digit_high_nibble_first() {
-        let decoded = hex32("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-        let row = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef];
-        for (i, byte) in decoded.iter().enumerate() {
-            assert_eq!(*byte, row[i % row.len()], "byte {i}");
-        }
-    }
-
-    #[test]
-    fn a_registered_version_finds_its_own_fingerprint() {
-        assert_eq!(doc_schema_fingerprint(22), Some(V22));
-        // The first entry too, so a lookup that always answered with the last
-        // one would not pass.
-        let (first, first_fp) = DOC_SCHEMA_FINGERPRINTS[0];
-        assert_eq!(first, DOC_SCHEMA_FP_FIRST);
-        assert_eq!(doc_schema_fingerprint(u32::from(first)), Some(first_fp));
-        assert_ne!(first_fp, V22);
-    }
-
-    #[test]
-    fn an_unregistered_version_has_no_fingerprint() {
-        let last = DOC_SCHEMA_FINGERPRINTS[DOC_SCHEMA_FINGERPRINTS.len() - 1].0;
-        for v in [
-            0,
-            u32::from(DOC_SCHEMA_FP_FIRST) - 1,
-            u32::from(last) + 1,
-            u32::MAX,
-        ] {
-            assert_eq!(doc_schema_fingerprint(v), None, "v{v}");
-            assert_eq!(doc_schema_fp_prefix(v), None, "v{v}");
-        }
-    }
-
-    #[test]
-    fn the_prefix_is_the_fingerprints_leading_bytes() {
-        assert_eq!(
-            doc_schema_fp_prefix(22),
-            Some([0x87, 0x8b, 0x79, 0x74, 0x2c, 0xd6, 0xb1, 0x88])
-        );
-    }
-}
+mod tests;

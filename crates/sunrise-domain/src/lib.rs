@@ -41,6 +41,8 @@ pub mod notify;
 pub mod notify_catalog;
 pub mod person;
 pub mod phrase;
+pub mod place;
+pub mod planner;
 pub mod planning;
 pub mod preferences;
 pub mod recur;
@@ -51,6 +53,7 @@ pub mod routine_gen;
 pub mod rrule;
 pub mod saved_view;
 pub mod search;
+pub mod shift;
 pub mod sort_order;
 pub mod stats;
 pub mod streak;
@@ -72,7 +75,11 @@ pub use annotate::{parse as parse_annotate, EditError, TaskEdit};
 pub use attachment::{
     Attachment, AttachmentDraft, Thumbnail, MAX_THUMBNAIL_BYTES, THUMBNAIL_MIME_TYPES,
 };
-pub use block::{merge_blocks, overlaps, Block, BlockDraft, BlockOverlap, BlockPatch};
+pub use block::{
+    expand_block, merge_blocks, overlaps, split_block_id, Block, BlockDraft, BlockException,
+    BlockKind, BlockOccurrence, BlockOverlap, BlockPatch, BlockSeries, BlockSeriesError,
+    BlockSeriesSplit, BlockSource, OccurrenceBinding, StrandedBinding, StrandedException,
+};
 pub use capture::{resolve_named, NameKind, NamedRef};
 pub use common::{Energy, NoteBody};
 pub use constraint::{
@@ -114,7 +121,8 @@ pub use key_domain::{
 pub use lateness::{lateness, Lateness, LatenessState, DEFAULT_STALE_AFTER_DAYS};
 pub use note::Note;
 pub use note_body::{
-    decode as decode_note_body, encode as encode_note_body, to_markdown as note_body_to_markdown,
+    decode as decode_note_body, encode as encode_note_body,
+    from_plain_text as note_body_from_plain_text, to_markdown as note_body_to_markdown,
     to_plain_text as note_body_to_plain_text, ChecklistItem, Fidelity, HeadingLevel, Inline,
     ListItem, Mark, NoteBlock, NoteDoc, MAX_NEST_DEPTH, NOTE_BODY_MAX_BYTES,
     NOTE_BODY_SOFT_LIMIT_BYTES,
@@ -135,6 +143,16 @@ pub use phrase::{
     activity_phrase, constraint_summary, energy_budget_label, energy_fit_label, fmt_duration_ms,
     length_label, plan_reason, relative_day, short_duration,
 };
+pub use place::{
+    evaluate_place, select_regions, Place, PlaceDraft, PlaceEval, PlaceId, PlaceIdError,
+    PlacePatch, Presence, TaskPlaceReq,
+};
+pub use planner::{
+    plan_base, solve as plan_solve, Edge, MoveRole, PlanBase, PlanBlock, PlanBlocker, PlanDay,
+    PlanDiff, PlanDiffId, PlanEvent, PlanInputs, PlanIntent, PlanIntentError, PlanMove,
+    PlanPosition, PlanRule, PlanSeverity, PlanTask, PlanUnscheduled, PlanViolation, SlotTarget,
+    UnscheduleKeep, UnscheduleReason,
+};
 pub use planning::{
     is_overdue, is_overdue_in, today_group, today_section, today_section_in, TodayGroup,
     TodayRowDeadline, TodaySection,
@@ -147,8 +165,8 @@ pub use preferences::{
 pub use recur::parse_recurrence;
 pub use review::{
     build_daily_review, build_weekly_review, DailyReview, ReviewSnapshot, ReviewSnapshotDraft,
-    ReviewSnapshotStream, ReviewStream, ReviewTotals, ReviewWindow, StreamReview, WeeklyReview,
-    WeeklyReviewInput,
+    ReviewSnapshotStream, ReviewStream, ReviewTotals, ReviewWindow, StreamReview, StreamTally,
+    WeeklyReview, WeeklyReviewInput,
 };
 pub use routine::{
     materialization_horizon_days, read_legacy_instant, Routine, RoutineCatchupPolicy, RoutineDraft,
@@ -163,6 +181,10 @@ pub use rrule::{rrule_summary, Frequency, RRule, RRuleParseError, Weekday};
 pub use saved_view::{
     DateWindow, LatenessPart, PriorityRange, SavedView, SavedViewDraft, SavedViewPatch, ViewFilter,
     ViewKind, ViewSort, WindowField,
+};
+pub use shift::{
+    active_shift, away_summary, AwaySummary, MissedOccurrence, Shift, ShiftDraft, ShiftGeneration,
+    ShiftPatch, ShiftPolicy, ShiftedOccurrence, CONTEXT_SHIFT_CAUSE, MAX_SHIFT_NAME_LEN,
 };
 pub use sort_order::{
     append_after as sort_order_append_after, between as sort_order_between, SortOrderError,

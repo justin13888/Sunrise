@@ -17,6 +17,14 @@ op envelopes stay in the metadata database instead of moving to the object
 store. **Leaves** [ADR-0060](./0060-relay-database-encryption-at-rest.md) as the
 SQLite backend's at-rest story; a Postgres backend's is the operator's.
 
+**Amended (2026-11):** on a node fed by the bus, the bus is the only publisher;
+the accepting node no longer also publishes locally. The amendment note in §2
+holds the ordering argument.
+
+**Amended (2026-11, #482):** finalize on an object store writes the re-hashed
+bytes to each committed key rather than copying the pending object
+server-side. The amendment note in §7 holds the reason.
+
 ## Context
 
 Every piece of relay state is process-local, so exactly one process can serve
@@ -107,8 +115,22 @@ eviction, and blob two-phase commit.
 The node that accepts a batch appends it to the durable log and, **in the same
 transaction**, issues `NOTIFY sunrise_relay, '<account_h>:<stream_id>:<frame_id>'`.
 Postgres delivers a notification only when its transaction commits, so no node
-is ever told about a frame that rolled back. The accepting node also publishes
-into its own `RelayHub` exactly as today.
+is ever told about a frame that rolled back.
+
+**Amended (2026-11, #481):** this section first said the accepting node also
+publishes into its own `RelayHub` exactly as today, beside the bus. It does
+not: on a node fed by the bus, the bus is the only publisher, and the
+accepting node hears its own frame through its own notice like every other
+node. A local publish beside the bus breaks the ordering guarantee below:
+frame 11, accepted here, would be published at once, while frame 10, committed
+a moment earlier on another node, arrives later through the notice; a client
+that drops between the two resumes after 11 and is never sent 10. With the bus
+alone every node publishes a channel in id order, because each append takes a
+per-channel advisory lock before it draws its id, so commit order is id order.
+The cost is one notice round trip of latency on the accepting node. A single
+process, which has no bus, publishes locally, holding the channel's append and
+publish together so it too publishes in id order. The frame's author rides in
+`relay_frames.from_conn`, so a node still drops a session's own frames.
 
 A node that receives a notice for a channel it has live subscribers on reads
 `relay_frames` for that channel after the highest frame id it has already
@@ -119,10 +141,12 @@ frame bytes, so the 8000-byte `NOTIFY` payload limit never binds.
 What is guaranteed, against the existing cursor and `CursorGap` contract:
 
 - **Cursors come from the durable log, never from the bus.** An SSE event id is
-  a `relay_frames.id`, on every node, for replayed and live frames alike: a live
-  frame carries its log id (`RelayFrame` gains the field). A client that
-  reconnects to a different node resumes on that id or on its per-device
-  cursors, and the replay is the same query on any node.
+  built from `relay_frames.id`, on every node, for replayed and live frames
+  alike: a live frame carries its log id (`RelayFrame` gains the field). For a
+  session with one stream the id is that number; for two or more it is the
+  per-stream position of ADR-0023's third amendment, whose pairs are such
+  numbers. A client that reconnects to a different node resumes on that id or
+  on its per-device cursors, and the replay is the same query on any node.
 - **Ordering** is frame-id order per channel. Across channels nothing is
   ordered, as today.
 - **Delivery is at least once.** A frame can reach a subscriber through the
@@ -247,11 +271,20 @@ blobs/<account_h>/committed/manifests/<blob_key>
 Each chunk is its own object of at most 1 MiB, so no multipart upload is ever
 started and none can be left half-finished. Finalize re-reads every pending
 chunk and re-hashes it with BLAKE3 against the client's per-chunk hashes and
-`content_hash`, never trusting an ETag; copies each chunk to its committed key
-server-side; and writes the manifest **last**. As on the filesystem, the
-manifest is what makes a blob readable, so an interrupted finalize leaves an
-invisible partial that the maintenance pass sweeps. A chunk `PUT` is confirmed
-by the store before the relay answers.
+`content_hash`, never trusting an ETag; writes each chunk to its committed key
+with a plain `PUT` of the bytes it re-hashed; and writes the manifest **last**.
+As on the filesystem, the manifest is what makes a blob readable, so an
+interrupted finalize leaves an invisible partial that the maintenance pass
+sweeps. A chunk `PUT` is confirmed by the store before the relay answers.
+
+**Amended (2026-11, #482):** this section first said finalize copies each
+chunk to its committed key server-side. It does not: a server-side
+`CopyObject` from the pending key commits whatever that key holds when the
+copy runs, and a chunk re-sent after the hash check can replace it, so the
+bytes committed would not be the bytes verified. Finalize already holds the
+re-hashed bytes, so it writes those, through the same
+`BlobBackend::put_committed` the filesystem backend implements; the cost is
+one upload of each chunk where a copy would have moved it inside the store.
 
 ### 8. The single-binary deployment does not change
 

@@ -22,15 +22,21 @@
 //! ([`ViewFilter::is_complete`]): showing more than the newer build would is
 //! better than silently showing less.
 //!
+//! # The text part
+//!
+//! [`ViewFilter::text`] of a Search view is a query in the search grammar
+//! (`docs/08-features/search.md`), saved in its canonical text and run by
+//! the core's search on every read, so a saved search means the same thing
+//! on every device. For every other view it is a plain case-insensitive
+//! match on the title.
+//!
 //! # Not built yet
 //!
-//! * `TODO(#339)`: a place predicate. There is no Place entity yet.
-//! * `TODO(#345)`: [`ViewFilter::text`] is the search grammar for a Search
-//!   view, run by the core's search; for every other view it is a plain
-//!   case-insensitive match on the title.
+//! * `TODO(#339)`: a place predicate. Places are an entity now (#1128), but
+//!   a filter cannot name one yet.
 //!
-//! Each arrives as a new named part of [`ViewFilter`], which an older build
-//! keeps as an unknown field, so none of them needs a new entity shape.
+//! It arrives as a new named part of [`ViewFilter`], which an older build
+//! keeps as an unknown field, so it needs no new entity shape.
 
 use crate::common::Energy;
 use crate::time::SunriseTime;
@@ -66,6 +72,9 @@ pub enum ViewKind {
     Search,
     /// The calendar grid.
     Calendar,
+    /// Upcoming: the next days, day by day, then the undated tasks (#351).
+    /// Its span is device-local and is not part of the view.
+    Upcoming,
     /// Focus mode.
     Focus,
     /// Routines.
@@ -86,6 +95,7 @@ crate::unknown::lossy_enum!(ViewKind, {
     Stream => "stream",
     Search => "search",
     Calendar => "calendar",
+    Upcoming => "upcoming",
     Focus => "focus",
     Routines => "routines",
     Review => "review",
@@ -558,11 +568,11 @@ pub struct SavedViewPatch {
 
 /// `Option<Option<T>>` as absent (`None`), `null` (`Some(None)`) or a value,
 /// so a patch that unplaces a view survives a round trip as one.
-mod double {
+pub(crate) mod double {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[allow(clippy::option_option, clippy::ref_option)]
-    pub(super) fn serialize<T: Serialize, S: Serializer>(
+    pub(crate) fn serialize<T: Serialize, S: Serializer>(
         v: &Option<Option<T>>,
         s: S,
     ) -> Result<S::Ok, S::Error> {
@@ -573,7 +583,7 @@ mod double {
     }
 
     #[allow(clippy::option_option)]
-    pub(super) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
         d: D,
     ) -> Result<Option<Option<T>>, D::Error> {
         Option::<T>::deserialize(d).map(Some)

@@ -1,7 +1,11 @@
-//! `devices`, `device revoke` and `identity`: who is on the account.
+//! `devices`, `device revoke`, `device withdraw` and `identity`: who is on the
+//! account.
 
 use sunrise_cli::i18n::strings;
-use sunrise_core::{Command, Core, Query, QueryResult, RevokeReason};
+use sunrise_core::{
+    Command, Core, Query, QueryResult, RelayReinstatement, RevokeReason, Withdrawal,
+    WithdrawalOutcome,
+};
 use sunrise_id::{EntityKind, EntityRef};
 
 use super::{flag_value, hex16, CmdResult, Ctx};
@@ -33,6 +37,49 @@ fn print_revocation_unwound(unwound: &[String]) {
         println!("      {id}  {row_note}");
     }
     println!("    {}", strings::devices::unwound_remedy());
+}
+
+/// Say which kind of revocation `devices revoke` made (ADR-0058 §7).
+///
+/// One signed by the account identity is the only kind no later op can
+/// unwind; only the device holding that identity can withdraw it, while it is
+/// in force. Every other kind is ordinary, and a later op can take it back off
+/// the list (ADR-0041). Printed on the effective branch only: an authority revocation
+/// is never gated, so a gated one is ordinary and already says that nothing
+/// was revoked. When the holder could not sign only because some devices'
+/// builds cannot read a signed revocation, those devices are named, since
+/// updating them is what stands between the user and one nothing can unwind.
+fn print_revocation_authority(outcome: &sunrise_core::CommandResult) {
+    for line in revocation_authority_lines(outcome) {
+        println!("{line}");
+    }
+}
+
+/// The lines [`print_revocation_authority`] prints, separate so a test can
+/// read them without a second device to revoke.
+fn revocation_authority_lines(outcome: &sunrise_core::CommandResult) -> Vec<String> {
+    if outcome.revoked_by_authority {
+        return vec![format!("  - {}", strings::devices::authority_signed())];
+    }
+    if outcome.authority_awaits_update.is_empty() {
+        return vec![format!("  - {}", strings::devices::authority_ordinary())];
+    }
+    let row_note = strings::devices::authority_awaits_update_row();
+    let mut out = vec![format!(
+        "  - {}",
+        strings::devices::authority_awaits_update()
+    )];
+    out.extend(
+        outcome
+            .authority_awaits_update
+            .iter()
+            .map(|id| format!("      {id}  {row_note}")),
+    );
+    out.push(format!(
+        "    {}",
+        strings::devices::authority_awaits_update_note()
+    ));
+    out
 }
 
 /// Resolve a device id from a hex **prefix**, refusing an ambiguous one.
@@ -96,7 +143,15 @@ pub(super) async fn list(ctx: &Ctx<'_>) -> CmdResult {
         if d.device_id == me {
             marks.push(strings::devices::mark_this_device());
         }
-        if d.revoked {
+        if d.revoked && d.revoked_by_authority {
+            // ADR-0058 §7: an authority row names this device, so no op from
+            // any device unwinds it while the identity that signed it is in
+            // force. A plain "revoked" is the ordinary kind, which a later op
+            // can take back off the list (ADR-0041). Gated on `revoked` too,
+            // though the core says the converse cannot happen: a mark that
+            // says "revoked" belongs only on a row the register calls revoked.
+            marks.push(strings::devices::mark_revoked_by_authority());
+        } else if d.revoked {
             marks.push(strings::devices::mark_revoked());
         } else if d.read_bounded {
             // The two revocation facts have come apart, which since ADR-0041
@@ -122,6 +177,11 @@ pub(super) async fn list(ctx: &Ctx<'_>) -> CmdResult {
             // verdict, because the ordinary cause is an honest pairing (#144).
             marks.push(strings::devices::mark_admitted_after_revocation());
         }
+        // ADR-0056 §5: the drain records the relay's refusal after the
+        // withdrawal's report was printed, so this row is the one place a user
+        // sees it, and with it that pairing again is the remedy (#1332).
+        let relay = relay_on_row(|| core.relay_reinstatement_pending(&d.device_id));
+        marks.extend(relay_mark(relay));
         let suffix = if marks.is_empty() {
             String::new()
         } else {
@@ -152,15 +212,154 @@ pub(super) async fn list(ctx: &Ctx<'_>) -> CmdResult {
     Ok(())
 }
 
-/// `device revoke <id-prefix> [--reason …]`.
+/// Where the relay's reinstatement of a listed device stands. A failed read
+/// is `Clear`, so a listing never fails on it and never marks a row with a
+/// queued request or a refusal it did not see. The core answers `Clear` for a
+/// device the register calls revoked, which already carries its own mark.
+fn relay_on_row<E>(read: impl FnOnce() -> Result<RelayReinstatement, E>) -> RelayReinstatement {
+    read().unwrap_or(RelayReinstatement::Clear)
+}
+
+/// The mark `sunrise devices` puts on a row for where the relay's
+/// reinstatement of it stands (ADR-0056 §5): queued for the next sync, or
+/// refused, which names the remedy. None when there is nothing to ask.
+fn relay_mark(relay: RelayReinstatement) -> Option<String> {
+    match relay {
+        RelayReinstatement::Pending => Some(strings::devices::mark_relay_queued()),
+        RelayReinstatement::Refused => Some(strings::devices::mark_relay_refused()),
+        RelayReinstatement::Clear => None,
+    }
+}
+
+/// `device revoke <id-prefix> [--reason …]` and `device withdraw <id-prefix>`.
 pub(super) async fn device(core: &Core, rest: &[String]) -> CmdResult {
     let Some(verb) = rest.first().map(String::as_str) else {
         return Err(strings::devices::revoke_usage().into());
     };
-    if verb != "revoke" {
-        return Err(strings::devices::unknown_subcommand(verb).into());
+    match verb {
+        "revoke" => revoke(core, &rest[1..]).await,
+        "withdraw" => withdraw(core, &rest[1..]).await,
+        _ => Err(strings::devices::unknown_subcommand(verb).into()),
     }
-    let args = &rest[1..];
+}
+
+/// `device withdraw <id-prefix>`: withdraw this device's own revocation
+/// (ADR-0056).
+///
+/// The report says which of the outcomes the core returned, because only one
+/// of them is "the device is back", and the relay's half separately, because
+/// a relay already told refuses the device until the reinstatement the
+/// withdrawal queued is sent, and while the relay refuses that request
+/// (ADR-0056 §5).
+async fn withdraw(core: &Core, args: &[String]) -> CmdResult {
+    let prefix = args
+        .iter()
+        .find(|a| !a.starts_with("--"))
+        .ok_or_else(strings::devices::revoke_usage)?;
+    let target = resolve_device(core, prefix).await?;
+    let id = hex16(&target);
+    // Not recorded for undo: its inverse is a new revocation, which the user
+    // makes deliberately with `device revoke`.
+    let outcome = match core
+        .submit(Command::WithdrawRevocation {
+            device_id: EntityRef::new(EntityKind::Device, target),
+        })
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(sunrise_core::CoreError::Engine(
+            sunrise_core::EngineError::FeatureUnsupportedByDevices { devices, .. },
+        )) => {
+            let rows: Vec<String> = devices
+                .iter()
+                .map(|d| format!("      {}", hex16(d)))
+                .collect();
+            return Err(format!(
+                "{}\n{}",
+                strings::devices::withdraw_awaits_update(),
+                rows.join("\n")
+            )
+            .into());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let Some(w) = outcome.withdrawal else {
+        return Err(strings::devices::withdraw_not_author(&id).into());
+    };
+    if w.outcome == WithdrawalOutcome::NotAuthor {
+        return Err(strings::devices::withdraw_not_author(&id).into());
+    }
+    let relay = relay_after_withdrawal(w, || core.relay_reinstatement_pending(&target));
+    for line in withdrawal_lines(&id, w, relay) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Where the relay's reinstatement stands after `w`, as [`withdrawal_lines`]
+/// takes it. `read` runs only when the relay may have been told: a cancelled
+/// telling leaves nothing to reverse. The withdrawal is already saved by then,
+/// so a failed read must not fail the command; it falls back to `Clear`, the
+/// line that claims neither a queued request nor a refusal it did not see,
+/// as the Apple device list does.
+fn relay_after_withdrawal<E>(
+    w: Withdrawal,
+    read: impl FnOnce() -> Result<RelayReinstatement, E>,
+) -> RelayReinstatement {
+    if w.relay_intent_cancelled {
+        return RelayReinstatement::Clear;
+    }
+    read().unwrap_or(RelayReinstatement::Clear)
+}
+
+/// The lines [`withdraw`] prints for a withdrawal that was emitted, separate
+/// so a test can read them without a vault. Empty for `NotAuthor`, which is
+/// an error instead. `relay` is `Core::relay_reinstatement_pending` read after
+/// the withdrawal; it is not read when the telling was cancelled.
+fn withdrawal_lines(id: &str, w: Withdrawal, relay: RelayReinstatement) -> Vec<String> {
+    if w.outcome == WithdrawalOutcome::NotAuthor {
+        return Vec::new();
+    }
+    let mut out = vec![strings::devices::withdraw_title(id)];
+    out.push(format!(
+        "  - {}",
+        match w.outcome {
+            WithdrawalOutcome::StillClaimed => strings::devices::withdraw_still_claimed(id),
+            WithdrawalOutcome::RepairRequired => strings::devices::withdraw_repair(id),
+            WithdrawalOutcome::Reinstated | WithdrawalOutcome::NotAuthor => {
+                strings::devices::withdraw_reinstated(id)
+            }
+        }
+    ));
+    if w.keys_resent > 0 {
+        out.push(format!(
+            "  - {}",
+            strings::devices::withdraw_keys(i64::from(w.keys_resent))
+        ));
+    }
+    if w.outcome == WithdrawalOutcome::Reinstated && !w.read_bound_released {
+        out.push(format!(
+            "  - {}",
+            strings::devices::withdraw_still_bounded()
+        ));
+    }
+    out.push(format!(
+        "  - {}",
+        if w.relay_intent_cancelled {
+            strings::devices::withdraw_relay_cancelled()
+        } else {
+            match relay {
+                RelayReinstatement::Pending => strings::devices::withdraw_relay_queued(),
+                RelayReinstatement::Refused => strings::devices::withdraw_relay_refused(),
+                RelayReinstatement::Clear => strings::devices::withdraw_relay_told(),
+            }
+        }
+    ));
+    out
+}
+
+/// `device revoke <id-prefix> [--reason …]`.
+async fn revoke(core: &Core, args: &[String]) -> CmdResult {
     let prefix = args
         .iter()
         .find(|a| !a.starts_with("--"))
@@ -173,8 +372,9 @@ pub(super) async fn device(core: &Core, rest: &[String]) -> CmdResult {
         Some(other) => return Err(strings::devices::unknown_reason(other).into()),
     };
     let target = resolve_device(core, prefix).await?;
-    // Not recorded for undo: a revocation has no inverse (ADR-0056 decides a
-    // withdrawal, and until #383 builds it, pairing again is the way back).
+    // Not recorded for undo: its inverse is `device withdraw`, which is
+    // refused until every device reads one (ADR-0056 §7), so an undo that
+    // could fail on the feature gate is not offered as one.
     let outcome = core
         .submit(Command::RevokeDevice {
             device_id: EntityRef::new(EntityKind::Device, target),
@@ -232,12 +432,14 @@ pub(super) async fn device(core: &Core, rest: &[String]) -> CmdResult {
         }
         println!("    {}", strings::devices::unrotated_note());
     }
+    print_revocation_authority(&outcome);
     println!("  - {}", strings::devices::no_recertify());
     // Said on the effective branch only: a gated revocation revoked nothing,
-    // so there is nothing to be unable to undo. ADR-0056 decides a withdrawal
-    // by this device, and until #383 builds it, pairing again is the only way
-    // back.
-    println!("  - {}", strings::devices::irreversible());
+    // so there is nothing to undo. An ordinary revocation is withdrawn by
+    // this device (ADR-0056). One signed by the account identity was signed
+    // by this device too, since it holds that identity's key, so it is
+    // withdrawn the same way and the same line is true of both.
+    println!("  - {}", strings::devices::withdrawable(&hex16(&target)));
     print_revocation_unwound(&outcome.revocation_unwound);
     let pending = core.relay_revocation_pending(&target)?;
     if pending {
@@ -405,5 +607,286 @@ async fn issue_code(ctx: &Ctx<'_>) -> CmdResult {
             Ok(())
         }
         Err(e) => Err(strings::identity::reissue_failed(&e.to_string()).into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sunrise_core::CommandResult;
+
+    fn revocation(signed: bool, awaiting: Vec<String>) -> CommandResult {
+        CommandResult::new(
+            EntityRef::new(EntityKind::Device, [0x11; 16]),
+            None,
+            [0x22; 16],
+            1,
+        )
+        .with_revocation_authority(signed, awaiting)
+    }
+
+    /// The three kinds ADR-0058 §7 asks a user to be able to tell apart each
+    /// print their own line, and only the signed one says that just the device
+    /// holding the account identity can undo it.
+    #[test]
+    fn a_revocation_says_whether_it_carries_the_accounts_authority() {
+        let signed = revocation_authority_lines(&revocation(true, Vec::new()));
+        assert_eq!(
+            signed,
+            vec![format!("  - {}", strings::devices::authority_signed())]
+        );
+
+        let ordinary = revocation_authority_lines(&revocation(false, Vec::new()));
+        assert_eq!(
+            ordinary,
+            vec![format!("  - {}", strings::devices::authority_ordinary())],
+            "a revocation from a device that cannot sign must not be called permanent"
+        );
+    }
+
+    /// When only out-of-date builds kept the holder from signing, every one of
+    /// them is named, so the user knows what to update.
+    #[test]
+    fn an_unsigned_revocation_names_the_devices_to_update() {
+        let ids = vec!["b1".repeat(16), "b2".repeat(16)];
+        let lines = revocation_authority_lines(&revocation(false, ids.clone()));
+        assert_eq!(
+            lines.first(),
+            Some(&format!(
+                "  - {}",
+                strings::devices::authority_awaits_update()
+            ))
+        );
+        for id in &ids {
+            assert!(
+                lines.iter().any(|l| l.contains(id.as_str())),
+                "{id} must be named, got {lines:?}"
+            );
+        }
+        assert_eq!(lines.len(), ids.len() + 2, "header, one row each, note");
+        assert!(
+            !lines.contains(&format!("  - {}", strings::devices::authority_signed())),
+            "an unsigned revocation must not claim to be signed"
+        );
+    }
+
+    fn withdrawal(
+        outcome: WithdrawalOutcome,
+        released: bool,
+        keys: u32,
+        cancelled: bool,
+    ) -> Withdrawal {
+        Withdrawal {
+            outcome,
+            read_bound_released: released,
+            keys_resent: keys,
+            relay_intent_cancelled: cancelled,
+        }
+    }
+
+    /// **Only a reinstatement says the device is back** (ADR-0056 §6), and
+    /// each of the other outcomes says why not. The keys line says the device
+    /// can read what was written while it was out, and the relay line which
+    /// half of the relay's telling was undone.
+    #[test]
+    fn a_withdrawal_says_whether_the_device_is_back() {
+        let id = "a1".repeat(16);
+        let back = withdrawal_lines(
+            &id,
+            withdrawal(WithdrawalOutcome::Reinstated, true, 3, true),
+            RelayReinstatement::Clear,
+        );
+        assert_eq!(
+            back,
+            vec![
+                strings::devices::withdraw_title(&id),
+                format!("  - {}", strings::devices::withdraw_reinstated(&id)),
+                format!("  - {}", strings::devices::withdraw_keys(3)),
+                format!("  - {}", strings::devices::withdraw_relay_cancelled()),
+            ]
+        );
+
+        let claimed = withdrawal_lines(
+            &id,
+            withdrawal(WithdrawalOutcome::StillClaimed, false, 0, false),
+            RelayReinstatement::Clear,
+        );
+        assert_eq!(
+            claimed[1],
+            format!("  - {}", strings::devices::withdraw_still_claimed(&id))
+        );
+        assert!(
+            claimed.contains(&format!("  - {}", strings::devices::withdraw_relay_told())),
+            "a relay that may already refuse the device is said to"
+        );
+        assert!(!claimed
+            .iter()
+            .any(|l| l.contains(&strings::devices::withdraw_reinstated(&id))));
+
+        let repair = withdrawal_lines(
+            &id,
+            withdrawal(WithdrawalOutcome::RepairRequired, true, 0, true),
+            RelayReinstatement::Clear,
+        );
+        assert_eq!(
+            repair[1],
+            format!("  - {}", strings::devices::withdraw_repair(&id))
+        );
+
+        let bounded = withdrawal_lines(
+            &id,
+            withdrawal(WithdrawalOutcome::Reinstated, false, 0, true),
+            RelayReinstatement::Clear,
+        );
+        assert!(
+            bounded.contains(&format!(
+                "  - {}",
+                strings::devices::withdraw_still_bounded()
+            )),
+            "a reinstatement this device sends no keys to says so"
+        );
+
+        assert!(
+            withdrawal_lines(
+                &id,
+                withdrawal(WithdrawalOutcome::NotAuthor, false, 0, false),
+                RelayReinstatement::Clear,
+            )
+            .is_empty(),
+            "nothing was withdrawn, and the command fails instead"
+        );
+    }
+
+    /// **A relay that may have been told gets the line for where its
+    /// reinstatement stands** (ADR-0056 §5): queued for the next sync, or
+    /// refused, which is the only case that sends the user to pair the
+    /// device again. A cancelled telling says so whatever was read.
+    #[test]
+    fn a_withdrawal_says_where_the_relays_reinstatement_stands() {
+        let id = "a1".repeat(16);
+        let relay_line = |cancelled: bool, relay: RelayReinstatement| {
+            withdrawal_lines(
+                &id,
+                withdrawal(WithdrawalOutcome::Reinstated, true, 0, cancelled),
+                relay,
+            )
+            .last()
+            .cloned()
+            .expect("a withdrawal always reports the relay's half")
+        };
+        let line = |s: String| format!("  - {s}");
+
+        assert_eq!(
+            relay_line(false, RelayReinstatement::Pending),
+            line(strings::devices::withdraw_relay_queued())
+        );
+        assert_eq!(
+            relay_line(false, RelayReinstatement::Refused),
+            line(strings::devices::withdraw_relay_refused())
+        );
+        assert_eq!(
+            relay_line(false, RelayReinstatement::Clear),
+            line(strings::devices::withdraw_relay_told())
+        );
+        for relay in [
+            RelayReinstatement::Clear,
+            RelayReinstatement::Pending,
+            RelayReinstatement::Refused,
+        ] {
+            assert_eq!(
+                relay_line(true, relay),
+                line(strings::devices::withdraw_relay_cancelled())
+            );
+        }
+        for queued in [
+            strings::devices::withdraw_relay_queued(),
+            strings::devices::withdraw_relay_told(),
+        ] {
+            assert!(
+                !queued.to_lowercase().contains("pair it again"),
+                "a reinstatement not yet refused is no reason to pair again: {queued}"
+            );
+        }
+        assert!(
+            strings::devices::withdraw_relay_refused()
+                .to_lowercase()
+                .contains("pair it again"),
+            "a refused reinstatement names the remedy"
+        );
+    }
+
+    /// **The relay's state is read only after an uncancelled telling, and a
+    /// failed read does not fail the saved withdrawal** (ADR-0056 §5): what
+    /// the read answers reaches the report, so a `Pending` read prints the
+    /// queued line; a cancelled telling never asks; an error falls back to
+    /// `Clear`.
+    #[test]
+    fn the_relays_state_is_read_only_after_an_uncancelled_telling() {
+        let id = "a1".repeat(16);
+        let told = withdrawal(WithdrawalOutcome::Reinstated, true, 0, false);
+        let relay = relay_after_withdrawal(told, || Ok::<_, &str>(RelayReinstatement::Pending));
+        assert_eq!(relay, RelayReinstatement::Pending);
+        assert_eq!(
+            withdrawal_lines(&id, told, relay).last(),
+            Some(&format!(
+                "  - {}",
+                strings::devices::withdraw_relay_queued()
+            )),
+            "an uncancelled telling with a queued reinstatement says it is queued"
+        );
+        assert_eq!(
+            relay_after_withdrawal(told, || Ok::<_, &str>(RelayReinstatement::Refused)),
+            RelayReinstatement::Refused
+        );
+        assert_eq!(
+            relay_after_withdrawal(told, || Err("vault closed")),
+            RelayReinstatement::Clear,
+            "a failed read must not fail a withdrawal already saved"
+        );
+
+        let cancelled = withdrawal(WithdrawalOutcome::Reinstated, true, 0, true);
+        assert_eq!(
+            relay_after_withdrawal(cancelled, || -> Result<_, &str> {
+                panic!("a cancelled telling leaves nothing to read")
+            }),
+            RelayReinstatement::Clear
+        );
+    }
+
+    /// **`sunrise devices` marks a row the relay refuses, with the remedy**
+    /// (ADR-0056 §5, #1332), and a queued reinstatement without one. A clear
+    /// row, and one whose read failed, carries no relay mark.
+    #[test]
+    fn a_device_row_says_where_the_relays_reinstatement_stands() {
+        assert_eq!(
+            relay_mark(RelayReinstatement::Refused),
+            Some(strings::devices::mark_relay_refused())
+        );
+        assert_eq!(
+            relay_mark(RelayReinstatement::Pending),
+            Some(strings::devices::mark_relay_queued())
+        );
+        assert_eq!(relay_mark(RelayReinstatement::Clear), None);
+        assert!(
+            strings::devices::mark_relay_refused()
+                .to_lowercase()
+                .contains("pair it again"),
+            "a refused reinstatement names the remedy"
+        );
+        assert!(
+            !strings::devices::mark_relay_queued()
+                .to_lowercase()
+                .contains("pair it again"),
+            "a reinstatement not yet refused is no reason to pair again"
+        );
+        assert_eq!(
+            relay_on_row(|| Ok::<_, &str>(RelayReinstatement::Refused)),
+            RelayReinstatement::Refused
+        );
+        assert_eq!(
+            relay_on_row(|| Err("vault closed")),
+            RelayReinstatement::Clear,
+            "a failed read must not fail the listing or invent a mark"
+        );
     }
 }

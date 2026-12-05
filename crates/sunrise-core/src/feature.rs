@@ -71,6 +71,43 @@ pub struct Feature {
 /// `Patch` and nothing else once a vault requires it.
 pub const FIELD_OPS_FEATURE: &str = "core.field_ops";
 
+/// The id of the feature a block op carrying a series uses: `rrule`,
+/// `exceptions` or `split_from` (#1147).
+pub const BLOCK_RECURRENCE_FEATURE: &str = "block.recurrence";
+
+/// The id of the feature a block op binding a task to one occurrence of a
+/// recurring block uses: `occurrence_tasks` (#1162).
+pub const BLOCK_OCCURRENCE_TASKS_FEATURE: &str = "block.occurrence_tasks";
+
+/// The id of the feature a stream op uses when its `paused_until` is a
+/// civil time (`floating`, `zoned` or `all_day`) rather than an instant
+/// (#788).
+pub const STREAM_CIVIL_TIMES_FEATURE: &str = "stream.civil_times";
+
+/// The id of the feature every write of a Place uses (ADR-0051, #1128).
+pub const PLACE_FEATURE: &str = "place.entity";
+
+/// The id of the feature every write of a Shift uses (ADR-0073 §1, #1244).
+pub const SHIFT_FEATURE: &str = "shift.entity";
+
+/// The id of the feature a routine op uses when it carries a `shift_policy`
+/// other than `pause` (ADR-0073 §3, #1244).
+pub const ROUTINE_SHIFT_POLICY_FEATURE: &str = "routine.shift_policy";
+
+/// The id of the feature that carries identity-signed revocations
+/// (ADR-0058 §7): the holder of `ID_S_priv` signs a revocation only in a
+/// vault that requires it.
+pub const REVOKE_AUTHORITY_FEATURE: &str = "core.revoke_authority";
+
+/// The id of the feature that carries revocation withdrawals (ADR-0056 §7):
+/// a device withdraws its own revocation only in a vault that requires it.
+pub const REVOKE_WITHDRAW_FEATURE: &str = "core.revoke_withdraw";
+
+/// The id of the feature that carries identity-signed withdrawals
+/// (ADR-0058 §6): the holder of `ID_S_priv` withdraws its own authority
+/// revocation only in a vault that requires it.
+pub const REVOKE_WITHDRAW_AUTHORITY_FEATURE: &str = "core.revoke_withdraw_authority";
+
 /// Every feature this build supports.
 pub static FEATURES: &[Feature] = &[
     // The vault's Preferences entity (ADR-0050, issue #337). It has no op
@@ -148,6 +185,62 @@ pub static FEATURES: &[Feature] = &[
         retyped: &[],
         since: 22,
     },
+    // A recurring block (issue #1147, `docs/02-domain/time-blocks.md`
+    // §Recurring blocks): its rule, its per-occurrence exceptions and the
+    // series root a split block continues. A build that does not read them
+    // keeps them as unknown fields and draws the block as its anchor alone,
+    // so no op carrying one is written until every device has advertised
+    // it. The block's other new fields are additive and need no feature.
+    Feature {
+        id: BLOCK_RECURRENCE_FEATURE,
+        op_kinds: &[],
+        fields: &["rrule", "exceptions", "split_from"],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 24,
+    },
+    // A task bound to one occurrence of a recurring block (issue #1162,
+    // `docs/02-domain/time-blocks.md` §Recurring blocks). A build that does
+    // not read `occurrence_tasks` keeps it as an unknown field, so it would
+    // show the occurrence with no task and the task with no block; no op
+    // carrying one is written until every device has advertised it.
+    Feature {
+        id: BLOCK_OCCURRENCE_TASKS_FEATURE,
+        op_kinds: &[],
+        fields: &["occurrence_tasks"],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 25,
+    },
+    // Places, a synced entity (issue #1128, ADR-0051). Like
+    // `saved_view.entity` it has no op kind or field of its own: every op on
+    // it is a `Patch` whose `ref` is a `plc_` id. A task's `at_place` needs
+    // none: a build without it keeps the list unknown, where it restricts
+    // nothing, as an unknown place evaluates.
+    Feature {
+        id: PLACE_FEATURE,
+        op_kinds: &[],
+        fields: &[],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 26,
+    },
+    // A stream's pause expiry as a civil time (issue #788), the stream side
+    // of `routine.civil_times`. An instant is still written as the bare
+    // timestamp a build before `DOC_SCHEMA_V` 15 reads; only an op whose
+    // `paused_until` is `floating`, `zoned` or `all_day` uses this.
+    Feature {
+        id: STREAM_CIVIL_TIMES_FEATURE,
+        op_kinds: &[],
+        fields: &[],
+        field_op_kinds: &[],
+        retyped: &[
+            ("StreamCreate", "paused_until"),
+            ("StreamUpdate", "paused_until"),
+            ("StreamDelete", "paused_until"),
+        ],
+        since: 27,
+    },
     // The whole model of ADR-0065: every entity write is a `Patch` naming its
     // writer's heads in `parents`, a multi-entity commit carries `group`, and
     // the fold applies the conflict classes and precedence of §3 (§7). It is
@@ -174,6 +267,68 @@ pub static FEATURES: &[Feature] = &[
         field_op_kinds: &[],
         retyped: &[],
         since: 17,
+    },
+    // A revocation signed by the account identity in force (ADR-0058, issue
+    // #454). A build that dropped one would fold a different register for
+    // good, so the op is emitted only into a vault that requires this, and
+    // the holder requires it only once every device that is not revoked
+    // advertises it (§7). Structural, as ADR-0058 §7 names it.
+    Feature {
+        id: REVOKE_AUTHORITY_FEATURE,
+        op_kinds: &["DeviceRevokeByIdentity"],
+        fields: &[],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 23,
+    },
+    // A device withdrawing its own revocation (ADR-0056, issue #383). A build
+    // that dropped one would keep the device revoked while every other build
+    // reinstated it, so the op is emitted only into a vault that requires
+    // this, and the command refuses until every device that could drop it
+    // advertises it, with no override (§7). Structural, as §7 names it.
+    Feature {
+        id: REVOKE_WITHDRAW_FEATURE,
+        op_kinds: &["DeviceRevokeWithdraw"],
+        fields: &[],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 28,
+    },
+    // The account identity withdrawing its own authority revocation
+    // (ADR-0058 §6, issue #1239). A build that dropped one would keep the
+    // authority pair live, and so the device revoked, while every other build
+    // reinstated it, so it is gated exactly as `core.revoke_withdraw` is: the
+    // command refuses until every device that could drop it advertises it.
+    // Structural, for the same reason.
+    Feature {
+        id: REVOKE_WITHDRAW_AUTHORITY_FEATURE,
+        op_kinds: &["DeviceRevokeWithdrawByIdentity"],
+        fields: &[],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 30,
+    },
+    // Context shifts, a synced entity (issue #1244, ADR-0073 §1). Like
+    // `place.entity` it has no op kind or field of its own: every op on it is
+    // a `Patch` whose `ref` is a `shf_` id.
+    Feature {
+        id: SHIFT_FEATURE,
+        op_kinds: &[],
+        fields: &[],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 31,
+    },
+    // A routine's shift policy (issue #1244, ADR-0073 §3). `pause` is never
+    // written, so only an op carrying another policy uses this; a build
+    // without it keeps the field unknown and writes it back verbatim.
+    Feature {
+        id: ROUTINE_SHIFT_POLICY_FEATURE,
+        op_kinds: &[],
+        fields: &["shift_policy"],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 31,
     },
 ];
 
@@ -264,6 +419,11 @@ pub fn is_feature_id(s: &str) -> bool {
 /// The ids in `registry` that the inner-op blob `inner` uses: its variant is
 /// one of a feature's op kinds, or its payload carries one of a feature's
 /// fields with a value other than null.
+///
+/// An entity-scoped feature's fields are read only on an op of its own
+/// entity, so a field name two entities share uses each one's feature on its
+/// own ops alone. An op of no entity this build knows is read against every
+/// feature, as before any field name was shared.
 ///
 /// A `Patch` is read as the full-state op of its entity would be: the fields
 /// it writes are the fields it carries, each at the value its `set` writes,
@@ -367,19 +527,41 @@ pub(crate) fn features_used(registry: &[Feature], inner: &[u8]) -> Vec<&'static 
             .collect(),
         _ => Vec::new(),
     };
+    let op_entity = patched.or_else(|| entity_of_variant(&variant));
     registry
         .iter()
         .filter(|f| {
             f.op_kinds.contains(&variant.as_str())
-                || f.fields
-                    .iter()
-                    .any(|name| carried.iter().any(|c| c == name))
+                || (fields_apply(f, op_entity)
+                    && f.fields
+                        .iter()
+                        .any(|name| carried.iter().any(|c| c == name)))
                 || patched_entity.as_deref() == Some(f.id)
                 || (versioned && f.id == FIELD_OPS_FEATURE)
                 || uses.contains(&f.id)
         })
         .map(|f| f.id)
         .collect()
+}
+
+/// The entity whose op family holds `variant`, or `None` for a variant no
+/// entity this build knows declares (a control op, or a newer build's).
+fn entity_of_variant(variant: &str) -> Option<EntityKind> {
+    EntityKind::all()
+        .into_iter()
+        .find(|k| k.spec().ops.iter().any(|o| o.variant == variant))
+}
+
+/// Whether `f`'s fields are read on an op of `op_entity`. Two entities can
+/// carry a field of the same name (`split_from` on a routine and on a
+/// block), so an entity-scoped feature's fields are read only on its own
+/// entity's ops; a structural one's, and any feature's on an op of no known
+/// entity, on every op.
+fn fields_apply(f: &Feature, op_entity: Option<EntityKind>) -> bool {
+    match FeatureScope::of(f.id) {
+        FeatureScope::Entity(k) => op_entity.is_none_or(|e| e == k),
+        FeatureScope::Structural | FeatureScope::UnknownEntity(_) => true,
+    }
 }
 
 /// The features in `required` that `supported` lacks, each with its scope,
@@ -480,8 +662,12 @@ mod tests {
             FeatureScope::Entity(EntityKind::FocusSession)
         );
         assert_eq!(
-            FeatureScope::of("place.entity"),
-            FeatureScope::UnknownEntity("place".into())
+            FeatureScope::of(PLACE_FEATURE),
+            FeatureScope::Entity(EntityKind::Place)
+        );
+        assert_eq!(
+            FeatureScope::of("external_event.entity"),
+            FeatureScope::UnknownEntity("external_event".into())
         );
     }
 
@@ -503,7 +689,7 @@ mod tests {
         assert!(task.locks(EntityKind::Task));
         assert!(!task.locks(EntityKind::Stream));
 
-        assert!(!FeatureScope::UnknownEntity("place".into()).locks(EntityKind::Task));
+        assert!(!FeatureScope::UnknownEntity("external_event".into()).locks(EntityKind::Task));
     }
 
     #[test]
@@ -517,7 +703,12 @@ mod tests {
             since: 8,
         }];
         let got = missing(
-            ["task.have", "core.lack", "core.lack", "place.entity"],
+            [
+                "task.have",
+                "core.lack",
+                "core.lack",
+                "external_event.entity",
+            ],
             HAVE,
         );
         assert_eq!(
@@ -528,8 +719,8 @@ mod tests {
                     scope: FeatureScope::Structural
                 },
                 MissingFeature {
-                    id: "place.entity".into(),
-                    scope: FeatureScope::UnknownEntity("place".into())
+                    id: "external_event.entity".into(),
+                    scope: FeatureScope::UnknownEntity("external_event".into())
                 },
             ]
         );
@@ -662,6 +853,50 @@ mod tests {
             ),
             ["preferences.entity"]
         );
+    }
+
+    /// A field name two entities share uses each one's feature on its own
+    /// ops alone: a routine always carries `rrule` and uses no block
+    /// feature, and a block's `split_from` is `block.recurrence`, not
+    /// `routine.series`.
+    #[test]
+    fn a_shared_field_name_uses_its_own_entitys_feature() {
+        use ciborium::value::Value;
+        let text = |s: &str| Value::Text(s.into());
+        let op = |variant: &str, fields: Vec<(&str, Value)>| {
+            let payload = Value::Map(fields.into_iter().map(|(k, v)| (text(k), v)).collect());
+            let mut buf = Vec::new();
+            ciborium::ser::into_writer(&Value::Map(vec![(text(variant), payload)]), &mut buf)
+                .unwrap();
+            buf
+        };
+        let rule = Value::Map(vec![(text("freq"), text("DAILY"))]);
+        let root = text("blk_0000000000000000000000000A");
+        assert!(features_used(
+            FEATURES,
+            &op("RoutineUpdate", vec![("rrule", rule.clone())])
+        )
+        .is_empty());
+        assert_eq!(
+            features_used(FEATURES, &op("BlockUpdate", vec![("rrule", rule)])),
+            [BLOCK_RECURRENCE_FEATURE]
+        );
+        assert_eq!(
+            features_used(
+                FEATURES,
+                &op("BlockCreate", vec![("split_from", root.clone())])
+            ),
+            [BLOCK_RECURRENCE_FEATURE]
+        );
+        assert_eq!(
+            features_used(FEATURES, &op("RoutineCreate", vec![("split_from", root)])),
+            ["routine.series"]
+        );
+        assert!(features_used(
+            FEATURES,
+            &op("BlockCreate", vec![("location", text("Room 4"))])
+        )
+        .is_empty());
     }
 
     /// The registry's own invariants: every id is well formed and unique, and

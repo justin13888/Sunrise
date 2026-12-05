@@ -24,6 +24,8 @@ mod reminders;
 mod reports;
 mod search;
 mod settings;
+mod share;
+mod shift;
 mod tasks;
 #[cfg(test)]
 mod test_support;
@@ -108,6 +110,8 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdRe
         "devices" => devices::list(ctx).await,
         "device" => devices::device(ctx.core, rest).await,
         "identity" => devices::identity(ctx, rest).await,
+        "share" => share::share(ctx, rest).await,
+        "accept" => share::accept(ctx, rest).await,
 
         "capture" => tasks::capture(ctx, rest).await,
         "today" => tasks::today(ctx).await,
@@ -138,6 +142,7 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdRe
         "contexts" => organize::contexts(ctx, rest).await,
         "context" => organize::context_tasks(ctx, rest).await,
         "routines" => organize::routines(ctx, rest).await,
+        "shift" => shift::shift(ctx, rest).await,
 
         "blocks" => blocks::list(ctx, rest).await,
         "block" => blocks::block(ctx, rest).await,

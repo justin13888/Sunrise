@@ -92,7 +92,6 @@ impl Engine {
     /// *current* states, exactly like every other derived-`blocked` read, so it
     /// is right whether the completion happened locally or merged in.
     pub(super) fn query_unblock_cascade(
-        &self,
         db: &Db,
         task: EntityRef,
     ) -> Result<QueryResult, EngineError> {
@@ -161,7 +160,7 @@ impl Engine {
         contexts: &[EntityRef],
     ) -> Result<QueryResult, EngineError> {
         let tz = self.device_zone();
-        let schedule = self.day_schedule(db)?;
+        let schedule = Self::day_schedule(db)?;
         let (today, _, day_end_ms) = self.planner_day_at(&schedule, now_ms)?;
         let window_end = day_end_ms.saturating_add(PREFILTER_SLACK_MS);
 
@@ -251,7 +250,7 @@ impl Engine {
     ) -> Result<(u32, bool), EngineError> {
         let moved =
             |v: Option<&SunriseTime>| v.is_some_and(|v| v.resolve_in(from) != v.resolve_in(to));
-        let schedule = self.day_schedule(db)?;
+        let schedule = Self::day_schedule(db)?;
         let stale_after_days = self.stale_after_days(db)?;
         let now = super::ids::ms_to_ts(i64::try_from(now_ms).unwrap_or(i64::MAX));
         let late_moved = |t: &sunrise_domain::Task| {
@@ -292,7 +291,6 @@ impl Engine {
     /// by how many open dependents finishing the task would release, then by id
     /// so the result is deterministic.
     pub(super) fn query_actionable(
-        &self,
         db: &Db,
         stream: Option<EntityRef>,
         limit: u32,
@@ -336,7 +334,8 @@ impl Engine {
             EntityKind::Routine => {
                 let rt = read_routine(db.conn(), r.bytes())?
                     .ok_or_else(|| EngineError::NotFound(format!("routine {r}")))?;
-                let rt = self.streak_now(rt, self.clock.now_ms());
+                let shifts = super::shift::keyed_shifts(db.conn())?;
+                let rt = self.streak_now(rt, &shifts, self.clock.now_ms());
                 Ok(QueryResult::Routine(Box::new(rt)))
             }
             EntityKind::Block => {
@@ -359,6 +358,18 @@ impl Engine {
                 let v = super::saved_view::read_saved_view(db.conn(), r.bytes())?
                     .ok_or_else(|| EngineError::NotFound(format!("saved view {r}")))?;
                 Ok(QueryResult::SavedViews(vec![v]))
+            }
+            // The one place, deleted or not, in the list shape.
+            EntityKind::Place => {
+                let p = super::place::read_place(db.conn(), r.bytes())?
+                    .ok_or_else(|| EngineError::NotFound(format!("place {r}")))?;
+                Ok(QueryResult::Places(vec![p]))
+            }
+            // The one shift, deleted or not, in the list shape.
+            EntityKind::Shift => {
+                let s = super::shift::read_shift(db.conn(), r.bytes())?
+                    .ok_or_else(|| EngineError::NotFound(format!("shift {r}")))?;
+                Ok(QueryResult::Shifts(vec![s]))
             }
             _ => Err(EngineError::Invalid(format!(
                 "EntityById not supported for kind {:?}",
@@ -399,11 +410,21 @@ impl Engine {
             "SELECT d.device_id, d.nickname, d.platform, r.device_id IS NOT NULL,
                     b.device_id IS NOT NULL,
                     d.identity_id IS NOT NULL AND d.identity_id = ?1,
-                    d.admitted_after_revocation
+                    d.admitted_after_revocation,
+                    coalesce(r.by_authority, 0)
              FROM devices d
              LEFT JOIN device_revocations r ON r.device_id = d.device_id
              LEFT JOIN device_read_bounds b ON b.device_id = d.device_id",
         )?;
+        // `withdrawable` is a live claim of this device's own on the row's
+        // device, each pair read at its head as the fold reads it (ADR-0056
+        // §2): its ordinary pair, or its authority pair where this device
+        // holds the head's `ID_S_priv` and so can sign the withdrawal
+        // (ADR-0058 §6).
+        let me = self.keychain.device_id();
+        let own = super::revocation_withdraw::OwnClaims::read(db.conn(), &head, &me)?;
+        let signs =
+            self.keychain.can_rotate_identity() && head.identity_id == self.keychain.identity_id();
         let rows = stmt.query_map(params![&head.identity_id[..]], |row| {
             let blob: Vec<u8> = row.get(0)?;
             let mut a = [0u8; 16];
@@ -417,6 +438,9 @@ impl Engine {
                 read_bounded: row.get(4)?,
                 current: row.get(5)?,
                 admitted_after_revocation: row.get(6)?,
+                revoked_by_authority: row.get(7)?,
+                withdrawable: own.ordinary.contains(&blob)
+                    || (signs && own.authority.contains(&blob)),
             })
         })?;
         let mut out = Vec::new();

@@ -248,6 +248,64 @@ fn routines_are_created_edited_skipped_and_deleted() {
         .success());
 }
 
+/// A typed rule this build cannot expand would be saved as a routine that
+/// never fires, so create and edit refuse it, naming the `BYSETPOS` spelling
+/// of an ordinal `BYDAY`, and nothing is written.
+#[test]
+fn routines_refuse_a_typed_rule_they_cannot_expand() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let refused = |args: &[&str]| {
+        let out = run_in(v, args);
+        assert!(
+            !out.status.success(),
+            "`sunrise {}` succeeded",
+            args.join(" ")
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+
+    let err = refused(&[
+        "routines",
+        "create",
+        "Standup",
+        "--rule",
+        "FREQ=MONTHLY;BYDAY=1MO",
+    ]);
+    assert!(err.contains("BYDAY=MO;BYSETPOS=1"), "{err}");
+    let err = refused(&[
+        "routines",
+        "create",
+        "Standup",
+        "--rule",
+        "RRULE:FREQ=WEEKLY;BYDAY=XX",
+    ]);
+    assert!(err.contains("BYDAY: XX"), "{err}");
+    assert!(!ok(v, &["routines"]).contains("Standup"));
+
+    ok(
+        v,
+        &[
+            "routines",
+            "create",
+            "Review",
+            "--rule",
+            "FREQ=WEEKLY;BYDAY=MO",
+        ],
+    );
+    let err = refused(&[
+        "routines",
+        "edit",
+        "Review",
+        "--rule",
+        "FREQ=MONTHLY;BYDAY=1MO",
+    ]);
+    assert!(err.contains("BYSETPOS"), "{err}");
+    // The edit is refused whole: the stored rule is the one created.
+    let shown = ok(v, &["routines", "--json"]);
+    assert!(shown.contains(r#""rule":"every week on Mo""#), "{shown}");
+}
+
 #[test]
 fn blocks_are_created_moved_bound_and_merged() {
     let dir = tempfile::tempdir().unwrap();
@@ -306,6 +364,10 @@ fn a_saved_view_is_recalled_by_name_and_preferences_round_trip() {
     assert!(ok(v, &["views"]).contains("papers"));
     let recalled = ok(v, &["views", "apply", "papers"]);
     assert!(recalled.contains("Renew passport") && !recalled.contains("Email Sara"));
+    // A view of Upcoming (#1229) recalls the Upcoming screen, over this
+    // device's own span.
+    ok(v, &["views", "save", "soon", "upcoming"]);
+    assert_eq!(ok(v, &["views", "apply", "soon"]), ok(v, &["upcoming"]));
     assert!(!run_in(v, &["views", "save", "x", "nowhere"])
         .status
         .success());
@@ -627,6 +689,7 @@ fn vault_for_the_json_table(v: &Path) -> (String, String) {
     let file = v.join("lease.txt");
     std::fs::write(&file, b"the lease").unwrap();
     ok(v, &["attachment", "add", &first, file.to_str().unwrap()]);
+    ok(v, &["shift", "start", "Trip", "--zone", "Asia/Tokyo"]);
     (first, second)
 }
 
@@ -641,6 +704,7 @@ type JsonObject = (
 
 const PLAIN: &[&str] = &[];
 const WITH_LATENESS: &[&str] = &["lateness"];
+const TRIAGE_ROW: &[&str] = &["lateness", "hard_violation"];
 
 const JSON_OBJECTS: &[JsonObject] = &[
     (
@@ -657,8 +721,8 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (&["views", "apply", "loose"], "/0", TASK, PLAIN),
     (&["move", FIRST, "after", SECOND], "/0", TASK, PLAIN),
     (&["show", FIRST], "", TASK, WITH_LATENESS),
-    (&["triage"], "/0", TASK, WITH_LATENESS),
-    (&["triage", "list"], "/0", TASK, WITH_LATENESS),
+    (&["triage"], "/0", TASK, TRIAGE_ROW),
+    (&["triage", "list"], "/0", TASK, TRIAGE_ROW),
     (
         &["search", "bank"],
         "",
@@ -732,13 +796,33 @@ const JSON_OBJECTS: &[JsonObject] = &[
         "{id, title, rule, next_ms, paused, streak}",
         PLAIN,
     ),
+    (&["shift", "status"], "", "{shift, away}", PLAIN),
+    (
+        &["shift", "status"],
+        "/shift",
+        "{id, name, starts_ms, ends_ms, zone, place, primary_streams, primary_contexts}",
+        PLAIN,
+    ),
+    (
+        &["shift", "status"],
+        "/away",
+        "{window: {start_ms, end_ms}, missed: [{routine, key, at_ms}], deadlines_passed, \
+             captured}",
+        PLAIN,
+    ),
+    (
+        &["shift", "status"],
+        "/away/window",
+        "{start_ms, end_ms}",
+        PLAIN,
+    ),
     (&["blocks", "tomorrow"], "/0", BLOCK, PLAIN),
     (&["blocks", "tomorrow"], "/0/starts_at", TIME, PLAIN),
     (
         &["devices"],
         "/0",
         "{id, nickname, platform, this_device, revoked, read_bounded, current, \
-             admitted_after_revocation}",
+             admitted_after_revocation, revoked_by_authority, withdrawable}",
         PLAIN,
     ),
     (
@@ -1240,4 +1324,113 @@ fn a_task_can_belong_to_no_stream_and_a_stream_delete_rehomes_it() {
     assert!(json_of(v, &["streams"])
         .as_array()
         .is_some_and(Vec::is_empty));
+}
+
+/// `shift start`, `shift status` and `shift end` (ADR-0073 §7), each its own
+/// process: a shift started inside another is in force until it ends, and
+/// the outer one again after it; ending one prints what it gathered; undo
+/// reverses an end; a zone the tzdb does not know and an end with nothing in
+/// force are refused.
+#[test]
+fn a_shift_is_started_shown_ended_and_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    assert_eq!(ok(v, &["shift", "status"]).trim(), "No shift is in force.");
+    let none = json_of(v, &["shift", "status"]);
+    assert_eq!(
+        none,
+        serde_json::json!({ "shift": null, "away": null }),
+        "no shift, no summary"
+    );
+
+    let trip = first_id(&ok(
+        v,
+        &["shift", "start", "Travel:", "Tokyo", "--zone", "Asia/Tokyo"],
+    ));
+    assert!(trip.starts_with("shf_"), "{trip}");
+    let status = json_of(v, &["shift", "status"]);
+    assert_eq!(status["shift"]["id"], trip.as_str());
+    assert_eq!(status["shift"]["name"], "Travel: Tokyo");
+    assert_eq!(status["shift"]["zone"], "Asia/Tokyo");
+    assert_eq!(status["shift"]["ends_ms"], serde_json::Value::Null);
+
+    // A conference inside the trip takes over, and says the trip is still
+    // running underneath.
+    let out = run_in(v, &["shift", "start", "Conference"]);
+    assert!(out.status.success());
+    let conference = first_id(&String::from_utf8_lossy(&out.stdout));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("“Travel: Tokyo” is still running"),
+        "{stderr}"
+    );
+    let captured = first_id(&ok(v, &["capture", "Buy an adapter"]));
+    let text = ok(v, &["shift", "status"]);
+    assert!(
+        text.starts_with(&format!("{conference}  Conference")),
+        "{text}"
+    );
+    assert!(text.contains("until   until ended"), "{text}");
+    assert!(text.contains("While you were away"), "{text}");
+    assert!(
+        text.contains(&format!("{captured}  Buy an adapter")),
+        "{text}"
+    );
+    let away = &json_of(v, &["shift", "status"])["away"];
+    assert_eq!(away["captured"], serde_json::json!([captured]));
+
+    // Ending the conference prints its summary and leaves the trip in force.
+    let ended = ok(v, &["shift", "end"]);
+    assert!(
+        ended.starts_with(&format!("{conference}  ended “Conference”")),
+        "{ended}"
+    );
+    assert!(ended.contains(&captured), "{ended}");
+    assert_eq!(
+        json_of(v, &["shift", "status"])["shift"]["id"],
+        trip.as_str()
+    );
+
+    ok(v, &["shift", "end"]);
+    assert_eq!(ok(v, &["shift", "status"]).trim(), "No shift is in force.");
+    let undid = ok(v, &["undo"]);
+    assert!(undid.contains("end shift “Travel: Tokyo”"), "{undid}");
+    assert_eq!(
+        json_of(v, &["shift", "status"])["shift"]["id"],
+        trip.as_str()
+    );
+    ok(v, &["shift", "end"]);
+
+    let refused = run_in(v, &["shift", "end"]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("no shift is in force"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    let bad_zone = run_in(v, &["shift", "start", "Mars", "--zone", "Mars/Olympus"]);
+    assert!(!bad_zone.status.success());
+    assert!(String::from_utf8_lossy(&bad_zone.stderr).contains("Mars/Olympus"));
+    for args in [
+        &["shift", "start"][..],
+        &["shift", "start", "--zone", "Asia/Tokyo"],
+        &["shift", "start", "Trip", "--zone"],
+        &[
+            "shift",
+            "start",
+            "Trip",
+            "--place",
+            "tsk_01J0000000000000000000000",
+        ],
+        &["shift"],
+        &["shift", "end", "now"],
+        &["shift", "pause"],
+    ] {
+        assert!(
+            !run_in(v, args).status.success(),
+            "`sunrise {}` is refused",
+            args.join(" ")
+        );
+    }
+    assert_eq!(ok(v, &["shift", "status"]).trim(), "No shift is in force.");
 }

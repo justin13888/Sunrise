@@ -221,10 +221,26 @@ if [ "$(uname)" = Darwin ] && [ -z "${CC_wasm32_unknown_unknown:-}" ]; then
   export CC_wasm32_unknown_unknown="$llvm/clang" AR_wasm32_unknown_unknown="$llvm/llvm-ar"
 fi
 cargo build -p sunrise-core-wasm --target wasm32-unknown-unknown --release
-cargo install --quiet --locked wasm-bindgen-cli --version 0.2.127 --root target/tools
+cargo install --quiet --locked wasm-bindgen-cli --version 0.2.130 --root target/tools
 target/tools/bin/wasm-bindgen --target web --no-typescript \
   --out-dir apps/web/public/wasm \
   target/wasm32-unknown-unknown/release/sunrise_core_wasm.wasm
+'''
+
+# The web client in a headless browser (#1257): the built page, the real
+# `core.worker.ts`, the bundle `web-wasm` just built, and real OPFS together.
+# `apps/web/playwright.config.ts` builds the app and serves it with `vite
+# preview`; the specs are `apps/web/e2e/*.e2e.ts`. `playwright install` is a
+# no-op once the pinned Chromium is in Playwright's cache, and fetches it
+# otherwise. CI's `web-e2e` job runs the same three steps.
+[tasks.web-e2e]
+description = "Build the web core bundle, then run the browser specs against the built app"
+depends = ["web-wasm"]
+run = '''
+set -euo pipefail
+cd apps/web
+bunx playwright install chromium
+bun run e2e
 '''
 
 # `--all-targets` is load-bearing beyond "run the tests in the tree", and the
@@ -251,7 +267,7 @@ run = "cargo test --workspace --all-targets"
 description = "Two CLI vaults against a real relay, through the real sunrise binary"
 run = [
   "cargo build -p sunrise-cli --bin sunrise --features test-cheap-kdf",
-  "cargo test -p sunrise-e2e --test cli_two_vaults --test cli_traveller --test cli_pair_relay --test cli_day_schedule --test cli_snapshot_catchup --test cli_recover_trimmed --test cli_recover_rotated --test cli_optional_stream --test cli_lateness --test cli_triage --test cli_routine_series --test cli_notifications --test cli_settle_outage -- --include-ignored",
+  "cargo test -p sunrise-e2e --test cli_two_vaults --test cli_traveller --test cli_pair_relay --test cli_day_schedule --test cli_snapshot_catchup --test cli_recover_trimmed --test cli_recover_rotated --test cli_optional_stream --test cli_lateness --test cli_triage --test cli_routine_series --test cli_notifications --test cli_settle_outage --test cli_vault_lock_contention -- --include-ignored",
 ]
 
 # The log-event and log-field gate, on its own, with the build it reads from in
@@ -273,7 +289,7 @@ run = [
 
 # `rust-test` under cargo-nextest and `.config/nextest.toml` (#958): a per-test
 # timeout that kills a hung test and names it, and at most four `sunrise-e2e`
-# scenarios at once. Opt-in; `rust-test`, the pre-push hook and CI are
+# scenarios at once. Opt-in; `rust-test` and CI are
 # unchanged. `--all-targets` for the same reason as in `rust-test`. nextest
 # cannot run doc tests, so the second step runs them through `rust-doctest`.
 #
@@ -288,15 +304,15 @@ run = [
   "mise run rust-doctest",
 ]
 
-# What the pre-push hook runs instead of `rust-test` and `test`: only the tests
-# the push can affect (#953). `.github/scripts/prepush-scope.py` says which,
+# Only the tests a push can affect (#953), run by hand: the pre-push hook runs
+# no test suite since #1117. `.github/scripts/prepush-scope.py` says which,
 # and why, from the files the push changes: the changed crates and every crate
 # depending on one (`cargo metadata`), and the crates whose sources name a
 # changed file. A change to the workspace manifest, `Cargo.lock`, `.cargo/`,
 # `rust-toolchain*` or `clippy.toml` runs `rust-test` whole. A scoped run still
 # runs the `event_catalog` gate at full coverage, through `log-fields`, before
 # the crates it picked. `SUNRISE_FULL_PREPUSH=1` runs everything, as
-# `mise run pre-push` and CI always do.
+# `mise run pre-push` and CI on `master` always do.
 [tasks.rust-test-changed]
 description = "Run the Rust tests the pushed changes can affect"
 run = '''
@@ -726,7 +742,9 @@ description = "Reject a backticked path:line#symbol citation that points at noth
 # `crates/<name>/`. A `../` path has one reading and a dangling one fails; a
 # bare filename has as many readings as there are directories, so it is
 # declined, counted and listable with `--list-unanchored` rather than guessed
-# at. The extension set is closed, or `task.update` reads as a path.
+# at — except a bare `name.rs:N` no anchor claims, whose line nothing could
+# check, which fails; write the repository path. The extension set is closed,
+# or `task.update` reads as a path.
 #
 # A citation may also name the item it means —
 # `crates/sunrise-core/src/engine/sync.rs:702#is_revoked` — and that form,
@@ -1163,8 +1181,14 @@ while kill -0 "$boot_pid" 2>/dev/null; do
 done
 wait "$boot_pid"
 echo "built in $((built_at - boot_started))s; waited $((SECONDS - built_at))s more for $ios_sim to finish booting"
+# Under a throwaway loopback relay, so `RestoreFromCodeUITests` runs instead
+# of skipping (#1242). The wrapper starts `sunrise-server` with a fresh data
+# directory, hands its URL to the runner as `TEST_RUNNER_SUNRISE_UI_TEST_RELAY`,
+# and stops it when `xcodebuild` ends, pass or fail; see the script for why
+# every run needs a relay of its own. CI sets `SUNRISE_UI_TEST_RELAY_BIN` to the
+# binary `apple-xcframework` built; here the wrapper builds it with cargo.
 status=0
-xcodebuild test-without-building \\
+../../tools/apple-ui-test-relay.sh xcodebuild test-without-building \\
   -project Sunrise.xcodeproj \\
   -scheme SunriseiOS \\
   -destination "platform=iOS Simulator,id=$udid,arch=arm64" \\
@@ -1218,7 +1242,10 @@ xcodegen generate --quiet
 # Its own scheme, not `-only-testing` on `Sunrise`: that flag cannot select
 # a testable the scheme has skipped, and asking it to made this task fail
 # before it built anything.
-xcodebuild test \\
+#
+# Under a throwaway loopback relay, as in `ios-app`, so
+# `RestoreFromCodeUITests` runs instead of skipping (#1242).
+../../tools/apple-ui-test-relay.sh xcodebuild test \\
   -project Sunrise.xcodeproj \\
   -scheme SunriseUITests \\
   -destination 'platform=macOS,arch=arm64' \\
@@ -1449,6 +1476,13 @@ mkdir -p out/shots
 cd apps/apple
 xcodegen generate --quiet
 
+# A walk that records an assertion failure still finishes (it sets
+# `continueAfterFailure`), and its images are what show the failure. So a
+# non-zero `xcodebuild` is noted rather than allowed to end the task: the other
+# platform still runs, every result bundle that was written is exported, and
+# the task exits non-zero at the end, naming the walks that failed.
+failed=""
+
 # `SunriseUITests` has a scheme of its own because the target is
 # `skipped: true` in `Sunrise` — see the note on `macos-uitest`.
 xcodebuild test \\
@@ -1457,27 +1491,44 @@ xcodebuild test \\
   -destination 'platform=macOS,arch=arm64' \\
   -only-testing:SunriseUITests/ScreenshotWalkTests \\
   -resultBundlePath "$root/out/shots/macos.xcresult" \\
-  -quiet
+  -quiet || failed="$failed macos"
 
+# `ios_sim_udid`, when the caller sets it, names the one device to test on:
+# `tools/screenshots/readme.sh` pins a device's status bar and appearance
+# before this runs, and `name=` alone may land on another runtime's device of
+# the same name.
+ios_device="name=$ios_sim"
+if [ -n "${ios_sim_udid:-}" ]; then
+  ios_device="id=$ios_sim_udid"
+fi
 xcodebuild test \\
   -project Sunrise.xcodeproj \\
   -scheme SunriseiOS \\
-  -destination "platform=iOS Simulator,name=$ios_sim" \\
+  -destination "platform=iOS Simulator,$ios_device" \\
   -only-testing:SunriseiOSUITests/ScreenshotWalkTests \\
   -resultBundlePath "$root/out/shots/ios.xcresult" \\
   -quiet \\
-  CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=-
+  CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- || failed="$failed ios"
 
 cd "$root"
 # The attachments come out under generated filenames; the manifest carries the
 # names the tests set. A directory of UUIDs is not a design review.
+# A build failure writes no result bundle, so there is nothing to export.
 for platform in macos ios; do
+  if [ ! -d "out/shots/$platform.xcresult" ]; then
+    echo "no result bundle for $platform; nothing to export" >&2
+    continue
+  fi
   xcrun xcresulttool export attachments \\
     --path "out/shots/$platform.xcresult" \\
     --output-path "out/shots/$platform" >/dev/null
   .github/scripts/name-shots.py "out/shots/$platform"
 done
 echo "out/shots/macos/*.png and out/shots/ios/*.png"
+if [ -n "$failed" ]; then
+  echo "the walk failed on:$failed; see out/shots/<platform>.xcresult" >&2
+  exit 1
+fi
 """
 
 # --- Mutation testing ---
@@ -1874,11 +1925,16 @@ run = [
   "mise run rust-clippy",
 ]
 
+# An explicit opt-in, not what the hook runs: the hook's fast checks plus both
+# test suites whole, which CI runs on `master` rather than on a pull request
+# (#1117).
 [tasks.pre-push]
-description = "Everything the pre-push hook can run, with both test suites whole"
+description = "Opt-in full local run: the pre-push hook's checks plus both test suites whole"
 run = [
   "mise run ci",
   "mise run typecheck",
+  "mise run rust-fmt-check",
+  "mise run rust-clippy-workspace",
   "mise run test",
   "mise run rust-test",
 ]

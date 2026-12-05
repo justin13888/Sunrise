@@ -21,7 +21,12 @@ acyclic across devices (§Dependencies).
 > **Amended** by [ADR-0051](../11-adr/0051-places.md) (the `at_place`
 > dimension) and [`../10-cross-cutting/time.md`](../10-cross-cutting/time.md)
 > (evaluation zone, wrapping windows, re-evaluation on a zone change).
-> Implementation is tracked in [#333](https://github.com/justin13888/Sunrise/issues/333) and [#339](https://github.com/justin13888/Sunrise/issues/339).
+> [#333](https://github.com/justin13888/Sunrise/issues/333) delivered the
+> dependency cycle rule, wrapping windows and re-evaluation on a zone change.
+> [#339](https://github.com/justin13888/Sunrise/issues/339) delivered place
+> evaluation and in-memory presence ([`places.md`](./places.md));
+> [#1128](https://github.com/justin13888/Sunrise/issues/1128) delivered the
+> `at_place` dimension.
 
 ## Fields
 
@@ -101,8 +106,10 @@ One rule, on every write path:
   too, so the drop is shown as refused and the diff is not committable
   ([`../08-features/planner.md`](../08-features/planner.md) §Severity).
 - An existing task that comes to violate a `hard` constraint **without** a write
-  (the reader's zone changed, or a concurrent edit landed) is **flagged**, in
-  views and in the triage queue, and never moved automatically. Generating a
+  (the reader's zone changed, or a concurrent edit landed) is **flagged in the
+  triage queue**, which recomputes the violation on every read in the reader's
+  zone, and never moved automatically. No other read recomputes it, so Today,
+  the lists and the task detail do not flag it. Generating a
   routine occurrence is not a user write: an occurrence whose key violates a
   `hard` constraint is still generated and flagged
   ([`routines-and-recurrence.md`](./routines-and-recurrence.md) §Scheduling
@@ -181,8 +188,10 @@ resolve_cycles(edges) -> (dag, suppressed):
   written. If a later edit removes an edge that was part of the cycle, the
   suppressed edge revives on every replica, because the function is re-run over
   the new state.
-- **Visible.** Each suppressed edge is reported to views as a dependency
-  conflict on both tasks, with an action to remove it (a normal OR-set remove):
+- **Visible.** Each suppressed edge is reported to views as one dependency
+  conflict on the task whose `blocked_by` holds it, listing the loop it would
+  close, and asking for the conflicts of any task on that loop returns it.
+  Removing any edge of the loop (a normal OR-set remove) ends it:
   `Query::Conflicts` class `dependency_cycle`
   ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) D18).
 
@@ -230,15 +239,43 @@ SQL; evaluation happens in Rust. See
 
 ## Status in the tree
 
-- `TimeOfDayRange` rejects `start ≥ end`, so no window wraps
+- A window wraps when `end` is before `start`, and `start == end` is refused
   (`crates/sunrise-domain/src/constraint/mod.rs#TimeOfDayRange`).
-- Constraints are checked once at write time in the device zone and never
-  re-evaluated (`crates/sunrise-core/src/engine/task.rs#check_schedule_constraints`).
-- There is no `at_place` dimension
-  (`crates/sunrise-domain/src/constraint/mod.rs#ScheduleConstraint`).
-- A suppressed edge is reported as one `dependency_cycle` conflict on the task
-  that holds it, listing the loop; asking for either task's conflicts returns
-  it. Search's `is:blocked` still reads the raw sets.
+- Every write path checks `hard` constraints in the reader's zone
+  (`crates/sunrise-core/src/engine/task.rs#check_schedule_constraints`). A
+  reported zone change re-evaluates the open planned tasks in the new zone and
+  lists those that now break one in `TimeZoneChange::hard_violations`
+  (`crates/sunrise-core/src/engine/task.rs#hard_constraint_violations`). A
+  routine occurrence generated against one carries
+  `hard_constraint_violated`.
+- `Query::Triage` recomputes the violation on every read, in the reader's
+  zone now (`crates/sunrise-core/src/engine/task.rs#breaks_hard_constraint`):
+  an open, unarchived `todo` or `in_progress` task whose plan breaks a `hard`
+  constraint is in the queue whatever its lateness, flagged
+  `TriageRow::hard_violation`, ahead of every unflagged row
+  (`crates/sunrise-core/src/engine/triage.rs`). A Keep does not clear the
+  flag; a re-plan inside the window, a completion or a drop does. A paused
+  stream and a lapsed routine occurrence hide it from the queue as they hide
+  lateness. The Apple app's triage row says so
+  (`apps/apple/Sunrise/Views/TriageView.swift`), and so does the CLI's
+  `triage list`, as a `hard_violation` column in text and a `hard_violation`
+  key in JSON (`crates/sunrise-cli/src/cmd/triage.rs`). The triage queue is
+  the only read that flags it (§Hard and soft).
+- `at_place` (`DOC_SCHEMA_V` 26,
+  `crates/sunrise-domain/src/constraint/mod.rs#ScheduleConstraint`) is
+  validated as 1..=8 distinct `plc_` refs and never joins the time kind key,
+  so `list_violations` and `violations_by_severity` never read it. A task's
+  place requirement is every ref of every constraint that names one, `hard`
+  when any of those constraints is
+  (`crates/sunrise-domain/src/place.rs#TaskPlaceReq`), evaluated by
+  `Core::here_now` and `Core::place_requirements`
+  (`crates/sunrise-core/src/core/place.rs`). It needs no feature: a build
+  before 26 keeps it as an unknown field, which restricts nothing.
+- The cycle rule is `sunrise_domain::resolve_cycles`
+  (`crates/sunrise-domain/src/deps.rs#resolve_cycles`), applied at read time
+  over the dependency index
+  (`crates/sunrise-core/src/engine/task.rs#resolved_dependencies`) by every
+  dependency read, search's `is:blocked` and `has:dependency` included.
 
 ## See also
 

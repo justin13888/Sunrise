@@ -44,7 +44,7 @@ Server production work (P4) runs alongside P2–P3, because it shares no code wi
 Open pull requests first, then security and correctness defects in shipped
 behaviour, then the gates that keep them fixed.
 
-1. Revocation soundness: [#411](https://github.com/justin13888/Sunrise/issues/411).
+1. Revocation soundness: [#1167](https://github.com/justin13888/Sunrise/issues/1167).
 2. Apple session and Keychain: [#258](https://github.com/justin13888/Sunrise/issues/258).
 3. Correctness defects in shipped behaviour: [#515](https://github.com/justin13888/Sunrise/issues/515), [#898](https://github.com/justin13888/Sunrise/issues/898), [#838](https://github.com/justin13888/Sunrise/issues/838), [#520](https://github.com/justin13888/Sunrise/issues/520), [#928](https://github.com/justin13888/Sunrise/issues/928), [#807](https://github.com/justin13888/Sunrise/issues/807), [#890](https://github.com/justin13888/Sunrise/issues/890).
 4. Gates and test adequacy: [#304](https://github.com/justin13888/Sunrise/issues/304), [#271](https://github.com/justin13888/Sunrise/issues/271), [#497](https://github.com/justin13888/Sunrise/issues/497), [#518](https://github.com/justin13888/Sunrise/issues/518), [#757](https://github.com/justin13888/Sunrise/issues/757), [#770](https://github.com/justin13888/Sunrise/issues/770), [#761](https://github.com/justin13888/Sunrise/issues/761), [#762](https://github.com/justin13888/Sunrise/issues/762),
@@ -67,7 +67,7 @@ in [`02-domain/schema-versioning.md`](./02-domain/schema-versioning.md) and
 [`04-storage/migrations.md`](./04-storage/migrations.md).
 
 1. [#441](https://github.com/justin13888/Sunrise/issues/441) Rebuild the projection from the local op log, and give the apps a path to it and to account recovery.
-2. [#383](https://github.com/justin13888/Sunrise/issues/383) Revocation withdrawal, now that unknown op kinds are parked.
+2. [#383](https://github.com/justin13888/Sunrise/issues/383) Revocation withdrawal, now that unknown op kinds are parked. Its relay half is [#1238](https://github.com/justin13888/Sunrise/issues/1238) (the route and transport call) and [#1299](https://github.com/justin13888/Sunrise/issues/1299) (the client queue that drives them, built; telling the user where it stands is [#1315](https://github.com/justin13888/Sunrise/issues/1315), built, and showing a later refusal on the device row is [#1332](https://github.com/justin13888/Sunrise/issues/1332), built), the identity-signed withdrawal [#1239](https://github.com/justin13888/Sunrise/issues/1239) (built), and the Apple device list's offer [#1240](https://github.com/justin13888/Sunrise/issues/1240).
 3. [#454](https://github.com/justin13888/Sunrise/issues/454) Identity-signed authority revocations, behind the feature gate.
 
 ## P2 — Domain model
@@ -111,7 +111,6 @@ Specified in [`10-cross-cutting/time.md`](./10-cross-cutting/time.md),
 12. [#465](https://github.com/justin13888/Sunrise/issues/465) Pairing by a typed six-digit code, for a device with no camera.
 13. [#353](https://github.com/justin13888/Sunrise/issues/353) Accessibility audit.
 14. [#373](https://github.com/justin13888/Sunrise/issues/373) macOS and iOS screenshots at the top of the README.
-15. [#1087](https://github.com/justin13888/Sunrise/issues/1087) Feedback motion on the Apple clients, through the motion tokens. A boredom screen and stress-relief tools are non-goals ([ADR-0072](./11-adr/0072-delight-is-functional-motion-on-the-shared-tokens.md)).
 
 ## P4 — Server production
 
@@ -124,7 +123,7 @@ the metric catalogue.
 
 ## P5 — Phone parity
 
-1. [#376](https://github.com/justin13888/Sunrise/issues/376) The rest of the widgets: Lock Screen capture, the Stream tile, and macOS reach measured on a signed build. Next Up has shipped.
+1. [#1116](https://github.com/justin13888/Sunrise/issues/1116) macOS widget reach, measured on a Developer ID build. Next Up, Quick Capture and the Stream tile are built.
 2. [#377](https://github.com/justin13888/Sunrise/issues/377) The iOS widget extension signed with its own provisioning profile and App Group.
 3. [#507](https://github.com/justin13888/Sunrise/issues/507) `mise run apple-app` on the merged iOS system surfaces.
 4. [#941](https://github.com/justin13888/Sunrise/issues/941) The calendar on the menu bar, widgets, Lock Screen and watch.

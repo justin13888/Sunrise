@@ -41,6 +41,24 @@
 //!   supports. It is read as the latest op per device, so a device that
 //!   upgrades replaces what it said before.
 //!
+//! [`ShareGrantOpPayload`] arrives at `DOC_SCHEMA_V = 32`: the account's
+//! record of one Stream shared with one Person, carrying the sealed viewer
+//! grant and the recipient key a rotation re-seals the next epoch to
+//! (`docs/03-crypto/sharing-with-others.md`).
+//!
+//! [`ShareRevokePayload`] and [`ShareDeclinePayload`] arrive at
+//! `DOC_SCHEMA_V = 33`, with `ShareGrantOpPayload::reseal`: the account's
+//! record that a share ended, by the owner's revocation or the recipient's
+//! decline, and which grants only carry a share forward.
+//! [`ShareResealRequestPayload`] arrives beside them: a device without
+//! `ID_S_priv` that minted an epoch names the shares its re-seal would have
+//! reached, so a holder re-seals it to those and no others.
+//!
+//! [`StreamWriterCertPayload`] and [`StreamShareGrantPayload`] arrive at
+//! `DOC_SCHEMA_V = 34`, and are the two control families logged in a shared
+//! Stream's own log rather than the vault-meta stream: a device's cert, and a
+//! re-sealed grant, for a recipient that reads only that Stream (ADR-0076).
+//!
 //! These are **not** entities. They have no row, no LWW stamp and no
 //! materialization: `inner_op`'s `OpEffect::Control` variant exists so the
 //! compiler cannot route one into the entity materializer, where the `_ =>`
@@ -179,6 +197,94 @@ pub struct DeviceRevokePayload {
     pub revoked_device_id: [u8; 16],
     /// Why.
     pub reason_code: RevokeReason,
+}
+
+/// A device is no longer a member, **on the account identity's word**
+/// (ADR-0058 §2, `DOC_SCHEMA_V = 23`).
+///
+/// The same claim as [`DeviceRevokePayload`], signed by the `ID_S_priv` of
+/// the identity it names. The revocation fold reads it as an *authority* row
+/// when `identity_id` is the head of the identity chain at that fold and
+/// `identity_sig` verifies under the head's `ID_S_pub`; otherwise it folds as
+/// an ordinary revocation from its sender. The signature covers
+/// [`sunrise_crypto::RevocationClaim`], which takes the sender and the HLC
+/// from the authenticated envelope rather than from this payload, so it
+/// cannot be lifted into another device's op or re-dated.
+///
+/// A new op kind rather than a field on `DeviceRevoke`: an older build
+/// ignores an unknown field and would fold the op as ordinary, which gates it
+/// differently, and the two builds would converge on different registers
+/// (ADR-0056 §Alternatives (d)). It is emitted only into a vault that
+/// requires `core.revoke_authority` ([`crate::feature`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRevokeByIdentityPayload {
+    /// The device being revoked.
+    #[serde(with = "serde_bytes")]
+    pub revoked_device_id: [u8; 16],
+    /// Why.
+    pub reason_code: RevokeReason,
+    /// The identity that signs, `identity_id_from_pub(ID_S_pub)`.
+    #[serde(with = "serde_bytes")]
+    pub identity_id: [u8; 16],
+    /// `Ed25519(ID_S_priv, "sunrise.device_revoke.identity.v1" ||
+    /// BLAKE3(canonical_cbor(claim)))`.
+    #[serde(with = "serde_bytes")]
+    pub identity_sig: [u8; 64],
+}
+
+/// The sender **withdraws its own revocation** of a device (ADR-0056 §2,
+/// `DOC_SCHEMA_V = 28`).
+///
+/// It names only the target: the sender is the authenticated envelope's, so
+/// the op can withdraw nothing but its author's own claim, and that is the
+/// whole of its authority (ADR-0056 §3). The ledger stores it as a row of the
+/// same `(sender, revoked_device_id)` pair as the sender's ordinary
+/// revocations, and the fold reads each pair's greatest-stamped row: a pair
+/// whose head is a withdrawal is inert, and a later revocation makes it live
+/// again. On a tie the revocation wins.
+///
+/// A new op kind rather than a reason or a field on `DeviceRevoke`, because an
+/// older build would read either as a revocation and fold the opposite of what
+/// its author meant (ADR-0056 §Alternatives (d)). It is emitted only into a
+/// vault that requires `core.revoke_withdraw` ([`crate::feature`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRevokeWithdrawPayload {
+    /// The device whose revocation by the sender is withdrawn.
+    #[serde(with = "serde_bytes")]
+    pub revoked_device_id: [u8; 16],
+}
+
+/// The account identity **withdraws its own revocation** of a device
+/// (ADR-0058 §6, `DOC_SCHEMA_V = 30`).
+///
+/// [`DeviceRevokeWithdrawPayload`] signed the way
+/// [`DeviceRevokeByIdentityPayload`] is: by the `ID_S_priv` of the identity it
+/// names, over [`sunrise_crypto::WithdrawalClaim`], which takes the sender and
+/// the HLC from the authenticated envelope. The ledger stores it as a row of
+/// the sender's **authority** pair, the pair its identity-signed revocations
+/// sit in, and the fold lets it withdraw that pair only while it verifies
+/// under the head of the identity chain. It never reaches a sender's ordinary
+/// pair, so the identity cannot withdraw a revocation a device made
+/// (ADR-0056 §Alternatives (b)).
+///
+/// A new op kind rather than an optional signature on
+/// `DeviceRevokeWithdraw`: an older build would ignore the field and fold the
+/// op as a withdrawal of the sender's ordinary pair, leaving the authority
+/// pair live while every newer build withdrew it (ADR-0056 §Alternatives
+/// (d)). It is emitted only into a vault that requires
+/// `core.revoke_withdraw_authority` ([`crate::feature`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRevokeWithdrawByIdentityPayload {
+    /// The device whose authority revocation by the sender is withdrawn.
+    #[serde(with = "serde_bytes")]
+    pub revoked_device_id: [u8; 16],
+    /// The identity that signs, `identity_id_from_pub(ID_S_pub)`.
+    #[serde(with = "serde_bytes")]
+    pub identity_id: [u8; 16],
+    /// `Ed25519(ID_S_priv, "sunrise.device_revoke_withdraw.identity.v1" ||
+    /// BLAKE3(canonical_cbor(claim)))`.
+    #[serde(with = "serde_bytes")]
+    pub identity_sig: [u8; 64],
 }
 
 /// One surviving device's re-issued [`DeviceCert`], signed by the **new**
@@ -345,6 +451,176 @@ pub struct DeviceFeaturesPayload {
     pub unknown: sunrise_domain::Unknowns,
 }
 
+/// One Stream shared with one Person, as the owner's account records it
+/// (`docs/03-crypto/sharing-with-others.md`, `DOC_SCHEMA_V = 32`).
+///
+/// `grant` is a [`sunrise_crypto::ShareGrant`] in its own canonical encoding:
+/// the Stream key of one epoch, HPKE-sealed to the recipient identity's
+/// `ID_D_pub` and signed by the granting account identity's `ID_S_priv`. This
+/// op is the account's record of it, sealed on the vault-meta stream like
+/// every control op, so the recipient never reads it here; the grant reaches
+/// the recipient beside the relay viewer grant's claim token (ADR-0074).
+///
+/// The op carries what the grant does not and a later rotation needs:
+/// `recipient_id_d_pub`, the key a re-seal of the next epoch is sealed to, and
+/// `person`, the Person the owner shared with. The grant names the recipient
+/// only by identity id, which a re-seal cannot seal to.
+///
+/// The receiver stores it whatever it says; the share fold
+/// (`engine::share_grant`) reads the grant and believes it only where it
+/// decodes, names a Person, and verifies under an identity on the account's
+/// chain, from a sender whose reads are not bounded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShareGrantOpPayload {
+    /// The Person the Stream is shared with: a `per_` ref whose
+    /// `identity_id` is the grant's recipient.
+    pub person: sunrise_id::EntityRef,
+    /// The recipient identity's `ID_D_pub`, which every re-seal is sealed to.
+    #[serde(with = "serde_bytes")]
+    pub recipient_id_d_pub: [u8; 32],
+    /// The canonical [`sunrise_crypto::ShareGrant`], at most
+    /// [`sunrise_crypto::MAX_SHARE_GRANT_BYTES`].
+    #[serde(with = "serde_bytes")]
+    pub grant: Vec<u8>,
+    /// This grant carries a share forward to a later epoch, as a rotation or
+    /// a backfill re-seals it, rather than sharing the Stream anew
+    /// (`DOC_SCHEMA_V = 33`). Absent on the wire when false, so a fresh
+    /// grant encodes as it did at 32. A re-seal never revives a share a
+    /// `ShareRevoke` or `ShareDecline` ended; only a fresh grant does.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub reseal: bool,
+    /// Fields this build does not know, kept byte for byte.
+    #[serde(flatten)]
+    pub unknown: sunrise_domain::Unknowns,
+}
+
+/// The owner's account ends one share: `stream_id` is no longer shared with
+/// `recipient_identity_id` (`docs/03-crypto/sharing-with-others.md`
+/// §Revoking access, `DOC_SCHEMA_V = 33`).
+///
+/// The op ends every grant of that recipient the sender's replica had logged
+/// before it. The emitter rotates the Stream key beside it, and that
+/// rotation's re-seal, and every later one, leaves the recipient out. Only a
+/// fresh `ShareGrant` logged after it shares the Stream with them again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShareRevokePayload {
+    /// The Stream no longer shared.
+    #[serde(with = "serde_bytes")]
+    pub stream_id: [u8; 16],
+    /// The recipient identity the share was sealed to.
+    #[serde(with = "serde_bytes")]
+    pub recipient_identity_id: [u8; 16],
+    /// When the owner revoked, on the emitting device's clock: the cutoff a
+    /// recipient discards later ops at.
+    pub effective_at_ms: u64,
+    /// Fields this build does not know, kept byte for byte.
+    #[serde(flatten)]
+    pub unknown: sunrise_domain::Unknowns,
+}
+
+/// The owner's account records that a recipient declined one share
+/// (`docs/03-crypto/sharing-with-others.md` §Granting access step 7,
+/// `DOC_SCHEMA_V = 33`).
+///
+/// It ends the share as a [`ShareRevokePayload`] does, with no rotation of
+/// its own: the recipient chose not to read. The recipient's decline reaches
+/// the owner out of band, as the grant reached the recipient; this op is the
+/// owner account's record of it, so every owner device stops re-sealing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShareDeclinePayload {
+    /// The Stream the recipient declined.
+    #[serde(with = "serde_bytes")]
+    pub stream_id: [u8; 16],
+    /// The recipient identity that declined.
+    #[serde(with = "serde_bytes")]
+    pub recipient_identity_id: [u8; 16],
+    /// When the decline was recorded, on the recording device's clock.
+    pub declined_at_ms: u64,
+    /// Fields this build does not know, kept byte for byte.
+    #[serde(flatten)]
+    pub unknown: sunrise_domain::Unknowns,
+}
+
+/// A device without `ID_S_priv` minted `(stream_id, epoch)` and could not
+/// re-seal it, and asks a device that holds `ID_S_priv` to re-seal it to
+/// `recipients` (`docs/03-crypto/sharing-with-others.md` §Revoking access,
+/// `DOC_SCHEMA_V = 33`).
+///
+/// `recipients` is the share fold on the minting device when it minted: the
+/// shares its own re-seal would have reached. A holder re-seals the epoch to
+/// no one else, so a share the minter knew had ended is never re-sealed by a
+/// holder that has not yet applied the end.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShareResealRequestPayload {
+    /// The Stream whose epoch was minted.
+    #[serde(with = "serde_bytes")]
+    pub stream_id: [u8; 16],
+    /// The epoch minted.
+    pub epoch: u32,
+    /// `BLAKE3.derive_key("sunrise.stream_key_id.v1", stream_key, 8)` of the
+    /// key minted, as a `KeyEnvelope` carries it: which of two keys minted
+    /// at the same epoch is meant.
+    #[serde(with = "serde_bytes")]
+    pub key_id: [u8; 8],
+    /// The recipients the minter's re-seal would have reached.
+    pub recipients: Vec<ResealRecipient>,
+    /// Fields this build does not know, kept byte for byte.
+    #[serde(flatten)]
+    pub unknown: sunrise_domain::Unknowns,
+}
+
+/// One recipient a [`ShareResealRequestPayload`] names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResealRecipient {
+    /// The recipient identity whose share was in force.
+    #[serde(with = "serde_bytes")]
+    pub identity_id: [u8; 16],
+}
+
+/// One device's identity-signed cert, logged in a shared Stream's own log so
+/// a recipient that reads none of the account's vault-meta log can verify
+/// the device's ops there (ADR-0076 §1, `DOC_SCHEMA_V = 34`).
+///
+/// Logged per `(Stream, epoch, device)`: a recipient holds only the epochs it
+/// was sealed. Any device of the account may log any device's cert, because
+/// the identity's signature over it, not the envelope's, is what a recipient
+/// checks. The account's own replicas store nothing from it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StreamWriterCertPayload {
+    /// The canonical-CBOR `DeviceCert`.
+    #[serde(with = "serde_bytes")]
+    pub cert: Vec<u8>,
+    /// The account's identity chain record, genesis first
+    /// (`sunrise_crypto::IdentityChain`), as the emitter folded it.
+    #[serde(with = "serde_bytes")]
+    pub chain: Vec<u8>,
+    /// Fields this build does not know, kept byte for byte.
+    #[serde(flatten)]
+    pub unknown: sunrise_domain::Unknowns,
+}
+
+/// A re-sealed share grant, logged in the shared Stream's own log under the
+/// epoch the share's previous grant sealed, so its recipient reads the next
+/// epoch from the channel it already reads (ADR-0076 §2,
+/// `DOC_SCHEMA_V = 34`).
+///
+/// A copy of a re-seal `ShareGrant` op's `grant`, logged beside it. The
+/// recipient checks it as it checks the grant its link carried, against the
+/// identity that signed it, which `chain` must hold beside the granter's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StreamShareGrantPayload {
+    /// The canonical [`sunrise_crypto::ShareGrant`], at most
+    /// [`sunrise_crypto::MAX_SHARE_GRANT_BYTES`].
+    #[serde(with = "serde_bytes")]
+    pub grant: Vec<u8>,
+    /// The account's identity chain record, genesis first.
+    #[serde(with = "serde_bytes")]
+    pub chain: Vec<u8>,
+    /// Fields this build does not know, kept byte for byte.
+    #[serde(flatten)]
+    pub unknown: sunrise_domain::Unknowns,
+}
+
 // The payloads above, and the two `inner_op` keeps beside the op family it
 // defines, described field by field for the canonical document schema
 // (`crate::doc_schema`). A field or variant added to one of these types and
@@ -376,6 +652,20 @@ sunrise_id::describe_value_types! {
             revoked_device_id: [u8; 16];
             reason_code: RevokeReason;
         }
+        DeviceRevokeByIdentityPayload {
+            revoked_device_id: [u8; 16];
+            reason_code: RevokeReason;
+            identity_id: [u8; 16];
+            identity_sig: [u8; 64];
+        }
+        DeviceRevokeWithdrawPayload {
+            revoked_device_id: [u8; 16];
+        }
+        DeviceRevokeWithdrawByIdentityPayload {
+            revoked_device_id: [u8; 16];
+            identity_id: [u8; 16];
+            identity_sig: [u8; 64];
+        }
         RosterEntry {
             cert: Vec<u8>;
         }
@@ -400,6 +690,45 @@ sunrise_id::describe_value_types! {
         }
         DeviceFeaturesPayload {
             features: Vec<String>;
+            ..unknown
+        }
+        ShareGrantOpPayload {
+            person: EntityRef;
+            recipient_id_d_pub: [u8; 32];
+            grant: Vec<u8>;
+            reseal: bool;
+            ..unknown
+        }
+        ShareRevokePayload {
+            stream_id: [u8; 16];
+            recipient_identity_id: [u8; 16];
+            effective_at_ms: u64;
+            ..unknown
+        }
+        ShareDeclinePayload {
+            stream_id: [u8; 16];
+            recipient_identity_id: [u8; 16];
+            declined_at_ms: u64;
+            ..unknown
+        }
+        ShareResealRequestPayload {
+            stream_id: [u8; 16];
+            epoch: u32;
+            key_id: [u8; 8];
+            recipients: Vec<ResealRecipient>;
+            ..unknown
+        }
+        ResealRecipient {
+            identity_id: [u8; 16];
+        }
+        StreamWriterCertPayload {
+            cert: Vec<u8>;
+            chain: Vec<u8>;
+            ..unknown
+        }
+        StreamShareGrantPayload {
+            grant: Vec<u8>;
+            chain: Vec<u8>;
             ..unknown
         }
         PatchPayload {
@@ -473,6 +802,15 @@ op_payloads! {
     StreamDigest(StreamDigestPayload),
     VaultRequires(VaultRequiresPayload),
     DeviceFeatures(DeviceFeaturesPayload),
+    DeviceRevokeByIdentity(DeviceRevokeByIdentityPayload),
+    DeviceRevokeWithdraw(DeviceRevokeWithdrawPayload),
+    DeviceRevokeWithdrawByIdentity(DeviceRevokeWithdrawByIdentityPayload),
+    ShareGrant(ShareGrantOpPayload),
+    ShareRevoke(ShareRevokePayload),
+    ShareDecline(ShareDeclinePayload),
+    ShareResealRequest(ShareResealRequestPayload),
+    StreamWriterCert(StreamWriterCertPayload),
+    StreamShareGrant(StreamShareGrantPayload),
 }
 
 #[cfg(test)]
@@ -542,6 +880,32 @@ mod tests {
             },
             &[],
         );
+        assert_wire_names(
+            "DeviceRevokeByIdentityPayload",
+            &DeviceRevokeByIdentityPayload {
+                revoked_device_id: [6u8; 16],
+                reason_code: RevokeReason::Stolen,
+                identity_id: [7u8; 16],
+                identity_sig: [8u8; 64],
+            },
+            &[],
+        );
+        assert_wire_names(
+            "DeviceRevokeWithdrawPayload",
+            &DeviceRevokeWithdrawPayload {
+                revoked_device_id: [9u8; 16],
+            },
+            &[],
+        );
+        assert_wire_names(
+            "DeviceRevokeWithdrawByIdentityPayload",
+            &DeviceRevokeWithdrawByIdentityPayload {
+                revoked_device_id: [9u8; 16],
+                identity_id: [7u8; 16],
+                identity_sig: [8u8; 64],
+            },
+            &[],
+        );
         let t = a_transition();
         assert_wire_names("IdentityTransitionPayload", &t, &[]);
         assert_wire_names("RosterEntry", &t.roster[0], &[]);
@@ -558,6 +922,17 @@ mod tests {
             "DeviceFeaturesPayload",
             &DeviceFeaturesPayload {
                 features: Vec::new(),
+                unknown: Unknowns::new(),
+            },
+            &[],
+        );
+        assert_wire_names(
+            "ShareGrantOpPayload",
+            &ShareGrantOpPayload {
+                person: EntityRef::new(sunrise_id::EntityKind::Person, [1u8; 16]),
+                recipient_id_d_pub: [2u8; 32],
+                grant: vec![3u8; 4],
+                reseal: true,
                 unknown: Unknowns::new(),
             },
             &[],
@@ -587,17 +962,92 @@ mod tests {
         );
     }
 
-    /// Every described record is reached by the wire test above.
+    /// The share families' records, beside the test above.
+    #[test]
+    fn share_payload_records_write_their_described_names() {
+        assert_wire_names(
+            "ShareGrantOpPayload",
+            &ShareGrantOpPayload {
+                person: EntityRef::new(sunrise_id::EntityKind::Person, [1u8; 16]),
+                recipient_id_d_pub: [2u8; 32],
+                grant: vec![3u8; 4],
+                reseal: false,
+                unknown: Unknowns::new(),
+            },
+            &["reseal"],
+        );
+        assert_wire_names(
+            "ShareRevokePayload",
+            &ShareRevokePayload {
+                stream_id: [1u8; 16],
+                recipient_identity_id: [2u8; 16],
+                effective_at_ms: 3,
+                unknown: Unknowns::new(),
+            },
+            &[],
+        );
+        assert_wire_names(
+            "ShareDeclinePayload",
+            &ShareDeclinePayload {
+                stream_id: [1u8; 16],
+                recipient_identity_id: [2u8; 16],
+                declined_at_ms: 3,
+                unknown: Unknowns::new(),
+            },
+            &[],
+        );
+        let request = ShareResealRequestPayload {
+            stream_id: [1u8; 16],
+            epoch: 2,
+            key_id: [3u8; 8],
+            recipients: vec![ResealRecipient {
+                identity_id: [4u8; 16],
+            }],
+            unknown: Unknowns::new(),
+        };
+        assert_wire_names("ShareResealRequestPayload", &request, &[]);
+        assert_wire_names("ResealRecipient", &request.recipients[0], &[]);
+        assert_wire_names(
+            "StreamWriterCertPayload",
+            &StreamWriterCertPayload {
+                cert: vec![1u8; 4],
+                chain: vec![2u8; 4],
+                unknown: Unknowns::new(),
+            },
+            &[],
+        );
+        assert_wire_names(
+            "StreamShareGrantPayload",
+            &StreamShareGrantPayload {
+                grant: vec![1u8; 4],
+                chain: vec![2u8; 4],
+                unknown: Unknowns::new(),
+            },
+            &[],
+        );
+    }
+
+    /// Every described record is reached by the wire tests above.
     #[test]
     fn every_described_payload_record_is_checked_on_the_wire() {
         let checked = [
             "KeyEnvelopePayload",
             "DeviceRevokePayload",
+            "DeviceRevokeByIdentityPayload",
+            "DeviceRevokeWithdrawPayload",
+            "DeviceRevokeWithdrawByIdentityPayload",
             "IdentityTransitionPayload",
             "RosterEntry",
             "KeyShare",
             "VaultRequiresPayload",
             "DeviceFeaturesPayload",
+            "ShareGrantOpPayload",
+            "ShareRevokePayload",
+            "ShareDeclinePayload",
+            "ShareResealRequestPayload",
+            "ResealRecipient",
+            "StreamWriterCertPayload",
+            "StreamShareGrantPayload",
             "PatchPayload",
             "GroupWire",
             "StreamDigestPayload",

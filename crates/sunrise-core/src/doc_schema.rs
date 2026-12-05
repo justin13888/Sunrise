@@ -99,9 +99,10 @@ fn lossless_enums() -> Vec<(&'static str, Vec<&'static str>, Option<&'static str
     use sunrise_domain::routine::RoutineCatchupPolicy;
     use sunrise_domain::rrule::{Frequency, Weekday};
     use sunrise_domain::saved_view::{LatenessPart, ViewKind, ViewSort, WindowField};
+    use sunrise_domain::shift::ShiftPolicy;
     use sunrise_domain::stream::{StreamColor, StreamReviewCadence};
     use sunrise_domain::task::TaskState;
-    use sunrise_domain::Energy;
+    use sunrise_domain::{BlockKind, BlockSource, Energy};
 
     macro_rules! spellings {
         ($ty:ty) => {
@@ -120,6 +121,8 @@ fn lossless_enums() -> Vec<(&'static str, Vec<&'static str>, Option<&'static str
     }
 
     vec![
+        with_fallback!("BlockKind", BlockKind),
+        without_fallback!("BlockSource", BlockSource),
         with_fallback!("ConstraintSeverity", ConstraintSeverity),
         with_fallback!("Energy", Energy),
         with_fallback!("FocusKind", FocusKind),
@@ -127,6 +130,7 @@ fn lossless_enums() -> Vec<(&'static str, Vec<&'static str>, Option<&'static str
         with_fallback!("InterruptionReason", InterruptionReason),
         without_fallback!("LatenessPart", LatenessPart),
         with_fallback!("RoutineCatchupPolicy", RoutineCatchupPolicy),
+        with_fallback!("ShiftPolicy", ShiftPolicy),
         with_fallback!("StreamColor", StreamColor),
         with_fallback!("StreamReviewCadence", StreamReviewCadence),
         with_fallback!("TaskState", TaskState),

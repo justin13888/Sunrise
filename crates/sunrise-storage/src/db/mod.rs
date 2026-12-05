@@ -29,7 +29,6 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-pub use cipher::ensure_cipher_ready;
 use schema::Schema;
 
 use rusqlite::{Connection, OpenFlags};
@@ -231,6 +230,55 @@ impl Db {
         })
     }
 
+    /// Create the directory a database at `path` is to be opened in, with
+    /// every directory above it that is missing: [`Self::open`] creates the
+    /// file and not the folder, so a database a vault keeps in a folder of
+    /// its own beside `vault.db` needs this first.
+    ///
+    /// # Errors
+    /// The I/O error creating a directory returned.
+    pub fn create_parent_dir(path: &Path) -> std::io::Result<()> {
+        match path.parent() {
+            Some(dir) => std::fs::create_dir_all(dir),
+            None => Ok(()),
+        }
+    }
+
+    /// Delete the database at `path`, with the `-wal` and `-shm` files
+    /// SQLite keeps beside it. A file that is not there is not an error. The
+    /// caller holds no connection on it.
+    ///
+    /// # Errors
+    /// The first I/O error deleting one of the three returned; the others
+    /// are deleted all the same.
+    pub fn remove_files(path: &Path) -> std::io::Result<()> {
+        let mut first = Ok(());
+        for suffix in ["", "-wal", "-shm"] {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            match std::fs::remove_file(PathBuf::from(file)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound && first.is_ok() => {
+                    first = Err(e);
+                }
+                _ => {}
+            }
+        }
+        first
+    }
+
+    /// Delete the directory at `dir` and everything under it, as a store a
+    /// vault keeps in a folder of its own beside its databases is dropped.
+    /// A directory that is not there is not an error.
+    ///
+    /// # Errors
+    /// The I/O error removing it returned.
+    pub fn remove_dir(dir: &Path) -> std::io::Result<()> {
+        match std::fs::remove_dir_all(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     /// Open an in-memory DB (used by tests and for non-persisted vaults).
     ///
     /// Checked like [`Self::open`], and never backed up: there is no file to
@@ -241,6 +289,38 @@ impl Db {
         Self::apply_pragmas(&conn)?;
         Self::quick_check(&conn, false)?;
         Self::ensure_schema(&mut conn, None, false)?;
+        Ok(Self {
+            conn,
+            path: None,
+            taken_backup: None,
+            created: true,
+        })
+    }
+
+    /// Open an in-memory DB holding a page-for-page copy of `template`.
+    ///
+    /// For callers that open many throwaway vaults, chiefly test suites:
+    /// [`Self::open_memory`] runs every migration from version 0, and SQLite
+    /// re-parses the whole schema as each migration's DDL runs, so a test
+    /// that builds a vault per proptest case spends most of its time there
+    /// (issue #1203). Migrate one vault with [`Self::open_memory`] and copy
+    /// it through SQLite's backup API instead; the copy is keyed with
+    /// `vault_root` and runs under the same pragmas, and starts from whatever
+    /// `template` holds, schema and rows alike.
+    ///
+    /// `template` must be keyed with `vault_root`: SQLCipher refuses to copy
+    /// pages between databases under different keys. Like
+    /// [`Self::open_memory`], the result is never backed up.
+    pub fn open_memory_copy(template: &Self, vault_root: &VaultRootKey) -> Result<Self, DbError> {
+        let mut conn = Connection::open_in_memory()?;
+        Self::apply_sqlcipher_key(&conn, vault_root)?;
+        Self::apply_pragmas(&conn)?;
+        // Every page in one step: nothing else holds either connection.
+        rusqlite::backup::Backup::new(&template.conn, &mut conn)?.run_to_completion(
+            i32::MAX,
+            std::time::Duration::ZERO,
+            None,
+        )?;
         Ok(Self {
             conn,
             path: None,

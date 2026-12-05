@@ -70,7 +70,7 @@ use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Flo
 use super::groups::event_of;
 use super::merge::{dump_stream_state, join_stream_state, to_sql};
 use super::oplog::upsert_sync_cursor;
-use super::{Engine, EngineError};
+use super::{Engine, EngineError, LogKeys, ShareKeys};
 use crate::bytes::hex_short;
 use crate::events::DomainEvent;
 
@@ -285,6 +285,49 @@ impl Record {
         out.sort_by_key(|(k, _)| as_u64(k));
         out
     }
+
+    /// Steps 2 and 3 of the module docs: the signature verifies under
+    /// `d_s_pub`, and the digest is the digest of the frontier, sorted.
+    fn verify(&self, d_s_pub: &[u8; 32]) -> Result<(), EngineError> {
+        if !verify_ed25519(d_s_pub, &bound(SIG_CONTEXT, &self.through(9))?, &self.sig) {
+            return Err(invalid("bad signature"));
+        }
+        let frontier: Vec<FrontierEntry> =
+            self.entries.iter().map(|e| e.frontier_entry()).collect();
+        let sorted = frontier.windows(2).all(|w| w[0].device_id < w[1].device_id);
+        if !sorted || stream_digest(&self.stream_id, &frontier) != self.digest {
+            return Err(invalid("the digest is not the digest of the frontier"));
+        }
+        Ok(())
+    }
+
+    /// Step 4: the body, opened under the first of `keys` that opens it, as
+    /// its `doc_state` and its retained envelopes.
+    fn open_body(&self, keys: &[StreamKey]) -> Result<(Value, Vec<Vec<u8>>), EngineError> {
+        let aad = bound(AAD_CONTEXT, &self.through(8))?;
+        let body = keys
+            .iter()
+            .find_map(|k| aead_open_xchacha(&body_key(k), &self.nonce, &self.body, &aad).ok())
+            .ok_or_else(|| invalid("no key at this epoch opens the body"))?;
+        let body: Value =
+            sunrise_cbor::decode_canonical(&body).map_err(|_| invalid("body is not canonical"))?;
+        let body = body.as_map().ok_or_else(|| invalid("body"))?;
+        let part = |n: u64| {
+            body.iter()
+                .find(|(k, _)| as_u64(k) == Some(n))
+                .map(|(_, v)| v)
+                .ok_or_else(|| invalid("body field"))
+        };
+        let doc_state = part(1)?.clone();
+        let retained: Vec<Vec<u8>> = part(2)?
+            .as_array()
+            .ok_or_else(|| invalid("retained"))?
+            .iter()
+            .map(|v| v.as_bytes().cloned())
+            .collect::<Option<_>>()
+            .ok_or_else(|| invalid("retained op"))?;
+        Ok((doc_state, retained))
+    }
 }
 
 impl Engine {
@@ -319,6 +362,10 @@ impl Engine {
         Ok(record)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "its steps run in order over shared locals; splitting it is a refactor of its own"
+    )]
     fn snapshot_record(
         &self,
         tx: &Transaction<'_>,
@@ -506,19 +553,18 @@ impl Engine {
     /// it, or the carried cert once it verifies under an identity on this
     /// account's chain, as a self-published cert would.
     fn snapshot_signer(&self, db: &Db, rec: &Record) -> Result<[u8; 32], EngineError> {
-        let cert = match self.lookup_device_cert(db, &rec.generated_by)? {
-            Some(held) => DeviceCert::from_cbor(&held).map_err(|_| invalid("stored cert"))?,
-            None => {
-                let cert = DeviceCert::from_cbor(&rec.cert).map_err(|_| invalid("cert"))?;
-                let chain = self.chain_identities(db.conn())?;
-                if !chain
-                    .iter()
-                    .any(|(id, pk)| cert.verify_binding(pk, id).is_ok())
-                {
-                    return Err(invalid("the writer's cert verifies under no identity here"));
-                }
-                cert
+        let cert = if let Some(held) = Self::lookup_device_cert(db, &rec.generated_by)? {
+            DeviceCert::from_cbor(&held).map_err(|_| invalid("stored cert"))?
+        } else {
+            let cert = DeviceCert::from_cbor(&rec.cert).map_err(|_| invalid("cert"))?;
+            let chain = self.chain_identities(db.conn())?;
+            if !chain
+                .iter()
+                .any(|(id, pk)| cert.verify_binding(pk, id).is_ok())
+            {
+                return Err(invalid("the writer's cert verifies under no identity here"));
             }
+            cert
         };
         if cert.body.device_id != rec.generated_by {
             return Err(invalid("the cert names another device"));
@@ -544,6 +590,10 @@ impl Engine {
     /// [`EngineError::UnknownDevice`] when a carried op's writer has no cert
     /// here yet, in which case no floor rose and the record can be applied
     /// again; an error a carried op met on the receive path; storage failures.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "its steps run in order over shared locals; splitting it is a refactor of its own"
+    )]
     pub fn apply_snapshot(
         &self,
         db: &mut Db,
@@ -551,76 +601,19 @@ impl Engine {
     ) -> Result<(SnapshotApplied, Vec<DomainEvent>), EngineError> {
         let rec = parse(record)?;
         let d_s_pub = self.snapshot_signer(db, &rec)?;
-        if !verify_ed25519(&d_s_pub, &bound(SIG_CONTEXT, &rec.through(9))?, &rec.sig) {
-            return Err(invalid("bad signature"));
-        }
+        rec.verify(&d_s_pub)?;
         if self.is_revoked(db.conn(), &rec.generated_by)? {
             return Err(invalid("the writer is revoked"));
-        }
-        let frontier: Vec<FrontierEntry> = rec.entries.iter().map(|e| e.frontier_entry()).collect();
-        let sorted = frontier.windows(2).all(|w| w[0].device_id < w[1].device_id);
-        if !sorted || stream_digest(&rec.stream_id, &frontier) != rec.digest {
-            return Err(invalid("the digest is not the digest of the frontier"));
         }
         let keys = self.keychain.stream_keys_at(&rec.stream_id, rec.epoch);
         if keys.is_empty() {
             return Ok((SnapshotApplied::NoKey, Vec::new()));
         }
-        let aad = bound(AAD_CONTEXT, &rec.through(8))?;
-        let body = keys
-            .iter()
-            .find_map(|k| aead_open_xchacha(&body_key(k), &rec.nonce, &rec.body, &aad).ok())
-            .ok_or_else(|| invalid("no key at this epoch opens the body"))?;
-        let body: Value =
-            sunrise_cbor::decode_canonical(&body).map_err(|_| invalid("body is not canonical"))?;
-        let body = body.as_map().ok_or_else(|| invalid("body"))?;
-        let part = |n: u64| {
-            body.iter()
-                .find(|(k, _)| as_u64(k) == Some(n))
-                .map(|(_, v)| v)
-                .ok_or_else(|| invalid("body field"))
-        };
-        let doc_state = part(1)?.clone();
-        let retained: Vec<Vec<u8>> = part(2)?
-            .as_array()
-            .ok_or_else(|| invalid("retained"))?
-            .iter()
-            .map(|v| v.as_bytes().cloned())
-            .collect::<Option<_>>()
-            .ok_or_else(|| invalid("retained op"))?;
+        let (doc_state, retained) = rec.open_body(&keys)?;
 
         // 5. Against this replica's own history, and whether it adds anything.
         let now_ms = self.clock.now_ms();
-        let adds = in_tx(db, |tx| {
-            let mut adds = false;
-            for e in &rec.entries {
-                let held: i64 = tx
-                    .query_row(
-                        "SELECT last_applied_seq FROM sync_cursors
-                         WHERE stream_id = ?1 AND device_id = ?2",
-                        params![&rec.stream_id[..], &e.device[..]],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or(0);
-                let held = u64::try_from(held).unwrap_or(0);
-                if held < e.floor.seq {
-                    adds = true;
-                    continue;
-                }
-                if root_at(tx, &rec.stream_id, &e.device, e.floor.seq)?.is_none() {
-                    // A prefix from before migration 0034, not folded yet.
-                    fold_chain(tx, &rec.stream_id, &e.device, held, now_ms)?;
-                }
-                if root_at(tx, &rec.stream_id, &e.device, e.floor.seq)?
-                    .is_some_and(|r| r != e.floor.root)
-                {
-                    return Err(invalid("its frontier disagrees with this replica's chain"));
-                }
-            }
-            Ok(adds)
-        })?;
-        if !adds {
+        if !in_tx(db, |tx| adds(tx, &rec, now_ms))? {
             return Ok((SnapshotApplied::Covered, Vec::new()));
         }
         if let Some(max) = rec.entries.iter().map(|e| e.floor.hlc).max() {
@@ -680,48 +673,193 @@ impl Engine {
             return Ok((SnapshotApplied::Pending { missing }, events));
         }
 
-        let stream_id = rec.stream_id;
         let joined = in_tx(db, |tx| {
-            let entities = join_stream_state(tx, &doc_state)?;
-            for e in &rec.entries {
-                if raise_floor(tx, &stream_id, &e.device, &e.floor)? {
-                    settle_below_floor(tx, &stream_id, &e.device, &e.floor, now_ms)?;
-                }
-                upsert_sync_cursor(tx, &stream_id, &e.device, now_ms)?;
-            }
-            store(
-                tx,
-                &stream_id,
-                &rec.generated_by,
-                rec.generated_at_ms,
-                &rec.digest,
-                record,
-            )?;
-            events.extend(entities.iter().map(|t| DomainEvent::Updated(*t)));
-            // The join can bring the last members a held group was waiting
-            // for, as versions whose ops were compacted away.
-            events.extend(
-                self.complete_ready_groups(tx)?
-                    .into_iter()
-                    .map(|(t, e)| event_of(t, e)),
-            );
-            Ok(entities.len())
+            self.join_record(tx, LogKeys::Account, &rec, &doc_state, record, now_ms)
         })?;
+        events.extend(joined.1);
         tracing::info!(
             ev = "core.snapshot.applied",
-            stream_h = hex_short(&stream_id),
+            stream_h = hex_short(&rec.stream_id),
             sender_h = hex_short(&rec.generated_by),
             n_retained = retained.len(),
             "a snapshot was joined and the stream's floors rose to its frontier"
         );
         Ok((
             SnapshotApplied::Applied {
-                entities: joined,
+                entities: joined.0,
                 retained: retained.len(),
             },
             events,
         ))
     }
+
+    /// Join `rec`'s state, `doc_state`, into the vault `tx` writes, raise each
+    /// frontier device's floor and cursor to its entry, keep `record` as the
+    /// stream's latest, and fold every group the join completed, opened
+    /// under `keys`. Returns the entities re-projected and the events.
+    fn join_record(
+        &self,
+        tx: &Transaction<'_>,
+        keys: LogKeys<'_>,
+        rec: &Record,
+        doc_state: &Value,
+        record: &[u8],
+        now_ms: u64,
+    ) -> Result<(usize, Vec<DomainEvent>), EngineError> {
+        let stream_id = rec.stream_id;
+        let entities = join_stream_state(tx, doc_state)?;
+        for e in &rec.entries {
+            if raise_floor(tx, &stream_id, &e.device, &e.floor)? {
+                settle_below_floor(tx, &stream_id, &e.device, &e.floor, now_ms)?;
+            }
+            upsert_sync_cursor(tx, &stream_id, &e.device, now_ms)?;
+        }
+        store(
+            tx,
+            &stream_id,
+            &rec.generated_by,
+            rec.generated_at_ms,
+            &rec.digest,
+            record,
+        )?;
+        let mut events: Vec<DomainEvent> =
+            entities.iter().map(|t| DomainEvent::Updated(*t)).collect();
+        // The join can bring the last members a held group was waiting for,
+        // as versions whose ops were compacted away.
+        events.extend(
+            self.complete_ready_groups(tx, keys)?
+                .into_iter()
+                .map(|(t, e)| event_of(t, e)),
+        );
+        Ok((entities.len(), events))
+    }
+
+    /// Read the owner's snapshot record of a Stream shared with this account
+    /// under the share's `keys` (ADR-0074 §6): its outer fields, and its body
+    /// opened under the key held at its epoch. `Ok(None)` when no key is held
+    /// at that epoch.
+    ///
+    /// Nothing is verified yet but the AEAD tag: the writer's cert may be
+    /// among the retained ops the body carries, so the caller reads those
+    /// through the share's reader first and then joins the record with
+    /// [`Self::join_shared_snapshot`], which checks the signature.
+    ///
+    /// # Errors
+    /// [`EngineError::Invalid`] for a record that is malformed, or whose body
+    /// does not open under the held key.
+    pub(crate) fn open_shared_snapshot(
+        record: &[u8],
+        keys: &ShareKeys,
+    ) -> Result<Option<SharedSnapshot>, EngineError> {
+        let rec = parse(record)?;
+        let Some(key) = keys.keys.get(&rec.epoch) else {
+            return Ok(None);
+        };
+        let (doc_state, retained) = rec.open_body(std::slice::from_ref(key))?;
+        Ok(Some(SharedSnapshot {
+            rec,
+            doc_state,
+            retained,
+        }))
+    }
+
+    /// Join `snap`, read from `record` by [`Self::open_shared_snapshot`],
+    /// into a share's `replica`, as [`Self::apply_snapshot`] joins one into
+    /// the vault: the signature is checked under the writer `keys` believe,
+    /// the frontier against the replica's own chain, and the replica's floors
+    /// and cursors rise to it. Its held groups are completed under `keys`.
+    ///
+    /// `waiting` is how many of the retained ops the caller could not apply
+    /// yet and may still: while any is, nothing is joined and no floor rises
+    /// ([`SnapshotApplied::Pending`]). The owner's clock is not observed and
+    /// nothing is broadcast: the replica is read-only (ADR-0076 §3).
+    ///
+    /// # Errors
+    /// [`EngineError::UnknownDevice`] when the share believes no cert of its
+    /// writer; [`EngineError::Invalid`] for a forged record or one of a
+    /// history the replica's disagrees with; storage failures.
+    pub(crate) fn join_shared_snapshot(
+        &self,
+        replica: &mut Db,
+        keys: &ShareKeys,
+        snap: &SharedSnapshot,
+        record: &[u8],
+        waiting: usize,
+    ) -> Result<SnapshotApplied, EngineError> {
+        let rec = &snap.rec;
+        let d_s_pub = keys
+            .writers
+            .get(&rec.generated_by)
+            .ok_or(EngineError::UnknownDevice)?;
+        rec.verify(d_s_pub)?;
+        let now_ms = self.clock.now_ms();
+        if !in_tx(replica, |tx| adds(tx, rec, now_ms))? {
+            return Ok(SnapshotApplied::Covered);
+        }
+        if waiting > 0 {
+            return Ok(SnapshotApplied::Pending { missing: waiting });
+        }
+        let (entities, _) = in_tx(replica, |tx| {
+            self.join_record(
+                tx,
+                LogKeys::Share(keys),
+                rec,
+                &snap.doc_state,
+                record,
+                now_ms,
+            )
+        })?;
+        Ok(SnapshotApplied::Applied {
+            entities,
+            retained: snap.retained.len(),
+        })
+    }
+}
+
+/// A shared Stream's snapshot record, its body opened and its signature not
+/// yet checked ([`Engine::open_shared_snapshot`]).
+pub(crate) struct SharedSnapshot {
+    rec: Record,
+    doc_state: Value,
+    /// The ops the record carries whose effect is not in its state, verbatim.
+    pub(crate) retained: Vec<Vec<u8>>,
+}
+
+impl SharedSnapshot {
+    /// The Stream it is a snapshot of.
+    pub(crate) const fn stream_id(&self) -> [u8; 16] {
+        self.rec.stream_id
+    }
+}
+
+/// Step 5 of the module docs: whether `rec` holds anything the vault `tx`
+/// writes lacks, refusing one whose frontier disagrees with its own chain.
+fn adds(tx: &Transaction<'_>, rec: &Record, now_ms: u64) -> Result<bool, EngineError> {
+    let mut adds = false;
+    for e in &rec.entries {
+        let held: i64 = tx
+            .query_row(
+                "SELECT last_applied_seq FROM sync_cursors
+                 WHERE stream_id = ?1 AND device_id = ?2",
+                params![&rec.stream_id[..], &e.device[..]],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let held = u64::try_from(held).unwrap_or(0);
+        if held < e.floor.seq {
+            adds = true;
+            continue;
+        }
+        if root_at(tx, &rec.stream_id, &e.device, e.floor.seq)?.is_none() {
+            // A prefix from before migration 0034, not folded yet.
+            fold_chain(tx, &rec.stream_id, &e.device, held, now_ms)?;
+        }
+        if root_at(tx, &rec.stream_id, &e.device, e.floor.seq)?.is_some_and(|r| r != e.floor.root) {
+            return Err(invalid("its frontier disagrees with this replica's chain"));
+        }
+    }
+    Ok(adds)
 }
 
 /// Run `f` in one transaction, rolling it back on any error and carrying an

@@ -21,6 +21,14 @@ final class TaskListModel {
     private(set) var kind: TaskListKind
     private(set) var tasks: [TaskItem] = []
     private(set) var groups: [TodayGroup] = []
+    /// Upcoming's days and no-date groups, as the core composed them. Empty
+    /// for every other list.
+    private(set) var upcoming: [UpcomingSection] = []
+    /// The span the core answered Upcoming with: the one asked for, or the
+    /// device's preference.
+    private(set) var upcomingSpan: UInt32 = TaskListKind.upcomingSpans[0]
+    /// The device's civil today, as Upcoming's report gives it.
+    private(set) var upcomingToday: CivilDate = ""
     private(set) var names = NameBook()
     private(set) var nowMs: UInt64 = 0
     private(set) var errorMessage: String?
@@ -44,6 +52,9 @@ final class TaskListModel {
     /// ``FocusFilter``.
     private let focusFilter: FocusFilterStore
 
+    /// Rescheduling in Upcoming, planned by the core. Idle in every other list.
+    let upcomingPlanner: UpcomingPlanner
+
     init(
         bridge: CoreBridge,
         kind: TaskListKind = .todayAll,
@@ -54,6 +65,8 @@ final class TaskListModel {
         self.kind = kind
         self.orderImport = orderImport
         self.focusFilter = focusFilter
+        upcomingPlanner = UpcomingPlanner(bridge: bridge)
+        upcomingPlanner.afterWrite = { [weak self] in await self?.refresh() }
     }
 
     /// The streams a Focus filter has narrowed this list to, or `nil` when it
@@ -76,6 +89,7 @@ final class TaskListModel {
         guard kind.isWorthQuerying else {
             tasks = []
             groups = []
+            upcoming = []
             errorMessage = nil
             return
         }
@@ -84,6 +98,11 @@ final class TaskListModel {
             if case let .tasks(queried) = result, await importStoredOrder(into: queried) {
                 result = try await bridge.query(kind.query(nowMs: nowMs))
             }
+            if case let .upcoming(report) = result {
+                adopt(report)
+                return
+            }
+            upcoming = []
             guard case let .tasks(queried) = result else {
                 tasks = []
                 groups = []
@@ -101,6 +120,40 @@ final class TaskListModel {
             errorMessage = error.localizedDescription
         }
     }
+
+    /// Upcoming, as the core composed it. The rows the keyboard walks are its
+    /// tasks in screen order, each once; the Focus filter does not narrow it,
+    /// as it narrows only Today.
+    private func adopt(_ report: UpcomingReport) {
+        upcoming = UpcomingLayout.sections(of: report)
+        upcomingSpan = report.spanDays
+        upcomingToday = report.today
+        tasks = UpcomingLayout.tasks(in: upcoming)
+        groups = []
+        errorMessage = nil
+    }
+
+    /// Upcoming's chips: show `span` days. The span is the device's
+    /// `views.upcoming.span_days` preference, so the next Upcoming opened here
+    /// shows the same; a list opened at an explicit span moves to this one.
+    func setUpcomingSpan(_ span: UInt32) async {
+        guard case let .upcoming(asked) = kind else { return }
+        if asked != nil { kind = .upcoming(span: span) }
+        do {
+            _ = try await bridge.submit(.setPreference(
+                key: Self.upcomingSpanKey,
+                value: .uint(value: UInt64(span)),
+                target: .device
+            ))
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        await refresh()
+    }
+
+    /// The device-local preference Upcoming's span is kept in.
+    static let upcomingSpanKey = "views.upcoming.span_days"
 
     /// Write the order an earlier build kept for this list on this device
     /// into the vault, once; `true` when it wrote, so the caller re-reads.
@@ -226,6 +279,19 @@ final class TaskListModel {
         await run(.bindTask(block: block, task: task))
     }
 
+    /// **Calendar block → Task**: a block dropped on a task row binds the
+    /// task to it, or, when the task is bound to it already, unbinds it. The
+    /// same two commands the block editor sends, so the drop and the editor
+    /// cannot disagree about what binding means. An unbind from the whole
+    /// block: the row knows the block, not which of its events was dragged.
+    func toggleBinding(_ task: TaskItem, block: EntityRef) async {
+        if task.blocks.contains(block) {
+            await run(.unbindTask(block: block, task: task.id, occurrenceKey: nil))
+        } else {
+            await run(.bindTask(block: block, task: task.id))
+        }
+    }
+
     /// The command a drop of `moved` onto `target` would submit, or `nil`
     /// when it would change nothing.
     ///
@@ -245,10 +311,32 @@ final class TaskListModel {
     /// The list is re-read rather than patched here, so the one answer to
     /// "what order is this list in" stays the core's. `false` when nothing
     /// was submitted; see ``reorderCommand(_:before:)``.
+    ///
+    /// The rows the move placed are recorded with the import once the core
+    /// accepts it, and not before: a task has one place in every list that
+    /// holds it, and a list sharing one of them whose stored order has not
+    /// been imported yet would otherwise take this device's drag for another
+    /// device's arrangement and delete that order unwritten. See
+    /// ``ListOrderImport``.
     @discardableResult
     func reorder(_ moved: [EntityRef], before target: EntityRef) async -> Bool {
         guard let command = reorderCommand(moved, before: target) else { return false }
-        await run(command)
+        let orderImport = orderImport
+        await runAll([command]) { orderImport.recordPlaced($0) }
+        return true
+    }
+
+    /// **Drag-to-reorder** as a `List`'s own `onMove` reports it: the rows at
+    /// `source` land at `destination`, both offsets into ``tasks``. The same
+    /// `MoveTasks` write as ``reorder(_:before:)``, for iOS, where a row's
+    /// drop target never receives a drag another row of the same `List`
+    /// started (#1297). `false` when nothing was submitted.
+    @discardableResult
+    func move(from source: IndexSet, to destination: Int) async -> Bool {
+        guard kind.acceptsReordering,
+              let command = ListOrder.move(from: source, to: destination, in: tasks) else { return false }
+        let orderImport = orderImport
+        await runAll([command]) { orderImport.recordPlaced($0) }
         return true
     }
 
@@ -337,7 +425,13 @@ final class TaskListModel {
     /// leave a selection half-applied with nothing on screen to say which half
     /// — and the core takes each command in its own transaction, so what
     /// already landed has landed either way.
-    private func runAll(_ commands: [CoreCommand]) async {
+    ///
+    /// `accepted` sees each command the core took, before the re-read, so
+    /// whatever it records is in place when that re-read runs.
+    private func runAll(
+        _ commands: [CoreCommand],
+        accepted: (CoreCommand) -> Void = { _ in }
+    ) async {
         guard !commands.isEmpty else { return }
         var failure: String?
         for command in commands {
@@ -347,6 +441,7 @@ final class TaskListModel {
                 failure = error.localizedDescription
                 break
             }
+            accepted(command)
         }
         // The change stream will also fire; refreshing here means the row
         // updates on the click rather than one broadcast hop later. It runs

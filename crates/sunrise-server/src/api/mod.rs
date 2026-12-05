@@ -124,6 +124,7 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
             devices::register,
             devices::revoke,
             devices::revoke_by_vault_id,
+            devices::reinstate_by_vault_id,
             devices::push_tokens
         ])
         .mount(kynos::routes![
@@ -144,9 +145,16 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
             sync::events
         ])
         .mount(kynos::routes![
+            sync::grants::create,
+            sync::grants::claim,
+            sync::grants::list,
+            sync::grants::withdraw
+        ])
+        .mount(kynos::routes![
             pairing::send,
             pairing::receive,
-            pairing::abort
+            pairing::abort,
+            pairing::resolve
         ])
         .merge(operator_surface(config))
         // Who the client is. Empty, nothing a request says about its own
@@ -427,6 +435,7 @@ mod tests {
             "/api/v1/pairing/send",
             "/api/v1/pairing/receive",
             "/api/v1/pairing/abort",
+            "/api/v1/pairing/resolve",
         ] {
             assert!(
                 v["paths"].get(path).is_some(),

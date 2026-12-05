@@ -22,11 +22,12 @@
 // and only in type position.
 #[allow(unused_imports)]
 use crate::{
-    Attachment, Block, CborValue, Chunk, CompatTime, Context, Energy, FocusEnd, FocusKind,
-    FocusStart, Interruption, InterruptionReason, Note, NoteBody, Person, Preferences, RRule,
-    ReviewSnapshot, ReviewSnapshotStream, ReviewTotals, Routine, RoutineCatchupPolicy, SavedView,
-    ScheduleConstraint, StreakRow, Stream, StreamColor, StreamReviewCadence, SunriseTime, Task,
-    TaskState, TaskTemplate, Unknowns, ViewFilter, ViewKind, ViewSort,
+    Attachment, Block, BlockException, BlockKind, BlockSource, CborValue, Chunk, CompatTime,
+    Context, Energy, FocusEnd, FocusKind, FocusStart, Interruption, InterruptionReason, Note,
+    NoteBody, OccurrenceBinding, Person, Place, Preferences, RRule, ReviewSnapshot,
+    ReviewSnapshotStream, ReviewTotals, Routine, RoutineCatchupPolicy, SavedView,
+    ScheduleConstraint, Shift, ShiftPolicy, StreakRow, Stream, StreamColor, StreamReviewCadence,
+    SunriseTime, Task, TaskState, TaskTemplate, Unknowns, ViewFilter, ViewKind, ViewSort,
 };
 #[allow(unused_imports)]
 use jiff::Timestamp;
@@ -110,6 +111,7 @@ sunrise_id::describe_value_types! {
             time_of_day: Option<TimeOfDayRange>;
             days_of_week: WeekdaySet;
             date_range: Option<DateRange>;
+            at_place: Vec<EntityRef>;
             severity: ConstraintSeverity;
             ..unknown
         }
@@ -174,6 +176,15 @@ sunrise_id::describe_value_types! {
             to_days: Option<i32>;
             ..unknown
         }
+        BlockException {
+            cancelled: bool;
+            starts_at: Option<SunriseTime>;
+            ends_at: Option<SunriseTime>;
+            title: Option<String>;
+            location: Option<String>;
+            notes: Option<NoteBody>;
+            ..unknown
+        }
     ],
     newtypes: [
         NoteBody(Vec<u8>);
@@ -181,7 +192,9 @@ sunrise_id::describe_value_types! {
     aliases: [
         WeekdaySet = Vec<Weekday>;
     ],
-    tuples: [],
+    tuples: [
+        OccurrenceBinding(String, EntityRef);
+    ],
     variants: [
         SunriseTime "kind" {
             Instant as "instant" = { at: Timestamp; };
@@ -393,6 +406,7 @@ mod tests {
                 paused_until: None,
                 archived: false,
                 deleted: false,
+                shift_policy: ShiftPolicy::Pause,
                 unknown: Unknowns::new(),
             },
             &[
@@ -404,6 +418,7 @@ mod tests {
                 "forgivenesses_in_window",
                 "streak_keys",
                 "split_from",
+                "shift_policy",
             ],
         );
         assert_wire_names("TaskTemplate", &template(), &[]);
@@ -420,6 +435,32 @@ mod tests {
                 title_track_task: false,
                 tasks: BTreeSet::new(),
                 deleted: false,
+                kind: Some(BlockKind::Fixed),
+                rrule: Some(RRule {
+                    freq: Frequency::Daily,
+                    interval: 1,
+                    by_day: Vec::new(),
+                    by_month_day: Vec::new(),
+                    by_month: Vec::new(),
+                    by_set_pos: Vec::new(),
+                    count: None,
+                    until: None,
+                    wkst: None,
+                    unknown: Unknowns::new(),
+                }),
+                exceptions: BTreeMap::from([(
+                    "2026-03-04T09:00".to_owned(),
+                    BlockException::cancelled(),
+                )]),
+                split_from: Some(eref(EntityKind::Block, 2)),
+                location: Some("Room 4".into()),
+                notes: Some(NoteBody(b"n".to_vec())),
+                source: Some(BlockSource::ImportIcs),
+                external_id: Some("uid@example.com".into()),
+                occurrence_tasks: BTreeSet::from([OccurrenceBinding::new(
+                    "2026-03-05T09:00",
+                    eref(EntityKind::Task, 3),
+                )]),
                 unknown: Unknowns::new(),
             },
             &[],
@@ -593,6 +634,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn places_write_their_registered_names() {
+        assert_wire_names(
+            "Place",
+            &Place {
+                id: eref(EntityKind::Place, 1),
+                created_at: ts(),
+                updated_at: ts(),
+                name: "Home".into(),
+                lat_e7: 437_000_000,
+                lon_e7: -794_000_000,
+                radius_m: 150,
+                address_label: None,
+                deleted: false,
+                unknown: Unknowns::new(),
+            },
+            &["address_label"],
+        );
+    }
+
+    #[test]
+    fn shifts_write_their_registered_names() {
+        assert_wire_names(
+            "Shift",
+            &Shift {
+                id: eref(EntityKind::Shift, 1),
+                created_at: ts(),
+                updated_at: ts(),
+                name: "Travel: Tokyo".into(),
+                starts_at: ts(),
+                ends_at: None,
+                zone: None,
+                place: None,
+                primary_streams: BTreeSet::new(),
+                primary_contexts: BTreeSet::new(),
+                deleted: false,
+                unknown: Unknowns::new(),
+            },
+            &["ends_at", "zone", "place"],
+        );
+    }
+
     /// Every registered record is reached by one of the tests above.
     #[test]
     fn every_registered_record_is_checked_on_the_wire() {
@@ -612,6 +695,8 @@ mod tests {
             "ReviewSnapshot",
             "Preferences",
             "SavedView",
+            "Place",
+            "Shift",
         ];
         for r in ENTITIES.iter().flat_map(|e| e.records.iter()) {
             assert!(

@@ -14,7 +14,7 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-use super::ServerConfig;
+use super::{ServerConfig, StorageTable};
 
 // `file_tests` asserts that an unset key keeps the model's default, and reads
 // these through its `use super::*`. The loader itself names none of them: it
@@ -108,30 +108,6 @@ pub struct AuthTable {
     pub jwks_ttl_secs: Option<u64>,
 }
 
-/// The `[storage]` table.
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StorageTable {
-    /// Directory holding the SQLite database and the blob tree. Leaving it
-    /// unset keeps the ephemeral in-memory store, which is for tests only.
-    pub data_dir: Option<PathBuf>,
-    /// How long a SQLite statement waits on another connection's lock, in
-    /// milliseconds. Maps to [`ServerConfig::sqlite_busy_timeout_ms`].
-    pub busy_timeout_ms: Option<u64>,
-    /// [`ServerConfig::account_delete_grace_days`].
-    pub account_delete_grace_days: Option<u64>,
-    /// [`ServerConfig::gc_grace_days`].
-    pub gc_grace_days: Option<u64>,
-    /// [`ServerConfig::pending_upload_ttl_hours`].
-    pub pending_upload_ttl_hours: Option<u64>,
-    /// [`ServerConfig::maintenance_interval_secs`].
-    pub maintenance_interval_secs: Option<u64>,
-    /// [`ServerConfig::sqlite_encrypt`].
-    pub encrypt: Option<bool>,
-    /// [`ServerConfig::sqlite_key_file`].
-    pub key_file: Option<PathBuf>,
-}
-
 /// A parsed `sunrise.toml`.
 ///
 /// Every field is optional and overlays [`ServerConfig::default`], so a file
@@ -163,6 +139,9 @@ pub struct FileConfig {
     /// type. Absent, no trace is exported; written, `endpoint` is required and
     /// every other key defaults.
     pub observability: Option<super::ObservabilityConfig>,
+    /// The `[blobs]` table, deserialized straight into the model's type.
+    /// Absent, blobs stay on the filesystem under `[storage] data_dir`.
+    pub blobs: Option<super::BlobsConfig>,
 }
 
 impl FileConfig {
@@ -174,11 +153,8 @@ impl FileConfig {
         })
     }
 
-    /// Overlay this file onto `base`, returning the effective config.
-    ///
-    /// `data_dir` expands to both the SQLite path and the blob root, which is
-    /// the shape the doc promises operators; the two `ServerConfig` fields stay
-    /// separate because tests set them independently.
+    /// Overlay this file onto `base`, returning the effective config. The
+    /// `[storage]` table overlays itself: [`StorageTable::apply`].
     #[must_use]
     pub fn apply(self, mut base: ServerConfig) -> ServerConfig {
         if let Some(v) = self.server.listen {
@@ -205,6 +181,9 @@ impl FileConfig {
         if let Some(v) = self.observability {
             base.observability = Some(v);
         }
+        if let Some(v) = self.blobs {
+            base.blobs = v;
+        }
         if let Some(v) = self.auth.oidc_issuer {
             base.oidc_issuer = Some(v);
         }
@@ -227,32 +206,7 @@ impl FileConfig {
         if let Some(v) = self.auth.jwks_ttl_secs {
             base.jwks_default_ttl_secs = v;
         }
-        if let Some(dir) = self.storage.data_dir {
-            base.sqlite_path = Some(dir.join("sunrise.db"));
-            base.blob_root = Some(dir.join("blobs"));
-        }
-        if let Some(v) = self.storage.busy_timeout_ms {
-            base.sqlite_busy_timeout_ms = v;
-        }
-        if let Some(v) = self.storage.account_delete_grace_days {
-            base.account_delete_grace_days = v;
-        }
-        if let Some(v) = self.storage.gc_grace_days {
-            base.gc_grace_days = v;
-        }
-        if let Some(v) = self.storage.pending_upload_ttl_hours {
-            base.pending_upload_ttl_hours = v;
-        }
-        if let Some(v) = self.storage.maintenance_interval_secs {
-            base.maintenance_interval_secs = v;
-        }
-        if let Some(v) = self.storage.encrypt {
-            base.sqlite_encrypt = v;
-        }
-        if let Some(v) = self.storage.key_file {
-            base.sqlite_key_file = Some(v);
-        }
-        base
+        self.storage.apply(base)
     }
 }
 
@@ -524,6 +478,49 @@ mod file_tests {
                 "https://admin.example".to_string()
             ]
         );
+    }
+
+    /// `[blobs]` overlays whole; absent, blobs stay on the filesystem; an
+    /// unknown key or backend is refused, and the S3 keys earlier drafts put
+    /// under `[storage]` stay refused there.
+    #[test]
+    fn the_blobs_table_overlays_and_refuses_what_it_does_not_know() {
+        use super::super::{BlobBackendKind, BlobsConfig};
+        let cfg = FileConfig::parse(
+            "[blobs]\nbackend = \"s3\"\ns3_endpoint = \"https://127.0.0.1:9000\"\n\
+             s3_bucket = \"sunrise\"\ns3_region = \"us-east-1\"\n\
+             s3_credentials_file = \"/etc/sunrise/s3.toml\"\n\
+             s3_ca_file = \"/etc/sunrise/s3-ca.pem\"",
+            "t.toml",
+        )
+        .unwrap()
+        .apply(ServerConfig::default());
+        assert_eq!(
+            cfg.blobs,
+            BlobsConfig {
+                backend: BlobBackendKind::S3,
+                s3_endpoint: Some("https://127.0.0.1:9000".into()),
+                s3_bucket: Some("sunrise".into()),
+                s3_region: Some("us-east-1".into()),
+                s3_credentials_file: Some(PathBuf::from("/etc/sunrise/s3.toml")),
+                s3_ca_file: Some(PathBuf::from("/etc/sunrise/s3-ca.pem")),
+            }
+        );
+        assert_eq!(cfg.validate(true), Ok(()));
+        assert_eq!(
+            ServerConfig::default().blobs.backend,
+            BlobBackendKind::Filesystem
+        );
+        for refused in [
+            "[blobs]\nbackend = \"gcs\"",
+            "[blobs]\ns3_access_key = \"AKIA\"",
+            "[storage]\ns3_bucket = \"b\"",
+        ] {
+            assert!(
+                FileConfig::parse(refused, "t.toml").is_err(),
+                "{refused} must be refused"
+            );
+        }
     }
 
     #[test]

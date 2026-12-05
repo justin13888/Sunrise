@@ -1,11 +1,16 @@
 //! Command type submitted via [`crate::Core::submit`].
 
 use crate::control_op::RevokeReason;
+use crate::events::DomainEvent;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use sunrise_domain::rrule::RRule;
 use sunrise_domain::{
-    AttachmentDraft, BlockDraft, BlockPatch, ContextDraft, ContextPatch, Disposition, EditScope,
-    Energy, InterruptionReason, PrefTarget, PrefValue, ReviewSnapshotDraft, RoutineDraft,
-    RoutinePatch, SavedViewDraft, SavedViewPatch, ScheduleConstraint, SessionLength, StreamDraft,
+    AttachmentDraft, BlockDraft, BlockException, BlockPatch, ContextDraft, ContextPatch,
+    Disposition, EditScope, Energy, InterruptionReason, NoteBody, PlaceDraft, PlacePatch,
+    PrefTarget, PrefValue, ReviewSnapshotDraft, RoutineDraft, RoutinePatch, SavedViewDraft,
+    SavedViewPatch, ScheduleConstraint, SessionLength, ShiftDraft, ShiftPatch, StreamDraft,
     StreamPatch, SunriseTime, TaskDraft, TaskPatch, TaskState,
 };
 use sunrise_id::EntityRef;
@@ -258,9 +263,19 @@ pub enum Command {
     /// * Task bindings — a user who bound a task to an imported Block keeps
     ///   the binding; the draft's tasks are unioned in, never substituted.
     ///
-    /// What it overwrites: the times and the title, which are the imported
-    /// calendar's to state (`docs/09-integrations/icalendar.md`: "Imported
-    /// entities are read-only").
+    /// What it marks: a Block holding no `source` gets `import:<source>`
+    /// (`import:ics` for a file import), so with no `kind` it reads as fixed
+    /// and the planner never moves it (`docs/02-domain/time-blocks.md`
+    /// §Migration default).
+    ///
+    /// What it overwrites: the times, the title and every field of
+    /// [`ImportedFields`] (the series, the location, the notes and the
+    /// foreign id), which are the imported calendar's to state
+    /// (`docs/09-integrations/icalendar.md`: "Imported entities are
+    /// read-only"). A draft that states a series makes the vault require
+    /// `block.recurrence` first, and is refused with
+    /// [`crate::EngineError::FeatureUnsupportedByDevices`] while a paired
+    /// device lacks it.
     ///
     /// Reaches [`crate::DomainEvent`] as `Updated` in both cases. A change
     /// notification is a prompt to re-read (see [`crate::DomainEvent`]), and
@@ -274,17 +289,56 @@ pub enum Command {
         uid: String,
         /// The Block to write.
         draft: BlockDraft,
+        /// The external item's fields beyond the draft's. All absent when
+        /// left out, which clears them on the Block.
+        #[serde(default)]
+        fields: ImportedFields,
     },
-    /// Mutate a Block: move it, retitle it, or change title tracking.
+    /// Mutate a Block: move it, retitle it, or change title tracking, as far
+    /// as `scope` reaches (`docs/02-domain/time-blocks.md` §Recurring
+    /// blocks).
+    ///
+    /// - [`EditScope::All`] edits the block; for a recurring block, its
+    ///   series.
+    /// - [`EditScope::This`] writes the edit into the exception of that
+    ///   occurrence of a recurring block, over what it already holds. Only
+    ///   the start, the end and a title may be set.
+    /// - [`EditScope::ThisAndFuture`] splits a recurring block's series at
+    ///   the key ([`sunrise_domain::BlockSeries::split_at`]): the block ends
+    ///   before it and the block at
+    ///   [`sunrise_domain::split_block_id`]`(series root, key)` continues it
+    ///   with the edit applied, the two written as one group (ADR-0065 §6).
+    ///   The result names the continuation. At the series' first occurrence
+    ///   it is an edit of the whole series, and where the series was already
+    ///   split at the key it edits the block that continues it.
+    ///
+    /// A scope with a key is refused for a block with no rule.
     UpdateBlock {
         /// Target block.
         id: EntityRef,
+        /// How far the edit reaches. `All` when absent.
+        #[serde(default)]
+        scope: EditScope,
         /// Patch.
         patch: BlockPatch,
     },
-    /// Soft-delete a Block. Bound Tasks are untouched — a Block is a plan for
-    /// when to do the work, never the work itself.
-    DeleteBlock(EntityRef),
+    /// Soft-delete a Block, as far as `scope` reaches. Bound Tasks are
+    /// untouched — a Block is a plan for when to do the work, never the work
+    /// itself.
+    ///
+    /// - [`EditScope::All`] tombstones the block.
+    /// - [`EditScope::This`] cancels that occurrence of a recurring block
+    ///   (iCal `EXDATE`), replacing any exception it held.
+    /// - [`EditScope::ThisAndFuture`] ends a recurring block's series before
+    ///   the key, or tombstones the block when the key is its first
+    ///   occurrence.
+    DeleteBlock {
+        /// Target block.
+        id: EntityRef,
+        /// How far the delete reaches. `All` when absent.
+        #[serde(default)]
+        scope: EditScope,
+    },
     /// Merge two Blocks into one (`docs/02-domain/time-blocks.md`
     /// §Conflicts): create their union ([`sunrise_domain::merge_blocks`],
     /// read in the reader's zone) and tombstone both, as one commit
@@ -307,19 +361,36 @@ pub enum Command {
     /// the `block_tasks` index and `Task.blocks` is derived from it on read,
     /// so a concurrent edit of the Task on another device cannot lose the
     /// binding to a full-state write of the Task.
+    ///
+    /// A recurring block binds the Task to one occurrence
+    /// (`docs/02-domain/time-blocks.md` §Recurring blocks), so `occurrence`
+    /// is required for one, and refused for a block with no rule. A key the
+    /// series does not produce, or a cancelled occurrence, is not found.
     BindTask {
         /// Target block.
         block: EntityRef,
         /// Task to bind.
         task: EntityRef,
+        /// The occurrence key of a recurring block's occurrence to bind it
+        /// to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        occurrence: Option<String>,
     },
     /// Unbind a Task from a Block. The Block survives with no Tasks bound:
     /// an empty Block is a legitimate calendar entry.
+    ///
+    /// With `occurrence`, the Task's binding to that occurrence of a
+    /// recurring block, refused for a block with no rule; without, its
+    /// binding to the whole block.
     UnbindTask {
         /// Target block.
         block: EntityRef,
         /// Task to unbind.
         task: EntityRef,
+        /// The occurrence key of a recurring block's occurrence to unbind it
+        /// from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        occurrence: Option<String>,
     },
     /// Record an Attachment against a Task
     /// (`docs/02-domain/attachments.md`).
@@ -389,6 +460,31 @@ pub enum Command {
         device_id: EntityRef,
         /// Why, for the device list to show later.
         reason: RevokeReason,
+    },
+    /// Withdraw this device's own revocation of a device (ADR-0056).
+    ///
+    /// Only the device that made a revocation withdraws it: the op names the
+    /// target and the authenticated sender is its author, so it can change
+    /// nothing but this device's own claim (§3). It is emitted only into a
+    /// vault that requires `core.revoke_withdraw`, and refused with
+    /// [`crate::EngineError::FeatureUnsupportedByDevices`] while any device
+    /// that is not revoked, or the device being reinstated, does not
+    /// advertise it; there is no override (§7).
+    ///
+    /// A revocation this device signed as the account identity is withdrawn
+    /// by the identity in force (ADR-0058 §6): on the device that holds the
+    /// head's `ID_S_priv`, the command signs a `device_revoke_withdraw_by_identity`
+    /// too, behind `core.revoke_withdraw_authority`. While some device lacks
+    /// that feature it withdraws the ordinary claim alone, and it is refused
+    /// only where the authority claim is the one it holds.
+    ///
+    /// In the same transaction it cancels this device's unsent telling of
+    /// the relay, and, where this replica releases the device's read bound,
+    /// seals it every epoch this device holds (§4). [`Withdrawal`] on the
+    /// result says which of these happened and whether the device is back.
+    WithdrawRevocation {
+        /// The device whose revocation by this device is withdrawn.
+        device_id: EntityRef,
     },
     /// Replace the account identity, keeping every current device.
     ///
@@ -562,6 +658,92 @@ pub enum Command {
     },
     /// Delete a saved view. [`Self::Restore`] brings it back.
     DeleteSavedView(EntityRef),
+    /// Create a Place (ADR-0051, `docs/02-domain/places.md` §Commands): a
+    /// new `plc_` entity, only ever from an explicit user act.
+    ///
+    /// Written as one `Patch` on the vault-meta stream, which needs the vault
+    /// to require `place.entity`: refused with `FeatureUnsupportedByDevices`
+    /// while a paired device lacks it.
+    CreatePlace(PlaceDraft),
+    /// Edit a Place: one `Patch` writing exactly the fields the patch names.
+    /// Refused with `NotFound` for a place this replica does not hold or
+    /// holds deleted, and `Invalid` for an edit that changes nothing.
+    UpdatePlace {
+        /// The place.
+        id: EntityRef,
+        /// The fields to write.
+        patch: PlacePatch,
+    },
+    /// Delete a Place: a tombstone, and nothing else. A task that names it
+    /// keeps the ref, which then evaluates `Unknown`. [`Self::Restore`]
+    /// brings it back.
+    DeletePlace(EntityRef),
+    /// Start a context shift (ADR-0073 §1): a new `shf_` entity, written as
+    /// one `Patch` on the vault-meta stream. Needs the vault to require
+    /// `shift.entity`: refused with `FeatureUnsupportedByDevices` while a
+    /// paired device lacks it, and with `Invalid` for a shift
+    /// [`sunrise_domain::Shift::validate`] refuses.
+    CreateShift(ShiftDraft),
+    /// Edit a shift: one `Patch` writing exactly the fields the patch names.
+    /// Refused with `NotFound` for a shift this replica does not hold or
+    /// holds deleted, and `Invalid` for an edit that changes nothing or
+    /// leaves a shift that does not validate.
+    UpdateShift {
+        /// The shift.
+        id: EntityRef,
+        /// The fields to write.
+        patch: ShiftPatch,
+    },
+    /// End a shift: a `Patch` of its `ends_at` and nothing else, so a rename
+    /// on another device survives it (ADR-0073 §6). Nothing else is
+    /// restored, because nothing the shift covered was rewritten.
+    EndShift {
+        /// The shift.
+        id: EntityRef,
+        /// When it ends; the moment of the command when `None`.
+        at: Option<Timestamp>,
+    },
+    /// Delete a shift: a tombstone, and nothing else. A deleted shift is in
+    /// force nowhere. [`Self::Restore`] brings it back.
+    DeleteShift(EntityRef),
+}
+
+/// What [`Command::ImportBlock`] writes beyond its [`BlockDraft`]: the fields
+/// of `docs/02-domain/time-blocks.md` §Fields an external calendar item
+/// states (`docs/09-integrations/icalendar.md` §Mapping rules).
+///
+/// Each one is the importing calendar's, so an import writes it whole, and
+/// an absent one clears what the Block held.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportedFields {
+    /// The rule of a recurring item (`RRULE`). The draft's bounds are then
+    /// the series anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rrule: Option<RRule>,
+    /// Per-occurrence changes, keyed by occurrence key: each `EXDATE` a
+    /// cancelled exception, each `RECURRENCE-ID` override the fields it
+    /// changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub exceptions: BTreeMap<String, BlockException>,
+    /// Free-text location (`LOCATION`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    /// Notes (`DESCRIPTION`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<NoteBody>,
+    /// The foreign id (`UID`), carried back out on export. Never the dedup
+    /// key: the Block's id is (§`external_id` is not the dedup key).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
+}
+
+impl ImportedFields {
+    /// Whether these fields state a series, which needs the vault to
+    /// require `block.recurrence` before it is written.
+    #[must_use]
+    pub fn has_series(&self) -> bool {
+        self.rrule.is_some() || !self.exceptions.is_empty()
+    }
 }
 
 /// One item of [`Command::BulkTasks`]: a task, and what to do to it.
@@ -688,6 +870,73 @@ pub struct TimeZoneChange {
     pub hard_violations: Vec<sunrise_id::EntityRef>,
 }
 
+/// Whether a `WithdrawRevocation` reinstated its device, and if not, why not
+/// (ADR-0056 §4 and §6).
+///
+/// The first three are the cases in which the device is **not** back, and a
+/// caller must not print "reinstated" over any of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WithdrawalOutcome {
+    /// This device holds no live revocation of the device, so there was
+    /// nothing of its own to withdraw, and nothing was emitted. A device
+    /// withdraws only its own claims (ADR-0056 §1); another device's
+    /// revocation is withdrawn by that device, or the device is paired again.
+    NotAuthor,
+    /// The withdrawal was emitted, and another device's revocation of the
+    /// device is still live, so it stays revoked or read-bounded until that
+    /// device withdraws too.
+    StillClaimed,
+    /// The withdrawal was emitted and nothing else claims the device, but
+    /// its certificate names an identity the account has rotated away from,
+    /// so it is not a member and must be paired again (ADR-0056 §4).
+    RepairRequired,
+    /// The device is a current member again on this replica.
+    Reinstated,
+}
+
+impl WithdrawalOutcome {
+    /// The wire spelling, `not_author` and so on.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotAuthor => "not_author",
+            Self::StillClaimed => "still_claimed",
+            Self::RepairRequired => "repair_required",
+            Self::Reinstated => "reinstated",
+        }
+    }
+}
+
+/// What `Command::WithdrawRevocation` did (ADR-0056 §4–§6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Withdrawal {
+    /// Whether the device is back, and if not, why not.
+    pub outcome: WithdrawalOutcome,
+    /// Whether this replica released the device's read bound, so it is sent
+    /// keys again. `false` while another claim is live, and while this device
+    /// is itself gated by the fold (ADR-0056 §4 (c)): a reinstatement read
+    /// off the register with this `false` is the unwind state, current and
+    /// sent nothing.
+    pub read_bound_released: bool,
+    /// How many `key_envelope`s this command sealed to the device: every
+    /// epoch this device holds and had not already sent it, including the
+    /// epochs minted while it was revoked. The rotation is not undone; the
+    /// device reads those epochs because it was sent them now.
+    pub keys_resent: u32,
+    /// Whether this replica's queued, unsent telling of the relay was
+    /// cancelled. `false` means it was not: the relay was already told; the
+    /// revocation never queued one; or the relay is still owed it, because
+    /// the register still
+    /// names the device or a live claim of this device's own (an
+    /// identity-signed revocation) does, and the row stays queued. Where it
+    /// is `false` and no claim of this device's own stands, a reinstatement
+    /// is queued for the relay instead (ADR-0056 §5), and
+    /// `Core::relay_reinstatement_pending` says whether the relay has
+    /// accepted it, still owes it, or refused it.
+    pub relay_intent_cancelled: bool,
+}
+
 /// Result of a command, returned synchronously to the caller after the
 /// in-process apply step.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -789,6 +1038,41 @@ pub struct CommandResult {
     /// caller must not print a bare "revoked" over a non-empty list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revocation_unwound: Vec<String>,
+    /// This `RevokeDevice` was signed by the account identity, so it is an
+    /// **authority revocation** (ADR-0058): only the device holding the
+    /// identity that signed it can withdraw it, while that identity is in
+    /// force, and a rotation carries it forward.
+    ///
+    /// `false` for every other command, and for a revocation from a device
+    /// that does not hold the account's signing key, which is every device
+    /// admitted by pairing. Such a revocation does everything ADR-0041 gives
+    /// an ordinary one, and a later op can still unwind it; a caller should
+    /// not describe it as permanent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub revoked_by_authority: bool,
+    /// The devices whose build has to be updated before this device can
+    /// revoke by authority, as lowercase hex ids. Empty for every other
+    /// command, and for every revocation this device either signed or could
+    /// never sign.
+    ///
+    /// Non-empty means this device holds the account's signing key and the
+    /// revocation went out ordinary only because these devices, which are
+    /// not revoked, have not advertised `core.revoke_authority` (ADR-0058
+    /// §7). The revocation itself is not refused or delayed: the device
+    /// being revoked is often the one the user lost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authority_awaits_update: Vec<String>,
+    /// The [`Withdrawal`] a `WithdrawRevocation` reports, and `None` for every
+    /// other command. Its outcome says what a caller must say about each case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawal: Option<Withdrawal>,
+    /// The change events this write publishes, when the command alone does
+    /// not say what it changed: a recurring block's *this and future* scope
+    /// can split the series, tombstone the block or only end it. Empty for
+    /// every other command, whose events [`crate::Core::submit`] reads off
+    /// the command itself. Not serialized: it is this process's to publish.
+    #[serde(skip)]
+    pub events: Vec<DomainEvent>,
 }
 
 impl CommandResult {
@@ -810,7 +1094,35 @@ impl CommandResult {
             unrotated_streams: Vec::new(),
             revocation_gated: false,
             revocation_unwound: Vec::new(),
+            revoked_by_authority: false,
+            authority_awaits_update: Vec::new(),
+            withdrawal: None,
+            events: Vec::new(),
         }
+    }
+
+    /// Record what a withdrawal of a revocation did.
+    #[must_use]
+    pub const fn with_withdrawal(mut self, w: Withdrawal) -> Self {
+        self.withdrawal = Some(w);
+        self
+    }
+
+    /// Name the change events this write publishes, in place of those read
+    /// off its command.
+    #[must_use]
+    pub fn with_events(mut self, events: Vec<DomainEvent>) -> Self {
+        self.events = events;
+        self
+    }
+
+    /// Record whether a revocation was signed by the account identity, and
+    /// which devices' builds stood in the way when it was not.
+    #[must_use]
+    pub fn with_revocation_authority(mut self, signed: bool, awaiting: Vec<String>) -> Self {
+        self.revoked_by_authority = signed;
+        self.authority_awaits_update = awaiting;
+        self
     }
 
     /// Attach the streams a revocation could not rotate.

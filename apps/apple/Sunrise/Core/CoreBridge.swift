@@ -27,6 +27,11 @@ actor CoreBridge {
     /// Where the one feed becomes as many feeds as there are screens.
     private let broadcast = ChangeBroadcast()
     private var isShutDown = false
+    /// The order of the undo steps across the command stack and the
+    /// planner's commits. Here, beside the handle, because every write that
+    /// records a step passes through this actor.
+    /// Internal only so `CoreBridge+Planner.swift` can reach it.
+    var journal = UndoJournal()
 
     /// Open — or create — the vault at `directory`, keyed by a 32-byte root.
     ///
@@ -103,8 +108,9 @@ actor CoreBridge {
     /// Here, where every bridge is made, rather than in a view: an iOS
     /// background launch syncs with no scene on screen, and a bridge never
     /// told would drain as `Unmetered` on cellular or Low Data Mode
-    /// (ADR-0053 §6).
-    private static func made(_ core: SunriseCore) async -> CoreBridge {
+    /// (ADR-0053 §6). Internal for `CoreBridge+Repair.swift`, which makes one
+    /// too.
+    static func made(_ core: SunriseCore) async -> CoreBridge {
         let bridge = CoreBridge(core: core)
         await NetworkClassMonitor.shared.report(to: bridge)
         return bridge
@@ -127,18 +133,10 @@ actor CoreBridge {
     /// a delete, most of all — and callers are expected to show that rather
     /// than leave an Undo item that would do nothing.
     func submitUndoable(_ command: CoreCommand, label: String) async throws -> UndoableOutcome {
-        try await core.submitUndoable(cmd: command, label: label)
+        let outcome = try await core.submitUndoable(cmd: command, label: label)
+        if outcome.notUndoable == nil { journal.recordCommand() }
+        return outcome
     }
-
-    /// Reverse the most recent recorded step; the label of what was undone,
-    /// or `nil` when there is nothing.
-    func undo() async throws -> String? { try await core.undo() }
-
-    /// Replay the most recently undone step.
-    func redo() async throws -> String? { try await core.redo() }
-
-    /// What the Undo and Redo menu items should say right now.
-    func undoState() -> UndoState { core.undoState() }
 
     /// What this build may edit in this vault: whether to show "Update
     /// Sunrise to edit", and which edit actions to disable (ADR-0045 §8).
@@ -150,6 +148,17 @@ actor CoreBridge {
         try await core.previewCapture(text: text, tz: timeZone)
     }
 
+    /// This device's notification preferences, as the reminder planner reads them.
+    func reminderPolicy() async throws -> ReminderPolicyItem { try await core.reminderPolicy() }
+
+    /// Make this device the account's primary reminder device.
+    func claimPrimaryReminderDevice() async throws { try await core.claimPrimaryReminderDevice() }
+
+    /// Move old `UserDefaults` values into this vault and `directory`. Idempotent.
+    func migrateLegacyDefaults(_ old: [LegacyDefault], directory: URL) async throws -> LegacyMigrationReport {
+        try await core.migrateLegacyDefaults(dir: directory.path(percentEncoded: false), defaults: old)
+    }
+
     /// The core's clock. One reading should drive a whole screen, so that two
     /// rows in the same list cannot disagree about what "today" is.
     func nowMs() -> UInt64 { core.nowMs() }
@@ -158,6 +167,42 @@ actor CoreBridge {
     /// ``TimeZoneWatch``, the one caller.
     func reportTimeZone(_ zone: String) throws -> TimeZoneChange {
         try core.onTimeZoneChanged(zone: zone)
+    }
+
+    // MARK: - Notifications
+
+    /// One re-plan of every catalog kind the core plans: the reminders, the
+    /// deadline, the briefs and the triage nudge, and the alerts to post now
+    /// (`docs/08-features/notifications.md`). See ``ReminderScheduler``, the
+    /// one caller.
+    func scheduleNotifications(
+        nowMs: UInt64,
+        authorized: Bool,
+        focusScope: [EntityRef],
+        pending: [PendingReminder],
+        clock: ClockStyle,
+        ledgerJson: String?,
+        networkAvailable: Bool
+    ) async throws -> NotificationSchedule {
+        try await core.scheduleNotifications(
+            nowMs: nowMs,
+            authorized: authorized,
+            focusScope: focusScope,
+            pending: pending,
+            clock: clock,
+            ledgerJson: ledgerJson,
+            networkAvailable: networkAvailable
+        )
+    }
+
+    /// The wind-down this device should hold, and what to do with the one it
+    /// holds (`docs/08-features/notifications.md` #8).
+    func windDownPlan(
+        nowMs: UInt64,
+        authorized: Bool,
+        pending: [PendingReminder]
+    ) async throws -> WindDownPlan {
+        try await core.windDownPlan(nowMs: nowMs, authorized: authorized, pending: pending)
     }
 
     // MARK: - Recovery
@@ -182,6 +227,12 @@ actor CoreBridge {
     /// been cut off from the server (#160).
     func relayRevocationPending(_ device: EntityRef) async throws -> Bool {
         try core.relayRevocationPending(device: device)
+    }
+
+    /// Where the relay's half of withdrawing `device`'s removal stands
+    /// (ADR-0056 §5); the counterpart of ``relayRevocationPending(_:)``.
+    func relayReinstatementPending(_ device: EntityRef) async throws -> RelayReinstatementKind {
+        try core.relayReinstatementPending(device: device)
     }
 
     /// Publish this vault to the relay and come back with the recovery code.

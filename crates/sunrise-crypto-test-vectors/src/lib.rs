@@ -21,7 +21,8 @@
 //!
 //! This file holds the vectors `sunrise-crypto` asserts against its own
 //! primitives: the two id derivations, `BLAKE3.derive_key`, the stream-root
-//! chain, the two whole envelopes, the HPKE key envelope, and the blob chunk.
+//! chain, the two whole envelopes, the HPKE key envelope, the viewer share
+//! grant, and the blob chunk.
 //!
 //! Three sibling modules hold the rest of the freeze, split by who has to
 //! agree with whom rather than by which crate owns the code:
@@ -310,6 +311,45 @@ pub const ENVELOPE_INNER: &[u8] = b"inner-op-canonical-cbor";
 /// The 21 → 22 re-freeze (#331, a routine's series) moved the same three regions
 /// and nothing else.
 ///
+/// The 22 → 23 re-freeze (#454, identity-signed revocations) moved the same three
+/// regions and nothing else.
+///
+/// The 23 → 24 re-freeze (#1147, a block's kind, series and import fields) moved
+/// the same three regions, and the envelope grew by one byte: 24 is the first
+/// document-schema version whose CBOR head in field 12 takes two bytes (`18 18`).
+///
+/// The 24 → 25 re-freeze (#1162, a task bound to one occurrence of a recurring
+/// block) moved the same three regions and nothing else.
+///
+/// The 25 → 26 re-freeze (#1128, the Place entity and `at_place`) moved the
+/// same three regions and nothing else.
+///
+/// The 26 → 27 re-freeze (#788, the feature `stream.civil_times`) moved the
+/// same three regions and nothing else.
+///
+/// The 27 → 28 re-freeze (#383, the revocation withdrawal) moved the same
+/// three regions and nothing else.
+///
+/// The 28 → 29 re-freeze (#1229, the saved view of Upcoming) moved the same
+/// three regions and nothing else.
+///
+/// The 29 → 30 re-freeze (#1239, the identity-signed withdrawal) moved the
+/// same three regions and nothing else.
+///
+/// The 30 → 31 re-freeze (#1244, the Shift entity and routine shift policy)
+/// moved the same three regions and nothing else.
+///
+/// The 31 → 32 re-freeze (#1318, the `ShareGrant` op family) moved the same
+/// three regions and nothing else.
+///
+/// The 32 → 33 re-freeze (#1325, the `ShareRevoke`, `ShareDecline` and
+/// `ShareResealRequest` op families) moved the same three regions and
+/// nothing else.
+///
+/// The 33 → 34 re-freeze (#1336, the `StreamWriterCert` and
+/// `StreamShareGrant` op families) moved the same three regions and nothing
+/// else.
+///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 7,
 /// hlc = [1_700_000_000_000, 0], AeadAlgId::None, epoch = 0, nonce = [0; 24],
 /// stream_key = None, DEVICE_SIGNING_SECRET)`.
@@ -323,14 +363,14 @@ pub mod signed_only_envelope {
     /// `nonce` field (unused when `aead_alg = 0`).
     pub const NONCE: [u8; 24] = [0x00; 24];
     /// Expected wire bytes: magic prefix + canonical CBOR + Ed25519 sig.
-    pub const ENCODED: [u8; 195] = super::hex(concat!(
+    pub const ENCODED: [u8; 196] = super::hex(concat!(
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040705821b0000018bcfe56800000600",
         "070108000958180000000000000000000000000000000000000000000000",
-        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b5840ca",
-        "ea038e96632607e739665ac0d0d8266060f83f7163b2db337c0be69f4f01",
-        "ca41c4c5231f3ec5cc4b835c10bfb457e91c15ecacafeef8488619e139dd",
-        "d0520b0c160d48878b79742cd6b188",
+        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b58404b",
+        "535dd48da8c58f261c68f3b8fccfd9af0dd7c80ee3b2959c3b6a97214300",
+        "67543995066d955aa2c6b4538a997e0f3194a41c9fc71cc0826b7c475f3a",
+        "e3dd050c18220d483e1717301ffda3a0",
     ));
 }
 
@@ -400,6 +440,47 @@ pub mod signed_only_envelope {
 /// The 21 → 22 re-freeze (#331, a routine's series) moved the same four regions;
 /// the ciphertext at `[94..117]` is again untouched.
 ///
+/// The 22 → 23 re-freeze (#454, identity-signed revocations) moved the same four
+/// regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 23 → 24 re-freeze (#1147, a block's kind, series and import fields) moved
+/// the same four regions, and the envelope grew by one byte, field 12's value
+/// taking two (`18 18`); the ciphertext at `[94..117]` is again untouched.
+///
+/// The 24 → 25 re-freeze (#1162, a task bound to one occurrence of a recurring
+/// block) moved the same four regions; the ciphertext at `[94..117]` is again
+/// untouched.
+///
+/// The 25 → 26 re-freeze (#1128, the Place entity and `at_place`) moved the
+/// same four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 26 → 27 re-freeze (#788, the feature `stream.civil_times`) moved the
+/// same four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 27 → 28 re-freeze (#383, the revocation withdrawal) moved the same
+/// four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 28 → 29 re-freeze (#1229, the saved view of Upcoming) moved the same
+/// four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 29 → 30 re-freeze (#1239, the identity-signed withdrawal) moved the
+/// same four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 30 → 31 re-freeze (#1244, the Shift entity and routine shift policy)
+/// moved the same four regions; the ciphertext at `[94..117]` is again
+/// untouched.
+///
+/// The 31 → 32 re-freeze (#1318, the `ShareGrant` op family) moved the same
+/// four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 32 → 33 re-freeze (#1325, the `ShareRevoke`, `ShareDecline` and
+/// `ShareResealRequest` op families) moved the same four regions; the
+/// ciphertext at `[94..117]` is again untouched.
+///
+/// The 33 → 34 re-freeze (#1336, the `StreamWriterCert` and
+/// `StreamShareGrant` op families) moved the same four regions; the
+/// ciphertext at `[94..117]` is again untouched.
+///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 9,
 /// hlc = [1_700_000_000_001, 0], AeadAlgId::XChaCha20Poly1305, epoch = 3,
 /// nonce = [0x55; 24], stream_key = STREAM_KEY, DEVICE_SIGNING_SECRET)`.
@@ -415,15 +496,15 @@ pub mod sealed_envelope {
     /// Stream key the payload is sealed under.
     pub const STREAM_KEY: [u8; 32] = [0x44; 32];
     /// Expected wire bytes: magic prefix + canonical CBOR + Ed25519 sig.
-    pub const ENCODED: [u8; 212] = super::hex(concat!(
+    pub const ENCODED: [u8; 213] = super::hex(concat!(
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040905821b0000018bcfe56801000601",
         "070108030958185555555555555555555555555555555555555555555555",
-        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb8676085",
-        "fb50cc9df4325f838c91b117f30b5840ea974921792f17b26e5a8552cde6",
-        "f42e5ce392ff615e9af748d141d54a026ed5cfae82ab0e53e08ee8b477de",
-        "0409b5796c541b76e921d37000f062b7b6f08f020c160d48878b79742cd6",
-        "b188",
+        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb8370dcc",
+        "2671f0ff9ec792089bcc8222870b5840455b734d0959bedd2eac7a777ea2",
+        "7b3e526333d5564836b034a0a61adbd9b72233e33c9f2df5e5d0cde37339",
+        "49441a87a130a499c38d513e2fde855b978156020c18220d483e1717301f",
+        "fda3a0",
     ));
 }
 
@@ -471,6 +552,67 @@ pub mod key_envelope {
         "9d31afc2db7b161fa2c7438771899f949e15caa6e3870378df111cc9fed017",
         "644f3ccfa3801468d990e29f19482e660b166d5911fd6059b4630febc9430c",
         "e2e0ef840f05b8491fad958192715ecf1629",
+    ));
+}
+
+/// A frozen viewer `share_grant` (`docs/03-crypto/sharing-with-others.md`):
+/// the frozen identity of [`crate::identity_transition`] grants one Stream
+/// key to its successor identity, which here stands for another account.
+///
+/// Like [`key_envelope`], the HPKE half is reproducible only against
+/// [`share_grant::RNG_SEED`]; the unconditional half — that [`share_grant::ENCODED`]
+/// decodes, verifies under the granter and opens under the recipient's
+/// `ID_D_priv` to [`share_grant::STREAM_KEY`] — needs no seed. Freezing it
+/// pins the HPKE `info`, the AAD that binds the granter, the signature domain
+/// `sunrise.share_grant.v1` and the payload's CBOR field numbering, none of
+/// which a round trip would notice moving.
+pub mod share_grant {
+    use crate::identity_transition as it;
+
+    /// The granting identity's `ID_S_priv`.
+    pub const GRANTER_SIGNING_SECRET: [u8; 32] = it::IDENTITY_SIGNING_SECRET;
+    /// The granting identity's `ID_S_pub`.
+    pub const GRANTER_SIGNING_PUBLIC: [u8; 32] = it::IDENTITY_SIGNING_PUBLIC;
+    /// The recipient identity.
+    pub const RECIPIENT_IDENTITY_ID: [u8; 16] = it::SUCCESSOR_IDENTITY_ID;
+    /// The recipient's `ID_D_priv`.
+    pub const RECIPIENT_DH_SECRET: [u8; 32] = it::SUCCESSOR_DH_SECRET;
+    /// The recipient's `ID_D_pub`, which the grant is sealed to.
+    pub const RECIPIENT_DH_PUBLIC: [u8; 32] = it::SUCCESSOR_DH_PUBLIC;
+    /// The Stream shared.
+    pub const STREAM_ID: [u8; 16] = super::STREAM_ID;
+    /// The epoch of the key sealed.
+    pub const EPOCH: u32 = 3;
+    /// The Stream key sealed.
+    pub const STREAM_KEY: [u8; 32] = [0x77; 32];
+    /// The Stream's name, sealed with the key.
+    pub const NAME: &str = "Garden";
+    /// The Stream's color, sealed with the key.
+    pub const COLOR: &str = "green";
+    /// The grant's expiry, ms since the epoch.
+    pub const EXPIRES_AT_MS: u64 = 1_900_000_000_000;
+    /// `"sunrise.hpke.share_grant.v1" || stream_id || u32_be(epoch) ||
+    /// recipient_identity_id`.
+    pub const INFO: [u8; 63] = super::hex(concat!(
+        "73756e726973652e68706b652e73686172655f6772616e742e76312222222222",
+        "222222222222222222222200000003284c6ded64230b663e86fc76156b088c",
+    ));
+    /// Seed for the `ChaCha20Rng` that reproduces [`ENCODED`].
+    pub const RNG_SEED: u64 = 0x0133_5EED;
+    /// The whole canonical payload, fields 1 to 7.
+    ///
+    /// Re-frozen with #1318, before any op carried a grant: the signature
+    /// now covers the `ID_D_pub` the grant is sealed to (here
+    /// [`RECIPIENT_DH_PUBLIC`]), so field 7 moved and fields 1 to 6 did not.
+    pub const ENCODED: [u8; 228] = super::hex(concat!(
+        "a701502222222222222222222222222222222202030350284c6ded64230b663e",
+        "86fc76156b088c0466766965776572051b000001ba60d33800065865cfb3dcc8",
+        "d7cad92b6282ee8fab0931a9f50e47c2bec6c96138b1b93c2e6f6f08141d0f34",
+        "6faf728795ccdbdf908273b9375437d45bf449384f852c1717509746c070a32a",
+        "acfbce94f2a1a07c06c96f796e962b10fbda2d4597cf7c79758153c9fd08a34a",
+        "c8075840187442f59caae2ee598e26f0a8fcd6d755dea0293dd3cc26c7cd6f64",
+        "ed70fe9be00588731092bf1822dbadd69579ff8e759486cd25f8a01a824c592c",
+        "7320120e",
     ));
 }
 

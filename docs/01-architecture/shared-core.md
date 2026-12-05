@@ -205,6 +205,11 @@ zero-offset zone on macOS, so the previous fallback made every Mac claim to be i
 UTC. Both are named in the gate with their reasons, and that list may shrink but
 not grow.
 
+A database file the core keeps beside `vault.db`, as a share's replica under
+`shared/` is (ADR-0076), is no third exception: the core names its path under
+`CoreConfig::vault_dir`, and `sunrise-storage` does the I/O, as it does for
+`vault.db` itself (`Db::open`, `Db::create_parent_dir`, `Db::remove_files`).
+
 Rule 2 is **not** in `clippy.toml`, and cannot be: that file is workspace-wide
 with no per-crate scoping, and many of the other crates here touch the
 filesystem on purpose. A `std::fs` entry would fire in crates the rule was
@@ -237,7 +242,7 @@ Within a single `Core` there is **one writer lock**: the `Mutex<Db>` in `crates/
 
 ## Errors
 
-`thiserror`-defined `enum CoreError`, with stable variant codes carried over FFI. UI translates codes into user-facing copy. Core never produces user-facing strings.
+`thiserror`-defined `enum CoreError` (`crates/sunrise-core/src/core/mod.rs`), wrapping each layer's own error. Over FFI, `sunrise-core-bindings` flattens it into `BindingError`, whose variant a client branches on; no `ErrorCode` crosses the boundary yet. [`error-handling.md`](../10-cross-cutting/error-handling.md) §Errors across the core → UI boundary says what does. Core never produces user-facing strings.
 
 ## Versioning
 

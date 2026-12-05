@@ -192,7 +192,15 @@ fn binding_a_task_updates_task_blocks_symmetrically() {
         .unwrap()
         .entity;
 
-    e.apply(&mut db, Command::BindTask { block, task }).unwrap();
+    e.apply(
+        &mut db,
+        Command::BindTask {
+            block,
+            task,
+            occurrence: None,
+        },
+    )
+    .unwrap();
 
     // Forward: the block carries the task.
     let rows = day_rows(&e, &db, day_ms());
@@ -206,8 +214,15 @@ fn binding_a_task_updates_task_blocks_symmetrically() {
     assert_eq!(t.blocks.iter().copied().collect::<Vec<_>>(), vec![block]);
 
     // Unbinding takes both halves back down.
-    e.apply(&mut db, Command::UnbindTask { block, task })
-        .unwrap();
+    e.apply(
+        &mut db,
+        Command::UnbindTask {
+            block,
+            task,
+            occurrence: None,
+        },
+    )
+    .unwrap();
     let t = read_task(db.conn(), task.bytes()).unwrap().unwrap();
     assert!(t.blocks.is_empty());
     assert!(day_rows(&e, &db, day_ms())[0].block.tasks.is_empty());
@@ -224,7 +239,15 @@ fn an_untitled_block_shadow_copies_the_bound_task_title() {
         .apply(&mut db, Command::CreateBlock(block_draft(9, 1, None)))
         .unwrap()
         .entity;
-    e.apply(&mut db, Command::BindTask { block, task }).unwrap();
+    e.apply(
+        &mut db,
+        Command::BindTask {
+            block,
+            task,
+            occurrence: None,
+        },
+    )
+    .unwrap();
     assert_eq!(
         day_rows(&e, &db, day_ms())[0].title.as_deref(),
         Some("Original title")
@@ -289,8 +312,15 @@ fn title_track_task_follows_the_rename() {
     // task title left to shadow, so the STORED title stands — which is the
     // shadow copy taken when the block was created, not the rename.
     let other = new_task(&e, &mut db, "Something else");
-    e.apply(&mut db, Command::BindTask { block, task: other })
-        .unwrap();
+    e.apply(
+        &mut db,
+        Command::BindTask {
+            block,
+            task: other,
+            occurrence: None,
+        },
+    )
+    .unwrap();
     assert_eq!(
         day_rows(&e, &db, day_ms())[0].title.as_deref(),
         Some("Original title"),
@@ -314,6 +344,7 @@ fn updating_a_block_moves_it_on_the_grid() {
         &mut db,
         Command::UpdateBlock {
             id: block,
+            scope: sunrise_domain::EditScope::All,
             patch: BlockPatch {
                 starts_at: Some(starts_at.clone()),
                 ends_at: Some(ends_at),
@@ -346,6 +377,7 @@ fn a_patch_that_inverts_the_range_is_rejected() {
             &mut db,
             Command::UpdateBlock {
                 id: block,
+                scope: sunrise_domain::EditScope::All,
                 patch: BlockPatch {
                     ends_at: Some(before_start),
                     ..Default::default()
@@ -377,7 +409,15 @@ fn deleting_a_block_clears_it_from_the_grid_and_from_its_tasks() {
         .entity;
     assert_eq!(day_rows(&e, &db, day_ms()).len(), 1);
 
-    let res = e.apply(&mut db, Command::DeleteBlock(block)).unwrap();
+    let res = e
+        .apply(
+            &mut db,
+            Command::DeleteBlock {
+                id: block,
+                scope: sunrise_domain::EditScope::All,
+            },
+        )
+        .unwrap();
     assert_eq!(inner_op_variant(&e, &db, &res.op_id), "BlockDelete");
     assert!(day_rows(&e, &db, day_ms()).is_empty());
     // The Task survives; only the binding stops being visible.
@@ -425,6 +465,7 @@ fn a_block_delete_that_wins_lww_replaces_the_whole_row() {
         &mut dbb,
         Command::UpdateBlock {
             id: block,
+            scope: sunrise_domain::EditScope::All,
             patch: BlockPatch {
                 title: Some(Some("renamed".into())),
                 ..Default::default()
@@ -435,7 +476,14 @@ fn a_block_delete_that_wins_lww_replaces_the_whole_row() {
 
     // ...and A deletes it strictly later, so the delete wins on both sides.
     set_clock(&ca, T0 + 2_000);
-    ea.apply(&mut dba, Command::DeleteBlock(block)).unwrap();
+    ea.apply(
+        &mut dba,
+        Command::DeleteBlock {
+            id: block,
+            scope: sunrise_domain::EditScope::All,
+        },
+    )
+    .unwrap();
 
     eb.apply_remote(&mut dbb, &env_for_kind(&dba, block.bytes(), "block.delete"))
         .unwrap();
@@ -484,7 +532,14 @@ fn a_block_delete_that_overtakes_its_create_still_lands_as_a_tombstone() {
         .unwrap()
         .entity;
     set_clock(&ca, T0 + 1_000);
-    ea.apply(&mut dba, Command::DeleteBlock(block)).unwrap();
+    ea.apply(
+        &mut dba,
+        Command::DeleteBlock {
+            id: block,
+            scope: sunrise_domain::EditScope::All,
+        },
+    )
+    .unwrap();
 
     // Delete first, create second.
     eb.apply_remote(&mut dbb, &env_for_kind(&dba, block.bytes(), "block.delete"))
@@ -516,7 +571,13 @@ fn block_commands_reject_a_non_block_id() {
     let e = engine();
     let task = new_task(&e, &mut db, "not a block");
     invalid(
-        e.apply(&mut db, Command::DeleteBlock(task)),
+        e.apply(
+            &mut db,
+            Command::DeleteBlock {
+                id: task,
+                scope: sunrise_domain::EditScope::All,
+            },
+        ),
         "expected Block, got Task",
     );
     invalid(
@@ -524,13 +585,21 @@ fn block_commands_reject_a_non_block_id() {
             &mut db,
             Command::UpdateBlock {
                 id: task,
+                scope: sunrise_domain::EditScope::All,
                 patch: BlockPatch::default(),
             },
         ),
         "expected Block, got Task",
     );
     invalid(
-        e.apply(&mut db, Command::BindTask { block: task, task }),
+        e.apply(
+            &mut db,
+            Command::BindTask {
+                block: task,
+                task,
+                occurrence: None,
+            },
+        ),
         "expected Block, got Task",
     );
 }
@@ -665,8 +734,8 @@ fn a_re_import_preserves_created_at_and_moves_updated_at() {
     .unwrap();
 
     let b = read_block(db.conn(), id.bytes()).unwrap().unwrap();
-    assert_eq!(b.created_at.as_millisecond(), T0 as i64);
-    assert_eq!(b.updated_at.as_millisecond(), (T0 + 60_000) as i64);
+    assert_eq!(b.created_at.as_millisecond(), T0.cast_signed());
+    assert_eq!(b.updated_at.as_millisecond(), (T0 + 60_000).cast_signed());
 }
 
 /// A task the user bound to an imported Block is theirs. A re-import
@@ -692,7 +761,15 @@ fn a_re_import_keeps_a_task_the_user_bound() {
         )
         .unwrap()
         .entity;
-    e.apply(&mut db, Command::BindTask { block, task }).unwrap();
+    e.apply(
+        &mut db,
+        Command::BindTask {
+            block,
+            task,
+            occurrence: None,
+        },
+    )
+    .unwrap();
 
     e.apply(
         &mut db,
@@ -744,7 +821,14 @@ fn a_re_import_resurrects_a_locally_deleted_block() {
         )
         .unwrap()
         .entity;
-    e.apply(&mut db, Command::DeleteBlock(id)).unwrap();
+    e.apply(
+        &mut db,
+        Command::DeleteBlock {
+            id,
+            scope: sunrise_domain::EditScope::All,
+        },
+    )
+    .unwrap();
     assert!(day_rows(&e, &db, day_ms()).is_empty());
 
     e.apply(
@@ -781,4 +865,86 @@ fn an_import_validates_its_draft_like_any_other_write() {
             constraint: "after_starts_at",
         }))
     ));
+}
+
+/// The imported fields are the calendar's: an import writes them whole, a
+/// series once the vault requires `block.recurrence` (which a vault with no
+/// other device does by itself), and a re-import that states none clears
+/// them.
+#[test]
+fn an_import_writes_the_items_fields_and_a_re_import_restates_them() {
+    let mut db = db();
+    let e = engine();
+    let fields = crate::ImportedFields {
+        rrule: Some(RRule::parse("FREQ=WEEKLY").unwrap()),
+        exceptions: [(
+            "2026-03-11T09:00".to_owned(),
+            sunrise_domain::BlockException::cancelled(),
+        )]
+        .into(),
+        location: Some("Room 4".into()),
+        notes: Some(NoteBody(b"agenda".to_vec())),
+        external_id: Some("standup@example.com".into()),
+    };
+    let id = e
+        .apply(
+            &mut db,
+            Command::ImportBlock {
+                source: "ics".into(),
+                uid: "standup@example.com".into(),
+                draft: block_draft(9, 1, Some("Standup")),
+                fields: fields.clone(),
+            },
+        )
+        .unwrap()
+        .entity;
+    let b = read_block(db.conn(), id.bytes()).unwrap().unwrap();
+    assert_eq!(b.rrule, fields.rrule);
+    assert_eq!(b.exceptions, fields.exceptions);
+    assert_eq!(b.location, fields.location);
+    assert_eq!(b.notes, fields.notes);
+    assert_eq!(b.external_id, fields.external_id);
+    assert_eq!(b.effective_kind(), sunrise_domain::BlockKind::Fixed);
+
+    e.apply(
+        &mut db,
+        import(
+            "ics",
+            "standup@example.com",
+            block_draft(9, 1, Some("Standup")),
+        ),
+    )
+    .unwrap();
+    let b = read_block(db.conn(), id.bytes()).unwrap().unwrap();
+    assert_eq!(b.rrule, None);
+    assert!(b.exceptions.is_empty());
+    assert_eq!((b.location, b.notes, b.external_id), (None, None, None));
+    e.assert_rebuild_identity(&db);
+}
+
+/// A series is refused while a paired device lacks `block.recurrence`, and
+/// writes nothing; the same item with no series imports.
+#[test]
+fn an_imported_series_waits_for_every_device_to_support_it() {
+    let mut db = db();
+    let e = engine();
+    legacy_peer(&db);
+    let ops = op_count(&db);
+    let err = e
+        .apply(
+            &mut db,
+            import_series("ics", "ev1", block_draft(9, 1, Some("Gym")), "FREQ=DAILY"),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&err, EngineError::FeatureUnsupportedByDevices { feature, .. }
+            if feature == crate::feature::BLOCK_RECURRENCE_FEATURE),
+        "{err:?}"
+    );
+    assert_eq!(op_count(&db), ops, "the refused import wrote nothing");
+    e.apply(
+        &mut db,
+        import("ics", "ev1", block_draft(9, 1, Some("Gym"))),
+    )
+    .unwrap();
 }

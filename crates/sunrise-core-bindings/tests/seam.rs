@@ -16,10 +16,9 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use sunrise_core::{AttachmentFetchState, CommandResult, DeviceRow};
+use sunrise_core::{AttachmentFetchState, CommandResult};
 use sunrise_core_bindings::dto::{
-    AttachPreviewIn, CaptureIssue, CommandOutcome, Constraint, DeviceListRow, TaskDraftIn,
-    TaskEdit, TimeValue,
+    AttachPreviewIn, CaptureIssue, CommandOutcome, Constraint, TaskDraftIn, TaskEdit, TimeValue,
 };
 use sunrise_core_bindings::vocab::{
     constraint_summary, duration_clock, energy_label, relative_day, short_duration, today_section,
@@ -69,6 +68,10 @@ async fn a_command_lowers_into_the_core_and_the_result_comes_back() {
     assert!(
         out.revocation_unwound.is_empty(),
         "nothing has been revoked in this vault, so nothing can have been unwound"
+    );
+    assert!(
+        !out.revoked_by_authority && out.authority_awaits_update.is_empty(),
+        "a CreateTask revokes nothing, by authority or otherwise"
     );
     // Empty and false is only half the guard, and it is the half a constant
     // satisfies: a `revocation_unwound` hardcoded to `Vec::new()` passes every
@@ -822,6 +825,7 @@ fn a_constraint_summary_counts_the_hard_ones() {
         days_of_week: Vec::new(),
         date_range: None,
         severity: ConstraintSeverity::Hard,
+        at_place: Vec::new(),
         extra: None,
     };
     let soft = Constraint {
@@ -1063,6 +1067,7 @@ fn nested_unknown_fields_survive_a_constraint_rule_and_template_handed_back() {
             extra: None,
         }),
         severity: ConstraintSeverity::Hard,
+        at_place: Vec::new(),
         extra: None,
     });
     constraint.unknown = unknowns(&[("constraint_new", 1)]);
@@ -1862,7 +1867,7 @@ async fn overlapping_blocks_are_reported_and_merge_into_their_union() {
     // The three commands the Resolve menu's Merge submits, in the order it
     // submits them.
     for id in [blocks[0].block.id, blocks[1].block.id] {
-        core.submit(CoreCommand::DeleteBlock { id })
+        core.submit(CoreCommand::DeleteBlock { id, scope: None })
             .await
             .expect("tombstone the original");
     }
@@ -2337,117 +2342,45 @@ fn a_populated_disclosure_set_survives_the_lowering() {
     assert_eq!(out.op_id, "22".repeat(16), "op id is 16 bytes of hex");
 }
 
-/// **`read_bounded: true, revoked: false` crosses the seam as itself.**
+/// **Whether a revocation carries the account's authority crosses the seam,
+/// in both of the shapes the core produces.**
 ///
-/// The unwind is the one state migration 0028 makes expressible and the one a
-/// user is most likely to be misled by: the account no longer calls the device
-/// revoked, and it receives no key this vault mints. A lowering that dropped
-/// `read_bounded`, or folded it into `revoked`, would put that device back on
-/// the list as an ordinary member — the outcome the field was added to prevent
-/// — and no existing seam assertion would notice, because every other case
-/// carries it as `false`.
-///
-/// All four flags are set to a combination no default produces, so a mapping
-/// that returned a constant fails here rather than in an app. **Crossed wires
-/// need the second row and cannot be caught by this one**, and the reason is
-/// counting rather than effort: four booleans admit six pairs, and any
-/// assignment of four booleans repeats at least one value, so some pair is
-/// always equal and a lowering that swapped that pair would satisfy every
-/// assertion here. This row separates four of the six —
-/// `(revoked, read_bounded)`, `(revoked, current)`, `(read_bounded,
-/// admitted_after_revocation)` and `(current, admitted_after_revocation)` —
-/// and leaves `(revoked, admitted_after_revocation)`, both `false`, and
-/// `(read_bounded, current)`, both `true`.
-///
-/// `a_plainly_revoked_device_row_crosses_the_seam_as_itself` carries the row
-/// that separates those two, and the property the **pair** establishes is the
-/// one the docstring used to claim alone: no swap of two of `DeviceListRow`'s
-/// four flags leaves both tests' assertions satisfied.
+/// ADR-0058 §7: the holder of the account's signing key signs a revocation
+/// when every device that is not revoked can read one, and otherwise emits an
+/// ordinary revocation and names the devices to update. The two results are
+/// built separately because the core never sets both: a signed revocation has
+/// nothing awaiting, and one with something awaiting was not signed. Each is
+/// the other's guard against a field mapped to a constant.
 #[test]
-fn an_unwound_device_row_crosses_the_seam_as_itself() {
-    let row = DeviceRow {
-        device_id: [0xc1; 16],
-        nickname: "Old laptop".into(),
-        platform: "macos".into(),
-        revoked: false,
-        read_bounded: true,
-        current: true,
-        admitted_after_revocation: false,
+fn whether_a_revocation_carries_the_accounts_authority_crosses_the_seam() {
+    let base = || {
+        CommandResult::new(
+            EntityRef::new(EntityKind::Device, [0x11; 16]),
+            None,
+            [0x22; 16],
+            7,
+        )
     };
 
-    let lowered = DeviceListRow::from(&row);
+    let signed = CommandOutcome::from(&base().with_revocation_authority(true, Vec::new()));
+    assert!(
+        signed.revoked_by_authority,
+        "a revocation nothing can unwind must not reach the client as an ordinary one"
+    );
+    assert!(signed.authority_awaits_update.is_empty());
 
+    let awaiting = vec!["b1".repeat(16), "b2".repeat(16)];
+    let withheld = CommandOutcome::from(&base().with_revocation_authority(false, awaiting.clone()));
     assert!(
-        lowered.read_bounded,
-        "the bound is the durable half of revocation and must reach the client"
+        !withheld.revoked_by_authority,
+        "an ordinary revocation must not reach the client as one nothing can unwind"
     );
-    assert!(
-        !lowered.revoked,
-        "and it must not be folded into `revoked`, which is the register and \
-         has stopped naming this device"
+    assert_eq!(
+        withheld.authority_awaits_update, awaiting,
+        "the devices that kept this revocation ordinary must cross whole, so a \
+         client can say which builds to update"
     );
-    assert!(lowered.current);
-    assert!(!lowered.admitted_after_revocation);
-    assert_eq!(lowered.device_id, "c1".repeat(16));
-    assert_eq!(lowered.nickname, "Old laptop");
-    assert_eq!(lowered.platform, "macos");
 }
 
-/// **The plainly revoked row, which separates the two pairs the unwind cannot.**
-///
-/// `an_unwound_device_row_crosses_the_seam_as_itself` leaves `(revoked,
-/// admitted_after_revocation)` and `(read_bounded, current)` equal, so a
-/// lowering that swapped either pair passes it. This row is `revoked: true,
-/// read_bounded: true, current: false, admitted_after_revocation: false`,
-/// which separates both, and together the two tests admit no swap of any two
-/// of the four flags.
-///
-/// Every flag here is the state the engine actually produces for an ordinary
-/// revocation rather than a combination chosen to make the count work.
-/// `revoked: true, read_bounded: true` is the invariant `DeviceRow::read_bounded`'s
-/// own doc states — "`read_bounded: false, revoked: true` cannot happen: the
-/// fold takes the bound over the register it is about to write" — so the
-/// revoked set is always a subset of the bounded one. `current: false` is what
-/// `sunrise-core`'s `engine::query` device-list statement yields from
-/// `d.identity_id = ?1` once the revocation has rotated the account identity
-/// away from the device. And
-/// `admitted_after_revocation: false` is the ordinary member's value: the
-/// column records how the row was *first seen*, which for a device revoked
-/// later has nothing to do with the revocation.
-#[test]
-fn a_plainly_revoked_device_row_crosses_the_seam_as_itself() {
-    let row = DeviceRow {
-        device_id: [0xa2; 16],
-        nickname: "Retired phone".into(),
-        platform: "ios".into(),
-        revoked: true,
-        read_bounded: true,
-        current: false,
-        admitted_after_revocation: false,
-    };
-
-    let lowered = DeviceListRow::from(&row);
-
-    assert!(
-        lowered.revoked,
-        "the register names this device and the client must be able to say so"
-    );
-    assert!(
-        lowered.read_bounded,
-        "and the bound must not be folded into `revoked`: they are two tables \
-         since migration 0028 and this row is the case where they agree"
-    );
-    assert!(
-        !lowered.current,
-        "a revocation rotates the identity away from the device, so `current` \
-         must not be crossed with `read_bounded`"
-    );
-    assert!(
-        !lowered.admitted_after_revocation,
-        "how the row was first seen is independent of its revocation, so this \
-         must not be crossed with `revoked`"
-    );
-    assert_eq!(lowered.device_id, "a2".repeat(16));
-    assert_eq!(lowered.nickname, "Retired phone");
-    assert_eq!(lowered.platform, "ios");
-}
+// The lowering of a `DeviceRow` into a `DeviceListRow`, flag for flag, is in
+// `seam_device_rows.rs`.

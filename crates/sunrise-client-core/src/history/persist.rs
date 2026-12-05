@@ -35,10 +35,10 @@
 use serde::{Deserialize, Serialize};
 use sunrise_core::{BulkTaskAction, BulkTaskItem, Command};
 use sunrise_domain::{
-    BlockDraft, ContextDraft, ContextPatch, Disposition, EditScope, Energy, NoteBody, RRule,
-    RoutineCatchupPolicy, RoutineDraft, RoutinePatch, SavedViewDraft, SavedViewPatch,
-    ScheduleConstraint, StreamColor, StreamDraft, StreamPatch, StreamReviewCadence, SunriseTime,
-    TaskDraft, TaskPatch, TaskState, TaskTemplate,
+    BlockDraft, ContextDraft, ContextPatch, Disposition, EditScope, Energy, NoteBody, PlaceDraft,
+    PlacePatch, RRule, RoutineCatchupPolicy, RoutineDraft, RoutinePatch, SavedViewDraft,
+    SavedViewPatch, ScheduleConstraint, ShiftDraft, ShiftPatch, StreamColor, StreamDraft,
+    StreamPatch, StreamReviewCadence, SunriseTime, TaskDraft, TaskPatch, TaskState, TaskTemplate,
 };
 use sunrise_id::EntityRef;
 
@@ -220,6 +220,23 @@ enum Cmd {
         patch: Cbor<SavedViewPatch>,
     },
     DeleteSavedView(EntityRef),
+    CreatePlace(PlaceDraft),
+    UpdatePlace {
+        id: EntityRef,
+        patch: PlacePatch,
+    },
+    DeletePlace(EntityRef),
+    CreateShift(ShiftDraft),
+    UpdateShift {
+        id: EntityRef,
+        patch: ShiftPatch,
+    },
+    EndShift {
+        id: EntityRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<jiff::Timestamp>,
+    },
+    DeleteShift(EntityRef),
 }
 
 /// A value written as the hex of its canonical CBOR: a saved view's filter
@@ -285,7 +302,12 @@ impl Cmd {
             Command::UpdateRoutine { id, scope, patch } => Self::UpdateRoutine { id, scope, patch },
             Command::DeleteRoutine(id) => Self::DeleteRoutine(id),
             Command::CreateBlock(d) => Self::CreateBlock(d),
-            Command::DeleteBlock(id) => Self::DeleteBlock(id),
+            // A delete of some occurrences is not undoable, so it is never
+            // in the history to persist.
+            Command::DeleteBlock {
+                id,
+                scope: EditScope::All,
+            } => Self::DeleteBlock(id),
             Command::DetachFile(id) => Self::DetachFile(id),
             Command::MoveTasks { ids, after, before } => Self::MoveTasks { ids, after, before },
             Command::CreateSavedView(d) => Self::CreateSavedView(Cbor(d)),
@@ -294,6 +316,13 @@ impl Cmd {
                 patch: Cbor(patch),
             },
             Command::DeleteSavedView(id) => Self::DeleteSavedView(id),
+            Command::CreatePlace(d) => Self::CreatePlace(d),
+            Command::UpdatePlace { id, patch } => Self::UpdatePlace { id, patch },
+            Command::DeletePlace(id) => Self::DeletePlace(id),
+            Command::CreateShift(d) => Self::CreateShift(d),
+            Command::UpdateShift { id, patch } => Self::UpdateShift { id, patch },
+            Command::EndShift { id, at } => Self::EndShift { id, at },
+            Command::DeleteShift(id) => Self::DeleteShift(id),
             _ => return None,
         })
     }
@@ -331,12 +360,22 @@ impl Cmd {
             Self::UpdateRoutine { id, scope, patch } => Command::UpdateRoutine { id, scope, patch },
             Self::DeleteRoutine(id) => Command::DeleteRoutine(id),
             Self::CreateBlock(d) => Command::CreateBlock(d),
-            Self::DeleteBlock(id) => Command::DeleteBlock(id),
+            Self::DeleteBlock(id) => Command::DeleteBlock {
+                id,
+                scope: EditScope::All,
+            },
             Self::DetachFile(id) => Command::DetachFile(id),
             Self::MoveTasks { ids, after, before } => Command::MoveTasks { ids, after, before },
             Self::CreateSavedView(d) => Command::CreateSavedView(d.0),
             Self::UpdateSavedView { id, patch } => Command::UpdateSavedView { id, patch: patch.0 },
             Self::DeleteSavedView(id) => Command::DeleteSavedView(id),
+            Self::CreatePlace(d) => Command::CreatePlace(d),
+            Self::UpdatePlace { id, patch } => Command::UpdatePlace { id, patch },
+            Self::DeletePlace(id) => Command::DeletePlace(id),
+            Self::CreateShift(d) => Command::CreateShift(d),
+            Self::UpdateShift { id, patch } => Command::UpdateShift { id, patch },
+            Self::EndShift { id, at } => Command::EndShift { id, at },
+            Self::DeleteShift(id) => Command::DeleteShift(id),
         }
     }
 }
@@ -546,6 +585,8 @@ struct RoutinePatchDef {
     paused_until: Option<Option<SunriseTime>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shift_policy: Option<sunrise_domain::ShiftPolicy>,
 }
 
 #[cfg(test)]

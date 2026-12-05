@@ -6,15 +6,30 @@
 //! shutdown.
 //!
 //! Determinism rules (per spec):
-//! 1. No clock access except via `CoreConfig::clock`.
+//! 1. No clock access except via `CoreConfig::clock`. Enforced by the
+//!    `disallowed-methods` entries in `clippy.toml` (`SystemTime::now`,
+//!    `Instant::now`, and jiff's host-zone reads), which `mise run
+//!    rust-clippy` denies. The two production reads in [`config`] (the
+//!    wall clock in `SystemClock`, the host zone) each carry their own
+//!    narrowly-scoped `#[allow]`.
 //! 2. No filesystem access except via `CoreConfig::storage`, with two
 //!    exceptions this crate does make directly and which
 //!    `.github/scripts/core-filesystem-gate.py` allows by name: the OS
 //!    advisory lock in [`vault_lock`], and the `/etc/localtime` read in
 //!    [`config`] that recovers the host's zone name. Everything else goes
 //!    through the storage handle.
-//! 3. No randomness except via `CoreConfig::rng`.
-//! 4. No threads spawned except by the core's tokio runtime.
+//! 3. No randomness except via `CoreConfig::rng`. Enforced twice: by the
+//!    `rand::thread_rng` and `rand::random` entries in `clippy.toml`, and by
+//!    the CI `Determinism gate`'s grep (`mise run determinism-rng`), which
+//!    also catches turbofish, `rand::rng()` and a bare `thread_rng()`.
+//! 4. No threads spawned except by the core's tokio runtime. No gate checks
+//!    this rule: nothing rejects a `std::thread::spawn` in this crate, so it
+//!    holds only by review.
+//!
+//! Merge model: every entity is a copy-on-write version DAG and its row is
+//! the fold of that DAG, written only by the fold (ADR-0065,
+//! `docs/11-adr/0065-copy-on-write-entity-versions.md`). The fold lives in
+//! `engine::merge`, whose module doc is the place to start.
 //!
 //! Single-writer guarantee: exactly one [`Core`] per vault path per
 //! process. Enforced by two mechanisms: an OS advisory lock on
@@ -83,7 +98,8 @@ pub use attach::{AttachError, AttachPreview, ThumbnailImage};
 pub use blob_cache::{auto_fetch_policy, AutoFetchPolicy, CacheUsage, NetworkClass};
 pub use blob_sync::AUTO_FETCH_MAX_BYTES;
 pub use commands::{
-    BulkTaskAction, BulkTaskItem, Command, CommandResult, FocusStartDraft, TimeZoneChange,
+    BulkTaskAction, BulkTaskItem, Command, CommandResult, FocusStartDraft, ImportedFields,
+    TimeZoneChange, Withdrawal, WithdrawalOutcome,
 };
 pub use config::{
     Clock, CoreConfig, HlcClock, MonotonicHlc, ReportedZoneClock, Rng, SystemClock, SystemRng,
@@ -93,25 +109,32 @@ pub use conflicts::{
     WriteOrigin,
 };
 pub use control_op::{
-    DeviceFeaturesPayload, DeviceRevokePayload, IdentityTransitionPayload, KeyEnvelopePayload,
-    KeyShare, Recipient, RevokeReason, RosterEntry, VaultRequiresPayload,
+    DeviceFeaturesPayload, DeviceRevokeByIdentityPayload, DeviceRevokePayload,
+    DeviceRevokeWithdrawByIdentityPayload, DeviceRevokeWithdrawPayload, IdentityTransitionPayload,
+    KeyEnvelopePayload, KeyShare, Recipient, RevokeReason, RosterEntry, VaultRequiresPayload,
 };
-pub use core::{Core, CoreError};
+pub use core::{
+    AcceptedStream, Core, CoreError, PlanCommitResult, PlanUndoResult, ReceivedShare,
+    SharedApplied, SharedPending, SharedRead, SharedStreamReader, TaskPlaceStatus, PLAN_CACHE_SIZE,
+};
 pub use engine::{
     BootstrapError, BootstrapPreferences, ChainIntegrity, CompactionPolicy, CompactionReport,
-    Engine, EngineError, KeyBundleApplied, RebuildReport, SearchReindex, SnapshotApplied,
-    BOOTSTRAP_FILE, SNAPSHOT_FORMAT_V,
+    EndedShare, Engine, EngineError, KeyBundleApplied, PlanCommitId, PlanError, PlanField,
+    PlanUndoSkip, RebuildReport, SearchReindex, ShareEnd, SnapshotApplied, StreamShare,
+    BOOTSTRAP_FILE, PLAN_UNDO_HISTORY, SNAPSHOT_FORMAT_V,
 };
-pub use events::{
-    AttachmentFetch, AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, SyncStatus,
+pub use events::{AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, SyncStatus};
+pub use feature::{
+    FeatureScope, MissingFeature, FIELD_OPS_FEATURE, PLACE_FEATURE, ROUTINE_SHIFT_POLICY_FEATURE,
+    SHIFT_FEATURE,
 };
-pub use feature::{FeatureScope, MissingFeature, FIELD_OPS_FEATURE};
 pub use keychain::{IdentitySigningKey, KeySource, Keychain, KeychainError, SuccessorPublics};
 pub use queries::{
     ActionableTask, ContextRow, DeviceRow, FocusPlanRow, FocusSessionRow, ParkedOpCount,
     PlannerDay, Query, QueryResult, SavedViewResult, SearchGroup, SearchHit, SearchNotice,
     SearchResults, StreamRow, TaskLateness, TodayRow, TriageRow,
 };
+pub use relay_intents::RelayReinstatement;
 /// What [`CoreError::Db`] carries, and the copies of a vault kept beside it
 /// ([`Core::vault_backups`]): named here so a client that branches on why a
 /// vault would not open needs no dependency on the storage crate.

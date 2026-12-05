@@ -153,6 +153,20 @@ pub struct Core {
     /// The clock the engine reads, holding the zone a client last reported
     /// through [`Core::on_time_zone_changed`].
     reader_clock: Arc<crate::config::ReportedZoneClock>,
+    /// Whether the OS last said the user is inside each monitored Place's
+    /// region (ADR-0051 §3). Memory only, and never written anywhere: it is
+    /// empty at every open and rebuilt from the OS's region state, and
+    /// emptied again at shutdown. See [`Core::on_place_presence`].
+    place_presence: Mutex<sunrise_domain::Presence>,
+    /// The planner's most recent previews, by diff id, for
+    /// [`Core::plan_commit`] (`docs/08-features/planner.md` §Core seam).
+    /// Memory only: emptied at shutdown, so a reopened vault answers
+    /// `PLAN_UNKNOWN` and the client previews again.
+    plans: Mutex<planner::PlanCache>,
+    /// The replica of each shared Stream this account reads, by
+    /// `(granter_identity_id, stream_id)`, opened on first use
+    /// (`shared_replica.rs`, ADR-0076 §3). Locked after `db`, never before.
+    shared_replicas: Mutex<shared_replica::Replicas>,
     closed: Mutex<bool>,
 }
 
@@ -179,6 +193,8 @@ impl Core {
 
     /// The open behind [`Self::open`] and [`Self::open_repairing`], and what
     /// a repair's rebuild did.
+    // One open, in order: it initialises every field of `Core`, one line each.
+    #[allow(clippy::too_many_lines)]
     pub(crate) async fn open_as(
         cfg: CoreConfig,
         unlock: Unlock,
@@ -372,6 +388,9 @@ impl Core {
             published_identity_chain: Mutex::new(None),
             restored_from_code,
             reader_clock,
+            place_presence: Mutex::new(sunrise_domain::Presence::new()),
+            plans: Mutex::new(planner::PlanCache::default()),
+            shared_replicas: Mutex::new(std::collections::HashMap::new()),
             closed: Mutex::new(false),
         };
         // ADR-0053 §5: eviction runs at launch. A cache over its limit is not
@@ -421,8 +440,9 @@ impl Core {
         let previous = self.reader_clock.report(zone);
         let from = jiff::tz::TimeZone::get(&previous).unwrap_or(reading_in);
         let now_ms = self.now_ms();
-        let around = jiff::Timestamp::from_millisecond(i64::try_from(now_ms).unwrap_or(i64::MAX))
-            .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        let around =
+            sunrise_domain::time::timestamp_at_ms(i64::try_from(now_ms).unwrap_or(i64::MAX))
+                .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
         // The zones, not their names: an alias, or UTC under another
         // spelling, resolves every time the same way, so nothing moved.
         let changed = !sunrise_domain::time::same_zone(&from, &to, around);
@@ -465,49 +485,16 @@ impl Core {
             let mut db = self.db.lock();
             self.engine.apply(&mut db, cmd.clone())?
         };
+        // A deleted place is unknown from now on (`docs/02-domain/places.md`
+        // §Deletion): what the OS last said about it is dropped.
+        if let Command::DeletePlace(id) = &cmd {
+            if let Some(place) = sunrise_domain::PlaceId::from_ref(*id) {
+                self.forget_place_presence(place);
+            }
+        }
         // Best-effort change publish; receivers are bounded broadcast channels
         // and dropped subscribers are accepted.
-        // A command that writes a group touches more than its result names.
-        let also: Vec<DomainEvent> = match &cmd {
-            Command::MergeBlocks { a, b } => {
-                vec![DomainEvent::Deleted(*a), DomainEvent::Deleted(*b)]
-            }
-            Command::BulkTasks(items) => items
-                .iter()
-                .skip(1)
-                .map(|i| DomainEvent::Updated(i.id))
-                .collect(),
-            Command::MoveTasks { ids, .. } | Command::Triage { ids, .. } => ids
-                .iter()
-                .skip(1)
-                .map(|id| DomainEvent::Updated(*id))
-                .collect(),
-            _ => Vec::new(),
-        };
-        let event = match cmd {
-            Command::CreateTask(_)
-            | Command::CreateStream(_)
-            | Command::CreateContext(_)
-            | Command::CreateRoutine(_)
-            | Command::CreateBlock(_)
-            | Command::CreateSavedView(_)
-            | Command::MergeBlocks { .. }
-            | Command::AttachFile(_)
-            // A focus session is created, never mutated: `StartFocus` mints a
-            // new `fcs_` entity, and `EndFocus` appends a separate record to
-            // the same id (so it reads as an update of the session view).
-            | Command::StartFocus(_) => DomainEvent::Created(res.entity),
-            Command::DeleteTask(_)
-            | Command::DeleteStream { .. }
-            | Command::DeleteContext(_)
-            | Command::DeleteRoutine(_)
-            | Command::DeleteBlock(_)
-            | Command::DeleteSavedView(_)
-            | Command::DetachFile(_) => DomainEvent::Deleted(res.entity),
-            _ => DomainEvent::Updated(res.entity),
-        };
-        let _ = self.changes_tx.send(event);
-        for event in also {
+        for event in published::published(&cmd, &res) {
             let _ = self.changes_tx.send(event);
         }
         // Wake the sync driver (if running) so the new outbox row drains
@@ -749,6 +736,12 @@ impl Core {
         self.sync_shared.last_refusal()
     }
 
+    /// The driver's live state: what a `Subscribe` built from this core
+    /// records it named, read where a frame for one of those Streams lands.
+    pub(crate) fn sync_live(&self) -> &SyncShared {
+        &self.sync_shared
+    }
+
     /// Mark the core closed; subsequent submit/query calls fail with
     /// [`CoreError::Closed`]. Signals the sync driver (if running) to stop and
     /// joins it, then drops the vault lock when this `Core` drops.
@@ -791,6 +784,9 @@ impl Core {
     /// here. Idempotent.
     pub async fn shutdown(&self) {
         *self.closed.lock() = true;
+        self.place_presence.lock().clear();
+        self.plans.lock().clear();
+        self.shared_replicas.lock().clear();
         self.sync_shared.request_shutdown();
         let handle = self.sync_handle.lock().take();
         if let Some(h) = handle {
@@ -977,7 +973,7 @@ impl Core {
                 name: c.name.as_str(),
             })
             .collect();
-        let now = jiff::Timestamp::from_millisecond(
+        let now = sunrise_domain::time::timestamp_at_ms(
             i64::try_from(self.cfg.clock.now_ms()).unwrap_or(i64::MAX),
         )
         .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
@@ -1406,7 +1402,11 @@ impl Core {
                     last_applied_seq: u64::try_from(seq).unwrap_or(0),
                 });
             }
-            entries.push(SubscribeEntry { cursors, stream_id });
+            entries.push(SubscribeEntry {
+                grant: None,
+                cursors,
+                stream_id,
+            });
         }
         Ok(entries)
     }
@@ -1611,79 +1611,6 @@ impl Core {
             tokio::task::yield_now().await;
         }
     }
-
-    /// The latest snapshot record of `stream_id` this vault wrote or applied,
-    /// verbatim: what a new device bootstraps that stream from.
-    ///
-    /// # Errors
-    /// [`CoreError::Closed`] after close; storage failures.
-    pub fn stream_snapshot(&self, stream_id: [u8; 16]) -> Result<Option<Vec<u8>>, CoreError> {
-        self.ensure_open()?;
-        let db = self.db.lock();
-        Ok(self.engine.stream_snapshot(&db, &stream_id)?)
-    }
-
-    /// Apply a snapshot record another device wrote, and broadcast what it
-    /// changed on `changes()`. See [`Engine::apply_snapshot`] for the checks
-    /// and for what each outcome means.
-    ///
-    /// # Errors
-    /// [`CoreError::Closed`] after close; [`EngineError::Invalid`] for a
-    /// record that is malformed, forged or of another history; storage
-    /// failures.
-    pub fn apply_stream_snapshot(
-        &self,
-        record: &[u8],
-    ) -> Result<crate::engine::SnapshotApplied, CoreError> {
-        self.ensure_open()?;
-        let (outcome, events) = {
-            let mut db = self.db.lock();
-            self.engine.apply_snapshot(&mut db, record)?
-        };
-        for ev in events {
-            let _ = self.changes_tx.send(ev);
-        }
-        Ok(outcome)
-    }
-}
-
-impl Core {
-    /// The snapshot records this replica should publish now (ADR-0068): each
-    /// stream's latest record held here that this replica wrote, while it is
-    /// that stream's compactor, unless this process already saw the relay pin
-    /// it.
-    ///
-    /// # Errors
-    /// [`CoreError::Closed`] after close; storage failures.
-    pub(crate) fn snapshots_to_publish(
-        &self,
-    ) -> Result<Vec<crate::snapshot_sync::Publishable>, CoreError> {
-        self.ensure_open()?;
-        let policy = *self.compaction_policy.lock();
-        let mut db = self.db.lock();
-        let own = self.engine.own_stream_snapshots(&db)?;
-        let published = self.published_snapshots.lock().clone();
-        let mut out = Vec::new();
-        for (stream, record) in own {
-            let blob_id = crate::snapshot_sync::blob_id_of(&record);
-            if published.get(&stream) == Some(&blob_id) {
-                continue;
-            }
-            if self.engine.is_stream_compactor(&mut db, &stream, &policy)? {
-                out.push(crate::snapshot_sync::Publishable {
-                    stream,
-                    blob_id,
-                    record,
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    /// Remember that the relay pins `blob_id` as `stream`'s snapshot record.
-    pub(crate) fn note_snapshot_published(&self, stream: [u8; 16], blob_id: [u8; 16]) {
-        self.published_snapshots.lock().insert(stream, blob_id);
-    }
 }
 
 impl Drop for Core {
@@ -1763,8 +1690,23 @@ fn format_iso8601(ms: u64) -> String {
 mod identity_chain;
 mod key_bundle;
 mod notify;
+mod place;
+mod planner;
+mod published;
 mod repair;
+mod share;
+mod share_records;
+mod shared_read;
+mod shared_replica;
+mod snapshot;
 
+pub use share::ReceivedShare;
+pub use shared_read::{SharedPending, SharedRead, SharedStreamReader};
+pub(crate) use shared_replica::SharedSubscription;
+pub use shared_replica::{AcceptedStream, SharedApplied};
+
+pub use place::TaskPlaceStatus;
+pub use planner::{PlanCommitResult, PlanUndoResult, PLAN_CACHE_SIZE};
 pub(crate) use repair::OpenMode;
 
 #[cfg(test)]

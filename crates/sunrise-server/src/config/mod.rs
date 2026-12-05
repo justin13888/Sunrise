@@ -8,19 +8,23 @@
 //! `std::env` or the config filesystem, and nothing in `model` knows either
 //! exists.
 
+mod blobs;
 mod file;
 mod limits;
 mod model;
 mod observability;
 mod push;
+mod storage;
 
+pub use blobs::{BlobBackendKind, BlobsConfig, BlobsConfigError};
 pub use file::{
-    load, resolve_candidate, AuthTable, Candidate, FileConfig, LoadError, ServerTable,
-    StorageTable, ENV_CONFIG, IMPLICIT_CONFIG_PATHS,
+    load, resolve_candidate, AuthTable, Candidate, FileConfig, LoadError, ServerTable, ENV_CONFIG,
+    IMPLICIT_CONFIG_PATHS,
 };
 pub use limits::{parse_cidr, LimitsConfig};
 pub use model::{ConfigError, Retention, ServerConfig};
 pub use observability::{ObservabilityConfig, ObservabilityError};
 pub use push::{ApnsConfig, ApnsEnvironment, PushConfig};
+pub use storage::{BackendConfig, BackendError, StorageBackend, StorageTable};
 
 pub(crate) use model::binds_loopback;

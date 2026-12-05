@@ -87,6 +87,146 @@ impl Keychain {
         )?)
     }
 
+    /// Sign a revocation claim as the account identity **in force** on this
+    /// keychain (ADR-0058 §2).
+    ///
+    /// Like [`Self::sign_transition`], the one place it can be done: the
+    /// emitter hands the claim in and gets the signature back rather than
+    /// borrowing `ID_S_priv`.
+    ///
+    /// # Errors
+    /// [`KeychainError::IdentitySigningKeyAbsent`] on a device admitted by
+    /// pairing; [`KeychainError::RevocationClaim`] when the claim names
+    /// another identity or does not encode.
+    pub fn sign_revocation_claim(
+        &self,
+        claim: &sunrise_crypto::RevocationClaim,
+    ) -> Result<[u8; 64], KeychainError> {
+        let state = self.identity.lock();
+        Self::sign_revocation_claim_as(&state.identity, claim)
+    }
+
+    /// Sign a revocation claim as `identity`, which a rotation is minting and
+    /// has not put in force yet: the carry-forward of ADR-0058 §5 signs under
+    /// the successor in the transaction that emits the transition.
+    ///
+    /// # Errors
+    /// As [`Self::sign_revocation_claim`].
+    pub fn sign_revocation_claim_as(
+        identity: &Identity,
+        claim: &sunrise_crypto::RevocationClaim,
+    ) -> Result<[u8; 64], KeychainError> {
+        if claim.identity_id != identity.identity_id {
+            return Err(KeychainError::RevocationClaim(
+                "the claim names another identity than the one signing it",
+            ));
+        }
+        claim
+            .sign(identity.signing.require()?)
+            .map_err(|_| KeychainError::RevocationClaim("the claim does not encode"))
+    }
+
+    /// Sign a withdrawal claim as the account identity **in force** on this
+    /// keychain (ADR-0058 §6), as [`Self::sign_revocation_claim`] signs a
+    /// revocation.
+    ///
+    /// # Errors
+    /// As [`Self::sign_revocation_claim`].
+    pub fn sign_withdrawal_claim(
+        &self,
+        claim: &sunrise_crypto::WithdrawalClaim,
+    ) -> Result<[u8; 64], KeychainError> {
+        let state = self.identity.lock();
+        if claim.identity_id != state.identity.identity_id {
+            return Err(KeychainError::RevocationClaim(
+                "the claim names another identity than the one signing it",
+            ));
+        }
+        claim
+            .sign(state.identity.signing.require()?)
+            .map_err(|_| KeychainError::RevocationClaim("the claim does not encode"))
+    }
+
+    /// Open a share grant sealed to this account's identity, signed by
+    /// `granter_id_s_pub`, at the recipient's clock `now_ms`
+    /// (`docs/03-crypto/sharing-with-others.md` §Granting access, steps 5
+    /// and 6).
+    ///
+    /// # Errors
+    /// [`KeychainError::IdentitySecretAbsent`] on a device that holds no
+    /// `ID_D_priv` (every paired one); [`KeychainError::ShareGrant`] for a
+    /// grant to another identity, one the granter did not sign, one past its
+    /// expiry, or one that does not open.
+    pub fn open_share_grant(
+        &self,
+        grant: &sunrise_crypto::ShareGrant,
+        granter_id_s_pub: &[u8; 32],
+        now_ms: u64,
+    ) -> Result<sunrise_crypto::OpenedShareGrant, KeychainError> {
+        let state = self.identity.lock();
+        let dh = state
+            .identity
+            .dh_secret
+            .as_ref()
+            .ok_or(KeychainError::IdentitySecretAbsent)?;
+        Ok(grant.open(granter_id_s_pub, &state.identity.identity_id, dh, now_ms)?)
+    }
+
+    /// Seal `key` and `metadata` to one share recipient, signed as the
+    /// account identity in force on this keychain
+    /// (`docs/03-crypto/sharing-with-others.md` §Granting access).
+    ///
+    /// # Errors
+    /// [`KeychainError::IdentitySigningKeyAbsent`] on a device admitted by
+    /// pairing; [`KeychainError::ShareGrant`] when the grant does not seal.
+    pub fn seal_share_grant(
+        &self,
+        terms: sunrise_crypto::ShareGrantTerms,
+        recipient_id_d_pub: &[u8; 32],
+        key: &sunrise_crypto::StreamKey,
+        metadata: &sunrise_crypto::StreamMetadata,
+        rng: &dyn Rng,
+    ) -> Result<sunrise_crypto::ShareGrant, KeychainError> {
+        let state = self.identity.lock();
+        let signing = state.identity.signing.require()?;
+        Ok(sunrise_crypto::seal_share_grant(
+            signing,
+            terms,
+            recipient_id_d_pub,
+            key,
+            metadata,
+            &mut RngAdapter(rng),
+        )?)
+    }
+
+    /// Seal the epoch a Stream-key rotation just minted to every share
+    /// recipient still entitled to it, signed as the account identity in
+    /// force on this keychain ([`sunrise_crypto::reseal_share_grants`]).
+    /// A recipient whose identity is in `revoked` is left out, as is one
+    /// whose share has expired at `now_ms`.
+    ///
+    /// # Errors
+    /// As [`Self::seal_share_grant`].
+    pub fn reseal_share_grants(
+        &self,
+        shared: sunrise_crypto::SharedEpoch<'_>,
+        recipients: &[sunrise_crypto::ShareRecipient],
+        revoked: &[[u8; 16]],
+        now_ms: u64,
+        rng: &dyn Rng,
+    ) -> Result<Vec<sunrise_crypto::ShareGrant>, KeychainError> {
+        let state = self.identity.lock();
+        let signing = state.identity.signing.require()?;
+        Ok(sunrise_crypto::reseal_share_grants(
+            signing,
+            shared,
+            recipients,
+            revoked,
+            now_ms,
+            &mut RngAdapter(rng),
+        )?)
+    }
+
     /// Mint a successor account identity: a fresh `ID_S`/`ID_D` pair.
     ///
     /// `created_at_ms` is the **account's** creation, carried forward from the

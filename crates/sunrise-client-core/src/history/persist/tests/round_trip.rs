@@ -21,6 +21,7 @@ fn id() -> impl Strategy<Value = EntityRef> {
             EntityKind::Routine,
             EntityKind::Block,
             EntityKind::SavedView,
+            EntityKind::Place,
         ]),
         any::<[u8; 16]>(),
     )
@@ -108,6 +109,7 @@ fn constraints() -> impl Strategy<Value = Vec<ScheduleConstraint>> {
                 time_of_day,
                 days_of_week: WeekdaySet::from_days([weekday]),
                 date_range,
+                at_place: Vec::new(),
                 severity: ConstraintSeverity::from_raw(severity),
                 unknown: Unknowns::new(),
             },
@@ -274,6 +276,7 @@ fn routine_patch() -> impl Strategy<Value = RoutinePatch> {
             of(any::<bool>()),
             clearable(time()),
             of(any::<bool>()),
+            of(shift_policy()),
         ),
     )
         .prop_map(|(a, b)| RoutinePatch {
@@ -289,7 +292,12 @@ fn routine_patch() -> impl Strategy<Value = RoutinePatch> {
             paused: b.3,
             paused_until: b.4,
             archived: b.5,
+            shift_policy: b.6,
         })
+}
+
+fn shift_policy() -> impl Strategy<Value = sunrise_domain::ShiftPolicy> {
+    raw(&["pause", "shift_tz", "skip", "unchanged"]).prop_map(sunrise_domain::ShiftPolicy::from_raw)
 }
 
 fn edit_scope() -> impl Strategy<Value = EditScope> {
@@ -483,6 +491,90 @@ fn saved_view_patch() -> impl Strategy<Value = SavedViewPatch> {
         })
 }
 
+fn place_draft() -> impl Strategy<Value = PlaceDraft> {
+    (
+        any::<String>(),
+        any::<i32>(),
+        any::<i32>(),
+        any::<u32>(),
+        of(any::<String>()),
+    )
+        .prop_map(
+            |(name, lat_e7, lon_e7, radius_m, address_label)| PlaceDraft {
+                name,
+                lat_e7,
+                lon_e7,
+                radius_m,
+                address_label,
+            },
+        )
+}
+
+fn shift_draft() -> impl Strategy<Value = ShiftDraft> {
+    (
+        any::<String>(),
+        of(instant()),
+        of(instant()),
+        of(any::<String>()),
+        of(id()),
+        ids(),
+        ids(),
+    )
+        .prop_map(
+            |(name, starts_at, ends_at, zone, place, streams, contexts)| ShiftDraft {
+                name,
+                starts_at,
+                ends_at,
+                zone,
+                place,
+                primary_streams: streams.into_iter().collect(),
+                primary_contexts: contexts.into_iter().collect(),
+            },
+        )
+}
+
+fn shift_patch() -> impl Strategy<Value = ShiftPatch> {
+    (
+        of(any::<String>()),
+        of(instant()),
+        clearable(instant()),
+        clearable(any::<String>()),
+        clearable(id()),
+        of(ids()),
+        of(ids()),
+    )
+        .prop_map(
+            |(name, starts_at, ends_at, zone, place, streams, contexts)| ShiftPatch {
+                name,
+                starts_at,
+                ends_at,
+                zone,
+                place,
+                primary_streams: streams.map(|s| s.into_iter().collect()),
+                primary_contexts: contexts.map(|c| c.into_iter().collect()),
+            },
+        )
+}
+
+fn place_patch() -> impl Strategy<Value = PlacePatch> {
+    (
+        of(any::<String>()),
+        of(any::<i32>()),
+        of(any::<i32>()),
+        of(any::<u32>()),
+        clearable(any::<String>()),
+    )
+        .prop_map(
+            |(name, lat_e7, lon_e7, radius_m, address_label)| PlacePatch {
+                name,
+                lat_e7,
+                lon_e7,
+                radius_m,
+                address_label,
+            },
+        )
+}
+
 /// One strategy per [`Cmd`] variant, at the index [`cmd_index`] gives it.
 fn command_arms() -> Vec<BoxedStrategy<Command>> {
     vec![
@@ -538,7 +630,11 @@ fn command_arms() -> Vec<BoxedStrategy<Command>> {
             .boxed(),
         id().prop_map(Command::DeleteRoutine).boxed(),
         block_draft().prop_map(Command::CreateBlock).boxed(),
-        id().prop_map(Command::DeleteBlock).boxed(),
+        id().prop_map(|id| Command::DeleteBlock {
+            id,
+            scope: EditScope::All,
+        })
+        .boxed(),
         id().prop_map(Command::DetachFile).boxed(),
         (ids(), of(id()), of(id()))
             .prop_map(|(ids, after, before)| Command::MoveTasks { ids, after, before })
@@ -550,6 +646,19 @@ fn command_arms() -> Vec<BoxedStrategy<Command>> {
             .prop_map(|(id, patch)| Command::UpdateSavedView { id, patch })
             .boxed(),
         id().prop_map(Command::DeleteSavedView).boxed(),
+        place_draft().prop_map(Command::CreatePlace).boxed(),
+        (id(), place_patch())
+            .prop_map(|(id, patch)| Command::UpdatePlace { id, patch })
+            .boxed(),
+        id().prop_map(Command::DeletePlace).boxed(),
+        shift_draft().prop_map(Command::CreateShift).boxed(),
+        (id(), shift_patch())
+            .prop_map(|(id, patch)| Command::UpdateShift { id, patch })
+            .boxed(),
+        (id(), of(instant()))
+            .prop_map(|(id, at)| Command::EndShift { id, at })
+            .boxed(),
+        id().prop_map(Command::DeleteShift).boxed(),
     ]
 }
 
@@ -587,6 +696,13 @@ fn cmd_index(cmd: &Cmd) -> usize {
         Cmd::CreateSavedView(_) => 26,
         Cmd::UpdateSavedView { .. } => 27,
         Cmd::DeleteSavedView(_) => 28,
+        Cmd::CreatePlace(_) => 29,
+        Cmd::UpdatePlace { .. } => 30,
+        Cmd::DeletePlace(_) => 31,
+        Cmd::CreateShift(_) => 32,
+        Cmd::UpdateShift { .. } => 33,
+        Cmd::EndShift { .. } => 34,
+        Cmd::DeleteShift(_) => 35,
     }
 }
 
@@ -595,7 +711,7 @@ fn cmd_index(cmd: &Cmd) -> usize {
 #[test]
 fn every_persisted_command_has_a_strategy_that_draws_it() {
     let arms = command_arms();
-    assert_eq!(arms.len(), 29, "one arm per variant `cmd_index` names");
+    assert_eq!(arms.len(), 36, "one arm per variant `cmd_index` names");
     let mut runner = TestRunner::deterministic();
     for (index, arm) in arms.iter().enumerate() {
         let command = arm.new_tree(&mut runner).expect("draws").current();

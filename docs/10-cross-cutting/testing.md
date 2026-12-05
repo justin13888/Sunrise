@@ -192,8 +192,8 @@ stays at production strength.
   `crates/sunrise-crypto/tests/test_cheap_kdf.rs` fails the suite if the
   normal dependency graph of a shipped package (`sunrise-server`,
   `sunrise-cli`, `sunrise-core-bindings`, `sunrise-core-wasm`) enables it.
-- `sunrise-client-core`, `sunrise-cli` and `sunrise-e2e` enable it as a
-  dev-dependency. The `sunrise` binary the CLI scenarios spawn is built with
+- `sunrise-core`, `sunrise-client-core`, `sunrise-cli` and `sunrise-e2e`
+  enable it as a dev-dependency. The `sunrise` binary the CLI scenarios spawn is built with
   `sunrise-cli`'s `test-cheap-kdf`, so a blob crosses the process boundary
   under one set. The Apple scenarios (`apple_*`) drive the bindings
   in-process, so they share the set too; the cross-version baseline driver
@@ -215,6 +215,8 @@ stays at production strength.
   - Capture → save → see in Today.
   - Mark done → state persists across relaunch.
 - Platform-specific tooling: XCTest on macOS; Espresso and Playwright when Android and Web are scheduled. The CLI needs none — `crates/sunrise-cli/tests/cli.rs` runs the real binary against a real vault, which covers the same three critical paths without a UI harness at all.
+- The web client's worker is unit-tested without a browser: `apps/web/src/worker-core.ts` takes the OPFS directory, the reply channel and the message source as arguments, and `apps/web/src/worker-core.test.ts` covers a vault-root file of the wrong length being refused, a root minted on first run, replies in arrival order with no two calls overlapping, and a throw answered with `ok:false`. `apps/web/src/wasm.test.ts` covers the page side against a fake worker.
+- The seam between them runs in headless Chromium under Playwright: `mise run web-e2e` builds the wasm bundle (`web-wasm`), builds the app, serves it with `vite preview`, and runs `apps/web/e2e/core.e2e.ts`. The page starts the real `core.worker.ts`, which loads the real `sunrise-core-wasm` bundle and opens its vault in real OPFS. One spec checks the worker reports `ready`, creates a task, reads it back from the Inbox, reloads, and finds the same task and the same 32-byte vault root, with nothing in the `localStorage` stub. The other writes a 5-byte vault-root file first and checks the worker refuses it with `loadOrCreateRoot`'s error, the page falls back to the stub and still renders, and the file is left as it was. The app has no capture UI and shows only Today, so the specs do not create the task through the UI: `apps/web/e2e/harness.ts` wraps `Worker` before the page's scripts run and sends the worker's own `CoreRequest`s to the worker the page started. Capture, completion and their rendering are not covered by a browser run. Without the bundle the specs skip and name the command that builds it. CI's `web-e2e` job runs them after the merge to `master`, on schedule and on dispatch, beside `wasm-core`; no pull-request check depends on the bundle.
 
 ### 5. Network / chaos tests
 
@@ -227,7 +229,7 @@ stays at production strength.
 
 The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross_version_convergence.rs`, designed in [ADR-0057](../11-adr/0057-cross-version-merge-harness.md). What it asserts is [`../02-domain/schema-versioning.md`](../02-domain/schema-versioning.md) §Compatibility testing.
 
-- **The control** (`head_and_head_merge_without_loss_or_break`, `head_known_gaps_still_reproduce`) runs `HEAD` against `HEAD` and needs nothing built. It is part of `cargo test --workspace`, so it runs on every pull request.
+- **The control** (`head_and_head_merge_without_loss_or_break`, `head_known_gaps_still_reproduce`) runs `HEAD` against `HEAD` and needs nothing built. It is part of `cargo test --workspace`, so it runs on every push to `master`, nightly and on dispatch (not on a pull request), and in `mise run rust-test`.
 - **The baseline run** (`baseline_and_head_merge_without_loss_or_break`, `baseline_known_gaps_still_reproduce`) is `#[ignore]`d, because it needs the baseline driver, which is built from another tree:
 
     ```sh
@@ -281,6 +283,42 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
   within a week, and then it protects nothing. Promoting it needs dedicated
   hardware and full-length measurement runs, or a same-runner A/B of the base
   and the head, which cancels the runner from the comparison.
+- **The same-runner A/B** is the `Bench A/B (base vs head)` job in `ci.yml`
+  (#474). In one job on one `ubuntu-latest` runner it benches the base, moves
+  its Criterion output aside, benches the head, and runs
+  `baseline --compare BASE_DIR HEAD_DIR TOLERANCE_PCT`, which compares each
+  metric of the head with the base's rather than with `bench/baseline.json`.
+  The head must be complete, as `--check` requires; a bench only the head has
+  is reported and skipped. It runs after every merge to master, against the
+  head the last successful A/B run on master benched, and on a dispatch,
+  against the `bench_ab_base` input or the dispatched commit's parent. Not
+  against the commit master moved from: the workflow's concurrency group
+  cancels a queued push run whenever a newer one queues, so that commit may be
+  one no run benched, and the commits it brought would never be compared. With
+  no successful run among the last 20, it falls back to the commit master
+  moved from and warns. It never runs on a pull request: two
+  full bench runs cost about twice a `bench-regression` leg, and master is
+  where the slow work runs (#1117).
+- **The A/B tolerance comes from an A/A run.** Running the base and the head
+  in one job cancels the runner's speed, but not its drift within the job. An
+  A/A run measures that drift: dispatch `ci.yml` with `bench_ab_base` set to
+  the dispatched commit, so both halves bench the same code, and the comparison
+  step prints every metric's move and a `widest move` line. The tolerance is
+  chosen above the widest move across the recorded A/A runs and set as
+  `BENCH_AB_TOLERANCE_PCT` in the job; the runs, their spread and the margin
+  are recorded here. **No A/A run is recorded yet**
+  ([#1250](https://github.com/justin13888/Sunrise/issues/1250)), so the
+  variable is empty, and with no tolerance `baseline --compare` reports every
+  move and fails on none. Until then the job fails only on its own terms: a
+  build that fails, or a head that did not run a bench in `baseline.rs`'s
+  table or ran one the table does not name.
+- **Cold start and memory are in the suite.** `cold_start` times `Core::open`
+  through the first `Query::Today` over 10k tasks, and `rss` records the
+  process's resident set with that vault open and answering reads, through a
+  custom Criterion measurement whose unit is bytes
+  ([`performance-budgets.md`](./performance-budgets.md#cold-start-app-launch--first-render-of-today)).
+  Both have rows in `baseline.rs` and keys in `bench/baseline.json`, `null`
+  until a runner records them (#1250).
 - **What does enforce a budget nightly** is the `Sync latency` job: the
   end-to-end harness in `crates/sunrise-e2e/tests/sync_latency.rs`, run in
   release, failing when the commit-to-apply p99 at an RTT the budget covers
@@ -288,13 +326,15 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
   ([`performance-budgets.md`](./performance-budgets.md#sync-propagation-commit-on-one-device--applied-on-another)).
   An absolute budget the measured tail sits far below is the kind of check a
   shared runner can hold. A 40-op run of the same harness is an ordinary test
-  in every pull request's suite; it asserts that every op is measured, not a
+  in the workspace suite, which CI runs on every push to `master`, nightly and
+  on dispatch; it asserts that every op is measured, not a
   latency bound.
 - Tracked in [#33](https://github.com/justin13888/Sunrise/issues/33).
 
 ### 7. Privacy / safety tests
 
-- Static checks: any code path under `telemetry/` or `logging/` that calls `.expose()` on a `Plain<T>` fails the build.
+- Redaction allowlist, the control: `RedactionLayer` panics in debug builds on an event field name outside the allowlist in `crates/sunrise-log/src/field.rs`, so any test that emits one fails, and the `event_catalog` test (`mise run log-fields`) fails on one in shipped source ([`logging.md` §6.3](./logging.md#63-ci-enforcement)).
+- `Plain<T>`, an optional guard: the `log-redaction` CI grep fails the build on a `.expose()` call on a `plain*` binding in the crates and modules `logging.md` §6.3 lists. It protects only values a crate chose to wrap.
 - Server-side: no log statement contains task IDs from a fixture vault (regex check on test logs).
 
 ## Running the suite under nextest
@@ -304,7 +344,7 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
 [cargo-nextest](https://nexte.st/), and then the doc tests through
 `mise run rust-doctest`, because nextest cannot run doc tests. mise fetches the
 cargo-nextest version the task pins on its first run. It is opt-in:
-`mise run rust-test`, the pre-push hook and CI still run plain `cargo test`, and
+`mise run rust-test` and CI still run plain `cargo test`, and
 nothing they check reads `.config/nextest.toml`.
 
 What the profile in `.config/nextest.toml` changes:
@@ -344,6 +384,76 @@ Different tests in one run may now print different seeds; pin one with
 - Nightly: full mobile UI on real-device simulators; chaos suite; performance benchmarks; the cross-version merge against every baseline (also on every merge to master).
 - Per release: manual a11y; manual cross-platform pairing flow.
 
+## Manual end-to-end QA
+
+The script a person runs to exercise every surface, top to bottom, from the
+repository root. The automated suites decide correctness; the manual runs are
+for visual and interaction QA.
+
+1. **Automated gates.** A green run here answers "is everything correct?":
+
+    ```bash
+    bun run validate                          # Biome CI + typecheck + Vitest coverage
+    cargo test --workspace --all-targets      # entire Rust workspace
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo fmt --check
+    cargo deny check                          # advisories, bans, licences, sources
+    ```
+
+    `mise run validate && mise run rust-test` is the same pass as mise tasks,
+    and `mise run pre-push` runs both suites whole. The `sunrise-e2e` crate is
+    the cross-crate release-gate proof: it boots the server binary and hits
+    `/health`, `/meta`, `/metrics` and `/api/v1/accounts`, runs two `Core`
+    vaults side by side to prove vault-lock isolation, and in
+    `two_core_relay_convergence` drives two synced `Core`s through the relay to
+    prove live convergence, offline catch-up, LWW conflict resolution and
+    routine dedup.
+
+2. **Headless, no client at all.** `cargo test -p sunrise-cli` runs the real
+   `sunrise` binary against a real vault and boots a relay in-process to watch
+   two replicas converge (§3, The CLI end to end):
+
+    ```bash
+    cargo test -p sunrise-cli     # the whole stack, headless
+    cargo test -p sunrise-e2e     # relay convergence, pairing, four chaos scenarios
+    ```
+
+3. **Live sync, two devices.** Run a relay, pair two vaults and sync them, as
+   [`../07-clients/overview.md`](../07-clients/overview.md#two-devices-on-one-machine)
+   walks through.
+
+4. **Apple clients.** `mise run macos-run` and `mise run ios-run` are the only
+   tasks that put an app on screen;
+   [`../07-clients/mobile-ios.md`](../07-clients/mobile-ios.md#the-apple-tasks)
+   lists every Apple task and what each does not do.
+
+5. **Benchmarks.** `bench/baseline.json` carries `linux-x86_64` numbers;
+   `bench-baseline` runs the criterion suite (`crates/sunrise-bench/benches`)
+   and merges this platform's results back (§6):
+
+    ```bash
+    mise run bench            # run the criterion suite only
+    mise run bench-baseline   # run benches, then update bench/baseline.json for this platform
+    ```
+
+6. **Chaos.** Heavy drop, corruption, delay and partition, each proving the
+   cores reconverge after the transport heals (§5):
+
+    ```bash
+    cargo test -p sunrise-e2e --test chaos -- --nocapture
+    ```
+
+7. **Web PWA.** The real core compiled to wasm, in a worker over OPFS, with no
+   sync yet ([`../07-clients/web.md`](../07-clients/web.md)); clear browser
+   storage in DevTools to reset:
+
+    ```bash
+    mise run web-wasm                     # build the core into apps/web/public/wasm/
+    bun run --filter @sunrise/web dev     # dev server at http://localhost:5174
+    bun run --filter @sunrise/web build   # production build
+    bun run --filter @sunrise/web preview # serve the production build
+    ```
+
 ## Coverage and what we don't measure
 
 - We don't measure UI coverage by lines (false-precision).
@@ -376,6 +486,25 @@ cheap. Widening past these six is a separate cost decision. The scope is
 enforced by the `-p <crate>` in `mise.toml`'s `mutants` task and in `ci.yml`'s
 matrix, and nowhere else.
 
+`sunrise-client-core` stays out for now (#763). Only its pure half is
+deterministic logic: its default `relay` feature pulls in tokio,
+`sunrise-relay-client` and `sunrise-sync/sse`, and the `--all-features` run
+would mutate that half too. It is not the only unscoped crate with pure logic:
+`sunrise-http-sig` (request signing), `sunrise-pairing` (the Noise handshake
+and SAS) and `sunrise-wire-protocol` (framing and CBOR) have no tokio, network
+or I/O dependency at all, and they are the next scope additions (#769), with their
+floors recorded only after #518 lands. The nightly cannot yet record the floor it already owes:
+`sunrise-core`'s 24 shards still time out at the job's 120 minutes (`ci.yml`'s
+`Mutation coverage` comment), and #518 waits for a nightly in which all of them
+complete. A floor seeded while the crate the scope exists for has none would
+buy cost before the measurement the scope was built to make. Revisit it once
+#518 has recorded that floor. The change is then `-p sunrise-client-core` in
+both places above, a matrix row and its `--expect-shards` entry, and a floor
+seeded from one complete pass. `sunrise-cli`, `sunrise-integrations`,
+`sunrise-private-file` and `sunrise-core-wasm` stay unscored with no such
+trigger: they are a binary, I/O wrappers and a thin seam rather than core
+logic.
+
 `.cargo/mutants.toml`'s `exclude_globs` names six crates it would be actively
 wrong to score, and those exclusions are reasoned rather than convenient — the
 UniFFI seam (`sunrise-core-bindings`) is half Swift and cannot be scored
@@ -386,10 +515,10 @@ tests; `sunrise-relay-client` is generated by `build.rs`;
 tests the test; `sunrise-test-seed` is test scaffolding that decides which cases
 a property test draws.
 
-That is six of twenty-six, which leaves fourteen crates neither scoped nor
+That is six of twenty-seven, which leaves fifteen crates neither scoped nor
 excluded — `sunrise-server`, `sunrise-storage`, `sunrise-auth` and the rest.
 The config does not keep them out; the `-p` does. A bare `cargo mutants` with
-no `-p` mutates all fourteen, takes far longer than the numbers below, and
+no `-p` mutates all fifteen, takes far longer than the numbers below, and
 produces a run the gate fails with "no floor recorded" for each of them. Run it
 through `mise run mutants <crate>`. That task does not check the name against
 the six either — the argument goes straight to `-p` — so
@@ -566,17 +695,17 @@ is mostly not shell: a TOML `run = '''` fence and a YAML scalar with an
 apostrophe in it are both unbalanced quotations to a shell lexer, and blocking a
 merge for one is how a gate gets switched off. The tally is printed rather than
 kept quiet, so that a number which grew from forty-odd to four hundred would say
-so. On this repository it is 82: **60** of `mise.toml`'s triple-quote fences,
+so. On this repository it is 85: **62** of `mise.toml`'s triple-quote fences,
 the first and last lines of the single-quoted `python3 -c` program `ios-app`
-picks its simulator with, and three unclosed `$(` at `mise.toml:618`, `:912`
-and `:1274`; **three** in `.github/scripts/sparkle-tools.sh` where one `awk`
+picks its simulator with, and three unclosed `$(` at `mise.toml:634`, `:930`
+and `:1301`; **three** in `.github/scripts/sparkle-tools.sh` where one `awk`
 program's single-quoted body spans three lines inside a `$( )`, **four** in
 `.github/scripts/grep-gate.sh` where two such `awk` programs each count at their
 opening and closing line, **six** in `ci.yml` where the `fuzz-plan` and
 `fuzz-pr-plan` jobs each pipe `$(cargo metadata …` into a multi-line `jq`
-program, and **four** `- name:` scalars whose English apostrophe is an
-unbalanced quotation — two in `ci.yml`, two in `release.yml`. Seventeen of the
-82 are not in `mise.toml`, which matters because the four `- name:` entries are
+program, and **five** `- name:` scalars whose English apostrophe is an
+unbalanced quotation — three in `ci.yml`, two in `release.yml`. Eighteen of the
+85 are not in `mise.toml`, which matters because the five `- name:` entries are
 the visible half of the limit two paragraphs up: the gate cannot tell an
 executable line from prose.
 Prose that does not lex lands in this tally and is skipped, which is the safe
@@ -906,10 +1035,12 @@ directory from an earlier crate is scored with them, which is what the gate's
 "undeclared crate" failure means when it names one you did not ask for.
 
 It is deliberately **not** in `lefthook.yaml`: adding hours to a push is how a
-hook gets bypassed. For the same reason the pre-push hook runs only the tests a
-push can affect (`mise run rust-test-changed` and `mise run test-changed`, which
-`.github/scripts/prepush-scope.py` scopes), and leaves the whole suite to CI and
-to `SUNRISE_FULL_PREPUSH=1`.
+hook gets bypassed. For the same reason the pre-push hook runs no test suite at
+all (#1117): format, lint and typecheck only. The whole suite runs in CI on
+every push to `master`, nightly and on dispatch, and locally through
+`mise run pre-push`; `mise run rust-test-changed` and `mise run test-changed`
+(which `.github/scripts/prepush-scope.py` scopes) run only what a push can
+affect.
 
 ## Release gates
 

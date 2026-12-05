@@ -327,6 +327,10 @@ impl Engine {
     /// all, which since #105 is every device admitted by pairing. The second is
     /// checked first and by name, because it is a permanent property of the
     /// device rather than a state it might be in.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "its steps run in order over shared locals; splitting it is a refactor of its own"
+    )]
     pub(super) fn rotate_identity(
         &self,
         db: &mut Db,
@@ -361,6 +365,10 @@ impl Engine {
                 // would fork the chain off a link nobody follows.
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
+            // The devices the pre-rotation fold holds an authority row for,
+            // read while `head` is still the head (ADR-0058 §5). Carried
+            // forward below for each the roster leaves out.
+            let authority_held = Self::authority_revocations_at(tx, &head)?;
             let successor = self.keychain.mint_successor_identity(self.rng.as_ref());
 
             // The surviving set, on the recipient rule. This device is always
@@ -588,6 +596,19 @@ impl Engine {
                 now_ms,
                 seal_under.0,
             )?;
+            // **The authority carries forward** (ADR-0058 §5). A row signed
+            // under the identity just retired is ordinary from the first fold
+            // that sees the successor, so every authority revocation would
+            // unwind here. Each device the pre-rotation fold held one for is
+            // revoked again under the successor, unless the roster this same
+            // transition signs re-certifies it: a device the successor
+            // certifies is a member, and a revocation of it would contradict
+            // the roster.
+            let carry: Vec<_> = authority_held
+                .into_iter()
+                .filter(|(d, _)| !survivors.iter().any(|s| s.device_id == *d))
+                .collect();
+            self.carry_authority_forward(tx, &successor, &carry, &seal_under, now_ms)?;
             // **The minting device keeps the successor's `ID_D_priv`.** The
             // local apply above adopts through this device's own share, which
             // carries `ID_S_priv` and never `ID_D_priv` (#76), and through the
@@ -792,7 +813,6 @@ impl Engine {
     /// never have read — same order, same count — so no fold on any replica
     /// holding these rows could have reached it.
     pub(super) fn admit_sibling(
-        &self,
         tx: &Transaction<'_>,
         from_identity_id: &[u8; 16],
         rank: &SiblingRank,
@@ -878,7 +898,6 @@ impl Engine {
     /// identity per establishment — the same bound the fold already pays at one
     /// link, and paid on the path that removes the reason to pay it again.
     pub(super) fn purge_unverifiable_siblings(
-        &self,
         tx: &Transaction<'_>,
         from_identity_id: &[u8; 16],
         from_pub: &[u8; 32],
@@ -960,7 +979,6 @@ impl Engine {
     /// from the cert rather than trusting any outer copy, because there is no
     /// outer copy and that is deliberate.
     pub(super) fn apply_roster(
-        &self,
         tx: &Transaction<'_>,
         roster: &[RosterEntry],
         to_identity_id: &[u8; 16],
@@ -1099,6 +1117,10 @@ impl Engine {
     /// `report` is whether a failure is this device's final answer, and so
     /// worth `core.identity.not_in_roster`: an intermediate link of the walk
     /// that does not open is followed by a try at the head.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "its steps run in order over shared locals; splitting it is a refactor of its own"
+    )]
     fn adopt_link(
         &self,
         tx: &Transaction<'_>,

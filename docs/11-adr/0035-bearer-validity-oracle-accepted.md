@@ -47,7 +47,7 @@ on the authenticated account deliberately stays `AUTH_TOKEN_INVALID`
 
 ### The argument currently on the record is the wrong argument
 
-Both the doc comment (`crates/sunrise-server/src/api/error.rs:333#device_sig_invalid`) and
+Both the doc comment (`crates/sunrise-server/src/api/error.rs:366#device_sig_invalid`) and
 `auth.md` justify the pre-lookup case by pointing at `GET /meta`'s
 `device_binding_required` (`crates/sunrise-server/src/api/meta.rs:59#meta`). That
 answers a different question. `device_binding_required` tells every caller that
@@ -61,16 +61,16 @@ Two routes accept a bearer with **no binding at all**, by construction, on every
 configuration including `require_device_sig = true`:
 
 - `POST /api/v1/accounts` (`crates/sunrise-server/src/api/accounts.rs:117#create`)
-- `POST /api/v1/devices` (`crates/sunrise-server/src/api/devices.rs:190#register`)
+- `POST /api/v1/devices` (`crates/sunrise-server/src/api/devices.rs:198#register`)
 
 Both take `SignedBootstrap`, and `signed_of` skips verification entirely when the
-binding is absent (`crates/sunrise-server/src/api/signed.rs:455-459#signed_of`) — *a device
+binding is absent (`crates/sunrise-server/src/api/signed.rs:484-488#signed_of`) — *a device
 cannot sign before it exists*, so this exemption is not an oversight and cannot
 be configured away without making device registration impossible.
 
 `caller_of` resolves the bearer **first**, before the binding headers and before
-the body (`crates/sunrise-server/src/api/signed.rs:392-395#caller_of`, then
-`:438-440`). So against either route, with no device key and no binding:
+the body (`crates/sunrise-server/src/api/signed.rs:421-424#caller_of`, then
+`:467-469`). So against either route, with no device key and no binding:
 
 | bearer | outcome |
 |---|---|
@@ -172,14 +172,16 @@ question — which is what happened.
   what it claims — that `GET /meta` advertises the binding requirement — and it
   makes no claim about the bearer disclosure. Editing a generator input to
   restate an ADR is not worth the regeneration.
-- **The wording defect #79 names is already fixed.** `signed.rs:128-134`,
-  `error.rs:221` and `codes.toml`'s 204 entry all describe the pre-lookup case as
-  an **incomplete** binding — "either header missing, not only both" — matching
-  the `let else` at `signed.rs:170`. Commit `d52999d` landed that before this
+- **The wording defect #79 names is already fixed.**
+  `crates/sunrise-server/src/api/signed.rs:128-134#verify`,
+  `crates/sunrise-server/src/api/error.rs:304-307#device_sig_invalid` and
+  `codes.toml`'s 204 entry all describe the pre-lookup case as an **incomplete**
+  binding — "either header missing, not only both" — matching the `let else` at
+  `crates/sunrise-server/src/api/signed.rs:202-203#verify_binding`. Commit `d52999d` landed that before this
   record; nothing further is owed.
 - **No new configuration key.** `require_device_sig` keeps its single meaning and
   its derivation from `oidc_issuer`
-  (`crates/sunrise-server/src/config/model.rs:455-458#device_sig_required`).
+  (`crates/sunrise-server/src/config/model.rs:478-481#device_sig_required`).
 
 ## What would force revisiting this
 

@@ -1,4 +1,3 @@
-use super::cipher::{await_cipher_ready, ensure_cipher_ready, probe_cipher};
 use super::{Db, DbError};
 use crate::migrations::{BASELINE_STORAGE_V, MIGRATIONS};
 use rusqlite::Connection;
@@ -10,63 +9,38 @@ fn vault_key() -> VaultRootKey {
     VaultRootKey::from_bytes([0xab; 32])
 }
 
-/// What SQLCipher returns for a key applied before it has initialised.
-fn uninitialised_cipher() -> rusqlite::Error {
-    rusqlite::Error::SqliteFailure(
-        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-        Some("An error occurred with PRAGMA key or rekey.".into()),
-    )
-}
-
+/// The gate itself, and its retries, are tested in `sunrise-sqlcipher`. What
+/// is left here is how a vault reports a cipher that never started.
 #[test]
-fn the_cipher_gate_waits_out_an_initialisation_in_progress() {
-    let mut probes = 0;
-    let mut waits = 0;
-    let ready = await_cipher_ready(
-        || {
-            probes += 1;
-            if probes < 4 {
-                Err(uninitialised_cipher())
-            } else {
-                Ok(())
-            }
-        },
-        10,
-        || waits += 1,
-    );
-    assert_eq!(ready, Ok(()));
-    assert_eq!((probes, waits), (4, 3));
-}
-
-#[test]
-fn a_cipher_that_never_initialises_is_reported_as_unavailable_with_its_error() {
-    let mut probes = 0;
-    let detail = await_cipher_ready(
-        || {
-            probes += 1;
-            Err(uninitialised_cipher())
-        },
-        3,
-        || {},
-    )
-    .unwrap_err();
-    assert_eq!(probes, 3, "the gate gives up after its attempts");
-    assert!(detail.contains("failed 3 times"), "{detail}");
-    assert!(detail.contains("PRAGMA key or rekey"), "{detail}");
-
-    let e = DbError::CipherUnavailable { detail };
+fn a_cipher_that_never_initialises_is_a_fatal_vault_error_with_its_detail() {
+    let e = DbError::CipherUnavailable {
+        detail: "keying an in-memory database failed 3 times".into(),
+    };
+    let text = e.to_string();
     assert!(
-        e.to_string()
-            .starts_with("SQLCipher could not be initialised"),
-        "{e}"
+        text.starts_with("SQLCipher could not be initialised"),
+        "{text}"
     );
+    assert!(text.ends_with("failed 3 times"), "{text}");
     assert_eq!(e.as_error_code(), ErrorCode::FatalInternal);
 }
 
+/// The bundled SQLite is built with its memory statistics off
+/// (`LIBSQLITE3_FLAGS` in `.cargo/config.toml`, #1279): with them on, every
+/// allocation takes one process-wide mutex.
 #[test]
-fn this_process_cipher_is_ready() {
-    ensure_cipher_ready().unwrap();
-    probe_cipher().unwrap();
+fn sqlite_is_built_without_memory_statistics() {
+    let db = Db::open_memory(&vault_key()).unwrap();
+    let mut stmt = db.conn().prepare("PRAGMA compile_options").unwrap();
+    let options: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(
+        options.iter().any(|o| o == "DEFAULT_MEMSTATUS=0"),
+        "{options:?}"
+    );
 }
 
 #[test]
@@ -79,6 +53,48 @@ fn open_in_memory_initializes_schema() {
     assert_eq!(v, u32::from(STORAGE_V));
 }
 
+/// The whole of `sqlite_master`, in a stable order: what a schema comparison
+/// reads.
+fn schema_of(db: &Db) -> Vec<(String, String, Option<String>)> {
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// A copy is what a fresh migration would have produced, runs under the
+/// connection pragmas a fresh open sets, and is its own database: a write to
+/// it leaves the template as it was.
+#[test]
+fn a_memory_copy_is_a_migrated_vault_independent_of_its_template() {
+    let template = Db::open_memory(&vault_key()).unwrap();
+    let fresh = Db::open_memory(&vault_key()).unwrap();
+    let mut copy = Db::open_memory_copy(&template, &vault_key()).unwrap();
+
+    assert_eq!(schema_of(&copy), schema_of(&fresh));
+    let v: u32 = copy
+        .conn()
+        .query_row("SELECT storage_v FROM schema_meta", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(v, u32::from(STORAGE_V));
+    let pragma = |db: &Db, name: &str| -> i64 {
+        db.conn()
+            .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    for name in ["foreign_keys", "auto_vacuum", "busy_timeout", "synchronous"] {
+        assert_eq!(pragma(&copy, name), pragma(&fresh, name), "PRAGMA {name}");
+    }
+
+    copy.with_tx(|tx| tx.execute_batch("CREATE TABLE only_in_the_copy (x)"))
+        .unwrap();
+    assert_eq!(schema_of(&template), schema_of(&fresh));
+}
+
 #[test]
 fn open_persistent_round_trips() {
     let dir = tempfile::tempdir().unwrap();
@@ -88,6 +104,45 @@ fn open_persistent_round_trips() {
     }
     // Reopen with the same key.
     let _ = Db::open(&path, &vault_key()).unwrap();
+}
+
+#[test]
+fn a_database_in_a_missing_folder_opens_once_the_folder_is_made_and_is_removed_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared").join("deep").join("replica.db");
+    assert!(Db::open(&path, &vault_key()).is_err());
+    Db::create_parent_dir(&path).unwrap();
+    {
+        let db = Db::open(&path, &vault_key()).unwrap();
+        db.conn().execute_batch("CREATE TABLE t (x)").unwrap();
+    }
+    let sidecar = |s: &str| {
+        dir.path()
+            .join("shared/deep")
+            .join(format!("replica.db{s}"))
+    };
+    std::fs::write(sidecar("-wal"), b"").unwrap();
+    std::fs::write(sidecar("-shm"), b"").unwrap();
+    std::fs::write(sidecar(".bak"), b"").unwrap();
+    Db::remove_files(&path).unwrap();
+    assert!(!path.exists() && !sidecar("-wal").exists() && !sidecar("-shm").exists());
+    assert!(sidecar(".bak").exists(), "only the database's own files go");
+    // Nothing left to remove is not an error.
+    Db::remove_files(&path).unwrap();
+}
+
+#[test]
+fn a_store_folder_is_removed_with_everything_under_it_and_a_missing_one_is_not_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("shared").join("store");
+    std::fs::create_dir_all(store.join("ab")).unwrap();
+    std::fs::write(store.join("ab").join("blob"), b"x").unwrap();
+    let beside = dir.path().join("shared").join("replica.db");
+    std::fs::write(&beside, b"").unwrap();
+    Db::remove_dir(&store).unwrap();
+    assert!(!store.exists());
+    assert!(beside.exists(), "only the folder named goes");
+    Db::remove_dir(&store).unwrap();
 }
 
 #[test]
@@ -244,7 +299,7 @@ fn every_column_projected_entity_has_an_extra_blob() {
             }
         }
     }
-    assert_eq!(projected, 12, "the registry projects twelve tables");
+    assert_eq!(projected, 14, "the registry projects fourteen tables");
 }
 
 /// 0014 adds `streams.sort_order`, defaulting to the "never ordered"

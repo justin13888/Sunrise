@@ -1,9 +1,11 @@
 //! The triage queue and its four actions (ADR-0047 §3–§4, issue #335).
 //!
 //! `Query::Triage` is derived on every read from each open task's lateness
-//! for the reader now (`engine::lateness`), its Keep and its stream's pause;
-//! nothing about the queue is stored but the Keep itself. `Command::Triage`
-//! applies one action to a selection: every id is checked and every write
+//! for the reader now (`engine::lateness`), its Keep and its stream's pause,
+//! and from whether its plan breaks a `hard` scheduling constraint in the
+//! reader's zone now (#1084); nothing about the queue is stored but the Keep
+//! itself. `Command::Triage` applies one action to a selection: every id is
+//! checked and every write
 //! planned against the vault as it stands before any is logged, one refusal
 //! refuses the batch with nothing written, and the writes are one group
 //! (ADR-0065 §6), each task with its own ops. Nothing here runs unless a user
@@ -13,7 +15,7 @@ use super::ids::{ms_to_ts, require_kind};
 use super::lateness::LatenessReader;
 use super::review::read_live_tasks;
 use super::stream::read_stream;
-use super::task::{read_task, TaskWrite};
+use super::task::{breaks_hard_constraint, read_task, TaskWrite};
 use super::{Engine, EngineError};
 use crate::commands::CommandResult;
 use crate::queries::{QueryResult, TriageRow};
@@ -27,7 +29,9 @@ use sunrise_storage::Db;
 
 impl Engine {
     /// `Query::Triage`: every open task in the queue for the reader now, with
-    /// its lateness, in the queue's order (`sunrise_domain::triage_order`).
+    /// its lateness and whether its plan breaks a `hard` scheduling
+    /// constraint, flagged rows first, then in the queue's order
+    /// (`sunrise_domain::triage_order`).
     pub(super) fn query_triage(&self, db: &Db) -> Result<QueryResult, EngineError> {
         let now_ms = self.clock.now_ms();
         let reader = self.lateness_reader(db, now_ms)?;
@@ -43,28 +47,42 @@ impl Engine {
                 continue;
             }
             let lateness = reader.of(&task);
-            if !lateness.state.needs_decision() {
+            // Recomputed on every read in the reader's zone: a plan that a
+            // zone change or a concurrent edit put outside a `hard` window is
+            // flagged here until it is re-planned (#1084).
+            let hard_violation = breaks_hard_constraint(&task, &reader.tz);
+            if !lateness.state.needs_decision() && !hard_violation {
                 continue;
             }
             let paused = match task.stream_id {
                 Some(s) => {
-                    let stream = match streams.get(s.bytes()) {
-                        Some(held) => held.clone(),
-                        None => {
-                            let read = read_stream(db.conn(), s.bytes())?;
-                            streams.insert(*s.bytes(), read.clone());
-                            read
-                        }
+                    let stream = if let Some(held) = streams.get(s.bytes()) {
+                        held.clone()
+                    } else {
+                        let read = read_stream(db.conn(), s.bytes())?;
+                        streams.insert(*s.bytes(), read.clone());
+                        read
                     };
                     stream.is_some_and(|st| stream_paused(&st, &reader))
                 }
                 None => false,
             };
-            if in_triage(&task, &lateness, paused) {
-                rows.push(TriageRow { task, lateness });
+            // A Keep acknowledges lateness, not a broken window: a flagged
+            // row stays until the plan changes.
+            if (hard_violation && !paused) || in_triage(&task, &lateness, paused) {
+                rows.push(TriageRow {
+                    task,
+                    lateness,
+                    hard_violation,
+                });
             }
         }
-        rows.sort_by(|a, b| triage_order((&a.task, &a.lateness), (&b.task, &b.lateness)));
+        // A plan that cannot be kept as it stands comes first.
+        rows.sort_by(|a, b| {
+            b.hard_violation
+                .cmp(&a.hard_violation)
+                .then_with(|| triage_order((&a.task, &a.lateness), (&b.task, &b.lateness)))
+        });
         Ok(QueryResult::Triage(rows))
     }
 
@@ -72,8 +90,8 @@ impl Engine {
     pub(super) fn triage(
         &self,
         db: &mut Db,
-        ids: Vec<EntityRef>,
-        action: TriageAction,
+        ids: &[EntityRef],
+        action: &TriageAction,
     ) -> Result<CommandResult, EngineError> {
         if ids.is_empty() {
             return Err(EngineError::Invalid(
@@ -81,7 +99,7 @@ impl Engine {
             ));
         }
         let mut seen = BTreeSet::new();
-        for id in &ids {
+        for id in ids {
             require_kind(*id, EntityKind::Task)?;
             if !seen.insert(*id) {
                 return Err(EngineError::Invalid(format!(
@@ -92,19 +110,19 @@ impl Engine {
         let now_ms = self.clock.now_ms();
         let reader = self.lateness_reader(db, now_ms)?;
         // Check the action itself once, before any task.
-        let reason = match &action {
+        let reason = match action {
             TriageAction::Drop { reason } => cancel_reason(reason.as_deref())?,
             _ => None,
         };
         let mut writes = Vec::with_capacity(ids.len());
-        for id in &ids {
+        for id in ids {
             let conn = db.conn();
             let task = read_task(conn, id.bytes())?
                 .ok_or_else(|| EngineError::NotFound(format!("task {id}")))?;
             if task.deleted {
                 return Err(EngineError::Invalid(format!("{id} is deleted")));
             }
-            writes.push(match &action {
+            writes.push(match action {
                 TriageAction::Defer { to } => {
                     let to = match to {
                         DeferTarget::At(t) => t.clone(),
@@ -126,8 +144,8 @@ impl Engine {
                 }
                 TriageAction::Keep => {
                     let mut t = task;
-                    t.late_acknowledged_at = Some(ms_to_ts(now_ms as i64));
-                    t.updated_at = ms_to_ts(now_ms as i64);
+                    t.late_acknowledged_at = Some(ms_to_ts(now_ms.cast_signed()));
+                    t.updated_at = ms_to_ts(now_ms.cast_signed());
                     TaskWrite::plain(t)
                 }
             });

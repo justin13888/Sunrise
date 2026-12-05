@@ -155,6 +155,8 @@ Key rotation grace: when a device emits `device_rotate(old, new, effective_at)`,
 
 The resolution snapshot is captured at signature-verify entry; concurrent vault-meta updates do not change the result of an in-flight verification.
 
+**A recipient of a shared Stream** reads no vault-meta log of the owner's. It resolves the owner's devices from the `stream_writer_cert` ops in the shared Stream itself, each a `DeviceCert` beside the owner's identity chain, believed when the chain holds the granting identity and the cert verifies under an identity on it ([ADR-0076](../11-adr/0076-a-shared-stream-carries-its-writer-certs-and-re-sealed-grants.md) §1).
+
 ### Verification order
 
 A receiver MUST verify in this order:
@@ -200,20 +202,27 @@ Payload schema by kind is defined in the domain specs (`02-domain/*.md`) for `cr
 |---|---|---|
 | `device_cert` | 1 | The `DeviceCert` map (see [`identity-and-device-keys.md`](./identity-and-device-keys.md)) |
 | `device_revoke` | 1 | `{ revoked_device_id, reason_code }` — the cut is the op's own HLC, so there is no `effective_at` field |
+| `device_revoke_by_identity` | 1 | `{ revoked_device_id, reason_code, identity_id, identity_sig }` — `device_revoke` signed by the account identity in force ([ADR-0058](../11-adr/0058-the-account-identity-is-the-membership-authority.md)); see the CDDL below |
+| `device_revoke_withdraw` | 1 | `{ revoked_device_id }` — the sender withdraws its own revocation of that device ([ADR-0056](../11-adr/0056-a-revocation-is-withdrawn-only-by-its-author.md)); the sender is the envelope's, so the op can withdraw nothing else |
+| `device_revoke_withdraw_by_identity` | 1 | `{ revoked_device_id, identity_id, identity_sig }` — the account identity in force withdraws the sender's own authority revocation of that device ([ADR-0058](../11-adr/0058-the-account-identity-is-the-membership-authority.md) §6); it reaches only the sender's authority pair, never an ordinary one; see the CDDL below |
 | `key_envelope` | 1 | `{ stream_id, epoch, recipient, key_id, hpke_ciphertext }` |
-| `share_grant` | 0 | `{ stream_id, epoch, recipient_identity_id, role, expires_at?, hpke_ciphertext, identity_sig }` |
-| `share_revoke` | 0 | `{ stream_id, recipient_identity_id, effective_at }` |
+| `share_grant` | 1 | `{ person, recipient_id_d_pub, grant, reseal? }` — the account's record of one Stream shared with one Person; `grant` is the canonical `ShareGrantPayload` of [`sharing-with-others.md`](./sharing-with-others.md) (`{ stream_id, epoch, recipient_identity_id, role, expires_at?, hpke_ct, identity_sig }`); `reseal` is `true` on a grant a rotation or a backfill re-sealed, absent otherwise; see the CDDL below |
+| `share_revoke` | 1 | `{ stream_id, recipient_identity_id, effective_at_ms }` — the owner's account ends one share; the emitter rotates the Stream beside it; see the CDDL below |
+| `share_decline` | 1 | `{ stream_id, recipient_identity_id, declined_at_ms }` — the owner's account records that the recipient declined one share, which ends it with no rotation; see the CDDL below |
+| `share_reseal_request` | 1 | `{ stream_id, epoch, key_id, recipients }` — a device without `ID_S_priv` minted the epoch and asks a holder to re-seal it to the shares `recipients` names, those its own re-seal would have reached; see the CDDL below |
+| `stream_writer_cert` | 1 | `{ cert, chain }` — in a shared Stream's own log, not the vault-meta stream: one device's `DeviceCert` and the account's identity chain record, logged per `(Stream, epoch, device)` so a recipient can verify the device's ops there ([ADR-0076](../11-adr/0076-a-shared-stream-carries-its-writer-certs-and-re-sealed-grants.md) §1); see the CDDL below |
+| `stream_share_grant` | 1 | `{ grant, chain }` — in a shared Stream's own log: a copy of a re-seal `share_grant`'s `grant`, sealed under the epoch the share's previous grant sealed, so its recipient reads the next epoch from the Stream (ADR-0076 §2); see the CDDL below |
 | `snapshot` | 1 | `{ covers: { device_id => max_seq }, base_root, state_cbor }` (encrypted under Stream key) |
 | `checkpoint` | 1 | `{ root, covers: { device_id => max_seq } }` (encrypted under Stream key) |
 | `identity_transition` | 1 | `{ from_identity_id, to_identity_id, to_id_s_pub, to_id_d_pub, roster, device_shares, identity_share?, prev_sig, next_sig }` — no `effective_at`, for `device_revoke`'s reasons; see the CDDL below |
 
 `hpke_ciphertext` is the byte string `enc || ct` produced by HPKE single-shot Base mode; see "HPKE single-shot" below.
 
-`identity_sig` on `share_grant` is `Ed25519_sign(ID_S_priv, "sunrise.share_grant.v1" || canonical_cbor(payload_without_identity_sig))`. Verification requires the granting identity's `ID_S_pub`, looked up from the server-published bundle.
+`identity_sig` inside a `share_grant`'s `grant` is `Ed25519_sign(ID_S_priv, "sunrise.share_grant.v1" || canonical_cbor(payload_without_identity_sig) || recipient_id_d_pub)`, where `recipient_id_d_pub` is the 32-byte `ID_D_pub` the grant is sealed to: the op's own field, and the recipient's own key. It is signed though not in the grant, so a `share_grant` op naming a key beside a grant that was not sealed to it verifies under no identity. Verification requires the granting identity's `ID_S_pub`, looked up from the server-published bundle.
 
 ### The six families that are implemented
 
-[ADR-0024](../11-adr/0024-key-hierarchy.md) added `key_envelope`, `device_revoke` and `device_cert` at `DOC_SCHEMA_V = 5`; [ADR-0037](../11-adr/0037-identity-transition.md) added `identity_transition` at `DOC_SCHEMA_V = 6`. `Patch`, an entity family rather than a control one, followed at `DOC_SCHEMA_V = 8` ([ADR-0044](../11-adr/0044-per-field-ops.md)), and the `StreamDigest` control family, a replica's frontier and digest in one stream, at `DOC_SCHEMA_V = 9` ([ADR-0043](../11-adr/0043-commit-tree.md)); it takes the place `checkpoint` was sketched for. [ADR-0045](../11-adr/0045-schema-identity-and-feature-gating.md) §7 added `vault_requires` and `device_features`, which carry the vault's feature state rather than keys, at `DOC_SCHEMA_V = 10`. `share_grant`, `share_revoke` and `snapshot` remain unimplemented; a new op family is a breaking change to the op vocabulary — a build that does not know a family refuses the op rather than applying it wrongly — while `ENVELOPE_FORMAT_V` stays put, because the container is unchanged.
+[ADR-0024](../11-adr/0024-key-hierarchy.md) added `key_envelope`, `device_revoke` and `device_cert` at `DOC_SCHEMA_V = 5`; [ADR-0037](../11-adr/0037-identity-transition.md) added `identity_transition` at `DOC_SCHEMA_V = 6`. `Patch`, an entity family rather than a control one, followed at `DOC_SCHEMA_V = 8` ([ADR-0044](../11-adr/0044-per-field-ops.md)), and the `StreamDigest` control family, a replica's frontier and digest in one stream, at `DOC_SCHEMA_V = 9` ([ADR-0043](../11-adr/0043-commit-tree.md)); it takes the place `checkpoint` was sketched for. [ADR-0045](../11-adr/0045-schema-identity-and-feature-gating.md) §7 added `vault_requires` and `device_features`, which carry the vault's feature state rather than keys, at `DOC_SCHEMA_V = 10`. [ADR-0058](../11-adr/0058-the-account-identity-is-the-membership-authority.md) added `device_revoke_by_identity` at `DOC_SCHEMA_V = 23`, behind the structural feature `core.revoke_authority`, and [ADR-0056](../11-adr/0056-a-revocation-is-withdrawn-only-by-its-author.md) added `device_revoke_withdraw` at `DOC_SCHEMA_V = 28`, behind the structural feature `core.revoke_withdraw`. ADR-0058 §6 added `device_revoke_withdraw_by_identity` at `DOC_SCHEMA_V = 30`, behind the structural feature `core.revoke_withdraw_authority`. [#1318](https://github.com/justin13888/Sunrise/issues/1318) added `share_grant` at `DOC_SCHEMA_V = 32`, behind no feature: it writes no entity, and a build that cannot read it parks it and fails only to re-seal the share. [#1325](https://github.com/justin13888/Sunrise/issues/1325) added `share_revoke`, `share_decline` and `share_reseal_request`, and `share_grant`'s optional `reseal`, at `DOC_SCHEMA_V = 33`, behind no feature for the same reason. [ADR-0076](../11-adr/0076-a-shared-stream-carries-its-writer-certs-and-re-sealed-grants.md) ([#1336](https://github.com/justin13888/Sunrise/issues/1336)) added `stream_writer_cert` and `stream_share_grant`, the two control families logged in a shared Stream's own log, at `DOC_SCHEMA_V = 34`, behind no feature: the account's own replicas store nothing from either. `snapshot` remains unimplemented; a new op family is a breaking change to the op vocabulary — a build that does not know a family refuses the op rather than applying it wrongly — while `ENVELOPE_FORMAT_V` stays put, because the container is unchanged.
 
 The six are **not** the `OpKind`-tagged shape sketched above. The inner op is a Rust enum encoded externally tagged, so what is on the wire is a one-entry map from the variant name to its payload — the same shape the 21 domain variants already have. This is the encoder's shape, and it is normative:
 
@@ -224,6 +233,15 @@ InnerOp /= { "KeyEnvelope" => KeyEnvelopePayload }
          / { "IdentityTransition" => IdentityTransitionPayload }
          / { "VaultRequires" => FeatureList }     ; grow-only union per vault
          / { "DeviceFeatures" => FeatureList }    ; latest per sending device, by HLC
+         / { "DeviceRevokeByIdentity" => DeviceRevokeByIdentityPayload }
+         / { "DeviceRevokeWithdraw" => DeviceRevokeWithdrawPayload }
+         / { "DeviceRevokeWithdrawByIdentity" => DeviceRevokeWithdrawByIdentityPayload }
+         / { "ShareGrant" => ShareGrantOpPayload }
+         / { "ShareRevoke" => ShareRevokePayload }
+         / { "ShareDecline" => ShareDeclinePayload }
+         / { "ShareResealRequest" => ShareResealRequestPayload }
+         / { "StreamWriterCert" => StreamWriterCertPayload }   ; in a shared Stream's own log
+         / { "StreamShareGrant" => StreamShareGrantPayload }   ; in a shared Stream's own log
 
 FeatureList = {
     "features" => [ + feature-id ],   ; never emitted empty
@@ -242,6 +260,69 @@ KeyEnvelopePayload = {
 DeviceRevokePayload = {
     "revoked_device_id" => bstr .size 16,
     "reason_code" => "Lost" / "Stolen" / "Retired" / "Compromised",
+}
+
+DeviceRevokeByIdentityPayload = {
+    "revoked_device_id" => bstr .size 16,
+    "reason_code"       => "Lost" / "Stolen" / "Retired" / "Compromised",
+    "identity_id"       => bstr .size 16,   ; identity_id_from_pub(ID_S_pub) of the signer
+    "identity_sig"      => bstr .size 64,   ; see below
+}
+
+DeviceRevokeWithdrawPayload = {
+    "revoked_device_id" => bstr .size 16,   ; the sender's own revocation of it is withdrawn
+}
+
+DeviceRevokeWithdrawByIdentityPayload = {
+    "revoked_device_id" => bstr .size 16,   ; the sender's own authority revocation of it is withdrawn
+    "identity_id"       => bstr .size 16,   ; identity_id_from_pub(ID_S_pub) of the signer
+    "identity_sig"      => bstr .size 64,   ; see below
+}
+
+ShareGrantOpPayload = {
+    "person"             => EntityRef,       ; the per_ Person the Stream is shared with
+    "recipient_id_d_pub" => bstr .size 32,   ; the recipient's ID_D_pub, which every re-seal is sealed to
+    "grant"              => bstr,            ; canonical ShareGrantPayload, at most 8 KiB
+    ? "reseal"           => true,            ; a re-seal, which never revives an ended share; absent when false
+    * tstr => any,                           ; fields a later build adds, kept verbatim
+}
+
+ShareRevokePayload = {
+    "stream_id"             => bstr .size 16,
+    "recipient_identity_id" => bstr .size 16,
+    "effective_at_ms"       => uint,         ; the emitting device's clock
+    * tstr => any,
+}
+
+ShareDeclinePayload = {
+    "stream_id"             => bstr .size 16,
+    "recipient_identity_id" => bstr .size 16,
+    "declined_at_ms"        => uint,         ; the recording device's clock
+    * tstr => any,
+}
+
+ShareResealRequestPayload = {
+    "stream_id"  => bstr .size 16,
+    "epoch"      => uint,                ; the epoch the sender minted
+    "key_id"     => bstr .size 8,        ; as key_envelope's: which key of that epoch
+    "recipients" => [ * ResealRecipient ], ; the shares in force on the sender when it minted
+    * tstr => any,
+}
+
+ResealRecipient = {
+    "identity_id" => bstr .size 16,
+}
+
+StreamWriterCertPayload = {
+    "cert"  => bstr,        ; canonical-CBOR DeviceCert
+    "chain" => bstr,        ; the account's identity chain record (§Identity chain record), genesis first
+    * tstr => any,
+}
+
+StreamShareGrantPayload = {
+    "grant" => bstr,        ; a re-seal's canonical ShareGrantPayload, at most 8 KiB
+    "chain" => bstr,        ; the account's identity chain record, genesis first
+    * tstr => any,
 }
 
 IdentityTransitionPayload = {
@@ -266,7 +347,27 @@ KeyShare = {
 }
 ```
 
-The signatures are taken over a **body that is not on the wire**:
+`identity_sig` on `DeviceRevokeByIdentity` is taken over a claim built from the payload **and the authenticated envelope**, so it cannot be moved into another device's op or re-dated:
+
+```text
+claim        = canonical_cbor({ identity_id, sender_device_id, revoked_device_id,
+                                hlc_physical_ms, hlc_logical, reason_code })
+identity_sig = Ed25519(ID_S_priv, "sunrise.device_revoke.identity.v1" || BLAKE3(claim))
+```
+
+`sender_device_id`, `hlc_physical_ms` and `hlc_logical` are the envelope's `device_id` and `hlc`, and `reason_code` is the reason's text spelling. The receiver stores the op whether or not the signature verifies, and the revocation fold checks it: the row is an authority row only while `identity_id` is the head of the identity chain and the signature verifies under that head's `ID_S_pub`, and is otherwise an ordinary revocation from its sender ([ADR-0058](../11-adr/0058-the-account-identity-is-the-membership-authority.md) §3). `crates/sunrise-crypto/src/identity_revocation.rs#RevocationClaim` is the encoder.
+
+`identity_sig` on `DeviceRevokeWithdrawByIdentity` is taken the same way over the same claim less the reason, under its own domain, so a revocation's signature never verifies as a withdrawal's or the other way round:
+
+```text
+claim        = canonical_cbor({ identity_id, sender_device_id, revoked_device_id,
+                                hlc_physical_ms, hlc_logical })
+identity_sig = Ed25519(ID_S_priv, "sunrise.device_revoke_withdraw.identity.v1" || BLAKE3(claim))
+```
+
+The receiver stores it unchecked as a withdrawal row of the sender's authority pair. The fold reads that pair as its greatest revocation and its greatest withdrawal, and the withdrawal makes the pair inert only when it outranks the revocation (a revocation wins a tie) and either verifies under the head, or names the same identity as a revocation that is itself no longer an authority row ([ADR-0058](../11-adr/0058-the-account-identity-is-the-membership-authority.md) §6). `crates/sunrise-crypto/src/identity_revocation.rs#WithdrawalClaim` is the encoder.
+
+The transition's signatures are taken over a **body that is not on the wire**:
 
 ```text
 BODY      = { from_identity_id, to_identity_id, to_id_s_pub, to_id_d_pub,

@@ -50,6 +50,28 @@ enum ListOrder {
         }
         return .moveTasks(ids: move.ids, after: move.after, before: move.before)
     }
+
+    /// The command for SwiftUI's `onMove(source, destination)` over `list`,
+    /// or `nil` when the move changes nothing.
+    ///
+    /// `destination` is an offset into `list` before the move: the rows land
+    /// immediately above the row at that offset, or at the bottom when it is
+    /// past the end. A row at the offset that is itself moving has no place
+    /// to be above, so the first unmoved row after it is the anchor instead,
+    /// which is where `Array.move(fromOffsets:toOffset:)` puts them too.
+    static func move(
+        from source: IndexSet,
+        to destination: Int,
+        in list: [TaskItem]
+    ) -> CoreCommand? {
+        let moved = source.filter(list.indices.contains).map { list[$0].id }
+        guard !moved.isEmpty else { return nil }
+        let staying = Set(moved)
+        let anchor = list.dropFirst(max(destination, 0)).first { !staying.contains($0.id) }
+        let drop: TaskDrop = anchor.map { .before(id: $0.id) } ?? .bottom
+        guard let move = planTaskMove(list: list, moved: moved, to: drop) else { return nil }
+        return .moveTasks(ids: move.ids, after: move.after, before: move.before)
+    }
 }
 
 /// The one-time import of the order this device kept for itself before a
@@ -72,13 +94,14 @@ enum ListOrder {
 /// has one place in both. The first list this device imports therefore places
 /// rows that other lists hold too, and the core's import declines any list
 /// with a placed row, on the premise that another device arranged it. For
-/// rows this device's own import placed that premise is false, so the import
-/// remembers them, and a list whose only placed rows are its own gets the rest
-/// of its stored order placed after them instead of being declined.
+/// rows this device placed itself, by an import or by a drag, that premise is
+/// false, so both remember the rows they placed, and a list whose only placed
+/// rows are this device's own gets the rest of its stored order placed after
+/// them instead of being declined.
 @MainActor
 struct ListOrderImport {
-    /// Where the ids this device's imports placed are kept, until the last
-    /// stored order is gone.
+    /// Where the ids this device placed, by an import or a drag, are kept,
+    /// until the last stored order is gone.
     static let placedHereKey = "taskOrderImport.placedHere"
 
     /// The prefix every stored order's key has; see
@@ -98,7 +121,8 @@ struct ListOrderImport {
         return defaults.stringArray(forKey: key)
     }
 
-    /// The tasks an import on this device has placed.
+    /// The tasks this device has placed, by an import or a drag, while a
+    /// stored order was left to import.
     var placedHere: Set<EntityRef> {
         Set(defaults.stringArray(forKey: Self.placedHereKey) ?? [])
     }
@@ -107,11 +131,11 @@ struct ListOrderImport {
     /// there is nothing to write: no stored order, none of its rows still
     /// unplaced in the list, or a list another device has already arranged.
     ///
-    /// A list whose placed rows were all placed by this device's own import
-    /// of another list keeps them where they are, and its stored rows that
-    /// nobody has placed go after them, in the stored order: the rows shared
-    /// with the list imported first follow that list's order, and nothing is
-    /// lost from either.
+    /// A list whose placed rows were all placed on this device, by its own
+    /// import of another list or by a drag, keeps them where they are, and
+    /// its stored rows that nobody has placed go after them, in the stored
+    /// order: the rows shared with the list imported first follow that list's
+    /// order, and nothing is lost from either.
     func command(for kind: TaskListKind, in list: [TaskItem]) -> CoreCommand? {
         guard let stored = stored(for: kind) else { return nil }
         if let move = importTaskListOrder(stored: stored, list: list) {
@@ -131,23 +155,31 @@ struct ListOrderImport {
         return .moveTasks(ids: ids, after: last.id, before: nil)
     }
 
-    /// Remember the rows an import's `command` placed, once the core has
-    /// accepted it.
+    /// Remember the rows `command` placed on this device — an import's, or a
+    /// drag's — once the core has accepted it.
+    ///
+    /// Nothing is kept once no stored order is left to read it: every drag
+    /// records, and with nothing left to ``forget(_:)`` the record would
+    /// otherwise grow for good.
     func recordPlaced(_ command: CoreCommand) {
-        guard case let .moveTasks(ids, _, _) = command else { return }
+        guard case let .moveTasks(ids, _, _) = command, anyStored else { return }
         defaults.set(Array(placedHere.union(ids)).sorted(), forKey: Self.placedHereKey)
     }
 
     /// Delete the stored order, once it has been written or found to have
-    /// nothing to write, and the record of what the imports placed once no
+    /// nothing to write, and the record of what this device placed once no
     /// stored order is left to read it.
     func forget(_ kind: TaskListKind) {
         guard let key = kind.legacyOrderKey else { return }
         defaults.removeObject(forKey: key)
-        let anyLeft = defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix(Self.legacyPrefix) }
-        if !anyLeft {
+        if !anyStored {
             defaults.removeObject(forKey: Self.placedHereKey)
         }
+    }
+
+    /// Whether any list still has a stored order to import.
+    private var anyStored: Bool {
+        defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix(Self.legacyPrefix) }
     }
 }
 
@@ -160,10 +192,12 @@ extension TaskListKind {
     /// section heading would either snap back on the next refresh or claim
     /// that a deadline had moved. Search is ranked by relevance to a query
     /// that changes on every keystroke, and an arrangement keyed to one query
-    /// is an arrangement nobody would ever see twice.
+    /// is an arrangement nobody would ever see twice. Upcoming is laid out
+    /// by day, and a row dropped there is a reschedule to that day, not a
+    /// place in an order (``UpcomingPlanner``).
     var acceptsReordering: Bool {
         switch self {
-        case .today, .search: false
+        case .today, .search, .upcoming: false
         case .inbox, .stream, .context: true
         }
     }
@@ -172,7 +206,7 @@ extension TaskListKind {
     /// only by ``ListOrderImport``; `nil` for a list that never had one.
     var legacyOrderKey: String? {
         switch self {
-        case .today, .search: nil
+        case .today, .search, .upcoming: nil
         case .inbox: "list.order.inbox"
         case let .stream(id, _): "list.order.stream.\(id)"
         case let .context(id, _): "list.order.context.\(id)"

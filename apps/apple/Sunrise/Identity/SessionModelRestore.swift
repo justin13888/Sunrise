@@ -14,6 +14,25 @@ final class SessionRestoration {
 }
 
 extension SessionModel {
+    /// Whether this process presents the recovery ceremony at all. Here
+    /// rather than in `SessionModel.swift`, which sits at SwiftLint's
+    /// `file_length` limit.
+    ///
+    /// `true` everywhere except a UI test that did not ask for it. The
+    /// ceremony is a sheet over the whole window and every UI test in both
+    /// suites begins by creating a vault, so leaving it on covered the app
+    /// before the first assertion and failed twelve tests across five suites
+    /// at once — the whole iOS suite, since macOS runs no `XCUITest` in CI and
+    /// could not see it. `SunriseiOSUITests/RecoveryCeremonyUITests` is the one
+    /// that opts back in, so the ceremony is covered rather than hidden.
+    static var presentsRecoveryCeremony: Bool {
+        #if DEBUG
+        return UITestHarness.presentsRecoveryCeremony()
+        #else
+        return true
+        #endif
+    }
+
     /// Why a restore could not start.
     enum RestoreSetupError: LocalizedError, Equatable {
         case notNow
@@ -37,18 +56,27 @@ extension SessionModel {
         }
     }
 
-    /// Whether this phase may restore from a recovery code: a first run, or a
-    /// vault on disk whose key is not in this Keychain. Never an open vault.
+    /// Whether this phase may restore from a recovery code: a first run, a
+    /// vault on disk whose key is not in this Keychain, or a vault that would
+    /// not open and for which the core offers the code (#1115). Never an open
+    /// vault.
     var canRestoreFromRecoveryCode: Bool {
-        phase == .firstRun || phase == .locked(.keyMissingForExistingVault)
+        switch phase {
+        case .firstRun, .locked(.keyMissingForExistingVault):
+            true
+        case .failed:
+            openFailure.model?.remedies.contains(.recoverFromCode) == true
+        case .starting, .locked, .unlocked:
+            false
+        }
     }
 
     /// Put the restore on screen, wired to this session.
     func beginRestore() {
         guard canRestoreFromRecoveryCode, restoration.model == nil else { return }
-        let settings = AppSettings(defaults: settingsDefaults)
+        let settings = currentSettings()
         restoration.model = RestoreFromCodeModel(
-            signIn: { try await Self.stepUpBearer(settings: settings) },
+            signIn: { try await Self.restoreBearer(settings: settings) },
             restore: { [weak self] code, bearer, onStep in
                 guard let self else { throw RecoverySetupError.vaultClosed }
                 let request = RecoveryRequest(
@@ -75,8 +103,11 @@ extension SessionModel {
     ///
     /// The order is what keeps the user's data:
     ///
-    /// 1. A vault already here whose key is missing is moved aside, never
-    ///    deleted: a recovery writes a new vault and cannot merge into one.
+    /// 1. A vault already here, whose key is missing or which would not open,
+    ///    is moved aside, never deleted: a recovery writes a new vault and
+    ///    cannot merge into one. The root it was written under, if one is
+    ///    stored, is kept under the set-aside directory's name before anything
+    ///    is written (``keepRoot(of:)``), so the vault moved aside still opens.
     /// 2. The new root is generated and handed over, and stored only once the
     ///    seam reports the vault written. A root stored for a restore that
     ///    wrote nothing would open as a fresh, empty account on the next
@@ -101,6 +132,13 @@ extension SessionModel {
         guard !request.relayURL.isEmpty else { throw RestoreSetupError.relayNotConfigured }
         let directory = location.directory
         let setAside = try Self.setAside(location)
+        let kept: (any VaultRootStore)?
+        do {
+            kept = try keepRoot(of: setAside)
+        } catch {
+            try Self.putBack(setAside, at: directory)
+            throw error
+        }
         let root = try VaultRoot.generate()
         let store = relayDeviceStore
         let scope = RelayDeviceScope(relayURL: request.relayURL, bearer: request.bearer)
@@ -122,8 +160,14 @@ extension SessionModel {
                 await open(with: root)
             } else {
                 // A failed put-back is the louder error: it says where the
-                // original vault is.
+                // original vault is, and its kept root stays with it.
                 try Self.putBack(setAside, at: directory)
+                // Back in place, the vault opens under the root in use,
+                // which nothing replaced, so the copy names a directory
+                // that no longer exists. A copy that will not go is the
+                // same key on the same device, and the restore's own error
+                // is the one to report.
+                try? kept?.clear()
             }
             throw error
         }
@@ -133,20 +177,54 @@ extension SessionModel {
 
     /// Move an unreadable vault out of the way, beside where it was, and
     /// return where it went. `nil` when there was nothing to move.
-    static func setAside(_ location: VaultLocation, now: Date = .now) throws -> URL? {
+    ///
+    /// The core's `set_vault_aside` (``CoreBridge/moveAside(_:)``), which
+    /// takes the vault's lock first, so nothing moves a vault another process
+    /// has open, and names the directory `<vault>.set-aside-<n>`.
+    static func setAside(_ location: VaultLocation) throws -> URL? {
         guard location.exists() else { return nil }
-        let directory = location.directory
-        let stamp = Int(now.timeIntervalSince1970)
-        let aside = directory.deletingLastPathComponent()
-            .appending(path: "\(directory.lastPathComponent).unreadable-\(stamp)")
-        try FileManager.default.moveItem(at: directory, to: aside)
-        return aside
+        return try CoreBridge.moveAside(location.directory)
     }
 
-    /// Undo ``setAside(_:now:)`` after a restore that wrote nothing.
+    /// Keep the root in use under the name of the vault set aside at `aside`,
+    /// before a restore stores a new one over it (#1222), and return where it
+    /// was kept. `nil` when nothing was set aside, or when no root is stored:
+    /// the key-missing route, where there is no root to lose.
+    ///
+    /// The vault was written under that root, so once the new one is stored
+    /// this copy is the only key that opens it. A root that cannot be read
+    /// throws rather than answering `nil`: the restore cannot know whether it
+    /// would replace one, and refuses rather than find out by losing it.
+    func keepRoot(of aside: URL?) throws -> (any VaultRootStore)? {
+        guard let aside, let root = try rootStore.load() else { return nil }
+        let kept = try Self.unoccupiedSetAsideStore(in: rootStore, for: aside.lastPathComponent)
+        try kept.store(root)
+        return kept
+    }
+
+    /// The set-aside store ``keepRoot(of:)`` writes to: the one named for
+    /// `directoryName` while it holds nothing, otherwise one named
+    /// `<directoryName>~<UUID>`.
+    ///
+    /// The core reuses the first `<vault>.set-aside-<n>` no longer on disk,
+    /// so a user who renamed or moved an earlier set-aside directory frees
+    /// its name while the root that opens it is still kept under that name.
+    /// Storing over it would lose the only key to that directory; a fresh
+    /// account keeps both. A name whose item cannot be read throws, for the
+    /// reason ``keepRoot(of:)`` gives.
+    static func unoccupiedSetAsideStore(
+        in store: any VaultRootStore,
+        for directoryName: String
+    ) throws -> any VaultRootStore {
+        let named = store.forSetAside(directoryName)
+        guard try named.load() != nil else { return named }
+        return store.forSetAside("\(directoryName)~\(UUID().uuidString)")
+    }
+
+    /// Undo ``setAside(_:)`` after a restore that wrote nothing.
     ///
     /// Whatever is at `directory` now is the refused restore's own output:
-    /// ``setAside(_:now:)`` moved everything that was there before, and a
+    /// ``setAside(_:)`` moved everything that was there before, and a
     /// directory it left alone was empty. A vault that would not open can
     /// leave files behind, and they are unreadable, because the root they
     /// were written under was never stored. They are removed so the original
@@ -166,6 +244,16 @@ extension SessionModel {
         } catch {
             throw RestoreSetupError.originalNotPutBack(aside.path(percentEncoded: false))
         }
+    }
+
+    /// The bearer a restore presents: ``stepUpBearer(settings:)``, except
+    /// under the UI-test harness's self-host relay (#458), where no browser
+    /// can be driven and the relay asks for no step-up.
+    static func restoreBearer(settings: AppSettings) async throws -> String {
+        #if DEBUG
+        if let bearer = UITestHarness.stepUpBearer() { return bearer }
+        #endif
+        return try await stepUpBearer(settings: settings)
     }
 
     /// Sign in again, now, whatever session the browser holds, and return the

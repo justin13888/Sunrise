@@ -1,4 +1,5 @@
-//! The device lifecycle: list, register, revoke, and push-token registration.
+//! The device lifecycle: list, register, revoke, reinstate, and push-token
+//! registration.
 //!
 //! A device id in a path or body is only ever a *filter* on the calling
 //! account's rows, never a lookup key on its own — the account half comes from
@@ -8,7 +9,7 @@
 use crate::api::error::{codes, ApiError};
 use crate::api::signed::{Signed, SignedBootstrap, SignedParts};
 use crate::state::ServerState;
-use crate::store::{Device, NewDevice};
+use crate::store::{Device, NewDevice, Reinstatement, SignedBy};
 use kynos::di::inject::Inject;
 use kynos::extract::body::json::Json;
 use kynos::extract::params::path::Path;
@@ -24,7 +25,7 @@ const PLATFORMS: [&str; 6] = ["ios", "android", "macos", "windows", "linux", "we
 /// alone makes the pairing path mint certs this route refuses; raising it alone
 /// registers a device whose cert no peer can decode. This crate has no direct
 /// dependency on `sunrise-crypto` — it is reached only transitively, through
-/// `sunrise-pairing` and `sunrise-storage`, and never called; the relay never
+/// `sunrise-pairing`, and never called; the relay never
 /// parses a cert, it stores it as opaque text — so the agreement is asserted
 /// from `sunrise-e2e`, which depends on both: see
 /// `sunrise-e2e/tests/nickname_bound_agreement.rs`. It is `pub` so that test
@@ -186,6 +187,14 @@ pub async fn list(
 /// Bootstrap route: a device cannot sign before it exists, so an absent binding
 /// is accepted here even where the server demands one elsewhere. A binding that
 /// *is* supplied is still verified in full.
+///
+/// Because a bearer alone reaches it, a key or vault device id that a revoked
+/// device of this account carries is refused with `403
+/// DEVICE_REVOKED_REGISTER`: otherwise a revoked device still holding a bearer
+/// would register its own key again and sign under the fresh row. Registering
+/// the same key again while no row carrying it is revoked is still a second
+/// row rather than an error. The way back for a revoked device is its
+/// revoker's reinstatement (ADR-0056 §5), or pairing again under new keys.
 #[kynos::post("/api/v1/devices", operation_id = "registerDevice")]
 pub async fn register(
     Inject(state): Inject<ServerState>,
@@ -341,11 +350,27 @@ pub async fn revoke_by_vault_id(
         ));
     }
 
+    // The signing device's key is recorded as the revoker's, and is the only
+    // key `reinstate_by_vault_id` will later take a reinstatement from. The
+    // key and not the row id: a client re-registers on every start and gets a
+    // new row id each time, while the key it signs with stays. An unsigned
+    // request records nobody, so what it revokes stays revoked. The signed
+    // `Date` is recorded beside the key: a reinstatement must be signed after
+    // it, so one captured before a later revoke cannot be replayed to undo it.
+    let revoked_by = caller
+        .device
+        .as_ref()
+        .zip(caller.signed_at_ms)
+        .map(|(device, at_ms)| SignedBy {
+            key: &device.device_pub_s,
+            at_ms,
+        });
     state
         .store
         .revoke_devices_by_vault_id(
             &caller.principal.account.account_id,
             &path.vault_device_id,
+            revoked_by,
             state.clock.now_ms(),
         )
         .await
@@ -358,6 +383,93 @@ pub async fn revoke_by_vault_id(
         })?;
     state.metrics.incr("sunrise_devices_revoke_total");
     Ok(NoContent)
+}
+
+/// Reinstate a device this caller revoked by its vault id (ADR-0056 §5).
+///
+/// The relay's half of a withdrawn revocation. **Only the device recorded as
+/// the revoker may call it, and only device-signed.** The revoke-by-vault-id
+/// route above records the signing key of the device whose signature it
+/// verified on every row it revokes, and this route reinstates only the rows
+/// whose recorded key signed this request. A route that let any
+/// device on the account reinstate any other would be the third-party
+/// un-revoke ADR-0056 §3 rejects; one that took an unsigned request would let a
+/// bearer token alone undo a revocation.
+///
+/// - `204` when the caller's revoked rows are active again, **and** when a row
+///   carrying the id is already active, so a retry of a reinstatement that
+///   landed is a success rather than a refusal.
+/// - `403 DEVICE_NOT_REVOKER` when every row carrying the id is revoked and
+///   none by the caller: another device revoked it, or nobody recorded did
+///   (an unsigned revoke, or one made before the relay recorded revokers).
+///   Pairing the device again is the remedy.
+/// - `409 DEVICE_REINSTATE_PREDATES_REVOKE` when the caller revoked the rows
+///   but signed this request under a `Date` no later than that revoke. The
+///   signature carries no nonce and stays valid for ±300 s, so without this a
+///   captured reinstatement could be replayed to undo a revocation its revoker
+///   made after it. A genuine request refused here is signed again and
+///   succeeds once its `Date` passes the revoke's.
+/// - `404 DEVICE_NOT_FOUND` when no row on this account carries the id.
+///
+/// Push tokens the revocation deleted are not restored; the device files them
+/// again on its next session.
+#[kynos::post(
+    "/api/v1/devices/by-vault-id/{vault_device_id}/reinstate",
+    operation_id = "reinstateDeviceByVaultId"
+)]
+pub async fn reinstate_by_vault_id(
+    Inject(state): Inject<ServerState>,
+    Path(path): Path<VaultDeviceIdPath>,
+    SignedParts(caller): SignedParts,
+) -> Result<NoContent, ApiError> {
+    if sunrise_id::crockford::decode_str(&path.vault_device_id).is_err() {
+        return Err(ApiError::validation(
+            "vault_device_id must be 26 Crockford base-32 characters",
+        ));
+    }
+    // Unsigned is refused before the store is asked: no row records a
+    // revoker that is not a device, so the store would answer the same, but
+    // the reason here is the request and not the row.
+    let (Some(device), Some(at_ms)) = (caller.device.as_ref(), caller.signed_at_ms) else {
+        return Err(ApiError::forbidden(
+            codes::DEVICE_NOT_REVOKER,
+            "a reinstatement must be signed by the device that revoked it",
+        ));
+    };
+
+    let outcome = state
+        .store
+        .reinstate_devices_by_vault_id(
+            &caller.principal.account.account_id,
+            &path.vault_device_id,
+            SignedBy {
+                key: &device.device_pub_s,
+                at_ms,
+            },
+        )
+        .await
+        .map_err(|e| match e {
+            crate::store::MetadataError::NotFound => ApiError::not_found(
+                codes::DEVICE_NOT_FOUND,
+                "no device on this account carries that vault device id",
+            ),
+            other => other.into(),
+        })?;
+    match outcome {
+        Reinstatement::Reinstated(_) => {
+            state.metrics.incr("sunrise_devices_reinstate_total");
+            Ok(NoContent)
+        }
+        Reinstatement::AlreadyActive => Ok(NoContent),
+        Reinstatement::NotRevoker => Err(ApiError::forbidden(
+            codes::DEVICE_NOT_REVOKER,
+            "this device did not revoke that device, so it cannot reinstate it; pair it again",
+        )),
+        Reinstatement::PredatesRevocation => Err(ApiError::conflict(
+            codes::DEVICE_REINSTATE_PREDATES_REVOKE,
+            "this reinstatement was signed no later than the revocation it would undo; sign it again",
+        )),
+    }
 }
 
 /// File a push token against one of the caller's devices.
@@ -410,3 +522,7 @@ pub async fn push_tokens(
 #[cfg(test)]
 #[path = "devices_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "devices_reinstate_tests.rs"]
+mod reinstate_tests;

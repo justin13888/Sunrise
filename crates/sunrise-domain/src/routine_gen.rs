@@ -104,7 +104,7 @@ fn week_start(date: Date, wkst: JiffWeekday) -> Date {
 }
 
 /// Format the stable occurrence key from an intended civil date + time.
-fn format_key(date: Date, tod: Time) -> String {
+pub(crate) fn format_key(date: Date, tod: Time) -> String {
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}",
         date.year(),
@@ -123,7 +123,8 @@ fn matches_bymonth(date: Date, rrule: &RRule) -> bool {
 
 /// Does `date` satisfy the `BYDAY` filter (empty list = no constraint)?
 /// `BYDAY` in the supported subset carries no ordinal prefix; ordinals are expressed
-/// via `BYSETPOS`.
+/// via `BYSETPOS`. An ordinal token (`1MO`) is an unknown weekday, so its rule
+/// never reaches here: [`expand`] returns no occurrences for it.
 fn matches_byday(date: Date, rrule: &RRule) -> bool {
     if rrule.by_day.is_empty() {
         return true;
@@ -383,6 +384,37 @@ fn within_bound(
         }
         other => at <= other.resolve_in(tz)?,
     })
+}
+
+/// `rrule` with its `UNTIL` read as the wall clock it bounds in `zone`, the
+/// series' own zone, or `None` for a floating series.
+///
+/// A key lookup expands in the civil-as-UTC frame, where an occurrence's
+/// instant is its wall clock read in UTC, not where it fires. A zoned or
+/// instant `UNTIL` compared with that instant on the timeline is off by the
+/// zone's offset, so east of UTC the occurrence at the `UNTIL` itself (the
+/// last one a split leaves) would read as past it. A floating `UNTIL` is
+/// compared in civil space, as [`expand`] compares a zoned one in its own
+/// zone, so rewriting it to one makes the lookup agree with the expansion.
+/// A floating series has no zone: a zoned `UNTIL` bounds its own wall clock,
+/// and an instant one is left as is, at its UTC wall clock.
+pub(crate) fn civil_frame_rule(rrule: &RRule, zone: Option<&TimeZone>) -> RRule {
+    let mut rule = rrule.clone();
+    rule.until = rule.until.take().map(|until| match (until, zone) {
+        (SunriseTime::Zoned { civil, tz: name }, Some(zone)) => {
+            let own = SunriseTime::zoned(civil, name.clone());
+            match (TimeZone::get(&name), own.resolve_in(zone)) {
+                (Ok(z), Some(at)) if !crate::time::same_zone(&z, zone, at) => {
+                    SunriseTime::floating(zone.to_datetime(at))
+                }
+                _ => SunriseTime::floating(civil),
+            }
+        }
+        (SunriseTime::Zoned { civil, .. }, None) => SunriseTime::floating(civil),
+        (SunriseTime::Instant { at }, Some(zone)) => SunriseTime::floating(zone.to_datetime(at)),
+        (other, _) => other,
+    });
+    rule
 }
 
 /// Expand `rrule` anchored at wall-clock `anchor` into the occurrences whose

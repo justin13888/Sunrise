@@ -88,7 +88,7 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
 - **Surfaces:** a sidebar entry on desktop, an entry in Browse on phone and
   tablet, and `sunrise upcoming [7|14|30]` on the CLI.
 
-> **Today's build** has the query and the CLI. `Query::Upcoming { now_ms,
+> **Today's build** has the query, the CLI and the Apple surfaces. `Query::Upcoming { now_ms,
 > span_days, contexts }` (`crates/sunrise-core/src/engine/upcoming.rs`) folds
 > through the pure `crates/sunrise-domain/src/upcoming.rs#build_upcoming`: days
 > are planner days in the reader's zone (`Clock::timezone`, ADR-0066 §5, rather
@@ -101,14 +101,42 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
 > "No stream" is listed last. `span_days: None` reads `views.upcoming.span_days`; any
 > span but 7, 14 or 30 is refused. Blocks overlap a day as on the calendar
 > grid. The seam carries it as `CoreQuery.upcoming` / `UpcomingReport`, and
-> `sunrise upcoming` prints it. Drag rescheduling (`plan_preview`, #343/#344)
-> and the Apple surfaces are not built.
+> `sunrise upcoming` prints it.
+>
+> On macOS and iOS, `TaskListKind.upcoming(span:)`
+> (`apps/apple/Sunrise/Browse/Destination.swift`) is a sidebar entry, a
+> Browse entry on the phone, and ⌘3. `TaskListView` draws the report's days
+> and no-date groups in the order they arrive (`UpcomingLayout`, in
+> `apps/apple/Sunrise/Tasks/UpcomingPlanner.swift`), with every day kept so
+> it can be dropped on, a deadline row badged Due or Target, and the 7 / 14 /
+> 30 chips writing `views.upcoming.span_days` for this device. A task dragged
+> onto a day's heading or row sends `BulkDefer { to: day, place: false }`,
+> and into the no-date lane `Unschedule { keep: Nothing }`, to `plan_preview`
+> while it hovers; the heading shows the plan's summary, and the drop commits
+> that diff as one undo step (`UpcomingPlanner`). A hover cannot read a
+> drag's payload, so the row records what it lends when the drag starts. On
+> the phone that drag is unverified: no drop target inside the list receives
+> it on the simulator ([#1234](https://github.com/justin13888/Sunrise/issues/1234)). ⌥←
+> / ⌥→ preview moving the selection a day from its plan, never from the
+> deadline's day it may be drawn under (an undated task's first ⌥→ is
+> today), Return commits and Esc cancels. A drop whose diff went stale is
+> previewed once more and committed if it moves the same tasks the same way;
+> a changed plan waits for Move or Cancel, and a refused one says so and
+> writes nothing. Upcoming has no capture bar: a line dated past the span, or
+> undated past the no-date lane's cap, would be written and not drawn, so ⌘N
+> opens the capture panel. "Save this view…" saves it as an `upcoming` saved
+> view (§Saved views). Not built on Apple: the context filter (the client
+> sends none).
 
 ## Needs decision (triage)
 
 The triage tray from [ADR-0047](../11-adr/0047-deadlines-and-lateness.md): every
 open task that is late (soft or hard) or stale and not yet acknowledged, in the
 core's order (`LateHard`, then `LateSoft`, then `Stale`; oldest first; then id).
+An open task whose plan breaks a `hard` scheduling constraint in the reader's
+zone now is in it too, flagged and listed first, until it is re-planned
+([`scheduling-constraints.md`](../02-domain/scheduling-constraints.md) §Hard
+and soft, [#1084](https://github.com/justin13888/Sunrise/issues/1084)).
 [#335](https://github.com/justin13888/Sunrise/issues/335) builds it: the
 core's `Query::Triage` and `Command::Triage`, and `sunrise triage
 [list|defer|done|drop|keep]` on the CLI; the macOS tray is a Mac pass.
@@ -168,7 +196,7 @@ another on a second both survive. The shipped shape
 pub struct SavedView {
     pub id: EntityRef,
     pub name: String,                  // tracked; not unique
-    pub view: ViewKind,                // tracked; lossless (today, inbox, stream, search, calendar, …)
+    pub view: ViewKind,                // tracked; lossless (today, inbox, stream, search, calendar, upcoming, focus, routines, review, morning, evening)
     pub filter: ViewFilter,            // tracked; one register for the whole filter
     pub sort: ViewSort,                // quiet; default, manual (#340), created, updated, title, priority, due, scheduled
     pub sort_order: Option<String>,    // quiet; position in the saved-views list
@@ -195,8 +223,11 @@ it is never stored. The view's base list is Today, the Inbox view, the named
 Streams and, with `no_stream`, the tasks of no stream (every task when none),
 or the search for a Search view; the filter
 then narrows it in the reader's zone, and the sort orders it. A view of a
-screen with no list (calendar, focus, routines, review, the briefs) returns no
-tasks, and the client opens that screen. The result names any context the
+screen with no list (calendar, upcoming, focus, routines, review, the briefs)
+returns no tasks, and the client opens that screen. An Upcoming view saves no
+span: the span is the device-local `views.upcoming.span_days`, so it opens
+over each device's own (`upcoming`, added at `DOC_SCHEMA_V` 29 ([#1229](https://github.com/justin13888/Sunrise/issues/1229)),
+is a view an older build keeps as unknown and reports incomplete). The result names any context the
 filter holds that no longer exists, and says when a filter part or view kind
 from a newer build could not be applied (`complete: false`): it then shows
 more than that build would, never silently less. A filter part this build

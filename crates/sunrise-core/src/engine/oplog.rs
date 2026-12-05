@@ -20,6 +20,7 @@ use sunrise_storage::{Db, OpLog, Outbox};
 use super::chain::{fold_chain, hash_of_stored, set_op_hash, writer_links};
 use super::compaction::floor_seq;
 use super::lww::LwwStamp;
+use super::share_grant::note_share_named_stream;
 use super::{Engine, EngineError, META_STREAM};
 #[cfg(test)]
 use crate::bytes::hex_short;
@@ -274,6 +275,12 @@ impl Engine {
     /// `seal_under` chooses the epoch these ops are themselves sealed at; see
     /// [`Self::ops_insert_at`]. `None` means "whatever the meta stream's live
     /// epoch is", which is right for a first mint and wrong for a rotation.
+    ///
+    /// Every Stream-key rotation distributes its epoch through here, so this
+    /// is also where the epoch is re-sealed to the Stream's share recipients
+    /// ([`Self::reseal_shares`]), beside the account's own envelopes and
+    /// sealed under the same `seal_under`. A first mint has no shares, and the
+    /// re-seal finds none.
     pub(super) fn emit_key_envelopes(
         &self,
         tx: &Transaction<'_>,
@@ -291,7 +298,8 @@ impl Engine {
             now_ms,
             seal_under,
             EnvelopeRecipients::All,
-        )
+        )?;
+        self.reseal_shares(tx, stream_id, epoch, key, now_ms, seal_under)
     }
 
     /// [`Self::emit_key_envelopes`], to one of the two recipient classes or
@@ -574,6 +582,11 @@ impl Engine {
         let op_id = self.fresh_op_id(now_ms);
         let seq = self.next_seq_tx(tx, &META_STREAM)?;
         let hlc = self.hlc.send();
+        // A grant this device logs is never applied here, so the set of
+        // Streams a grant has named learns of it now (migration 0058).
+        if let InnerOp::ShareGrant(p) = inner {
+            note_share_named_stream(tx, &p.grant)?;
+        }
         self.ops_insert_at(
             tx,
             &op_id,
@@ -624,6 +637,10 @@ impl Engine {
         now_ms: u64,
     ) -> rusqlite::Result<LogSlot> {
         let (epoch, key) = self.ensure_stream_epoch(tx, stream, now_ms)?;
+        // A shared Stream's recipients verify this op under a cert logged
+        // in the Stream under this epoch (ADR-0076 §1), so it goes first and
+        // takes its `seq` before this op's.
+        self.ensure_own_writer_cert(tx, stream, (epoch, &key), now_ms)?;
         let seq = self.next_seq_tx(tx, stream)?;
         let lww = self.lww_stamp(seq);
         Ok(LogSlot {
@@ -761,7 +778,7 @@ pub(super) fn ops_run_end(
 /// removes it, so the cursor counts the op whatever answer it got. Refusals
 /// above it return before the transaction opens and leave no op row and no
 /// cursor, the half pinned by
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:941#a_stranger_cert_through_apply_remote_is_refused_and_writes_no_cursor`.
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:945#a_stranger_cert_through_apply_remote_is_refused_and_writes_no_cursor`.
 ///
 /// That is a weaker claim than "the apply path does not consult revocation",
 /// and deliberately so, because the apply path does consult it — in three
@@ -775,16 +792,16 @@ pub(super) fn ops_run_end(
 /// The argument that removed the old behaviour — that advancing made a
 /// reversible decision irreversible — is now settled rather than hedged, and
 /// settled in its favour. The register really is reversible:
-/// `crates/sunrise-core/src/engine/revocation.rs:1282#refold_device_revocations`
+/// `crates/sunrise-core/src/engine/revocation.rs:1451#refold_device_revocations`
 /// empties `device_revocations` and rebuilds it on every applied revocation,
 /// and what it rebuilds is last-writer-wins rather than `MIN` — the ledger is
 /// folded in ascending order at
-/// `crates/sunrise-core/src/engine/revocation.rs:1098-1099#refold_device_revocations`
+/// `crates/sunrise-core/src/engine/revocation.rs:1257-1258#refold_device_revocations`
 /// so a later row simply overwrites an earlier one, written at
-/// `crates/sunrise-core/src/engine/revocation.rs:1159#refold_device_revocations`
+/// `crates/sunrise-core/src/engine/revocation.rs:1325#refold_device_revocations`
 /// — precisely so a cut from a slow clock is corrected by revoking again from
 /// a healthy device. The rationale for choosing LWW over `MIN` is recorded at
-/// `crates/sunrise-core/src/engine/revocation.rs:1326-1332#apply_device_revoke`.
+/// `crates/sunrise-core/src/engine/revocation.rs:1540-1546#apply_device_revoke`.
 /// Nothing below rests on that, because nothing below un-writes an op row.
 ///
 /// # What the apply path consults, and what that read decides
@@ -793,11 +810,11 @@ pub(super) fn ops_run_end(
 /// dispatched out of `crates/sunrise-core/src/engine/sync.rs:415#apply_remote_all_unchecked`
 /// reaches `crates/sunrise-core/src/engine/oplog.rs#backfill_key_envelopes`,
 /// which returns early on a device
-/// `crates/sunrise-core/src/engine/revocation.rs:650#is_read_bounded` names —
+/// `crates/sunrise-core/src/engine/revocation.rs:785#is_read_bounded` names —
 /// a presence test over `device_read_bounds`, inside the apply transaction, on
 /// remote input. [`Engine::is_revoked`] is consulted nowhere on this path: its
 /// one non-test caller is the local command at
-/// `crates/sunrise-core/src/engine/revocation.rs:263#revoke_device`. ADR-0041
+/// `crates/sunrise-core/src/engine/revocation.rs:355#revoke_device`. ADR-0041
 /// (`docs/11-adr/0041-peer-side-revocation-is-a-fold.md`) is where the two
 /// tables were split, and the split is why the distinction earns a sentence:
 /// the register is a fold and shrinks, `device_read_bounds` never releases a
@@ -808,15 +825,15 @@ pub(super) fn ops_run_end(
 /// *not* decide is whether the op applies. The op row went in at the
 /// idempotence gate before the control op was dispatched, the `devices` row is
 /// written before the backfill is attempted, and a backfill error is logged rather than
-/// raised (`crates/sunrise-core/src/engine/sync.rs:1312#apply_control_op`). Not one of
+/// raised (`crates/sunrise-core/src/engine/sync.rs:1318#apply_control_op`). Not one of
 /// those answers skips this function: it runs on the delivery like any other,
 /// and the op row it left behind counts toward the prefix like any other.
 /// Whether the number this writes actually moves is a question about the seqs
 /// *below* that op and never about the answer the op got — see the
 /// out-of-order paragraph at the end.
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:409#a_revoked_device_cert_through_apply_remote_seals_no_keys`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:413#a_revoked_device_cert_through_apply_remote_seals_no_keys`
 /// walks that trace from the envelope down to the early return, and
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:683#a_failed_backfill_is_logged_and_the_cert_delivery_still_applies`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:687#a_failed_backfill_is_logged_and_the_cert_delivery_still_applies`
 /// holds the backfill-error answer: the error is logged, the cert stands, and
 /// this still runs.
 ///
@@ -834,7 +851,7 @@ pub(super) fn ops_run_end(
 /// it writes lands.
 /// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:5#a_revoked_devices_ops_still_apply_at_the_replica`
 /// holds the admitting half, and
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:941#a_stranger_cert_through_apply_remote_is_refused_and_writes_no_cursor`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:945#a_stranger_cert_through_apply_remote_is_refused_and_writes_no_cursor`
 /// the refusing one, which never reaches this function at all.
 ///
 /// # Where this sits relative to the op row
@@ -858,7 +875,7 @@ pub(super) fn ops_run_end(
 /// `crates/sunrise-core/src/engine/oplog.rs:129#ops_insert_at`, and the
 /// `Outbox::enqueue` at
 /// `crates/sunrise-core/src/engine/oplog.rs:152#ops_insert_at` — and
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:807#a_failed_local_emit_leaves_the_cursor_where_it_was`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:811#a_failed_local_emit_leaves_the_cursor_where_it_was`
 /// walks the second and the third, inside the transaction rather than after
 /// the rollback. The seal is the one it does not walk. Nor could any of them
 /// move the number if it did: the prefix is read out of `ops`, never off the
@@ -868,15 +885,15 @@ pub(super) fn ops_run_end(
 ///
 /// Two of them belong to revocation, and neither is an op's.
 ///
-/// The first. `crates/sunrise-core/src/engine/sync.rs:1061#apply_control_op` hands a
+/// The first. `crates/sunrise-core/src/engine/sync.rs:1067#apply_control_op` hands a
 /// `device_revoke` to
-/// `crates/sunrise-core/src/engine/revocation.rs:1349#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1527#apply_device_revoke`,
 /// which refuses one naming its own sender — logging
 /// `core.device.revoke_refused` with `reason = "self"` — and writes no
 /// register row. That event has a second emitter at
-/// `crates/sunrise-core/src/engine/revocation.rs:1419-1421#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1605-1607#apply_device_revoke`,
 /// `reason = "revoked_sender"`: the fold declines to believe the row. A third,
-/// `crates/sunrise-core/src/engine/revocation.rs:1400-1403#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1586-1589#apply_device_revoke`,
 /// `reason = "sender_over_cap"`, drops a pair past its sender's cap.
 ///
 /// What is refused in the first case is a *register write* rather than the
@@ -890,7 +907,7 @@ pub(super) fn ops_run_end(
 ///
 /// The second, and it is the one keyed on the *sender's* standing that the
 /// premise at the top of this comment turns on.
-/// `crates/sunrise-core/src/engine/sync.rs:989#apply_control_op` refuses a
+/// `crates/sunrise-core/src/engine/sync.rs:992#apply_control_op` refuses a
 /// read-bounded sender's claim that some third device already holds the key at
 /// a `(stream, epoch)`, logging `core.key.recipient_claim_refused`. What it
 /// declines is a `key_envelope_recipients` **hint** row and nothing else: the
@@ -900,10 +917,10 @@ pub(super) fn ops_run_end(
 /// than state, so a replica that declines the row finds no row and
 /// `backfill_key_envelopes` emits the envelope anyway — the gate can only ever
 /// cause *more* key distribution, never less, which is why it reads
-/// `crates/sunrise-core/src/engine/revocation.rs:650#is_read_bounded` and
+/// `crates/sunrise-core/src/engine/revocation.rs:785#is_read_bounded` and
 /// tolerates that predicate being per-replica
 /// ([#411](https://github.com/justin13888/Sunrise/issues/411)).
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:269#a_read_bounded_senders_recipient_claim_is_refused_and_the_cursor_counts_the_op`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:273#a_read_bounded_senders_recipient_claim_is_refused_and_the_cursor_counts_the_op`
 /// delivers one through `apply_remote_all` — the only route that can see this
 /// half at all — and holds all three: the declined hint row, the op row, and
 /// the cursor.
@@ -949,10 +966,10 @@ pub(super) fn ops_run_end(
 /// no call site triggers is an *extra* run for the devices whose revocations
 /// that fold unwound, and none is needed, because their cursors are facts
 /// about `ops` that the fold did not touch.
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:1055#a_refold_that_unwinds_a_revocation_moves_no_cursor`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:1059#a_refold_that_unwinds_a_revocation_moves_no_cursor`
 /// pins all of it, including the half that does *not* unwind:
 /// `device_read_bounds` keeps the device it bounded, which is the asymmetry
-/// `crates/sunrise-core/src/engine/revocation.rs:650#is_read_bounded` exists
+/// `crates/sunrise-core/src/engine/revocation.rs:785#is_read_bounded` exists
 /// for.
 ///
 /// A high-water mark would be wrong, and used to be what this wrote. Ops do
@@ -970,14 +987,14 @@ pub(super) fn ops_run_end(
 /// asks for it there —
 /// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor` is where the
 /// start is computed;
-/// `crates/sunrise-core/src/engine/oplog.rs:739#ops_run_end` is parameterised
+/// `crates/sunrise-core/src/engine/oplog.rs:747#ops_run_end` is parameterised
 /// on `start` at
-/// `crates/sunrise-core/src/engine/oplog.rs:745#ops_run_end` and hard-codes
+/// `crates/sunrise-core/src/engine/oplog.rs:751#ops_run_end` and hard-codes
 /// nothing. So an op delivered with a gap below it is in the log and outside
 /// the prefix: with the log holding `{2}` the `ELSE ?3 - 1` arm writes 0, and with
 /// it holding `{1, 3}` the run ends at 1. Refused or applied makes no
 /// difference to either, which is what
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:561#a_self_refused_revoke_out_of_order_leaves_the_cursor_short`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:565#a_self_refused_revoke_out_of_order_leaves_the_cursor_short`
 /// pins.
 ///
 /// # The chain root moves with it

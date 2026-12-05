@@ -207,6 +207,61 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "routine_series",
         sql: include_str!("../migrations/0047_routine_series.sql"),
     },
+    Migration {
+        id: 48,
+        name: "device_revoke_authority",
+        sql: include_str!("../migrations/0048_device_revoke_authority.sql"),
+    },
+    Migration {
+        id: 49,
+        name: "block_series_fields",
+        sql: include_str!("../migrations/0049_block_series_fields.sql"),
+    },
+    Migration {
+        id: 50,
+        name: "planner_commit_inverse",
+        sql: include_str!("../migrations/0050_planner_commit_inverse.sql"),
+    },
+    Migration {
+        id: 51,
+        name: "block_occurrence_tasks",
+        sql: include_str!("../migrations/0051_block_occurrence_tasks.sql"),
+    },
+    Migration {
+        id: 52,
+        name: "places",
+        sql: include_str!("../migrations/0052_places.sql"),
+    },
+    Migration {
+        id: 53,
+        name: "device_revoke_ops_kind",
+        sql: include_str!("../migrations/0053_device_revoke_ops_kind.sql"),
+    },
+    Migration {
+        id: 54,
+        name: "shift",
+        sql: include_str!("../migrations/0054_shift.sql"),
+    },
+    Migration {
+        id: 55,
+        name: "relay_reinstatement_intents",
+        sql: include_str!("../migrations/0055_relay_reinstatement_intents.sql"),
+    },
+    Migration {
+        id: 56,
+        name: "share_keys_and_relay_grants",
+        sql: include_str!("../migrations/0056_share_keys_and_relay_grants.sql"),
+    },
+    Migration {
+        id: 57,
+        name: "shared_stream_readers",
+        sql: include_str!("../migrations/0057_shared_stream_readers.sql"),
+    },
+    Migration {
+        id: 58,
+        name: "ops_by_stream_inner_kind",
+        sql: include_str!("../migrations/0058_ops_by_stream_inner_kind.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

@@ -40,12 +40,13 @@ struct VaultWindow: View {
     @State private var selection: Destination? = .list(.todayAll)
     @State private var deviceID = ""
     @State private var showingSettings = false
+    @State private var showingTriage = false
 
     // The keyboard. One selection and one set of row sheets for the whole
     // window, shared by Today, a stream, Search and the command palette — so
     // "Schedule…" means the same thing however it was asked for, and the rows
     // it acts on are the rows the user can see highlighted.
-    @State private var keys = KeyboardPreferences()
+    private var keys: KeyboardPreferences { surfaces.keyboard }
     @State private var rows = ListSelection()
     @State private var sheets = RowSheets()
     @State private var palette = CommandPaletteModel()
@@ -98,16 +99,22 @@ struct VaultWindow: View {
                     model: savedViews,
                     contexts: list.names,
                     recall: { selection = $0 },
-                    saveCurrent: { savingView = true }
+                    saveCurrent: { savingView = true },
+                    canSave: selection?.primary != nil
                 )
             }
             ToolbarItem(placement: .status) {
                 SyncStatusView(presentation: sync.presentation)
             }
             ToolbarItem(placement: .primaryAction) {
+                Button(L10n.Triage.title, systemImage: "tray.full") { showingTriage = true }
+                    .accessibilityIdentifier("triage.open")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button(L10n.Mac.settings, systemImage: "gearshape") { showingSettings = true }
             }
         }
+        .sheet(isPresented: $showingTriage) { TriageSheet(model: models.triage) }
         .sheet(isPresented: $savingView) {
             SaveViewSheet(
                 name: $newViewName,
@@ -117,7 +124,7 @@ struct VaultWindow: View {
                 await savedViews.save(
                     name: newViewName,
                     destination: selection,
-                    query: search.text,
+                    query: search.canonical,
                     contexts: currentContextNames
                 )
                 newViewName = ""
@@ -132,14 +139,15 @@ struct VaultWindow: View {
                     deviceID: deviceID,
                     hotkey: surfaces.hotkeyStatus,
                     authorization: surfaces.reminders?.authorization ?? .notDetermined,
-                    scheduledCount: surfaces.reminders?.scheduled.count ?? 0,
+                    scheduledCount: surfaces.reminders?.heldCount ?? 0,
                     signIn: signIn,
                     allowNotifications: { await surfaces.reminders?.requestAuthorization() },
                     keyboard: keys,
                     session: session,
                     devices: models.devices,
                     storage: models.storage,
-                    daySchedule: daySchedule
+                    daySchedule: daySchedule,
+                    reminders: surfaces.reminders
                 )
                 Button(L10n.Action.done) { showingSettings = false }
                     .keyboardShortcut(.defaultAction)
@@ -207,6 +215,17 @@ struct VaultWindow: View {
             selection = destination
             surfaces.destinationTaken()
         }
+        // A sync or security notification asked for Settings, where sync
+        // status, the devices and the recovery code live; the triage nudge
+        // or Open Triage asked for the triage queue.
+        .onChange(of: surfaces.pendingSheet) { _, sheet in
+            guard let sheet else { return }
+            surfaces.sheetTaken()
+            switch sheet {
+            case .settings: showingSettings = true
+            case .triage: showingTriage = true
+            }
+        }
         // …and which *thing* on that screen. Taken separately because it is a
         // read: the sidebar moves now, and the entity's own editor opens when
         // the vault has answered. A block needs no second surface — by then
@@ -271,11 +290,13 @@ struct VaultWindow: View {
         case .search:
             SearchView(
                 model: search,
+                savedViews: savedViews,
                 selection: rows,
                 sheets: sheets,
                 preferences: keys,
                 escapes: escapes,
-                focus: $pane
+                focus: $pane,
+                open: openSearchHit
             )
         case .calendar:
             calendarDetail
@@ -350,32 +371,6 @@ struct VaultWindow: View {
         )
     }
 
-    /// The commands that change what the window is showing.
-    private func navigate(_ action: AppAction) -> Bool {
-        switch action {
-        case .today:
-            selection = .list(.todayAll)
-            pane = .rows
-        case .inbox:
-            selection = .list(.inbox)
-            pane = .rows
-        case .searchInView:
-            // This client has one search surface. ⌘F carries the query over —
-            // "keep looking" — and ⌘K starts a fresh one.
-            selection = .search
-            pane = .search
-        case .searchGlobal:
-            search.clear()
-            selection = .search
-            pane = .search
-        // From the palette; the menu items reach these as deep links.
-        case .morningSummary: selection = .morning
-        case .endOfDay: selection = .evening
-        default: return false
-        }
-        return true
-    }
-
     /// The commands that put something *over* the window, plus the two that go
     /// straight to the undo stack.
     private func present(_ action: AppAction) -> Bool {
@@ -425,8 +420,8 @@ struct VaultWindow: View {
     }
 }
 
-// The account's sign-in and sync start, and the calendar with its day-schedule
-// menu, in an extension so the window's own body stays inside the length this
+// The account's sign-in and sync start, the calendar with its day-schedule
+// menu, and the navigation commands, in an extension so the window's own body stays inside the length this
 // project lints for. The sign-in's renewal is the session's — see
 // ``SessionModel/renewSessionWhileOpen(every:sleep:)``.
 extension VaultWindow {
@@ -438,6 +433,44 @@ extension VaultWindow {
             .toolbar {
                 ToolbarItem { DateOverrideMenu(schedule: daySchedule, calendar: calendar) }
             }
+    }
+
+    /// The commands that change what the window is showing.
+    private func navigate(_ action: AppAction) -> Bool {
+        switch action {
+        case .today:
+            selection = .list(.todayAll)
+            pane = .rows
+        case .inbox:
+            selection = .list(.inbox)
+            pane = .rows
+        case .upcoming:
+            selection = .list(.upcomingDefault)
+            pane = .rows
+        case .searchInView:
+            // This client has one search surface. ⌘F carries the query over —
+            // "keep looking" — or, from a stream's or a context's list,
+            // starts from that list's scope token; ⌘K starts a fresh one.
+            search.open(from: selection)
+            selection = .search
+            pane = .search
+        case .searchGlobal:
+            search.clear()
+            selection = .search
+            pane = .search
+        // From the palette; the menu items reach these as deep links.
+        case .morningSummary: selection = .morning
+        case .endOfDay: selection = .evening
+        default: return false
+        }
+        return true
+    }
+
+    /// A search hit other than a task: a stream or a context opens its list,
+    /// anything else is shown where it lives, through the reveal a
+    /// `sunrise://entity/` link takes.
+    private func openSearchHit(_ opening: SearchOpening) {
+        opening.route(show: { selection = $0 }, reveal: { surfaces.open(.entity($0)) })
     }
 
     /// Start (or re-point) the sync driver. Safe to call again: the driver

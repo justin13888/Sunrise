@@ -23,6 +23,10 @@ final class SavedViewsModel {
     /// Why the last recall could not be honoured in full — a context name the
     /// vault no longer has. Not an error: the view still opens.
     private(set) var recallNote: String?
+    /// The query a recalled saved search put back, until the search field
+    /// takes it. A ``Destination`` names the search screen and not what it
+    /// searched for, so the query travels beside it.
+    private(set) var pendingSearch: String?
 
     private let store: SavedViews
 
@@ -41,15 +45,15 @@ final class SavedViewsModel {
 
     /// Save `destination` under `name`, replacing any view of that name.
     ///
-    /// Every destination the sidebar offers can be named by the store — see
-    /// ``Destination/primary`` — so the only thing refused here is an empty
-    /// name, which would produce a view nobody could pick out of the menu.
+    /// Refused for an empty name, which would produce a view nobody could
+    /// pick out of the menu, and for a destination the store has no word for
+    /// (``Destination/primary``), whose menu item is disabled anyway.
     func save(name: String, destination: Destination, query: String, contexts: [String]) async {
         let trimmed = name.trimmed
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, let primary = destination.primary else { return }
         let view = SavedView(
             name: trimmed,
-            view: destination.primary,
+            view: primary,
             query: destination.savesQuery ? query : "",
             contexts: contexts,
             // Written by the store; whatever is passed here is overwritten on
@@ -60,6 +64,13 @@ final class SavedViewsModel {
         next.append(view)
         next.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         await write(next)
+    }
+
+    /// ⌘S in the search view: save `query`, the canonical text of the
+    /// search on screen, as a saved search named `name`.
+    func saveSearch(name: String, query: String) async {
+        guard !query.trimmed.isEmpty else { return }
+        await save(name: name, destination: .search, query: query, contexts: [])
     }
 
     func delete(_ view: SavedView) async {
@@ -81,15 +92,18 @@ final class SavedViewsModel {
         recallNote = missing == 0
             ? nil
             : L10n.SavedViews.missingContexts(count: missing)
+        pendingSearch = view.view == .search && !view.query.trimmed.isEmpty ? view.query : nil
 
         return destination(for: view.view, contexts: resolved, book: book)
     }
 
     /// One primary view, as somewhere to be.
     ///
-    /// Split out from ``recall(_:contexts:)`` rather than inlined: the store
-    /// now names ten views, and a function that both resolved context names
-    /// and branched ten ways was over the complexity the linter allows.
+    /// Split out from ``recall(_:contexts:)`` rather than inlined, and the
+    /// views a filter cannot narrow are mapped by ``PrimaryView/unfiltered``:
+    /// the store names eleven views, and a function that branched eleven ways
+    /// was over the complexity the linter allows. Both switches stay
+    /// exhaustive, so a view added upstream still fails the build here.
     private func destination(
         for view: PrimaryView,
         contexts resolved: [EntityRef],
@@ -97,15 +111,9 @@ final class SavedViewsModel {
     ) -> Destination {
         switch view {
         case .today: .list(.today(contexts: resolved))
-        case .inbox: .list(.inbox)
         case .stream: browse(contexts: resolved, book: book)
-        case .search: .search
-        case .calendar: .calendar
-        case .focus: .focus
-        case .routines: .routines
-        case .review: .review
-        case .morning: .morning
-        case .evening: .evening
+        case .inbox, .search, .calendar, .upcoming, .focus, .routines, .review, .morning, .evening:
+            view.unfiltered
         }
     }
 
@@ -119,6 +127,9 @@ final class SavedViewsModel {
     }
 
     func dismissRecallNote() { recallNote = nil }
+
+    /// The search field has put the recalled query in.
+    func searchTaken() { pendingSearch = nil }
 
     private func write(_ next: [SavedView]) async {
         do {
@@ -148,14 +159,14 @@ extension Destination {
     /// Which primary view this destination is, in the saved-view store's
     /// vocabulary.
     ///
-    /// Total, and that is the point. `PrimaryView` mirrors
-    /// `sunrise_client_core::views::View` variant for variant, deliberately,
-    /// so that adding a view upstream fails the seam's build rather than
-    /// producing an unrepresentable value — which is how `Morning` and
-    /// `Evening` announced themselves. Now that the store names all ten, every
-    /// destination the sidebar offers can be saved, and the menu item that used
-    /// to grey out on the two briefs has nothing left to grey out for.
-    var primary: PrimaryView {
+    /// `PrimaryView` mirrors `sunrise_client_core::views::View` variant for
+    /// variant, deliberately, so that adding a view upstream fails the seam's
+    /// build rather than producing an unrepresentable value — which is how
+    /// `Morning` and `Evening` announced themselves, and Upcoming after them
+    /// ([#1229](https://github.com/justin13888/Sunrise/issues/1229)). Every
+    /// Upcoming span is the one `.upcoming` view: the span is device-local,
+    /// so it is not saved with the view.
+    var primary: PrimaryView? {
         switch self {
         case let .list(kind):
             switch kind {
@@ -163,6 +174,7 @@ extension Destination {
             case .inbox: .inbox
             case .stream, .context: .stream
             case .search: .search
+            case .upcoming: .upcoming
             }
         case .search: .search
         case .calendar: .calendar
@@ -176,4 +188,26 @@ extension Destination {
 
     /// Whether a saved view of this destination should carry search text.
     var savesQuery: Bool { primary == .search }
+}
+
+extension PrimaryView {
+    /// Where this view opens with no context filter: Today and a browse view
+    /// that name no context both recall as Today, as `browse` does.
+    ///
+    /// Upcoming's span is device-local and not saved, so a recalled Upcoming
+    /// opens over this device's own span, as the sidebar entry does (#1229).
+    var unfiltered: Destination {
+        switch self {
+        case .today, .stream: .list(.todayAll)
+        case .inbox: .list(.inbox)
+        case .search: .search
+        case .calendar: .calendar
+        case .upcoming: .list(.upcomingDefault)
+        case .focus: .focus
+        case .routines: .routines
+        case .review: .review
+        case .morning: .morning
+        case .evening: .evening
+        }
+    }
 }

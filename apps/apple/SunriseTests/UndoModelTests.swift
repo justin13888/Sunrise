@@ -3,6 +3,63 @@ import Testing
 
 @testable import Sunrise
 
+/// The order of undo steps across the command stack and planner commits,
+/// without a vault.
+struct UndoJournalTests {
+    /// Undo takes the newest step first, whichever kind it is.
+    @Test
+    func undoWalksBackAcrossBothKindsInOrder() {
+        var journal = UndoJournal()
+        journal.recordCommand()
+        journal.recordPlan(commitId: "c1", label: "move ‘Standup’ (moved 2)")
+        journal.recordCommand()
+
+        #expect(journal.planLabel == nil, "the newest step is a command")
+        #expect(journal.takeUndo() == .command)
+        #expect(journal.planLabel == "move ‘Standup’ (moved 2)")
+        #expect(journal.takeUndo() == .plan(commitId: "c1", label: "move ‘Standup’ (moved 2)"))
+        #expect(journal.takeUndo() == .command)
+        #expect(journal.takeUndo() == nil)
+    }
+
+    /// Only command steps are redone; a planner commit, like any new step,
+    /// clears what could have been redone.
+    @Test
+    func aPlannerCommitHasNoRedoAndClearsTheRedoSide() {
+        var journal = UndoJournal()
+        journal.recordCommand()
+        _ = journal.takeUndo()
+        #expect(journal.canRedo)
+
+        journal.recordPlan(commitId: "c1", label: "move")
+        #expect(!journal.canRedo, "a step undone before the commit is not replayed on top of it")
+
+        _ = journal.takeUndo()
+        #expect(!journal.canRedo, "undoing a planner commit leaves nothing to redo")
+    }
+
+    @Test
+    func aRedoneCommandIsUndoableAgain() {
+        var journal = UndoJournal()
+        journal.recordCommand()
+        _ = journal.takeUndo()
+        journal.redid()
+        #expect(!journal.canRedo)
+        #expect(journal.takeUndo() == .command)
+    }
+
+    /// The journal holds as many steps as the core's stack does.
+    @Test
+    func theJournalIsBoundedLikeTheStack() {
+        var journal = UndoJournal()
+        for index in 0..<(UndoJournal.depth + 5) {
+            journal.recordPlan(commitId: "c\(index)", label: "step \(index)")
+        }
+        #expect(journal.undoSteps.count == UndoJournal.depth)
+        #expect(journal.undoSteps.first == .plan(commitId: "c5", label: "step 5"))
+    }
+}
+
 /// Undo and redo, through the app's own writing paths.
 @MainActor
 struct UndoModelTests {
@@ -92,11 +149,10 @@ struct UndoModelTests {
         await vault.bridge.shutdown()
     }
 
-    /// A delete never reaches the stack, so the menu offers nothing for it.
-    /// The alternative — an Undo item that silently does nothing — is the one
-    /// thing this whole path exists not to do.
+    /// A delete is undone by a restore (ADR-0065 §3), so it reaches the stack
+    /// under its own name, and undoing it brings the entity back.
     @Test
-    func aDeleteLeavesNothingToUndo() async throws {
+    func aDeleteIsUndoneByARestore() async throws {
         let vault = try await TestVault()
         let browse = BrowseModel(bridge: vault.bridge)
         let undo = UndoModel(bridge: vault.bridge)
@@ -106,10 +162,15 @@ struct UndoModelTests {
         await browse.deleteContext(row)
         await undo.refresh()
 
-        // The create before it is still the top of the stack, which is how
-        // this reads that the delete pushed nothing of its own.
-        #expect(undo.undoTitle == "Undo new context @errands")
-        #expect(browse.undoNote?.lowercased().contains("tombstone") == true)
+        #expect(browse.visibleContexts.isEmpty)
+        #expect(undo.undoTitle == L10n.Undo.undoNamed(action: L10n.Undo.deleteContext(name: row.name)))
+        #expect(browse.undoNote == nil)
+
+        await undo.undo()
+        await browse.refresh()
+
+        #expect(undo.errorMessage == nil)
+        #expect(browse.visibleContexts.map(\.id) == [row.id])
         await vault.bridge.shutdown()
     }
 }
@@ -256,6 +317,29 @@ struct SavedViewsModelTests {
         #expect(model.errorMessage == nil, "a brief is not a refusal any more")
     }
 
+    /// Upcoming (#1229): any span saves as the one `.upcoming` view, because
+    /// the span is device-local, and recalls as the sidebar's entry, over this
+    /// device's own span.
+    @Test
+    func upcomingSavesAndRecallsOverTheDevicesOwnSpan() async throws {
+        let (model, cleanup) = scratchStore()
+        defer { cleanup() }
+
+        await model.save(
+            name: "soon",
+            destination: .list(.upcoming(span: 30)),
+            query: "ignored",
+            contexts: []
+        )
+        await model.load()
+
+        let view = try #require(model.views.first)
+        #expect(view.view == .upcoming)
+        #expect(view.query.isEmpty, "Upcoming carries no search text")
+        #expect(model.recall(view, contexts: NameBook()) == .list(.upcomingDefault))
+        #expect(model.errorMessage == nil)
+    }
+
     /// `Destination.primary` is total, and the sidebar is the list that proves
     /// it: anything the user can be looking at, they can save. A view added to
     /// `Destination.fixed` without a `PrimaryView` behind it fails here rather
@@ -265,6 +349,7 @@ struct SavedViewsModelTests {
         let (model, cleanup) = scratchStore()
         defer { cleanup() }
 
+        #expect(Destination.fixed.allSatisfy { $0.primary != nil })
         for destination in Destination.fixed {
             await model.save(
                 name: "v-\(destination.title)",

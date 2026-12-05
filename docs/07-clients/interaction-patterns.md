@@ -107,44 +107,78 @@ they cannot honour.
 
 Android and Web are omitted; see [`parity-matrix.md`](./parity-matrix.md).
 The iOS column is not a second implementation: every modifier below sits in a
-shared file with no platform fork. Three things still differ. The gesture is a
-long-press drag where the Mac has a click-drag. One cell splits outright —
-*Task → Calendar block* is a **Yes** on macOS and a **No** on iOS — which is
-not about the gesture at all, but about which surfaces the shell can put in
-front of a user at once. And one is narrowed rather than lost: *File → Task* is
-a plain **Yes** on the Mac and iPad-only on iOS, because dragging a file in
-from another app needs two apps on screen. The gesture is the whole of the
-first difference; the other two are set out below.
+shared file with two platform forks: the grip a block is dragged onto a
+task by is the Mac's alone, and *Task → Task (reorder)* is a row drop on the
+Mac but the list's own `onMove` on iOS. Four things still differ. The gesture
+is a long-press drag where the Mac has a click-drag. Reorder takes a different
+route to the same `Task.sort_order` write, per the section below. Two cells
+split outright —
+*Task → Calendar block* and *Calendar block → Task* are each a **Yes** on
+macOS and a **No** on iOS — which is not about the gesture at all, but about
+which surfaces the shell can put in front of a user at once. And one is
+narrowed rather than lost: *File → Task* is a plain **Yes** on the Mac and
+iPad-only on iOS, because dragging a file in from another app needs two apps
+on screen. The gesture is the whole of the first difference; the others
+are set out below.
 
 | From → To | macOS | iOS | CLI |
 |---|---|---|---|
 | Task → Stream | Yes | Yes | N/A |
 | Task → Context | Yes | Yes | N/A |
 | Task → Calendar block | Yes | **No** — see below | N/A |
-| Calendar block → Task | **No** — see below | **No** — see below | N/A |
+| Calendar block → Task | Yes | **No** — see below | N/A |
 | Calendar block → Calendar (move / resize) | Yes | Yes | N/A |
 | File → Task (attach) | Yes | Yes *(iPad)* | N/A |
-| Task → Task (reorder) | Yes | Yes | N/A |
+| Task → Task (reorder) | Yes *(row drop)* | Yes *(`ForEach.onMove`)* | N/A |
 | Stream → Stream (reorder) | Yes | Yes | N/A |
 
-**Calendar block → Task is No in both columns, and what is missing is the two
-modifiers, not a layout that could hold them.** A Block is not a drag
-source: `BlockChip` (`CalendarView.swift:417-516`) carries a tap
-(`:466`), a move gesture (`:467`) and a context menu (`:469`), and no
-`.draggable` — the only `.draggable` in the whole tree is the task row's
-(`TaskRowView.swift:74`). A task row is not a drop target for one either:
-`TaskListView.swift:192` is a `dropDestination` that reorders and does nothing
-else, returning `model.reorder(moved, before: task.id)` and declining outright
-in Today and in Search. The write the cell would perform exists and is tested —
-`TaskListModel.bind(_:to:)` (`TaskListModel.swift:179`) issuing the same
-`Command::BindTask` (`crates/sunrise-core/src/commands.rs:178#Command`) the grid's own
-drop issues — so building it is UI work with no core work behind it. Until then
-a Block is bound to a Task from the grid side, by dropping the task onto it.
+**Calendar block → Task binds or unbinds, and on the Mac only.** Dragging a
+block's chip moves it on the grid, so the chip cannot also be the drag source:
+a small grip on it (`BlockChip.bindGrip`, macOS only) is `.draggable` with the
+block's `EntityRef`. A task row's `dropDestination` (`TaskListView.swift`)
+takes a `blk_` payload before it tries a reorder, in every list, Today and
+Search included, because it changes the task and not where the row sits.
+`TaskListModel.toggleBinding(_:block:)` sends `Command::BindTask` when the
+task is not bound to that block and `Command::UnbindTask` (from the whole
+block) when it is, the same two commands the block editor sends. The iPhone
+cell stays **No** for the reason *Task → Calendar block* is No there: no
+screen shows the grid beside a task list. The grip is left off iOS rather than
+shipped unreachable.
+
+**Moving and resizing a block is planned.** Every drag of a block is sent to
+the core's planner (`plan_preview`,
+[`../08-features/planner.md`](../08-features/planner.md)) on each snapped
+position; the grid draws the diff it returns — a ghost where each item goes,
+a dashed outline where it was, tinted by the worst rule it breaks — and a
+summary line names the consequence. The drop commits exactly that diff as one
+undo step; dropped back where it started, or after Esc, it commits nothing.
+The keyboard path is the planning keys on a block with focus (Mac): ⌥↑/⌥↓,
+⇧⌥↑/⇧⌥↓, ⌥←/⌥→, Return and Esc (`Keymap.planning`). A drag of one event of a
+repeating block names that event, previews it alone, and on its drop (or
+Return) asks how far it reaches, *this event*, *this and following* or *all
+events*, and commits the plan for the answer
+([#1324](https://github.com/justin13888/Sunrise/issues/1324)).
+
+**A task dropped on the grid is planned there; it does not become a block.**
+The grid draws every open task planned for a time of day, in a track of its
+own beside the blocks, as long as the planner's slot for it: its estimate,
+or the `planner.default_task_duration_s` preference. A task dragged over the
+grid — from a list, or along the grid where it is drawn — is a `MoveTask`
+gesture like a block drag: each snapped position is previewed with ghosts and
+a summary line, leaving the grid cancels it, and the drop commits that diff
+as one undo step, writing the task's `planned_at`. A drop makes a plan rather
+than a block because a plan is what the person asked for — *do this at
+two* — and the planner can then ripple it and hold it to its constraints, as
+it does every other plan; a block is a commitment of time of its own, made
+by drawing one, and binding a task to it stays a separate act (the block
+editor, or *Calendar block → Task*). Before the grid drew tasks a drop had to
+make a block, or the task would have vanished from the screen it was dropped
+on.
 
 **The iOS cell for *Task → Calendar block* is No: both ends ship, and no screen
-in the shell presents them together.** The drag source (`TaskRowView.swift:74`)
-and the grid's drop target (`CalendarView.swift:280`, into `accept(items:at:)`
-at `:371`) are shared, unguarded and compiled into `SunriseiOS` — this cell
+in the shell presents them together.** The drag source (`TaskRowView.swift:92`)
+and the grid's drop target (`CalendarView.swift:328`, into `GridTaskDropTarget`
+at `CalendarTaskChip.swift:91`) are shared, unguarded and compiled into `SunriseiOS` — this cell
 fails on reach, not on code. `TaskRowView` renders only inside `TaskListView`
 (`:172`) and `DailyBriefBody` (`DailyBriefView.swift:82`); the grid renders on
 iOS only at `VaultTabs.swift:79`, its own tab, and `:283`, a pushed destination
@@ -216,15 +250,25 @@ exactly what Split View hands out.
 Every file named above is under `Sunrise/`, so every modifier this section
 names compiles into the Mac app and the iOS app alike — what differs between
 the columns is which of them a user can bring together on one screen, not
-which of them exist.
+which of them exist. One cell is a platform fork: *Task → Task (reorder)*.
 `TaskRowView` is `.draggable`, and it is accepted by the sidebar's stream and
-context rows (`BrowseSidebar`) and by other task rows (`TaskListView`, which
-declines the drop in Today and in Search because the core ranks those lists).
+context rows (`BrowseSidebar`) and, on the Mac, by other task rows
+(`TaskListView`'s `dropDestination`, which declines the drop in Today and in
+Search because the core ranks those lists). On iOS that row drop never
+receives a sibling row's drag from inside the same `List` (#1297, as #1234
+found for Upcoming), so the iOS reorder is `rowList`'s `ForEach.onMove`
+(`#if os(iOS)`, `nil` where the list cannot be arranged by hand), writing the
+same `MoveTasks`; `TaskReorderUITests` drags an Inbox row onto its sibling on
+the simulator and finds it drawn above it. Whether the row's drag still
+reaches a target outside the `List` (a second iPad window) with `onMove`
+present is unmeasured, and the one-scene limit above leaves no such window to
+measure it in.
 The attachments pane takes files (`AttachmentsView`), and a block moves and
 resizes within the grid by its own gestures rather than by a drop. The grid's
-own `dropDestination` serves exactly one cell — *Task → Calendar block*, since
-`accept(items:at:)` takes `tsk_` payloads only — so it is evidence for that
-cell and for no other. Stream reorder is `ForEach.onMove` writing
+own drop target (an `onDrop` delegate, `GridTaskDropTarget`, because previewing a
+hovering task needs the pointer's position) serves exactly one cell — *Task →
+Calendar block*, since it plans `tsk_` payloads only — so it is evidence for
+that cell and for no other. Stream reorder is `ForEach.onMove` writing
 `Stream.sort_order` through the core, so it syncs; task reorder writes
 `Task.sort_order` the same way, per [§Reorder](#reorder) above.
 
@@ -273,35 +317,90 @@ is resolved to a sidebar selection on macOS and to a tab plus a stack on iOS
 screen, and then the screen is only half of it: `DeepLink.reveal`
 (`DeepLink.swift`) carries the id through, and the shell reads it out of the
 vault — a Task opens its editor, a Block moves the grid onto the day it is on
-(`CalendarModel.reveal(_:)`). One row below is unparsed on both platforms.
+(`CalendarModel.reveal(_:)`). One row below, the share link, names no screen:
+it opens an accept sheet over whatever is on screen.
 
 | Link | Status | Notes |
 |---|---|---|
 | `sunrise://morning` | **live** | The morning summary. Also ⌘⌥M. |
 | `sunrise://evening` | **live** | End-of-day planning. Also ⌘⌥E. |
-| `sunrise://capture?text=…` | **live** | Opens quick capture pre-filled. |
+| `sunrise://capture?text=…` | **live** | Opens quick capture pre-filled. A link with no text, or only whitespace, is refused by both parsers (`DeepLink.swift` and `sunrise-client-core`'s `links.rs`). An empty capture sheet is not a link: the iOS Lock Screen capture widget opens one through `OpenCaptureIntent`, a foreground App Intent the app performs ([`mobile-ios.md`](./mobile-ios.md#widgets)). |
 | `sunrise://entity/<EntityRef>` | **live** | Opens the screen the entity lives on **and the entity on it** — a Block routes to the calendar, moved onto the block's own day; a Task routes to Today and opens its editor, which shows the task whether or not Today happens to hold it. This is the link a block reminder carries and the one "Copy permalink" writes ([`../02-domain/identifiers.md`](../02-domain/identifiers.md)). An id this vault does not hold opens the screen and reveals nothing. |
 | `sunrise://task/<id>?action=…` | **live** | `complete`, `open`, or a snooze span. This is what a notification action button fires. |
 | `sunrise://focus/<TaskId>` | **live** | Starts a one-pomodoro session on that task and opens Focus — the same write `F` on a row makes. It declines while another session is running rather than opening a second one the screen cannot show; you land on Focus either way, so what is running is the first thing you see. Also reachable by `F` on a row and from the sidebar. |
-| `sunrise://share/<token>` | **specified, not built** | See below. |
+| `sunrise://share/<token>` | **live** | `sunrise accept <link>` on the CLI; an accept sheet on Apple. See below. |
 
 All deep links are validated; unknown shapes are ignored (no shell injection).
 A link naming an entity that does not exist resolves to the nearest sensible
 screen rather than an error dialog, because a notification tapped after its task
 was deleted elsewhere is an ordinary event, not a failure.
 
-### `sunrise://share/<token>` — specified, not built
+### `sunrise://share/<token>` — accepted by the CLI and the Apple app
 
-> **Specified, not built.** The parser refuses this shape, and nothing in
-> either app writes one. Sharing is a MUST in the parity matrix, not built,
-> and ranked as [#133](https://github.com/justin13888/Sunrise/issues/133): a token names a grant, there
-> is no grant model to name, and a route that accepted the token and then had
-> nowhere to take it would be the one failure this section rules out — a link
-> that goes somewhere plausible and wrong. The shape is kept because it is
-> still the design; it will be built with the sharing model,
-> and is tracked by [#133](https://github.com/justin13888/Sunrise/issues/133),
-> which is closed by whatever change introduces that model rather than on its
-> own.
+The link an owner hands the person a Stream is shared with
+([`../03-crypto/sharing-with-others.md`](../03-crypto/sharing-with-others.md)
+§Granting access, step 4). The token is base64url, unpadded, of
+`0x01 || claim_token (32) || granter_id_s_pub (32) || grant`:
+
+* `claim_token` claims the relay viewer grant the owner registered
+  ([ADR-0074](../11-adr/0074-a-viewer-reads-a-shared-stream-through-a-relay-grant.md) §1).
+  It is a credential: a client never logs it.
+* `granter_id_s_pub` is the key the grant's signature verifies under, and what
+  the recipient compares with the owner's fingerprint out of band. The grant
+  does not name it, and the relay has no lookup from an identity to its keys.
+* `grant` is the canonical `ShareGrantPayload`.
+
+`sunrise-client-core`'s `links::ShareLink` builds and parses it. A token that is
+not canonical unpadded base64url, has another version byte or a short head,
+runs past the largest grant, or carries a grant that is not a well-formed
+viewer grant is refused like any other unknown shape. Nothing is verified at
+parse time: the signature covers the recipient's `ID_D_pub`, which only the
+recipient holds.
+
+The CLI makes and takes the link
+([#1333](https://github.com/justin13888/Sunrise/issues/1333)):
+
+* `sunrise share <stream> <share-key> [--days <n>]` writes the grant
+  (`Core::share_stream`), registers the relay viewer grant under a fresh
+  32-byte claim token, and prints the link. The share key is what
+  `sunrise share key` prints on the recipient's side: base64url, unpadded, of
+  its `ID_S_pub || ID_D_pub`, handed over out of band.
+* `sunrise accept <link>` opens the grant first (`Core::open_share_grant`):
+  it must name this account's identity, verify under the link's
+  `granter_id_s_pub` over this account's `ID_D_pub`, and not have expired.
+  Only then does it show the Stream's name and the granter's identity id and
+  claim the relay grant, so a link made for someone else claims nothing.
+  Opening needs `ID_D_priv`, which only the device that created the account
+  holds.
+
+The Apple app takes it too
+([#1338](https://github.com/justin13888/Sunrise/issues/1338)).
+`DeepLink.swift` reads the token through the client layer's parser
+(`parseDeepLink`), so both parsers refuse the same shapes. The link opens
+no screen: it opens an accept sheet over the open vault, and a link that
+arrives while the vault is locked waits for the unlock. The sheet makes the
+same checks in the same order as `sunrise accept`, through
+`sunrise-core-bindings`' `shares.rs`:
+
+* It opens the grant first, which sends nothing. It shows the Stream's name,
+  the granter's identity id in full, a request to check that id out of band,
+  and when the share ends.
+* Accept claims the relay grant, withdraws a claimed grant on another Stream
+  than the link's, and holds the key.
+* A link that does not open for this account is not dropped in silence the
+  way an unknown shape is. The parser read it as a share, so the sheet says
+  why it did not open and whom to ask.
+* Settings lists every accepted share under Shared with you, with Decline.
+
+> **Not shown on Apple yet.** Accepting claims the relay grant and holds the
+> Stream key the grant seals. Sync reads the Stream through the grant into a
+> replica of the recipient's own
+> ([#1337](https://github.com/justin13888/Sunrise/issues/1337),
+> [#1341](https://github.com/justin13888/Sunrise/issues/1341),
+> [#1343](https://github.com/justin13888/Sunrise/issues/1343)), and the CLI
+> prints its Tasks (`sunrise share tasks`). No Apple screen shows a shared
+> Stream's contents: Settings lists it, and the sheet and the list both say
+> so.
 
 ## Conflict-of-shortcut handling
 

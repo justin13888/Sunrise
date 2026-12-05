@@ -43,6 +43,18 @@ civil time with a zone in a sibling field.
 On the wire they keep the bare `timestamp` encoding, which ADR-0017's decoder
 already reads as `instant`, so no existing byte changes.
 
+**An `instant` is stored to the millisecond.** The wire carries an instant to
+the nanosecond; a storage column holds it as its `index_ms`, so a fraction
+finer than a millisecond is truncated toward zero, and
+`SunriseTime::from_parts` reads `2024-01-01T00:00:00.123456Z` back as
+`2024-01-01T00:00:00.123Z`. That is the contract, not a loss to repair: the op
+log's envelope keeps the value as written, and keeping the fraction in the
+projection would take a `STORAGE_V` migration adding a column. Every
+millisecond in the timestamp range reads back as itself, the last second up
+to `Timestamp::MAX` included, and a key past either end reads as that end,
+never as the epoch (ADR-0066 §3;
+[#898](https://github.com/justin13888/Sunrise/issues/898)).
+
 **An unknown kind** (a newer build added a fifth) is carried as
 `Unknown { kind, raw }`, round-trips byte for byte, never fails the op that
 contains it, and sorts by its `index_ms` when it has one ([#322](https://github.com/justin13888/Sunrise/issues/322)).
@@ -105,8 +117,11 @@ While a paired device has not advertised it, a routine every build can read
 is written in the old form (`Routine::legacy_wire_form`), a new routine with
 no zone is pinned to its zone instead of following the traveller (logged as
 `core.routine.pinned_for_older_devices`), and an explicit edit to such a time
-is refused with `FeatureUnsupportedByDevices`. `Stream.paused_until` is
-written only as an instant until a `stream.civil_times` feature exists.
+is refused with `FeatureUnsupportedByDevices`. A stream op whose
+`paused_until` is not an instant is written the same way behind the feature
+`stream.civil_times` (`crates/sunrise-core/src/engine/stream.rs#stream_op_form`):
+the edit is refused with `FeatureUnsupportedByDevices` while a paired device
+has not advertised it, and an instant expiry needs no feature.
 
 ## 2. Comparisons resolve through the reader's zone, never through `index_ms`
 
@@ -336,6 +351,10 @@ even when that read fails. The Apple apps report it from
 re-evaluates the hard scheduling constraints of every open planned task in
 the new zone, and `TimeZoneChange::hard_violations` lists those that now
 break one (`Engine::hard_constraint_violations`, #333): flagged, never moved.
+The report is a one-off; `Query::Triage` recomputes the same rule on every
+read and flags each such task in the queue (`TriageRow::hard_violation`,
+#1084), so a flag nobody acted on at the change is still there on the next
+launch.
 
 A name the tzdb does not know is refused with `CoreError::UnknownTimeZone`.
 The reader's zone stays as it was (§2), and nothing is published. The reminder

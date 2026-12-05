@@ -162,6 +162,44 @@ signing seed sealed under the vault root. `outbox` tracks ops still to push
 Keyed by `(stream_id, epoch)`, so a rotation adds a row rather than replacing
 one and old epochs stay openable.
 
+### Shares — `held_share_keys`, `share_relay_grants`
+
+Migration 0056 ([`../03-crypto/sharing-with-others.md`](../03-crypto/sharing-with-others.md)).
+`held_share_keys` is the recipient's: each Stream key an accepted share grant
+sealed to this account, wrapped under the vault root as `stream_keys` is, and
+keyed by `(granter_identity_id, stream_id, epoch)`, beside the relay grant the
+account claimed for it, the Stream's sealed name and color, and the grant's
+expiry. It is kept apart from `stream_keys` because the owner picks the Stream
+id: in `stream_keys` a key the owner knows could stand at one of this
+account's own Stream ids, which every rotation, key bundle and seal reads.
+`share_relay_grants` is the owner's: the relay viewer grant id this device
+registered for each share, keyed by `(stream_id, recipient_identity_id,
+relay_grant_id)`, which a revocation withdraws. Both are local source state no
+op carries.
+
+`share_named_streams` (migration 0058, #1339) is every Stream id a decodable
+`share.grant` op in the log has named, believed or not: a superset of the
+Streams with a share in force, so a write into a Stream not in it skips the
+share fold. The engine adds a row where it logs or applies a grant and never
+removes one. A vault whose log held a grant before 0058 starts with the empty
+blob, meaning any Stream, until the engine has read every grant there. It is
+a control-op fold the rebuild keeps.
+
+### Shared Stream readers — `shared_stream_readers`, `shared_stream_identities`, `shared_stream_writers`, `shared_stream_pending`
+
+Migration 0057 (ADR-0076 §1, §3 and §4). The recipient's, keyed by the share
+as `held_share_keys` is, `(granter_identity_id, stream_id)`.
+`shared_stream_readers` keeps the granter's `ID_S_pub` from the link, and
+when the relay ended reading through the share's grant
+(`grant_revoked_at_ms`); `shared_stream_identities` and
+`shared_stream_writers` are the owner's identities and writer certs the
+recipient believes; `shared_stream_pending` holds an envelope waiting on a
+cert or a key. What a share reads is not applied here: it goes into a vault
+file of its own, `shared/<granter_identity_id>-<stream_id>.db` beside
+`vault.db`, keyed by the same vault root and migrated to the same schema,
+whose op log, rows and cursors share nothing with this one. All four are
+local source state no op carries.
+
 ### FTS — `search_docs`, `search_words`, `search_tri`
 
 Two FTS5 indexes over every searchable kind (migration 0040,
@@ -218,6 +256,7 @@ is named. The ones that carry a read path rather than merely a foreign key:
 | `ops_by_stream (stream_id, seq)` | Replay and backfill in causal order. |
 | `ops_unapplied (applied_at) WHERE applied_at IS NULL` | The reconciliation pass. |
 | `ops_by_ts (ts_ms)` (migration 0021) | The HLC restore at open. Without it the two queries `Engine::prime_hlc` runs are full scans of `ops`, which is 2.0 s on a million-op vault. |
+| `ops_by_stream_inner_kind (stream_id, inner_kind)` (migration 0058) | The share fold's read of the vault-meta stream's grants, revocations and declines, and the writer-cert lookup in a Stream, both asked on writes into a shared Stream. |
 | `tasks_by_due (hard_due_at_ms) WHERE hard_due_at_ms IS NOT NULL` | Today, lateness and the deadline views (the hard deadline; migration 0045 renamed its column). |
 | `tasks_by_target (target_at_ms) WHERE target_at_ms IS NOT NULL` | The same, for the soft deadline (migration 0045). |
 | `task_blockers_by_blocker` | The reverse dependency direction. |
@@ -250,7 +289,7 @@ sqlcipher_raw_key = BLAKE3.derive_key(
 
 Using a pre-derived key bypasses SQLCipher's internal PBKDF2: we set `PRAGMA cipher_kdf_algorithm = PBKDF2_HMAC_SHA512` and `PRAGMA kdf_iter = 1`.
 
-**The first key in a process waits for SQLCipher to start.** `sqlite3_initialize` marks SQLite initialised before it runs SQLCipher's own initialisation, so a thread that opens a database in that window has `PRAGMA key` refused with a message about an empty key (issue #521). Before the first key it applies, `Db` keys a throwaway in-memory database until that succeeds, and other first openers wait on it. A process whose SQLCipher never initialises gets `DbError::CipherUnavailable` carrying the real error. The relay's store keys its own connections and waits on the same gate, `sunrise_storage::ensure_cipher_ready`, before each key (`StoreError::CipherUnavailable`).
+**The first key in a process waits for SQLCipher to start.** `sqlite3_initialize` marks SQLite initialised before it runs SQLCipher's own initialisation, so a thread that opens a database in that window has `PRAGMA key` refused with a message about an empty key (issue #521). Before the first key it applies, `Db` keys a throwaway in-memory database until that succeeds, and other first openers wait on it. A process whose SQLCipher never initialises gets `DbError::CipherUnavailable` carrying the real error. The relay's store keys its own connections and waits on the same gate, `sunrise_sqlcipher::ensure_cipher_ready`, before each key (`StoreError::CipherUnavailable`).
 
 **What `kdf_iter = 1` rests on, precisely.** It rests on the input already being a uniformly random 32-byte key — not on a prior Argon2id gate, because there is no passphrase unlock. `Unlock::Passphrase` exists as a variant (`crates/sunrise-core/src/unlock.rs:70#Unlock`) and **no caller constructs it**; every `Core::open` in the tree passes `Unlock::DevicePaired` or `Unlock::RecoveryCode`. The root is generated once at random per vault and held by the OS: `SecRandomCopyBytes` into the login Keychain on macOS, or a `0600` key file in the CLI's keystore (`crates/sunrise-cli/src/vault.rs:20-28`). A second device gets it by pairing, not by the user retyping anything. Argon2id does appear in `sunrise-crypto`, but for the **recovery** key derived from the BIP-39 seed (`crates/sunrise-crypto/src/recovery.rs`), which is a different path.
 

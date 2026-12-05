@@ -34,9 +34,10 @@
 //!
 //! Behind [`SessionBackend`], so a relay running as several nodes can keep
 //! them in one shared table and honour a session on a node other than the one
-//! that opened it (ADR-0062 §3). [`MemorySessions`] is the only backend built:
-//! a single process, and every session lost on restart, as before the seam.
-//! [`SessionStore`] is what the handlers hold either way.
+//! that opened it (ADR-0062 §3). [`MemorySessions`] is the single-node
+//! backend: one process, and every session lost on restart, as before the
+//! seam. `store::postgres::PgSessions` is the shared one, a table keyed by a
+//! hash of the id. [`SessionStore`] is what the handlers hold either way.
 
 use crate::auth::Subject;
 use crate::relay::ConnId;
@@ -50,10 +51,13 @@ use sunrise_wire_protocol::{HelloAck, SubscribeEntry};
 /// A session whose client never opened `/sync/events`, or opened it and went
 /// away, is a row nobody will collect otherwise: unlike a socket, an HTTP
 /// operation has no close to hang cleanup on.
-const IDLE_TTL_MS: u64 = 15 * 60 * 1000;
+pub(crate) const IDLE_TTL_MS: u64 = 15 * 60 * 1000;
 
 /// One established sync session.
-#[derive(Debug, Clone)]
+///
+/// Serializable because a shared backend stores it as a row's body
+/// (`store::postgres::PgSessions`); the in-process one never serializes it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     /// Hashed account id — the relay channel namespace for this session.
     pub account: [u8; 16],
@@ -98,6 +102,27 @@ pub struct Session {
     pub subscribe_unserved: bool,
     /// When this session was last touched, for idle collection.
     pub seen_ms: u64,
+    /// The streams of [`Self::streams`] this session reads through a viewer
+    /// grant, from another account's channel (ADR-0074). Replaced with
+    /// `streams`, and empty for a session that reads only its own.
+    ///
+    /// `default`, so a session row a relay that predates grants stored reads
+    /// as reading only its own streams, which is what it was.
+    #[serde(default)]
+    pub shared: Vec<SharedStream>,
+}
+
+/// One stream a session reads from its owner's channel through a viewer
+/// grant (ADR-0074).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SharedStream {
+    /// The stream, as the subscription named it.
+    pub stream_id: [u8; 16],
+    /// The grant the subscription named, re-checked while the stream is open.
+    pub grant_id: [u8; 16],
+    /// The owner's channel namespace, [`crate::account_ns::account_key`] of
+    /// the owning account.
+    pub owner: [u8; 16],
 }
 
 impl Session {
@@ -105,6 +130,22 @@ impl Session {
     #[must_use]
     pub fn expired(&self, now_ms: u64) -> bool {
         self.deadline_ms.is_some_and(|d| now_ms >= d)
+    }
+
+    /// The relay channel this session reads `stream_id` from: the owner's,
+    /// for a stream it reads through a grant, and its own for every other.
+    ///
+    /// Only reads route through a grant. A session always publishes to its
+    /// own channel, which is what makes a viewer unable to write
+    /// (ADR-0074 §3).
+    #[must_use]
+    pub fn channel(&self, stream_id: [u8; 16]) -> crate::relay::StreamKey {
+        let owner = self
+            .shared
+            .iter()
+            .find(|s| s.stream_id == stream_id)
+            .map_or(self.account, |s| s.owner);
+        (owner, stream_id)
     }
 }
 
@@ -127,8 +168,8 @@ pub type SessionEdit = Box<dyn FnOnce(&mut Session) + Send>;
 /// Where live sessions are kept: the seam ADR-0062 §3 puts a shared table
 /// behind, so a session opened on one relay node is honoured on another.
 ///
-/// [`MemorySessions`] is the single-node implementation and the only one
-/// today. Async because the store a cluster shares is across a network, as
+/// [`MemorySessions`] is the single-node implementation, and
+/// `store::postgres::PgSessions` the shared one. Async because the store a cluster shares is across a network, as
 /// [`crate::api::ratelimit::store::LimiterStore`] is; the in-process one never
 /// awaits. Every method is fallible for the same reason, so a shared backend
 /// adds no signature change.
@@ -297,8 +338,9 @@ impl SessionStore {
     /// Drop every expired or long-idle session.
     ///
     /// Called on establishment, which is the one operation guaranteed to keep
-    /// happening on a live server: hanging collection off the busiest path
-    /// avoids a timer task whose only job is to hold a lock occasionally.
+    /// happening on a live server, by the metrics scrape, and by each
+    /// maintenance pass, which bounds a shared table's expired rows in time
+    /// when nobody establishes a session.
     pub async fn collect(&self, now_ms: u64) -> Result<(), SessionError> {
         logged(self.backend.collect(now_ms).await)
     }
@@ -549,6 +591,7 @@ mod tests {
             streams: Vec::new(),
             subscribe_unserved: false,
             seen_ms,
+            shared: Vec::new(),
         }
     }
 

@@ -15,11 +15,20 @@ on:
     # 04:00 UTC daily.
     - cron: "0 4 * * *"
   workflow_dispatch:
+    inputs:
+      bench_ab_base:
+        description: >-
+          The commit `Bench A/B` compares the dispatched ref against. Empty
+          means its parent. The dispatched ref itself makes an A/A run, which
+          measures the spread of the runner itself.
+        required: false
+        default: ""
 
 # The whole scope this workflow needs, stated where it can be read. Every job
 # below checks out, and `actions/checkout` wants `contents: read` and nothing
-# more. No `run:` step in this file reads `GITHUB_TOKEN` and none reads a
-# secret. Two actions read the token without being asked to — `oven-sh/setup-bun`
+# more. One `run:` step reads `GITHUB_TOKEN` — `bench-ab`'s base choice, which
+# lists earlier runs of this workflow under a job-level grant that says why —
+# and none reads a secret. Two actions read the token without being asked to — `oven-sh/setup-bun`
 # and `taiki-e/install-action` each default an input to `github.token` — and
 # both spend it on public GitHub API reads to dodge the anonymous rate limit,
 # which a `contents: read` token already satisfies.
@@ -74,8 +83,8 @@ jobs:
   # slower-but-cheaper one — and two jobs can simply say so.
   #
   # `cargo test --workspace --all-targets` compiles `sunrise-core-bindings`,
-  # the UniFFI seam, and runs its tests on both legs; Linux is the leg every
-  # pull request gets. The seam's `cdylib` and the Kotlin generated from it
+  # the UniFFI seam, and runs its tests on both legs, after the merge; a pull
+  # request gets the Linux leg's fmt and clippy only. The seam's `cdylib` and the Kotlin generated from it
   # are the `kotlin-smoke` job's, and Windows is `rust-windows`'s.
   rust:
     name: Rust (ubuntu-latest)
@@ -84,10 +93,19 @@ jobs:
     # `fuzz/` clippy and rustdoc steps added (#167): a second cargo workspace
     # with a target directory of its own, which on a cold cache rebuilds the
     # shared dependency graph once more. Warm, this job runs in about 5m20s.
+    # That is the full run; on a pull request it stops after clippy.
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # One job, one check name, split by cost rather than into two jobs
+      # (#1117): on a pull request it runs the toolchain assertion, fmt and
+      # both clippy halves; on a push to `master`, nightly and on dispatch it
+      # adds the tests, doc tests and rustdoc. `master` is the development
+      # branch and a release is what stabilises it, so the slow half runs
+      # after the merge, as `rust-macos` below already does.
       - uses: ./.github/actions/rust-checks
+        with:
+          full: ${{ github.event_name != 'pull_request' }}
 
   rust-macos:
     name: Rust (macos-latest)
@@ -123,6 +141,15 @@ jobs:
     # pull request. Before merge, the evidence is the local run: each Apple
     # job is one `mise run` task, so `mise run apple-app` on a Mac runs exactly
     # the same commands.
+    #
+    # Since #1117 this condition is no longer macOS-only: every slow job in
+    # this file carries it (`rust-windows`, `kotlin-smoke`, `wasm-core`,
+    # `storage-fixtures`, `bun-test`, `web-build`, `web-e2e`, `openapi-current`,
+    # `deploy-test`, `tokens-current`, `fuzz-pr-plan`), and the `rust` job runs
+    # its tests only outside a pull request. `master` is the development branch
+    # and a release stabilises it, so a pull request gets the fast checks and
+    # the slow suites run after the merge. `mise run pre-push` runs both test
+    # suites locally for a change that wants them before merge.
     if: >-
       github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
@@ -143,13 +170,13 @@ jobs:
   # *compiled*, as a dev-dependency of `sunrise-cli`'s live-sync test.
   #
   # Advisory, not a required check, and the difference is a ruleset edit rather
-  # than anything in this file. It runs on every pull request and goes red like
-  # any other job; it is not yet in the `master` ruleset's required list
+  # than anything in this file. It runs after every merge to `master` and goes
+  # red like any other job; it is not yet in the `master` ruleset's required list
   # because it has no record of passing, and a required check that has never
   # run green blocks every pull request behind it. Add `Rust (windows-latest)`
   # to that list once it has a record.
   #
-  # SQLCipher's OpenSSL is vendored on Windows (`crates/sunrise-storage/
+  # SQLCipher's OpenSSL is vendored on Windows (`crates/sunrise-sqlcipher/
   # Cargo.toml`), and `openssl-src` runs OpenSSL's `Configure` with Perl. Git
   # for Windows ships an MSYS Perl whose paths `Configure` rejects, and which
   # Perl a shell finds first depends on that shell's PATH, so the runner's
@@ -161,6 +188,11 @@ jobs:
     # the graph the `rust` job builds; sized from that job's cold time with the
     # same margin, plus the OpenSSL build.
     timeout-minutes: 60
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     env:
       OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
     steps:
@@ -190,12 +222,14 @@ jobs:
           -p sunrise-core -p sunrise-core-bindings -p sunrise-storage
           -p sunrise-crypto -p sunrise-sync -p sunrise-domain
           -p sunrise-auth -p sunrise-cli -p sunrise-private-file
+          -p sunrise-sqlcipher
       - name: Test the portable core
         run: >-
           cargo test --locked
           -p sunrise-core -p sunrise-core-bindings -p sunrise-storage
           -p sunrise-crypto -p sunrise-sync -p sunrise-domain
           -p sunrise-auth -p sunrise-cli -p sunrise-private-file
+          -p sunrise-sqlcipher
 
   # The UniFFI seam's Kotlin half, on a JVM (#369). The Apple jobs only ever
   # generate Swift, so a seam change Kotlin cannot take passed every check
@@ -215,6 +249,11 @@ jobs:
     # No observation yet. Locally, warm: two minutes. Cold here: a debug build
     # of the seam's graph and a release build of `tools/uniffi-bindgen`.
     timeout-minutes: 30
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     env:
       # Clears the workflow-level `-D warnings`, as `apple-xcframework` does
       # and for the same reason: this builds `tools/uniffi-bindgen`, whose
@@ -356,6 +395,28 @@ jobs:
           # day that re-run fails on a expired artefact; a week covers it. The
           # repository is public, so Actions storage is not the constraint.
           retention-days: 7
+      # The relay `ios-app` runs `RestoreFromCodeUITests` against (#1242).
+      # Built here because this is the one Apple job with a Rust toolchain and
+      # the `apple` cache; `ios-app` compiles no Rust. `--build` is the same
+      # cargo build `mise run ios-app` does on a laptop, defined once in the
+      # script, and it prints the binary's path. Copied into `out/` so the
+      # artefact's root is the binary alone.
+      - name: Build the UI-test relay
+        run: |
+          relay=$(tools/apple-ui-test-relay.sh --build)
+          mkdir -p out/ui-test-relay
+          cp "$relay" out/ui-test-relay/sunrise-server
+      # A separate artefact from the framework, so `macos-app`, whose tests
+      # need no relay, does not download it. The zip round trip drops the
+      # executable bit; `ios-app` restores it.
+      - name: Upload the UI-test relay
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: apple-ui-test-relay
+          path: out/ui-test-relay/sunrise-server
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
 
   macos-app:
     name: macOS app (xcframework + SwiftLint + XCTest)
@@ -491,6 +552,11 @@ jobs:
     env:
       # As in `macos-app`, and for the reason spelled out there.
       SUNRISE_FFI_PREBUILT: "1"
+      # The relay `apple-xcframework` built, which `mise run ios-app` runs the
+      # UI tests against through `tools/apple-ui-test-relay.sh` (#1242).
+      # Relative to the repository root, where the script resolves it. Unset,
+      # the script would build one with cargo, which this job has no cache for.
+      SUNRISE_UI_TEST_RELAY_BIN: out/ui-test-relay/sunrise-server
     steps:
       # First, and before the runner does anything else. `!cancelled()` in the
       # `if:` above replaces the implicit `success()` that `needs:` would
@@ -514,6 +580,14 @@ jobs:
         with:
           name: apple-xcframework
           path: out
+      # The zip round trip drops the executable bit, so it is set again here.
+      - name: Download the UI-test relay
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: apple-ui-test-relay
+          path: out/ui-test-relay
+      - name: Make the UI-test relay executable
+        run: chmod +x "$SUNRISE_UI_TEST_RELAY_BIN"
       - name: Install mise and XcodeGen
         run: brew install --quiet mise xcodegen
       # mise refuses to run tasks from a config it has not been told to trust,
@@ -531,7 +605,7 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i ios
           xcrun simctl list devices available | grep -i iphone
-          du -sh out/SunriseCore.xcframework out/swift
+          du -sh out/SunriseCore.xcframework out/swift "$SUNRISE_UI_TEST_RELAY_BIN"
       # One task, as with macOS. `mise run ios-app` runs `xcodegen generate`,
       # `swiftlint --strict`, and `xcodebuild build-for-testing` then
       # `test-without-building` against the iPhone 17 Pro simulator, booted
@@ -672,6 +746,11 @@ jobs:
     # observation yet; sized from the local cold build (~3 minutes) with the
     # margin the other Rust jobs carry.
     timeout-minutes: 20
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
@@ -708,6 +787,11 @@ jobs:
     # No observation yet; a cold build of `sunrise-storage`'s graph (SQLCipher
     # compiled from source) is about two minutes locally.
     timeout-minutes: 15
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
@@ -840,6 +924,11 @@ jobs:
     runs-on: ubuntu-latest
     # Measured max 17s across those twelve runs, `bun install` included.
     timeout-minutes: 10
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
@@ -871,6 +960,11 @@ jobs:
     # A Vite build of a few hundred lines, `bun install` included; under a
     # minute locally. No observation yet; the other Bun jobs' floor.
     timeout-minutes: 10
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
@@ -887,6 +981,93 @@ jobs:
         run: bun run --filter @sunrise/web build
       - name: The build default reaches the bundle
         run: grep -rqF 'https://relay.invalid' apps/web/dist/assets
+
+  # The web client in headless Chromium (#1257): the built page, the real
+  # `core.worker.ts`, the `sunrise-core-wasm` bundle and real OPFS together.
+  # `wasm-core` only lints the wasm build and `web-build` builds the page with
+  # no core in it; this is the one job that runs them as a user's browser
+  # does. `mise run web-e2e`, spelled out because no job here installs mise:
+  # the wasm build `web-wasm` runs, then the specs in `apps/web/e2e/`.
+  #
+  # Off the pull-request path with `wasm-core`, because the bundle is a cold
+  # Rust build. Nothing on a pull request depends on it, and without the
+  # bundle the specs skip and say why, so no pull-request check can fail on
+  # it. Not a required check.
+  web-e2e:
+    name: Web e2e (Chromium, wasm core, OPFS)
+    runs-on: ubuntu-latest
+    # No observation yet. `wasm-core`'s cold check-only build, plus the release
+    # build and `wasm-bindgen-cli` compiled from source, plus a Chromium
+    # download on a cold cache and a few seconds of specs.
+    timeout-minutes: 30
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+        with:
+          toolchain: stable
+      - name: Add the wasm target to the pinned toolchain
+        run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+        with:
+          # Not `wasm-core`'s entry: that one holds a check build, this one a
+          # release build and the `wasm-bindgen-cli` under `target/tools/`.
+          shared-key: web-e2e
+          cache-directories: target/tools
+      - name: Build the web core bundle
+        # `mise run web-wasm`, with the CLI version read from `Cargo.lock` the
+        # way `release.yml` reads it: the CLI refuses a module built against
+        # any other `wasm-bindgen`.
+        env:
+          CC_wasm32_unknown_unknown: clang
+        run: |
+          cargo build -p sunrise-core-wasm --target wasm32-unknown-unknown --release
+          bindgen=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          [ -n "$bindgen" ] || { echo "::error::no wasm-bindgen version in Cargo.lock"; exit 1; }
+          cargo install --quiet --locked wasm-bindgen-cli --version "$bindgen" --root target/tools
+          target/tools/bin/wasm-bindgen --target web --no-typescript \
+            --out-dir apps/web/public/wasm \
+            target/wasm32-unknown-unknown/release/sunrise_core_wasm.wasm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+      - uses: ./.github/actions/pinned-node
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+      - run: bun install --frozen-lockfile
+      - name: Cache Playwright's browsers
+        id: playwright-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          # The Chromium revision is fixed by the exact `@playwright/test`
+          # version, which the lockfile pins.
+          key: ${{ runner.os }}-playwright-${{ hashFiles('bun.lock') }}
+      - name: Install Chromium and its system libraries
+        working-directory: apps/web
+        env:
+          BROWSERS_CACHED: ${{ steps.playwright-cache.outputs.cache-hit }}
+        run: |
+          if [ "$BROWSERS_CACHED" = true ]; then
+            bunx playwright install-deps chromium
+          else
+            bunx playwright install --with-deps chromium
+          fi
+      - name: Run the browser specs
+        working-directory: apps/web
+        run: bun run e2e
+      - name: Keep the traces of a failed spec
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: web-e2e-results
+          path: apps/web/node_modules/.cache/playwright-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   bench-regression:
     name: Bench regression (informational, ${{ matrix.platform }})
@@ -983,6 +1164,135 @@ jobs:
       - name: Compare against bench/baseline.json
         run: cargo run -q -p sunrise-bench --bin baseline -- --check target/criterion bench/baseline.json 60
 
+  # The comparison that can gate (#474): the base and the head benched one
+  # after the other in one job on one runner, then compared with each other
+  # rather than with a number recorded on other hardware at another time, so
+  # the runner's speed cancels out. What is left is the runner's drift within
+  # the job, and an A/A run measures that: dispatch this workflow with
+  # `bench_ab_base` set to the dispatched commit, and the comparison step
+  # prints every metric's move and the widest one. The tolerance is chosen
+  # from that spread and recorded in docs/10-cross-cutting/testing.md
+  # §Perf-bench CI integration.
+  #
+  # Until an A/A run has been recorded, BENCH_AB_TOLERANCE_PCT is empty and the
+  # comparison reports without judging any move (#1250). It still fails, on its
+  # own terms, when the head did not run a bench in `baseline.rs`'s table or
+  # ran one the table does not name, as `bench-regression`'s does.
+  #
+  # After the merge, never on a pull request (#1117): two full bench runs cost
+  # about twice `bench-regression`'s leg, and master is where the slow work runs.
+  # On a push the base is the head the last successful `bench-ab` on master
+  # benched, not the commit master moved from: the workflow-level concurrency
+  # group cancels a queued push run whenever a newer one queues, so the commit
+  # master moved from may be one no run ever benched, and the commits it brought
+  # would never be compared. On a dispatch the base is the `bench_ab_base`
+  # input, or the dispatched commit's parent.
+  bench-ab:
+    name: Bench A/B (base vs head)
+    runs-on: ubuntu-latest
+    # Not observed on a runner yet. Two `cargo bench` runs of the suite at
+    # `bench-regression`'s sizes, each about that job's 12 minutes, the second
+    # compiling only what the head changed; 90 leaves room for both to run
+    # slower than that.
+    timeout-minutes: 90
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    # `actions: read` on top of the workflow's `contents: read`, for one step:
+    # the base choice lists this workflow's earlier push runs on master and
+    # reads which of them finished this job. Read-only; nothing here writes
+    # through the token.
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # The sizes `baseline.rs` records, as in `bench-regression`.
+      SUNRISE_BENCH_COMPACT_TASKS: "10000"
+      SUNRISE_BENCH_REBUILD_TASKS: "10000"
+      SUNRISE_BENCH_FTS_TASKS: "10000"
+      # Empty until an A/A run on this runner is recorded (#1250); then the
+      # tolerance testing.md derives from it, and the job gates.
+      BENCH_AB_TOLERANCE_PCT: ""
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          # The base is any earlier commit, so the whole history.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+        with:
+          # A reader of the `rust` gate's entry, as `bench-regression` is, and
+          # for the same reasons.
+          shared-key: rust
+          save-if: false
+      - name: Choose the base
+        id: base
+        # On a push: the newest of the last 20 completed, uncancelled push runs
+        # on master whose `Bench A/B` job succeeded and whose head is an ancestor of
+        # this one. A queued run the concurrency group cancelled never ran
+        # this job, so it is left out of the 20 and cannot push an earlier run out
+        # of the window, and the commits it carried are
+        # compared here instead of nowhere. A failed comparison is passed over
+        # too, so a range that failed stays under comparison until a run
+        # passes. With no such run in the window (the first run, or twenty
+        # uncancelled runs in a row that failed or were not ancestors of this
+        # head) it falls back to the commit master moved from,
+        # and says so.
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          INPUT_BASE: ${{ inputs.bench_ab_base }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          JOB_NAME: Bench A/B (base vs head)
+        run: |
+          if [ "$EVENT" = push ]; then
+            base=""
+            runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=master&event=push&status=completed&per_page=20" \
+              --jq ".workflow_runs[] | select(.id != $RUN_ID and .conclusion != \"cancelled\") | \"\(.id) \(.head_sha)\"")
+            while read -r id sha; do
+              [ -n "$id" ] || continue
+              git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || continue
+              conclusion=$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
+                --jq ".jobs[] | select(.name == env.JOB_NAME) | .conclusion")
+              if [ "$conclusion" = success ]; then
+                base="$sha"
+                echo "Last benched head: $sha (run $id)"
+                break
+              fi
+            done <<< "$runs"
+            if [ -z "$base" ]; then
+              echo "::warning::no earlier successful Bench A/B run found; comparing against the commit master moved from"
+              base="$BEFORE"
+            fi
+          else
+            base="${INPUT_BASE:-HEAD^}"
+          fi
+          sha=$(git rev-parse --verify --quiet "${base}^{commit}") || {
+            echo "::error::no commit to compare against: '$base'"
+            exit 1
+          }
+          echo "Base $sha, head $(git rev-parse HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Bench the base
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          git checkout --quiet --detach "$BASE"
+          cargo bench -p sunrise-bench --benches -- --warm-up-time 2 --measurement-time 5
+          mv target/criterion "$RUNNER_TEMP/criterion-base"
+      - name: Bench the head
+        run: |
+          git checkout --quiet --detach "$GITHUB_SHA"
+          cargo bench -p sunrise-bench --benches -- --warm-up-time 2 --measurement-time 5
+      - name: Compare the head with the base
+        run: >-
+          cargo run -q -p sunrise-bench --bin baseline --
+          --compare "$RUNNER_TEMP/criterion-base" target/criterion "$BENCH_AB_TOLERANCE_PCT"
+
   # The end-to-end sync budget, measured: two cores and a real relay on
   # loopback, injected RTT, ten thousand ops per RTT, p99 against 500 ms
   # (docs/10-cross-cutting/performance-budgets.md section Sync propagation).
@@ -1055,8 +1365,44 @@ jobs:
     # The other three crates' longest shard is 61 minutes and needs nothing.
     # sunrise-cbor (134 mutants) and sunrise-id (109) joined the matrix after
     # that nightly and have no runner wall clock yet; each runs whole, and at
-    # sunrise-core's slowest per-mutant rate 134 mutants would be 94 minutes,
-    # so neither can set this bound past 120 at its present size.
+    # sunrise-core's 42.1 s rate 134 mutants would be 94 minutes, so neither
+    # can set this bound past 120 at its present size.
+    #
+    # The 42.1 s figure is stale, and the 24-shard arithmetic with it (#1122).
+    # The scheduled nightly 42365516288 at `3f0b348` (2026-11-07) cancelled
+    # all 24 `sunrise-core` shards at 120 minutes: the unmutated test run had
+    # grown to 346-622 s (baseline phase 398-742 s), a mutant cost 165-655 s,
+    # and a shard finished 9-39 mutants. Taking the cheap Argon2id set into
+    # sunrise-core's tests and comparing equal rebuild-identity dumps in one
+    # pass did not bring it back. At `231b4d2`, the unit-test binary alone
+    # (debug, as cargo-mutants builds it) ran past a 560 s cutoff on a 12-core
+    # M3 Pro with 1043 of its 1049 tests done and 5,751 s of per-test time.
+    # Most of that is a fresh in-memory vault migrated from version 0 for
+    # every proptest case: 68% of one sampled test. #1203 made the engine
+    # tests copy one migrated vault per root instead. Measured on the same
+    # 12-core M3 Pro at `aa1629b` and at #1203's head with
+    # `cargo test -p sunrise-core --all-features`, the unit-test binary went
+    # from 609 s to 151 s (141 s under `SUNRISE_PROPTEST_DEPTH=full`, as this
+    # workflow runs it: depth is not what costs). That was still far above
+    # about 60 s a mutant, rebuild included, which a shard of about 105
+    # mutants needs to finish under 120 minutes. What was left was the
+    # rebuild-identity check after every write, 64% of a sampled run's
+    # test-thread time and quadratic in a test's log length (one 200-write
+    # test alone was 34-38 s), and the threads waiting beneath it on the
+    # mutex SQLite's memory statistics take on every allocation. #1279 checks
+    # a long test setup once at its end instead of after each write (that
+    # test is now 0.9 s), and builds the bundled SQLite with
+    # `SQLITE_DEFAULT_MEMSTATUS=0` (`.cargo/config.toml`). Measured on the
+    # same M3 Pro under `SUNRISE_PROPTEST_DEPTH=full`, the unit-test binary
+    # went from 199 s at `5fbcfc6` to 39-52 s over two runs, and its system
+    # time from 491 s to 3-5 s, with other builds loading the machine
+    # throughout. The run cannot end sooner than its slowest test alone, and
+    # the task-order property test, whose every write stays checked, takes
+    # about 28 s. With the ~13 s incremental rebuild a mutant is 52-65 s
+    # here, about the 60 s budget, and a runner has fewer cores than this
+    # laptop: no runner has measured it yet. Read the
+    # next nightly's baseline phase before trusting the 24-shard split, and
+    # raise the shard count if it is still over.
     #
     # The rates are shard averages over the first third of each slice, not
     # over the whole crate: cargo-mutants' default `slice` sharding gives each
@@ -1098,8 +1444,9 @@ jobs:
         # Shard counts are not proportional to those populations, and should
         # not be: per-mutant cost differs across the crates, so the population
         # is not the cost. The wall clocks above are what they balance against —
-        # sunrise-core at 24 shards is about 105 mutants at up to 42.1 s, about
-        # 76 minutes a shard; sunrise-domain at 6 is about 241 and took 24-33
+        # sunrise-core at 24 shards is about 105 mutants, which fits 120
+        # minutes only at about 60 s a mutant, and its test run is far above
+        # that (#1122, #1279; see the `timeout-minutes` comment); sunrise-domain at 6 is about 241 and took 24-33
         # minutes; sunrise-sync whole took 61.
         #
         # `--shard k/n` is zero-based: cargo-mutants requires k < n and rejects
@@ -1454,6 +1801,13 @@ jobs:
           # docs/10-cross-cutting/logging.md §6.3 — no Plain<T>::expose() inside
           # code that emits log records.
           #
+          # This polices `Plain<T>`'s escape hatch, and `Plain<T>` is an optional
+          # guard, not the plaintext control: §6.3 records that the
+          # `RedactionLayer` field-name allowlist is. No crate outside
+          # `sunrise-log` wraps a value in `Plain<T>` today, so a green run here
+          # says nothing about unwrapped plaintext; the layer and the
+          # `event_catalog` field-name tests are what catch that.
+          #
           # The list below is every crate that emits a log record today
           # (`sunrise-log`, `-server`, `-cli`, `-storage`, `-core`) plus the
           # client-seam crates that are next in line to (`-sync`,
@@ -1569,6 +1923,11 @@ jobs:
     # Measured 36-53s on a warm `rust-cache` and 4m17s on a cold one across
     # those twelve runs; the spread is one `cargo build` of `sunrise-server`.
     timeout-minutes: 30
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
@@ -1613,6 +1972,11 @@ jobs:
     # image pulls, then two passes of the checks at about 40 s each — the
     # event-stream check holds a stream open for 20 s on purpose.
     timeout-minutes: 30
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
@@ -1637,6 +2001,99 @@ jobs:
         # asserts every claim from client containers with their own addresses.
         run: python3 deploy/test/run.py --server target/debug/sunrise-server
 
+  postgres:
+    name: Postgres backend
+    runs-on: ubuntu-latest
+    # Not observed on a runner yet. One debug build of `sunrise-server`'s unit
+    # tests on the shared warm cache (`deploy-test`'s figures: under a minute
+    # warm, ~4m cold), then suites that finish in seconds against the service
+    # container below.
+    timeout-minutes: 30
+    # Off the pull-request path (#1117), with `deploy-test`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    services:
+      postgres:
+        # A version tag, as `deploy/test/run.py` pins its images.
+        image: postgres:18.6
+        env:
+          POSTGRES_PASSWORD: sunrise
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      # ADR-0062 §1: the Postgres suites run where a job provides a database
+      # and skip with a printed reason everywhere else. Set, an unreachable
+      # database fails them rather than skipping them.
+      SUNRISE_TEST_POSTGRES_URL: postgres://postgres:sunrise@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+        with:
+          # A reader of the `rust` gate's entry, for the reason
+          # `openapi-current` gives.
+          shared-key: rust
+          save-if: false
+      - name: Metadata, session and limiter conformance, and the two-node tests, on Postgres
+        # Each test takes a schema and a notification channel of its own, so
+        # they share the one database without sharing a row or a notice.
+        run: cargo test -p sunrise-server --lib store::postgres
+
+  s3:
+    name: S3 blob backend
+    runs-on: ubuntu-latest
+    # Not observed on a runner yet. Sized as `postgres` is: one debug build of
+    # `sunrise-server`'s unit tests on the shared warm cache, then suites that
+    # finish in under a second against the MinIO below.
+    timeout-minutes: 30
+    # Off the pull-request path (#1117), with `deploy-test`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    services:
+      minio:
+        # MinIO's own images left Docker Hub; `alpine/minio` rebuilds its
+        # releases. Pinned by digest as well as tag, because the publisher is
+        # not MinIO. The image's default command is `server /data`, and its
+        # root credentials default to `minioadmin`, which the tests assume.
+        image: alpine/minio:RELEASE.2025-10-15T17-29-55Z@sha256:cf23643a6cf9ce159c57643ceb88279e431262282428c9e0bf3a7ef1a97e84b4
+        ports:
+          - 9000:9000
+    env:
+      # ADR-0062 §1: the S3 suites run where a job provides a store and skip
+      # with a printed reason everywhere else. Set, an unreachable store fails
+      # them rather than skipping them.
+      SUNRISE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+        with:
+          # A reader of the `rust` gate's entry, for the reason
+          # `openapi-current` gives.
+          shared-key: rust
+          save-if: false
+      - name: Wait for MinIO to answer
+        # The image has no health command to hand the service, so the job
+        # asks the liveness endpoint itself, for at most a minute.
+        run: curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:9000/minio/health/live
+      - name: Blob backend conformance, finalize through the router, sweeps and backup, on MinIO
+        # Each test creates a bucket of its own, so they share the one store
+        # without sharing an object.
+        run: cargo test -p sunrise-server --lib blob::s3
+
   tokens-current:
     name: Design token gate
     runs-on: ubuntu-latest
@@ -1645,6 +2102,11 @@ jobs:
     # one `rustc --emit=metadata` over a single generated file. That is
     # `bun-typecheck` (21s measured) plus a toolchain install.
     timeout-minutes: 15
+    # Off the pull-request path (#1117), with `rust-macos`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
@@ -1990,8 +2452,10 @@ jobs:
         # a file under `crates/<name>/`, because Cargo fixes that layout. A
         # `../` path has one reading and a dangling one fails; a bare filename
         # has as many readings as there are directories, so it is declined,
-        # counted and listable rather than guessed at. The extension set is
-        # closed, or `task.update` and `Task.blocks` read as paths. The script
+        # counted and listable rather than guessed at — except a bare
+        # `name.rs:N` no anchor claims, whose line nothing could check, which
+        # fails; write the repository path. The extension set is closed, or
+        # `task.update` and `Task.blocks` read as paths. The script
         # carries its own self-test and runs it as a precondition.
         #
         # A citation may also name the item it means —
@@ -2243,9 +2707,9 @@ jobs:
     timeout-minutes: 60
     # Nightly and on demand — the same gate the `mutants` job carries. Half an
     # hour a target, across every target, is hours of runner time, which is a
-    # nightly's shape, not a pull request's. A pull request that
+    # nightly's shape, not a pull request's. A merge to `master` that
     # touches a decoder gets the short, path-filtered `fuzz-pr` job below
-    # instead (ADR-0061).
+    # instead (ADR-0061, moved off the pull request by #1117).
     #
     # This job keeps the floating `nightly` while `fuzz-pr` pins one. That is
     # deliberate: a nightly rustc regression reds this job, where nobody's
@@ -2265,8 +2729,9 @@ jobs:
       # not own turns an upstream lint change into a red gate here, so the
       # inherited value is cleared for this job only. Warnings in `fuzz/`'s own
       # sources are not this job's concern either way: the `rust` job lints that
-      # manifest with clippy and builds its rustdoc on the pinned stable, on every
-      # trigger, which is where a warning there goes red (#167).
+      # manifest with clippy on every trigger and builds its rustdoc on every
+      # trigger but a pull request, on the pinned stable, which is where a
+      # warning there goes red (#167).
       RUSTFLAGS: ""
       # `rust-toolchain.toml` overrides the toolchain for the whole checkout,
       # and it names 1.91.1. `RUSTUP_TOOLCHAIN` takes precedence over a
@@ -2326,8 +2791,9 @@ jobs:
           path: fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
 
-  # The pull-request half of fuzzing (ADR-0061): two minutes a target, only
-  # for the targets a pull request's changed paths reach. Two jobs, because a
+  # The per-change half of fuzzing (ADR-0061): two minutes a target, only
+  # for the targets a change's paths reach. Named for the pull request it
+  # ran on until #1117; it now runs on the commit a merge lands on `master`. Two jobs, because a
   # matrix cannot be computed inside the job it expands: `fuzz-pr-plan` reads
   # the diff and names the targets, and `fuzz-pr` runs one leg per name, or no
   # legs at all.
@@ -2336,16 +2802,23 @@ jobs:
     runs-on: ubuntu-latest
     # A depth-2 checkout and one `git diff`. Seconds.
     timeout-minutes: 5
-    if: github.event_name == 'pull_request'
+    # Off the pull-request path (#1117), with `rust-macos`'s condition; the
+    # job keeps its name. It now reads the commit a push to `master` landed,
+    # and a skip here skips `fuzz-pr` with it.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     outputs:
       targets: ${{ steps.plan.outputs.targets }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          # A pull_request run checks out GitHub's merge commit, whose first
-          # parent is the base it would merge into. Depth 2 reaches that parent,
-          # so `HEAD^1..HEAD` is exactly what merging the pull request changes,
-          # whatever the base has done since the branch was cut.
+          # Depth 2 reaches HEAD's first parent, so `HEAD^1..HEAD` is what the
+          # head commit changed: the whole pull request for the squash or
+          # merge commit a merge lands on `master`, and the last commit on a
+          # dispatched branch. A multi-commit direct push to `master` is read
+          # only for its head commit; the nightly `fuzz` job runs every target.
           fetch-depth: 2
       - name: Name the targets the changed paths reach
         id: plan
@@ -2365,7 +2838,7 @@ jobs:
             jq -r '[.packages[].targets[] | select(.kind == ["bin"]) | .name]
               | if length > 0 and all(test("^[A-Za-z0-9_]+$")) then join(" ")
                 else error("fuzz/Cargo.toml: no [[bin]] target, or a name outside [A-Za-z0-9_]+") end')
-          crypto="op_envelope recovery_blob identity_transition device_cert key_envelope key_bundle identity_chain"
+          crypto="op_envelope recovery_blob identity_transition device_cert key_envelope key_bundle identity_chain share_grant"
           picked=""
           while IFS= read -r path; do
             case "$path" in
@@ -2399,8 +2872,9 @@ jobs:
     # minutes), a cold Address Sanitizer build of `fuzz/` and its dependency
     # graph (about four on an M-series laptop, so allow ten here), and the
     # 120-second budget. Thirty is more than double that; replace it with a
-    # real figure once one run has completed. No rust-cache: this job runs
-    # only on pull requests, and this file writes caches only from `master`.
+    # real figure once one run has completed. No rust-cache: it ran only on
+    # pull requests until #1117, which moved it to `master`; adding one is a
+    # separate change.
     timeout-minutes: 30
     strategy:
       # Not fail-fast, for the nightly job's reason: one target's finding must
@@ -2412,7 +2886,7 @@ jobs:
       # As in the nightly job: `cargo-fuzz` composes its own flags.
       RUSTFLAGS: ""
       # The pinned nightly. A floating `nightly` would let a rustc regression
-      # red a pull request that changed nothing about it. Moving the pin is a
+      # red a merge that changed nothing about it. Moving the pin is a
       # one-line edit here; the nightly `fuzz` job, on the floating toolchain,
       # is what shows whether the next date builds. `RUSTUP_TOOLCHAIN`
       # overrides `rust-toolchain.toml`'s 1.91.1 for every step.

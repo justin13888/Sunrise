@@ -20,6 +20,7 @@ use support::*;
 use super::attachment::*;
 use super::block::*;
 use super::context::*;
+use super::deferred::{DEFERRED_PER_EPOCH_CAP, DEFERRED_TTL_MS};
 use super::focus::*;
 use super::identity::{
     SiblingRank, MAX_ROSTER_ENTRIES, MAX_SIBLINGS_PER_PREDECESSOR, MAX_SIBLING_CANDIDATES,
@@ -30,7 +31,7 @@ use super::lww::*;
 use super::oplog::*;
 use super::routine::*;
 use super::stream::*;
-use super::sync::{DEFERRED_PER_EPOCH_CAP, DEFERRED_TTL_MS, MAX_EPOCH_LEAP};
+use super::sync::MAX_EPOCH_LEAP;
 use super::task::*;
 use crate::bytes::to16;
 use crate::commands::{Command, CommandResult, FocusStartDraft};
@@ -130,7 +131,11 @@ mod groups;
 mod task_order;
 
 /// Saved views, a synced entity written only by `Patch` (#341).
+mod places;
 mod saved_views;
+
+/// Context shifts and each routine's shift policy (ADR-0073, #1244).
+mod shifts;
 
 /// The account's key bundle: what a replica publishes and absorbing one
 /// (ADR-0069, #580).
@@ -193,6 +198,15 @@ mod routines;
 /// Time blocks and the blocks an import writes.
 mod blocks;
 
+/// Recurring blocks and the scopes an edit of one takes.
+mod block_recurrence;
+
+/// A block's kind, series and import fields on the wire and in storage.
+mod block_series;
+
+/// A task bound to one occurrence of a recurring block.
+mod block_bindings;
+
 /// Attachments: their metadata, routing and tombstones.
 mod attachments;
 
@@ -220,6 +234,10 @@ mod revocation_keys;
 /// The revocation register: the fold, its gate and the discount.
 mod revocation_fold;
 
+/// Identity-signed revocations (ADR-0058): the authority row, the command
+/// that signs one, and the carry-forward across a rotation.
+mod revocation_authority;
+
 /// Revocation against the apply cursor: what advances it and what does not.
 mod revocation_cursor;
 
@@ -228,6 +246,17 @@ mod revocation_gate;
 
 /// The revocation ledger: tie breaks, compaction and the per-sender cap.
 mod revocation_ledger;
+
+/// Withdrawing a revocation (ADR-0056): the pair heads, the read-bound
+/// release, and the command that emits one.
+mod revocation_withdraw;
+
+/// Share grants as ops: emitted to a Person, folded, re-sealed (#1318).
+mod share_grant;
+
+/// A shared Stream's writer certs and grant copies for its recipients
+/// (ADR-0076, #1336).
+mod shared_stream;
 
 /// Identity transitions: the verification rule and the rotation chain.
 mod identity_rotation;
@@ -246,3 +275,6 @@ mod unknown_values;
 
 /// The weekly and daily reviews, their snapshots and the exports.
 mod reviews;
+
+/// The planner seam: preview a gesture, commit exactly the diff (#343).
+mod plan_diff;

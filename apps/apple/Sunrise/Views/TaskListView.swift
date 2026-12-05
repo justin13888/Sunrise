@@ -20,6 +20,9 @@ struct TaskListView: View {
             if model.kind.acceptsCapture {
                 CaptureBar(model: capture, focus: focus) { draft in await model.create(draft) }
             }
+            if model.kind.isUpcoming {
+                UpcomingHeader(model: model)
+            }
             TaskRows(
                 model: model,
                 selection: selection,
@@ -52,6 +55,7 @@ struct TaskRows: View {
     /// Which row a drag is over, for the drop-target treatment.
     @State private var targeted: EntityRef?
     @State private var foldedSections: Set<Int> = [TodaySection.overdue.rank]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The rows the keyboard can reach: what is drawn, folded sections
     /// excluded. A cursor inside a collapsed section would be a cursor nobody
@@ -71,18 +75,26 @@ struct TaskRows: View {
                     .foregroundStyle(.orange)
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
+                    .transition(.opacity)
             }
 
-            if model.tasks.isEmpty {
+            if model.showsNothing {
                 ContentUnavailableView(
                     model.kind.title,
                     systemImage: model.kind.symbol,
-                    description: Text(model.kind.emptyDescription(hinted: KeyboardClass.isDesktopClass))
+                    description: Text(model.emptyDescription(hinted: KeyboardClass.isDesktopClass))
                 )
             } else {
                 list
             }
         }
+        // Feedback motion, on the token scale only (ADR-0072 decision 4). Each
+        // presents a change the core has already made: nothing here delays a
+        // write or the next keystroke, and every one is `nil` under Reduce
+        // Motion. A failure the user needs to notice is `fast`; the empty
+        // state and the list trading places is a whole surface, so `slow`.
+        .animation(Motion.fast(reduceMotion: reduceMotion), value: model.errorMessage)
+        .animation(Motion.slow(reduceMotion: reduceMotion), value: model.showsNothing)
         // The list is a query result, so it can change under the cursor at any
         // moment — a sync, a completion, a fold. The selection is told every
         // time, which is the only reason a cursor survives completing the row
@@ -94,37 +106,88 @@ struct TaskRows: View {
     }
 
     private var list: some View {
+        container
+            .listStyle(.inset)
+            // A reorder, a drop, a completion that leaves the list, a fold:
+            // rows move rather than jump, at `standard`, because they move.
+            .animation(Motion.standard(reduceMotion: reduceMotion), value: visible.map(\.id))
+            // The second way out of the capture keyboard, beside the Done
+            // button the bar puts above it. Reaching for the list is what
+            // someone does when they have finished typing and want to see what
+            // they wrote, so the drag that gets them there is allowed to mean
+            // it. Inert on macOS, which has no software keyboard to dismiss.
+            .scrollDismissesKeyboard(.interactively)
+            .focused(focus, equals: .rows)
+            // Every row-scoped binding in `docs/08-features/keyboard.md`
+            // arrives here, and only here: a focused capture field consumes
+            // its own keystrokes before the list ever sees them, which is what
+            // lets `d` mean Defer and still be a letter you can type.
+            .onKeyChord(
+                scope: .list,
+                vim: preferences.vimMode ? vim : nil,
+                intercept: keyIntercept
+            ) { action in
+                ListCommand.perform(
+                    action,
+                    list: model,
+                    selection: selection,
+                    sheets: sheets,
+                    escapes: escapes
+                )
+            }
+            .accessibilityLabel(model.kind.title)
+    }
+
+    /// What holds the rows: a `List`, except Upcoming on iOS.
+    ///
+    /// Upcoming on iOS is a stack in a scroll view (``UpcomingStack``)
+    /// because the iPhone and iPad `List` never offers a drag one of its own
+    /// rows started to any drop target inside it: not a row's, not a section
+    /// heading's, not `ForEach.dropDestination`'s and not one on the `List`
+    /// itself. The row lifts and the drop is refused. A drag from outside the
+    /// `List` reaches those same targets, and the `List`'s own drag reaches
+    /// targets outside it, so it is the pairing that fails. Upcoming's one
+    /// gesture is a drag from a row to another section, so on iOS it is drawn
+    /// where that drag lands (#1234).
+    @ViewBuilder
+    private var container: some View {
+        #if os(iOS)
+        if model.kind.isUpcoming {
+            UpcomingStack {
+                ForEach(model.upcoming) { upcomingSection($0) }
+            }
+        } else {
+            rowList
+        }
+        #else
+        rowList
+        #endif
+    }
+
+    private var rowList: some View {
         List(selection: selectionBinding) {
             if model.kind.isToday {
                 ForEach(model.groups) { group in
                     section(group)
                 }
+            } else if model.kind.isUpcoming {
+                ForEach(model.upcoming) { upcomingSection($0) }
             } else {
                 ForEach(model.tasks, id: \.id) { row($0) }
+                    #if os(iOS)
+                    // **Task → Task (reorder)** on iOS. The row's own drop
+                    // target below never receives a drag another row of this
+                    // `List` started (#1297, as #1234 found for Upcoming): the
+                    // row lifts and the drop is refused. `onMove` is what an
+                    // iOS `List` does deliver for its own rows, so the reorder
+                    // is that here, writing the same `MoveTasks`. `nil` in a
+                    // list that cannot be arranged by hand.
+                    .onMove(perform: model.acceptsReordering ? { source, destination in
+                        Task { await model.move(from: source, to: destination) }
+                    } : nil)
+                    #endif
             }
         }
-        .listStyle(.inset)
-        // The second way out of the capture keyboard, beside the Done button
-        // the bar puts above it. Reaching for the list is what someone does
-        // when they have finished typing and want to see what they wrote, so
-        // the drag that gets them there is allowed to mean it. Inert on macOS,
-        // which has no software keyboard to dismiss.
-        .scrollDismissesKeyboard(.interactively)
-        .focused(focus, equals: .rows)
-        // Every row-scoped binding in `docs/08-features/keyboard.md` arrives
-        // here, and only here: a focused capture field consumes its own
-        // keystrokes before the list ever sees them, which is what lets `d`
-        // mean Defer and still be a letter you can type.
-        .onKeyChord(scope: .list, vim: preferences.vimMode ? vim : nil) { action in
-            ListCommand.perform(
-                action,
-                list: model,
-                selection: selection,
-                sheets: sheets,
-                escapes: escapes
-            )
-        }
-        .accessibilityLabel(model.kind.title)
     }
 
     /// The list's own selection, expressed over the model.
@@ -168,22 +231,28 @@ struct TaskRows: View {
         }
     }
 
-    private func row(_ task: TaskItem) -> some View {
+    /// One task row. `day` is the Upcoming section it is drawn in: a task
+    /// dropped on the row is rescheduled there, as one dropped on the
+    /// section's heading is.
+    func row(_ task: TaskItem, day: UpcomingTarget? = nil) -> some View {
         TaskRowView(
             facets: model.facets(for: task),
             isCursor: selection.cursor == task.id,
             isTicked: selection.explicit.contains(task.id),
             complete: { await model.complete(task) },
-            edit: { sheets.editing = task }
+            edit: { sheets.editing = task },
+            onDrag: day == nil ? nil : { model.upcomingPlanner.beginDrag([task.id]) }
         )
         .tag(task.id)
         // **Task → Task (reorder).** Dropping a row onto another puts it
         // immediately above that one; a whole ⇧-selected run moves together
         // and keeps its internal order.
         //
-        // A drop target rather than `ForEach.onMove`, because the row is
-        // already `.draggable` — it has to reach the calendar grid and the
-        // sidebar too — and `onMove` would take that drag over for itself.
+        // A drop target rather than `ForEach.onMove` on the Mac, because the
+        // row is already `.draggable` — it has to reach the calendar grid and
+        // the sidebar too — and `onMove` would take that drag over for
+        // itself. On iOS this target never receives a sibling row's drag, so
+        // the reorder there is `rowList`'s `onMove` (#1297).
         //
         // Declined outright in Today and in Search: the first is sectioned by
         // urgency and the second ranked by relevance, so a row dropped there
@@ -191,13 +260,27 @@ struct TaskRows: View {
         // the cursor say "no" rather than promising a move that never happens.
         // The answer is known before the write, which goes to the core as
         // `MoveTasks` and so syncs.
+        //
+        // A block dropped here, from its grip on the calendar, binds this
+        // task to it or unbinds it — in every list, Today and Search
+        // included, since it changes the task and not where the row sits.
         .dropDestination(for: String.self) { items, _ in
+            if let block = DropPayload.blockIDs(items).first {
+                Task { await model.toggleBinding(task, block: block) }
+                return true
+            }
+            if let day {
+                return dropUpcoming(items, on: day)
+            }
             let moved = DropPayload.taskIDs(items).filter { $0 != task.id }
             guard model.reorderCommand(moved, before: task.id) != nil else { return false }
             Task { await model.reorder(moved, before: task.id) }
             return true
-        } isTargeted: { targeted = $0 ? task.id : (targeted == task.id ? nil : targeted) }
-        .dropHighlight(isActive: model.acceptsReordering && targeted == task.id)
+        } isTargeted: { isOver in
+            targeted = isOver ? task.id : (targeted == task.id ? nil : targeted)
+            if let day { hoverUpcoming(day, isOver) }
+        }
+        .dropHighlight(isActive: (model.acceptsReordering || day != nil) && targeted == task.id)
         .contextMenu { rowMenu(task) }
         .swipeActions(edge: .trailing) {
             Group {

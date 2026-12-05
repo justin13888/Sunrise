@@ -28,26 +28,84 @@ import VisionKit
 /// the one most often refused. A refusal is not a dead end — the scanner
 /// shows why and offers the paste field in one tap.
 enum QRDecoder {
-    /// The first non-empty QR payload Vision finds through `handler`.
-    static func firstPayload(_ handler: VNImageRequestHandler) -> String? {
+    /// The oldest detector Vision still ships: the last one a device that
+    /// cannot run the newer ones falls back to.
+    ///
+    /// Vision's newer barcode detectors need an inference context, and a
+    /// device that cannot make one refuses them outright. In the iOS
+    /// simulator's app and test processes every revision from 2 up throws
+    /// "Could not create inference context" (Vision error 9), on every runtime
+    /// it has been tried on (#1144), and only revision 1 reads. `usesCPUOnly`
+    /// does not rescue the newer ones: the request then succeeds and finds
+    /// nothing. Every revision reads the same ISO 18004 symbol.
+    ///
+    /// A device can also run a newer detector and have it find nothing in a
+    /// frame that holds a code. CI's iOS simulator, on a GPU-less virtualized
+    /// runner, is one (#1255): there the default read came back empty while
+    /// the oldest detector, pinned, read the same drawn code.
+    static var oldestRevision: Int? {
+        VNDetectBarcodesRequest.supportedRevisions.first
+    }
+
+    /// The first non-empty QR payload Vision finds through the handler
+    /// `handler` makes.
+    ///
+    /// `revision` pins a detector. `nil` asks every detector Vision supports,
+    /// newest first, until one finds a code: see ``firstFound(newestFirst:read:)``.
+    /// Each attempt gets a handler of its own: one whose `perform` has failed
+    /// fails every later request with the same error, whatever its revision.
+    static func firstPayload(
+        _ handler: () -> VNImageRequestHandler,
+        revision: Int? = nil
+    ) -> String? {
+        firstPayloadAsking(revision: revision) { read(handler, revision: $0) }
+    }
+
+    /// The detectors ``firstPayload(_:revision:)`` asks, and in which order,
+    /// with the one-detector attempt left to `read`: the pinned `revision`
+    /// alone, or every revision Vision supports, newest first, so a device
+    /// whose newest detector reads pays for one run. Takes `read` so a test
+    /// can see the order the real decoder asks in.
+    static func firstPayloadAsking(revision: Int? = nil, read: (Int) -> String?) -> String? {
+        if let revision { return read(revision) }
+        return firstFound(newestFirst: VNDetectBarcodesRequest.supportedRevisions.reversed(), read: read)
+    }
+
+    /// The first payload `read` returns for `revisions`, asked in order.
+    ///
+    /// A detector that cannot run here and one that ran and found nothing
+    /// both answer `nil`, and both pass the frame to the next: a detector
+    /// that runs is not thereby one that reads (#1255). The price is that a
+    /// frame with no code is read once per detector, which a scanner that
+    /// samples every few camera frames can afford.
+    static func firstFound(
+        newestFirst revisions: some Sequence<Int>,
+        read: (Int) -> String?
+    ) -> String? {
+        for revision in revisions {
+            if let payload = read(revision) { return payload }
+        }
+        return nil
+    }
+
+    /// One attempt with one detector: `nil` when it cannot run here or found
+    /// no code.
+    private static func read(_ handler: () -> VNImageRequestHandler, revision: Int) -> String? {
         let request = VNDetectBarcodesRequest()
         request.symbologies = [.qr]
-        do {
-            try handler.perform([request])
-        } catch {
-            return nil
-        }
+        request.revision = revision
+        guard (try? handler().perform([request])) != nil else { return nil }
         return request.results?.lazy
             .compactMap(\.payloadStringValue)
             .first { !$0.isEmpty }
     }
 
-    static func firstPayload(in image: CGImage) -> String? {
-        firstPayload(VNImageRequestHandler(cgImage: image, options: [:]))
+    static func firstPayload(in image: CGImage, revision: Int? = nil) -> String? {
+        firstPayload({ VNImageRequestHandler(cgImage: image, options: [:]) }, revision: revision)
     }
 
     static func firstPayload(in buffer: CVPixelBuffer) -> String? {
-        firstPayload(VNImageRequestHandler(cvPixelBuffer: buffer, options: [:]))
+        firstPayload { VNImageRequestHandler(cvPixelBuffer: buffer, options: [:]) }
     }
 }
 
@@ -93,6 +151,10 @@ struct QRScannerView: View {
     let source: QRScanSource
     /// A payload was read. The caller closes the sheet and submits it.
     let found: (String) -> Void
+    /// Whether the other device shows six digits to type: true over the relay
+    /// only. The copy-and-paste script has no typed code, so its words offer
+    /// the paste field alone.
+    let offersTypedCode: Bool
     /// The user wants the paste field instead. Closes the sheet.
     let pasteInstead: () -> Void
 
@@ -113,7 +175,10 @@ struct QRScannerView: View {
                 .frame(maxWidth: .infinity, minHeight: 240)
             HStack {
                 Spacer()
-                Button(L10n.Pairing.Scan.pasteInstead, systemImage: "doc.on.clipboard") {
+                Button(
+                    offersTypedCode ? L10n.Pairing.Scan.typeInstead : L10n.Pairing.Scan.pasteInstead,
+                    systemImage: "doc.on.clipboard"
+                ) {
                     pasteInstead()
                 }
                 .accessibilityIdentifier("pairing.scan.pasteInstead")
@@ -138,14 +203,18 @@ struct QRScannerView: View {
             explanation(
                 symbol: "video.slash",
                 title: L10n.Pairing.Scan.refusedTitle,
-                detail: L10n.Pairing.Scan.refusedDetail
+                detail: offersTypedCode
+                    ? L10n.Pairing.Scan.refusedDetailTyped
+                    : L10n.Pairing.Scan.refusedDetail
             )
             .accessibilityIdentifier("pairing.scan.refused")
         case .noCamera:
             explanation(
                 symbol: "camera.metering.unknown",
                 title: L10n.Pairing.Scan.noCameraTitle,
-                detail: L10n.Pairing.Scan.noCameraDetail
+                detail: offersTypedCode
+                    ? L10n.Pairing.Scan.noCameraDetailTyped
+                    : L10n.Pairing.Scan.noCameraDetail
             )
             .accessibilityIdentifier("pairing.scan.noCamera")
         }

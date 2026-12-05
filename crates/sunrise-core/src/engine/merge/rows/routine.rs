@@ -14,7 +14,8 @@ use sunrise_domain::Routine;
 /// The four `SunriseTime` columns of a routine (migration 0041) that the row
 /// statements do not write: each one's `_kind`, `_tz` and `_civil`. The
 /// index keys are in the row statements. Also `split_from` (migration 0047,
-/// #331), the series root a split routine continues.
+/// #331), the series root a split routine continues, and `shift_policy`
+/// (migration 0054, ADR-0073 §3), its spelling kept verbatim.
 ///
 /// `r` is the projected routine read as the engine acts on it
 /// ([`Routine::normalize_legacy_times`]), so a legacy bare-instant anchor is
@@ -30,7 +31,7 @@ fn write_time_sidecars(tx: &Transaction<'_>, id: &[u8], r: &Routine) -> rusqlite
             ends_at_kind = ?, ends_at_tz = ?, ends_at_civil = ?,
             paused_until_kind = ?, paused_until_tz = ?, paused_until_civil = ?,
             last_completed_at_kind = ?, last_completed_at_tz = ?, last_completed_at_civil = ?,
-            split_from = ?
+            split_from = ?, shift_policy = ?
          WHERE id = ?",
         params![
             s_kind,
@@ -46,6 +47,7 @@ fn write_time_sidecars(tx: &Transaction<'_>, id: &[u8], r: &Routine) -> rusqlite
             l_tz,
             l_civil,
             r.split_from.map(|s| s.bytes().to_vec()),
+            r.shift_policy.as_str(),
             id,
         ],
     )?;
@@ -87,9 +89,9 @@ pub(in crate::engine::merge) fn insert_routine_row(
             time_to_parts(Some(&r.starts_at)).0,
             time_to_parts(r.ends_at.as_ref()).0,
             r.streak_counter,
-            r.paused as i64,
-            r.archived as i64,
-            r.deleted as i64,
+            i64::from(r.paused),
+            i64::from(r.archived),
+            i64::from(r.deleted),
             constraints_blob,
             template_blob,
             skip_dates_blob,
@@ -150,9 +152,9 @@ pub(in crate::engine::merge) fn update_routine_row(
             time_to_parts(Some(&r.starts_at)).0,
             time_to_parts(r.ends_at.as_ref()).0,
             r.streak_counter,
-            r.paused as i64,
-            r.archived as i64,
-            r.deleted as i64,
+            i64::from(r.paused),
+            i64::from(r.archived),
+            i64::from(r.deleted),
             constraints_blob,
             template_blob,
             skip_dates_blob,

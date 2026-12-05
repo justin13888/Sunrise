@@ -2,8 +2,21 @@
 
 **Status:** accepted
 
-**Built by** [#383](https://github.com/justin13888/Sunrise/issues/383), which
-waits on §7. Nothing in the engine emits a withdrawal yet.
+**Built by** [#383](https://github.com/justin13888/Sunrise/issues/383), now
+that §7's prerequisites have landed: §1–§4, §6 and §7 in the engine
+(`InnerOp::DeviceRevokeWithdraw`, migration 0053, `DOC_SCHEMA_V` 28,
+`STORAGE_V` 53), the seam, the CLI, and the Apple device list's "Withdraw
+revocation" (§6, [#1240](https://github.com/justin13888/Sunrise/issues/1240)),
+which that list words "Withdraw removal" because it calls a revocation a
+removal throughout. The relay's reinstatement route and the transport call that
+reaches it (§5) are built by
+[#1238](https://github.com/justin13888/Sunrise/issues/1238), and the client
+intent that drives that call by
+[#1299](https://github.com/justin13888/Sunrise/issues/1299): the
+`relay_reinstatement_intents` queue (migration 0055, `STORAGE_V` 55), its
+drain in the sync driver, and `Core::relay_reinstatement_pending`. The
+identity-signed withdrawal of an authority revocation (ADR-0058 §6) is built by
+[#1239](https://github.com/justin13888/Sunrise/issues/1239).
 
 **Amends** [ADR-0041](./0041-peer-side-revocation-is-a-fold.md) where it says an
 un-revoke op "is what would settle" the residuals of §"What a user sees" item 4.
@@ -192,7 +205,7 @@ replica that never re-seals does not hand them over.
 - **The release is per-replica, like the bound.** A replica that learned the
   author was revoked before it saw the withdrawal fails (c) and keeps the
   bound. One that saw the withdrawal first has already released it. This is
-  the non-convergence [#411](https://github.com/justin13888/Sunrise/issues/411)
+  the non-convergence [#1167](https://github.com/justin13888/Sunrise/issues/1167)
   owns, reached one more way. It is disclosed on `DeviceRow::read_bounded`
   as the unwind already is.
 - **Keys handed out are not taken back.** If a withdrawal's author is later
@@ -201,7 +214,7 @@ replica that never re-seals does not hand them over.
 - **A rehabilitated half of a mutual pair stays bounded.** Condition (b) is
   what keeps it bounded, because its revoker's claim is still live. §3's
   third-party settlement restores that device's standing and not its keys.
-  #411 is where that belongs.
+  #1167 is where that belongs.
 - **The identity is not restored.** Suppose the revocation rotated the account
   identity, which happens when the account's creator makes it (see
   `docs/03-crypto/key-rotation.md` §Revocation). The device's certificate
@@ -218,16 +231,59 @@ withdrawal reverses the relay's half too:
 
 - **The command reverses the queued telling.** It deletes an undrained
   `relay_revocation_intents` row for the device in the same transaction, and
-  queues a reinstatement intent that the sync driver drains the same way.
+  queues a reinstatement intent that the sync driver drains the same way. The
+  row is one per device and shared by every claim this device makes of it, so
+  it is kept while the relay is still owed the telling: while the register
+  still names the device, or a live claim of this device's own does, such as
+  its identity-signed revocation (ADR-0058).
 - **The relay records who revoked the device.** `DELETE
   /api/v1/devices/by-vault-id/{id}` records the calling device on the row when
-  the request is device-signed.
+  the request is device-signed. It records the device's Ed25519 signing key
+  (`devices.revoked_by_key`), not the relay's row id for it: a client
+  re-registers on every start and gets a new row id each time while its key
+  stays, and only the holder of the private key can sign as it. Beside the
+  key it records the `Date` the revoke was signed under
+  (`devices.revoked_signed_at_ms`).
 - **The relay accepts a reinstatement only from that recorded device, and only
-  signed.** It then sets `revoked = 0`.
-- **Otherwise the relay refuses.** That covers a row the relay revoked with no
-  recorded device: an unsigned `DELETE`, or a row revoked before the column
-  existed. The client reports that the relay still refuses the device, and
-  the remedy is to pair it again.
+  signed.** `POST /api/v1/devices/by-vault-id/{id}/reinstate` sets
+  `revoked = 0` on the rows whose recorded key signed the request. The caller
+  must be an authenticated, active device of the account, since nothing else
+  carries a verified signature. The route is idempotent: once a row carrying
+  the id is active, asking again answers `204`, so a client that lost the
+  reply retries safely.
+- **A reinstatement must be signed after the revocation it undoes.**
+  `header_sig_v2` carries no nonce, so a signed request stays valid for the
+  ±300 s `Date` window, and a captured reinstatement could otherwise be
+  replayed to undo a revocation its revoker made again inside that window.
+  The relay accepts the reinstatement only where its signed `Date` is
+  strictly later than every recorded revoke `Date` of the caller's rows for
+  that id. Both dates come from the same device's clock, so no comparison
+  with the relay's clock is involved. Anything else changes no row and is
+  refused `409 DEVICE_REINSTATE_PREDATES_REVOKE`. The client treats that
+  refusal as retryable: a genuine reinstatement signed in the revoke's own
+  second succeeds when signed again, while a replay keeps its old `Date` for
+  good. The replay needs the TLS plaintext, which already carries the
+  bearer, so the risk was low; the check closes it anyway without changing
+  the signing scheme.
+- **Otherwise the relay refuses** with `403 DEVICE_NOT_REVOKER`. That covers
+  another device of the account, an unsigned reinstatement, and a row the
+  relay revoked with no recorded device: an unsigned `DELETE`, or a row
+  revoked before the column existed. The client reports that the relay still
+  refuses the device, and the remedy is to pair it again.
+- **A revoked device cannot register its way back.** `POST /api/v1/devices`
+  rides the bootstrap exemption and asks only for a bearer, so a revoked
+  device still holding one could otherwise register its own key again and
+  sign under the fresh row. The relay refuses a `device_pub_s` or a
+  `vault_device_id` that a revoked row of the same account carries, with
+  `403 DEVICE_REVOKED_REGISTER`
+  ([#1300](https://github.com/justin13888/Sunrise/issues/1300)). That makes
+  this section's reinstatement the only way back for that key and vault id.
+  It does not bind a fresh one: the relay never verifies `device_cert`, so
+  a revoked device still holding a bearer can register a freshly generated
+  key under a fresh vault id and sign under that active row, for as long as
+  it can present a bearer the relay accepts. To the relay that is a new
+  device, and whether peers believe it is the cert's question, not this
+  section's.
 
 That is §3's authority rule restated where the relay can check it. A relay
 that let any account device reinstate any other would be the third-party
@@ -238,7 +294,13 @@ them again on its next session, as it does after any reinstall.
 
 **The seam separates the two halves.** `Core::relay_revocation_pending` lets a
 client tell "revoked locally" from "the relay has stopped accepting it"
-(#160). The withdrawal gets the same pair of states.
+(#160). The withdrawal gets the same pair of states through
+`Core::relay_reinstatement_pending`, with a third for the relay's refusal,
+which the queue keeps as a trace after the drain has run so the remedy can
+still be offered. The refusal is asked again at each session start: where two
+devices revoked the device, the relay recorded one of them, and that one's own
+reinstatement can land after this one was refused, so the trace clears once
+the relay accepts the device.
 
 ### 6. What the user is told, before and after
 
@@ -392,7 +454,7 @@ is to land the decision now and the schema with its only writer.
 - **[#248](https://github.com/justin13888/Sunrise/issues/248)'s "permanently"
   is conditional.** It holds only in an account with no third current device,
   and even there the half of the pair that a third device later restores stays
-  read-bounded. That is #411's to close.
+  read-bounded. That is #1167's to close.
 - **`docs/03-crypto/key-rotation.md` §Revocation** states that a revocation
   cannot be undone at HEAD, and records the withdrawal this ADR decides.
 
@@ -403,7 +465,7 @@ is to land the decision now and the schema with its only writer.
    so this record's sequencing has to be re-derived. The same holds if #324
    lands a feature gate that differs from ADR-0045 §7, or closes the pairing
    residual §7 discloses.
-2. **#411 makes the read bound a function of the op set.** §4's per-replica
+2. **#1167 makes the read bound a function of the op set.** §4's per-replica
    release then becomes an account-wide rule, and conditions (b) and (c)
    should be re-derived from that function rather than carried over.
 3. **The relay learns the revoking device some other way**, for example by

@@ -155,6 +155,35 @@ struct DropWritesTests {
         await vault.bridge.shutdown()
     }
 
+    /// **Task → Task on iOS**, through the `List`'s own `onMove`: the same
+    /// vault write as a row dropped on a row, and none in a list that cannot
+    /// be arranged by hand.
+    @Test
+    func anOnMoveWritesTheSameArrangement() async throws {
+        let vault = try await TestVault()
+        let list = try freshList(.inbox, in: vault)
+        for title in ["One", "Two", "Three"] {
+            _ = try await vault.bridge.submit(.createTask(draft: draft(title)))
+        }
+        await list.refresh()
+        let queryOrder = list.tasks.map(\.title)
+
+        #expect(await list.move(from: [2], to: 0))
+        let arranged = [queryOrder[2], queryOrder[0], queryOrder[1]]
+        #expect(list.tasks.map(\.title) == arranged)
+        let elsewhere = try freshList(.inbox, in: vault)
+        await elsewhere.refresh()
+        #expect(elsewhere.tasks.map(\.title) == arranged, "the arrangement is in the vault")
+
+        #expect(!(await list.move(from: [0], to: 0)), "a move that changes nothing submits nothing")
+
+        let today = TaskListModel(bridge: vault.bridge, kind: .todayAll)
+        await today.refresh()
+        #expect(!(await today.move(from: [1], to: 0)), "Today cannot be arranged by hand")
+
+        await vault.bridge.shutdown()
+    }
+
     /// **The one-time import.** What an earlier build kept in `UserDefaults`
     /// is written into the vault on the list's first refresh, and the stored
     /// copy is deleted.
@@ -261,6 +290,86 @@ struct DropWritesTests {
         await vault.bridge.shutdown()
     }
 
+    /// **A drag before an import.** A row dragged in the Inbox is placed in
+    /// every list that holds it, and this device placed it. A Context holding
+    /// it that has not imported its stored order yet still writes that order,
+    /// after the dragged row, rather than taking the drag for another
+    /// device's arrangement and deleting the order unwritten.
+    @Test
+    func aDragDoesNotStopAnotherListImportingItsOrder() async throws {
+        let vault = try await TestVault()
+        let browse = BrowseModel(bridge: vault.bridge)
+        await browse.createContext(name: "home", description: nil)
+        let home = try #require(browse.contexts.first { $0.name == "home" })
+        var ids: [EntityRef] = []
+        for title in ["One", "Two", "Three", "Four"] {
+            ids.append(try await vault.bridge.submit(.createTask(draft: draft(title))).entity)
+        }
+        #expect(await browse.fileTasks([ids[1], ids[2], ids[3]], intoContext: home.id))
+
+        let defaults = try #require(UserDefaults(suiteName: "sunrise-tests-\(UUID().uuidString)"))
+        defaults.set([ids[3], ids[2]], forKey: "list.order.context.\(home.id)")
+        let inbox = TaskListModel(
+            bridge: vault.bridge,
+            kind: .inbox,
+            orderImport: ListOrderImport(defaults: defaults)
+        )
+        await inbox.refresh()
+        let first = try #require(inbox.tasks.first).id
+        #expect(await inbox.reorder([ids[3]], before: first))
+        #expect(inbox.errorMessage == nil)
+        #expect(inbox.tasks.first?.id == ids[3])
+        #expect(ListOrderImport(defaults: defaults).placedHere.contains(ids[3]), "the drag was recorded")
+
+        let context = TaskListModel(
+            bridge: vault.bridge,
+            kind: .context(id: home.id, name: "home"),
+            orderImport: ListOrderImport(defaults: defaults)
+        )
+        await context.refresh()
+        #expect(
+            context.tasks.map(\.title) == ["Four", "Three", "Two"],
+            "the dragged row keeps its place and the stored order follows it"
+        )
+        #expect(
+            context.tasks.first { $0.id == ids[2] }?.sortOrder != nil,
+            "the Context's own order was written"
+        )
+        #expect(defaults.stringArray(forKey: "list.order.context.\(home.id)") == nil)
+        #expect(defaults.object(forKey: ListOrderImport.placedHereKey) == nil, "no stored order left")
+
+        await vault.bridge.shutdown()
+    }
+
+    /// A drag the core refuses placed nothing, so nothing is recorded as
+    /// placed here.
+    @Test
+    func aRefusedDragIsNotRecorded() async throws {
+        let vault = try await TestVault()
+        var ids: [EntityRef] = []
+        for title in ["One", "Two"] {
+            ids.append(try await vault.bridge.submit(.createTask(draft: draft(title))).entity)
+        }
+        let defaults = try #require(UserDefaults(suiteName: "sunrise-tests-\(UUID().uuidString)"))
+        defaults.set([ids[0]], forKey: "list.order.context.ctx_elsewhere")
+        let inbox = TaskListModel(
+            bridge: vault.bridge,
+            kind: .inbox,
+            orderImport: ListOrderImport(defaults: defaults)
+        )
+        await inbox.refresh()
+        let first = try #require(inbox.tasks.first).id
+        let last = try #require(inbox.tasks.last).id
+        // Deleted under the list, which has not re-read it yet.
+        _ = try await vault.bridge.submit(.deleteTask(id: last))
+
+        #expect(await inbox.reorder([last], before: first))
+        #expect(inbox.errorMessage != nil, "the refusal is reported")
+        #expect(ListOrderImport(defaults: defaults).placedHere.isEmpty)
+
+        await vault.bridge.shutdown()
+    }
+
     /// Today declines the drop rather than accepting a move it would lose on
     /// the next refresh.
     @Test
@@ -299,108 +408,32 @@ struct DropWritesTests {
 
         await vault.bridge.shutdown()
     }
-}
 
-/// Moving and resizing a block already on the grid — the third gap
-/// `parity-matrix.md` names.
-struct BlockDragTests {
-    private let day: Int64 = 1_772_409_600_000
-    private var dayEnd: Int64 { day + 24 * 3_600_000 }
-
-    private func apply(
-        _ mode: BlockDragMode,
-        from startMs: Int64,
-        to endMs: Int64,
-        by deltaMs: Int64,
-        snap: Int = 15
-    ) -> (startMs: Int64, endMs: Int64) {
-        BlockDrag.apply(
-            mode: mode,
-            startMs: startMs,
-            endMs: endMs,
-            deltaMs: deltaMs,
-            snapMinutes: snap,
-            dayStartMs: day,
-            dayEndMs: dayEnd
-        )
-    }
-
-    /// A moved block keeps its length. Dragging a floating hour an hour later
-    /// must not turn it into ninety minutes.
+    /// **Calendar block → Task.** A block dropped on a task row binds the
+    /// task; dropped again on the same row, now bound, it unbinds it.
     @Test
-    func movingKeepsTheLength() {
-        let start = day + 9 * 3_600_000
-        let moved = apply(.move, from: start, to: start + 3_600_000, by: 3_600_000)
-        #expect(moved.startMs == day + 10 * 3_600_000)
-        #expect(moved.endMs - moved.startMs == 3_600_000)
-    }
+    func aBlockDroppedOnATaskBindsItAndDroppedAgainUnbindsIt() async throws {
+        let vault = try await TestVault()
+        let calendar = CalendarModel(bridge: vault.bridge)
+        await calendar.refresh()
+        let start = calendar.dayStartMs(offset: 0) + 9 * 3_600_000
+        await calendar.createBlock(fromMs: start, toMs: start + 3_600_000,
+                                   title: "Deep work", kind: .zoned)
+        let block = try #require(calendar.rows.first).block.id
+        _ = try await vault.bridge.submit(.createTask(draft: draft("Write the memo")))
+        let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
+        await list.refresh()
 
-    /// The translation is snapped, at whatever the user set the grid to.
-    @Test
-    func aMoveSnapsToTheGrid() {
-        let start = day + 9 * 3_600_000
-        let nudged = apply(.move, from: start, to: start + 3_600_000, by: 8 * 60_000)
-        #expect(nudged.startMs == day + 9 * 3_600_000 + 15 * 60_000, "on a 15-minute grid, 8 rounds up")
+        await list.toggleBinding(try #require(list.tasks.first), block: block)
+        #expect(list.tasks.first?.blocks == [block])
+        await calendar.refresh()
+        #expect(calendar.rows.first?.taskTitles == ["Write the memo"])
 
-        let fine = apply(.move, from: start, to: start + 3_600_000, by: 8 * 60_000, snap: 5)
-        #expect(fine.startMs == day + 9 * 3_600_000 + 10 * 60_000, "on a 5-minute grid it lands on 10")
-    }
+        await list.toggleBinding(try #require(list.tasks.first), block: block)
+        #expect(list.tasks.first?.blocks.isEmpty == true)
+        await calendar.refresh()
+        #expect(calendar.rows.first?.block.tasks.isEmpty == true)
 
-    /// A block dragged off the bottom of the column stops at midnight with its
-    /// length intact — clamping the two ends separately is how a dragged block
-    /// arrives three minutes long.
-    @Test
-    func aBlockDraggedPastMidnightStopsAtItWithoutShrinking() {
-        let start = day + 23 * 3_600_000
-        let moved = apply(.move, from: start, to: start + 3_600_000, by: 5 * 3_600_000)
-        #expect(moved.endMs == dayEnd)
-        #expect(moved.endMs - moved.startMs == 3_600_000)
-    }
-
-    @Test
-    func aBlockDraggedAboveMidnightStopsAtTheTopOfTheDay() {
-        let start = day + 30 * 60_000
-        let moved = apply(.move, from: start, to: start + 3_600_000, by: -5 * 3_600_000)
-        #expect(moved.startMs == day)
-        #expect(moved.endMs - moved.startMs == 3_600_000)
-    }
-
-    /// A resize holds the start still. That is the whole difference between
-    /// the two gestures, and getting it wrong moves an appointment while the
-    /// user thought they were lengthening it.
-    @Test
-    func resizingHoldsTheStartAndMovesTheEnd() {
-        let start = day + 9 * 3_600_000
-        let stretched = apply(.resizeEnd, from: start, to: start + 3_600_000, by: 30 * 60_000)
-        #expect(stretched.startMs == start)
-        #expect(stretched.endMs == start + 90 * 60_000)
-    }
-
-    /// Dragged shorter than a snap step, a block stops at one step rather than
-    /// becoming a zero-length block the core would refuse and the grid could
-    /// not draw.
-    @Test
-    func aResizeNeverShortensPastOneSnapStep() {
-        let start = day + 9 * 3_600_000
-        let squashed = apply(.resizeEnd, from: start, to: start + 3_600_000, by: -5 * 3_600_000)
-        #expect(squashed.startMs == start)
-        #expect(squashed.endMs == start + 15 * 60_000)
-    }
-
-    @Test
-    func aResizeStopsAtMidnight() {
-        let start = day + 23 * 3_600_000
-        let stretched = apply(.resizeEnd, from: start, to: start + 30 * 60_000, by: 5 * 3_600_000)
-        #expect(stretched.endMs == dayEnd)
-    }
-
-    /// A drag of nothing changes nothing, so a click that wobbles two points
-    /// does not put a write on the undo stack.
-    @Test
-    func aZeroDragIsAZeroChange() {
-        let start = day + 9 * 3_600_000
-        let same = apply(.move, from: start, to: start + 3_600_000, by: 0)
-        #expect(same.startMs == start)
-        #expect(same.endMs == start + 3_600_000)
+        await vault.bridge.shutdown()
     }
 }

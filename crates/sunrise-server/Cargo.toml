@@ -74,10 +74,32 @@ sunrise-log = { workspace = true }
 # rolling windows and their limits — lives with the protocol it bounds, so the
 # relay and the spec read one set of constants.
 sunrise-pairing = { workspace = true }
-sunrise-storage = { workspace = true }
+# `BlobStore`, the chunk layout and atomic write the client vault keeps too.
+sunrise-private-file = { workspace = true }
+# The wait for SQLCipher to initialise before the store's first key (#521).
+# Not `sunrise-storage`, the client vault, which the relay does not open.
+sunrise-sqlcipher = { workspace = true }
 # Redacted trace export, off unless `[observability]` is written.
 sunrise-telemetry = { workspace = true }
 sunrise-wire-protocol = { workspace = true }
+# The Postgres backends a multi-node relay runs on (ADR-0062, #481): metadata,
+# sessions, the `LISTEN/NOTIFY` fan-out bus and the shared limiter. Inert unless
+# `[storage] backend = "postgres"`; the single-binary relay opens no connection.
+# `tokio-postgres` speaks the protocol natively on the runtime the server
+# already runs, rather than through `libpq` or a second async stack, and its
+# TLS is the `rustls` already in the tree (`store/postgres/tls.rs`).
+# `deadpool-postgres` is its pool: each `MetadataStore` method is one
+# transaction on one pooled connection.
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+deadpool-postgres = { version = "0.14", default-features = false, features = ["rt_tokio_1"] }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+# AWS Signature Version 4 for the S3-compatible blob backend (`blob/s3/sign.rs`,
+# #482): HMAC-SHA256 over SHA-256 digests. Both versions are already in the
+# lock through other members, and the requests ride the `hyper` client the
+# JWKS fetcher and APNs use, so the object store adds no SDK and no new crate.
+hmac = "0.12"
+sha2 = { workspace = true, features = ["std"] }
 # The private blob root a state with neither `blob_root` nor a database file
 # keeps for its lifetime (`state.rs`), so no two of them share a tree.
 tempfile = "3"

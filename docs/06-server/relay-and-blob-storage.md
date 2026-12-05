@@ -5,22 +5,24 @@ status: accepted
 # Relay and Blob Storage
 
 > **Implementation status.** The self-host single-binary path is built and is
-> the only one: one SQLite database (`store/` + `relay_log/`) and a
+> the default: one SQLite database (`store/` + `relay_log/`) and a
 > local-filesystem blob root (`api/blobs/` over the `BlobBackend` trait, whose
 > one implementation, `blob::fs::FsBlobs`, keeps chunks in
-> `sunrise_storage::BlobStore`). There is no Postgres, no object store, and no
-> pub/sub; the "managed" sections below describe a deployment that does not
-> exist. Sections that describe built behaviour are marked **(implemented)**.
+> `sunrise_private_file::BlobStore`). Several relay nodes over one Postgres database
+> are built as an opt-in (`store/postgres/`); there is no object store, and the
+> "managed" sections below describe a deployment that does not exist. Sections
+> that describe built behaviour are marked **(implemented)**.
 >
 > [ADR-0062](../11-adr/0062-relay-scale-out-storage-seam.md) is the design of
 > record for the scaled deployment: the four storage traits, the `LISTEN/NOTIFY`
-> fan-out, shared sessions, and the order they are built in. Three of the four
-> seams are built, each with its single-binary implementation only:
-> `MetadataStore` (`crates/sunrise-server/src/store/metadata.rs`, over SQLite),
-> `BlobBackend` (`crates/sunrise-server/src/blob/mod.rs`, over the filesystem)
-> and `SessionBackend` (`crates/sunrise-server/src/sync_session.rs`, the
-> in-process map). `FanoutBus` is not built, and neither are the Postgres and
-> S3 implementations.
+> fan-out, shared sessions, and the order they are built in. `MetadataStore`
+> (`crates/sunrise-server/src/store/metadata.rs`) and `SessionBackend`
+> (`crates/sunrise-server/src/sync_session.rs`) each have their SQLite or
+> in-process implementation and a Postgres one (`store/postgres/`), and the
+> fan-out bus is the hub's `LiveFeed` seam with its Postgres `LISTEN/NOTIFY`
+> implementation (`store/postgres/fanout.rs`). `BlobBackend`
+> (`crates/sunrise-server/src/blob/mod.rs`) has its filesystem implementation
+> and an S3-compatible one (`blob/s3/`, `[blobs] backend = "s3"`).
 
 ## Relay model
 
@@ -32,6 +34,45 @@ order, and drops a frame from the log only when a retention bound evicts it.
 The account half of the channel key is derived server-side from the verified
 token, never taken from the client, which is what makes cross-tenant
 subscription impossible rather than merely discouraged.
+
+### A second account reads through a viewer grant (implemented)
+
+One exception, and it is still never the client's word: a session may read
+**another account's** channel through a viewer grant
+([ADR-0074](../11-adr/0074-a-viewer-reads-a-shared-stream-through-a-relay-grant.md),
+[`api.md`](./api.md) §Viewer grants). The owner registers the grant on one of
+its Streams under a claim token; the first other account to present the token
+is bound to it; a subscription that names the grant is routed to
+`(account_key(owner), stream_id)` — the relay reads the owner from the grant
+row, not from the request. Replay, cursors, resume ids, gap reports and live
+fan-out are the same machinery on the owner's channel (`Session::channel`).
+
+- **Reads only.** `POST /sync/ops` always appends to the caller's own channel,
+  so a viewer's op never reaches the owner's.
+- **Checked three times.** At subscribe, when `GET /sync/events` opens, and on
+  every `device_recheck_ms` tick of an open stream. A grant withdrawn by either
+  party, expired, or gone with an erased account refuses the subscribe or ends
+  the stream with `RELAY_GRANT_REVOKED`.
+- **Not the confidentiality boundary.** The relay grant decides whom the relay
+  hands ciphertext and metadata to. What keeps contents from anyone is the
+  Stream key, sealed to the recipient's identity by the owner's device, and
+  the rotation that seals the next epoch to everyone but a revoked recipient.
+- **The owner's snapshot and blobs, through the same grant.**
+  `GET /snapshots/{stream_id}?grant=…` answers the owner's pin for that
+  Stream, so a viewer whose cursor fell behind retention resolves its
+  `SYNC_CURSOR_GAP` from it, and `GET /blobs/{blob_id}?grant=…` reads the
+  owner's blob tree (`account_key(owner)`), for the record and for the Stream's
+  attachments. The grant is checked first and refused with the same
+  `403 RELAY_GRANT_REVOKED` whatever the case, so neither read says which
+  grants exist or which blobs the owner holds. Blobs are filed by account and
+  content address, never by Stream, so a grant reaches the owner's blobs by
+  id: the id travels only inside sealed ops, and any other Stream's
+  ciphertext is under a key the viewer was never sealed
+  ([#1322](https://github.com/justin13888/Sunrise/issues/1322)).
+- **A publish wakes the viewers.** A fresh batch the owner publishes queues a
+  push wake for the account of every grant in force on that Stream, beside
+  the owner's own account, so a viewer's devices with no stream open learn of
+  it the way the owner's other devices do.
 
 ## Storage layout (managed — design target, not implemented)
 
@@ -51,7 +92,9 @@ subscription impossible rather than merely discouraged.
   SQLite database. Op frames are rows in `relay_frames`, not files: see the
   next section.
 - Blobs → local filesystem under the blob root, per account.
-- No S3, no Postgres, no Redis.
+- No S3, no Postgres, no Redis. The opt-in Postgres backend keeps the same
+  tables, in Postgres's dialect, under its own migration history
+  (`store/postgres/migrations.rs`).
 
 ### What the relay database actually holds (implemented)
 
@@ -91,7 +134,8 @@ it is under the database key at rest:
 | `account_delete_tokens.token_h` | BLAKE3 | of a pending deletion phrase; the phrase itself is never stored |
 | `blob_tombstones` | **raw ids** | blob key, stream id, publishing device and `seq` of the detaching op, as `DELETE /blobs/{blob_id}` named them |
 | `committed_blobs` | **raw ids** | per account, each readable blob's key and its ciphertext size, which `sunrise_blob_storage_bytes` sums |
-| `device_cursors` | **raw ids** | per device, stream and originating device, the `seq` it declared applied on `POST /sync/subscribe` |
+| `device_cursors` | **raw ids** | per device, stream and originating device, the `seq` it declared applied on `POST /sync/subscribe`; a Stream read through a viewer grant declares none |
+| `viewer_grants` | **raw ids**, account ids, a hash | per grant, its random id, the owning account, the owner's `stream_id`, the BLAKE3 of the claim token (never the token), the recipient account once claimed, the expiry, and when it was made and claimed: the sharing graph at account granularity (ADR-0074) |
 
 So the channel namespace is hashed and the routing ids inside it are not. The
 `id_h` truncation in `logging/mod.rs` is applied to **log output**, not to
@@ -136,13 +180,19 @@ how far along it is in `PRAGMA user_version`. On open, `Store::open`:
 | 0003 `account_and_blob_deletion` | Adds `accounts.delete_requested_at_ms` and the tables deletion keeps: `account_delete_tokens`, `blob_tombstones`, and `device_cursors` (the cursors each device declared on subscribe, which a tombstone's quorum reads). Each cascades from its account or device row. |
 | 0004 `relay_frames_n_ops` | Adds `relay_frames.n_ops`, the ops each stored frame carries, and counts them for the frames already stored by reading each frame's op list (the same depth the publish path reads; no envelope is opened). |
 | 0005 `committed_blobs` | Adds the committed-blob ledger, one row per readable blob with its size, cascading from its account. Created empty, because the blobs already committed live on the blob backend, which a migration cannot read; the maintenance pass backfills them from their manifests. |
+| 0006 `stream_snapshots` | Adds each Stream's pinned snapshot record (ADR-0068). |
+| 0007 `key_bundles` | Adds each account's pinned key bundle (ADR-0069). |
+| 0008 `recovery_across_rotation` | Adds each account's identity chain record and the checks left of its replaced recovery blobs (ADR-0070). |
+| 0009 `devices_revoked_by_key` | Adds `devices.revoked_by_key` and `devices.revoked_signed_at_ms`, who revoked a device and when they signed it (ADR-0056 §5). |
+| 0010 `viewer_grants` | Adds the relay viewer grants, cascading from both the owning and the recipient account (ADR-0074). Created empty. |
 
 A shipped migration is never edited: migration 0001 executes the tenants'
 `SCHEMA` constants, so those are frozen with it, and a test builds a database
 from a literal copy of the pre-versioning DDL, migrates it, and requires the
 same schema a fresh database gets. A schema change is a new entry with the next
-number. The list is `(id, name, step)` over one integer of state, which is what
-a Postgres backend would record in a one-row table to share the numbering.
+number. The Postgres backend keeps the same rules on a list of its own, its
+version in a one-row `schema_version` table; its numbers are not these
+(ADR-0062 §6).
 
 **The `synchronous = NORMAL` trade-off.** Under WAL, `NORMAL` syncs at
 checkpoints rather than at every commit. A crash of the server process loses
@@ -228,6 +278,8 @@ What `api/blobs/` does:
    <blob_root>/pending/<blake3(account_id)[..16] hex>/<upload_id>/,
    with the time it was opened beside the chunks.
 2. PUT /api/v1/blobs/<upload_id>/<i>   raw ciphertext chunk → 204
+     an upload_id with no pending area (never opened, finalized, or swept)
+     → 404 SYNC_OP_INVALID, and nothing is stored
 3. POST /api/v1/blobs/finalize { upload_id, content_hash, chunk_hashes }
      a. re-read every pending chunk from disk and re-hash it with BLAKE3;
         a chunk whose digest differs from the client's claim → 400 BLOB_HASH_MISMATCH,
@@ -266,8 +318,10 @@ step 3b before any commit.
 
 ## Op read path (on subscribe / catch-up — implemented)
 
-1. Receiver sends `Subscribe` with per-originating-device cursors.
-2. Server calls `Store::relay_replay_after` on the channel, which selects the retained
+1. Receiver sends `Subscribe` with per-originating-device cursors, and, for a
+   Stream it reads through a viewer grant, the grant.
+2. Server calls `Store::relay_replay_after` on the channel — the owner's, for a
+   granted Stream — which selects the retained
    frames whose heads are not already covered and reports a `CursorGap` for any
    device whose cursor sits below `relay_evicted.evicted_through`.
 3. Server streams the retained frames back verbatim; a gap becomes a typed
@@ -284,9 +338,10 @@ step 3b before any commit.
 - Blob chunks are written to a `.bin.tmp`, `sync_all`'d, then renamed into
   place, and the manifest is written last (unsynced), so an interrupted
   finalize leaves an invisible partial rather than a short read.
-- The Postgres/S3 durability rules below apply to the unbuilt managed
-  deployment: S3 PUT confirmed before ack (no async fire-and-forget); object
-  store SHOULD be configured for cross-AZ replication.
+- On an object store (`[blobs] backend = "s3"`) a chunk `PUT` is confirmed by
+  the store before the relay answers (no async fire-and-forget), and the
+  manifest is written last, as on the filesystem. The store SHOULD be
+  configured for cross-AZ replication.
 
 ## Retention
 
@@ -323,7 +378,8 @@ An item that fails is logged as `srv.maintenance.failed` and retried on the next
 pass. The rest of the pass continues. Compaction retention, op-metadata retention
 and audit retention have no implementation.
 
-There is no Postgres, so there is no `fsync = on` to check;
+The single-binary relay has no Postgres, so there is no `fsync = on` to check;
+a Postgres backend's durability settings are its operator's;
 `sunrise-server admin doctor` checks what applies instead (see
 [`self-hosting.md`](./self-hosting.md) §Testing the install). Relay durability is
 governed by the `synchronous = NORMAL` the server sets under WAL, described
@@ -347,18 +403,21 @@ The server sees: blob IDs, sizes, upload/download times, per-device access patte
 
 ## Failure modes
 
-Rows naming S3, Postgres or a push provider describe the unbuilt managed
-deployment. As built, every one of these failures is a local disk or SQLite
-failure: a write error on the relay log increments
+Rows naming a push provider describe the unbuilt managed deployment. On
+Postgres a failed statement or an exhausted pool is the retryable
+`503 RELAY_STORAGE_UNAVAILABLE` on a request and a retryable `closed` on a
+stream, and a node that loses its notice listener reconnects and re-reads every
+subscribed channel. On the single binary every one of these failures is a local
+disk or SQLite failure: a write error on the relay log increments
 `sunrise_relay_append_failed_total` and the frame is not retained, and a
 `rusqlite` error on a REST route becomes `500 FATAL_INTERNAL` with the
 underlying error deliberately not reflected to the caller.
 
 | Failure | Behavior |
 |---|---|
-| S3 outage during write | Op rejected with `RETRY_AFTER`; client retries via outbox |
-| S3 outage during read | Server returns a transient error to the relay subscriber; client retries |
-| Postgres outage | Hard failure for new connections; existing connections drained |
+| S3 outage during write | The blob request answers `503 RELAY_STORAGE_UNAVAILABLE` after at most 30 s per store request; the client retries the chunk or the finalize |
+| S3 outage during read | The blob download answers the same retryable `503`; `?deep=1` readiness fails its probe |
+| Postgres outage | Requests answer `503 RELAY_STORAGE_UNAVAILABLE`, which clients retry; open streams end with a retryable `closed` at their next store read; rate limits admit untracked and log `srv.store.failed` |
 | Push provider outage | Push degrades; clients still pull on next foreground |
 
 ## Self-host filesystem layout (implemented)

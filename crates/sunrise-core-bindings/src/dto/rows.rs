@@ -113,7 +113,7 @@ impl From<&ContextRow> for ContextListRow {
 ///
 /// See `sunrise_core::DeviceRow` for why the four flags are orthogonal facts
 /// rather than positions of one state: every pair is reachable in both
-/// combinations. No item-level `allow` for `struct_excessive_bools` here —
+/// combinations. The fifth, `revoked_by_authority`, refines `revoked`. No item-level `allow` for `struct_excessive_bools` here —
 /// `lib.rs` already allows it crate-wide, so a second one would be dead.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DeviceListRow {
@@ -180,6 +180,32 @@ pub struct DeviceListRow {
     /// otherwise indistinguishable from any other member. Word it as "joined
     /// after a device was removed".
     pub admitted_after_revocation: bool,
+    /// This device is revoked **by the account identity**: an authority row
+    /// names it at the register's last fold (ADR-0058 §7).
+    ///
+    /// The one revocation an ordinary device cannot unwind. Only the device
+    /// holding the identity that signed it can withdraw it, while that
+    /// identity is in force, and a rotation carries it forward. Every other revocation is ordinary: a later op can
+    /// take it back off the list (ADR-0041), which is what `readBounded`
+    /// without `revoked` looks like afterwards. Word the two differently, so a
+    /// user can tell which kind removed a device.
+    ///
+    /// A fact about the register, not about the row that won it: a later
+    /// ordinary revocation can win the row while this stays true.
+    /// `revokedByAuthority: true, revoked: false` cannot happen. Last and
+    /// defaulted, so the seam changes additively.
+    #[uniffi(default = false)]
+    pub revoked_by_authority: bool,
+    /// **This** device holds a live revocation of this row's device that it
+    /// may withdraw with `CoreCommand::WithdrawRevocation` (ADR-0056 §6).
+    ///
+    /// The only rows on which to offer "Withdraw revocation". A revocation
+    /// another device made is that device's to withdraw. One this device
+    /// signed as the account identity counts only while this device holds the
+    /// identity in force, which signs the withdrawal (ADR-0058 §6). Last and
+    /// defaulted, so the seam changes additively.
+    #[uniffi(default = false)]
+    pub withdrawable: bool,
 }
 
 impl From<&DeviceRow> for DeviceListRow {
@@ -192,6 +218,8 @@ impl From<&DeviceRow> for DeviceListRow {
             read_bounded,
             current,
             admitted_after_revocation,
+            revoked_by_authority,
+            withdrawable,
         } = d;
         Self {
             device_id: hex16(device_id),
@@ -202,6 +230,8 @@ impl From<&DeviceRow> for DeviceListRow {
             read_bounded: *read_bounded,
             current: *current,
             admitted_after_revocation: *admitted_after_revocation,
+            revoked_by_authority: *revoked_by_authority,
+            withdrawable: *withdrawable,
         }
     }
 }
@@ -322,6 +352,124 @@ pub struct CommandOutcome {
     /// for every command that writes no task.
     #[uniffi(default = [])]
     pub ordering_warnings: Vec<String>,
+    /// This `revokeDevice` was signed by the account identity, so it is an
+    /// **authority revocation** (ADR-0058 §7): only the
+    /// device holding that identity can withdraw it, while that identity is in
+    /// force.
+    ///
+    /// `false` for every other command, and for a revocation from a device
+    /// that does not hold the account's signing key, which is every device
+    /// admitted by pairing. That one is ordinary: it does everything ADR-0041
+    /// gives it and a later op can still unwind it, so a client must not
+    /// describe it as permanent.
+    #[uniffi(default = false)]
+    pub revoked_by_authority: bool,
+    /// The devices whose build must be updated before this device can revoke
+    /// by authority, as lowercase hex ids. Empty for every other command, and
+    /// for every revocation this device either signed or could never sign.
+    ///
+    /// Non-empty means this device holds the account's signing key and the
+    /// revocation went out ordinary only because these devices, which are not
+    /// revoked, do not advertise `core.revoke_authority`. The revocation was
+    /// not refused or delayed; a client names these devices so the user knows
+    /// what stands between them and one nothing can unwind.
+    #[uniffi(default = [])]
+    pub authority_awaits_update: Vec<String>,
+    /// What a `withdrawRevocation` did; `None` for every other command.
+    /// Last and defaulted, so the seam changes additively.
+    #[uniffi(default = None)]
+    pub withdrawal: Option<WithdrawalReport>,
+}
+
+/// Whether a withdrawal reinstated its device, and if not, why not
+/// (ADR-0056 §6). A client must not say "reinstated" over the first three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WithdrawalOutcomeKind {
+    /// This device holds no live revocation of the device: another device
+    /// made it, or this device made it as the account identity. Nothing was
+    /// emitted. That device withdraws it, or the device is paired again.
+    NotAuthor,
+    /// Another device's revocation is still live, so the device stays
+    /// revoked until that device withdraws too.
+    StillClaimed,
+    /// The revocation rotated the account identity away from the device, so
+    /// it must be paired again.
+    RepairRequired,
+    /// The device is a current member again.
+    Reinstated,
+}
+
+impl From<sunrise_core::WithdrawalOutcome> for WithdrawalOutcomeKind {
+    fn from(o: sunrise_core::WithdrawalOutcome) -> Self {
+        match o {
+            sunrise_core::WithdrawalOutcome::NotAuthor => Self::NotAuthor,
+            sunrise_core::WithdrawalOutcome::StillClaimed => Self::StillClaimed,
+            sunrise_core::WithdrawalOutcome::RepairRequired => Self::RepairRequired,
+            sunrise_core::WithdrawalOutcome::Reinstated => Self::Reinstated,
+        }
+    }
+}
+
+/// Where the relay's half of a withdrawn revocation stands for one device
+/// (ADR-0056 §5). See `sunrise_core::RelayReinstatement`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RelayReinstatementKind {
+    /// Nothing is owed to the relay: no reinstatement was queued, the relay
+    /// accepted it, or the device is revoked again.
+    Clear,
+    /// Queued for the next session; until then a relay that was told of the
+    /// revocation still refuses the device.
+    Pending,
+    /// The relay refused it the last time it was asked: it recorded another
+    /// device as the revoker. The device must be paired again, unless that
+    /// revoker withdraws too; each session asks the relay again, and this
+    /// becomes `Clear` once it accepts the device.
+    Refused,
+}
+
+impl From<sunrise_core::RelayReinstatement> for RelayReinstatementKind {
+    fn from(r: sunrise_core::RelayReinstatement) -> Self {
+        match r {
+            sunrise_core::RelayReinstatement::Clear => Self::Clear,
+            sunrise_core::RelayReinstatement::Pending => Self::Pending,
+            sunrise_core::RelayReinstatement::Refused => Self::Refused,
+        }
+    }
+}
+
+/// What `withdrawRevocation` did. See `sunrise_core::Withdrawal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct WithdrawalReport {
+    /// Whether the device is back, and if not, why not.
+    pub outcome: WithdrawalOutcomeKind,
+    /// Whether this device released the device's read bound, so it is sent
+    /// keys again.
+    pub read_bound_released: bool,
+    /// How many keys this device sent it, including the keys minted while it
+    /// was revoked. A client says so: the device can read what was written
+    /// while it was out.
+    pub keys_resent: u32,
+    /// Whether this device's unsent telling of the relay was cancelled.
+    /// `false` means the relay may already refuse the device, and nothing yet
+    /// tells it otherwise: say the device may need pairing again.
+    pub relay_intent_cancelled: bool,
+}
+
+impl From<&sunrise_core::Withdrawal> for WithdrawalReport {
+    fn from(w: &sunrise_core::Withdrawal) -> Self {
+        let sunrise_core::Withdrawal {
+            outcome,
+            read_bound_released,
+            keys_resent,
+            relay_intent_cancelled,
+        } = w;
+        Self {
+            outcome: (*outcome).into(),
+            read_bound_released: *read_bound_released,
+            keys_resent: *keys_resent,
+            relay_intent_cancelled: *relay_intent_cancelled,
+        }
+    }
 }
 
 impl From<&CommandResult> for CommandOutcome {
@@ -336,6 +484,12 @@ impl From<&CommandResult> for CommandOutcome {
             unrotated_streams,
             revocation_gated,
             revocation_unwound,
+            revoked_by_authority,
+            authority_awaits_update,
+            withdrawal,
+            // What the core publishes on its change stream, which the seam
+            // relays from there rather than from the result.
+            events: _,
         } = r;
         Self {
             entity: *entity,
@@ -350,6 +504,9 @@ impl From<&CommandResult> for CommandOutcome {
                 .iter()
                 .map(|w| w.as_str().to_owned())
                 .collect(),
+            revoked_by_authority: *revoked_by_authority,
+            authority_awaits_update: authority_awaits_update.clone(),
+            withdrawal: withdrawal.as_ref().map(WithdrawalReport::from),
         }
     }
 }

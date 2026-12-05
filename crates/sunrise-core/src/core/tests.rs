@@ -776,9 +776,13 @@ async fn create_and_delete_commands_publish_the_right_change_event() {
         .entity;
     assert!(matches!(next(&mut events).await, DomainEvent::Created(id) if id == block));
 
-    core.submit(Command::BindTask { block, task })
-        .await
-        .unwrap();
+    core.submit(Command::BindTask {
+        block,
+        task,
+        occurrence: None,
+    })
+    .await
+    .unwrap();
     assert!(matches!(next(&mut events).await, DomainEvent::Updated(id) if id == block));
 
     let attachment = core
@@ -804,7 +808,12 @@ async fn create_and_delete_commands_publish_the_right_change_event() {
     core.submit(Command::DetachFile(attachment)).await.unwrap();
     assert!(matches!(next(&mut events).await, DomainEvent::Deleted(id) if id == attachment));
 
-    core.submit(Command::DeleteBlock(block)).await.unwrap();
+    core.submit(Command::DeleteBlock {
+        id: block,
+        scope: sunrise_domain::EditScope::All,
+    })
+    .await
+    .unwrap();
     assert!(matches!(next(&mut events).await, DomainEvent::Deleted(id) if id == block));
 
     core.close().await.unwrap();
@@ -1075,6 +1084,61 @@ async fn routine_timer_materializes_past_the_launch_horizon() {
         count(&core) > at_launch,
         "the periodic timer must extend the horizon; had {at_launch}, still {} after ticks",
         count(&core)
+    );
+    core.shutdown().await;
+}
+
+/// A capture reads the clock through the whole range: in the last second of
+/// year 9999 "today" is that day, not 1970 (#1280).
+#[tokio::test]
+async fn capture_reads_the_last_second_of_the_range() {
+    const LAST: u64 = 253_402_207_200_500;
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock(PLMutex::new(LAST)));
+    let core = Core::open(
+        CoreConfig::with_clock(
+            dir.path().to_path_buf(),
+            "0.1.0+test",
+            clock as Arc<dyn crate::config::Clock>,
+            seeded_rng(),
+        ),
+        unlock(),
+    )
+    .await
+    .unwrap();
+    let tz = jiff::tz::TimeZone::UTC;
+    let c = core.capture("Ship it ^today", &tz).await.unwrap();
+    let planned = c.draft.planned_at.expect("today resolves");
+    assert_eq!(planned.day_in(&tz), Some(jiff::civil::date(9999, 12, 30)));
+}
+
+/// A zone report reads "now" through the whole range: at the last second of
+/// year 9999 two zones that differ in 1970 but agree in 9999 are the same
+/// zone. Read at the epoch instead (the old fallback), they would differ and
+/// `changed` would be true (#1280).
+#[tokio::test]
+async fn zone_report_compares_the_zones_at_the_last_second_of_the_range() {
+    const LAST: u64 = 253_402_207_200_500;
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock(PLMutex::new(LAST)));
+    let core = Core::open(
+        CoreConfig::with_clock(
+            dir.path().to_path_buf(),
+            "0.1.0+test",
+            clock as Arc<dyn crate::config::Clock>,
+            seeded_rng(),
+        ),
+        unlock(),
+    )
+    .await
+    .unwrap();
+    core.on_time_zone_changed("America/Indiana/Indianapolis")
+        .unwrap();
+    let report = core.on_time_zone_changed("America/New_York").unwrap();
+    assert_eq!(report.previous, "America/Indiana/Indianapolis");
+    assert!(
+        !report.changed,
+        "Indianapolis and New York agree in 9999, though not in 1970"
     );
     core.shutdown().await;
 }
@@ -1578,6 +1642,80 @@ async fn reporting_a_time_zone_moves_the_readers_zone_and_writes_nothing() {
     core.close().await.unwrap();
 }
 
+/// #333: a zone change re-evaluates the hard scheduling constraints of the
+/// open planned tasks in the new zone and flags the ones that now break one,
+/// without moving or rewriting anything. A floating plan inside a window
+/// that wraps midnight holds in every zone; an instant plan that held in UTC
+/// falls outside it in Kolkata, and holds again once the reader is back.
+#[tokio::test]
+async fn a_zone_change_flags_open_plans_that_now_break_a_hard_window() {
+    use sunrise_domain::{
+        ConstraintSeverity, ScheduleConstraint, SunriseTime, TaskDraft, TaskPatch, TaskState,
+        TimeOfDayRange, WeekdaySet,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    // 22:00–02:00, wrapping midnight.
+    let night = ScheduleConstraint {
+        time_of_day: Some(TimeOfDayRange::new(
+            jiff::civil::time(22, 0, 0, 0),
+            jiff::civil::time(2, 0, 0, 0),
+        )),
+        days_of_week: WeekdaySet::new(),
+        date_range: None,
+        at_place: Vec::new(),
+        severity: ConstraintSeverity::Hard,
+        unknown: sunrise_domain::Unknowns::new(),
+    };
+    let late = jiff::civil::date(2023, 11, 15).at(23, 0, 0, 0);
+    let instant = SunriseTime::instant(jiff::tz::TimeZone::UTC.to_zoned(late).unwrap().timestamp());
+    let mut ids = Vec::new();
+    for (title, at) in [
+        ("floats", SunriseTime::floating(late)),
+        ("pinned", instant.clone()),
+        ("finished", instant),
+    ] {
+        let id = core
+            .submit(Command::CreateTask(TaskDraft {
+                title: title.into(),
+                planned_at: Some(at),
+                scheduling_constraints: vec![night.clone()],
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .entity;
+        ids.push(id);
+    }
+    core.submit(Command::UpdateTask {
+        id: ids[2],
+        patch: TaskPatch {
+            state: Some(TaskState::Done),
+            ..Default::default()
+        },
+    })
+    .await
+    .unwrap();
+    let before = vault_footprint(&core);
+
+    // 23:00 UTC is 04:30 the next morning in Kolkata.
+    let abroad = core.on_time_zone_changed("Asia/Kolkata").unwrap();
+    assert!(abroad.changed);
+    assert_eq!(
+        abroad.hard_violations,
+        vec![ids[1]],
+        "only the open instant plan breaks the window; a done task is not flagged"
+    );
+    assert_eq!(vault_footprint(&core), before, "flagged, never moved");
+
+    let home = core.on_time_zone_changed("UTC").unwrap();
+    assert!(home.changed);
+    assert!(home.hard_violations.is_empty(), "{home:?}");
+
+    core.close().await.unwrap();
+}
+
 /// The first report of the zone the injected clock already names, under
 /// another spelling, is no change: a vault open must not count as a zone
 /// change, nor ask for a notification, on every launch.
@@ -1600,3 +1738,24 @@ async fn the_first_report_of_the_clocks_zone_under_another_name_is_no_change() {
 /// Every public storage method after `Core::close`.
 #[cfg(test)]
 mod closed;
+
+/// Presence at a Place, which reaches no storage at all.
+#[cfg(test)]
+mod place;
+
+/// The planner's preview cache (#343).
+#[cfg(test)]
+mod planner;
+
+/// Sharing a Stream with another account, and opening what it sent.
+#[cfg(test)]
+mod share;
+
+/// Reading a shared Stream as its recipient (ADR-0076).
+#[cfg(test)]
+mod shared_read;
+
+/// Applying a shared Stream in a replica of the recipient's own (ADR-0076
+/// §3 and §4).
+#[cfg(test)]
+mod shared_replica;

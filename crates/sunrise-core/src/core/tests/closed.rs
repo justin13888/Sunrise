@@ -150,6 +150,10 @@ async fn keys_and_capture_refuse(core: &Core, joiner: &sunrise_pairing::PairingJ
         core.relay_revocation_pending(&[9; 16]),
     );
     refused(
+        "relay_reinstatement_pending",
+        core.relay_reinstatement_pending(&[9; 16]),
+    );
+    refused(
         "capture",
         core.capture("Call mum #home", &jiff::tz::TimeZone::UTC)
             .await,
@@ -192,6 +196,52 @@ async fn the_old_checks_refuse(core: &Core, task: EntityRef) {
     );
     refused("apply_key_bundle", core.apply_key_bundle(b"x"));
     refused("seed_identity_chain", core.seed_identity_chain(b"x"));
+    refused(
+        "share_stream",
+        core.share_stream(
+            EntityRef::new(sunrise_id::EntityKind::Stream, [7; 16]),
+            &[1; 32],
+            [2; 32],
+            None,
+        ),
+    );
+    refused("open_share_grant", core.open_share_grant(&[1; 32], b"x"));
+    let shared = EntityRef::new(sunrise_id::EntityKind::Stream, [7; 16]);
+    refused("revoke_share", core.revoke_share(shared, [3; 16]));
+    refused(
+        "record_share_decline",
+        core.record_share_decline(shared, [3; 16]),
+    );
+    refused("stream_shares", core.stream_shares(shared));
+    refused("ended_stream_shares", core.ended_stream_shares(shared));
+    refused("accept_share", core.accept_share(&[1; 32], b"x", [4; 16]));
+    refused("held_shares", core.held_shares());
+    refused("drop_held_share", core.drop_held_share([3; 16], [7; 16]));
+    refused(
+        "record_share_relay_grant",
+        core.record_share_relay_grant(shared, [3; 16], [4; 16]),
+    );
+    refused(
+        "share_relay_grants",
+        core.share_relay_grants(shared, [3; 16]),
+    );
+    refused(
+        "forget_share_relay_grant",
+        core.forget_share_relay_grant(shared, [3; 16], [4; 16]),
+    );
+    refused(
+        "apply_shared_envelope",
+        core.apply_shared_envelope([3; 16], [7; 16], b"x"),
+    );
+    refused("accepted_streams", core.accepted_streams());
+    refused(
+        "shared_stream_tasks",
+        core.shared_stream_tasks([3; 16], [7; 16]),
+    );
+    refused(
+        "record_shared_grant_revoked",
+        core.record_shared_grant_revoked([3; 16], [7; 16]),
+    );
     refused("deadline_candidates", core.deadline_candidates());
     refused("security_events", core.security_events());
     refused("oldest_unacked_ms", core.oldest_unacked_ms());

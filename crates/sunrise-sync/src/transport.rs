@@ -67,6 +67,30 @@ pub enum RevokeOutcome {
     Unknown,
 }
 
+/// What the relay said about a reinstatement it was asked to make
+/// (ADR-0056 §5).
+///
+/// Three arms, because each is a different thing to tell the user. Only the
+/// first means the relay accepts the device again; the second is terminal and
+/// is the case where the device must be paired again; the third is terminal
+/// and says nothing about whether the relay accepts the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReinstateOutcome {
+    /// The relay accepts the device again: it reinstated the rows this device
+    /// revoked, or a row carrying the id was already active (a retry of a
+    /// reinstatement that landed answers this too).
+    Reinstated,
+    /// Every row carrying the id is revoked and this device is not recorded as
+    /// the revoker of any of them: another device revoked it, or the
+    /// revocation was unsigned or predates the relay recording revokers. The
+    /// relay keeps refusing the device; pairing it again is the remedy.
+    NotRevoker,
+    /// The relay holds no row carrying that vault id. Terminal, and not
+    /// success: a device that registered before it sent a `vault_device_id`
+    /// has a row this vault cannot name.
+    Unknown,
+}
+
 /// What the relay committed a finalized blob as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlobCommit {
@@ -178,6 +202,23 @@ pub trait Transport: Send + Sync {
         Err(TransportError::Unsupported)
     }
 
+    /// Ask the relay to accept `device_id` again, on this device's word as the
+    /// one that revoked it (ADR-0056 §5).
+    ///
+    /// The inverse of [`Transport::revoke_device`], addressed the same way by
+    /// the **vault-side** id, and out-of-band for the same reason. The relay
+    /// accepts it only from the device it recorded as the revoker, and only
+    /// signed, so a transport with no device binding hears
+    /// [`ReinstateOutcome::NotRevoker`].
+    ///
+    /// Defaulted to [`TransportError::Unsupported`] as `revoke_device` is.
+    async fn reinstate_device(
+        &mut self,
+        _device_id: [u8; 16],
+    ) -> Result<ReinstateOutcome, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
     /// `POST /api/v1/blobs/init`: reserve an upload id for `chunk_count` chunks
     /// totalling `size_bytes` of ciphertext, under `stream_id`.
     ///
@@ -240,6 +281,21 @@ pub trait Transport: Send + Sync {
         Err(TransportError::Unsupported)
     }
 
+    /// `GET /api/v1/blobs/{blob_id}?grant=`: [`Transport::blob_fetch`] of a
+    /// blob in a Stream another account shared with this one, read through
+    /// the viewer grant `grant` this account claimed for it (ADR-0074). The
+    /// relay serves it from the account that registered the grant.
+    ///
+    /// `Ok(None)` as for [`Transport::blob_fetch`]. A grant not in force for
+    /// this account is `RELAY_GRANT_REVOKED`.
+    async fn blob_fetch_granted(
+        &mut self,
+        _blob_id: &[u8; 16],
+        _grant: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
     /// `GET /api/v1/snapshots/{stream_id}`: the stream's pinned snapshot
     /// record, or `Ok(None)` when the relay holds none.
     ///
@@ -249,6 +305,22 @@ pub trait Transport: Send + Sync {
     async fn snapshot_latest(
         &mut self,
         _stream_id: &[u8; 16],
+    ) -> Result<Option<SnapshotPin>, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
+    /// `GET /api/v1/snapshots/{stream_id}?grant=`: the snapshot record the
+    /// owner of a Stream shared with this account pinned for it, read through
+    /// the viewer grant `grant` this account claimed (ADR-0074 §6). The pin
+    /// names a blob of the owner's, which [`Transport::blob_fetch_granted`]
+    /// reads under the same grant.
+    ///
+    /// `Ok(None)` when the owner pins none. A grant not in force for this
+    /// account and Stream is `RELAY_GRANT_REVOKED`.
+    async fn snapshot_latest_granted(
+        &mut self,
+        _stream_id: &[u8; 16],
+        _grant: &[u8; 16],
     ) -> Result<Option<SnapshotPin>, TransportError> {
         Err(TransportError::Unsupported)
     }
@@ -421,6 +493,20 @@ mod tests {
                 Err(TransportError::Unsupported)
             ),
             "`Ok(None)` here would read as 'the relay does not hold it' about a relay that was never asked"
+        );
+        assert!(
+            matches!(
+                t.blob_fetch_granted(&[0u8; 16], &[1u8; 16]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "a shared blob a loopback said was absent would be one no owner's relay was asked for"
+        );
+        assert!(
+            matches!(
+                t.snapshot_latest_granted(&[0u8; 16], &[1u8; 16]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "`Ok(None)` here would read as 'the owner pins no snapshot' about a relay that was never asked"
         );
     }
 }

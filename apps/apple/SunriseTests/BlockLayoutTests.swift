@@ -17,7 +17,13 @@ struct BlockLayoutTests {
         Self.dayStart + Int64(hour) * 3_600_000 + Int64(minute) * 60_000
     }
 
-    private func row(_ id: String, _ from: Int64, _ to: Int64, title: String? = nil) -> BlockGridRow {
+    private func row(
+        _ id: String,
+        _ from: Int64,
+        _ to: Int64,
+        title: String? = nil,
+        occurrence: String? = nil
+    ) -> BlockGridRow {
         BlockGridRow(
             block: BlockItem(
                 id: "blk_\(id)",
@@ -32,8 +38,52 @@ struct BlockLayoutTests {
                 deleted: false
             ),
             title: title,
-            taskTitles: []
+            taskTitles: [],
+            occurrenceKey: occurrence
         )
+    }
+
+    /// **A repeating block is drawn on every day it occurs.** The week query
+    /// returns one row per occurrence, all with the block's id; keyed by the
+    /// id alone, the grid's `ForEach` would hold seven chips with one
+    /// identity and draw whichever it kept.
+    @Test
+    func everyEventOfARepeatingBlockIsItsOwnChip() {
+        let day: Int64 = 86_400_000
+        let week = (0..<7).map { offset in
+            row(
+                "daily",
+                at(9) + Int64(offset) * day,
+                at(10) + Int64(offset) * day,
+                occurrence: "2026-03-0\(4 + offset)T09:00"
+            )
+        }
+        let whole = BlockLayout.place(
+            rows: week,
+            fromMs: Self.dayStart,
+            toMs: Self.dayStart + 7 * day,
+            timeZone: Self.tz
+        )
+        #expect(whole.count == 7)
+        #expect(Set(whole.map(\.id)).count == 7, "one identity per event")
+        #expect(Set(whole.map(\.blockId)) == ["blk_daily"], "one block behind them")
+        for offset in 0..<7 {
+            let from = Self.dayStart + Int64(offset) * day
+            let placed = BlockLayout.place(
+                rows: week, fromMs: from, toMs: from + day, timeZone: Self.tz
+            )
+            #expect(placed.count == 1, "day \(offset) draws its own event")
+            #expect(placed.first?.startMs == at(9) + Int64(offset) * day)
+            #expect(placed.first?.row.occurrenceKey == "2026-03-0\(4 + offset)T09:00")
+        }
+    }
+
+    /// A block that does not recur keeps its id as its key, so nothing that
+    /// already keyed a chip by its block moves.
+    @Test
+    func aOneOffBlockIsKeyedByItsId() {
+        #expect(row("a", at(9), at(10)).gridKey == "blk_a")
+        #expect(row("a", at(9), at(10), occurrence: "2026-03-04T09:00").gridKey == "blk_a@2026-03-04T09:00")
     }
 
     private func place(_ rows: [BlockGridRow]) -> [PlacedBlock] {
@@ -155,5 +205,93 @@ struct BlockLayoutTests {
                              dayStartMs: halfHourZone)
                 == halfHourZone + 9 * 3_600_000
         )
+    }
+
+    // MARK: - Timed tasks
+
+    private func task(_ id: String, at start: Int64?, estimateS: UInt64? = nil) -> TaskItem {
+        Fixture.task(id: "tsk_\(id)", estimateS: estimateS, scheduledAt: start.map { .instant(at: $0) })
+    }
+
+    private func placeTasks(_ tasks: [TaskItem]) -> [PlacedTask] {
+        BlockLayout.placeTasks(
+            tasks,
+            defaultDurationS: 30 * 60,
+            fromMs: Self.dayStart,
+            toMs: Self.dayStart + 86_400_000,
+            timeZone: Self.tz
+        )
+    }
+
+    /// A timed task is drawn as long as the planner's slot for it: its
+    /// estimate, or the default duration when it has none.
+    @Test
+    func aTimedTaskSpansItsEstimateOrTheDefault() {
+        let placed = placeTasks([
+            task("a", at: at(9), estimateS: 90 * 60),
+            task("b", at: at(14))
+        ])
+        #expect(placed.map(\.id) == ["tsk_a", "tsk_b"])
+        #expect(placed.map(\.startMs) == [at(9), at(14)])
+        #expect(placed.map(\.endMs) == [at(10, 30), at(14, 30)])
+    }
+
+    /// A task with no plan, or an all-day one, has no time to sit at on a
+    /// time grid, and a task planned for another day is not on this one.
+    @Test
+    func onlyTasksTimedOnTheDayArePlaced() {
+        let allDay = Fixture.task(id: "tsk_c", scheduledAt: .allDay(date: "2026-03-04"))
+        let placed = placeTasks([
+            task("a", at: nil),
+            task("b", at: at(9) + 86_400_000),
+            allDay,
+            task("d", at: at(8))
+        ])
+        #expect(placed.map(\.id) == ["tsk_d"])
+    }
+
+    /// Two tasks that overlap share the task track's width, as two blocks
+    /// share the column's; one running past midnight is clamped to the day.
+    @Test
+    func overlappingTasksShareTheTrackAndALateOneIsClamped() {
+        let placed = placeTasks([
+            task("a", at: at(9), estimateS: 3_600),
+            task("b", at: at(9, 30)),
+            task("c", at: at(23, 45), estimateS: 3_600)
+        ])
+        #expect(placed.map(\.lane) == [0, 1, 0])
+        #expect(placed.map(\.laneCount) == [2, 2, 1])
+        #expect(placed.last?.endMs == Self.dayStart + 86_400_000)
+    }
+
+    /// A task estimated past a week is drawn for seven days, the slot the
+    /// planner gives it (`planner/world.rs`), so it ends seven days after it
+    /// starts and is gone from the eighth day's column.
+    @Test
+    func aTaskIsDrawnNoLongerThanThePlannersSevenDaySlot() {
+        let day: Int64 = 86_400_000
+        let long = task("a", at: at(9) - 7 * day, estimateS: 30 * 86_400)
+        #expect(placeTasks([long]).first?.endMs == at(9))
+        #expect(placeTasks([task("b", at: at(9) - 8 * day, estimateS: 30 * 86_400)]).isEmpty)
+    }
+
+    /// A task's ghost is drawn in the task track, a block's beside it.
+    @Test
+    func aGhostKnowsWhetherItIsATask() {
+        let task = PlanGhost(item: "tsk_a", role: .subject, before: nil, after: nil, severity: nil)
+        let block = PlanGhost(item: "blk_a", role: .rippled, before: nil, after: nil, severity: nil)
+        #expect(task.isTask)
+        #expect(!block.isTask)
+        let track = TaskTrack(width: 100, shown: true)
+        #expect(track.x(of: task) == 60 && track.width(of: task) == 40)
+        #expect(track.x(of: block) == 0 && track.width(of: block) == 60)
+    }
+
+    /// A column with no task gives its blocks all of its width.
+    @Test
+    func aColumnWithNoTaskKeepsItsWholeWidthForBlocks() {
+        let track = TaskTrack(width: 100, shown: false)
+        #expect(track.blockWidth == 100)
+        #expect(track.taskWidth == 0)
     }
 }

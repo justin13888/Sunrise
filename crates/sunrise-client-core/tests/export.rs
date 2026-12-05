@@ -146,6 +146,36 @@ async fn seed(core: &Core) {
     }))
     .await
     .unwrap();
+    seed_place(core).await;
+    seed_shift(core).await;
+}
+
+/// One context shift, so `entities/shift.jsonl` has a row.
+async fn seed_shift(core: &Core) {
+    core.submit(Command::CreateShift(sunrise_domain::ShiftDraft {
+        name: "Travel: Tokyo".into(),
+        starts_at: None,
+        ends_at: None,
+        zone: Some("Asia/Tokyo".into()),
+        place: None,
+        primary_streams: std::collections::BTreeSet::new(),
+        primary_contexts: std::collections::BTreeSet::new(),
+    }))
+    .await
+    .unwrap();
+}
+
+/// One place, so `entities/place.jsonl` has a row.
+async fn seed_place(core: &Core) {
+    core.submit(Command::CreatePlace(sunrise_domain::PlaceDraft {
+        name: "Gym".into(),
+        lat_e7: 437_000_000,
+        lon_e7: -794_000_000,
+        radius_m: 150,
+        address_label: None,
+    }))
+    .await
+    .unwrap();
 }
 
 /// Every file under `dir`, by `/`-separated relative path.

@@ -77,6 +77,12 @@
 //! is rolled back and tried again at the next open. Its progress is logged
 //! every [`PROGRESS_EVERY`] ops.
 //!
+//! A share's replica (ADR-0076 §3) is rebuilt the same way the first time it
+//! is opened, by [`Engine::rebuild_if_stale_with`] under
+//! [`LogKeys::Share`]: its log opens under the writers the share's reader
+//! believes and the keys held for the share, never the account's devices or
+//! Stream keys.
+//!
 //! [`TABLE_CLASSES`] classifies every table in the schema. A test fails when
 //! a migration adds a table it does not classify, or when the registry
 //! projects an entity to a table it does not call a projection.
@@ -92,12 +98,11 @@ use super::merge::{
     check_patch, dump_compacted_base, join_stream_state, PatchProblem, Stamp, FOLD_V,
 };
 use super::snapshot::in_tx;
-use super::{Engine, EngineError};
+use super::{Engine, EngineError, LogKeys};
 use crate::bytes::hex_short;
 use crate::inner_op::{decode_inner_op, InnerOp};
 use rusqlite::{params, OptionalExtension, Transaction};
 use sunrise_crypto::decode_envelope;
-use sunrise_crypto::op_envelope::open_envelope;
 use sunrise_id::registry::{Merge, ENTITIES};
 use sunrise_storage::Db;
 
@@ -160,6 +165,8 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("attachments", Projection),
         ("preferences", Projection),
         ("saved_views", Projection),
+        ("places", Projection),
+        ("shifts", Projection),
         ("focus_sessions", Projection),
         ("focus_session_ends", Projection),
         ("focus_interruptions", Projection),
@@ -193,8 +200,24 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("device_revoke_ops", Source),
         ("device_read_bounds", Source),
         ("relay_revocation_intents", Source),
+        ("relay_reinstatement_intents", Source),
         ("vault_required_features", Source),
         ("device_features", Source),
+        // The keys accepted shares sealed to this account, and the relay
+        // grant ids this device registered for its own shares: no op
+        // carries either.
+        ("held_share_keys", Source),
+        ("share_relay_grants", Source),
+        // Every Stream a share grant in the log named: a control-op fold the
+        // entity refold never writes, so a rebuild must not clear it.
+        ("share_named_streams", Source),
+        // What this account believes about each shared Stream it reads, and
+        // the envelopes of one still waiting: read off the owner's channel,
+        // never this account's op log.
+        ("shared_stream_readers", Source),
+        ("shared_stream_identities", Source),
+        ("shared_stream_writers", Source),
+        ("shared_stream_pending", Source),
         // Local-only state no op carries.
         ("device_preferences", Source),
         ("notes", Source),
@@ -203,6 +226,9 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("blob_fetches", Source),
         ("blob_cache", Source),
         ("blob_cache_backfill", Source),
+        // The inverse of each planner commit, which `plan_undo` reads.
+        ("planner_commits", Source),
+        ("planner_commit_fields", Source),
         // How the full-text indexes were built: their tokenizer, which a
         // rebuild keeps, and any re-index under way, which it abandons.
         ("search_meta", Source),
@@ -332,6 +358,20 @@ impl Engine {
     /// failures. Either way the transaction rolls back and the projection is
     /// as it was.
     pub fn rebuild_projection(&self, db: &mut Db) -> Result<RebuildReport, EngineError> {
+        self.rebuild_projection_with(db, LogKeys::Account)
+    }
+
+    /// [`Self::rebuild_projection`] of a vault whose log opens under `keys`:
+    /// the account's own, or a share's replica, whose ops open under the
+    /// share's writers and held keys and never the account's (ADR-0076 §3).
+    ///
+    /// # Errors
+    /// As [`Self::rebuild_projection`].
+    pub(crate) fn rebuild_projection_with(
+        &self,
+        db: &mut Db,
+        keys: LogKeys<'_>,
+    ) -> Result<RebuildReport, EngineError> {
         // The whole refold is one transaction, and every page it dirties
         // stays dirty until the commit. Past the default page cache SQLite
         // spills them to the WAL mid-transaction, encrypting each, and reads
@@ -343,7 +383,7 @@ impl Engine {
             .execute_batch(&format!("PRAGMA cache_size = {REBUILD_CACHE_KIB}"))?;
         let now_ms = self.clock.now_ms();
         let result = in_tx(db, |tx| {
-            let report = self.rebuild_in(tx)?;
+            let report = self.rebuild_in(tx, keys)?;
             tx.execute(
                 "INSERT INTO projection_rebuild (id, fold_v, done_at_ms) VALUES (1, ?1, ?2)
                  ON CONFLICT (id) DO UPDATE SET
@@ -385,6 +425,21 @@ impl Engine {
         &self,
         db: &mut Db,
     ) -> Result<Option<RebuildReport>, EngineError> {
+        self.rebuild_if_stale_with(db, LogKeys::Account)
+    }
+
+    /// [`Self::rebuild_if_stale`] of a vault whose log opens under `keys`, as
+    /// [`Self::rebuild_projection_with`] takes them: a share's replica is
+    /// rebuilt under its own keys the first time a build whose fold differs
+    /// opens it.
+    ///
+    /// # Errors
+    /// As [`Self::rebuild_if_stale`].
+    pub(crate) fn rebuild_if_stale_with(
+        &self,
+        db: &mut Db,
+        keys: LogKeys<'_>,
+    ) -> Result<Option<RebuildReport>, EngineError> {
         let at: Option<i64> = db
             .conn()
             .query_row(
@@ -408,11 +463,16 @@ impl Engine {
         if !db.created_by_this_open() {
             db.back_up_for_rebuild()?;
         }
-        self.rebuild_projection(db).map(Some)
+        self.rebuild_projection_with(db, keys).map(Some)
     }
 
-    /// [`Self::rebuild_projection`] inside the caller's transaction.
-    pub(super) fn rebuild_in(&self, tx: &Transaction<'_>) -> Result<RebuildReport, EngineError> {
+    /// [`Self::rebuild_projection`] inside the caller's transaction, the log
+    /// opened under `keys`.
+    pub(super) fn rebuild_in(
+        &self,
+        tx: &Transaction<'_>,
+        keys: LogKeys<'_>,
+    ) -> Result<RebuildReport, EngineError> {
         let base = dump_compacted_base(tx)?;
         let kept = Kept::save(tx)?;
         let pending = pending_ops(tx)?;
@@ -422,7 +482,7 @@ impl Engine {
             compacted_entities: compacted.len() as u64,
             ..RebuildReport::default()
         };
-        self.refold(tx, pending, &mut report)?;
+        self.refold(tx, keys, pending, &mut report)?;
         kept.restore(tx)?;
         Ok(report)
     }
@@ -431,10 +491,11 @@ impl Engine {
     fn refold(
         &self,
         tx: &Transaction<'_>,
+        keys: LogKeys<'_>,
         pending: Vec<Pending>,
         report: &mut RebuildReport,
     ) -> Result<(), EngineError> {
-        let signers = self.device_signing_keys(tx)?;
+        let opener = self.opener(tx, keys)?;
         let mut stmt = tx.prepare("SELECT envelope FROM ops WHERE rowid = ?1")?;
         let total = pending.len() as u64;
         for (done, op) in (0u64..).zip(pending) {
@@ -450,16 +511,9 @@ impl Engine {
             let bytes: Vec<u8> = stmt.query_row(params![op.rowid], |r| r.get(0))?;
             let env = decode_envelope(&bytes)
                 .map_err(|_| unreadable(&stream, &device, seq, "does not decode"))?;
-            let signer = signers
-                .get(&env.device_id)
-                .ok_or_else(|| unreadable(&stream, &device, seq, "has no known signer"))?;
-            let keys = self.keychain.stream_keys_at(&env.stream_id, env.epoch);
-            let inner_cbor = keys
-                .iter()
-                .map(Some)
-                .chain([None])
-                .find_map(|k| open_envelope(&env, signer, k).ok())
-                .ok_or_else(|| unreadable(&stream, &device, seq, "does not open"))?;
+            let inner_cbor = opener
+                .open(&env)
+                .map_err(|why| unreadable(&stream, &device, seq, why))?;
             let mut inner = decode_inner_op(&inner_cbor)
                 .map_err(|_| unreadable(&stream, &device, seq, "is not an op this build reads"))?;
             if inner.is_control() {
@@ -489,7 +543,7 @@ impl Engine {
                 device: env.device_id,
                 seq: env.seq,
             };
-            self.fold_received(tx, &inner, &lww, &env.stream_id, op.received_at_ms)?;
+            self.fold_received(tx, keys, &inner, &lww, &env.stream_id, op.received_at_ms)?;
             report.ops_replayed += 1;
         }
         Ok(())
@@ -544,7 +598,8 @@ fn pending_ops(tx: &Transaction<'_>) -> Result<Vec<Pending>, EngineError> {
 /// engine built by the tests' `engine_seeded`, which turns it on for its
 /// thread ([`enable`]), as does the tests' plain `engine`. A test that builds
 /// rows no op wrote, as a vault older than the merge holds them, turns it off
-/// ([`disable`]).
+/// ([`disable`]). A long setup pauses it ([`pause`]) and checks once at its
+/// end.
 #[cfg(test)]
 pub(super) mod check {
     use super::{TableClass, TABLE_CLASSES};
@@ -558,6 +613,39 @@ pub(super) mod check {
     thread_local! {
         /// Whether a command or a delivery checks the rebuild after it.
         static AFTER_EVERY_WRITE: Cell<bool> = const { Cell::new(false) };
+        /// How many [`Paused`] guards are live on this thread. The check
+        /// after a write is skipped while any is.
+        static PAUSED: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// Skips the after-every-write check on this thread while it lives,
+    /// without turning it off: once it is dropped, a check [`enable`] turned
+    /// on runs after every write again, and one [`disable`] turned off,
+    /// before or while it lived, stays off. See [`pause`].
+    #[must_use = "the check is paused only while the guard lives"]
+    pub(crate) struct Paused(());
+
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            PAUSED.with(|c| c.set(c.get() - 1));
+        }
+    }
+
+    /// Pause the after-every-write check for a long setup the test does not
+    /// assert on, such as creating hundreds of rows one command at a time:
+    /// each write's check rebuilds the whole log, so the setup is quadratic
+    /// (#1279). The test checks the rebuild once when the setup is done,
+    /// with [`Engine::assert_rebuild_identity`]. A property test's own
+    /// writes are never paused.
+    pub(crate) fn pause() -> Paused {
+        PAUSED.with(|c| c.set(c.get() + 1));
+        Paused(())
+    }
+
+    /// Whether a write on this thread is checked after it: [`enable`]d, not
+    /// [`disable`]d since, and no [`Paused`] guard live.
+    fn after_every_write() -> bool {
+        AFTER_EVERY_WRITE.with(Cell::get) && PAUSED.with(Cell::get) == 0
     }
 
     /// Check the rebuild after every command and delivery on this thread.
@@ -638,9 +726,17 @@ pub(super) mod check {
         pub(in crate::engine) fn assert_rebuild_identity(&self, db: &Db) {
             let tx = db.conn().unchecked_transaction().expect("open the check");
             let before = dump(&tx);
-            self.rebuild_in(&tx).expect("rebuild");
+            self.rebuild_in(&tx, crate::engine::LogKeys::Account)
+                .expect("rebuild");
             let after = dump(&tx);
             tx.rollback().expect("roll the check back");
+            // Each table's rows are sorted, so equal dumps compare in one
+            // pass. The row-by-row difference below is quadratic, and this
+            // runs after every write of every engine test (#1122), so it is
+            // computed only to name what differs.
+            if before == after {
+                return;
+            }
             for ((table, a), (_, b)) in before.iter().zip(&after) {
                 let lost: Vec<&String> = a.iter().filter(|r| !b.contains(r)).collect();
                 let gained: Vec<&String> = b.iter().filter(|r| !a.contains(r)).collect();
@@ -653,12 +749,33 @@ pub(super) mod check {
         }
 
         /// [`Self::assert_rebuild_identity`], when this thread checks after
-        /// every write ([`enable`]) and the write left a transaction-free
-        /// connection to check on.
+        /// every write ([`enable`]), no [`Paused`] guard is live, and the
+        /// write left a transaction-free connection to check on.
         pub(in crate::engine) fn check_rebuild_after_write(&self, db: &Db) {
-            if AFTER_EVERY_WRITE.with(Cell::get) && db.conn().is_autocommit() {
+            if after_every_write() && db.conn().is_autocommit() {
                 self.assert_rebuild_identity(db);
             }
         }
+    }
+
+    #[test]
+    fn a_pause_skips_the_check_only_while_it_lives() {
+        enable();
+        let outer = pause();
+        let inner = pause();
+        assert!(!after_every_write());
+        drop(inner);
+        assert!(!after_every_write(), "the outer pause still holds");
+        drop(outer);
+        assert!(after_every_write(), "the enabled check resumes");
+    }
+
+    #[test]
+    fn a_disable_inside_a_pause_outlives_it() {
+        enable();
+        let setup = pause();
+        disable();
+        drop(setup);
+        assert!(!after_every_write(), "a disabled check stays off");
     }
 }

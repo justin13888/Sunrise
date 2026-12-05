@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// The relay's ack for batch 7 on stream `ab…ab`, carrying every field
+/// `OpsResponse` requires.
+pub(super) const OPS_OK: &str =
+    r#"{"batch_id":7,"stream_id":"abababababababababababababababab","server_first_seen_ms":1234}"#;
+
 /// A relay that refuses an operation is reported as a refusal, with its own
 /// code. Reading a refusal as a success is the failure mode worth pinning:
 /// the driver would then wait on a session that was never opened.
@@ -25,7 +30,7 @@ async fn a_refused_operation_is_reported_with_the_relay_s_own_code() {
 /// with.
 ///
 /// Three separate pieces of code attach it — [`SseTransport::call`] for the
-/// JSON operations, [`SseTransport::call_bytes`] for the blob surface and
+/// JSON operations, the generated client (`rest`) for the blob surface and
 /// [`SseTransport::open_events`] for the stream — so this asserts once per
 /// site rather than once for the transport. Nothing else that scores this
 /// crate reaches them: the only other bearer-setting tests are in
@@ -168,13 +173,24 @@ async fn a_subscribe_drops_the_open_stream_and_its_resume_point() {
     assert!(!t.buf.is_empty(), "and half an event is still buffered");
 
     let payload = super::SubscribePayload {
-        streams: vec![sunrise_wire_protocol::SubscribeEntry {
-            cursors: vec![super::CursorEntry {
-                device_id: [0x7bu8; 16],
-                last_applied_seq: 42,
-            }],
-            stream_id: [0xabu8; 16],
-        }],
+        streams: vec![
+            sunrise_wire_protocol::SubscribeEntry {
+                grant: None,
+                cursors: vec![super::CursorEntry {
+                    device_id: [0x7bu8; 16],
+                    last_applied_seq: 42,
+                }],
+                stream_id: [0xabu8; 16],
+            },
+            sunrise_wire_protocol::SubscribeEntry {
+                grant: Some([0x5cu8; 16]),
+                cursors: vec![super::CursorEntry {
+                    device_id: [0x7du8; 16],
+                    last_applied_seq: 3,
+                }],
+                stream_id: [0xcdu8; 16],
+            },
+        ],
     }
     .encode()
     .expect("an encodable subscribe");
@@ -202,6 +218,13 @@ async fn a_subscribe_drops_the_open_stream_and_its_resume_point() {
         "7b".repeat(16)
     );
     assert_eq!(sent["streams"][0]["cursors"][0]["last_applied_seq"], 42);
+    // An own stream names no grant at all, rather than a null one; a shared
+    // Stream's entry names its viewer grant as 32 lowercase hex, beside its
+    // own cursors.
+    assert!(sent["streams"][0].get("grant").is_none());
+    assert_eq!(sent["streams"][1]["stream_id"], "cd".repeat(16));
+    assert_eq!(sent["streams"][1]["grant"], "5c".repeat(16));
+    assert_eq!(sent["streams"][1]["cursors"][0]["last_applied_seq"], 3);
 }
 
 /// A batch goes up as base64 and comes back acked with the relay's
@@ -211,7 +234,7 @@ async fn a_subscribe_drops_the_open_stream_and_its_resume_point() {
 async fn an_op_batch_is_published_and_acked_against_the_batch_that_sent_it() {
     let relay = relay::start(vec![
         relay::Canned::json(200, SESSION_OK),
-        relay::Canned::json(200, r#"{"server_first_seen_ms":1234}"#),
+        relay::Canned::json(200, OPS_OK),
     ])
     .await;
     let mut t = open_session(&relay).await;
@@ -288,331 +311,4 @@ async fn a_token_refresh_is_acked_with_the_new_deadline() {
     let seen = relay.seen();
     assert_eq!(seen[1].path, "/api/v1/sync/session/refresh");
     assert_json_binding(&seen[1]);
-}
-
-// ---- the three refusals a success path would swallow ----
-//
-// `Subscribe`, `OpBatch` and `RefreshToken` each guard their reply with
-// `if !reply.status.is_success()`. Each guard is separate code and each
-// survives separately: replacing any one of them with `false` turns a
-// refusal into a success made out of a problem document, and the reply
-// readers are total — `field_u64` answers `0` for a field that is not
-// there — so nothing downstream notices.
-
-/// A batch the relay refused is a refusal, never an ack.
-///
-/// The load-bearing one of the three, and therefore written first. Without
-/// the guard, the problem document is parsed as an ack: `field_u64` reads
-/// the missing `server_first_seen_ms` as `0`, an `Ack` naming this batch
-/// reaches the driver, and the outbox retires ops the relay never stored.
-/// That is data loss rather than a retry — after the ack the driver has
-/// nothing left to re-send.
-#[tokio::test]
-async fn an_op_batch_the_relay_refused_is_never_acked() {
-    let relay = relay::start(vec![
-        relay::Canned::json(200, SESSION_OK),
-        relay::Canned::json(409, r#"{"code":"SYNC_OP_INVALID"}"#),
-    ])
-    .await;
-    let mut t = open_session(&relay).await;
-
-    let payload = super::OpBatchPayload {
-        ops: vec![b"one".to_vec()],
-        batch_id: 7,
-        stream_id: [0xabu8; 16],
-    }
-    .encode()
-    .expect("an encodable batch");
-    let err = t
-        .send_frame(frame_of(super::MsgKind::OpBatch, &payload))
-        .await
-        .expect_err("the relay refused the batch");
-
-    assert_eq!(code_of(&err), "SYNC_OP_INVALID");
-    assert!(
-        t.inbound.is_empty(),
-        "a refused batch synthesizes no Ack, so the outbox keeps its ops"
-    );
-}
-
-/// A `Subscribe` the relay refused leaves the client subscribed to what it
-/// was subscribed to.
-///
-/// Without the guard the refusal reads as success, and the three pieces of
-/// stream state are discarded for a stream set the relay never adopted: the
-/// driver believes it is subscribed to streams that were refused, and the
-/// resume point it would have needed to recover is gone.
-#[tokio::test]
-async fn a_subscribe_the_relay_refused_discards_no_resume_point() {
-    let relay = relay::start(vec![
-        relay::Canned::json(200, SESSION_OK),
-        relay::Canned::json(403, r#"{"code":"AUTH_DEVICE_REVOKED"}"#),
-    ])
-    .await;
-    let mut t = open_session(&relay).await;
-    t.last_event_id = Some("9".to_owned());
-
-    let payload = super::SubscribePayload {
-        streams: vec![sunrise_wire_protocol::SubscribeEntry {
-            cursors: Vec::new(),
-            stream_id: [0xabu8; 16],
-        }],
-    }
-    .encode()
-    .expect("an encodable subscribe");
-    let err = t
-        .send_frame(frame_of(super::MsgKind::Subscribe, &payload))
-        .await
-        .expect_err("the relay refused the subscribe");
-
-    assert_eq!(code_of(&err), "AUTH_DEVICE_REVOKED");
-    assert_eq!(
-        t.last_event_id.as_deref(),
-        Some("9"),
-        "a refused subscribe changed no stream set, so it discards no resume point"
-    );
-}
-
-/// A refused refresh is reported rather than acked with a deadline the
-/// relay never set.
-///
-/// Without the guard, `field_u64` reads the absent `expires_at_ms` as `0`,
-/// which this protocol spells *no deadline* — so a client whose refresh was
-/// rejected would be told its credential never expires, and would stop
-/// refreshing until the relay closed the stream under it.
-#[tokio::test]
-async fn a_token_refresh_the_relay_refused_is_never_acked() {
-    let relay = relay::start(vec![
-        relay::Canned::json(200, SESSION_OK),
-        relay::Canned::json(401, r#"{"code":"AUTH_TOKEN_INVALID"}"#),
-    ])
-    .await;
-    let mut t = open_session(&relay).await;
-
-    let payload = super::RefreshTokenPayload {
-        token: "a token the relay will not take".to_owned(),
-    }
-    .encode()
-    .expect("an encodable refresh");
-    let err = t
-        .send_frame(frame_of(super::MsgKind::RefreshToken, &payload))
-        .await
-        .expect_err("the relay refused the refresh");
-
-    assert_eq!(code_of(&err), "AUTH_TOKEN_INVALID");
-    assert!(
-        t.inbound.is_empty(),
-        "a refused refresh names no new deadline"
-    );
-}
-
-/// A `Ping` is answered locally. The stream keeps itself alive with
-/// comments, so a liveness probe costs no round trip — and a transport that
-/// issued one would make the driver's ping interval a request rate.
-#[tokio::test]
-async fn a_ping_is_answered_locally_with_nothing_on_the_wire() {
-    let relay = relay::start(Vec::new()).await;
-    let mut t = SseTransport::connect(&relay.base);
-    t.send_frame(frame_of(super::MsgKind::Ping, &[]))
-        .await
-        .expect("a local answer");
-
-    let (head, _) = super::decode_frame(
-        &next_frame(&mut t)
-            .await
-            .expect("a reply is waiting")
-            .expect("a Pong"),
-    )
-    .expect("a decodable frame");
-    assert_eq!(head.msg_kind, super::MsgKind::Pong);
-    assert!(relay.seen().is_empty(), "and the relay was never asked");
-}
-
-/// A `Close` ends the session in both directions at once: nothing more goes
-/// up, the open stream is dropped, and the read side reports end of stream
-/// rather than reopening.
-///
-/// The stream is opened first, so `self.events = None` in the `Close` arm
-/// is executed with something to clear. `self.closed` alone satisfies the
-/// end-of-stream assertion, so without an open body this case says nothing
-/// about the body being released — and a `Close` that left it held would
-/// keep the relay's connection alive for a session that is over.
-#[tokio::test]
-async fn a_close_frame_ends_the_session_in_both_directions() {
-    let relay = relay::start(vec![
-        relay::Canned::json(200, SESSION_OK),
-        relay::Canned::stream(vec![half_read_stream()]),
-    ])
-    .await;
-    let close = super::ClosePayload {
-        code: sunrise_error::ErrorCode::AuthTokenExpired,
-        reason: "done".to_owned(),
-    }
-    .encode()
-    .expect("an encodable close");
-    let mut t = open_session(&relay).await;
-    next_frame(&mut t)
-        .await
-        .expect("the stream opens")
-        .expect("an event became a frame");
-    assert!(t.events.is_some(), "the stream is open before the close");
-
-    t.send_frame(frame_of(super::MsgKind::Close, &close))
-        .await
-        .expect("the close is local");
-
-    assert!(
-        t.events.is_none(),
-        "the session is over, so the body it was reading is released"
-    );
-    assert!(
-        matches!(
-            t.send_frame(frame_of(super::MsgKind::Close, &close)).await,
-            Err(TransportError::Cancelled)
-        ),
-        "a closed transport sends nothing more"
-    );
-    assert!(
-        next_frame(&mut t)
-            .await
-            .expect("a closed transport is not an error")
-            .is_none(),
-        "and reads as end of stream"
-    );
-    assert_eq!(
-        relay.seen().len(),
-        2,
-        "the close itself costs no request: the session and the stream are all of them"
-    );
-}
-
-/// Closing the transport drops the stream and the half-event behind it.
-///
-/// Keeping the buffer would hand a reopened stream the tail of the old
-/// one's last event, which parses as neither — and keeping the body would
-/// hold the relay's connection open past the close. Both need a stream that
-/// is really open, which is why this dials one rather than assigning `buf`.
-#[tokio::test]
-async fn closing_the_transport_drops_the_stream_and_its_buffer() {
-    let relay = relay::start(vec![
-        relay::Canned::json(200, SESSION_OK),
-        relay::Canned::stream(vec![half_read_stream()]),
-    ])
-    .await;
-    let mut t = open_session(&relay).await;
-    next_frame(&mut t)
-        .await
-        .expect("the stream opens")
-        .expect("an event became a frame");
-    assert!(t.events.is_some() && !t.buf.is_empty());
-
-    Transport::close(&mut t).await.expect("close succeeds");
-
-    assert!(t.events.is_none(), "the stream goes");
-    assert!(t.buf.is_empty(), "the partial event goes with the stream");
-    assert!(
-        next_frame(&mut t).await.expect("not an error").is_none(),
-        "a closed transport reads as end of stream"
-    );
-    assert!(
-        matches!(
-            t.send_frame(hello_frame()).await,
-            Err(TransportError::Cancelled)
-        ),
-        "and refuses to send"
-    );
-    assert_eq!(
-        relay.seen().len(),
-        2,
-        "the session and the stream open, and closing adds nothing to them"
-    );
-}
-
-/// A frame the wire codec cannot decode is refused before any route is
-/// chosen.
-///
-/// `send_frame` decodes the frame header first, and every arm below that
-/// point assumes it succeeded. A build that let a malformed frame through
-/// would dispatch on whatever `msg_kind` the garbage happened to hold, and
-/// a build that reported it as `Unavailable` would have the driver retry a
-/// frame that will never decode.
-#[tokio::test]
-async fn a_frame_that_does_not_decode_is_refused_before_any_route() {
-    let relay = relay::start(Vec::new()).await;
-    let mut t = SseTransport::connect(&relay.base);
-    let err = t
-        .send_frame(vec![0xffu8; 8])
-        .await
-        .expect_err("that is not a frame");
-    assert!(matches!(err, TransportError::Protocol(_)), "{err}");
-    assert!(
-        relay.seen().is_empty(),
-        "nothing reaches the relay for a frame that never decoded"
-    );
-}
-
-/// A frame kind that has no operation upstream is refused here rather than
-/// turned into a request the relay would have to reject.
-#[tokio::test]
-async fn a_frame_with_no_upstream_operation_is_refused_before_it_is_sent() {
-    let relay = relay::start(Vec::new()).await;
-    let mut t = SseTransport::connect(&relay.base);
-    let err = t
-        .send_frame(frame_of(super::MsgKind::Pong, &[]))
-        .await
-        .expect_err("nothing carries a Pong upstream");
-    assert!(
-        matches!(&err, TransportError::Protocol(m) if m.contains("Pong")),
-        "{err}"
-    );
-    assert!(relay.seen().is_empty());
-}
-
-/// The three revocation outcomes are kept apart.
-///
-/// "Revoked" and "no such row" are both terminal and are not the same
-/// answer: the second one covers a device still being accepted under a row
-/// from before `vault_device_id` existed, and reporting it as a revocation
-/// would tell a user their lost device had been locked out when it had not.
-#[tokio::test]
-async fn a_revocation_keeps_revoked_unknown_and_refused_apart() {
-    let relay = relay::start(vec![
-        relay::Canned::empty(204),
-        relay::Canned::empty(404),
-        relay::Canned::json(500, r#"{"code":"RELAY_STORAGE_UNAVAILABLE"}"#),
-    ])
-    .await;
-    let mut t = dial(&relay);
-    let device = [0x11u8; 16];
-
-    assert_eq!(
-        t.revoke_device(device).await.expect("a revocation"),
-        crate::transport::RevokeOutcome::Revoked
-    );
-    assert_eq!(
-        t.revoke_device(device).await.expect("no such row"),
-        crate::transport::RevokeOutcome::Unknown
-    );
-    let err = t
-        .revoke_device(device)
-        .await
-        .expect_err("the relay would not");
-    assert_eq!(code_of(&err), "AUTH_DEVICE_REVOKE_FAILED");
-
-    let seen = relay.seen();
-    assert_eq!(seen[0].method, "DELETE");
-    assert_eq!(
-        seen[0].path,
-        format!(
-            "/api/v1/devices/by-vault-id/{}",
-            sunrise_id::crockford::encode_bytes(&device)
-        ),
-        "the route names the vault id, not the ULID the relay minted"
-    );
-    assert_json_binding(&seen[0]);
-    assert_eq!(
-        seen[0].header("content-type"),
-        None,
-        "a `call` with no body advertises no media type either"
-    );
 }

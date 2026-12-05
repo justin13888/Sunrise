@@ -44,6 +44,10 @@ fn apply(e: &Engine, db: &mut Db, cmd: Command) -> EntityRef {
 /// copy of what it meant to write, and they parted from the replica's
 /// wherever the fold reads an op differently from the command that built it.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one end-to-end scenario, read top to bottom"
+)]
 fn a_local_write_and_its_replay_project_identical_rows() {
     let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
     let w = engine_seeded(ROOT, [1u8; 32], clock.clone());
@@ -158,9 +162,21 @@ fn a_local_write_and_its_replay_project_identical_rows() {
 
     // Blocks, created, bound, unbound and imported twice.
     let block = apply(&w, &mut dbw, Command::CreateBlock(block_draft(9, 1, None)));
-    apply(&w, &mut dbw, Command::BindTask { block, task: a });
-    apply(&w, &mut dbw, Command::BindTask { block, task: b });
-    apply(&w, &mut dbw, Command::UnbindTask { block, task: b });
+    let (bind, unbind) = (
+        |task| Command::BindTask {
+            block,
+            task,
+            occurrence: None,
+        },
+        |task| Command::UnbindTask {
+            block,
+            task,
+            occurrence: None,
+        },
+    );
+    apply(&w, &mut dbw, bind(a));
+    apply(&w, &mut dbw, bind(b));
+    apply(&w, &mut dbw, unbind(b));
     for _ in 0..2 {
         apply(
             &w,
@@ -207,7 +223,14 @@ fn a_local_write_and_its_replay_project_identical_rows() {
 
     // Deletes, one of which reaches into every task carrying the context.
     apply(&w, &mut dbw, Command::DeleteContext(home));
-    apply(&w, &mut dbw, Command::DeleteBlock(block));
+    apply(
+        &w,
+        &mut dbw,
+        Command::DeleteBlock {
+            id: block,
+            scope: sunrise_domain::EditScope::All,
+        },
+    );
     apply(&w, &mut dbw, Command::DeleteTask(a));
     apply(&w, &mut dbw, Command::DeleteRoutine(routine));
 

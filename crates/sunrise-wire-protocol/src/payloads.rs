@@ -110,6 +110,13 @@ pub struct AckPayload {
 
 /// `MsgKind::Nack` payload: rejection for a batch the server declined.
 ///
+/// **Reserved, never produced.** Nothing sends a `Nack`: a refused batch
+/// reaches the client as the relay's HTTP problem response, and the driver
+/// ignores a `Nack` frame, so producing one would silence a refusal the client
+/// acts on today. The type stays so the kind's shape is fixed before anything
+/// serves it (`docs/05-sync/wire-protocol.md` §Which kinds are live, decision
+/// Q-C-09).
+///
 /// Fields are ordered for canonical CBOR (key length then bytewise):
 /// `code` (4) < `reason` (6) < `batch_id` (8) < `stream_id` (9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,9 +150,17 @@ pub struct CursorEntry {
 
 /// One stream the client wants to subscribe to, with its per-device cursors.
 ///
-/// Fields are ordered for canonical CBOR: `cursors` (7), `stream_id` (9).
+/// Fields are ordered for canonical CBOR: `grant` (5), `cursors` (7),
+/// `stream_id` (9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubscribeEntry {
+    /// The relay viewer grant this stream is read through, when it is another
+    /// account's Stream shared with this one (ADR-0074): the relay serves it
+    /// from the owner's channel. `None` for one of the account's own streams.
+    /// Absent from the map when `None`, and read as `None` when absent, so an
+    /// entry without it is unchanged.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    pub grant: Option<[u8; 16]>,
     /// Per-device cursors. The relay filters its replay by them: it skips a
     /// retained frame only when every op in it is at or below the matching
     /// cursor, and replays everything else it still retains. A device with no
@@ -402,7 +417,11 @@ mod tests {
             "SubscribePayload",
             &SubscribePayload {
                 streams: vec![SubscribeEntry {
-                    cursors: vec![],
+                    grant: Some([5u8; 16]),
+                    cursors: vec![CursorEntry {
+                        device_id: [1u8; 16],
+                        last_applied_seq: 2,
+                    }],
                     stream_id: [3u8; 16],
                 }],
             },
@@ -536,6 +555,7 @@ mod tests {
         let v = SubscribePayload {
             streams: vec![
                 SubscribeEntry {
+                    grant: None,
                     cursors: vec![CursorEntry {
                         device_id: [1u8; 16],
                         last_applied_seq: 5,
@@ -543,6 +563,7 @@ mod tests {
                     stream_id: [2u8; 16],
                 },
                 SubscribeEntry {
+                    grant: Some([6u8; 16]),
                     cursors: vec![],
                     stream_id: [4u8; 16],
                 },
@@ -550,6 +571,34 @@ mod tests {
         };
         let bytes = v.encode().unwrap();
         assert_eq!(SubscribePayload::decode(&bytes).unwrap(), v);
+    }
+
+    /// An own stream's entry encodes exactly as it did before `grant`
+    /// existed: the key is left out of the map, not written as null, so the
+    /// bytes of a set naming no grant are unchanged.
+    #[test]
+    fn an_entry_without_a_grant_carries_no_grant_key() {
+        use ciborium::value::Value;
+        let own = SubscribeEntry {
+            grant: None,
+            cursors: vec![],
+            stream_id: [2u8; 16],
+        };
+        let Value::Map(map) = Value::serialized(&own).unwrap() else {
+            panic!("an entry is a map");
+        };
+        let keys: Vec<&str> = map.iter().filter_map(|(k, _)| k.as_text()).collect();
+        assert_eq!(keys, ["cursors", "stream_id"]);
+
+        let granted = SubscribeEntry {
+            grant: Some([7u8; 16]),
+            ..own
+        };
+        let Value::Map(map) = Value::serialized(&granted).unwrap() else {
+            panic!("an entry is a map");
+        };
+        assert_eq!(map[0].0.as_text(), Some("grant"));
+        assert_eq!(map[0].1, Value::Bytes(vec![7u8; 16]));
     }
 
     #[test]
@@ -685,6 +734,7 @@ mod tests {
         use ciborium::value::Value;
         let subscribe = SubscribePayload {
             streams: vec![SubscribeEntry {
+                grant: None,
                 cursors: vec![CursorEntry {
                     device_id: [1; 16],
                     last_applied_seq: 7,

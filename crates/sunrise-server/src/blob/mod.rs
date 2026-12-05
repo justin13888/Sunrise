@@ -2,8 +2,10 @@
 //!
 //! [`BlobBackend`] covers pending uploads, committed chunks, manifests,
 //! deletion, and the listings the maintenance pass sweeps. [`FsBlobs`], the
-//! per-account tree under `[storage] blob_root`, is the first implementation
-//! and the only one today; nothing outside it builds a blob path.
+//! per-account tree under `[storage] blob_root`, is the default;
+//! [`S3Blobs`], an S3-compatible object store, is chosen by
+//! `[blobs] backend = "s3"`. Nothing outside the two builds a blob path or an
+//! object key.
 //!
 //! Every key the seam takes is the account's 16-byte hash
 //! ([`crate::relay_log::account_key`]), never its id: the per-account isolation
@@ -20,6 +22,7 @@
 //! both directions.
 
 mod fs;
+mod s3;
 
 #[cfg(test)]
 pub(crate) mod conformance;
@@ -27,6 +30,7 @@ pub(crate) mod conformance;
 use std::path::Path;
 
 pub use fs::FsBlobs;
+pub use s3::{S3Blobs, S3Credentials, S3OpenError};
 
 /// The account hash every blob key is filed under.
 pub type AccountKey = [u8; 16];
@@ -140,6 +144,13 @@ pub enum BlobError {
     /// retryable: the same read fails the same way until an operator looks.
     #[error("blob manifest unreadable: {0}")]
     Corrupt(String),
+    /// A chunk was written to an upload that is not open: `init` never
+    /// handed out its id, or it was already finalized, discarded, or swept.
+    /// Not retryable under that id: a request path answers
+    /// `404 SYNC_OP_INVALID`, which tells the client to drop the id and
+    /// reserve a fresh one.
+    #[error("no open upload under that id")]
+    UploadNotOpen,
 }
 
 impl From<std::io::Error> for BlobError {
@@ -176,6 +187,11 @@ pub trait BlobBackend: Send + Sync + std::fmt::Debug {
         upload: [u8; 16],
     ) -> Result<Option<u64>, BlobError>;
     /// Store one pending chunk, replacing any earlier copy whole.
+    ///
+    /// [`BlobError::UploadNotOpen`] for an upload
+    /// [`open_upload`](Self::open_upload) never opened, or one already
+    /// discarded: a chunk is never the thing that creates its upload, so an
+    /// upload that skipped `init` cannot skip what `init` checks.
     async fn put_pending(
         &self,
         account: AccountKey,

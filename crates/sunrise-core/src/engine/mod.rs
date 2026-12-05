@@ -42,33 +42,6 @@
 //! [`Engine::query`] — which are the one place that has to name every other
 //! module.
 
-// Stylistic clippy lints relaxed while the engine surface is in active
-// expansion (Phase 17 retighten). The substantive ones (correctness,
-// integer truncation, etc.) remain enforced.
-#![allow(
-    clippy::cast_possible_wrap,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::similar_names,
-    clippy::too_many_lines,
-    clippy::too_many_arguments,
-    clippy::needless_pass_by_value,
-    clippy::single_match_else,
-    clippy::field_reassign_with_default,
-    clippy::bool_assert_comparison,
-    clippy::needless_collect,
-    clippy::manual_let_else,
-    clippy::option_map_unit_fn,
-    clippy::option_if_let_else,
-    clippy::unnecessary_wraps,
-    clippy::missing_const_for_fn,
-    clippy::map_unwrap_or,
-    clippy::redundant_closure_for_method_calls,
-    clippy::unused_self,
-    clippy::unnecessary_cast
-)]
-
 use crate::bytes::hex_short;
 use crate::commands::{Command, CommandResult};
 use crate::config::{Clock, HlcClock, Rng};
@@ -91,6 +64,7 @@ mod compaction;
 mod conflicts;
 mod context;
 mod day_schedule;
+mod deferred;
 mod export;
 mod features;
 mod focus;
@@ -105,14 +79,23 @@ mod merge;
 mod notify;
 mod oplog;
 mod park;
+mod place;
+mod planner;
 mod preferences;
 mod query;
 mod rebuild;
 mod review;
 mod revocation;
+mod revocation_authority;
+mod revocation_ledger;
+mod revocation_withdraw;
 mod routine;
 mod saved_view;
 mod search;
+mod share_grant;
+mod shared_replica;
+mod shared_stream;
+mod shift;
 mod snapshot;
 mod stream;
 mod sync;
@@ -131,12 +114,16 @@ mod zone;
 pub(crate) use self::attachment::read_attachment;
 pub use self::chain::ChainIntegrity;
 pub use self::compaction::{CompactionPolicy, CompactionReport};
+pub(crate) use self::groups::{LogKeys, ShareKeys};
 pub use self::identity_chain::ChainSeeded;
 pub use self::key_bundle::KeyBundleApplied;
 pub(crate) use self::key_bundle::{KeyBundlePlan, PinnedKeyBundle};
 use self::lww::LwwStamp;
 #[cfg(test)]
 pub(crate) use self::merge::FOLD_V;
+pub use self::planner::{
+    PlanCommitId, PlanError, PlanField, PlanUndoSkip, PlanUndone, PLAN_UNDO_HISTORY,
+};
 pub use self::preferences::{BootstrapError, BootstrapPreferences, BOOTSTRAP_FILE};
 #[cfg(test)]
 pub(crate) use self::rebuild::check::{
@@ -145,6 +132,8 @@ pub(crate) use self::rebuild::check::{
 pub use self::rebuild::RebuildReport;
 pub(crate) use self::revocation::{adopt_sponsor_read_bounds, read_bounds_for_pairing};
 pub use self::search::SearchReindex;
+pub use self::share_grant::{EndedShare, ShareEnd, StreamShare};
+pub(crate) use self::shared_replica::ReplicaApply;
 pub use self::snapshot::{SnapshotApplied, StreamRecord, SNAPSHOT_FORMAT_V};
 
 /// Vault-meta op-log stream id: 16 zero bytes.
@@ -480,13 +469,13 @@ impl Engine {
             Command::UpdateTask { id, patch } => self.update_task(db, id, patch),
             Command::CompleteTask(id) => self.complete_task(db, id),
             Command::DeferTask { id, to_ms } => {
-                let to = sunrise_domain::SunriseTime::instant(ids::ms_to_ts(to_ms as i64));
+                let to = sunrise_domain::SunriseTime::instant(ids::ms_to_ts(to_ms.cast_signed()));
                 self.defer_task(db, id, to)
             }
             Command::DeferTaskTo { id, to } => self.defer_task(db, id, to),
             Command::DeleteTask(id) => self.delete_task(db, id),
             Command::BulkTasks(items) => self.bulk_tasks(db, items),
-            Command::Triage { ids, action } => self.triage(db, ids, action),
+            Command::Triage { ids, action } => self.triage(db, &ids, &action),
             Command::Restore(id) => self.restore(db, id),
             Command::ResolveConflict {
                 entity,
@@ -497,9 +486,9 @@ impl Engine {
             Command::CreateStream(d) => self.create_stream(db, d),
             Command::UpdateStream { id, patch } => self.update_stream(db, id, patch),
             Command::DeleteStream { id, disposition } => self.delete_stream(db, id, disposition),
-            Command::MarkTriaged { ids } => self.set_triaged(db, ids, true),
-            Command::ReturnToInbox { ids } => self.set_triaged(db, ids, false),
-            Command::CreateContext(d) => self.create_context(db, d),
+            Command::MarkTriaged { ids } => self.set_triaged(db, &ids, true),
+            Command::ReturnToInbox { ids } => self.set_triaged(db, &ids, false),
+            Command::CreateContext(d) => self.create_context(db, &d),
             Command::UpdateContext { id, patch } => self.update_context(db, id, patch),
             Command::DeleteContext(id) => self.delete_context(db, id),
             Command::CreateRoutine(d) => self.create_routine(db, d),
@@ -508,23 +497,35 @@ impl Engine {
             }
             Command::DeleteRoutine(id) => self.delete_routine(db, id),
             Command::SkipRoutineOccurrence { id, occurrence_key } => {
-                self.skip_routine_occurrence(db, id, occurrence_key)
+                self.skip_routine_occurrence(db, id, &occurrence_key)
             }
             Command::CreateBlock(d) => self.create_block(db, d),
-            Command::ImportBlock { source, uid, draft } => {
-                self.import_block(db, &source, &uid, draft)
-            }
-            Command::UpdateBlock { id, patch } => self.update_block(db, id, patch),
-            Command::DeleteBlock(id) => self.delete_block(db, id),
+            Command::ImportBlock {
+                source,
+                uid,
+                draft,
+                fields,
+            } => self.import_block(db, &source, &uid, draft, fields),
+            Command::UpdateBlock { id, scope, patch } => self.update_block(db, id, scope, patch),
+            Command::DeleteBlock { id, scope } => self.delete_block(db, id, scope),
             Command::MergeBlocks { a, b } => self.merge_blocks(db, a, b),
-            Command::BindTask { block, task } => self.bind_task(db, block, task),
-            Command::UnbindTask { block, task } => self.unbind_task(db, block, task),
-            Command::AttachFile(d) => self.attach_file(db, d),
+            Command::BindTask {
+                block,
+                task,
+                occurrence,
+            } => self.bind_task(db, block, task, occurrence),
+            Command::UnbindTask {
+                block,
+                task,
+                occurrence,
+            } => self.unbind_task(db, block, task, occurrence),
+            Command::AttachFile(d) => self.attach_file(db, &d),
             Command::DetachFile(id) => self.detach_file(db, id),
             Command::MaterializeRoutines { now_ms } => self.materialize_routines(db, now_ms),
             Command::RevokeDevice { device_id, reason } => {
                 self.revoke_device(db, device_id, reason)
             }
+            Command::WithdrawRevocation { device_id } => self.withdraw_revocation(db, device_id),
             Command::RotateIdentity { keep_recovery_code } => {
                 let out = if keep_recovery_code {
                     self.rotate_identity(db, None, true)?
@@ -550,15 +551,35 @@ impl Engine {
             }
             Command::SaveReviewSnapshot(d) => self.save_review_snapshot(db, d),
             Command::SetPreference { key, value, target } => {
-                self.write_preference(db, &key, Some(value), target)
+                self.write_preference(db, &key, Some(&value), target)
             }
             Command::ClearPreference { key, target } => {
                 self.write_preference(db, &key, None, target)
             }
             Command::MoveTasks { ids, after, before } => self.move_tasks(db, ids, after, before),
-            Command::CreateSavedView(d) => self.create_saved_view(db, d),
-            Command::UpdateSavedView { id, patch } => self.update_saved_view(db, id, patch),
+            other => self.dispatch_patch_only(db, other),
+        }
+    }
+
+    /// The commands of the entities written only by `Patch` on the
+    /// vault-meta stream: saved views, places and shifts. Split out of
+    /// [`Self::dispatch`] only to keep that table within the lint's bound.
+    fn dispatch_patch_only(&self, db: &mut Db, cmd: Command) -> Result<CommandResult, EngineError> {
+        match cmd {
+            Command::CreateSavedView(d) => self.create_saved_view(db, &d),
+            Command::UpdateSavedView { id, patch } => self.update_saved_view(db, id, &patch),
             Command::DeleteSavedView(id) => self.delete_saved_view(db, id),
+            Command::CreatePlace(d) => self.create_place(db, &d),
+            Command::UpdatePlace { id, patch } => self.update_place(db, id, &patch),
+            Command::DeletePlace(id) => self.delete_place(db, id),
+            Command::CreateShift(d) => self.create_shift(db, &d),
+            Command::UpdateShift { id, patch } => self.update_shift(db, id, &patch),
+            Command::EndShift { id, at } => self.end_shift(db, id, at),
+            Command::DeleteShift(id) => self.delete_shift(db, id),
+            // `dispatch` hands over only the commands above.
+            _ => Err(EngineError::Invalid(
+                "a command reached the patch-only dispatch".into(),
+            )),
         }
     }
 
@@ -579,16 +600,16 @@ impl Engine {
             Query::EntityById(r) => self.query_entity(db, r),
             Query::DeviceList => self.query_device_list(db),
             Query::IdentityStatus => self.query_identity_status(db),
-            Query::StreamList => self.query_stream_list(db),
-            Query::Contexts => self.query_contexts(db),
+            Query::StreamList => Self::query_stream_list(db),
+            Query::Contexts => Self::query_contexts(db),
             Query::Routines => self.query_routines(db),
-            Query::Actionable { stream, limit } => self.query_actionable(db, stream, limit),
+            Query::Actionable { stream, limit } => Self::query_actionable(db, stream, limit),
             Query::FocusPlan {
                 stream,
                 energy,
                 length,
                 limit,
-            } => self.query_focus_plan(db, stream, energy, length, limit),
+            } => self.query_focus_plan(db, stream, energy.as_ref(), length, limit),
             Query::TaskFocusSessions { task, limit } => {
                 self.query_task_focus_sessions(db, task, limit)
             }
@@ -597,8 +618,8 @@ impl Engine {
                 stream,
                 since_ms,
                 now_ms,
-            } => self.query_focus_stats(db, stream, since_ms, now_ms),
-            Query::UnblockCascade(task) => self.query_unblock_cascade(db, task),
+            } => Self::query_focus_stats(db, stream, since_ms, now_ms),
+            Query::UnblockCascade(task) => Self::query_unblock_cascade(db, task),
             Query::WeeklyReview {
                 week_start_ms,
                 now_ms,
@@ -610,14 +631,14 @@ impl Engine {
             Query::ActivityTimeline { entity, limit } => {
                 self.query_activity_timeline(db, entity, limit)
             }
-            Query::ReviewHistory { limit } => self.query_review_history(db, limit),
+            Query::ReviewHistory { limit } => Self::query_review_history(db, limit),
             Query::ExportStats {
                 dataset,
                 format,
                 weeks,
                 now_ms,
             } => self.query_export(db, dataset, format, weeks, now_ms),
-            Query::TaskAttachments(task) => self.query_task_attachments(db, task),
+            Query::TaskAttachments(task) => Self::query_task_attachments(db, task),
             Query::MorningSummary { now_ms } => self.query_morning_summary(db, now_ms),
             Query::EndOfDayPlan { now_ms } => self.query_end_of_day_plan(db, now_ms),
             Query::Upcoming {
@@ -649,9 +670,13 @@ impl Engine {
             Query::Conflicts {
                 entity,
                 include_quiet,
-            } => self.query_conflicts(db, entity, include_quiet),
-            Query::SavedViews => self.query_saved_views(db),
+            } => Self::query_conflicts(db, entity, include_quiet),
+            Query::SavedViews => Self::query_saved_views(db),
             Query::SavedView(id) => self.evaluate_saved_view(db, id),
+            Query::Places => Self::query_places(db),
+            Query::Shifts => Self::query_shifts(db),
+            Query::ActiveShift => self.query_active_shift(db),
+            Query::AwaySummary(id) => self.query_away_summary(db, id),
             // Sync status is owned by `Core` (it reads the live `SyncShared` and
             // the DB outbox count); the engine never serves it.
             Query::SyncStatus => Err(EngineError::Invalid(

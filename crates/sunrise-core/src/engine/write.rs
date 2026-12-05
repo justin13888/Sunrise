@@ -83,6 +83,7 @@ enum Field {
     Set(Value),
     Edit { add: Vec<Value>, remove: Vec<Value> },
     Inc(i64),
+    Map(Vec<(String, Value)>),
 }
 
 impl PatchBuilder {
@@ -128,6 +129,13 @@ impl PatchBuilder {
         self
     }
 
+    /// Write keys of map `name`, `{"map": {k: {"set": v}, ..}}`; a null `v`
+    /// tombstones its key.
+    pub(super) fn map(mut self, name: &str, entries: Vec<(String, Value)>) -> Self {
+        self.fields.insert(name.to_owned(), Field::Map(entries));
+        self
+    }
+
     /// The `Patch`, its parents and observed tags read inside `tx`. `None`
     /// when it writes nothing: an OR-set edit whose removes observed no tag
     /// and that adds nothing, or no field at all.
@@ -138,6 +146,15 @@ impl PatchBuilder {
             let op = match field {
                 Field::Set(v) => kv("set", v),
                 Field::Inc(n) => kv("inc", Value::Integer(n.into())),
+                Field::Map(entries) => kv(
+                    "map",
+                    Value::Map(
+                        entries
+                            .into_iter()
+                            .map(|(k, v)| (Value::Text(k), kv("set", v)))
+                            .collect(),
+                    ),
+                ),
                 Field::Edit { add, remove } => {
                     let mut removed = Vec::new();
                     for element in remove {
@@ -291,7 +308,7 @@ fn absent_value(kind: EntityKind, name: &str, after: &[(Value, Value)]) -> Value
         .find(|c| {
             let mut entries = after.to_vec();
             super::merge::set_field(kind, &mut entries, name, c.clone());
-            super::merge::round_trip(kind, Value::Map(entries))
+            super::merge::round_trip(kind, &Value::Map(entries))
                 .and_then(|v| v.as_map().map(|m| path_entry(m, name).is_none()))
                 .unwrap_or(false)
         })
@@ -311,7 +328,7 @@ fn default_value(kind: EntityKind, after: &[(Value, Value)], name: &str) -> Opti
         .filter(|(k, _)| k.as_text() != Some(name))
         .cloned()
         .collect();
-    let round = super::merge::round_trip(kind, Value::Map(without))?;
+    let round = super::merge::round_trip(kind, &Value::Map(without))?;
     let map = round.as_map()?;
     Some(entry(map, name).cloned().unwrap_or(Value::Null))
 }
@@ -330,6 +347,10 @@ fn elements(v: Option<&Value>) -> rusqlite::Result<BTreeMap<Vec<u8>, Value>> {
 /// `kind` as its full-state op carries one: each field whose value differs, by
 /// its CRDT type (ADR-0044 §3). `before` is `None` for a create, which writes
 /// every field `after` holds a value other than its default for.
+#[allow(
+    clippy::too_many_lines,
+    reason = "its steps run in order over shared locals; splitting it is a refactor of its own"
+)]
 fn diff(
     kind: EntityKind,
     before: Option<&[(Value, Value)]>,
@@ -396,9 +417,31 @@ fn diff(
                     out = out.inc(name, delta);
                 }
             }
-            // No entity with full-state ops has a map field: the one map,
-            // `Preferences.values`, is written only by its own `Patch`.
-            Crdt::Map => debug_assert!(false, "`{name}` is a map of a full-state entity"),
+            // A map of registers (`Block.exceptions`): one register write per
+            // key whose value differs, and a null for a key the new state
+            // drops, which tombstones it. A key left alone is not written,
+            // so a concurrent edit of another key survives (ADR-0044 §3).
+            Crdt::Map => {
+                let (b, a) = (
+                    b.and_then(Value::as_map).map_or(&[][..], Vec::as_slice),
+                    a.and_then(Value::as_map).map_or(&[][..], Vec::as_slice),
+                );
+                let mut keys: Vec<&str> = a.iter().filter_map(|(k, _)| k.as_text()).collect();
+                keys.extend(b.iter().filter_map(|(k, _)| k.as_text()));
+                keys.sort_unstable();
+                keys.dedup();
+                let entries: Vec<(String, Value)> = keys
+                    .into_iter()
+                    .filter_map(|k| match (entry(b, k), entry(a, k)) {
+                        (bk, Some(ak)) if bk != Some(ak) => Some((k.to_owned(), ak.clone())),
+                        (Some(_), None) => Some((k.to_owned(), Value::Null)),
+                        _ => None,
+                    })
+                    .collect();
+                if !entries.is_empty() {
+                    out = out.map(name, entries);
+                }
+            }
             Crdt::Nested => {
                 let (b, a) = (
                     b.and_then(Value::as_map).map_or(&[][..], Vec::as_slice),
@@ -637,7 +680,7 @@ impl Engine {
                 seq: slot.seq,
             };
             mark(&mut op, group, at);
-            let done = self.seal(tx, &op, &stream, now_ms, slot)?;
+            let done = self.seal(tx, &op, &stream, now_ms, &slot)?;
             record_local(tx, group, at, done.1.hlc, now_ms)?;
             logged.push((i, op, stream, done));
         }
@@ -658,7 +701,7 @@ impl Engine {
     ) -> rusqlite::Result<(Appended, LwwStamp)> {
         debug_assert!(!op.is_control(), "a control op has no fold");
         let slot = self.log_slot(tx, stream, now_ms)?;
-        self.seal(tx, op, stream, now_ms, slot)
+        self.seal(tx, op, stream, now_ms, &slot)
     }
 
     /// Seal `op` into the log at `slot`.
@@ -668,7 +711,7 @@ impl Engine {
         op: &InnerOp,
         stream: &[u8; 16],
         now_ms: u64,
-        slot: super::oplog::LogSlot,
+        slot: &super::oplog::LogSlot,
     ) -> rusqlite::Result<(Appended, LwwStamp)> {
         let inner = encode_inner_op(op)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;

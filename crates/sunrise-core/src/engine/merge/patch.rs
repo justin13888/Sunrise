@@ -12,9 +12,9 @@ use ciborium::value::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::time::SunriseTime;
 use sunrise_domain::{
-    Attachment, Block, Context, Frequency, Preferences, RRule, Routine, RoutineCatchupPolicy,
-    SavedView, Stream, StreamColor, StreamReviewCadence, Task, TaskState, TaskTemplate, Unknowns,
-    ViewFilter, ViewKind, ViewSort,
+    Attachment, Block, Context, Frequency, Place, Preferences, RRule, Routine,
+    RoutineCatchupPolicy, SavedView, Shift, Stream, StreamColor, StreamReviewCadence, Task,
+    TaskState, TaskTemplate, Unknowns, ViewFilter, ViewKind, ViewSort,
 };
 use sunrise_id::registry::{Crdt, EntitySpec, FieldSpec, Merge, RecordSpec};
 use sunrise_id::{EntityKind, EntityRef};
@@ -304,7 +304,7 @@ fn value_fits(kind: EntityKind, field: &str, value: &Value) -> bool {
         return true;
     };
     set_field(kind, &mut entries, field, value.clone());
-    deserializes_as(kind, Value::Map(entries))
+    deserializes_as(kind, &Value::Map(entries))
 }
 
 /// Whether `value` is a write a `Patch` could make to `kind`'s register
@@ -360,7 +360,7 @@ fn set_path(entries: &mut Vec<(Value, Value)>, path: &[&str], value: Value) {
     }
 }
 
-fn deserializes_as(kind: EntityKind, value: Value) -> bool {
+fn deserializes_as(kind: EntityKind, value: &Value) -> bool {
     match kind {
         EntityKind::Task => value.deserialized::<Task>().is_ok(),
         EntityKind::Stream => value.deserialized::<Stream>().is_ok(),
@@ -370,6 +370,8 @@ fn deserializes_as(kind: EntityKind, value: Value) -> bool {
         EntityKind::Attachment => value.deserialized::<Attachment>().is_ok(),
         EntityKind::Preferences => value.deserialized::<Preferences>().is_ok(),
         EntityKind::SavedView => value.deserialized::<SavedView>().is_ok(),
+        EntityKind::Place => value.deserialized::<Place>().is_ok(),
+        EntityKind::Shift => value.deserialized::<Shift>().is_ok(),
         _ => true,
     }
 }
@@ -377,8 +379,8 @@ fn deserializes_as(kind: EntityKind, value: Value) -> bool {
 /// `value` decoded as `kind`'s record and encoded again: what the record
 /// reads as, with every key it leaves out at its default. `None` when it does
 /// not decode, or for a kind with no full-state op.
-pub(in crate::engine) fn round_trip(kind: EntityKind, value: Value) -> Option<Value> {
-    fn again<T: serde::Serialize + serde::de::DeserializeOwned>(value: Value) -> Option<Value> {
+pub(in crate::engine) fn round_trip(kind: EntityKind, value: &Value) -> Option<Value> {
+    fn again<T: serde::Serialize + serde::de::DeserializeOwned>(value: &Value) -> Option<Value> {
         Value::serialized(&value.deserialized::<T>().ok()?).ok()
     }
     match kind {
@@ -388,12 +390,17 @@ pub(in crate::engine) fn round_trip(kind: EntityKind, value: Value) -> Option<Va
         EntityKind::Routine => again::<Routine>(value),
         EntityKind::Block => again::<Block>(value),
         EntityKind::Attachment => again::<Attachment>(value),
-        // Preferences and saved views have no full-state op to round-trip.
+        // Preferences, saved views, places and shifts have no full-state op
+        // to round-trip.
         _ => None,
     }
 }
 
 /// A valid sample of each projected entity, as CBOR.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one sample per entity kind; the length is the number of kinds"
+)]
 fn probe(kind: EntityKind) -> Option<Value> {
     let at = jiff::Timestamp::UNIX_EPOCH;
     let id = |k| EntityRef::new(k, [1u8; 16]);
@@ -501,6 +508,7 @@ fn probe(kind: EntityKind) -> Option<Value> {
             streak_started_at: None,
             forgivenesses_in_window: 0,
             split_from: None,
+            shift_policy: sunrise_domain::ShiftPolicy::Pause,
             streak_keys: Vec::new(),
             paused: false,
             paused_until: None,
@@ -518,7 +526,16 @@ fn probe(kind: EntityKind) -> Option<Value> {
             title: None,
             title_track_task: false,
             tasks: BTreeSet::new(),
+            occurrence_tasks: BTreeSet::new(),
             deleted: false,
+            kind: None,
+            rrule: None,
+            exceptions: std::collections::BTreeMap::new(),
+            split_from: None,
+            location: None,
+            notes: None,
+            source: None,
+            external_id: None,
             unknown: Unknowns::new(),
         }),
         EntityKind::Attachment => Value::serialized(&Attachment {
@@ -561,6 +578,32 @@ fn probe(kind: EntityKind) -> Option<Value> {
             filter: ViewFilter::default(),
             sort: ViewSort::Default,
             sort_order: None,
+            deleted: false,
+            unknown: Unknowns::new(),
+        }),
+        EntityKind::Place => Value::serialized(&Place {
+            id: id(EntityKind::Place),
+            created_at: at,
+            updated_at: at,
+            name: String::new(),
+            lat_e7: 0,
+            lon_e7: 0,
+            radius_m: sunrise_domain::place::DEFAULT_RADIUS_M,
+            address_label: None,
+            deleted: false,
+            unknown: Unknowns::new(),
+        }),
+        EntityKind::Shift => Value::serialized(&Shift {
+            id: id(EntityKind::Shift),
+            created_at: at,
+            updated_at: at,
+            name: String::new(),
+            starts_at: at,
+            ends_at: None,
+            zone: None,
+            place: None,
+            primary_streams: BTreeSet::new(),
+            primary_contexts: BTreeSet::new(),
             deleted: false,
             unknown: Unknowns::new(),
         }),

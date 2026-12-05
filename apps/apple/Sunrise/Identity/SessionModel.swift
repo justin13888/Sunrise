@@ -73,16 +73,19 @@ final class SessionModel {
     /// sync driver's bearer and the recovery ceremony all read this instance,
     /// so a sign-out the Keychain refused reaches all three.
     let account: AccountModel
-    /// Where per-device settings live. The recovery ceremony reads them afresh
-    /// each time it is built rather than holding an ``AppSettings`` from
-    /// launch: the Settings screen edits its own instance, and a relay or
-    /// email entered there before the vault was created must reach the upload.
-    /// The renewal tick reads it the same way, and for the same reason.
+    /// Where per-device settings live: ``AppSettings`` keeps them in the
+    /// directory, and reads the defaults only for what an earlier build left
+    /// there. The recovery ceremony and the renewal tick read them afresh
+    /// (``currentSettings()``): a relay or email entered in Settings before
+    /// the vault was created must reach the upload.
     let settingsDefaults: UserDefaults
+    let settingsDirectory: URL
     /// The account's renewal tick, owned for as long as a vault is open (#307).
     @ObservationIgnored let renewal = SessionRenewal()
     /// The recovery-code restore on screen, if any (#349).
     let restoration = SessionRestoration()
+    /// The ways out of a vault that would not open, if one did not (#1115).
+    let openFailure = SessionOpenFailure()
 
     /// Both `var`: switching vaults replaces them together, and replacing only
     /// one would file a vault's key under another vault's name. Readable from
@@ -94,7 +97,7 @@ final class SessionModel {
     /// next vault's signing key does not open.
     private(set) var relayDeviceStore: any RelayDeviceIDStore
     let appVersion: String
-    private let openBridge: @Sendable (URL, Data, String, Data?) async throws -> CoreBridge
+    let openBridge: @Sendable (URL, Data, String, Data?) async throws -> CoreBridge
     private let resolve: @Sendable (VaultDescriptor) throws -> VaultBinding
     /// Set when the app could not even work out where its vault goes. Checked
     /// first by `start`, so retrying reports the real cause rather than
@@ -115,6 +118,7 @@ final class SessionModel {
         configurationError: String? = nil,
         relayDeviceStore: any RelayDeviceIDStore = InMemoryRelayDeviceIDStore(),
         settingsDefaults: UserDefaults = .standard,
+        settingsDirectory: URL = AppSettings.standardDirectory,
         account: AccountModel? = nil,
         openBridge: @escaping @Sendable (URL, Data, String, Data?) async throws -> CoreBridge = {
             try await CoreBridge.open(
@@ -127,6 +131,7 @@ final class SessionModel {
     ) {
         vaults = nil
         self.settingsDefaults = settingsDefaults
+        self.settingsDirectory = settingsDirectory
         self.account = account ?? AccountModel()
         resolve = { descriptor in throw VaultLocationError.unusableIdentifier(descriptor.id) }
         self.location = location
@@ -154,6 +159,7 @@ final class SessionModel {
     ) {
         self.vaults = vaults
         settingsDefaults = .standard
+        settingsDirectory = AppSettings.standardDirectory
         account = AccountModel()
         self.resolve = resolve
         self.appVersion = appVersion
@@ -281,23 +287,6 @@ final class SessionModel {
         }
     }
 
-    /// Whether this process presents the ceremony at all.
-    ///
-    /// `true` everywhere except a UI test that did not ask for it. The
-    /// ceremony is a sheet over the whole window and every UI test in both
-    /// suites begins by creating a vault, so leaving it on covered the app
-    /// before the first assertion and failed twelve tests across five suites
-    /// at once — the whole iOS suite, since macOS runs no `XCUITest` in CI and
-    /// could not see it. `SunriseiOSUITests/RecoveryCeremonyUITests` is the one
-    /// that opts back in, so the ceremony is covered rather than hidden.
-    static var presentsRecoveryCeremony: Bool {
-        #if DEBUG
-        return UITestHarness.presentsRecoveryCeremony()
-        #else
-        return true
-        #endif
-    }
-
     /// The recovery ceremony a freshly created vault owes its user, or `nil`
     /// when there is nothing outstanding.
     ///
@@ -330,7 +319,7 @@ final class SessionModel {
     /// (#183); terms are accepted at the issuer's sign-up, per
     /// `docs/06-server/api.md` §Terms acceptance.
     private func makeRecoveryCeremony() -> RecoveryCodeModel {
-        let settings = AppSettings(defaults: settingsDefaults)
+        let settings = currentSettings()
         let account = self.account
         account.restoreIfUnread()
         let nickname = Platform.deviceName
@@ -367,7 +356,7 @@ final class SessionModel {
     /// a refused Keychain read makes `bind` throw, and `SyncPlan` stays off (#284).
     func bindRelayDevice() async {
         guard recoveryCeremony == nil, !isBindingRelayDevice, let bridge else { return }
-        let settings = AppSettings(defaults: settingsDefaults)
+        let settings = currentSettings()
         guard settings.syncIsConfigured, let bearer = account.accessToken else { return }
         let store = relayDeviceStore
         let scope = RelayDeviceScope(relayURL: settings.relayURL, bearer: bearer)
@@ -441,6 +430,7 @@ final class SessionModel {
         do {
             binding = try resolve(descriptor)
         } catch {
+            openFailure.model = nil
             phase = .failed(error.localizedDescription)
             return
         }
@@ -474,18 +464,28 @@ final class SessionModel {
     }
 
     /// Open ``location`` under `root`. Internal for `SessionModelRestore.swift`.
+    /// A vault that will not open lands on `.failed` with its remedies.
     func open(with root: Data, bundle: Data? = nil) async {
         do {
-            let opened = try await openBridge(location.directory, root, appVersion, bundle)
-            // Asked once, here, because it cannot be asked from a view body:
-            // `CoreBridge` is an actor and `canSponsorPairing` is a fact about
-            // the vault that does not move while it is open.
-            canSponsorPairing = await opened.canSponsorPairing()
-            bridge = opened
-            phase = .unlocked
+            try await reopen { try await openBridge(location.directory, root, appVersion, bundle) }
         } catch {
             phase = .failed(error.localizedDescription)
+            openFailure.model = makeRepairModel(for: error, root: root, bundle: bundle)
         }
+    }
+
+    /// Open through `opening` and take the vault it opened, or throw what it
+    /// threw with the phase as it was. Internal for `VaultRepairModel.swift`,
+    /// whose remedies report their own failure on the screen they ran from.
+    func reopen(_ opening: () async throws -> CoreBridge) async throws {
+        let opened = try await opening()
+        // Asked once, here, because it cannot be asked from a view body:
+        // `CoreBridge` is an actor and `canSponsorPairing` is a fact about
+        // the vault that does not move while it is open.
+        canSponsorPairing = await opened.canSponsorPairing()
+        bridge = opened
+        openFailure.model = nil
+        phase = .unlocked
     }
 
     /// Close the vault, releasing the core's lock on it.

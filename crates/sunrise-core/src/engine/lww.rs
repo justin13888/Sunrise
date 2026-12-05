@@ -259,11 +259,20 @@ pub(super) fn materialize_member(
         // eighth control family cannot be added without being considered here.
         InnerOp::KeyEnvelope(_)
         | InnerOp::DeviceRevoke(_)
+        | InnerOp::DeviceRevokeByIdentity(_)
+        | InnerOp::DeviceRevokeWithdraw(_)
+        | InnerOp::DeviceRevokeWithdrawByIdentity(_)
         | InnerOp::DeviceCertPublish(_)
         | InnerOp::IdentityTransition(_)
         | InnerOp::StreamDigest(_)
         | InnerOp::VaultRequires(_)
-        | InnerOp::DeviceFeatures(_) => {}
+        | InnerOp::DeviceFeatures(_)
+        | InnerOp::ShareGrant(_)
+        | InnerOp::ShareRevoke(_)
+        | InnerOp::ShareDecline(_)
+        | InnerOp::ShareResealRequest(_)
+        | InnerOp::StreamWriterCert(_)
+        | InnerOp::StreamShareGrant(_) => {}
     }
     Ok(())
 }

@@ -46,6 +46,23 @@ pub mod codes {
     pub const AUTH_DEVICE_NOT_OWNER: &str = "AUTH_DEVICE_NOT_OWNER";
     /// The named device is not on this account.
     pub const DEVICE_NOT_FOUND: &str = "DEVICE_NOT_FOUND";
+    /// A reinstatement named a device the caller is not the recorded revoker
+    /// of: another device revoked it, or the revocation recorded no device (an
+    /// unsigned revoke, or one from before the relay recorded revokers).
+    /// Not retryable; the device is readmitted only by pairing it again
+    /// (ADR-0056 §5).
+    pub const DEVICE_NOT_REVOKER: &str = "DEVICE_NOT_REVOKER";
+    /// A reinstatement from the recorded revoker, signed under a `Date` no
+    /// later than the revocation it would undo: a replay of a reinstatement
+    /// captured before the device was revoked again, or a genuine one signed
+    /// in the same second as its revoke. Retryable: signed again, a genuine
+    /// one carries a later `Date` and succeeds (ADR-0056 §5).
+    pub const DEVICE_REINSTATE_PREDATES_REVOKE: &str = "DEVICE_REINSTATE_PREDATES_REVOKE";
+    /// A registration offered a `device_pub_s` or a `vault_device_id` that a
+    /// revoked device of the same account carries. Not retryable: the device
+    /// comes back only through its revoker's reinstatement (ADR-0056 §5), or
+    /// by pairing again under new keys (#1300).
+    pub const DEVICE_REVOKED_REGISTER: &str = "DEVICE_REVOKED_REGISTER";
     /// Malformed body or field.
     pub const VALIDATION_INVALID: &str = "VALIDATION_INVALID";
     /// A chunk's ciphertext BLAKE3 disagrees with the hash the client supplied.
@@ -61,6 +78,13 @@ pub mod codes {
     /// Mirrors [`sunrise_error::ErrorCode::SyncResumeConflict`] (registry id
     /// 513).
     pub const SYNC_RESUME_CONFLICT: &str = "SYNC_RESUME_CONFLICT";
+    /// A chunk `PUT` named an upload that is not open: `init` never handed
+    /// out its id, or it was finalized, discarded, or swept. The client drops
+    /// the id and reserves a fresh one; re-sending under it cannot succeed.
+    ///
+    /// Mirrors [`sunrise_error::ErrorCode::SyncOpInvalid`], the code the
+    /// client's upload drain switches on to forget a reserved upload id.
+    pub const SYNC_OP_INVALID: &str = "SYNC_OP_INVALID";
     /// The relay could not read or write its storage: the durable op log, the
     /// metadata store behind it, the session store, or the blob backend
     /// (ADR-0062 §1). Retryable.
@@ -73,6 +97,15 @@ pub mod codes {
     /// Mirrors [`sunrise_error::ErrorCode::RelayPairSessionGone`] (registry id
     /// 602).
     pub const RELAY_PAIR_SESSION_GONE: &str = "RELAY_PAIR_SESSION_GONE";
+    /// The viewer grant a request named is not in force for the caller: it
+    /// was withdrawn, has expired, is claimed by another account, or never
+    /// existed, which the relay does not tell apart (ADR-0074). Also the code
+    /// a sync stream reading through the grant closes with. Not retryable;
+    /// the owner grants again.
+    ///
+    /// Mirrors [`sunrise_error::ErrorCode::RelayGrantRevoked`] (registry id
+    /// 600).
+    pub const RELAY_GRANT_REVOKED: &str = "RELAY_GRANT_REVOKED";
     /// `POST /accounts` offered a recovery blob for an account that already
     /// holds a different one. The column is write-once; re-sending the same
     /// bytes still succeeds.
@@ -419,6 +452,11 @@ impl From<crate::store::MetadataError> for ApiError {
                 codes::DEVICE_NOT_FOUND,
                 "no such record on this account".to_owned(),
             ),
+            MetadataError::DeviceRevoked => Self::forbidden(
+                codes::DEVICE_REVOKED_REGISTER,
+                "a revoked device of this account carries that key or vault device id; \
+                 it comes back only when its revoker reinstates it, or by pairing again",
+            ),
             MetadataError::Unavailable(_) => {
                 storage_failed(&e);
                 Self::unavailable("the relay's metadata store is unavailable")
@@ -430,13 +468,19 @@ impl From<crate::store::MetadataError> for ApiError {
 impl From<crate::blob::BlobError> for ApiError {
     /// A blob backend that did not answer is `503 RELAY_STORAGE_UNAVAILABLE`,
     /// like the metadata store's; a manifest that does not parse is the
-    /// server's own fault and stays `500`.
+    /// server's own fault and stays `500`; a chunk for an upload that is not
+    /// open is `404 SYNC_OP_INVALID`, the refusal the client reads as "this
+    /// upload id is spent" and answers with a fresh `init`.
     fn from(e: crate::blob::BlobError) -> Self {
         match e {
             crate::blob::BlobError::Unavailable(_) => {
                 storage_failed(&e);
                 Self::unavailable("the relay's blob store is unavailable")
             }
+            crate::blob::BlobError::UploadNotOpen => Self::not_found(
+                codes::SYNC_OP_INVALID,
+                "no open upload under that id; reserve a new one with init",
+            ),
             crate::blob::BlobError::Corrupt(_) => {
                 tracing::error!(
                     ev = "srv.store.failed",

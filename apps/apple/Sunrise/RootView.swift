@@ -8,6 +8,8 @@ import SwiftUI
 struct RootView: View {
     let session: SessionModel
     let surfaces: AppSurfaces
+    /// The share link this window took from ``AppSurfaces/shareInbox`` and is presenting.
+    @State private var acceptingShare: ShareInvite?
 
     var body: some View {
         Group {
@@ -56,13 +58,42 @@ struct RootView: View {
                             // inherit the old one's.
                             await surfaces.startRoutineTimer()
                         }
+                        // A share link's accept sheet, over the open vault on
+                        // either platform. Here rather than with `onOpenURL`
+                        // below: a link that arrives while the vault is
+                        // locked waits for the unlock, because opening a
+                        // grant needs the vault's identity key.
+                        //
+                        // Taken into this window's own state, as the shell
+                        // takes `pendingSheet`: with several macOS windows
+                        // open, only the first to take the invite presents
+                        // it, and dismissing it touches no other window.
+                        // `initial` so a link that waited out the lock is
+                        // taken when the vault opens.
+                        .onChange(of: surfaces.shareInbox, initial: true) { _, _ in
+                            if let invite = surfaces.shareInbox.take() { acceptingShare = invite }
+                        }
+                        .sheet(item: $acceptingShare) { invite in
+                            if let calls = session.shareCalls() {
+                                ShareAcceptView(invite: invite, calls: calls) {
+                                    acceptingShare = nil
+                                }
+                            }
+                        }
                 }
             case let .failed(message):
-                ContentUnavailableView(
-                    L10n.Root.failedTitle,
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(message)
-                )
+                // A vault that would not open for a reason the core names
+                // gets its remedies (#1115); anything else is a failure
+                // nothing on screen can mend.
+                if let repair = session.openFailure.model {
+                    VaultOpenFailureView(model: repair)
+                } else {
+                    ContentUnavailableView(
+                        L10n.Root.failedTitle,
+                        systemImage: "exclamationmark.triangle",
+                        description: Text(message)
+                    )
+                }
             }
         }
         .task { await session.start() }
@@ -102,7 +133,9 @@ struct RootView: View {
         // to deliver it, which is exactly what a tapped reminder should do.
         //
         // Anything the parser refuses is dropped in silence, per
-        // `docs/07-clients/interaction-patterns.md`.
+        // `docs/07-clients/interaction-patterns.md`. A share link the parser
+        // reads but this account cannot open is not: the accept sheet says
+        // why, because the person holding it has someone to ask.
         .onOpenURL { url in
             guard let link = DeepLink(url: url) else { return }
             surfaces.open(link)

@@ -125,14 +125,15 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `move <id>... before\|after <id>`, `move <id>... first\|last` | array of tasks: the stream's list in its new order |
 | `search [--kind <k>] [--all] <query>` | `{canonical, notices: [{code, start, end, detail}], groups: [{kind, total, hits: [{id, opens, title, snippet, task}]}]}`, groups in the core's fixed order; `title` and `snippet` are `{text, ranges}` with each range `[start, end]` in Unicode scalars, `snippet` `null` when the body did not match, and `task` the whole task for a task hit, else `null`. A script reads the tasks as `.groups[] \| select(.kind == "task") \| .hits[].task` |
 | `show <id>` | one task, with its `lateness` |
-| `triage`, `triage list` | array of tasks in the triage queue's order, each with its `lateness` |
+| `triage`, `triage list` | array of tasks in the triage queue's order, each with its `lateness` and `hard_violation`: `true` when its plan breaks a `hard` scheduling constraint in the reader's zone now, recomputed on this read, else `false` |
 | `upcoming [7\|14\|30]` | `{today, span_days, days: [{date, start_ms, end_ms, blocks, planned, due, targets}], no_date: [{stream, no_stream, tasks, total}]}`, `blocks` as in `blocks`, `planned`, `due` (hard deadlines), `targets` (soft ones) and `tasks` arrays of tasks |
 | `next` | array of `{task, unblocks}` |
 | `streams` | array of `{id, name, color, open_tasks, archived, paused, sort_order}` |
 | `contexts` | array of `{id, name, description, tasks, archived}` |
 | `routines` | array of `{id, title, rule, next_ms, paused, streak}` |
+| `shift status` | `{shift, away}`: `shift` the context shift in force ([ADR-0073](../11-adr/0073-context-shift.md)), `{id, name, starts_ms, ends_ms, zone, place, primary_streams, primary_contexts}` with `ends_ms`, `zone` and `place` `null` when unset and the focus lists arrays of stream and context ids, or `null` when none is in force; `away` what it has gathered so far (ADR-0073 §6), `{window: {start_ms, end_ms}, missed: [{routine, key, at_ms}], deadlines_passed, captured}` with `deadlines_passed` and `captured` arrays of task ids, or `null` with no shift |
 | `blocks [day\|week]` | array of `{id, title, stream, starts_at, ends_at, tasks}` |
-| `devices` | array of `{id, nickname, platform, this_device, revoked, read_bounded, current, admitted_after_revocation}` |
+| `devices` | array of `{id, nickname, platform, this_device, revoked, read_bounded, current, admitted_after_revocation, revoked_by_authority, withdrawable}` |
 | `identity [status]` | `{account, current, rotations, this_device_is_current, holds_recovery_key, can_sponsor}` |
 | `attachments <task>` | array of `{id, filename, mime_type, size_bytes, state}`, `state` one of `here`, `downloading`, `partial`, `fetchable`, `never_uploaded` |
 | `review` | `{window: {start_ms, end_ms}, totals: {completed, deferred, dropped, created, reopened}, streams: [{id, name, completed, deferred, untouched}], slipped: [task]}` |
@@ -219,6 +220,84 @@ that does not answer, or will not open a session, is reported with the file
 exchange — `pair offer`, `request`, `issue`, `accept` — as the way that still
 works; Ctrl-C cancels and drops the relay session.
 
+#### Two devices on one machine
+
+Pairing is what makes two vaults two *devices* of one account rather than two
+accounts ([ADR-0024](../11-adr/0024-key-hierarchy.md)); a shared
+`SUNRISE_VAULT_ROOT` does not (§Multi-account, on the CLI). The file exchange
+takes three messages and four commands because the account's signing key does
+not travel ([#105](https://github.com/justin13888/Sunrise/issues/105)), so the
+device with the vault certifies keys the joining device has already minted.
+B's directory must not exist yet: the account a vault belongs to is decided
+when it is created.
+
+```bash
+# Terminal 0 — run the self-host relay:
+cargo run -p sunrise-server
+# → "sunrise-server listening on 127.0.0.1:8443" (plain HTTP, in-memory store)
+
+# Terminal 1 — vault A writes something, then offers to add a device:
+SUNRISE_VAULT=/tmp/vault-a cargo run -p sunrise-cli -- capture 'Written on A'
+SUNRISE_VAULT=/tmp/vault-a cargo run -p sunrise-cli -- pair offer --out /tmp/offer.cbor
+
+# Terminal 2 — vault B mints its own device keys and asks to be certified:
+SUNRISE_VAULT=/tmp/vault-b cargo run -p sunrise-cli -- \
+  pair request --offer /tmp/offer.cbor --out /tmp/request.cbor
+
+# Terminal 1 — A certifies those keys and hands over the vault.
+#              This file carries your vault key; the first two did not.
+SUNRISE_VAULT=/tmp/vault-a cargo run -p sunrise-cli -- \
+  pair issue --request /tmp/request.cbor --out /tmp/grant.cbor
+
+# Terminal 2 — B adopts the certificate and opens its vault for the first time:
+SUNRISE_VAULT=/tmp/vault-b cargo run -p sunrise-cli -- \
+  pair accept --response /tmp/grant.cbor
+
+# Both are now devices on one account. Sync them:
+SUNRISE_VAULT=/tmp/vault-a SUNRISE_SYNC_URL=http://127.0.0.1:8443 \
+  cargo run -p sunrise-cli -- sync --once
+SUNRISE_VAULT=/tmp/vault-b SUNRISE_SYNC_URL=http://127.0.0.1:8443 \
+  cargo run -p sunrise-cli -- sync --once
+SUNRISE_VAULT=/tmp/vault-b cargo run -p sunrise-cli -- today
+```
+
+Each step prints the next one. `pair request` parks B's freshly minted device
+keys in `/tmp/vault-b/pending-pairing` (mode 0600) because its two steps are two
+processes; `pair accept` consumes and deletes them. If B's directory already
+holds a vault the exchange refuses it, so delete `/tmp/vault-b` and start again.
+
+The same pairing through the relay, with the six digits confirmed on each
+device as above:
+
+```bash
+# Terminal 2 — B prints a pairing code and waits:
+SUNRISE_VAULT=/tmp/vault-b SUNRISE_SYNC_URL=http://127.0.0.1:8443 SUNRISE_SYNC_TOKEN=self-host \
+  cargo run -p sunrise-cli -- pair join
+
+# Terminal 1 — A takes it; both then ask for the digits the other one shows:
+SUNRISE_VAULT=/tmp/vault-a SUNRISE_SYNC_URL=http://127.0.0.1:8443 SUNRISE_SYNC_TOKEN=self-host \
+  cargo run -p sunrise-cli -- pair add '<the code B printed>'
+```
+
+Against a relay with an OIDC issuer configured, `sunrise login` obtains a
+bearer and stores it mode-0600 in the vault directory, `sunrise whoami` reports
+its state and `sunrise logout` forgets it. A stored login feeds sync, and
+`SUNRISE_SYNC_TOKEN` overrides it for CI:
+
+```bash
+export SUNRISE_OIDC_ISSUER=https://auth.example.com
+export SUNRISE_OIDC_CLIENT_ID=sunrise
+cargo run -p sunrise-cli -- login     # opens a browser, waits on a loopback redirect
+```
+
+The relay's configuration is
+[`../06-server/self-hosting.md`](../06-server/self-hosting.md); with none it
+binds loopback, single-tenant, over an in-memory store. Each walk is proven
+headlessly: `cargo test -p sunrise-cli --test live_sync`,
+`cargo test -p sunrise-e2e --test cli_pair_relay`, and, with offline catch-up,
+LWW conflicts and routine dedup,
+`cargo test -p sunrise-e2e --test two_core_relay_convergence`.
+
 ### Undo across processes
 
 `undo` reverses the most recent write this vault recorded, and `redo` replays
@@ -290,6 +369,21 @@ the deliberate difference from capture, and it goes one step further: **one bad
 token rejects the whole line**. A capture line is a title, so unrecognised text
 belongs in it; an edit line is not, and a script that mistyped one token is
 better served by a non-zero exit than by four of its five changes landing.
+
+**Annotate has no core entry point yet, by decision.** Unlike capture, whose
+orchestration lives in `Core::capture`, `edit` gathers the live Stream and
+Context names, parses the line and builds each task's patch in the CLI
+(`crates/sunrise-cli/src/cmd/tasks.rs`), then submits `UpdateTask` and, for a
+`#stream` token, `PromoteToStream` as **two commits per task**. Two
+consequences follow and are accepted: a `PromoteToStream` that fails leaves the
+patch applied, and undoing the edit takes two undo steps. The alternative — a
+public `Core::annotate` with a client-core lowering to one `BulkTasks` (patch
+plus promote) per task — is **deferred until a second client adopts
+annotate** (#766). With the CLI the only caller there is nothing to keep two
+copies of in step, and a public entry point shaped by one caller would fix its
+signature before the second caller can say what it needs. The client that
+adopts annotate second builds that entry point, and the CLI moves onto it in
+the same change.
 
 `retitle` is the title, and it is a **separate verb** precisely so that refusal
 can stand. A title is free text that will sooner or later contain a `#` or a
@@ -370,7 +464,9 @@ real relay in-process. That is a standing requirement, not a transitional one.
 - The design tokens (colors, type scale, spacing).
 - The mental model (Today, Streams, Inbox, Focus).
 - The **vocabulary**. Recurrence phrasing, the annotate grammar, relative days,
-  why the planner ranked something where it did — all of it lives in
+  why the planner ranked something where it did, the search grammar with its
+  autocomplete, scope token and highlight ranges
+  ([`../08-features/search.md`](../08-features/search.md)) — all of it lives in
   `sunrise-domain`, so the CLI and the app say the same thing about the same
   data. Two clients inventing their own wording for one fact is how a product
   starts contradicting itself.

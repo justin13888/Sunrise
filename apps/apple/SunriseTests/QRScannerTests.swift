@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import Vision
 
 @testable import Sunrise
 
@@ -46,6 +47,65 @@ struct QRScannerTests {
         let payload = try realPayload()
         let image = try #require(QRCode.cgImage(for: payload))
         #expect(QRDecoder.firstPayload(in: image) == payload)
+    }
+
+    /// The oldest detector, the one a device without an inference context ends
+    /// up reading with — the iOS simulator is one (#1144) — reads the same
+    /// symbol, and reads a blank frame as nothing. Pinned here so a Mac, whose
+    /// newest detector runs, still proves the end of the fallback reads.
+    @Test
+    func theOldestDetectorReadsTheSamePayload() throws {
+        let payload = try realPayload()
+        let image = try #require(QRCode.cgImage(for: payload))
+        let oldest = try #require(QRDecoder.oldestRevision)
+        #expect(QRDecoder.firstPayload(in: image, revision: oldest) == payload)
+        #expect(QRDecoder.firstPayload(in: try blankFrame(), revision: oldest) == nil)
+    }
+
+    /// A newer detector that runs and finds nothing does not end the search:
+    /// the next one down is asked, which is what reads on CI's simulator
+    /// (#1255). Driven by a stand-in reader, so the order and the fall-through
+    /// are proved on every device, whichever of its detectors run.
+    @Test
+    func aDetectorThatRunsAndFindsNothingPassesTheFrameToTheNextOne() {
+        var asked: [Int] = []
+        let found = QRDecoder.firstFound(newestFirst: [4, 3, 2, 1]) { revision in
+            asked.append(revision)
+            return revision == 2 ? "payload" : nil
+        }
+        #expect(found == "payload")
+        #expect(asked == [4, 3, 2], "newest first, stopping at the first that reads")
+
+        asked = []
+        let nothing = QRDecoder.firstFound(newestFirst: [4, 3, 2, 1]) { revision in
+            asked.append(revision)
+            return nil
+        }
+        #expect(nothing == nil)
+        #expect(asked == [4, 3, 2, 1], "a frame no detector reads is asked of every one")
+    }
+
+    /// The real decoder asks every detector Vision supports, newest first: a
+    /// device whose newest detector reads pays for one run, and an older one
+    /// is asked only when the newer ones read nothing.
+    @Test
+    func theDecoderAsksEverySupportedDetectorNewestFirst() throws {
+        var asked: [Int] = []
+        let found = QRDecoder.firstPayloadAsking { revision in
+            asked.append(revision)
+            return nil
+        }
+        #expect(found == nil)
+        try #require(asked.count > 1, "the order is only observable with more than one detector")
+        #expect(asked == VNDetectBarcodesRequest.supportedRevisions.sorted(by: >))
+
+        asked = []
+        let oldest = try #require(QRDecoder.oldestRevision)
+        _ = QRDecoder.firstPayloadAsking(revision: oldest) { revision in
+            asked.append(revision)
+            return nil
+        }
+        #expect(asked == [oldest], "a pinned revision is the only one asked")
     }
 
     /// A frame with no code in it is nothing, not an error and not a guess.

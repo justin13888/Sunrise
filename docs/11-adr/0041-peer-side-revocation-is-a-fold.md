@@ -24,6 +24,12 @@ read single-tenant self-host and a multi-tenant relay with the flag set
 relay with the default config it is defence in depth. §Alternatives (a) still
 fails and the decision is unchanged.
 
+**Amended by:** [ADR-0075](./0075-an-editor-writes-a-shared-streams-contents-and-every-replica-is-the-boundary.md)
+§9, decided and not built — §3's "entity writes are not gated" keeps its
+reason, the missing projection rebuild, everywhere but a shared Stream. There,
+ADR-0075 builds a rebuild scoped to the one Stream and gates an editor's
+entity ops on it. The fold, its gate and the read bound are unchanged.
+
 **Amends** [ADR-0034](./0034-revocation-bounds-reads-not-writes.md) §Decision
 corollary 3, which reserved peer-side enforcement for after the relay bound and
 required that it not reintroduce order dependence. This is that enforcement,
@@ -299,7 +305,7 @@ less. Two replicas disagreeing about one row cannot withhold a key from anybody.
   replicas, and they must be read together. A device freshly paired from a
   sponsor that bounded the publisher is the first replica, not the second,
   because it adopts that bound (§Decision 5).
-  [#411](https://github.com/justin13888/Sunrise/issues/411) is the gap.
+  [#1167](https://github.com/justin13888/Sunrise/issues/1167) is the gap.
 
   **This bullet's own opening sentence stands as written**, and the reason is
   worth stating rather than leaving as an omission: on that same replica the
@@ -553,7 +559,7 @@ there are five visible consequences:
    current and ungated again.
    `a_third_current_device_settles_which_half_of_a_mutual_pair_the_account_meant`
    pins it. Its read bound stays on a replica that had taken it, which is item
-   5's ratchet and [#411](https://github.com/justin13888/Sunrise/issues/411)'s
+   5's ratchet and [#1167](https://github.com/justin13888/Sunrise/issues/1167)'s
    to close. No withdrawal lifts the lockout
    ([ADR-0056](./0056-a-revocation-is-withdrawn-only-by-its-author.md) §3): a
    device withdraws only its own revocations, the row gating the honest half is
@@ -661,10 +667,18 @@ there are five visible consequences:
    [ADR-0058](./0058-the-account-identity-is-the-membership-authority.md)
    takes it: a revocation signed by the `ID_S_priv` of the identity in force
    is never gated and seats a revoker the discount never removes, so neither
-   expelled device can discount it. Until
-   [#454](https://github.com/justin13888/Sunrise/issues/454) builds it, and
-   in an account with no reachable holder of that key afterwards, the
-   residual above stands.
+   expelled device can discount it.
+   [#454](https://github.com/justin13888/Sunrise/issues/454) built it: on the
+   holder of that key, `Command::RevokeDevice` signs once the vault requires
+   `core.revoke_authority`, and the fold reads such a row as an authority row
+   while its identity is the head of the chain.
+   `an_authority_revocation_keeps_the_second_expelled_device_gated` runs the
+   five steps above with the holder's revocations signed and pins X2 gated.
+   The residual above still stands for every ordinary row: a revocation from
+   a paired device, one the holder made before the vault required the
+   feature, and every revocation in an account with no reachable holder of
+   the key. The holder closes the shape after the fact by revoking both
+   expelled devices by authority.
 
 5. **An unwound device shows as current and still receives nothing.** The keys
    are *not* given back, and that is the one place this design deliberately
@@ -924,7 +938,7 @@ authority that settles it. Taken.
   readmission the read bound exists to prevent, and bounding every pair a
   sender ever named is the unbounded table the cap exists to remove. The cost
   falls only on a device a flooding sender revoked, and it is the same
-  per-replica shape #411 already leaves open, so a bound derived from the op
+  per-replica shape #1167 already leaves open, so a bound derived from the op
   set would close this path too.
 
   **Why not the relay.** A per-sender upload quota at the relay was the other

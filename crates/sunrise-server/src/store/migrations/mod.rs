@@ -39,10 +39,10 @@
 //! # Portability
 //!
 //! The history is an ordered list of `(id, name, step)` and the only state is
-//! one integer, which is the shape a second backend can carry: a Postgres
-//! store records the same ids in a one-row table and applies its own
-//! dialect's step for each, so both backends share one version numbering.
-//! Nothing here assumes more of SQLite than a transactional integer.
+//! one integer. The Postgres backend carries the same shape on a list of its
+//! own (`store/postgres/migrations.rs`), its version in a one-row table: a
+//! Postgres database starts at that list's baseline, which is this list's
+//! schema at 0008, so the two numberings are separate and say so.
 
 use rusqlite::{Connection, TransactionBehavior};
 
@@ -99,6 +99,16 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         id: 8,
         name: "recovery_across_rotation",
         apply: recovery_across_rotation,
+    },
+    Migration {
+        id: 9,
+        name: "devices_revoked_by_key",
+        apply: devices_revoked_by_key,
+    },
+    Migration {
+        id: 10,
+        name: "viewer_grants",
+        apply: viewer_grants,
     },
 ];
 
@@ -207,6 +217,28 @@ fn key_bundles(conn: &Connection) -> rusqlite::Result<()> {
 /// Created empty: no relay kept either before it.
 fn recovery_across_rotation(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(super::recovery::SCHEMA)
+}
+
+/// 0009: `devices.revoked_by_key`, the signing key (`device_pub_s`) of the
+/// device whose signed `DELETE /api/v1/devices/by-vault-id/{id}` revoked the
+/// row, and `devices.revoked_signed_at_ms`, the `Date` that request was signed
+/// under, which a reinstatement must be signed after (ADR-0056 §5).
+///
+/// Nullable, and left `NULL` on every row already revoked: the relay did not
+/// record who revoked those, and a reinstatement is accepted only from the
+/// recorded key, so a row with none stays revoked. `devices::SCHEMA` is
+/// frozen as part of 0001, so the columns exist only through this step.
+fn devices_revoked_by_key(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "ALTER TABLE devices ADD COLUMN revoked_by_key TEXT;
+         ALTER TABLE devices ADD COLUMN revoked_signed_at_ms INTEGER;",
+    )
+}
+
+/// 0010: the relay viewer grants `store::viewer_grants` declares (ADR-0074).
+/// Created empty: no relay routed a Stream to a second account before it.
+fn viewer_grants(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(super::viewer_grants::SCHEMA)
 }
 
 /// The database's `user_version`.

@@ -172,15 +172,28 @@ load-bearing for anyone reading the code:
 |---|---|
 | `Hello`, `HelloAck`, `OpBatch`, `Ack`, `Subscribe`, `Ping`, `Pong`, `Error`, `Close`, `RefreshToken`, `RefreshTokenAck` | Handled end to end. |
 | `StreamUpdate` (`0x07`) | Carries `CaughtUpPayload` or `BacklogPayload`, **not** an `OpBatch`. The relay forwards live op frames **verbatim**, so they keep `msg_kind = OpBatch`; `StreamUpdate` is otherwise unused, which is why `CaughtUp` reuses it rather than claiming a fresh discriminator in a fully-allocated kind space. `BacklogPayload` (`{ ops, stream_id }`, #459) shares it and is told apart by shape: a reader decodes it first, since a `CaughtUpPayload` reader ignores the `ops` key and would accept it. |
-| `Nack` (`0x05`) | Defined, typed (`NackPayload`), and **never sent by the server**. Every server-side rejection goes out as `Error`. Switching is blocked on the *client*, not the server: `sync_driver` treats `Nack` as non-fatal and ignores it, so emitting one today would convert a rejection the client currently surfaces into one it silently discards. |
-| `SnapshotReq` / `SnapshotResp` (`0x08`/`0x09`), `PresenceBeacon` / `PresenceUpdate` (`0x0A`/`0x0B`) | Defined, unimplemented, and now **refused with a typed `Error`** rather than dropped. Dispatch is exhaustive over `MsgKind`: a client-sent server-to-client kind ends the session, and a defined-but-unserved kind is answered with `SYNC_OP_INVALID`. Adding a kind to `MsgKind` no longer compiles until it is placed on one side of that line. |
+| `Nack` (`0x05`) | **Reserved.** Defined and typed (`NackPayload`), and **never produced**: no relay route emits it and the client transport never synthesizes it. A refused batch is the relay's HTTP problem response to `POST /api/v1/sync/ops`; the client transport (`SseTransport::send_frame` in `crates/sunrise-sync/src/sse/session.rs`) returns it as `TransportError::Server`, and the driver ends the session and re-sends the batch from the outbox on reconnect. Producing a `Nack` is blocked on the *client*: `sync_driver`'s inbound dispatch (`crates/sunrise-core/src/sync_driver.rs`) treats `Nack` as non-fatal and ignores it, so synthesizing one would turn a refusal the client acts on into one it silently discards. |
+| `SnapshotReq` / `SnapshotResp` (`0x08`/`0x09`), `PresenceBeacon` / `PresenceUpdate` (`0x0A`/`0x0B`) | **Reserved and unserved.** Defined, with no payload type and no producer. Since ADR-0023's transport move no frame dispatch runs on the relay: the client transport maps each frame kind to an HTTP operation, and refuses any kind no operation carries with `TransportError::Protocol` before anything leaves the device. The relay never emits the server-to-client kinds, and the driver ignores them if one arrives. |
 
-**The contract, now implemented.** Dispatch MUST be exhaustive over
-`MsgKind`. A kind the server has decided not to serve MUST be
-refused with a typed `Error` naming it — silence is the one response a client
+**The contract.** A kind with no operation behind it MUST be refused with a
+typed error naming it, never dropped — silence is the one response a client
 cannot act on, because it is also what a dropped frame, an overloaded relay and
-a hung task look like. ADR-0023 lists the `_ => true` arm among the five
-defects it records and fixes in place, independently of the transport move.
+a hung task look like. ADR-0023 lists the old relay dispatch's `_ => true` arm
+among the five defects it records; the transport move retired that dispatch,
+and the client transport's frame-to-operation table is where the rule now
+holds. That table ends in a catch-all arm, so adding a kind to `MsgKind`
+compiles without placing it; the arm refuses the new kind until an operation
+carries it.
+
+**Decision: the reserved kinds stay (Q-C-09, #773).** Wire v1 keeps `Nack`,
+`SnapshotReq`, `SnapshotResp`, `PresenceBeacon` and `PresenceUpdate` assigned,
+and keeps `NackPayload`. The set of kinds is a serialized format: dropping one
+would free its byte for reuse, and a peer built before the drop would read a
+reused byte as the old kind. Each stays reserved, so no other message ever takes
+its discriminator, and unserved, as the table above says. Serving one is a
+feature with its own issue, not an edit of this table: `Nack` needs the driver
+to act on it first, and the snapshot and presence kinds need a payload type and
+a relay operation.
 
 `RefreshToken` presents a fresh bearer token on an **already open** session. It
 is out of band on purpose: a token expires mid-session because that is what
@@ -328,9 +341,17 @@ POST /sync/session          Authorization: Bearer <oidc_jwt>
     DOC_SCHEMA_TOO_OLD or CAPABILITY_REQUIRED_MISSING
 
 POST /sync/subscribe        X-Sunrise-Session: <session_id>
-  { streams: [ { stream_id, cursors: [ { device_id, last_applied_seq } ] } ] }
+  { streams: [ { stream_id, cursors: [ { device_id, last_applied_seq } ],
+                 grant? } ] }
   → 204. Replaces the session's stream set; takes effect on the next
     GET /sync/events.
+  → 403 RELAY_GRANT_REVOKED where an entry's grant is not in force; the
+    whole set is refused and the session keeps the set it had.
+    `grant` is a viewer grant's id, 32 lowercase hex (ADR-0074): the entry
+    is then another account's Stream shared with this one, read from the
+    owner's channel. The `Subscribe` frame's entry carries it as the
+    optional 16-byte `grant`, first in canonical key order and absent for
+    one of the account's own streams.
 
 GET  /sync/events           X-Sunrise-Session, optional Last-Event-ID
   → 400 `SYNC_RESUME_CONFLICT` where a non-zero Last-Event-ID is presented on
@@ -338,11 +359,12 @@ GET  /sync/events           X-Sunrise-Session, optional Last-Event-ID
   ← data: {"kind":"gap", …}        only where the cursor predates retention,
                                    always before that stream's replay
   ← data: {"kind":"ops", …}        retained frames, replayed verbatim, each
-                                   event carrying `id: <relay_frames.id>`;
+                                   event carrying `id: <resume position>`;
                                    after the first, {"kind":"backlog", …}
                                    with the ops the rest will send
   ← data: {"kind":"caught_up", …}  per stream, once its backlog is drained
-  ← data: {"kind":"ops", …}        live frames as peers publish them, no `id:`
+  ← data: {"kind":"ops", …}        live frames as peers publish them, each
+                                   carrying `id: <resume position>` too
   ← : sunrise                      sent after 15 s of silence, not on a
                                    15 s interval: see below
   ← data: {"kind":"closed", …}     terminal; the body ends after it
@@ -402,15 +424,41 @@ replaced or the app restarts. A refused
 `GET /sync/events` is not a close — its code may be derived from an HTTP status
 — so the client logs the relay's code and reconnects as it does for a drop.
 
-**A non-zero `Last-Event-ID` takes precedence over the cursors for frame
-selection.** Replayed `ops` events carry the relay's durable per-channel id, so
-a reconnect that presents the last id it saw resumes after that frame instead of
-replaying the retained backlog from the start. When it does, the cursors stop
-selecting anything: `relay_replay_after` sends every frame with
+**The resume position is per stream.** Replayed and live `ops` events carry a
+position built from the relay's durable `relay_frames.id`, the same number on
+every relay node (ADR-0062 §2). That id is one sequence across every channel,
+so one number cannot say where each stream of a session got to: a session
+replayed stream A's frames 1, 5, 9 and then stream B's 2, 3, which dropped
+after 9, would resume B past the two frames it never received
+([ADR-0023's third amendment](../11-adr/0023-sse-sync-transport.md#amendment-2026-11-a-resume-position-per-stream)).
+The `id:` is therefore:
+
+| Session subscribed to | `id:` |
+|---|---|
+| one stream | that frame's `relay_frames.id`, in decimal |
+| two or more streams | `<set>:<i>=<id>[,<i>=<id>…]` |
+
+`<set>` is 16 lowercase hex characters naming the session's stream set — the
+first 8 bytes of a BLAKE3 key derivation, context
+`sunrise sync resume stream set`, over the stream ids in `Subscribe` order —
+and each `<i>=<id>` is a stream's zero-based index in that list with the
+highest `relay_frames.id` of it the client has been sent. A stream with no pair
+has had nothing sent since the `Subscribe`. The position is opaque to a client:
+it presents the last one it saw, verbatim
+(`crates/sunrise-server/src/api/sync/resume.rs` holds the grammar).
+
+**A non-zero position takes precedence over the cursors for frame selection,
+stream by stream.** A reconnect resumes each stream after its own id instead of
+replaying the retained backlog from the start. Where it does, the cursors stop
+selecting anything for that stream: `relay_replay_after` sends every frame with
 `id > after_id` and never consults `covered(&heads, cursors)` at all
 (`crates/sunrise-server/src/relay_log/replay.rs`, whose own rustdoc states the
-precedence). Only `after_id == 0` — a first connection — replays what the
-cursors do not cover.
+precedence). A stream the position names no id for — and every stream of a
+first connection — replays what the cursors do not cover. So does every stream
+where the position cannot be applied: a set name that is not the session's
+current set, an index outside it, or a bare id presented to a session with two
+or more streams. Each of those over-delivers to the op-log gate rather than
+skipping.
 
 **Cursor gaps are reported either way.** The `relay_evicted` watermark check runs
 on the cursors regardless of `after_id`, so a resumed stream still learns that
@@ -535,6 +583,16 @@ holds the identity's `ID_D_priv` (one restored from the recovery code), it
 reads the account's key bundle with `GET /api/v1/accounts/me/key_bundle` and
 the blob it names, absorbs the keys, and retries the record
 ([ADR-0069](../11-adr/0069-the-accounts-keys-travel-as-an-identity-sealed-bundle.md)).
+
+A gap on a Stream another account shared with this one, which the session
+reads through its viewer grant, is the share's replica's. The client reads the
+owner's pinned record with `GET /api/v1/snapshots/{stream_id}?grant=` and its
+blob with `GET /api/v1/blobs/{blob_id}?grant=`, the grant in 32 lowercase hex
+and signed with the path, and applies it in the replica under the share's
+writer certs and held keys (`Core::apply_shared_snapshot`,
+[`../03-crypto/sharing-with-others.md`](../03-crypto/sharing-with-others.md)).
+A gap no record covers is said (`sync.share.gap`) and never latches the
+account's own sync state.
 
 ## Atomic batches
 

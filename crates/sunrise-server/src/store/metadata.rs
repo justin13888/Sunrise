@@ -2,7 +2,8 @@
 //!
 //! [`MetadataStore`] covers accounts, devices, push tokens, cursors, blob
 //! tombstones, the committed-blob ledger, the pinned stream snapshots and key
-//! bundles, deletion tokens and the durable relay log. Each method is one
+//! bundles, the relay viewer grants, deletion tokens and the durable relay
+//! log. Each method is one
 //! unit of work that commits or rolls back whole, which is the shape [`Store`]
 //! already had: revocation, account erasure and a relay append each touch
 //! several tables, and keeping each inside one method keeps its atomicity
@@ -10,13 +11,15 @@
 //! can see it, rather
 //! than in every handler.
 //!
-//! [`Store`], the SQLite database, is the first implementation and the only one
-//! today. Its methods never await, so moving behind the trait changes no
-//! timing on the single-binary deployment.
+//! [`Store`], the SQLite database, is the single-binary implementation. Its
+//! methods never await, so moving behind the trait changes no timing on the
+//! single-binary deployment. [`PgStore`](super::postgres::PgStore) is the one
+//! several relay nodes share.
 //!
-//! Errors are typed. The three refusals a caller acts on —
-//! [`MetadataError::SignupDisabled`], [`MetadataError::NotFound`] and
-//! [`MetadataError::RecoveryBlobExists`] — are the ones [`StoreError`] already
+//! Errors are typed. The four refusals a caller acts on —
+//! [`MetadataError::SignupDisabled`], [`MetadataError::NotFound`],
+//! [`MetadataError::RecoveryBlobExists`] and
+//! [`MetadataError::DeviceRevoked`] — are the ones [`StoreError`] already
 //! carried; everything else a backend can fail with is
 //! [`MetadataError::Unavailable`], which a request path answers
 //! `503 RELAY_STORAGE_UNAVAILABLE` and the client retries.
@@ -25,9 +28,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use super::{
-    Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, IdentityChainPinned,
-    KeyBundlePinned, NewDevice, NewTombstone, PinnedIdentityChain, PinnedKeyBundle, PinnedSnapshot,
-    RetiredRecoveryBlob, Store, StoreError, StoreStats,
+    Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, GrantCreated,
+    IdentityChainPinned, KeyBundlePinned, NewDevice, NewTombstone, PinnedIdentityChain,
+    PinnedKeyBundle, PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, Store,
+    StoreError, StoreStats, ViewerGrant,
 };
 use crate::auth::Subject;
 use crate::relay::{FrameHead, StreamKey};
@@ -46,6 +50,10 @@ pub enum MetadataError {
     /// different one. See [`StoreError::RecoveryBlobExists`].
     #[error("this account already holds a different recovery blob")]
     RecoveryBlobExists,
+    /// A registration offered a key or vault device id that a revoked row of
+    /// the same account carries. See [`StoreError::DeviceRevoked`].
+    #[error("a revoked device of this account carries that key or vault device id")]
+    DeviceRevoked,
     /// The backend did not answer, or failed the statement. Nothing the call
     /// would have written was committed. Retryable: a request path answers
     /// `503 RELAY_STORAGE_UNAVAILABLE`.
@@ -62,6 +70,7 @@ impl From<StoreError> for MetadataError {
             StoreError::SignupDisabled => Self::SignupDisabled,
             StoreError::NotFound => Self::NotFound,
             StoreError::RecoveryBlobExists => Self::RecoveryBlobExists,
+            StoreError::DeviceRevoked => Self::DeviceRevoked,
             other => Self::Unavailable(other.to_string()),
         }
     }
@@ -77,6 +86,10 @@ impl From<StoreError> for MetadataError {
 /// - **Revocation is atomic.** [`revoke_device`](Self::revoke_device) hides the
 ///   device from [`active_device`](Self::active_device) and drops its push
 ///   tokens in the same unit of work, and is scoped to the caller's account.
+/// - **A revoked device cannot register its way back.**
+///   [`register_device`](Self::register_device) refuses, with
+///   [`MetadataError::DeviceRevoked`], a key or vault device id that a revoked
+///   row of the same account carries, and writes nothing.
 /// - **The relay log is ordered and bounded per channel.** Replay returns
 ///   frames in append order; retention evicts oldest first and reports what a
 ///   cursor can no longer recover as a [`CursorGap`](crate::relay::CursorGap).
@@ -166,8 +179,16 @@ pub trait MetadataStore: Send + Sync + std::fmt::Debug {
         &self,
         account_id: &str,
         vault_device_id: &str,
+        revoked_by: Option<SignedBy<'_>>,
         now_ms: u64,
     ) -> Result<usize, MetadataError>;
+    /// [`Store::reinstate_devices_by_vault_id`].
+    async fn reinstate_devices_by_vault_id(
+        &self,
+        account_id: &str,
+        vault_device_id: &str,
+        caller: SignedBy<'_>,
+    ) -> Result<Reinstatement, MetadataError>;
     /// [`Store::touch_device`].
     async fn touch_device(&self, device_id: &str, now_ms: u64) -> Result<(), MetadataError>;
     /// [`Store::upsert_push_token`].
@@ -285,6 +306,31 @@ pub trait MetadataStore: Send + Sync + std::fmt::Debug {
         &self,
         account_id: &str,
     ) -> Result<Option<PinnedKeyBundle>, MetadataError>;
+    /// [`Store::create_viewer_grant`].
+    async fn create_viewer_grant(
+        &self,
+        grant: &ViewerGrant,
+        claim_h: &[u8; 32],
+        now_ms: u64,
+    ) -> Result<GrantCreated, MetadataError>;
+    /// [`Store::claim_viewer_grant`].
+    async fn claim_viewer_grant(
+        &self,
+        claim_h: &[u8; 32],
+        account_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<ViewerGrant>, MetadataError>;
+    /// [`Store::viewer_grant`].
+    async fn viewer_grant(&self, grant_id: &[u8; 16])
+        -> Result<Option<ViewerGrant>, MetadataError>;
+    /// [`Store::viewer_grants`].
+    async fn viewer_grants(&self, account_id: &str) -> Result<Vec<ViewerGrant>, MetadataError>;
+    /// [`Store::withdraw_viewer_grant`].
+    async fn withdraw_viewer_grant(
+        &self,
+        grant_id: &[u8; 16],
+        account_id: &str,
+    ) -> Result<bool, MetadataError>;
     /// [`Store::collectable_blobs`].
     async fn collectable_blobs(
         &self,
@@ -319,6 +365,31 @@ pub trait MetadataStore: Send + Sync + std::fmt::Debug {
         now_ms: u64,
         caps: DurableCaps,
     ) -> Result<Appended, MetadataError>;
+    /// [`relay_append`](Self::relay_append), recording that the session
+    /// connection `from` published the frame.
+    ///
+    /// A backend whose frames reach other nodes keeps `from` beside the frame,
+    /// so the node that delivers it can drop it from its author's own stream
+    /// as the accepting node does. One that serves a single node needs
+    /// nothing of it: the accepting node publishes with `from` in hand, which
+    /// is what the default does by ignoring it.
+    #[allow(clippy::too_many_arguments)]
+    async fn relay_append_from(
+        &self,
+        from: crate::relay::ConnId,
+        key: StreamKey,
+        bytes: &[u8],
+        heads: &[FrameHead],
+        n_ops: u64,
+        ops_h: Option<&[u8; 32]>,
+        batch_id: u64,
+        now_ms: u64,
+        caps: DurableCaps,
+    ) -> Result<Appended, MetadataError> {
+        let _ = from;
+        self.relay_append(key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps)
+            .await
+    }
     /// [`Store::relay_replay_after`].
     async fn relay_replay_after(
         &self,
@@ -343,6 +414,15 @@ pub trait MetadataStore: Send + Sync + std::fmt::Debug {
     /// connection's lock — so a caller on the async runtime runs it on a
     /// blocking thread.
     async fn ping(&self, deadline: Duration) -> Result<(), MetadataError>;
+
+    /// Take the lead for one maintenance pass, or `None` when another node
+    /// holds it and this one should skip the pass (ADR-0062 §5).
+    ///
+    /// The lead lasts while the returned guard lives. A backend one process
+    /// owns is always its own leader, which is the default.
+    async fn lead_maintenance(&self) -> Result<Option<Box<dyn Send>>, MetadataError> {
+        Ok(Some(Box::new(())))
+    }
 
     /// The SQLite store behind this seam, where it is one.
     ///
@@ -458,13 +538,28 @@ impl MetadataStore for Store {
         &self,
         account_id: &str,
         vault_device_id: &str,
+        revoked_by: Option<SignedBy<'_>>,
         now_ms: u64,
     ) -> Result<usize, MetadataError> {
         Ok(Self::revoke_devices_by_vault_id(
             self,
             account_id,
             vault_device_id,
+            revoked_by,
             now_ms,
+        )?)
+    }
+    async fn reinstate_devices_by_vault_id(
+        &self,
+        account_id: &str,
+        vault_device_id: &str,
+        caller: SignedBy<'_>,
+    ) -> Result<Reinstatement, MetadataError> {
+        Ok(Self::reinstate_devices_by_vault_id(
+            self,
+            account_id,
+            vault_device_id,
+            caller,
         )?)
     }
     async fn touch_device(&self, device_id: &str, now_ms: u64) -> Result<(), MetadataError> {
@@ -615,6 +710,38 @@ impl MetadataStore for Store {
         account_id: &str,
     ) -> Result<Option<PinnedKeyBundle>, MetadataError> {
         Ok(Self::pinned_key_bundle(self, account_id)?)
+    }
+    async fn create_viewer_grant(
+        &self,
+        grant: &ViewerGrant,
+        claim_h: &[u8; 32],
+        now_ms: u64,
+    ) -> Result<GrantCreated, MetadataError> {
+        Ok(Self::create_viewer_grant(self, grant, claim_h, now_ms)?)
+    }
+    async fn claim_viewer_grant(
+        &self,
+        claim_h: &[u8; 32],
+        account_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<ViewerGrant>, MetadataError> {
+        Ok(Self::claim_viewer_grant(self, claim_h, account_id, now_ms)?)
+    }
+    async fn viewer_grant(
+        &self,
+        grant_id: &[u8; 16],
+    ) -> Result<Option<ViewerGrant>, MetadataError> {
+        Ok(Self::viewer_grant(self, grant_id)?)
+    }
+    async fn viewer_grants(&self, account_id: &str) -> Result<Vec<ViewerGrant>, MetadataError> {
+        Ok(Self::viewer_grants(self, account_id)?)
+    }
+    async fn withdraw_viewer_grant(
+        &self,
+        grant_id: &[u8; 16],
+        account_id: &str,
+    ) -> Result<bool, MetadataError> {
+        Ok(Self::withdraw_viewer_grant(self, grant_id, account_id)?)
     }
     async fn collectable_blobs(
         &self,

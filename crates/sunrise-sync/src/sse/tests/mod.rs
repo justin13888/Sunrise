@@ -3,10 +3,11 @@
 //!
 //! Every module here is a descendant of `sse`, which is what lets a case
 //! reach the private items it pins -- `take_event`, `frame_for`,
-//! `binding_bytes`, the stream buffer -- and why none of them lives under
+//! `sign_bytes`, the stream buffer -- and why none of them lives under
 //! the crate's `tests/`. A child's `super::` paths resolve through
 //! the imports here, so a case reads `super::read_body` wherever it sits.
 
+mod account;
 mod binding;
 mod blobs;
 mod body_bounds;
@@ -16,15 +17,15 @@ mod mapping;
 mod readers;
 mod relay;
 mod session;
+mod session_refusals;
 mod stream;
 
 use super::{
-    await_head, binding_advice, cursor_json, decode_frame, field_str, field_u32, field_u64,
-    parse_id, read_body, retry_after, server_date, AckPayload, BacklogPayload, CaughtUpPayload,
-    ClosePayload, CursorEntry, ErrorPayload, HelloAck, MsgKind, OpBatchPayload,
-    RefreshTokenAckPayload, RefreshTokenPayload, Reply, SseTransport, SubscribePayload,
-    BLOB_IDLE_TIMEOUT, BODY_IDLE_TIMEOUT, CHUNK_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_BLOB_BYTES,
-    MAX_EVENT_BYTES,
+    await_head, binding_advice, cursor_json, decode_frame, parse_id, read_body, retry_after,
+    server_date, AckPayload, BacklogPayload, CaughtUpPayload, ClosePayload, CursorEntry,
+    ErrorPayload, HelloAck, MsgKind, OpBatchPayload, RefreshTokenAckPayload, RefreshTokenPayload,
+    Reply, SseTransport, SubscribePayload, BLOB_IDLE_TIMEOUT, BODY_IDLE_TIMEOUT,
+    CHUNK_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_BLOB_BYTES, MAX_EVENT_BYTES,
 };
 use crate::signer::DeviceSigner;
 use crate::transport::{Transport, TransportError};

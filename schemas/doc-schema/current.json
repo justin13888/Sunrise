@@ -163,7 +163,7 @@
             "tag": "attachment"
         },
         {
-            "features": [],
+            "features": ["block.occurrence_tasks", "block.recurrence"],
             "merge": "lww",
             "ops": [
                 {
@@ -214,10 +214,64 @@
                             "type": "SunriseTime"
                         },
                         {
+                            "conflict": "merge",
+                            "crdt": "map",
+                            "name": "exceptions",
+                            "type": "BTreeMap<String,BlockException>"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "external_id",
+                            "type": "Option<String>"
+                        },
+                        {
                             "conflict": "quiet",
                             "crdt": "register",
                             "name": "id",
                             "type": "EntityRef"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "kind",
+                            "type": "Option<BlockKind>"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "location",
+                            "type": "Option<String>"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "notes",
+                            "type": "Option<NoteBody>"
+                        },
+                        {
+                            "conflict": "merge",
+                            "crdt": "or_set",
+                            "name": "occurrence_tasks",
+                            "type": "BTreeSet<OccurrenceBinding>"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "rrule",
+                            "type": "Option<RRule>"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "source",
+                            "type": "Option<BlockSource>"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "split_from",
+                            "type": "Option<EntityRef>"
                         },
                         {
                             "conflict": "tracked",
@@ -614,6 +668,76 @@
             "tag": "person"
         },
         {
+            "features": ["place.entity"],
+            "merge": "lww",
+            "ops": [],
+            "owner": "meta",
+            "prefix": "plc_",
+            "records": [
+                {
+                    "fields": [
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "address_label",
+                            "type": "Option<String>"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "created_at",
+                            "type": "Timestamp"
+                        },
+                        {
+                            "conflict": "tombstone",
+                            "crdt": "register",
+                            "name": "deleted",
+                            "type": "bool"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "id",
+                            "type": "EntityRef"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "lat_e7",
+                            "type": "i32"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "lon_e7",
+                            "type": "i32"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "name",
+                            "type": "String"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "radius_m",
+                            "type": "u32"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "updated_at",
+                            "type": "Timestamp"
+                        }
+                    ],
+                    "keeps_unknowns": true,
+                    "name": "Place"
+                }
+            ],
+            "tag": "place"
+        },
+        {
             "features": ["preferences.entity"],
             "merge": "lww",
             "ops": [],
@@ -726,7 +850,11 @@
             "tag": "review_snapshot"
         },
         {
-            "features": ["routine.civil_times", "routine.series"],
+            "features": [
+                "routine.civil_times",
+                "routine.series",
+                "routine.shift_policy"
+            ],
             "merge": "lww",
             "ops": [
                 {
@@ -839,6 +967,12 @@
                             "crdt": "register",
                             "name": "scheduling_constraints",
                             "type": "Vec<ScheduleConstraint>"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "shift_policy",
+                            "type": "ShiftPolicy"
                         },
                         {
                             "conflict": "tracked",
@@ -1026,7 +1160,89 @@
             "tag": "saved_view"
         },
         {
-            "features": [],
+            "features": ["shift.entity"],
+            "merge": "lww",
+            "ops": [],
+            "owner": "meta",
+            "prefix": "shf_",
+            "records": [
+                {
+                    "fields": [
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "created_at",
+                            "type": "Timestamp"
+                        },
+                        {
+                            "conflict": "tombstone",
+                            "crdt": "register",
+                            "name": "deleted",
+                            "type": "bool"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "ends_at",
+                            "type": "Option<Timestamp>"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "id",
+                            "type": "EntityRef"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "name",
+                            "type": "String"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "place",
+                            "type": "Option<EntityRef>"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "primary_contexts",
+                            "type": "BTreeSet<EntityRef>"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "primary_streams",
+                            "type": "BTreeSet<EntityRef>"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "starts_at",
+                            "type": "Timestamp"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
+                            "name": "updated_at",
+                            "type": "Timestamp"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "zone",
+                            "type": "Option<String>"
+                        }
+                    ],
+                    "keeps_unknowns": true,
+                    "name": "Shift"
+                }
+            ],
+            "tag": "shift"
+        },
+        {
+            "features": ["stream.civil_times"],
             "merge": "lww",
             "ops": [
                 {
@@ -1391,6 +1607,16 @@
     ],
     "enums": [
         {
+            "fallback": "fixed",
+            "name": "BlockKind",
+            "variants": ["fixed", "flexible"]
+        },
+        {
+            "fallback": null,
+            "name": "BlockSource",
+            "variants": ["import:ics", "sunrise"]
+        },
+        {
             "fallback": "soft",
             "name": "ConstraintSeverity",
             "variants": ["hard", "soft"]
@@ -1424,6 +1650,11 @@
             "fallback": "skip",
             "name": "RoutineCatchupPolicy",
             "variants": ["merge", "queue", "skip"]
+        },
+        {
+            "fallback": "pause",
+            "name": "ShiftPolicy",
+            "variants": ["pause", "shift_tz", "skip", "unchanged"]
         },
         {
             "fallback": "slate",
@@ -1462,7 +1693,8 @@
                 "routines",
                 "search",
                 "stream",
-                "today"
+                "today",
+                "upcoming"
             ]
         },
         {
@@ -1513,12 +1745,72 @@
         },
         {
             "field_op_kinds": [],
+            "fields": ["occurrence_tasks"],
+            "id": "block.occurrence_tasks",
+            "op_kinds": [],
+            "retyped": [],
+            "scope": {
+                "entity": "block"
+            },
+            "since": 25
+        },
+        {
+            "field_op_kinds": [],
+            "fields": ["exceptions", "rrule", "split_from"],
+            "id": "block.recurrence",
+            "op_kinds": [],
+            "retyped": [],
+            "scope": {
+                "entity": "block"
+            },
+            "since": 24
+        },
+        {
+            "field_op_kinds": [],
             "fields": [],
             "id": "core.field_ops",
             "op_kinds": [],
             "retyped": [],
             "scope": "structural",
             "since": 18
+        },
+        {
+            "field_op_kinds": [],
+            "fields": [],
+            "id": "core.revoke_authority",
+            "op_kinds": ["DeviceRevokeByIdentity"],
+            "retyped": [],
+            "scope": "structural",
+            "since": 23
+        },
+        {
+            "field_op_kinds": [],
+            "fields": [],
+            "id": "core.revoke_withdraw",
+            "op_kinds": ["DeviceRevokeWithdraw"],
+            "retyped": [],
+            "scope": "structural",
+            "since": 28
+        },
+        {
+            "field_op_kinds": [],
+            "fields": [],
+            "id": "core.revoke_withdraw_authority",
+            "op_kinds": ["DeviceRevokeWithdrawByIdentity"],
+            "retyped": [],
+            "scope": "structural",
+            "since": 30
+        },
+        {
+            "field_op_kinds": [],
+            "fields": [],
+            "id": "place.entity",
+            "op_kinds": [],
+            "retyped": [],
+            "scope": {
+                "entity": "place"
+            },
+            "since": 26
         },
         {
             "field_op_kinds": [],
@@ -1571,6 +1863,17 @@
         },
         {
             "field_op_kinds": [],
+            "fields": ["shift_policy"],
+            "id": "routine.shift_policy",
+            "op_kinds": [],
+            "retyped": [],
+            "scope": {
+                "entity": "routine"
+            },
+            "since": 31
+        },
+        {
+            "field_op_kinds": [],
             "fields": [],
             "id": "saved_view.entity",
             "op_kinds": [],
@@ -1579,6 +1882,32 @@
                 "entity": "saved_view"
             },
             "since": 17
+        },
+        {
+            "field_op_kinds": [],
+            "fields": [],
+            "id": "shift.entity",
+            "op_kinds": [],
+            "retyped": [],
+            "scope": {
+                "entity": "shift"
+            },
+            "since": 31
+        },
+        {
+            "field_op_kinds": [],
+            "fields": [],
+            "id": "stream.civil_times",
+            "op_kinds": [],
+            "retyped": [
+                "StreamCreate.paused_until",
+                "StreamDelete.paused_until",
+                "StreamUpdate.paused_until"
+            ],
+            "scope": {
+                "entity": "stream"
+            },
+            "since": 27
         }
     ],
     "format": 1,
@@ -1594,6 +1923,9 @@
         "DeviceCertPublish",
         "DeviceFeatures",
         "DeviceRevoke",
+        "DeviceRevokeByIdentity",
+        "DeviceRevokeWithdraw",
+        "DeviceRevokeWithdrawByIdentity",
         "FocusEnd",
         "FocusInterrupt",
         "FocusStart",
@@ -1604,10 +1936,16 @@
         "RoutineCreate",
         "RoutineDelete",
         "RoutineUpdate",
+        "ShareDecline",
+        "ShareGrant",
+        "ShareResealRequest",
+        "ShareRevoke",
         "StreamCreate",
         "StreamDelete",
         "StreamDigest",
+        "StreamShareGrant",
         "StreamUpdate",
+        "StreamWriterCert",
         "TaskCreate",
         "TaskDelete",
         "TaskUpdate",
@@ -1627,6 +1965,18 @@
             "variant": "DeviceRevoke"
         },
         {
+            "payload": "DeviceRevokeByIdentityPayload",
+            "variant": "DeviceRevokeByIdentity"
+        },
+        {
+            "payload": "DeviceRevokeWithdrawPayload",
+            "variant": "DeviceRevokeWithdraw"
+        },
+        {
+            "payload": "DeviceRevokeWithdrawByIdentityPayload",
+            "variant": "DeviceRevokeWithdrawByIdentity"
+        },
+        {
             "payload": "IdentityTransitionPayload",
             "variant": "IdentityTransition"
         },
@@ -1639,8 +1989,32 @@
             "variant": "Patch"
         },
         {
+            "payload": "ShareDeclinePayload",
+            "variant": "ShareDecline"
+        },
+        {
+            "payload": "ShareGrantOpPayload",
+            "variant": "ShareGrant"
+        },
+        {
+            "payload": "ShareResealRequestPayload",
+            "variant": "ShareResealRequest"
+        },
+        {
+            "payload": "ShareRevokePayload",
+            "variant": "ShareRevoke"
+        },
+        {
             "payload": "StreamDigestPayload",
             "variant": "StreamDigest"
+        },
+        {
+            "payload": "StreamShareGrantPayload",
+            "variant": "StreamShareGrant"
+        },
+        {
+            "payload": "StreamWriterCertPayload",
+            "variant": "StreamWriterCert"
         },
         {
             "payload": "VaultRequiresPayload",
@@ -1648,6 +2022,37 @@
         }
     ],
     "values": [
+        {
+            "fields": [
+                {
+                    "name": "cancelled",
+                    "type": "bool"
+                },
+                {
+                    "name": "ends_at",
+                    "type": "Option<SunriseTime>"
+                },
+                {
+                    "name": "location",
+                    "type": "Option<String>"
+                },
+                {
+                    "name": "notes",
+                    "type": "Option<NoteBody>"
+                },
+                {
+                    "name": "starts_at",
+                    "type": "Option<SunriseTime>"
+                },
+                {
+                    "name": "title",
+                    "type": "Option<String>"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "BlockException",
+            "shape": "record"
+        },
         {
             "fields": [
                 {
@@ -1759,6 +2164,29 @@
         {
             "fields": [
                 {
+                    "name": "identity_id",
+                    "type": "[u8;16]"
+                },
+                {
+                    "name": "identity_sig",
+                    "type": "[u8;64]"
+                },
+                {
+                    "name": "reason_code",
+                    "type": "RevokeReason"
+                },
+                {
+                    "name": "revoked_device_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "DeviceRevokeByIdentityPayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
                     "name": "reason_code",
                     "type": "RevokeReason"
                 },
@@ -1769,6 +2197,36 @@
             ],
             "keeps_unknowns": false,
             "name": "DeviceRevokePayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "identity_id",
+                    "type": "[u8;16]"
+                },
+                {
+                    "name": "identity_sig",
+                    "type": "[u8;64]"
+                },
+                {
+                    "name": "revoked_device_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "DeviceRevokeWithdrawByIdentityPayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "revoked_device_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "DeviceRevokeWithdrawPayload",
             "shape": "record"
         },
         {
@@ -1880,6 +2338,11 @@
             "name": "NoteBody",
             "shape": "alias",
             "type": "Vec<u8>"
+        },
+        {
+            "items": ["String", "EntityRef"],
+            "name": "OccurrenceBinding",
+            "shape": "tuple"
         },
         {
             "items": ["[u8;16]", "[u8;16]", "u64"],
@@ -1994,6 +2457,17 @@
         {
             "fields": [
                 {
+                    "name": "identity_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "ResealRecipient",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
                     "name": "completed",
                     "type": "u32"
                 },
@@ -2079,6 +2553,10 @@
         {
             "fields": [
                 {
+                    "name": "at_place",
+                    "type": "Vec<EntityRef>"
+                },
+                {
                     "name": "date_range",
                     "type": "Option<DateRange>"
                 },
@@ -2097,6 +2575,90 @@
             ],
             "keeps_unknowns": true,
             "name": "ScheduleConstraint",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "declined_at_ms",
+                    "type": "u64"
+                },
+                {
+                    "name": "recipient_identity_id",
+                    "type": "[u8;16]"
+                },
+                {
+                    "name": "stream_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "ShareDeclinePayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "grant",
+                    "type": "Vec<u8>"
+                },
+                {
+                    "name": "person",
+                    "type": "EntityRef"
+                },
+                {
+                    "name": "recipient_id_d_pub",
+                    "type": "[u8;32]"
+                },
+                {
+                    "name": "reseal",
+                    "type": "bool"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "ShareGrantOpPayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "epoch",
+                    "type": "u32"
+                },
+                {
+                    "name": "key_id",
+                    "type": "[u8;8]"
+                },
+                {
+                    "name": "recipients",
+                    "type": "Vec<ResealRecipient>"
+                },
+                {
+                    "name": "stream_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "ShareResealRequestPayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "effective_at_ms",
+                    "type": "u64"
+                },
+                {
+                    "name": "recipient_identity_id",
+                    "type": "[u8;16]"
+                },
+                {
+                    "name": "stream_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "ShareRevokePayload",
             "shape": "record"
         },
         {
@@ -2135,6 +2697,36 @@
             ],
             "keeps_unknowns": true,
             "name": "StreamDigestPayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "chain",
+                    "type": "Vec<u8>"
+                },
+                {
+                    "name": "grant",
+                    "type": "Vec<u8>"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "StreamShareGrantPayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "cert",
+                    "type": "Vec<u8>"
+                },
+                {
+                    "name": "chain",
+                    "type": "Vec<u8>"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "StreamWriterCertPayload",
             "shape": "record"
         },
         {

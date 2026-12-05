@@ -83,7 +83,7 @@ macro_rules! for_each_entity {
                 tag: "stream",
                 merge: Lww,
                 owner: Meta,
-                features: [],
+                features: ["stream.civil_times"],
                 ops: [
                     /// Create a stream (full state).
                     StreamCreate(Stream) = "stream.create", Create, id;
@@ -154,7 +154,7 @@ macro_rules! for_each_entity {
                 tag: "routine",
                 merge: Lww,
                 owner: Meta,
-                features: ["routine.civil_times", "routine.series"],
+                features: ["routine.civil_times", "routine.series", "routine.shift_policy"],
                 ops: [
                     /// Create a routine (full state). Boxed to keep the enum small.
                     RoutineCreate(Box<Routine>) = "routine.create", Create, id;
@@ -193,6 +193,9 @@ macro_rules! for_each_entity {
                         // #331: the series root a split routine continues,
                         // written once, at the split.
                         split_from: Option<EntityRef> => Register(Quiet);
+                        // ADR-0073 §3: what the routine does while a shift
+                        // is in force. Absent reads as `pause`.
+                        shift_policy: ShiftPolicy => Register(Quiet);
                         ..unknown
                     }
                     TaskTemplate @ none {
@@ -213,7 +216,7 @@ macro_rules! for_each_entity {
                 tag: "block",
                 merge: Lww,
                 owner: Field("stream_id"),
-                features: [],
+                features: ["block.recurrence", "block.occurrence_tasks"],
                 ops: [
                     /// Create a time block (full state). Boxed to keep the enum small.
                     BlockCreate(Box<Block>) = "block.create", Create, id;
@@ -236,6 +239,17 @@ macro_rules! for_each_entity {
                         title_track_task: bool => Register(Quiet);
                         tasks: BTreeSet<EntityRef> => OrSet;
                         deleted: bool => Register(Tombstone);
+                        // #1147: `docs/02-domain/time-blocks.md` §Fields.
+                        kind: Option<BlockKind> => Register(Tracked);
+                        rrule: Option<RRule> => Register(Tracked);
+                        exceptions: BTreeMap<String, BlockException> => Map;
+                        split_from: Option<EntityRef> => Register(Quiet);
+                        location: Option<String> => Register(Tracked);
+                        notes: Option<NoteBody> => Register(Tracked);
+                        source: Option<BlockSource> => Register(Quiet);
+                        external_id: Option<String> => Register(Quiet);
+                        // #1162: a task bound to one occurrence.
+                        occurrence_tasks: BTreeSet<OccurrenceBinding> => OrSet;
                         ..unknown
                     }
                 ],
@@ -465,6 +479,66 @@ macro_rules! for_each_entity {
                         filter: ViewFilter => Register(Tracked);
                         sort: ViewSort => Register(Quiet);
                         sort_order: Option<String> => Register(Quiet);
+                        deleted: bool => Register(Tombstone);
+                        ..unknown
+                    }
+                ],
+            }
+            /// `plc_` — a Place, a named location the user entered
+            /// (ADR-0051, `docs/02-domain/places.md`, issue #1128).
+            ///
+            /// Written only by `Patch`, as `SavedView` is: `ops` is empty, and
+            /// each field is its own register. Sealed under the vault-meta
+            /// key domain. Presence is never a field: it stays in memory on
+            /// the device that observed it (ADR-0051 §3).
+            Place {
+                prefix: "plc_",
+                tag: "place",
+                merge: Lww,
+                owner: Meta,
+                features: ["place.entity"],
+                ops: [],
+                records: [
+                    Place @ ("places", "id", Extra) {
+                        id: EntityRef => Register(Quiet);
+                        created_at: Timestamp => Register(Quiet);
+                        updated_at: Timestamp => Register(Quiet);
+                        name: String => Register(Tracked);
+                        lat_e7: i32 => Register(Tracked);
+                        lon_e7: i32 => Register(Tracked);
+                        radius_m: u32 => Register(Tracked);
+                        address_label: Option<String> => Register(Tracked);
+                        deleted: bool => Register(Tombstone);
+                        ..unknown
+                    }
+                ],
+            }
+            /// `shf_` — a context shift, a stretch of time the user is away
+            /// from their usual routines (ADR-0073, issue #1244).
+            ///
+            /// Written only by `Patch`, as `Place` is: `ops` is empty, and
+            /// each field is its own register, so ending a shift on one
+            /// device while another renames it keeps both. Sealed under the
+            /// vault-meta key domain.
+            Shift {
+                prefix: "shf_",
+                tag: "shift",
+                merge: Lww,
+                owner: Meta,
+                features: ["shift.entity"],
+                ops: [],
+                records: [
+                    Shift @ ("shifts", "id", Extra) {
+                        id: EntityRef => Register(Quiet);
+                        created_at: Timestamp => Register(Quiet);
+                        updated_at: Timestamp => Register(Quiet);
+                        name: String => Register(Tracked);
+                        starts_at: Timestamp => Register(Tracked);
+                        ends_at: Option<Timestamp> => Register(Tracked);
+                        zone: Option<String> => Register(Tracked);
+                        place: Option<EntityRef> => Register(Tracked);
+                        primary_streams: BTreeSet<EntityRef> => Register(Tracked);
+                        primary_contexts: BTreeSet<EntityRef> => Register(Tracked);
                         deleted: bool => Register(Tombstone);
                         ..unknown
                     }

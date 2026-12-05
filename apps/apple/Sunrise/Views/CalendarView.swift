@@ -8,6 +8,7 @@ struct CalendarView: View {
     @State private var draft: BlockDraftSheet?
     @State private var editing: BlockGridRow?
     @State private var adjusting: BlockConflict?
+    @State private var pendingReach: PendingBlockReach?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,8 +19,19 @@ struct CalendarView: View {
             if let error = model.errorMessage {
                 NoteBanner(text: error) { model.dismissError() }
             }
+            if let note = model.planner.note {
+                if model.planner.awaitingDecision {
+                    PlanDecisionBanner(text: note, planner: model.planner)
+                } else {
+                    NoteBanner(text: note) { model.planner.dismissNote() }
+                }
+            }
+            if let error = model.planner.errorMessage {
+                NoteBanner(text: error) { model.planner.dismissError() }
+            }
             Divider()
             grid
+                .overlay(alignment: .top) { PlanSummaryLine(summary: model.planner.summary) }
         }
         .task { await model.refresh() }
         .task { await model.follow() }
@@ -32,6 +44,7 @@ struct CalendarView: View {
         .sheet(item: $adjusting) { conflict in
             AdjustBlocksView(model: model, conflict: conflict)
         }
+        .askingBlockReach($pendingReach)
     }
 
     /// Span, the date stepper and the snap size.
@@ -150,7 +163,8 @@ struct CalendarView: View {
                             draft = BlockDraftSheet(fromMs: from, toMs: to)
                         },
                         edit: { editing = $0 },
-                        adjust: { adjusting = $0 }
+                        adjust: { adjusting = $0 },
+                        ask: { pendingReach = $0 }
                     )
                 }
             }
@@ -224,9 +238,18 @@ private struct DayColumn: View {
     let beginDraft: (Int64, Int64) -> Void
     let edit: (BlockGridRow) -> Void
     let adjust: (BlockConflict) -> Void
+    /// Put "which events?" to the person, for a change to a repeating block.
+    let ask: (PendingBlockReach) -> Void
 
     @State private var dragFrom: CGFloat?
     @State private var dragTo: CGFloat?
+    /// The last snapped position a block drag previewed, so a pointer that
+    /// moves within one snap does not ask the planner again.
+    @State private var dragSnapped: Int64?
+    /// Esc pressed during a block drag: its drop commits nothing.
+    @State private var dragCancelled = false
+    /// The block with keyboard focus, which the planning keys act on.
+    @FocusState private var focusedBlock: String?
 
     private var dayStartMs: Int64 { model.dayStartMs(offset: dayOffset) }
 
@@ -253,20 +276,43 @@ private struct DayColumn: View {
 
     private var canvas: some View {
         GeometryReader { proxy in
+            let tasks = model.placedTasks(dayOffset: dayOffset)
+            let ghosts = model.planner.ghosts(
+                fromMs: dayStartMs,
+                toMs: model.dayStartMs(offset: dayOffset + 1),
+                timeZone: model.timeZone
+            )
+            let showsTasks = !tasks.isEmpty || ghosts.contains(where: \.isTask)
+            let track = TaskTrack(width: proxy.size.width, shown: showsTasks)
             ZStack(alignment: .topLeading) {
                 hourLines
                 shading
                 ForEach(model.placed(dayOffset: dayOffset)) { placed in
                     BlockChip(
                         placed: placed,
-                        width: proxy.size.width,
+                        width: track.blockWidth,
                         dayStartMs: dayStartMs,
                         conflicted: isConflicted(placed),
                         open: { edit(placed.row) },
-                        delete: { Task { await model.delete(placed.row.block.id) } },
+                        delete: {
+                            reaching(placed.row, .delete) { reach in
+                                Task { await model.delete(placed.row, reach: reach) }
+                            }
+                        },
                         resolve: resolveMenu(for: placed),
-                        drag: { mode, points in dragBlock(placed, mode: mode, byPoints: points) }
+                        isMoving: model.planner.moves(placed.row),
+                        drag: { mode, points, ended in
+                            dragBlock(placed, mode: mode, byPoints: points, ended: ended)
+                        }
                     )
+                    .modifier(PlanningKeys(focus: $focusedBlock, id: placed.id) { chord in
+                        planKey(chord, on: placed)
+                    })
+                }
+                ForEach(tasks) { TaskChip(placed: $0, model: model, dayOffset: dayOffset, track: track) }
+                ForEach(ghosts) { ghost in
+                    PlanGhostView(ghost: ghost, dayStartMs: dayStartMs, width: track.width(of: ghost))
+                        .offset(x: track.x(of: ghost))
                 }
                 if let ghost = ghostRect {
                     RoundedRectangle(cornerRadius: 4)
@@ -279,9 +325,7 @@ private struct DayColumn: View {
             .frame(height: CalendarMetrics.dayHeight)
             .contentShape(Rectangle())
             .gesture(dragToCreate)
-            .dropDestination(for: String.self) { items, location in
-                accept(items: items, at: location.y)
-            }
+            .modifier(GridTaskDropTarget(model: model, dayOffset: dayOffset))
         }
         .frame(height: CalendarMetrics.dayHeight)
         .border(.quaternary, width: 0.5)
@@ -345,53 +389,113 @@ private struct DayColumn: View {
 
     /// **Moving or resizing a block by dragging it.**
     ///
-    /// The translation is turned into milliseconds here — points are the
-    /// view's unit and the grid's scale is the view's business — and every
-    /// decision after that is `BlockDrag`'s, so what happens at midnight and
-    /// what happens to a block dragged shorter than a snap step are both
-    /// testable without a window.
-    private func dragBlock(_ placed: PlacedBlock, mode: BlockDragMode, byPoints points: CGFloat) {
+    /// The translation is turned into the snapped instant the held edge is
+    /// over — points are the view's unit and the grid's scale is the view's
+    /// business — and that is the gesture the planner is sent. Where the
+    /// block lands, what moves out of its way and what it would break are
+    /// the core's answers, drawn as ghosts while the drag goes on and
+    /// committed exactly as drawn on release (`docs/08-features/planner.md`).
+    /// Released where it started, or after Esc, it writes nothing.
+    ///
+    /// One event of a repeating block previews as *this event*, its ghost on
+    /// that event alone, and its release asks "which events?" with the plan
+    /// still drawn (`planner.md` §Recurring blocks).
+    private func dragBlock(
+        _ placed: PlacedBlock,
+        mode: BlockDragMode,
+        byPoints points: CGFloat,
+        ended: Bool
+    ) {
+        let row = placed.row
+        let zone = model.timeZone
+        let held = timeValueMs(value: mode == .move ? row.block.startsAt : row.block.endsAt, tz: zone)
         let deltaMs = Int64(points / CalendarMetrics.hourHeight * 3_600_000)
-        let bounds = BlockDrag.apply(
-            mode: mode,
-            startMs: placed.startMs,
-            endMs: placed.endMs,
-            deltaMs: deltaMs,
-            snapMinutes: model.snapMinutes,
-            dayStartMs: dayStartMs,
-            dayEndMs: dayStartMs + 24 * 3_600_000
-        )
-        guard bounds.startMs != placed.startMs || bounds.endMs != placed.endMs else { return }
-        Task { await model.moveBlock(placed.row, toStartMs: bounds.startMs, toEndMs: bounds.endMs) }
+        let toMs = model.snap(held + deltaMs, dayOffset: dayOffset)
+        let planner = model.planner
+        guard ended else {
+            guard !dragCancelled, toMs != dragSnapped else { return }
+            if dragSnapped == nil { focusedBlock = placed.id }
+            dragSnapped = toMs
+            Task { await planner.previewDrag(row, mode: mode, toMs: toMs, timeZone: zone) }
+            return
+        }
+        let cancelled = dragCancelled
+        dragSnapped = nil
+        dragCancelled = false
+        guard !cancelled else { return }
+        guard row.recurs else {
+            Task { await planner.dropDrag(row, mode: mode, toMs: toMs, timeZone: zone) }
+            return
+        }
+        guard toMs != held else {
+            planner.cancel()
+            return
+        }
+        askPlanned { scope in
+            Task { await planner.dropDrag(row, mode: mode, toMs: toMs, timeZone: zone, scope: scope) }
+        }
     }
 
-    /// A task dragged from a list onto the grid.
-    ///
-    /// The payload is the task's `EntityRef`, which is its text form — the same
-    /// string the CLI accepts. A drop of anything else is ignored rather than
-    /// guessed at.
-    private func accept(items: [String], at y: CGFloat) -> Bool {
-        guard let raw = items.first, raw.hasPrefix("tsk_") else { return false }
-        let start = model.snap(
-            CalendarMetrics.instant(at: y, dayStartMs: dayStartMs),
-            dayOffset: dayOffset
-        )
-        let end = start + Int64(max(model.snapMinutes, 30)) * 60_000
-        Task { await model.dropTask(raw, fromMs: start, toMs: end, kind: .zoned) }
+    /// "Which events?" for the plan on screen: dismissing it takes the plan
+    /// away.
+    private func askPlanned(_ commit: @escaping (OccurrenceScope) -> Void) {
+        let planner = model.planner
+        ask(.planned(dismissed: { planner.cancel() }, commit: commit))
+    }
+
+    /// A planning key pressed on a block with focus (``Keymap/planning``).
+    /// Esc during a drag also cancels the drag's drop.
+    private func planKey(_ chord: KeyChord, on placed: PlacedBlock) -> Bool {
+        guard let key = Keymap.planKey(for: chord) else { return false }
+        let planner = model.planner
+        switch key {
+        case .cancel:
+            guard dragSnapped != nil || planner.plan != nil || planner.nudge != nil else { return false }
+            dragCancelled = dragSnapped != nil
+            planner.cancel()
+            return true
+        case .commit:
+            guard planner.plan != nil else { return false }
+            // A nudge of one event asks how far it reaches before it commits;
+            // a changed plan waiting on Return already carries its answer.
+            if planner.plansOccurrence, !planner.awaitingDecision {
+                askPlanned { scope in Task { await planner.commitPlan(reaching: scope) } }
+                return true
+            }
+        default:
+            break
+        }
+        let (snap, zone) = (model.snapMinutes, model.timeZone)
+        Task { await planner.press(key, on: placed.row, snapMinutes: snap, timeZone: zone) }
         return true
     }
 
+    /// Make `change` now for a block that does not recur, which asks nothing,
+    /// or once the person has said how far a change to this event of a
+    /// repeating block reaches. Dismissing the question makes no change.
+    private func reaching(
+        _ row: BlockGridRow,
+        _ action: BlockReachAction,
+        _ change: @escaping (BlockEditReach?) -> Void
+    ) {
+        guard row.recurs else {
+            change(nil)
+            return
+        }
+        ask(PendingBlockReach(action: action) { change($0) })
+    }
+
     private func isConflicted(_ placed: PlacedBlock) -> Bool {
-        model.conflicts.contains { $0.a == placed.id || $0.b == placed.id }
+        model.conflicts.contains { CalendarModel.isPart(placed, of: $0) }
     }
 
     /// The conflicts this block is part of, for its Resolve menu.
     private func resolveMenu(for placed: PlacedBlock) -> [ResolveOption] {
         model.conflicts
-            .filter { $0.a == placed.id || $0.b == placed.id }
+            .filter { CalendarModel.isPart(placed, of: $0) }
             .compactMap { conflict in
-                let otherId = conflict.a == placed.id ? conflict.b : conflict.a
-                guard let other = model.row(otherId) else { return nil }
+                let otherId = conflict.a == placed.blockId ? conflict.b : conflict.a
+                guard let other = model.row(otherId, in: conflict) else { return nil }
                 return ResolveOption(
                     conflict: conflict,
                     otherTitle: other.title ?? L10n.Calendar.untitledBlock,
@@ -413,106 +517,4 @@ struct ResolveOption: Identifiable {
     let adjust: () -> Void
 
     var id: String { "\(conflict.a)|\(conflict.b)" }
-}
-
-/// One block on the grid.
-private struct BlockChip: View {
-    let placed: PlacedBlock
-    let width: CGFloat
-    let dayStartMs: Int64
-    let conflicted: Bool
-    let open: () -> Void
-    let delete: () -> Void
-    let resolve: [ResolveOption]
-    /// Where a drag on this chip ended up, in points down the column.
-    let drag: (BlockDragMode, CGFloat) -> Void
-
-    /// The live offset while a drag is in flight, so the chip follows the
-    /// pointer instead of jumping when the write lands.
-    @State private var offset: CGFloat = 0
-    @State private var stretch: CGFloat = 0
-
-    var body: some View {
-        let top = CalendarMetrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
-        let bottom = CalendarMetrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
-        let laneWidth = max(24, width / CGFloat(placed.laneCount))
-
-        VStack(alignment: .leading, spacing: 2) {
-            Text(placed.row.title ?? L10n.Calendar.untitledBlock)
-                .font(.caption.weight(.medium))
-                .lineLimit(2)
-            if !placed.row.taskTitles.isEmpty {
-                Text(placed.row.taskTitles.joined(separator: ", "))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(4)
-        .frame(
-            width: laneWidth - 2,
-            height: max(14, bottom - top + stretch),
-            alignment: .topLeading
-        )
-        .background(
-            RoundedRectangle(cornerRadius: 4)
-                .fill(Color.accentColor.opacity(0.18))
-                .stroke(conflicted ? Color.orange : Color.accentColor, lineWidth: conflicted ? 2 : 1)
-        )
-        // The bottom few points resize instead of moving — the same edge every
-        // calendar on this platform puts a resize on.
-        .overlay(alignment: .bottom) { resizeHandle }
-        .offset(x: laneWidth * CGFloat(placed.lane) + 1, y: top + offset)
-        .opacity(offset == 0 && stretch == 0 ? 1 : DropHighlight.ghostOpacity)
-        .onTapGesture(perform: open)
-        .gesture(moveGesture)
-        .accessibilityIdentifier("calendar-block")
-        .contextMenu {
-            Button(L10n.Calendar.editEllipsis, action: open)
-            if !resolve.isEmpty {
-                Menu(L10n.Calendar.resolve) {
-                    ForEach(resolve) { option in
-                        Section(L10n.Calendar.overlaps(title: option.otherTitle)) {
-                            Button(L10n.Calendar.keepBoth, action: option.keepBoth)
-                            Button(L10n.Calendar.merge, action: option.merge)
-                            Button(L10n.Calendar.adjustTimes, action: option.adjust)
-                        }
-                    }
-                }
-            }
-            Divider()
-            Button(L10n.Action.delete, role: .destructive, action: delete)
-        }
-    }
-
-    /// Drag the body: the block keeps its length and changes when it is.
-    private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 4)
-            .onChanged { offset = $0.translation.height }
-            .onEnded { value in
-                offset = 0
-                drag(.move, value.translation.height)
-            }
-    }
-
-    /// Drag the bottom edge: the block keeps its start and changes how long it
-    /// is. A strip rather than a corner grip, because a block can be eight
-    /// points tall and a grip would not fit on one.
-    private var resizeHandle: some View {
-        Color.clear
-            .frame(height: BlockChip.resizeGrip)
-            .contentShape(.rect)
-            .gesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { stretch = $0.translation.height }
-                    .onEnded { value in
-                        stretch = 0
-                        drag(.resizeEnd, value.translation.height)
-                    }
-            )
-    }
-
-    /// How tall the resize strip is.
-    private static let resizeGrip: CGFloat = 6
 }

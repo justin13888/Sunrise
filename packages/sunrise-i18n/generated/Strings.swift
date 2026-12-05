@@ -34,7 +34,7 @@ enum L10n {
         }
         /// Remove this device?
         static var removeConfirmTitleUnnamed: String { L10n.tr("apple.devices.remove_confirm_title_unnamed") }
-        /// Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. This cannot be undone: to use this device again, pair it as a new device.
+        /// Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync.
         static var removeConfirmMessage: String { L10n.tr("apple.devices.remove_confirm_message") }
         /// I lost it
         static var reasonLost: String { L10n.tr("apple.devices.reason_lost") }
@@ -52,7 +52,9 @@ enum L10n {
         static func markThisDevice(device: String) -> String {
             L10n.tr("apple.devices.mark_this_device", device)
         }
-        /// Removed. It reads nothing written since.
+        /// Removed by the account identity. It reads nothing written since. Only the device holding the account identity can take this removal back.
+        static var markRemovedByAuthority: String { L10n.tr("apple.devices.mark_removed_by_authority") }
+        /// Removed by a device. It reads nothing written since. A later change on the account can take this removal back off the list, though the device would still receive no keys.
         static var markRemoved: String { L10n.tr("apple.devices.mark_removed") }
         /// Removed earlier. The account no longer records that, so it shows as current — but it still receives no keys and reads nothing written since. Remove it again from a device you still trust.
         static var markReadBounded: String { L10n.tr("apple.devices.mark_read_bounded") }
@@ -60,6 +62,14 @@ enum L10n {
         static var markNotCurrent: String { L10n.tr("apple.devices.mark_not_current") }
         /// Joined after a device was removed. Usually that is just a device you added later; it is worth a look if it is not.
         static var markAdmittedAfterRevocation: String { L10n.tr("apple.devices.mark_admitted_after_revocation") }
+        /// If the relay was told of its removal, it refuses this device until the next sync asks it to let the device back in. That request is queued on this {device}.
+        static func markRelayQueued(device: String) -> String {
+            L10n.tr("apple.devices.mark_relay_queued", device)
+        }
+        /// The relay refuses this device: another device removed it there too, or this {device} no longer holds the key it removed it with. If it cannot sync, pair it again as a new device.
+        static func markRelayRefused(device: String) -> String {
+            L10n.tr("apple.devices.mark_relay_refused", device)
+        }
         /// This {device} holds the account identity key. Your recovery code is its only other copy: without one, losing this device destroys the key permanently, and no recovery feature added later can retrieve it.
         static func identityKey(device: String) -> String {
             L10n.tr("apple.devices.identity_key", device)
@@ -88,9 +98,89 @@ enum L10n {
         static var relayPending: String { L10n.tr("apple.devices.relay_pending") }
         /// The relay has been told.
         static var relayTold: String { L10n.tr("apple.devices.relay_told") }
+        /// The account identity signed this removal, so only the device holding that identity can take it back.
+        static var authoritySigned: String { L10n.tr("apple.devices.authority_signed") }
+        /// This removal comes from this {device}, not the account identity, so a later change on the account can take it back off the list. The device would still receive no keys.
+        static func authorityOrdinary(device: String) -> String {
+            L10n.tr("apple.devices.authority_ordinary", device)
+        }
+        /// {count, plural, one {The account identity did NOT sign this removal, because one device runs a version of Sunrise too old to read a signed one. Until it is signed, a later change on the account can take it back off the list. Update Sunrise on that device; removals after that are signed.} other {The account identity did NOT sign this removal, because # devices run a version of Sunrise too old to read a signed one. Until it is signed, a later change on the account can take it back off the list. Update Sunrise on those devices; removals after that are signed.}}
+        static func authorityAwaitsUpdate(count: Int) -> String {
+            L10n.tr("apple.devices.authority_awaits_update", count)
+        }
         /// {count, plural, one {The account no longer records a removal of one other device, because the device that removed it was itself removed. It is not back in — it receives no keys and reads nothing written since — but the account does not say it was removed. Remove it again from a device you still trust.} other {The account no longer records a removal of # other devices, because the device that removed them was itself removed. They are not back in — they receive no keys and read nothing written since — but the account does not say they were removed. Remove each of them again from a device you still trust.}}
         static func unwound(count: Int) -> String {
             L10n.tr("apple.devices.unwound", count)
+        }
+        /// Withdraw
+        static var withdraw: String { L10n.tr("apple.devices.withdraw") }
+        /// Withdraw removal…
+        static var withdrawEllipsis: String { L10n.tr("apple.devices.withdraw_ellipsis") }
+        /// Withdraw your removal of {name}?
+        static func withdrawConfirmTitle(name: String) -> String {
+            L10n.tr("apple.devices.withdraw_confirm_title", name)
+        }
+        /// Withdraw your removal of this device?
+        static var withdrawConfirmTitleUnnamed: String { L10n.tr("apple.devices.withdraw_confirm_title_unnamed") }
+        /// The device is sent every key this {device} holds, including the keys made while it was removed, so it can read what was written while it was out.
+        static func withdrawConfirmKeys(device: String) -> String {
+            L10n.tr("apple.devices.withdraw_confirm_keys", device)
+        }
+        /// If another device also removed it, it stays removed until that device withdraws its removal too.
+        static var withdrawConfirmOthers: String { L10n.tr("apple.devices.withdraw_confirm_others") }
+        /// If the relay has already been told of the removal, it refuses the device until the next sync asks it to let the device back in. The relay refuses that if another device removed it there too, or if this device no longer holds the key it removed it with; then the device must be paired again as a new device to sync.
+        static var withdrawConfirmRelay: String { L10n.tr("apple.devices.withdraw_confirm_relay") }
+        /// Withdraw removal
+        static var withdrawConfirm: String { L10n.tr("apple.devices.withdraw_confirm") }
+        /// {name} is a current device again.
+        static func withdrawnReinstated(name: String) -> String {
+            L10n.tr("apple.devices.withdrawn_reinstated", name)
+        }
+        /// Withdrew your removal of {name}, but it is still removed.
+        static func withdrawnStillClaimedTitle(name: String) -> String {
+            L10n.tr("apple.devices.withdrawn_still_claimed_title", name)
+        }
+        /// Another device removed it too. It stays removed until that device withdraws its removal as well.
+        static var withdrawnStillClaimed: String { L10n.tr("apple.devices.withdrawn_still_claimed") }
+        /// {name} is NOT back.
+        static func withdrawnRepairTitle(name: String) -> String {
+            L10n.tr("apple.devices.withdrawn_repair_title", name)
+        }
+        /// Your removal is withdrawn, but it rotated the account identity away from {name}, and a withdrawal cannot certify it again. Pair it again as a new device.
+        static func withdrawnRepair(name: String) -> String {
+            L10n.tr("apple.devices.withdrawn_repair", name)
+        }
+        /// Nothing was withdrawn.
+        static var withdrawNotAuthorTitle: String { L10n.tr("apple.devices.withdraw_not_author_title") }
+        /// This {device} holds no removal of {name} it can withdraw. A removal another device made is withdrawn from that device, and one signed by the account identity is withdrawn only from the device holding that identity; otherwise pair {name} again as a new device.
+        static func withdrawNotAuthor(device: String, name: String) -> String {
+            L10n.tr("apple.devices.withdraw_not_author", device, name)
+        }
+        /// {count, plural, one {This {device} sent it one key, including any made while it was removed: it can read what was written while it was out.} other {This {device} sent it # keys, including those made while it was removed: it can read what was written while it was out.}}
+        static func withdrawnKeys(count: Int, device: String) -> String {
+            L10n.tr("apple.devices.withdrawn_keys", count, device)
+        }
+        /// This {device} still sends it no keys: the account does not count this {device}'s word on it, because this {device} has itself been removed.
+        static func withdrawnStillBounded(device: String) -> String {
+            L10n.tr("apple.devices.withdrawn_still_bounded", device)
+        }
+        /// The relay had not been told of the removal yet, and that telling is cancelled.
+        static var withdrawnRelayCancelled: String { L10n.tr("apple.devices.withdrawn_relay_cancelled") }
+        /// If the relay was already told of the removal, it refuses {name} until Sunrise asks it to let {name} back in, which happens on a sync once no device's removal of {name} stands.
+        static func withdrawnRelayTold(name: String) -> String {
+            L10n.tr("apple.devices.withdrawn_relay_told", name)
+        }
+        /// If the relay was already told of the removal, it refuses {name} until the next sync asks it to let {name} back in. That request is queued.
+        static func withdrawnRelayQueued(name: String) -> String {
+            L10n.tr("apple.devices.withdrawn_relay_queued", name)
+        }
+        /// The relay refuses {name}: another device removed it there too, or this {device} no longer holds the key it removed it with. If {name} cannot sync, pair it again as a new device.
+        static func withdrawnRelayRefused(name: String, device: String) -> String {
+            L10n.tr("apple.devices.withdrawn_relay_refused", name, device)
+        }
+        /// {count, plural, one {NOT withdrawn: one device runs a version of Sunrise that would drop a withdrawal and keep the device removed for good. Update Sunrise on it, or remove it if you cannot, then try again.} other {NOT withdrawn: # devices run a version of Sunrise that would drop a withdrawal and keep the device removed for good. Update Sunrise on them, or remove the ones you cannot update, then try again.}}
+        static func withdrawAwaitsUpdate(count: Int) -> String {
+            L10n.tr("apple.devices.withdraw_awaits_update", count)
         }
     }
 
@@ -111,6 +201,10 @@ enum L10n {
         static var clientId: String { L10n.tr("apple.account.client_id") }
         /// This device
         static var thisDevice: String { L10n.tr("apple.account.this_device") }
+        /// Not saved, so the address saved before is still in use: {reason}
+        static func notSaved(reason: String) -> String {
+            L10n.tr("apple.account.not_saved", reason)
+        }
 
         enum QuickCapture {
             /// Quick capture
@@ -169,6 +263,79 @@ enum L10n {
             static var leadCaption: String { L10n.tr("apple.account.notifications.lead_caption") }
             /// Scheduled now
             static var scheduledNow: String { L10n.tr("apple.account.notifications.scheduled_now") }
+            /// These settings could not be read or saved, so the ones shown may not be in effect: {reason}
+            static func notStored(reason: String) -> String {
+                L10n.tr("apple.account.notifications.not_stored", reason)
+            }
+        }
+
+        enum NotificationKinds {
+            /// What to notify
+            static var title: String { L10n.tr("apple.account.notification_kinds.title") }
+            /// Each switch syncs to your other devices. Security alerts cannot be turned off.
+            static var caption: String { L10n.tr("apple.account.notification_kinds.caption") }
+            /// Always on
+            static var alwaysOn: String { L10n.tr("apple.account.notification_kinds.always_on") }
+            /// Task reminders
+            static var taskReminder: String { L10n.tr("apple.account.notification_kinds.task_reminder") }
+            /// Deadlines
+            static var deadline: String { L10n.tr("apple.account.notification_kinds.deadline") }
+            /// Routines due
+            static var routineDue: String { L10n.tr("apple.account.notification_kinds.routine_due") }
+            /// Time block starting
+            static var blockStart: String { L10n.tr("apple.account.notification_kinds.block_start") }
+            /// Morning brief
+            static var morningBrief: String { L10n.tr("apple.account.notification_kinds.morning_brief") }
+            /// Late tasks to triage
+            static var triageNudge: String { L10n.tr("apple.account.notification_kinds.triage_nudge") }
+            /// Evening plan
+            static var eveningPlan: String { L10n.tr("apple.account.notification_kinds.evening_plan") }
+            /// Wind down
+            static var windDown: String { L10n.tr("apple.account.notification_kinds.wind_down") }
+            /// Focus session ending
+            static var focusEnd: String { L10n.tr("apple.account.notification_kinds.focus_end") }
+            /// Time zone changed
+            static var timezoneChanged: String { L10n.tr("apple.account.notification_kinds.timezone_changed") }
+            /// Weekly review
+            static var weeklyReview: String { L10n.tr("apple.account.notification_kinds.weekly_review") }
+            /// Sync stalled
+            static var syncStalled: String { L10n.tr("apple.account.notification_kinds.sync_stalled") }
+            /// New device paired
+            static var devicePaired: String { L10n.tr("apple.account.notification_kinds.device_paired") }
+            /// Device removed
+            static var deviceRevoked: String { L10n.tr("apple.account.notification_kinds.device_revoked") }
+            /// Recovery code changed
+            static var recoveryCode: String { L10n.tr("apple.account.notification_kinds.recovery_code") }
+            /// Calendar needs reconnecting
+            static var calendarReconnect: String { L10n.tr("apple.account.notification_kinds.calendar_reconnect") }
+            /// Shared changes
+            static var sharedChange: String { L10n.tr("apple.account.notification_kinds.shared_change") }
+            /// Arriving at a place
+            static var placeArrival: String { L10n.tr("apple.account.notification_kinds.place_arrival") }
+            /// Fires before your sleep time from the day schedule. A Sleep Focus holds it unless Sunrise is allowed in that Focus.
+            static var windDownCaption: String { L10n.tr("apple.account.notification_kinds.wind_down_caption") }
+            /// Time-sensitive delivery
+            static var timeSensitive: String { L10n.tr("apple.account.notification_kinds.time_sensitive") }
+            /// Allowed
+            static var timeSensitiveAllowed: String { L10n.tr("apple.account.notification_kinds.time_sensitive_allowed") }
+            /// Off
+            static var timeSensitiveOff: String { L10n.tr("apple.account.notification_kinds.time_sensitive_off") }
+            /// Not available
+            static var timeSensitiveUnsupported: String { L10n.tr("apple.account.notification_kinds.time_sensitive_unsupported") }
+            /// Time-sensitive notifications are off for Sunrise in System Settings, so any Focus holds wind-down until it ends.
+            static var timeSensitiveOffCaption: String { L10n.tr("apple.account.notification_kinds.time_sensitive_off_caption") }
+            /// This build of Sunrise cannot send time-sensitive notifications, so wind-down arrives as an ordinary notification that a Focus can hold.
+            static var timeSensitiveUnsupportedCaption: String { L10n.tr("apple.account.notification_kinds.time_sensitive_unsupported_caption") }
+            /// Let wind-down through Sleep
+            static var sleepFocusTitle: String { L10n.tr("apple.account.notification_kinds.sleep_focus_title") }
+            /// Wind-down reaches you as you wind down, which is often after a Sleep Focus has started. A Sleep Focus holds it unless Sunrise is one of that Focus's allowed apps, and only you can add it there.
+            static var sleepFocusMessage: String { L10n.tr("apple.account.notification_kinds.sleep_focus_message") }
+            /// Open Focus Settings…
+            static var openFocusSettings: String { L10n.tr("apple.account.notification_kinds.open_focus_settings") }
+            /// Open Notification Settings…
+            static var openNotificationSettings: String { L10n.tr("apple.account.notification_kinds.open_notification_settings") }
+            /// Not Now
+            static var notNow: String { L10n.tr("apple.account.notification_kinds.not_now") }
         }
 
         enum QuietHours {
@@ -384,6 +551,51 @@ enum L10n {
         static var failedTitle: String { L10n.tr("apple.root.failed_title") }
     }
 
+    enum VaultOpen {
+        /// Sunrise could not open your vault
+        static var title: String { L10n.tr("apple.vault_open.title") }
+        /// Your vault failed its integrity check, so Sunrise opened nothing and changed nothing.
+        static var damaged: String { L10n.tr("apple.vault_open.damaged") }
+        /// Sunrise could not write the copy it keeps before it changes your vault, so it changed nothing. Free some disk space, then try again.
+        static var backupFailed: String { L10n.tr("apple.vault_open.backup_failed") }
+        /// Updating your vault to this version of Sunrise failed and was undone. The vault is as it was.
+        static var migrationFailed: String { L10n.tr("apple.vault_open.migration_failed") }
+        /// A newer version of Sunrise wrote this vault.
+        static var tooNew: String { L10n.tr("apple.vault_open.too_new") }
+        /// This vault is older than any version of Sunrise that can still update it.
+        static var tooOld: String { L10n.tr("apple.vault_open.too_old") }
+        /// Another copy of Sunrise has this vault open. Close it, then try again.
+        static var busy: String { L10n.tr("apple.vault_open.busy") }
+        /// Nothing on this screen can mend it. Copy the diagnostics and report it.
+        static var fatal: String { L10n.tr("apple.vault_open.fatal") }
+        /// Repair from its history
+        static var repair: String { L10n.tr("apple.vault_open.repair") }
+        /// Rebuilds the vault from its own record of changes. A copy of the vault as it is now is kept beside it first.
+        static var repairCaption: String { L10n.tr("apple.vault_open.repair_caption") }
+        /// Restore the newest copy
+        static var restore: String { L10n.tr("apple.vault_open.restore") }
+        /// Puts back the copy Sunrise kept beside the vault, losing what was written after it. The vault it replaces is moved aside, not deleted.
+        static var restoreCaption: String { L10n.tr("apple.vault_open.restore_caption") }
+        /// Restore from recovery code…
+        static var recover: String { L10n.tr("apple.vault_open.recover") }
+        /// Restores your account from the relay into a new vault. This vault is moved aside, not deleted.
+        static var recoverCaption: String { L10n.tr("apple.vault_open.recover_caption") }
+        /// Install a newer version of Sunrise, which opens it.
+        static var update: String { L10n.tr("apple.vault_open.update") }
+        /// Copy diagnostics
+        static var diagnostics: String { L10n.tr("apple.vault_open.diagnostics") }
+        /// Copies the error and the versions of Sunrise and its core, to paste into a report. None of your tasks or keys are in it.
+        static var diagnosticsCaption: String { L10n.tr("apple.vault_open.diagnostics_caption") }
+        /// Copied.
+        static var diagnosticsCopied: String { L10n.tr("apple.vault_open.diagnostics_copied") }
+        /// {remedy} did not work: {reason} The other choices below still stand.
+        static func remedyFailed(remedy: String, reason: String) -> String {
+            L10n.tr("apple.vault_open.remedy_failed", remedy, reason)
+        }
+        /// There is no copy beside the vault any more.
+        static var noCopy: String { L10n.tr("apple.vault_open.no_copy") }
+    }
+
     enum Recovery {
         /// Setting up recovery
         static var titleSettingUp: String { L10n.tr("apple.recovery.title_setting_up") }
@@ -492,6 +704,109 @@ enum L10n {
         }
     }
 
+    enum Sharing {
+        /// A Stream shared with you
+        static var title: String { L10n.tr("apple.sharing.title") }
+        /// Opening the share link…
+        static var opening: String { L10n.tr("apple.sharing.opening") }
+        /// “{name}” is shared with you, read-only.
+        static func offered(name: String) -> String {
+            L10n.tr("apple.sharing.offered", name)
+        }
+        /// Shared by identity
+        static var fromLabel: String { L10n.tr("apple.sharing.from_label") }
+        /// Before you accept, check this id with whoever sent the link, over another channel: a call, or in person. The link alone does not prove who sent it.
+        static var checkHint: String { L10n.tr("apple.sharing.check_hint") }
+        /// The share ends {date}.
+        static func ends(date: String) -> String {
+            L10n.tr("apple.sharing.ends", date)
+        }
+        /// Accept
+        static var accept: String { L10n.tr("apple.sharing.accept") }
+        /// Not now
+        static var notNow: String { L10n.tr("apple.sharing.not_now") }
+        /// Accepting…
+        static var accepting: String { L10n.tr("apple.sharing.accepting") }
+        /// Accepted. “{name}” is listed in Settings under Shared with you. This device keeps its key and syncs the Stream, but the app does not show a shared Stream's contents yet.
+        static func accepted(name: String) -> String {
+            L10n.tr("apple.sharing.accepted", name)
+        }
+        /// This share link does not open
+        static var refusedTitle: String { L10n.tr("apple.sharing.refused_title") }
+        /// This is not a Sunrise share link, or part of it was lost when it was copied.
+        static var notALink: String { L10n.tr("apple.sharing.not_a_link") }
+        /// Only the device that created this account can accept a share. Open the link on that device.
+        static var noIdentityKey: String { L10n.tr("apple.sharing.no_identity_key") }
+        /// This link was made for another account. Ask whoever sent it to share with this account's share key.
+        static var otherRecipient: String { L10n.tr("apple.sharing.other_recipient") }
+        /// This link was not signed by the key it names, so it cannot be trusted. Ask whoever sent it for a new link.
+        static var badSignature: String { L10n.tr("apple.sharing.bad_signature") }
+        /// This share has already ended. Ask whoever sent it for a new link.
+        static var expired: String { L10n.tr("apple.sharing.expired") }
+        /// This share does not open: {detail}
+        static func unopenable(detail: String) -> String {
+            L10n.tr("apple.sharing.unopenable", detail)
+        }
+        /// The relay holds no share under this link for this account: it was withdrawn, it expired, another account accepted it first, or it is your own.
+        static var notHeld: String { L10n.tr("apple.sharing.not_held") }
+        /// The relay's share is for a different Stream than the link's, so it was declined again. Nothing is accepted.
+        static var mismatch: String { L10n.tr("apple.sharing.mismatch") }
+        /// The relay's share is for a different Stream than the link's, and declining it failed ({detail}). This account still holds relay grant {grant}: do not trust the link, and ask whoever sent it to withdraw that grant.
+        static func mismatchHeld(detail: String, grant: String) -> String {
+            L10n.tr("apple.sharing.mismatch_held", detail, grant)
+        }
+        /// This account claimed the share, but this device could not keep its key ({detail}). Try again.
+        static func holdFailed(detail: String) -> String {
+            L10n.tr("apple.sharing.hold_failed", detail)
+        }
+        /// Accepting a share needs this device signed in to a relay and synced once. Set that up in Settings, then open the link again.
+        static var noRelay: String { L10n.tr("apple.sharing.no_relay") }
+        /// The relay did not answer: {detail}
+        static func relayFailed(detail: String) -> String {
+            L10n.tr("apple.sharing.relay_failed", detail)
+        }
+        /// Shared with you
+        static var section: String { L10n.tr("apple.sharing.section") }
+        /// No Stream is shared with this account.
+        static var none: String { L10n.tr("apple.sharing.none") }
+        /// Streams other accounts shared with you, read-only. The app does not show their contents yet.
+        static var caption: String { L10n.tr("apple.sharing.caption") }
+        /// From {identity}
+        static func rowFrom(identity: String) -> String {
+            L10n.tr("apple.sharing.row_from", identity)
+        }
+        /// Read-only
+        static var stateOpen: String { L10n.tr("apple.sharing.state_open") }
+        /// Read-only until {date}
+        static func stateUntil(date: String) -> String {
+            L10n.tr("apple.sharing.state_until", date)
+        }
+        /// Ended {date}. What was read stays.
+        static func stateExpired(date: String) -> String {
+            L10n.tr("apple.sharing.state_expired", date)
+        }
+        /// The owner ended this share {date}. What was read stays.
+        static func stateRevoked(date: String) -> String {
+            L10n.tr("apple.sharing.state_revoked", date)
+        }
+        /// Not readable on this device. Open its link again to accept it.
+        static var stateUnreadable: String { L10n.tr("apple.sharing.state_unreadable") }
+        /// Decline
+        static var decline: String { L10n.tr("apple.sharing.decline") }
+        /// Decline “{name}”?
+        static func declineTitle(name: String) -> String {
+            L10n.tr("apple.sharing.decline_title", name)
+        }
+        /// The relay stops sending it to this account, and this device forgets its key and what it read. Only a new link from its owner shares it again.
+        static var declineMessage: String { L10n.tr("apple.sharing.decline_message") }
+        /// Declining needs this device signed in to a relay, which then stops sending the Stream. Set that up in Settings first.
+        static var declineNoRelay: String { L10n.tr("apple.sharing.decline_no_relay") }
+        /// Declining did not finish ({detail}). Nothing was dropped; try again.
+        static func declineFailed(detail: String) -> String {
+            L10n.tr("apple.sharing.decline_failed", detail)
+        }
+    }
+
     enum Pairing {
         /// Pair this {device}
         static func titleJoin(device: String) -> String {
@@ -545,6 +860,16 @@ enum L10n {
         }
         /// Scan the code
         static var scanCode: String { L10n.tr("apple.pairing.scan_code") }
+        /// Enter code
+        static var enterCode: String { L10n.tr("apple.pairing.enter_code") }
+        /// Six-digit code
+        static var codeField: String { L10n.tr("apple.pairing.code_field") }
+        /// No camera? Type this code instead
+        static var typedCodeLabel: String { L10n.tr("apple.pairing.typed_code_label") }
+        /// Pairing code {digits}
+        static func typedCodeAccessibility(digits: String) -> String {
+            L10n.tr("apple.pairing.typed_code_accessibility", digits)
+        }
         /// Paste
         static var paste: String { L10n.tr("apple.pairing.paste") }
         /// Copy
@@ -620,7 +945,7 @@ enum L10n {
         enum Legs {
             /// Scan this with the device that has your vault
             static var relayCodeTitle: String { L10n.tr("apple.pairing.legs.relay_code_title") }
-            /// On that device, open Settings › Vaults › Add a device and choose Scan, or paste the text below there. The code works for five minutes; this screen moves on by itself once it has been read.
+            /// On that device, open Settings › Vaults › Add a device and choose Scan, or Enter code to type the six digits below. The code works for five minutes; this screen moves on by itself once it has been read.
             static var relayCodeInstruction: String { L10n.tr("apple.pairing.legs.relay_code_instruction") }
             /// Show this to the device that has your vault
             static var codeTitle: String { L10n.tr("apple.pairing.legs.code_title") }
@@ -648,6 +973,8 @@ enum L10n {
             static var promptCodeTitle: String { L10n.tr("apple.pairing.legs.prompt_code_title") }
             /// That device is showing a QR code with the same text underneath it. Scan it with the camera, or paste the text here.
             static var promptCodeInstruction: String { L10n.tr("apple.pairing.legs.prompt_code_instruction") }
+            /// That device is showing a QR code with the same text underneath it. Scan it with the camera, type the six-digit code shown beside it, or paste the text here.
+            static var promptRelayCodeInstruction: String { L10n.tr("apple.pairing.legs.prompt_relay_code_instruction") }
             /// Paste what the other device is showing
             static var promptMessageTitle: String { L10n.tr("apple.pairing.legs.prompt_message_title") }
             /// Copy the block from the other device's screen and paste it here.
@@ -671,14 +998,20 @@ enum L10n {
             static var title: String { L10n.tr("apple.pairing.scan.title") }
             /// Paste the code instead
             static var pasteInstead: String { L10n.tr("apple.pairing.scan.paste_instead") }
+            /// Type or paste the code instead
+            static var typeInstead: String { L10n.tr("apple.pairing.scan.type_instead") }
             /// Sunrise cannot use the camera
             static var refusedTitle: String { L10n.tr("apple.pairing.scan.refused_title") }
             /// Camera access is off for Sunrise. Paste the text shown under the code instead, or allow the camera in System Settings › Privacy & Security › Camera and choose Scan again.
             static var refusedDetail: String { L10n.tr("apple.pairing.scan.refused_detail") }
+            /// Camera access is off for Sunrise. Type the six-digit code shown beside it, or paste the text shown under it, instead, or allow the camera in System Settings › Privacy & Security › Camera and choose Scan again.
+            static var refusedDetailTyped: String { L10n.tr("apple.pairing.scan.refused_detail_typed") }
             /// There is no camera here that can scan
             static var noCameraTitle: String { L10n.tr("apple.pairing.scan.no_camera_title") }
             /// Paste the text shown under the code instead.
             static var noCameraDetail: String { L10n.tr("apple.pairing.scan.no_camera_detail") }
+            /// Type the six-digit code shown beside it, or paste the text shown under it, instead.
+            static var noCameraDetailTyped: String { L10n.tr("apple.pairing.scan.no_camera_detail_typed") }
         }
     }
 
@@ -898,6 +1231,80 @@ enum L10n {
         static var undoDeleteBlock: String { L10n.tr("apple.calendar.undo_delete_block") }
         /// edit a block
         static var undoEditBlock: String { L10n.tr("apple.calendar.undo_edit_block") }
+        /// move ‘{title}’ (moved {count, number})
+        static func undoPlanMove(title: String, count: Int) -> String {
+            L10n.tr("apple.calendar.undo_plan_move", title, count)
+        }
+        /// resize ‘{title}’ (moved {count, number})
+        static func undoPlanResize(title: String, count: Int) -> String {
+            L10n.tr("apple.calendar.undo_plan_resize", title, count)
+        }
+        /// {count, plural, one {Moves #} other {Moves #}}
+        static func planMoves(count: Int) -> String {
+            L10n.tr("apple.calendar.plan_moves", count)
+        }
+        /// {count, plural, one {# unscheduled} other {# unscheduled}}
+        static func planUnscheduled(count: Int) -> String {
+            L10n.tr("apple.calendar.plan_unscheduled", count)
+        }
+        /// overlaps something fixed
+        static var planRuleOverlapsFixed: String { L10n.tr("apple.calendar.plan_rule_overlaps_fixed") }
+        /// overlaps another block
+        static var planRuleOverlaps: String { L10n.tr("apple.calendar.plan_rule_overlaps") }
+        /// misses its hard deadline
+        static var planRuleAfterHardDeadline: String { L10n.tr("apple.calendar.plan_rule_after_hard_deadline") }
+        /// misses its target
+        static var planRuleAfterTarget: String { L10n.tr("apple.calendar.plan_rule_after_target") }
+        /// starts before what blocks it
+        static var planRuleBeforeBlocker: String { L10n.tr("apple.calendar.plan_rule_before_blocker") }
+        /// outside its time of day
+        static var planRuleOutsideTimeOfDay: String { L10n.tr("apple.calendar.plan_rule_outside_time_of_day") }
+        /// on a day of the week it does not allow
+        static var planRuleWrongDayOfWeek: String { L10n.tr("apple.calendar.plan_rule_wrong_day_of_week") }
+        /// outside its date range
+        static var planRuleOutsideDateRange: String { L10n.tr("apple.calendar.plan_rule_outside_date_range") }
+        /// outside your day
+        static var planRuleOutsideDay: String { L10n.tr("apple.calendar.plan_rule_outside_day") }
+        /// in the past
+        static var planRuleInPast: String { L10n.tr("apple.calendar.plan_rule_in_past") }
+        /// not a time this block can have
+        static var planRuleInvalid: String { L10n.tr("apple.calendar.plan_rule_invalid") }
+        /// Can’t drop here
+        static var planRefused: String { L10n.tr("apple.calendar.plan_refused") }
+        /// Not moved: that drop breaks a rule the block cannot break.
+        static var notePlanRefused: String { L10n.tr("apple.calendar.note_plan_refused") }
+        /// The plan changed while you dropped. Move to commit the new plan, or cancel.
+        static var notePlanChanged: String { L10n.tr("apple.calendar.note_plan_changed") }
+        /// Move
+        static var planCommitChanged: String { L10n.tr("apple.calendar.plan_commit_changed") }
+        /// Drag onto a task to bind it to this block, or onto a bound task to unbind it
+        static var bindGrip: String { L10n.tr("apple.calendar.bind_grip") }
+        /// Move or resize with {keys}
+        static func planKeysHint(keys: String) -> String {
+            L10n.tr("apple.calendar.plan_keys_hint", keys)
+        }
+        /// Move a repeating block
+        static var reachTitleMove: String { L10n.tr("apple.calendar.reach_title_move") }
+        /// Change a repeating block
+        static var reachTitleEdit: String { L10n.tr("apple.calendar.reach_title_edit") }
+        /// Delete a repeating block
+        static var reachTitleDelete: String { L10n.tr("apple.calendar.reach_title_delete") }
+        /// This block repeats. Which of its events should change?
+        static var reachMessage: String { L10n.tr("apple.calendar.reach_message") }
+        /// This event
+        static var reachThis: String { L10n.tr("apple.calendar.reach_this") }
+        /// This and following events
+        static var reachThisAndFollowing: String { L10n.tr("apple.calendar.reach_this_and_following") }
+        /// All events
+        static var reachAll: String { L10n.tr("apple.calendar.reach_all") }
+        /// Fixed
+        static var blockFixed: String { L10n.tr("apple.calendar.block_fixed") }
+        /// Flexible
+        static var blockFlexible: String { L10n.tr("apple.calendar.block_flexible") }
+        /// Repeats
+        static var blockRepeats: String { L10n.tr("apple.calendar.block_repeats") }
+        /// A repeating block cannot be merged. Adjust its times instead.
+        static var noteMergeRepeating: String { L10n.tr("apple.calendar.note_merge_repeating") }
     }
 
     enum BlockEditor {
@@ -1257,6 +1664,61 @@ enum L10n {
         }
     }
 
+    enum Upcoming {
+        /// Upcoming
+        static var title: String { L10n.tr("apple.upcoming.title") }
+        /// Days to show
+        static var span: String { L10n.tr("apple.upcoming.span") }
+        /// {count, plural, one {# day} other {# days}}
+        static func spanDays(count: Int) -> String {
+            L10n.tr("apple.upcoming.span_days", count)
+        }
+        /// Today
+        static var today: String { L10n.tr("apple.upcoming.today") }
+        /// Tomorrow
+        static var tomorrow: String { L10n.tr("apple.upcoming.tomorrow") }
+        /// Nothing planned
+        static var nothingPlanned: String { L10n.tr("apple.upcoming.nothing_planned") }
+        /// Due
+        static var due: String { L10n.tr("apple.upcoming.due") }
+        /// Target
+        static var target: String { L10n.tr("apple.upcoming.target") }
+        /// No date
+        static var noDate: String { L10n.tr("apple.upcoming.no_date") }
+        /// No stream
+        static var noStream: String { L10n.tr("apple.upcoming.no_stream") }
+        /// {count, plural, one {# more} other {# more}}
+        static func more(count: Int) -> String {
+            L10n.tr("apple.upcoming.more", count)
+        }
+        /// Nothing coming up in the next {span} days, and nothing undated.
+        static func empty(span: String) -> String {
+            L10n.tr("apple.upcoming.empty", span)
+        }
+        /// Nothing scheduled in the next {span} days. Your undated tasks are below.
+        static func onlyUndated(span: String) -> String {
+            L10n.tr("apple.upcoming.only_undated", span)
+        }
+        /// reschedule ‘{title}’
+        static func undoMove(title: String) -> String {
+            L10n.tr("apple.upcoming.undo_move", title)
+        }
+        /// {count, plural, one {reschedule # task} other {reschedule # tasks}}
+        static func undoMoveMany(count: Int) -> String {
+            L10n.tr("apple.upcoming.undo_move_many", count)
+        }
+        /// clear the date of ‘{title}’
+        static func undoUnschedule(title: String) -> String {
+            L10n.tr("apple.upcoming.undo_unschedule", title)
+        }
+        /// {count, plural, one {clear the date of # task} other {clear the date of # tasks}}
+        static func undoUnscheduleMany(count: Int) -> String {
+            L10n.tr("apple.upcoming.undo_unschedule_many", count)
+        }
+        /// Not moved: that day breaks a rule the task cannot break.
+        static var notePlanRefused: String { L10n.tr("apple.upcoming.note_plan_refused") }
+    }
+
     enum Tasks {
         /// Scheduled
         static var sectionScheduled: String { L10n.tr("apple.tasks.section_scheduled") }
@@ -1467,6 +1929,71 @@ enum L10n {
         static var moveMessage: String { L10n.tr("apple.brief.move_message") }
     }
 
+    enum Triage {
+        /// Triage
+        static var title: String { L10n.tr("apple.triage.title") }
+        /// Late and stale tasks, waiting on your decision. Nothing here changes until you choose.
+        static var subtitle: String { L10n.tr("apple.triage.subtitle") }
+        /// {count, plural, =0 {Nothing to triage} one {# task needs a decision} other {# tasks need a decision}}
+        static func headline(count: Int) -> String {
+            L10n.tr("apple.triage.headline", count)
+        }
+        /// Nothing to triage
+        static var emptyTitle: String { L10n.tr("apple.triage.empty_title") }
+        /// No task is late or stale. A task you keep comes back here when its lateness next changes.
+        static var emptyMessage: String { L10n.tr("apple.triage.empty_message") }
+        /// Missed its deadline {date}
+        static func lateHard(date: String) -> String {
+            L10n.tr("apple.triage.late_hard", date)
+        }
+        /// Missed its target {date}
+        static func lateSoft(date: String) -> String {
+            L10n.tr("apple.triage.late_soft", date)
+        }
+        /// Stale since {date}
+        static func stale(date: String) -> String {
+            L10n.tr("apple.triage.stale", date)
+        }
+        /// Its plan is outside a hard scheduling window
+        static var hardViolation: String { L10n.tr("apple.triage.hard_violation") }
+        /// {count, plural, =0 {Select tasks to act on} one {# selected} other {# selected}}
+        static func selection(count: Int) -> String {
+            L10n.tr("apple.triage.selection", count)
+        }
+        /// Select all
+        static var selectAll: String { L10n.tr("apple.triage.select_all") }
+        /// Defer
+        static var deferAction: String { L10n.tr("apple.triage.defer_action") }
+        /// Move to the next free day.
+        static var deferHelp: String { L10n.tr("apple.triage.defer_help") }
+        /// Already done…
+        static var alreadyDone: String { L10n.tr("apple.triage.already_done") }
+        /// Mark done at the time it was really done.
+        static var alreadyDoneHelp: String { L10n.tr("apple.triage.already_done_help") }
+        /// Drop…
+        static var drop: String { L10n.tr("apple.triage.drop") }
+        /// Cancel it, with a reason if you like.
+        static var dropHelp: String { L10n.tr("apple.triage.drop_help") }
+        /// Keep
+        static var keep: String { L10n.tr("apple.triage.keep") }
+        /// Leave it as it is until its lateness next changes.
+        static var keepHelp: String { L10n.tr("apple.triage.keep_help") }
+        /// When was it done?
+        static var doneTitle: String { L10n.tr("apple.triage.done_title") }
+        /// Done at
+        static var doneAt: String { L10n.tr("apple.triage.done_at") }
+        /// Mark done
+        static var doneConfirm: String { L10n.tr("apple.triage.done_confirm") }
+        /// {count, plural, one {Drop # task?} other {Drop # tasks?}}
+        static func dropTitle(count: Int) -> String {
+            L10n.tr("apple.triage.drop_title", count)
+        }
+        /// Reason (optional)
+        static var dropReason: String { L10n.tr("apple.triage.drop_reason") }
+        /// Drop
+        static var dropConfirm: String { L10n.tr("apple.triage.drop_confirm") }
+    }
+
     enum Attachments {
         /// Attachments
         static var title: String { L10n.tr("apple.attachments.title") }
@@ -1570,6 +2097,122 @@ enum L10n {
         static func matchesCapped(count: Int) -> String {
             L10n.tr("apple.search.matches_capped", count)
         }
+        /// Save Search
+        static var save: String { L10n.tr("apple.search.save") }
+        /// Search for {query}
+        static func saveSummary(query: String) -> String {
+            L10n.tr("apple.search.save_summary", query)
+        }
+        /// {count, plural, one {Tasks (#)} other {Tasks (#)}}
+        static func groupTask(count: Int) -> String {
+            L10n.tr("apple.search.group_task", count)
+        }
+        /// {count, plural, one {Notes (#)} other {Notes (#)}}
+        static func groupNote(count: Int) -> String {
+            L10n.tr("apple.search.group_note", count)
+        }
+        /// {count, plural, one {Calendar events (#)} other {Calendar events (#)}}
+        static func groupEvent(count: Int) -> String {
+            L10n.tr("apple.search.group_event", count)
+        }
+        /// {count, plural, one {Blocks (#)} other {Blocks (#)}}
+        static func groupBlock(count: Int) -> String {
+            L10n.tr("apple.search.group_block", count)
+        }
+        /// {count, plural, one {Streams (#)} other {Streams (#)}}
+        static func groupStream(count: Int) -> String {
+            L10n.tr("apple.search.group_stream", count)
+        }
+        /// {count, plural, one {Contexts (#)} other {Contexts (#)}}
+        static func groupContext(count: Int) -> String {
+            L10n.tr("apple.search.group_context", count)
+        }
+        /// {count, plural, one {Places (#)} other {Places (#)}}
+        static func groupPlace(count: Int) -> String {
+            L10n.tr("apple.search.group_place", count)
+        }
+        /// {count, plural, one {Attachments (#)} other {Attachments (#)}}
+        static func groupAttachment(count: Int) -> String {
+            L10n.tr("apple.search.group_attachment", count)
+        }
+        /// {count, plural, one {Saved views (#)} other {Saved views (#)}}
+        static func groupView(count: Int) -> String {
+            L10n.tr("apple.search.group_view", count)
+        }
+        /// {count, plural, one {People (#)} other {People (#)}}
+        static func groupPerson(count: Int) -> String {
+            L10n.tr("apple.search.group_person", count)
+        }
+        /// {count, plural, one {Show all #} other {Show all #}}
+        static func showAll(count: Int) -> String {
+            L10n.tr("apple.search.show_all", count)
+        }
+        /// Suggestions
+        static var suggestions: String { L10n.tr("apple.search.suggestions") }
+        /// Tasks and blocks in a stream or any stream under it
+        static var opStream: String { L10n.tr("apple.search.op_stream") }
+        /// Tasks carrying a context
+        static var opContext: String { L10n.tr("apple.search.op_context") }
+        /// Tasks in a state: todo, in progress, done, cancelled or open
+        static var opState: String { L10n.tr("apple.search.op_state") }
+        /// Only results of these kinds
+        static var opKind: String { L10n.tr("apple.search.op_kind") }
+        /// Late, stale, blocked, recurring, unplanned or in the Inbox
+        static var opIs: String { L10n.tr("apple.search.op_is") }
+        /// Results with an attachment, a note, an estimate, a deadline or a dependency
+        static var opHas: String { L10n.tr("apple.search.op_has") }
+        /// Tasks of a priority, 1 (highest) to 5
+        static var opPriority: String { L10n.tr("apple.search.op_priority") }
+        /// When the task is planned for
+        static var opPlanned: String { L10n.tr("apple.search.op_planned") }
+        /// The soft deadline
+        static var opTarget: String { L10n.tr("apple.search.op_target") }
+        /// The hard deadline
+        static var opHard: String { L10n.tr("apple.search.op_hard") }
+        /// The earlier of the two deadlines
+        static var opDue: String { L10n.tr("apple.search.op_due") }
+        /// When it was created
+        static var opCreated: String { L10n.tr("apple.search.op_created") }
+        /// When the task was completed
+        static var opDone: String { L10n.tr("apple.search.op_done") }
+        /// Tasks that need a place
+        static var opPlace: String { L10n.tr("apple.search.op_place") }
+        /// A day or a period, in your time zone
+        static var opDate: String { L10n.tr("apple.search.op_date") }
+        /// Past a deadline, soft or hard, and still open
+        static var isLate: String { L10n.tr("apple.search.is_late") }
+        /// Past the hard deadline and still open
+        static var isLateHard: String { L10n.tr("apple.search.is_late_hard") }
+        /// Open, with no deadline, and untouched for a while
+        static var isStale: String { L10n.tr("apple.search.is_stale") }
+        /// Waiting on another open task
+        static var isBlocked: String { L10n.tr("apple.search.is_blocked") }
+        /// Made by a routine
+        static var isRecurring: String { L10n.tr("apple.search.is_recurring") }
+        /// Open, with no planned time
+        static var isUnplanned: String { L10n.tr("apple.search.is_unplanned") }
+        /// In the Inbox: no stream, no plan, no deadline
+        static var isInbox: String { L10n.tr("apple.search.is_inbox") }
+        /// A block that does not move
+        static var isFixed: String { L10n.tr("apple.search.is_fixed") }
+        /// A block that may move
+        static var isFlexible: String { L10n.tr("apple.search.is_flexible") }
+        /// With an attachment
+        static var hasAttachment: String { L10n.tr("apple.search.has_attachment") }
+        /// With a note
+        static var hasNote: String { L10n.tr("apple.search.has_note") }
+        /// With an estimate
+        static var hasEstimate: String { L10n.tr("apple.search.has_estimate") }
+        /// With a deadline
+        static var hasDeadline: String { L10n.tr("apple.search.has_deadline") }
+        /// Needing a place
+        static var hasPlace: String { L10n.tr("apple.search.has_place") }
+        /// Waiting on another task
+        static var hasDependency: String { L10n.tr("apple.search.has_dependency") }
+        /// Stream
+        static var nameStream: String { L10n.tr("apple.search.name_stream") }
+        /// Context
+        static var nameContext: String { L10n.tr("apple.search.name_context") }
     }
 
     enum Activity {
@@ -1645,6 +2288,8 @@ enum L10n {
             static var quickCapture: String { L10n.tr("apple.keyboard.command.quick_capture") }
             /// Go to Today
             static var today: String { L10n.tr("apple.keyboard.command.today") }
+            /// Go to Upcoming
+            static var upcoming: String { L10n.tr("apple.keyboard.command.upcoming") }
             /// Go to Inbox
             static var inbox: String { L10n.tr("apple.keyboard.command.inbox") }
             /// Find in This List
@@ -1865,6 +2510,10 @@ enum L10n {
         static var moveToStream: String { L10n.tr("apple.undo.move_to_stream") }
         /// add a context
         static var addContext: String { L10n.tr("apple.undo.add_context") }
+        /// Restored {restored, number} of {total, number}; the rest were changed since
+        static func restoredSome(restored: Int, total: Int) -> String {
+            L10n.tr("apple.undo.restored_some", restored, total)
+        }
     }
 
     enum Menu {
@@ -1893,6 +2542,8 @@ enum L10n {
     enum Commands {
         /// Export Calendar
         static var exportCalendar: String { L10n.tr("apple.commands.export_calendar") }
+        /// Export Everything…
+        static var exportEverything: String { L10n.tr("apple.commands.export_everything") }
     }
 
     enum Mac {
@@ -1914,6 +2565,38 @@ enum L10n {
         static var pdfExportMessage: String { L10n.tr("apple.mac.pdf_export_message") }
         /// Export
         static var pdfExportPrompt: String { L10n.tr("apple.mac.pdf_export_prompt") }
+        /// Choose a name and place for a new folder. Everything in this vault is written into it, decrypted.
+        static var exportEverythingMessage: String { L10n.tr("apple.mac.export_everything_message") }
+        /// Export
+        static var exportEverythingPrompt: String { L10n.tr("apple.mac.export_everything_prompt") }
+        /// Sunrise Export {date}
+        static func exportEverythingFolder(date: String) -> String {
+            L10n.tr("apple.mac.export_everything_folder", date)
+        }
+        /// Exporting everything…
+        static var exportEverythingRunning: String { L10n.tr("apple.mac.export_everything_running") }
+        /// Attachments that are not on this Mac are downloaded first, so this can take a while.
+        static var exportEverythingRunningDetail: String { L10n.tr("apple.mac.export_everything_running_detail") }
+        /// Export finished
+        static var exportEverythingFinished: String { L10n.tr("apple.mac.export_everything_finished") }
+        /// {count, plural, one {Wrote # file to “{folder}”.} other {Wrote # files to “{folder}”.}}
+        static func exportEverythingFiles(count: Int, folder: String) -> String {
+            L10n.tr("apple.mac.export_everything_files", count, folder)
+        }
+        /// {count, plural, =0 {No attachments were left out.} one {# attachment was left out; the folder’s manifest.json lists it.} other {# attachments were left out; the folder’s manifest.json lists them.}}
+        static func exportEverythingAttachments(count: Int) -> String {
+            L10n.tr("apple.mac.export_everything_attachments", count)
+        }
+        /// {count, plural, one {# could not be downloaded. Export again while online to include it.} other {# could not be downloaded. Export again while online to include them.}}
+        static func exportEverythingFetchFailed(count: Int) -> String {
+            L10n.tr("apple.mac.export_everything_fetch_failed", count)
+        }
+        /// The export did not finish
+        static var exportEverythingFailed: String { L10n.tr("apple.mac.export_everything_failed") }
+        /// Show in Finder
+        static var exportEverythingReveal: String { L10n.tr("apple.mac.export_everything_reveal") }
+        /// Done
+        static var exportEverythingDone: String { L10n.tr("apple.mac.export_everything_done") }
         /// ⌘⇧N opens quick capture from anywhere.
         static var hotkeyActive: String { L10n.tr("apple.mac.hotkey_active") }
         /// Another app already uses ⌘⇧N. Quick capture is still on the menu bar.
@@ -2024,6 +2707,44 @@ enum L10n {
         static var sampleFlights: String { L10n.tr("apple.widget.sample_flights") }
         /// Water the plants
         static var samplePlants: String { L10n.tr("apple.widget.sample_plants") }
+
+        enum Capture {
+            /// Quick Capture
+            static var displayName: String { L10n.tr("apple.widget.capture.display_name") }
+            /// Opens Sunrise with the capture sheet ready for a new task.
+            static var description: String { L10n.tr("apple.widget.capture.description") }
+            /// Capture a task
+            static var accessibility: String { L10n.tr("apple.widget.capture.accessibility") }
+        }
+
+        enum StreamTile {
+            /// Stream
+            static var displayName: String { L10n.tr("apple.widget.stream_tile.display_name") }
+            /// The first open tasks in a stream you choose.
+            static var description: String { L10n.tr("apple.widget.stream_tile.description") }
+            /// Choose Stream
+            static var intentTitle: String { L10n.tr("apple.widget.stream_tile.intent_title") }
+            /// Pick the stream this widget shows.
+            static var intentDescription: String { L10n.tr("apple.widget.stream_tile.intent_description") }
+            /// Stream
+            static var streamParameter: String { L10n.tr("apple.widget.stream_tile.stream_parameter") }
+            /// Stream
+            static var streamType: String { L10n.tr("apple.widget.stream_tile.stream_type") }
+            /// {count, plural, one {# open} other {# open}}
+            static func openCount(count: Int) -> String {
+                L10n.tr("apple.widget.stream_tile.open_count", count)
+            }
+            /// Nothing open in this stream
+            static var empty: String { L10n.tr("apple.widget.stream_tile.empty") }
+            /// Edit the widget to choose a stream
+            static var choose: String { L10n.tr("apple.widget.stream_tile.choose") }
+            /// This stream is not available. Edit the widget to choose another.
+            static var missing: String { L10n.tr("apple.widget.stream_tile.missing") }
+            /// Open Sunrise to show this stream
+            static var openApp: String { L10n.tr("apple.widget.stream_tile.open_app") }
+            /// Work
+            static var sampleName: String { L10n.tr("apple.widget.stream_tile.sample_name") }
+        }
     }
 
     enum Intents {
@@ -2059,6 +2780,13 @@ enum L10n {
             static func capturedWithIssues(rest: Int, title: String, issue: String) -> String {
                 L10n.tr("apple.intents.capture_task.captured_with_issues", rest, title, issue)
             }
+        }
+
+        enum OpenCapture {
+            /// Open Quick Capture
+            static var title: String { L10n.tr("apple.intents.open_capture.title") }
+            /// Opens Sunrise with the capture sheet ready for a new task.
+            static var description: String { L10n.tr("apple.intents.open_capture.description") }
         }
 
         enum CompleteTask {
@@ -2248,6 +2976,46 @@ enum L10n {
         static var snoozeTomorrow: String { L10n.tr("apple.notifications.snooze_tomorrow") }
         /// Snooze Until Next Week
         static var snoozeNextWeek: String { L10n.tr("apple.notifications.snooze_next_week") }
+        /// Defer…
+        static var actionDefer: String { L10n.tr("apple.notifications.action_defer") }
+        /// Skip
+        static var actionSkip: String { L10n.tr("apple.notifications.action_skip") }
+        /// Snooze 5 Minutes
+        static var actionSnoozeFiveMinutes: String { L10n.tr("apple.notifications.action_snooze_five_minutes") }
+        /// Snooze 15 Minutes
+        static var actionSnoozeFifteenMinutes: String { L10n.tr("apple.notifications.action_snooze_fifteen_minutes") }
+        /// Start Focus
+        static var actionStartFocus: String { L10n.tr("apple.notifications.action_start_focus") }
+        /// Plan My Day
+        static var actionPlanMyDay: String { L10n.tr("apple.notifications.action_plan_my_day") }
+        /// Open Triage
+        static var actionOpenTriage: String { L10n.tr("apple.notifications.action_open_triage") }
+        /// Move Open Tasks to Tomorrow
+        static var actionMoveOpenToTomorrow: String { L10n.tr("apple.notifications.action_move_open_to_tomorrow") }
+        /// Open
+        static var actionOpen: String { L10n.tr("apple.notifications.action_open") }
+        /// See Tomorrow
+        static var actionSeeTomorrow: String { L10n.tr("apple.notifications.action_see_tomorrow") }
+        /// +5 Minutes
+        static var actionAddFiveMinutes: String { L10n.tr("apple.notifications.action_add_five_minutes") }
+        /// Start Break
+        static var actionStartBreak: String { L10n.tr("apple.notifications.action_start_break") }
+        /// Review Times
+        static var actionReviewTimes: String { L10n.tr("apple.notifications.action_review_times") }
+        /// Keep
+        static var actionKeep: String { L10n.tr("apple.notifications.action_keep") }
+        /// Start Review
+        static var actionStartReview: String { L10n.tr("apple.notifications.action_start_review") }
+        /// Open Sync Status
+        static var actionOpenSyncStatus: String { L10n.tr("apple.notifications.action_open_sync_status") }
+        /// Review Devices
+        static var actionReviewDevices: String { L10n.tr("apple.notifications.action_review_devices") }
+        /// Review Security
+        static var actionReviewSecurity: String { L10n.tr("apple.notifications.action_review_security") }
+        /// Reconnect
+        static var actionReconnect: String { L10n.tr("apple.notifications.action_reconnect") }
+        /// Open Here Now
+        static var actionOpenHereNow: String { L10n.tr("apple.notifications.action_open_here_now") }
     }
 
     enum BriefNotification {

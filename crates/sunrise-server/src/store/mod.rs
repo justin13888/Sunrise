@@ -36,8 +36,8 @@
 //! does not have the write volume to justify a pool, and a single connection
 //! makes "revocation takes effect in the request's transaction" trivially
 //! true. A multi-node deployment puts Postgres behind [`MetadataStore`], the
-//! seam this `Store` is the first implementation of (ADR-0062 §1), and
-//! `ServerState` holds the trait, not this type.
+//! seam this `Store` is the first implementation of (ADR-0062 §1):
+//! [`postgres::PgStore`]. `ServerState` holds the trait, not this type.
 //!
 //! The relay append path is the exception worth knowing about before reading
 //! the paragraph above as the whole story: it takes this same mutex for a
@@ -56,10 +56,12 @@ mod key_bundles;
 mod lifecycle;
 mod metadata;
 mod migrations;
+pub mod postgres;
 mod pragmas;
 pub(crate) mod recovery;
 mod snapshots;
 mod tx;
+mod viewer_grants;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -75,7 +77,7 @@ use crate::auth::Subject;
 pub use accounts::Account;
 pub use blob_ledger::CommittedBlob;
 pub use cipher::{pre_encryption_copy, DbKey};
-pub use devices::{Device, NewDevice};
+pub use devices::{Device, NewDevice, Reinstatement, SignedBy};
 pub use error::{busy_total, StoreError};
 pub use key_bundles::{KeyBundlePinned, PinnedKeyBundle};
 pub use lifecycle::{AccountSummary, DeclaredCursor, NewTombstone, StoreStats};
@@ -87,6 +89,7 @@ pub use recovery::{
 };
 pub use snapshots::PinnedSnapshot;
 pub use tx::{metered, StoreTime};
+pub use viewer_grants::{GrantCreated, ViewerGrant, MAX_GRANTS_PER_OWNER};
 
 /// The main database file plus its write-ahead log, in bytes.
 ///

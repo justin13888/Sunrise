@@ -229,6 +229,221 @@ struct DeviceListModelTests {
         )
     }
 
+    /// **Whether a removal carries the account's authority reaches the
+    /// disclosure, in each of its three shapes** (ADR-0058 §7).
+    ///
+    /// Synthetic for the reason the two tests above give: a real removal
+    /// needs a second device, and this seam's test vault has one.
+    /// `sunrise-core`'s `revocation_authority` tests assert the core sets the
+    /// fields, and the seam tests assert they cross; this asserts the model
+    /// reads them, which is the line on this side that can be dropped.
+    @Test
+    func theDisclosureSaysWhetherTheRemovalCarriesTheAccountsAuthority() {
+        func outcome(signed: Bool, awaiting: [String]) -> CommandOutcome {
+            CommandOutcome(
+                entity: "dev_00000000000000000000000000",
+                state: nil,
+                opId: String(repeating: "0", count: 32),
+                seq: 1,
+                softViolations: [],
+                unrotatedStreams: [],
+                revocationGated: false,
+                revocationUnwound: [],
+                revokedByAuthority: signed,
+                authorityAwaitsUpdate: awaiting
+            )
+        }
+        func authority(signed: Bool, awaiting: [String]) -> DeviceListModel.Revocation.Authority {
+            DeviceListModel.Revocation(
+                nickname: "Old laptop",
+                outcome: outcome(signed: signed, awaiting: awaiting),
+                relayPending: false
+            ).authority
+        }
+
+        #expect(authority(signed: true, awaiting: []) == .signed)
+        #expect(
+            authority(signed: false, awaiting: []) == .ordinary,
+            "a removal from a device that cannot sign must not be called permanent"
+        )
+        #expect(
+            authority(signed: false, awaiting: ["00b1", "00b2"]) == .awaitsUpdate(["00b1", "00b2"]),
+            "the devices to update must reach the view whole, or the user has no remedy to act on"
+        )
+    }
+
+    /// Every row carries whether the account identity removed it. A fresh
+    /// vault's one device has not been removed at all, so this pins that the
+    /// field reaches a row and reads `false`; its truth is asserted by
+    /// `sunrise-core`'s `revocation_authority` tests and its crossing by
+    /// `seam_device_rows.rs`.
+    @Test
+    func everyRowCarriesWhetherTheAccountIdentityRemovedIt() async throws {
+        let vault = try await TestVault()
+        let model = DeviceListModel(bridge: vault.bridge)
+        await model.refresh()
+
+        let me = try #require(model.rows.first)
+        #expect(!me.revokedByAuthority)
+        await vault.bridge.shutdown()
+    }
+
+    /// **The offer.** Every row carries whether this device may withdraw its
+    /// removal, and a fresh vault's one device has removed nothing, so it
+    /// reads `false` and the row offers no "Withdraw removal". Its truth on a
+    /// removed row is asserted by `sunrise-core`'s `revocation_withdraw` tests
+    /// and its crossing by `seam_device_rows.rs`; this pins that the model
+    /// reads it rather than deriving it from ``DeviceListModel/DeviceRow/revoked``.
+    @Test
+    func everyRowCarriesWhetherThisDeviceMayWithdrawItsRemoval() async throws {
+        let vault = try await TestVault()
+        let model = DeviceListModel(bridge: vault.bridge)
+        await model.refresh()
+
+        let me = try #require(model.rows.first)
+        #expect(!me.withdrawable)
+        await vault.bridge.shutdown()
+    }
+
+    /// A withdrawal this device has nothing to withdraw for reports that
+    /// nothing happened, over the real seam.
+    ///
+    /// The core answers `notAuthor` rather than failing, because the list's
+    /// removed rows include removals other devices made; the report says
+    /// "Nothing was withdrawn" and nothing after it — no keys, no relay line.
+    @Test
+    func withdrawingARemovalThisDeviceNeverMadeWithdrawsNothing() async throws {
+        let vault = try await TestVault()
+        let model = DeviceListModel(bridge: vault.bridge)
+        await model.refresh()
+        let stranger = DeviceListModel.DeviceRow(
+            id: "dev_00000000000000000000000001",
+            deviceID: String(repeating: "0", count: 31) + "1",
+            nickname: "Old laptop",
+            platform: "macos",
+            revoked: true,
+            readBounded: true,
+            current: true,
+            admittedAfterRevocation: false,
+            revokedByAuthority: false,
+            withdrawable: true,
+            isThisDevice: false
+        )
+
+        await model.withdraw(stranger)
+
+        #expect(model.errorMessage == nil)
+        let done = try #require(model.lastWithdrawal)
+        #expect(done.outcome == .notAuthor)
+        #expect(
+            done.lines(device: "Mac") == [
+                L10n.Devices.withdrawNotAuthorTitle,
+                L10n.Devices.withdrawNotAuthor(device: "Mac", name: "Old laptop")
+            ]
+        )
+        #expect(!model.busy)
+        model.dismissWithdrawal()
+        #expect(model.lastWithdrawal == nil)
+        await vault.bridge.shutdown()
+    }
+
+    /// A device cannot withdraw a removal of itself; the refusal reaches the
+    /// user and no report claims a withdrawal.
+    @Test
+    func aRefusedWithdrawalSaysSoRatherThanReportingOne() async throws {
+        let vault = try await TestVault()
+        let model = DeviceListModel(bridge: vault.bridge)
+        await model.refresh()
+        let me = try #require(model.rows.first)
+
+        await model.withdraw(me)
+
+        #expect(model.lastWithdrawal == nil)
+        #expect(model.errorMessage != nil)
+        #expect(!model.busy)
+        await vault.bridge.shutdown()
+    }
+
+    /// **Each outcome's copy** (ADR-0056 §6). Only `reinstated` says the
+    /// device is back, and the relay's half is said on every emitted outcome.
+    ///
+    /// Synthetic, because each outcome but `notAuthor` needs a second device
+    /// this seam's test vault does not have; `sunrise-core`'s
+    /// `revocation_withdraw` tests assert the core reaches each one.
+    @Test
+    func eachWithdrawalOutcomeSaysWhatItDid() {
+        func lines(
+            _ kind: WithdrawalOutcomeKind,
+            keys: UInt32 = 0,
+            released: Bool = true,
+            cancelled: Bool = true,
+            relay: RelayReinstatementKind = .clear
+        ) -> [String] {
+            let outcome = CommandOutcome(
+                entity: "dev_00000000000000000000000001",
+                state: nil,
+                opId: String(repeating: "0", count: 32),
+                seq: 1,
+                softViolations: [],
+                unrotatedStreams: [],
+                revocationGated: false,
+                revocationUnwound: [],
+                withdrawal: WithdrawalReport(
+                    outcome: kind,
+                    readBoundReleased: released,
+                    keysResent: keys,
+                    relayIntentCancelled: cancelled
+                )
+            )
+            return DeviceListModel.Withdrawal(nickname: "Old laptop", outcome: outcome, relay: relay)
+                .lines(device: "Mac")
+        }
+        let back = L10n.Devices.withdrawnReinstated(name: "Old laptop")
+
+        #expect(
+            lines(.reinstated, keys: 3) == [
+                back,
+                L10n.Devices.withdrawnKeys(count: 3, device: "Mac"),
+                L10n.Devices.withdrawnRelayCancelled
+            ]
+        )
+        #expect(
+            lines(.reinstated, released: false).contains(L10n.Devices.withdrawnStillBounded(device: "Mac")),
+            "back on the register while this replica sends it nothing must say so"
+        )
+        #expect(
+            lines(.stillClaimed, cancelled: false) == [
+                L10n.Devices.withdrawnStillClaimedTitle(name: "Old laptop"),
+                L10n.Devices.withdrawnStillClaimed,
+                L10n.Devices.withdrawnRelayTold(name: "Old laptop")
+            ]
+        )
+        #expect(
+            lines(.repairRequired) == [
+                L10n.Devices.withdrawnRepairTitle(name: "Old laptop"),
+                L10n.Devices.withdrawnRepair(name: "Old laptop"),
+                L10n.Devices.withdrawnRelayCancelled
+            ]
+        )
+        for kind in [WithdrawalOutcomeKind.notAuthor, .stillClaimed, .repairRequired] {
+            #expect(!lines(kind).contains(back), "only a reinstated device may be called back")
+        }
+
+        // The relay's half says where the reinstatement stands (ADR-0056 §5),
+        // and a cancelled telling says so whatever was read.
+        #expect(
+            lines(.reinstated, cancelled: false, relay: .pending).last
+                == L10n.Devices.withdrawnRelayQueued(name: "Old laptop")
+        )
+        #expect(
+            lines(.reinstated, cancelled: false, relay: .refused).last
+                == L10n.Devices.withdrawnRelayRefused(name: "Old laptop", device: "Mac")
+        )
+        for relay in [RelayReinstatementKind.clear, .pending, .refused] {
+            #expect(lines(.reinstated, relay: relay).last == L10n.Devices.withdrawnRelayCancelled)
+        }
+    }
+
     /// The disclosure is dismissible and the error is too, so neither becomes
     /// a permanent fixture of the settings screen.
     @Test
@@ -245,5 +460,60 @@ struct DeviceListModelTests {
         model.dismissRevocation()
         #expect(model.lastRevocation == nil)
         await vault.bridge.shutdown()
+    }
+}
+
+extension DeviceListModelTests {
+    /// **The relay's state is read only after an uncancelled telling**
+    /// (ADR-0056 §5), and what the read answers reaches the report: a
+    /// `pending` read prints the queued line. A cancelled telling never asks,
+    /// and a failed read falls back to `clear`.
+    ///
+    /// Synthetic: an uncancelled telling exists only once a sync delivered
+    /// the revocation to a relay, and `sunrise-e2e`'s `relay_reinstatement`
+    /// asserts the core's answer along that path.
+    @Test
+    func theRelaysStateIsReadOnlyAfterAnUncancelledTelling() async {
+        struct ReadFailed: Error {}
+        func outcome(cancelled: Bool) -> CommandOutcome {
+            CommandOutcome(
+                entity: "dev_00000000000000000000000001",
+                state: nil,
+                opId: String(repeating: "0", count: 32),
+                seq: 1,
+                softViolations: [],
+                unrotatedStreams: [],
+                revocationGated: false,
+                revocationUnwound: [],
+                withdrawal: WithdrawalReport(
+                    outcome: .reinstated,
+                    readBoundReleased: true,
+                    keysResent: 0,
+                    relayIntentCancelled: cancelled
+                )
+            )
+        }
+        let told = outcome(cancelled: false)
+
+        let relay = await DeviceListModel.relayAfterWithdrawal(told) { .pending }
+        #expect(relay == .pending)
+        #expect(
+            DeviceListModel.Withdrawal(nickname: "Old laptop", outcome: told, relay: relay)
+                .lines(device: "Mac").last == L10n.Devices.withdrawnRelayQueued(name: "Old laptop"),
+            "an uncancelled telling with a queued reinstatement says it is queued"
+        )
+        #expect(await DeviceListModel.relayAfterWithdrawal(told) { .refused } == .refused)
+        #expect(
+            await DeviceListModel.relayAfterWithdrawal(told) { throw ReadFailed() } == .clear,
+            "a failed read must not claim a queued request or a refusal"
+        )
+
+        var asked = false
+        let cancelled = await DeviceListModel.relayAfterWithdrawal(outcome(cancelled: true)) {
+            asked = true
+            return .pending
+        }
+        #expect(cancelled == .clear)
+        #expect(!asked, "a cancelled telling leaves nothing to read")
     }
 }

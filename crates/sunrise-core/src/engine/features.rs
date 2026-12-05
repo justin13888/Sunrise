@@ -119,7 +119,7 @@ fn record_required(tx: &Transaction<'_>, ids: &[String], now_ms: u64) -> rusqlit
         added += tx.execute(
             "INSERT OR IGNORE INTO vault_required_features (feature, recorded_at_ms) \
              VALUES (?, ?)",
-            params![id, now_ms as i64],
+            params![id, now_ms.cast_signed()],
         )?;
     }
     Ok(added)
@@ -153,9 +153,9 @@ fn record_device_features(
         params![
             &device[..],
             list,
-            hlc.physical_ms as i64,
+            hlc.physical_ms.cast_signed(),
             i64::from(hlc.logical),
-            now_ms as i64
+            now_ms.cast_signed()
         ],
     )?;
     Ok(())
@@ -252,7 +252,6 @@ impl Engine {
     /// Apply a received `VaultRequires`: add its well-formed ids to the
     /// required set. Never refuses; a malformed id is skipped and logged.
     pub(super) fn apply_vault_requires(
-        &self,
         tx: &Transaction<'_>,
         p: &VaultRequiresPayload,
         now_ms: u64,
@@ -263,7 +262,6 @@ impl Engine {
     /// Apply a received `DeviceFeatures` from `sender`: keep it when its
     /// stamp is the sender's newest.
     pub(super) fn apply_device_features(
-        &self,
         tx: &Transaction<'_>,
         p: &DeviceFeaturesPayload,
         sender: &[u8; 16],
@@ -295,17 +293,39 @@ impl Engine {
         if !self.features.iter().any(|f| f.id == id) || !self.devices_lacking(tx, id)?.is_empty() {
             return Ok(false);
         }
+        self.require_in_tx(tx, id, now_ms)?;
+        Ok(true)
+    }
+
+    /// Emit a `VaultRequires` naming `id` inside `tx` and record it, with no
+    /// check of which devices advertise it: the caller has made its own.
+    ///
+    /// [`Self::require_if_unanimous`] asks every other non-revoked device.
+    /// The authority revocation asks every one but the device it revokes
+    /// (ADR-0058 §7), and its carry-forward asks none, because the vault
+    /// already holds the op kind the feature names.
+    pub(super) fn require_in_tx(
+        &self,
+        tx: &Transaction<'_>,
+        id: &str,
+        now_ms: u64,
+    ) -> rusqlite::Result<()> {
         let ids = vec![id.to_owned()];
         let inner = InnerOp::VaultRequires(VaultRequiresPayload {
             features: ids.clone(),
             unknown: sunrise_domain::Unknowns::new(),
         });
         self.emit_control_op(tx, &inner, now_ms, None)?;
-        record_required(tx, &ids, now_ms)?;
-        Ok(true)
+        record_required(tx, &ids, now_ms).map(|_| ())
     }
 
     /// Whether the vault's required set holds feature `id`.
+    #[allow(
+        clippy::unused_self,
+        reason = "the write path reaches it through the `&Engine` it carries (`write::current`, \
+                  `write::as_patch`, `TaskWrite::op_in`); a receiver-free form would strip that \
+                  parameter from three layers that hold it for this read"
+    )]
     pub(super) fn vault_requires(&self, conn: &Connection, id: &str) -> rusqlite::Result<bool> {
         conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM vault_required_features WHERE feature = ?)",

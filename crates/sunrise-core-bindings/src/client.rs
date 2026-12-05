@@ -71,20 +71,39 @@ impl From<NotUndoable> for UndoRefusal {
     }
 }
 
+impl From<UndoRefusal> for NotUndoable {
+    fn from(r: UndoRefusal) -> Self {
+        match r {
+            UndoRefusal::Deleted => Self::Deleted,
+            UndoRefusal::Unsupported => Self::Unsupported,
+        }
+    }
+}
+
 /// What to tell the user when a step could not be recorded.
 ///
-/// Exported rather than left to each client's `switch`. "Deleting cannot be
-/// undone" is one sentence and therefore exactly the sort of thing two clients
-/// word differently — and the two wordings would then disagree about *why*,
-/// which is the only part that matters.
+/// Exported rather than left to each client's `switch`; the wording is
+/// [`NotUndoable::explanation`]'s, so the sentence lives beside the refusal
+/// it explains rather than in the seam.
 #[uniffi::export]
 #[must_use]
 pub fn undo_refusal_explanation(refusal: UndoRefusal) -> String {
-    match refusal {
-        UndoRefusal::Deleted => {
-            "Deleting cannot be undone \u{2014} the vault keeps a tombstone.".into()
+    NotUndoable::from(refusal).explanation().into()
+}
+
+#[cfg(test)]
+mod undo_refusal_tests {
+    use super::*;
+
+    /// The seam's sentence is client-core's, for every refusal, and the two
+    /// enums map onto each other one to one in both directions.
+    #[test]
+    fn the_seam_says_what_client_core_says() {
+        for n in [NotUndoable::Deleted, NotUndoable::Unsupported] {
+            let r = UndoRefusal::from(n);
+            assert_eq!(NotUndoable::from(r), n);
+            assert_eq!(undo_refusal_explanation(r), n.explanation());
         }
-        UndoRefusal::Unsupported => "This cannot be undone.".into(),
     }
 }
 
@@ -148,6 +167,9 @@ pub enum PrimaryView {
     Search,
     /// The calendar grid: day and week time-blocking.
     Calendar,
+    /// Upcoming: the next days, day by day, then the undated tasks. The span
+    /// is device-local and not part of the view.
+    Upcoming,
     /// Focus mode: one task, one session.
     Focus,
     /// Routines: recurring templates, with full CRUD.
@@ -168,6 +190,7 @@ impl From<View> for PrimaryView {
             View::Stream => Self::Stream,
             View::Search => Self::Search,
             View::Calendar => Self::Calendar,
+            View::Upcoming => Self::Upcoming,
             View::Focus => Self::Focus,
             View::Routines => Self::Routines,
             View::Review => Self::Review,
@@ -185,6 +208,7 @@ impl From<PrimaryView> for View {
             PrimaryView::Stream => Self::Stream,
             PrimaryView::Search => Self::Search,
             PrimaryView::Calendar => Self::Calendar,
+            PrimaryView::Upcoming => Self::Upcoming,
             PrimaryView::Focus => Self::Focus,
             PrimaryView::Routines => Self::Routines,
             PrimaryView::Review => Self::Review,
@@ -450,7 +474,8 @@ impl SunriseCore {
     ///
     /// A command does this itself once every paired device has said it
     /// supports the feature. Unless `confirmed`, this refuses while one has
-    /// not, with a [`BindingError::Core`] naming them; ask the user, since
+    /// not, with a [`BindingError::FeatureUnsupportedByDevices`] naming them
+    /// (read them with [`crate::feature_refusal`]); ask the user, since
     /// such a device goes read-only until it is updated, and call again with
     /// `confirmed: true`.
     pub fn enable_field_ops(&self, confirmed: bool) -> Result<Vec<String>, BindingError> {

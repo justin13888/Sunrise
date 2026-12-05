@@ -119,9 +119,9 @@ pub(super) use versions::Node;
 // The search indexes' rows are the row writers'; `engine::search` builds them
 // from the rows when the layout changes.
 pub(super) use register::{class_of, kept_registers, Member};
+pub(super) use rows::index_all_rows as index_search_rows;
 #[cfg(test)]
 pub(super) use rows::reindex_tasks_of;
-pub(super) use rows::{create_words_sql, rebuild_from_rows as rebuild_search_from_rows};
 pub(super) use snapshot::{dump_compacted_base, dump_stream_state, join_stream_state};
 pub(super) use state::{dec as decode_value, enc as encode_value, stamp_cols as stamp_of_columns};
 
@@ -172,7 +172,13 @@ pub(super) use versions::{heads, precedes};
 /// columns (migration 0047, #331), and a later write of `Task.routine_id` or
 /// `routine_occurrence` into theirs, which only the insert wrote before: a
 /// split's continuation adopts an occurrence by writing its `routine_id`.
-pub(crate) const FOLD_V: u32 = 9;
+/// `10` projects a Block's `kind`, `rrule`, `exceptions`, `split_from`,
+/// `location`, `notes`, `source` and `external_id` into their columns
+/// (migration 0049, #1147), where a build before it kept them in `extra`.
+/// `11` projects a Block's `occurrence_tasks` into `block_tasks`, each with
+/// its `occurrence_key` (migration 0051, #1162), where a build before it
+/// kept them in `extra`.
+pub(crate) const FOLD_V: u32 = 11;
 
 use super::ids::blob16;
 use super::lww::LwwStamp;
@@ -529,7 +535,7 @@ fn project_and_write(
     let Some(value) = project(tx, spec, target, meta)? else {
         return Ok(());
     };
-    write_projection(tx, spec, target, value, &meta.head.lww())?;
+    write_projection(tx, spec, target, &value, &meta.head.lww())?;
     Ok(())
 }
 

@@ -102,8 +102,10 @@ pub(super) fn invalid<T: std::fmt::Debug>(r: Result<T, EngineError>, why: &str) 
     }
 }
 
+/// A fresh, fully migrated in-memory vault under the key [`engine`] uses; see
+/// [`db_root`].
 pub(super) fn db() -> Db {
-    Db::open_memory(&VaultRootKey::from_bytes([0xab; 32])).unwrap()
+    db_root([0xab; 32])
 }
 
 pub(super) fn context_rows(e: &Engine, db: &Db) -> Vec<ContextRow> {
@@ -185,6 +187,7 @@ pub(super) fn sample_constraint() -> ScheduleConstraint {
         )),
         days_of_week: sunrise_domain::WeekdaySet::new(),
         date_range: None,
+        at_place: Vec::new(),
         severity: sunrise_domain::ConstraintSeverity::Hard,
         unknown: Unknowns::new(),
     }
@@ -295,7 +298,8 @@ pub(super) fn day_ms() -> u64 {
     SunriseTime::floating(jiff::civil::date(2026, 3, 4).at(12, 0, 0, 0))
         .to_instant(&jiff::tz::TimeZone::UTC)
         .unwrap()
-        .as_millisecond() as u64
+        .as_millisecond()
+        .cast_unsigned()
 }
 
 pub(super) fn import(source: &str, uid: &str, draft: BlockDraft) -> Command {
@@ -303,6 +307,20 @@ pub(super) fn import(source: &str, uid: &str, draft: BlockDraft) -> Command {
         source: source.into(),
         uid: uid.into(),
         draft,
+        fields: crate::ImportedFields::default(),
+    }
+}
+
+/// [`import`] of an item recurring by `rule`.
+pub(super) fn import_series(source: &str, uid: &str, draft: BlockDraft, rule: &str) -> Command {
+    Command::ImportBlock {
+        source: source.into(),
+        uid: uid.into(),
+        draft,
+        fields: crate::ImportedFields {
+            rrule: Some(sunrise_domain::rrule::RRule::parse(rule).unwrap()),
+            ..crate::ImportedFields::default()
+        },
     }
 }
 
@@ -375,7 +393,7 @@ pub(super) fn engine_at_ms(now_ms: i64) -> (Engine, Db) {
     let e = engine_seeded(
         ROOT,
         [1u8; 32],
-        Arc::new(FakeClock(PLMutex::new(now_ms as u64))),
+        Arc::new(FakeClock(PLMutex::new(now_ms.cast_unsigned()))),
     );
     (e, db_root(ROOT))
 }
@@ -385,7 +403,7 @@ pub(super) fn morning(e: &Engine, db: &Db, now_ms: i64) -> MorningSummary {
         .query(
             db,
             Query::MorningSummary {
-                now_ms: now_ms as u64,
+                now_ms: now_ms.cast_unsigned(),
             },
         )
         .unwrap()
@@ -400,7 +418,7 @@ pub(super) fn evening(e: &Engine, db: &Db, now_ms: i64) -> EndOfDayPlan {
         .query(
             db,
             Query::EndOfDayPlan {
-                now_ms: now_ms as u64,
+                now_ms: now_ms.cast_unsigned(),
             },
         )
         .unwrap()
@@ -421,8 +439,8 @@ pub(super) fn reminders(
         .query(
             db,
             Query::ReminderIntents {
-                now_ms: now_ms as u64,
-                horizon_ms: horizon_ms as u64,
+                now_ms: now_ms.cast_unsigned(),
+                horizon_ms: horizon_ms.cast_unsigned(),
                 settings,
             },
         )
@@ -450,8 +468,33 @@ pub(super) fn legacy_peer(db: &Db) {
 /// The device id [`legacy_peer`] pairs.
 pub(super) const LEGACY_PEER: [u8; 16] = [0xEE; 16];
 
+/// This build's registry without `stream.civil_times`: a build from before
+/// #788.
+pub(super) static BEFORE_STREAM_CIVIL_TIMES: std::sync::LazyLock<Vec<crate::feature::Feature>> =
+    std::sync::LazyLock::new(|| {
+        crate::feature::FEATURES
+            .iter()
+            .filter(|f| f.id != crate::feature::STREAM_CIVIL_TIMES_FEATURE)
+            .copied()
+            .collect()
+    });
+
+/// A fresh, fully migrated in-memory vault keyed by `root`.
+///
+/// Migrating one from version 0 is most of what a proptest case used to
+/// cost (issue #1203), so the process migrates one template per root, once,
+/// and each call copies its pages ([`Db::open_memory_copy`]). Nothing ever
+/// writes to a template, so every copy starts as [`Db::open_memory`] would
+/// have.
 pub(super) fn db_root(root: [u8; 32]) -> Db {
-    Db::open_memory(&VaultRootKey::from_bytes(root)).unwrap()
+    static TEMPLATES: std::sync::LazyLock<PLMutex<std::collections::HashMap<[u8; 32], Db>>> =
+        std::sync::LazyLock::new(PLMutex::default);
+    let key = VaultRootKey::from_bytes(root);
+    let mut templates = TEMPLATES.lock();
+    let template = templates
+        .entry(root)
+        .or_insert_with(|| Db::open_memory(&key).unwrap());
+    Db::open_memory_copy(template, &key).unwrap()
 }
 
 pub(super) fn engine_seeded(root: [u8; 32], seed: [u8; 32], clock: Arc<FakeClock>) -> Engine {
@@ -743,8 +786,8 @@ pub(super) fn seed_stream(db: &mut Db, name: &str) -> EntityRef {
     let id = EntityRef::new(EntityKind::Stream, [0x11; 16]);
     let stream = Stream {
         id,
-        created_at: ms_to_ts(T0 as i64),
-        updated_at: ms_to_ts(T0 as i64),
+        created_at: ms_to_ts(T0.cast_signed()),
+        updated_at: ms_to_ts(T0.cast_signed()),
         name: name.to_string(),
         description: None,
         color: StreamColor::Slate,
@@ -777,8 +820,8 @@ pub(super) fn seed_context(db: &mut Db, name: &str) -> EntityRef {
     let id = EntityRef::new(EntityKind::Context, [0x22; 16]);
     let ctx = Context {
         id,
-        created_at: ms_to_ts(T0 as i64),
-        updated_at: ms_to_ts(T0 as i64),
+        created_at: ms_to_ts(T0.cast_signed()),
+        updated_at: ms_to_ts(T0.cast_signed()),
         name: name.to_string(),
         description: None,
         archived: false,
@@ -802,14 +845,14 @@ pub(super) fn seed_bare_routine(db: &mut Db) -> EntityRef {
     let d = routine_draft(
         inbox_stream_ref(),
         "FREQ=DAILY",
-        T0 as i64,
+        T0.cast_signed(),
         RoutineCatchupPolicy::Skip,
         Vec::new(),
     );
     let routine = Routine {
         id,
-        created_at: ms_to_ts(T0 as i64),
-        updated_at: ms_to_ts(T0 as i64),
+        created_at: ms_to_ts(T0.cast_signed()),
+        updated_at: ms_to_ts(T0.cast_signed()),
         template: d.template,
         rrule: d.rrule,
         timezone: d.timezone,
@@ -826,6 +869,7 @@ pub(super) fn seed_bare_routine(db: &mut Db) -> EntityRef {
         streak_started_at: None,
         forgivenesses_in_window: 0,
         split_from: None,
+        shift_policy: sunrise_domain::ShiftPolicy::Pause,
         streak_keys: Vec::new(),
         paused: false,
         paused_until: None,

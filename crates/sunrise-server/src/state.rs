@@ -1,8 +1,8 @@
 //! Shared server state, held as the kynos `Service`'s context.
 
 use crate::auth::{Metered, NullVerifier, TokenVerifier};
-use crate::blob::{BlobBackend, FsBlobs};
-use crate::config::ServerConfig;
+use crate::blob::{BlobBackend, FsBlobs, S3Blobs};
+use crate::config::{ServerConfig, StorageBackend};
 use crate::metrics::Metrics;
 use crate::relay::RelayHub;
 use crate::store::{MetadataStore, Store, StoreError};
@@ -98,8 +98,10 @@ pub struct ServerState {
     /// Disabled unless `[push]` configures a provider.
     pub push: crate::push::Dispatcher,
     /// The pairing rendezvous: live sessions keyed by `pair_id`, and the
-    /// pair-attempt ledgers. In memory only; a session lives five minutes.
-    pub pairing: crate::api::pairing::Rendezvous,
+    /// pair-attempt ledgers. In memory unless [`ServerState::on_postgres`]
+    /// shared it through the database, so either half of a pairing may reach
+    /// any node; a session lives five minutes.
+    pub pairing: Arc<dyn crate::api::pairing::Rendezvous>,
     /// Trace export. Disabled unless `[observability]` is configured, and
     /// then the root of every traced operation; `docs/06-server/observability.md`
     /// §Tracing.
@@ -124,6 +126,18 @@ pub enum StartError {
     /// one could not be created.
     #[error("create a private blob root under the temp dir: {0}")]
     BlobRoot(#[source] std::io::Error),
+    /// The Postgres backend did not open.
+    #[error(transparent)]
+    Postgres(#[from] crate::store::postgres::OpenError),
+    /// A `[storage]` backend that cannot be opened as written.
+    #[error(transparent)]
+    Backend(#[from] crate::config::BackendError),
+    /// The `[blobs]` object store: its keys or its credentials file.
+    #[error(transparent)]
+    Blobs(#[from] crate::blob::S3OpenError),
+    /// A Postgres backend asked of a constructor that cannot connect to one.
+    #[error("[storage] backend = \"postgres\" is opened by ServerState::open")]
+    NeedsOpen,
 }
 
 impl ServerState {
@@ -145,7 +159,13 @@ impl ServerState {
     /// Wrap a [`ServerConfig`], reporting a store that will not open or a
     /// push provider that cannot be built — an APNs key file group or others
     /// can read, say.
+    ///
+    /// SQLite only: a Postgres backend is reached over the network, which
+    /// [`ServerState::open`] does.
     pub fn try_new(config: ServerConfig) -> Result<Self, StartError> {
+        if config.backend.kind == StorageBackend::Postgres {
+            return Err(StartError::NeedsOpen);
+        }
         let key = config.sqlite_key()?;
         let store = Store::open_keyed(
             config.sqlite_path.as_deref(),
@@ -155,6 +175,63 @@ impl ServerState {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let push = crate::push::from_config(&config.push, Arc::clone(&clock))?;
         Self::assemble(config, clock, Arc::new(store), push)
+    }
+
+    /// Wrap a [`ServerConfig`] on the backend its `[storage]` table chose.
+    ///
+    /// SQLite is [`ServerState::try_new`]. Postgres connects, migrates, and
+    /// starts this node's listener on the cluster's relay notices; see
+    /// [`ServerState::on_postgres`].
+    ///
+    /// # Errors
+    /// Each refusal [`ServerState::try_new`] makes, or the Postgres backend's
+    /// own: its files, its connection, a schema a newer release wrote. A
+    /// `[storage]` table [`ServerConfig::validate_backend`] refuses is refused
+    /// first, before any database is opened.
+    pub async fn open(config: ServerConfig) -> Result<Self, StartError> {
+        config.validate_backend()?;
+        if config.backend.kind == StorageBackend::Sqlite {
+            return Self::try_new(config);
+        }
+        let url_file = config
+            .backend
+            .postgres_url_file
+            .clone()
+            .ok_or(crate::config::BackendError::MissingUrlFile)?;
+        let connect = crate::store::postgres::PgConnect::from_files(
+            &url_file,
+            config.backend.postgres_ca_file.as_deref(),
+        )?;
+        let store = crate::store::postgres::PgStore::open(connect).await?;
+        Ok(Self::on_postgres(config, store, Arc::new(SystemClock))?.0)
+    }
+
+    /// A node of a relay running over the shared database `store` is: its
+    /// metadata, sync sessions, pairing rendezvous and rate cells there, and
+    /// its hub fed by a listener on the cluster's relay notices (ADR-0062).
+    /// Returns the listener too, so a test can stop a node's feed as a crash
+    /// would.
+    ///
+    /// Needs the runtime: the listener is a task on it.
+    ///
+    /// # Errors
+    /// The push provider or the blob root, as [`ServerState::try_new`].
+    pub fn on_postgres(
+        config: ServerConfig,
+        store: crate::store::postgres::PgStore,
+        clock: Arc<dyn Clock>,
+    ) -> Result<(Self, crate::store::postgres::PgFanout), StartError> {
+        use crate::store::postgres::{PgFanout, PgLimiter, PgRendezvous, PgSessions};
+        let push = crate::push::from_config(&config.push, Arc::clone(&clock))?;
+        let mut state = Self::assemble(config, clock, Arc::new(store.clone()), push)?;
+        let feed = PgFanout::spawn(store.clone(), state.relay.clone());
+        state.relay = state.relay.with_feed(Arc::new(feed.clone()));
+        state.sessions = crate::sync_session::SessionStore::with_backend(Arc::new(
+            PgSessions::new(store.clone()),
+        ));
+        state.pairing = Arc::new(PgRendezvous::new(store.clone()));
+        state.limiter = crate::api::ratelimit::Limiter::new(Arc::new(PgLimiter::new(store)));
+        Ok((state, feed))
     }
 
     fn assemble(
@@ -175,17 +252,23 @@ impl ServerState {
                  signing keeps writing"
             );
         }
-        // Never one fixed path in the shared temp dir: another user's
-        // directory there refuses writes, and two servers would share a tree.
-        let (blob_root, blob_scratch) = match config.resolved_blob_root() {
-            Some(root) => (root, None),
-            None => {
-                let dir = tempfile::Builder::new()
-                    .prefix("sunrise-blobs-")
-                    .tempdir()
-                    .map_err(StartError::BlobRoot)?;
-                (dir.path().to_path_buf(), Some(Arc::new(dir)))
+        let (blobs, blob_scratch): (Arc<dyn BlobBackend>, _) = match config.blobs.backend {
+            crate::config::BlobBackendKind::S3 => {
+                (Arc::new(S3Blobs::from_config(&config.blobs)?), None)
             }
+            // Never one fixed path in the shared temp dir: another user's
+            // directory there refuses writes, and two servers would share a
+            // tree.
+            crate::config::BlobBackendKind::Filesystem => match config.resolved_blob_root() {
+                Some(root) => (Arc::new(FsBlobs::new(root)), None),
+                None => {
+                    let dir = tempfile::Builder::new()
+                        .prefix("sunrise-blobs-")
+                        .tempdir()
+                        .map_err(StartError::BlobRoot)?;
+                    (Arc::new(FsBlobs::new(dir.path())), Some(Arc::new(dir)))
+                }
+            },
         };
         let metrics = Metrics::new();
         process_metrics(&metrics, clock.now_ms());
@@ -197,13 +280,13 @@ impl ServerState {
             store,
             metrics,
             in_flight: crate::metrics::Occupancy::new(),
-            blobs: Arc::new(FsBlobs::new(blob_root)),
+            blobs,
             durable_caps: crate::relay_log::DurableCaps::default(),
             sessions: crate::sync_session::SessionStore::new(),
             drain: crate::drain::Drain::new(),
             limiter: crate::api::ratelimit::Limiter::default(),
             push,
-            pairing: crate::api::pairing::Rendezvous::new(),
+            pairing: Arc::new(crate::api::pairing::MemoryRendezvous::new()),
             telemetry: sunrise_telemetry::Telemetry::disabled(),
             _blob_scratch: blob_scratch,
         })

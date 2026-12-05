@@ -53,6 +53,10 @@ enum BlockTimeKind: String, CaseIterable, Identifiable {
 /// computed here — both live in `sunrise-domain`, because "back-to-back is not
 /// a conflict" and "which time kind survives a union" are decisions two clients
 /// must not answer differently.
+///
+/// Beside the blocks it draws the open tasks planned for a time of day, read
+/// through `Upcoming` (``timedTasks()``): a task dropped on the grid is
+/// planned there, not turned into a block (``CalendarPlanner``).
 @MainActor
 @Observable
 final class CalendarModel {
@@ -70,6 +74,13 @@ final class CalendarModel {
     /// grid never has to agree with the core about when a week begins.
     private(set) var anchorMs: UInt64 = 0
     private(set) var rows: [BlockGridRow] = []
+    /// The open tasks planned for a time of day in or around the window,
+    /// drawn apart from blocks (``placedTasks(dayOffset:)``).
+    private(set) var tasks: [TaskItem] = []
+    /// How long a task with no estimate is drawn: the
+    /// `planner.default_task_duration_s` preference, the slot the planner
+    /// gives it, read from the core on every refresh.
+    private(set) var defaultTaskDurationS: UInt64 = 30 * 60
     private(set) var conflicts: [BlockConflict] = []
     private(set) var names = NameBook()
     private(set) var nowMs: UInt64 = 0
@@ -80,10 +91,15 @@ final class CalendarModel {
     /// Set after a Resolve action, so the grid can say what it did.
     private(set) var note: String?
 
+    /// The grid's drags, planned by the core: see ``CalendarPlanner``.
+    @ObservationIgnored let planner: CalendarPlanner
+
     private let bridge: CoreBridge
 
     init(bridge: CoreBridge) {
         self.bridge = bridge
+        planner = CalendarPlanner(bridge: bridge)
+        planner.afterWrite = { [weak self] in await self?.refresh() }
     }
 
     // MARK: - Reading
@@ -92,7 +108,7 @@ final class CalendarModel {
         timeZone = TimeZone.current.identifier
         nowMs = await bridge.nowMs()
         if anchorMs == 0 { anchorMs = nowMs }
-        weekStart = await Self.weekStart(from: bridge)
+        (weekStart, defaultTaskDurationS) = await Self.gridPreferences(from: bridge)
         names = await NameBook.load(from: bridge)
         do {
             let query: CoreQuery = span == .day
@@ -100,6 +116,7 @@ final class CalendarModel {
                 : .weekBlocks(weekMs: anchorMs)
             guard case let .blocks(rows) = try await bridge.query(query) else {
                 self.rows = []
+                tasks = []
                 conflicts = []
                 return
             }
@@ -107,6 +124,7 @@ final class CalendarModel {
             // The domain's answer, not a comparison written here, resolved in
             // the zone the grid draws in.
             conflicts = blockConflicts(rows: rows, tz: timeZone)
+            tasks = try await timedTasks()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -201,14 +219,36 @@ final class CalendarModel {
         return Int64(day.timeIntervalSince1970 * 1000)
     }
 
-    /// The `week_start` preference as the core resolves it. Sunday, the
-    /// preference's default, when the query fails or the value is missing.
-    static func weekStart(from bridge: CoreBridge) async -> Weekday {
-        guard case let .preferences(preferences: items)? = try? await bridge.query(.preferences),
-              let item = items.first(where: { $0.key == "week_start" }),
-              case let .weekday(day: day)? = item.value
-        else { return .su }
-        return day
+    /// The grid's two preferences, as the core resolves them: `week_start`
+    /// and `planner.default_task_duration_s`. Each keeps its default, Sunday
+    /// and 30 minutes, when the query fails or the value is missing.
+    static func gridPreferences(from bridge: CoreBridge) async -> (weekStart: Weekday, taskS: UInt64) {
+        var found: (weekStart: Weekday, taskS: UInt64) = (.su, 30 * 60)
+        guard case let .preferences(preferences: items)? = try? await bridge.query(.preferences) else {
+            return found
+        }
+        for item in items {
+            switch (item.key, item.value) {
+            case let ("week_start", .weekday(day)?): found.weekStart = day
+            case let ("planner.default_task_duration_s", .uint(secs)?) where secs > 0: found.taskS = secs
+            default: break
+            }
+        }
+        return found
+    }
+
+    /// The open tasks planned for a time of day that the window can draw,
+    /// read through `Query::Upcoming`, the core's fold of which open task is
+    /// planned for which day. Its days start at "now", so it is asked from a
+    /// day (a planner day can start early) plus the longest drawn task before
+    /// the window, which finds a task that still runs into it, over 14 or 30
+    /// days, the first spans reaching past the window (``placedTasks(dayOffset:)``).
+    private func timedTasks() async throws -> [TaskItem] {
+        let back = 86_400_000 + Int64(BlockLayout.maxTaskLengthS) * 1000
+        let from = UInt64(max(0, windowStartMs - back))
+        let query = CoreQuery.upcoming(nowMs: from, spanDays: span == .day ? 14 : 30, contexts: [])
+        guard case let .upcoming(report) = try await bridge.query(query) else { return [] }
+        return BlockLayout.timedTasks(in: report, timeZone: timeZone)
     }
 
     /// `Calendar.firstWeekday` for a preference day: 1 is Sunday. A day token
@@ -231,6 +271,17 @@ final class CalendarModel {
     func placed(dayOffset: Int) -> [PlacedBlock] {
         BlockLayout.place(
             rows: rows,
+            fromMs: dayStartMs(offset: dayOffset),
+            toMs: dayStartMs(offset: dayOffset + 1),
+            timeZone: timeZone
+        )
+    }
+
+    /// The timed tasks of the `offset`-th day, laid out in their own track.
+    func placedTasks(dayOffset: Int) -> [PlacedTask] {
+        BlockLayout.placeTasks(
+            tasks,
+            defaultDurationS: defaultTaskDurationS,
             fromMs: dayStartMs(offset: dayOffset),
             toMs: dayStartMs(offset: dayOffset + 1),
             timeZone: timeZone
@@ -260,6 +311,18 @@ final class CalendarModel {
         rows.first { $0.block.id == id }
     }
 
+    /// The row for an id that `conflict` names: for a repeating block, the
+    /// event the overlap is in rather than the first of its events on the
+    /// grid, which a conflict's two block ids alone cannot tell apart.
+    func row(_ id: EntityRef, in conflict: BlockConflict) -> BlockGridRow? {
+        rows.first { row in
+            guard row.block.id == id else { return false }
+            let start = timeValueMs(value: row.block.startsAt, tz: timeZone)
+            let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
+            return start < conflict.toMs && end > conflict.fromMs
+        }
+    }
+
     // MARK: - Writing
 
     /// Create a block from a drag on the grid.
@@ -285,43 +348,91 @@ final class CalendarModel {
         await run(.createBlock(draft: draft), label: L10n.Calendar.undoCreateBlock)
     }
 
-    /// Drop an existing task onto the grid.
+    /// Set a block's times outright: from the Adjust times sheet, where the
+    /// person typed both. A drag goes through the planner instead
+    /// (``CalendarPlanner``), one event of a repeating block too.
     ///
-    /// The block is created with the task already bound and **no title**, which
-    /// is not an omission: `Command::CreateBlock` shadow-copies the single
-    /// bound task's title as it is now, so the block gets the right name from
-    /// the core rather than one composed here that could disagree with it.
-    func dropTask(_ task: EntityRef, fromMs: Int64, toMs: Int64, kind: BlockTimeKind) async {
-        await createBlock(fromMs: fromMs, toMs: toMs, title: nil, kind: kind, tasks: [task])
-    }
-
-    /// Move or resize a block by dragging it.
-    ///
-    /// The kind is preserved: dragging a floating block an hour later must not
-    /// quietly pin it to a zone. That is why this reads the row's own kind back
-    /// rather than taking one from the caller.
-    func moveBlock(_ row: BlockGridRow, toStartMs: Int64, toEndMs: Int64) async {
+    /// The kind is preserved: dragging a floating block an hour later must
+    /// not quietly pin it to a zone. `reach` is the answer to "which
+    /// events?" for one event of a repeating block, and is ignored for a
+    /// block that does not recur.
+    func moveBlock(
+        _ row: BlockGridRow,
+        toStartMs: Int64,
+        toEndMs: Int64,
+        reach: BlockEditReach? = nil
+    ) async {
         var edit = BlockEdit()
-        edit.startsAt = sameKind(as: row.block.startsAt, ms: toStartMs)
-        edit.endsAt = sameKind(as: row.block.endsAt, ms: toEndMs)
-        await run(.updateBlock(id: row.block.id, edit: edit), label: L10n.Calendar.undoMoveBlock)
+        edit.startsAt = Self.sameKind(as: row.block.startsAt, ms: toStartMs, timeZone: timeZone)
+        edit.endsAt = Self.sameKind(as: row.block.endsAt, ms: toEndMs, timeZone: timeZone)
+        await update(row, with: edit, reach: reach, label: L10n.Calendar.undoMoveBlock)
     }
 
     func bind(task: EntityRef, to block: EntityRef) async {
         await run(.bindTask(block: block, task: task), label: L10n.Calendar.undoBindTask)
     }
 
-    func unbind(task: EntityRef, from block: EntityRef) async {
-        await run(.unbindTask(block: block, task: task), label: L10n.Calendar.undoUnbindTask)
+    /// Unbind `task` from `block`: from the occurrence `occurrenceKey` names,
+    /// or with none from the whole block.
+    func unbind(task: EntityRef, from block: EntityRef, occurrenceKey: String? = nil) async {
+        await run(
+            .unbindTask(block: block, task: task, occurrenceKey: occurrenceKey),
+            label: L10n.Calendar.undoUnbindTask
+        )
     }
 
-    func delete(_ block: EntityRef) async {
-        await run(.deleteBlock(id: block), label: L10n.Calendar.undoDeleteBlock)
+    /// Unbind `task` from the block `row` shows. An occurrence's row lists
+    /// the tasks bound to that occurrence beside those bound to the whole
+    /// block, and the core removes an occurrence binding only when the
+    /// unbind names its key, so a task bound to this occurrence is unbound
+    /// from it, and any other from the whole block.
+    func unbind(task: EntityRef, from row: BlockGridRow) async {
+        let key = row.occurrenceKey.flatMap { key in
+            row.block.occurrenceTasks.contains { $0.key == key && $0.task == task } ? key : nil
+        }
+        await unbind(task: task, from: row.block.id, occurrenceKey: key)
     }
 
-    /// Apply an edit from the block editor.
-    func apply(_ edit: BlockEdit, to block: EntityRef) async {
-        await run(.updateBlock(id: block, edit: edit), label: L10n.Calendar.undoEditBlock)
+    /// Delete a block, or as much of a repeating one as `reach` says.
+    func delete(_ row: BlockGridRow, reach: BlockEditReach? = nil) async {
+        guard let command = Self.deleteCommand(row: row, reach: reach) else { return }
+        await run(command, label: L10n.Calendar.undoDeleteBlock)
+    }
+
+    /// Apply an edit from the block editor, as far as `reach` says for one
+    /// event of a repeating block.
+    func apply(_ edit: BlockEdit, to row: BlockGridRow, reach: BlockEditReach? = nil) async {
+        await update(row, with: edit, reach: reach, label: L10n.Calendar.undoEditBlock)
+    }
+
+    /// Send `edit` for `row`. An edit of every event moves the series'
+    /// anchor, which is not on the row, so it is read first.
+    private func update(
+        _ row: BlockGridRow,
+        with edit: BlockEdit,
+        reach: BlockEditReach?,
+        label: String
+    ) async {
+        var anchor: BlockItem?
+        if row.recurs, reach == .allEvents, edit.movesTimes {
+            do {
+                guard case let .blocks(stored) = try await bridge.query(.entityById(id: row.block.id)),
+                      let first = stored.first
+                else { return }
+                anchor = first.block
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+        }
+        guard let command = Self.updateCommand(
+            row: row,
+            edit: edit,
+            reach: reach,
+            anchor: anchor,
+            timeZone: timeZone
+        ) else { return }
+        await run(command, label: label)
     }
 
     // MARK: - Resolving a conflict
@@ -345,8 +456,17 @@ final class CalendarModel {
     /// user looking at three blocks. The second is recoverable by hand and the
     /// first is not, so the create is validated by the seam *before* anything
     /// is deleted.
+    ///
+    /// A repeating block is not merged: the tombstone would remove every
+    /// event of it, not the one that overlaps. The note says to adjust its
+    /// times instead, which asks how far the change reaches.
     func merge(_ conflict: BlockConflict) async {
-        guard let first = row(conflict.a), let second = row(conflict.b) else { return }
+        guard let first = row(conflict.a, in: conflict),
+              let second = row(conflict.b, in: conflict) else { return }
+        guard !first.recurs, !second.recurs else {
+            note = L10n.Calendar.noteMergeRepeating
+            return
+        }
         do {
             let draft = try mergedBlockDraft(a: first, b: second, tz: timeZone)
             for id in [first.block.id, second.block.id] {
@@ -382,36 +502,8 @@ final class CalendarModel {
         }
     }
 
-    /// The same value at a new instant, keeping whichever of the four kinds it
-    /// already had.
-    private func sameKind(as existing: TimeValue, ms: Int64) -> TimeValue {
-        switch existing {
-        case .instant: .instant(at: ms)
-        case let .zoned(_, tz): .zoned(civil: civilText(ms: ms, tz: tz), tz: tz)
-        case .floating: .floating(civil: civilText(ms: ms))
-        // An all-day block dragged to a time is no longer all-day: the user
-        // just gave it one. Widening to zoned is the honest reading of that.
-        case .allDay: .zoned(civil: civilText(ms: ms), tz: timeZone)
-        // A kind a newer build wrote cannot be re-expressed at another
-        // instant here; the drag is an explicit set, so it reads as local
-        // time, as all-day does.
-        case .unknown: .zoned(civil: civilText(ms: ms), tz: timeZone)
-        }
-    }
-
-    /// `2026-03-04T09:15:00`, the text `jiff` parses a civil date-time from.
-    private func civilText(ms: Int64, tz: String? = nil) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: tz ?? timeZone) ?? .current
-        let parts = calendar.dateComponents(
-            [.year, .month, .day, .hour, .minute, .second],
-            from: Date(timeIntervalSince1970: Double(ms) / 1000)
-        )
-        return String(
-            format: "%04d-%02d-%02dT%02d:%02d:%02d",
-            parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1,
-            parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0
-        )
+    private func civilText(ms: Int64) -> String {
+        Self.civilText(ms: ms, tz: timeZone)
     }
 
     private func run(_ command: CoreCommand, label: String) async {

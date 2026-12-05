@@ -67,6 +67,380 @@
         }
       }
     },
+    "apple.account.not_saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not saved, so the address saved before is still in use: %1$@"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.always_on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always on"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.block_start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time block starting"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.calendar_reconnect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar needs reconnecting"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each switch syncs to your other devices. Security alerts cannot be turned off."
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.deadline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deadlines"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.device_paired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New device paired"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.device_revoked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device removed"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.evening_plan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evening plan"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.focus_end": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus session ending"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.morning_brief": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Morning brief"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.not_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Now"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.open_focus_settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Focus Settings…"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.open_notification_settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Notification Settings…"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.place_arrival": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arriving at a place"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.recovery_code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recovery code changed"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.routine_due": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Routines due"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.shared_change": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared changes"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.sleep_focus_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wind-down reaches you as you wind down, which is often after a Sleep Focus has started. A Sleep Focus holds it unless Sunrise is one of that Focus's allowed apps, and only you can add it there."
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.sleep_focus_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let wind-down through Sleep"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.sync_stalled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync stalled"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.task_reminder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task reminders"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.time_sensitive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time-sensitive delivery"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.time_sensitive_allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.time_sensitive_off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.time_sensitive_off_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time-sensitive notifications are off for Sunrise in System Settings, so any Focus holds wind-down until it ends."
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.time_sensitive_unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not available"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.time_sensitive_unsupported_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build of Sunrise cannot send time-sensitive notifications, so wind-down arrives as an ordinary notification that a Focus can hold."
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.timezone_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time zone changed"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What to notify"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.triage_nudge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Late tasks to triage"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.weekly_review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weekly review"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.wind_down": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wind down"
+          }
+        }
+      }
+    },
+    "apple.account.notification_kinds.wind_down_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fires before your sleep time from the day schedule. A Sleep Focus holds it unless Sunrise is allowed in that Focus."
+          }
+        }
+      }
+    },
     "apple.account.notifications.allow": {
       "extractionState": "manual",
       "localizations": {
@@ -129,6 +503,17 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "apple.account.notifications.not_stored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These settings could not be read or saved, so the ones shown may not be in effect: %1$@"
           }
         }
       }
@@ -2014,6 +2399,50 @@
         }
       }
     },
+    "apple.calendar.bind_grip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag onto a task to bind it to this block, or onto a bound task to unbind it"
+          }
+        }
+      }
+    },
+    "apple.calendar.block_fixed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fixed"
+          }
+        }
+      }
+    },
+    "apple.calendar.block_flexible": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flexible"
+          }
+        }
+      }
+    },
+    "apple.calendar.block_repeats": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repeats"
+          }
+        }
+      }
+    },
     "apple.calendar.edit_ellipsis": {
       "extractionState": "manual",
       "localizations": {
@@ -2135,6 +2564,17 @@
         }
       }
     },
+    "apple.calendar.note_merge_repeating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A repeating block cannot be merged. Adjust its times instead."
+          }
+        }
+      }
+    },
     "apple.calendar.note_merged": {
       "extractionState": "manual",
       "localizations": {
@@ -2142,6 +2582,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Merged into one block."
+          }
+        }
+      }
+    },
+    "apple.calendar.note_plan_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The plan changed while you dropped. Move to commit the new plan, or cancel."
+          }
+        }
+      }
+    },
+    "apple.calendar.note_plan_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not moved: that drop breaks a rule the block cannot break."
           }
         }
       }
@@ -2157,6 +2619,226 @@
         }
       }
     },
+    "apple.calendar.plan_commit_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_keys_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move or resize with %1$@"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_moves": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Moves %arg"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Moves %arg"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t drop here"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_after_hard_deadline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "misses its hard deadline"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_after_target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "misses its target"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_before_blocker": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "starts before what blocks it"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_in_past": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "in the past"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "not a time this block can have"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_outside_date_range": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "outside its date range"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_outside_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "outside your day"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_outside_time_of_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "outside its time of day"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_overlaps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "overlaps another block"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_overlaps_fixed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "overlaps something fixed"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_rule_wrong_day_of_week": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "on a day of the week it does not allow"
+          }
+        }
+      }
+    },
+    "apple.calendar.plan_unscheduled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg unscheduled"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg unscheduled"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.calendar.previous": {
       "extractionState": "manual",
       "localizations": {
@@ -2164,6 +2846,83 @@
           "stringUnit": {
             "state": "translated",
             "value": "Previous"
+          }
+        }
+      }
+    },
+    "apple.calendar.reach_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All events"
+          }
+        }
+      }
+    },
+    "apple.calendar.reach_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This block repeats. Which of its events should change?"
+          }
+        }
+      }
+    },
+    "apple.calendar.reach_this": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This event"
+          }
+        }
+      }
+    },
+    "apple.calendar.reach_this_and_following": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This and following events"
+          }
+        }
+      }
+    },
+    "apple.calendar.reach_title_delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete a repeating block"
+          }
+        }
+      }
+    },
+    "apple.calendar.reach_title_edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change a repeating block"
+          }
+        }
+      }
+    },
+    "apple.calendar.reach_title_move": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move a repeating block"
           }
         }
       }
@@ -2318,6 +3077,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "move a block"
+          }
+        }
+      }
+    },
+    "apple.calendar.undo_plan_move": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "move ‘%1$@’ (moved %2$lld)"
+          }
+        }
+      }
+    },
+    "apple.calendar.undo_plan_resize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "resize ‘%1$@’ (moved %2$lld)"
           }
         }
       }
@@ -2494,6 +3275,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Export Calendar"
+          }
+        }
+      }
+    },
+    "apple.commands.export_everything": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Everything…"
           }
         }
       }
@@ -2685,6 +3477,61 @@
         }
       }
     },
+    "apple.devices.authority_awaits_update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "The account identity did NOT sign this removal, because one device runs a version of Sunrise too old to read a signed one. Until it is signed, a later change on the account can take it back off the list. Update Sunrise on that device; removals after that are signed."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "The account identity did NOT sign this removal, because %arg devices run a version of Sunrise too old to read a signed one. Until it is signed, a later change on the account can take it back off the list. Update Sunrise on those devices; removals after that are signed."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.devices.authority_ordinary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This removal comes from this %1$@, not the account identity, so a later change on the account can take it back off the list. The device would still receive no keys."
+          }
+        }
+      }
+    },
+    "apple.devices.authority_signed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account identity signed this removal, so only the device holding that identity can take it back."
+          }
+        }
+      }
+    },
     "apple.devices.cancel": {
       "extractionState": "manual",
       "localizations": {
@@ -2795,13 +3642,46 @@
         }
       }
     },
+    "apple.devices.mark_relay_queued": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the relay was told of its removal, it refuses this device until the next sync asks it to let the device back in. That request is queued on this %1$@."
+          }
+        }
+      }
+    },
+    "apple.devices.mark_relay_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay refuses this device: another device removed it there too, or this %1$@ no longer holds the key it removed it with. If it cannot sync, pair it again as a new device."
+          }
+        }
+      }
+    },
     "apple.devices.mark_removed": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Removed. It reads nothing written since."
+            "value": "Removed by a device. It reads nothing written since. A later change on the account can take this removal back off the list, though the device would still receive no keys."
+          }
+        }
+      }
+    },
+    "apple.devices.mark_removed_by_authority": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed by the account identity. It reads nothing written since. Only the device holding the account identity can take this removal back."
           }
         }
       }
@@ -2900,7 +3780,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. This cannot be undone: to use this device again, pair it as a new device."
+            "value": "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync."
           }
         }
       }
@@ -3044,6 +3924,292 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdraw"
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_awaits_update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "NOT withdrawn: one device runs a version of Sunrise that would drop a withdrawal and keep the device removed for good. Update Sunrise on it, or remove it if you cannot, then try again."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "NOT withdrawn: %arg devices run a version of Sunrise that would drop a withdrawal and keep the device removed for good. Update Sunrise on them, or remove the ones you cannot update, then try again."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdraw removal"
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_confirm_keys": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device is sent every key this %1$@ holds, including the keys made while it was removed, so it can read what was written while it was out."
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_confirm_others": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If another device also removed it, it stays removed until that device withdraws its removal too."
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_confirm_relay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the relay has already been told of the removal, it refuses the device until the next sync asks it to let the device back in. The relay refuses that if another device removed it there too, or if this device no longer holds the key it removed it with; then the device must be paired again as a new device to sync."
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdraw your removal of %1$@?"
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_confirm_title_unnamed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdraw your removal of this device?"
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_ellipsis": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdraw removal…"
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_not_author": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ holds no removal of %2$@ it can withdraw. A removal another device made is withdrawn from that device, and one signed by the account identity is withdrawn only from the device holding that identity; otherwise pair %2$@ again as a new device."
+          }
+        }
+      }
+    },
+    "apple.devices.withdraw_not_author_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was withdrawn."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_keys": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "This %2$@ sent it one key, including any made while it was removed: it can read what was written while it was out."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "This %2$@ sent it %arg keys, including those made while it was removed: it can read what was written while it was out."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_reinstated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is a current device again."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_relay_cancelled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay had not been told of the removal yet, and that telling is cancelled."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_relay_queued": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the relay was already told of the removal, it refuses %1$@ until the next sync asks it to let %1$@ back in. That request is queued."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_relay_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay refuses %1$@: another device removed it there too, or this %2$@ no longer holds the key it removed it with. If %1$@ cannot sync, pair it again as a new device."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_relay_told": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the relay was already told of the removal, it refuses %1$@ until Sunrise asks it to let %1$@ back in, which happens on a sync once no device's removal of %1$@ stands."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_repair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your removal is withdrawn, but it rotated the account identity away from %1$@, and a withdrawal cannot certify it again. Pair it again as a new device."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_repair_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is NOT back."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_still_bounded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ still sends it no keys: the account does not count this %1$@'s word on it, because this %1$@ has itself been removed."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_still_claimed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another device removed it too. It stays removed until that device withdraws its removal as well."
+          }
+        }
+      }
+    },
+    "apple.devices.withdrawn_still_claimed_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdrew your removal of %1$@, but it is still removed."
           }
         }
       }
@@ -4247,6 +5413,28 @@
         }
       }
     },
+    "apple.intents.open_capture.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens Sunrise with the capture sheet ready for a new task."
+          }
+        }
+      }
+    },
+    "apple.intents.open_capture.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Quick Capture"
+          }
+        }
+      }
+    },
     "apple.intents.shortcuts.capture": {
       "extractionState": "manual",
       "localizations": {
@@ -4940,6 +6128,17 @@
         }
       }
     },
+    "apple.keyboard.command.upcoming": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to Upcoming"
+          }
+        }
+      }
+    },
     "apple.keyboard.heading.capture": {
       "extractionState": "manual",
       "localizations": {
@@ -5211,6 +6410,210 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unlock"
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_attachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg attachment was left out; the folder’s manifest.json lists it."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg attachments were left out; the folder’s manifest.json lists them."
+                    }
+                  },
+                  "zero": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "No attachments were left out."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The export did not finish"
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_fetch_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg could not be downloaded. Export again while online to include it."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg could not be downloaded. Export again while online to include them."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Wrote %arg file to “%2$@”."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Wrote %arg files to “%2$@”."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_finished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export finished"
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise Export %1$@"
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a name and place for a new folder. Everything in this vault is written into it, decrypted."
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export"
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_reveal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Finder"
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exporting everything…"
+          }
+        }
+      }
+    },
+    "apple.mac.export_everything_running_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachments that are not on this Mac are downloaded first, so this can take a while."
           }
         }
       }
@@ -5831,6 +7234,226 @@
         }
       }
     },
+    "apple.notifications.action_add_five_minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+5 Minutes"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_defer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defer…"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_keep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_move_open_to_tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Open Tasks to Tomorrow"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_open_here_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Here Now"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_open_sync_status": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Sync Status"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_open_triage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Triage"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_plan_my_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan My Day"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_reconnect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnect"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_review_devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Devices"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_review_security": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Security"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_review_times": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Times"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_see_tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See Tomorrow"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_skip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_snooze_fifteen_minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snooze 15 Minutes"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_snooze_five_minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snooze 5 Minutes"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_start_break": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Break"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_start_focus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Focus"
+          }
+        }
+      }
+    },
+    "apple.notifications.action_start_review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Review"
+          }
+        }
+      }
+    },
     "apple.notifications.auth_allowed": {
       "extractionState": "manual",
       "localizations": {
@@ -6150,6 +7773,17 @@
         }
       }
     },
+    "apple.pairing.code_field": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Six-digit code"
+          }
+        }
+      }
+    },
     "apple.pairing.connecting": {
       "extractionState": "manual",
       "localizations": {
@@ -6223,6 +7857,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Email"
+          }
+        }
+      }
+    },
+    "apple.pairing.enter_code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter code"
           }
         }
       }
@@ -6436,6 +8081,17 @@
         }
       }
     },
+    "apple.pairing.legs.prompt_relay_code_instruction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That device is showing a QR code with the same text underneath it. Scan it with the camera, type the six-digit code shown beside it, or paste the text here."
+          }
+        }
+      }
+    },
     "apple.pairing.legs.prompt_request_instruction": {
       "extractionState": "manual",
       "localizations": {
@@ -6464,7 +8120,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On that device, open Settings › Vaults › Add a device and choose Scan, or paste the text below there. The code works for five minutes; this screen moves on by itself once it has been read."
+            "value": "On that device, open Settings › Vaults › Add a device and choose Scan, or Enter code to type the six digits below. The code works for five minutes; this screen moves on by itself once it has been read."
           }
         }
       }
@@ -6799,6 +8455,17 @@
         }
       }
     },
+    "apple.pairing.scan.no_camera_detail_typed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type the six-digit code shown beside it, or paste the text shown under it, instead."
+          }
+        }
+      }
+    },
     "apple.pairing.scan.no_camera_title": {
       "extractionState": "manual",
       "localizations": {
@@ -6832,6 +8499,17 @@
         }
       }
     },
+    "apple.pairing.scan.refused_detail_typed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera access is off for Sunrise. Type the six-digit code shown beside it, or paste the text shown under it, instead, or allow the camera in System Settings › Privacy & Security › Camera and choose Scan again."
+          }
+        }
+      }
+    },
     "apple.pairing.scan.refused_title": {
       "extractionState": "manual",
       "localizations": {
@@ -6850,6 +8528,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Scan the pairing code"
+          }
+        }
+      }
+    },
+    "apple.pairing.scan.type_instead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type or paste the code instead"
           }
         }
       }
@@ -6938,6 +8627,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pair this %1$@"
+          }
+        }
+      }
+    },
+    "apple.pairing.typed_code_accessibility": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing code %1$@"
+          }
+        }
+      }
+    },
+    "apple.pairing.typed_code_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No camera? Type this code instead"
           }
         }
       }
@@ -9424,6 +11135,501 @@
         }
       }
     },
+    "apple.search.group_attachment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Attachments (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Attachments (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_block": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Blocks (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Blocks (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_context": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Contexts (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Contexts (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_event": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Calendar events (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Calendar events (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Notes (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Notes (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_person": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "People (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "People (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_place": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Places (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Places (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Streams (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Streams (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Tasks (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Tasks (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.group_view": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Saved views (%arg)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Saved views (%arg)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.has_attachment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With an attachment"
+          }
+        }
+      }
+    },
+    "apple.search.has_deadline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With a deadline"
+          }
+        }
+      }
+    },
+    "apple.search.has_dependency": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on another task"
+          }
+        }
+      }
+    },
+    "apple.search.has_estimate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With an estimate"
+          }
+        }
+      }
+    },
+    "apple.search.has_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With a note"
+          }
+        }
+      }
+    },
+    "apple.search.has_place": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needing a place"
+          }
+        }
+      }
+    },
+    "apple.search.is_blocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on another open task"
+          }
+        }
+      }
+    },
+    "apple.search.is_fixed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A block that does not move"
+          }
+        }
+      }
+    },
+    "apple.search.is_flexible": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A block that may move"
+          }
+        }
+      }
+    },
+    "apple.search.is_inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the Inbox: no stream, no plan, no deadline"
+          }
+        }
+      }
+    },
+    "apple.search.is_late": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Past a deadline, soft or hard, and still open"
+          }
+        }
+      }
+    },
+    "apple.search.is_late_hard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Past the hard deadline and still open"
+          }
+        }
+      }
+    },
+    "apple.search.is_recurring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Made by a routine"
+          }
+        }
+      }
+    },
+    "apple.search.is_stale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open, with no deadline, and untouched for a while"
+          }
+        }
+      }
+    },
+    "apple.search.is_unplanned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open, with no planned time"
+          }
+        }
+      }
+    },
     "apple.search.matches": {
       "extractionState": "manual",
       "localizations": {
@@ -9490,6 +11696,193 @@
         }
       }
     },
+    "apple.search.name_context": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Context"
+          }
+        }
+      }
+    },
+    "apple.search.name_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream"
+          }
+        }
+      }
+    },
+    "apple.search.op_context": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks carrying a context"
+          }
+        }
+      }
+    },
+    "apple.search.op_created": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When it was created"
+          }
+        }
+      }
+    },
+    "apple.search.op_date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A day or a period, in your time zone"
+          }
+        }
+      }
+    },
+    "apple.search.op_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the task was completed"
+          }
+        }
+      }
+    },
+    "apple.search.op_due": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The earlier of the two deadlines"
+          }
+        }
+      }
+    },
+    "apple.search.op_hard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The hard deadline"
+          }
+        }
+      }
+    },
+    "apple.search.op_has": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Results with an attachment, a note, an estimate, a deadline or a dependency"
+          }
+        }
+      }
+    },
+    "apple.search.op_is": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Late, stale, blocked, recurring, unplanned or in the Inbox"
+          }
+        }
+      }
+    },
+    "apple.search.op_kind": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only results of these kinds"
+          }
+        }
+      }
+    },
+    "apple.search.op_place": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks that need a place"
+          }
+        }
+      }
+    },
+    "apple.search.op_planned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the task is planned for"
+          }
+        }
+      }
+    },
+    "apple.search.op_priority": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks of a priority, 1 (highest) to 5"
+          }
+        }
+      }
+    },
+    "apple.search.op_state": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks in a state: todo, in progress, done, cancelled or open"
+          }
+        }
+      }
+    },
+    "apple.search.op_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks and blocks in a stream or any stream under it"
+          }
+        }
+      }
+    },
+    "apple.search.op_target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The soft deadline"
+          }
+        }
+      }
+    },
     "apple.search.prompt": {
       "extractionState": "manual",
       "localizations": {
@@ -9497,6 +11890,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "Titles and notes"
+          }
+        }
+      }
+    },
+    "apple.search.save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Search"
+          }
+        }
+      }
+    },
+    "apple.search.save_summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search for %1$@"
+          }
+        }
+      }
+    },
+    "apple.search.show_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Show all %arg"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Show all %arg"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.search.suggestions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggestions"
           }
         }
       }
@@ -9519,6 +11978,413 @@
           "stringUnit": {
             "state": "translated",
             "value": "Settings"
+          }
+        }
+      }
+    },
+    "apple.sharing.accept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept"
+          }
+        }
+      }
+    },
+    "apple.sharing.accepted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accepted. “%1$@” is listed in Settings under Shared with you. This device keeps its key and syncs the Stream, but the app does not show a shared Stream's contents yet."
+          }
+        }
+      }
+    },
+    "apple.sharing.accepting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accepting…"
+          }
+        }
+      }
+    },
+    "apple.sharing.bad_signature": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This link was not signed by the key it names, so it cannot be trusted. Ask whoever sent it for a new link."
+          }
+        }
+      }
+    },
+    "apple.sharing.caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streams other accounts shared with you, read-only. The app does not show their contents yet."
+          }
+        }
+      }
+    },
+    "apple.sharing.check_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before you accept, check this id with whoever sent the link, over another channel: a call, or in person. The link alone does not prove who sent it."
+          }
+        }
+      }
+    },
+    "apple.sharing.decline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decline"
+          }
+        }
+      }
+    },
+    "apple.sharing.decline_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Declining did not finish (%1$@). Nothing was dropped; try again."
+          }
+        }
+      }
+    },
+    "apple.sharing.decline_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay stops sending it to this account, and this device forgets its key and what it read. Only a new link from its owner shares it again."
+          }
+        }
+      }
+    },
+    "apple.sharing.decline_no_relay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Declining needs this device signed in to a relay, which then stops sending the Stream. Set that up in Settings first."
+          }
+        }
+      }
+    },
+    "apple.sharing.decline_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decline “%1$@”?"
+          }
+        }
+      }
+    },
+    "apple.sharing.ends": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The share ends %1$@."
+          }
+        }
+      }
+    },
+    "apple.sharing.expired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This share has already ended. Ask whoever sent it for a new link."
+          }
+        }
+      }
+    },
+    "apple.sharing.from_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared by identity"
+          }
+        }
+      }
+    },
+    "apple.sharing.hold_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account claimed the share, but this device could not keep its key (%1$@). Try again."
+          }
+        }
+      }
+    },
+    "apple.sharing.mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay's share is for a different Stream than the link's, so it was declined again. Nothing is accepted."
+          }
+        }
+      }
+    },
+    "apple.sharing.mismatch_held": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay's share is for a different Stream than the link's, and declining it failed (%1$@). This account still holds relay grant %2$@: do not trust the link, and ask whoever sent it to withdraw that grant."
+          }
+        }
+      }
+    },
+    "apple.sharing.no_identity_key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the device that created this account can accept a share. Open the link on that device."
+          }
+        }
+      }
+    },
+    "apple.sharing.no_relay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accepting a share needs this device signed in to a relay and synced once. Set that up in Settings, then open the link again."
+          }
+        }
+      }
+    },
+    "apple.sharing.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Stream is shared with this account."
+          }
+        }
+      }
+    },
+    "apple.sharing.not_a_link": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is not a Sunrise share link, or part of it was lost when it was copied."
+          }
+        }
+      }
+    },
+    "apple.sharing.not_held": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay holds no share under this link for this account: it was withdrawn, it expired, another account accepted it first, or it is your own."
+          }
+        }
+      }
+    },
+    "apple.sharing.not_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        }
+      }
+    },
+    "apple.sharing.offered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is shared with you, read-only."
+          }
+        }
+      }
+    },
+    "apple.sharing.opening": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening the share link…"
+          }
+        }
+      }
+    },
+    "apple.sharing.other_recipient": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This link was made for another account. Ask whoever sent it to share with this account's share key."
+          }
+        }
+      }
+    },
+    "apple.sharing.refused_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This share link does not open"
+          }
+        }
+      }
+    },
+    "apple.sharing.relay_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay did not answer: %1$@"
+          }
+        }
+      }
+    },
+    "apple.sharing.row_from": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From %1$@"
+          }
+        }
+      }
+    },
+    "apple.sharing.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared with you"
+          }
+        }
+      }
+    },
+    "apple.sharing.state_expired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ended %1$@. What was read stays."
+          }
+        }
+      }
+    },
+    "apple.sharing.state_open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only"
+          }
+        }
+      }
+    },
+    "apple.sharing.state_revoked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The owner ended this share %1$@. What was read stays."
+          }
+        }
+      }
+    },
+    "apple.sharing.state_unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not readable on this device. Open its link again to accept it."
+          }
+        }
+      }
+    },
+    "apple.sharing.state_until": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only until %1$@"
+          }
+        }
+      }
+    },
+    "apple.sharing.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Stream shared with you"
+          }
+        }
+      }
+    },
+    "apple.sharing.unopenable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This share does not open: %1$@"
           }
         }
       }
@@ -10623,6 +13489,359 @@
         }
       }
     },
+    "apple.triage.already_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already done…"
+          }
+        }
+      }
+    },
+    "apple.triage.already_done_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark done at the time it was really done."
+          }
+        }
+      }
+    },
+    "apple.triage.defer_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defer"
+          }
+        }
+      }
+    },
+    "apple.triage.defer_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to the next free day."
+          }
+        }
+      }
+    },
+    "apple.triage.done_at": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done at"
+          }
+        }
+      }
+    },
+    "apple.triage.done_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark done"
+          }
+        }
+      }
+    },
+    "apple.triage.done_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When was it done?"
+          }
+        }
+      }
+    },
+    "apple.triage.drop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop…"
+          }
+        }
+      }
+    },
+    "apple.triage.drop_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop"
+          }
+        }
+      }
+    },
+    "apple.triage.drop_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel it, with a reason if you like."
+          }
+        }
+      }
+    },
+    "apple.triage.drop_reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reason (optional)"
+          }
+        }
+      }
+    },
+    "apple.triage.drop_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Drop %arg task?"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Drop %arg tasks?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.triage.empty_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No task is late or stale. A task you keep comes back here when its lateness next changes."
+          }
+        }
+      }
+    },
+    "apple.triage.empty_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing to triage"
+          }
+        }
+      }
+    },
+    "apple.triage.hard_violation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its plan is outside a hard scheduling window"
+          }
+        }
+      }
+    },
+    "apple.triage.headline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task needs a decision"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks need a decision"
+                    }
+                  },
+                  "zero": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Nothing to triage"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.triage.keep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep"
+          }
+        }
+      }
+    },
+    "apple.triage.keep_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave it as it is until its lateness next changes."
+          }
+        }
+      }
+    },
+    "apple.triage.late_hard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missed its deadline %1$@"
+          }
+        }
+      }
+    },
+    "apple.triage.late_soft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missed its target %1$@"
+          }
+        }
+      }
+    },
+    "apple.triage.select_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select all"
+          }
+        }
+      }
+    },
+    "apple.triage.selection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg selected"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg selected"
+                    }
+                  },
+                  "zero": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Select tasks to act on"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.triage.stale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stale since %1$@"
+          }
+        }
+      }
+    },
+    "apple.triage.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Late and stale tasks, waiting on your decision. Nothing here changes until you choose."
+          }
+        }
+      }
+    },
+    "apple.triage.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Triage"
+          }
+        }
+      }
+    },
     "apple.undo.add_context": {
       "extractionState": "manual",
       "localizations": {
@@ -10788,6 +14007,17 @@
         }
       }
     },
+    "apple.undo.restored_some": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored %1$lld of %2$lld; the rest were changed since"
+          }
+        }
+      }
+    },
     "apple.undo.resume_stream": {
       "extractionState": "manual",
       "localizations": {
@@ -10854,6 +14084,292 @@
         }
       }
     },
+    "apple.upcoming.due": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Due"
+          }
+        }
+      }
+    },
+    "apple.upcoming.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing coming up in the next %1$@ days, and nothing undated."
+          }
+        }
+      }
+    },
+    "apple.upcoming.more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg more"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg more"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.upcoming.no_date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No date"
+          }
+        }
+      }
+    },
+    "apple.upcoming.no_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No stream"
+          }
+        }
+      }
+    },
+    "apple.upcoming.note_plan_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not moved: that day breaks a rule the task cannot break."
+          }
+        }
+      }
+    },
+    "apple.upcoming.nothing_planned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing planned"
+          }
+        }
+      }
+    },
+    "apple.upcoming.only_undated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing scheduled in the next %1$@ days. Your undated tasks are below."
+          }
+        }
+      }
+    },
+    "apple.upcoming.span": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Days to show"
+          }
+        }
+      }
+    },
+    "apple.upcoming.span_days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg day"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg days"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.upcoming.target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Target"
+          }
+        }
+      }
+    },
+    "apple.upcoming.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upcoming"
+          }
+        }
+      }
+    },
+    "apple.upcoming.today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today"
+          }
+        }
+      }
+    },
+    "apple.upcoming.tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tomorrow"
+          }
+        }
+      }
+    },
+    "apple.upcoming.undo_move": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "reschedule ‘%1$@’"
+          }
+        }
+      }
+    },
+    "apple.upcoming.undo_move_many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "reschedule %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "reschedule %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.upcoming.undo_unschedule": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "clear the date of ‘%1$@’"
+          }
+        }
+      }
+    },
+    "apple.upcoming.undo_unschedule_many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "clear the date of %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "clear the date of %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.update.check": {
       "extractionState": "manual",
       "localizations": {
@@ -10894,6 +14410,226 @@
           "stringUnit": {
             "state": "translated",
             "value": "This build carries no update-signing public key, so it cannot verify an update. Download a release from the project's Releases page instead."
+          }
+        }
+      }
+    },
+    "apple.vault_open.backup_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise could not write the copy it keeps before it changes your vault, so it changed nothing. Free some disk space, then try again."
+          }
+        }
+      }
+    },
+    "apple.vault_open.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of Sunrise has this vault open. Close it, then try again."
+          }
+        }
+      }
+    },
+    "apple.vault_open.damaged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your vault failed its integrity check, so Sunrise opened nothing and changed nothing."
+          }
+        }
+      }
+    },
+    "apple.vault_open.diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy diagnostics"
+          }
+        }
+      }
+    },
+    "apple.vault_open.diagnostics_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies the error and the versions of Sunrise and its core, to paste into a report. None of your tasks or keys are in it."
+          }
+        }
+      }
+    },
+    "apple.vault_open.diagnostics_copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied."
+          }
+        }
+      }
+    },
+    "apple.vault_open.fatal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing on this screen can mend it. Copy the diagnostics and report it."
+          }
+        }
+      }
+    },
+    "apple.vault_open.migration_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating your vault to this version of Sunrise failed and was undone. The vault is as it was."
+          }
+        }
+      }
+    },
+    "apple.vault_open.no_copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is no copy beside the vault any more."
+          }
+        }
+      }
+    },
+    "apple.vault_open.recover": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore from recovery code…"
+          }
+        }
+      }
+    },
+    "apple.vault_open.recover_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restores your account from the relay into a new vault. This vault is moved aside, not deleted."
+          }
+        }
+      }
+    },
+    "apple.vault_open.remedy_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ did not work: %2$@ The other choices below still stand."
+          }
+        }
+      }
+    },
+    "apple.vault_open.repair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repair from its history"
+          }
+        }
+      }
+    },
+    "apple.vault_open.repair_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebuilds the vault from its own record of changes. A copy of the vault as it is now is kept beside it first."
+          }
+        }
+      }
+    },
+    "apple.vault_open.restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore the newest copy"
+          }
+        }
+      }
+    },
+    "apple.vault_open.restore_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puts back the copy Sunrise kept beside the vault, losing what was written after it. The vault it replaces is moved aside, not deleted."
+          }
+        }
+      }
+    },
+    "apple.vault_open.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise could not open your vault"
+          }
+        }
+      }
+    },
+    "apple.vault_open.too_new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A newer version of Sunrise wrote this vault."
+          }
+        }
+      }
+    },
+    "apple.vault_open.too_old": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This vault is older than any version of Sunrise that can still update it."
+          }
+        }
+      }
+    },
+    "apple.vault_open.update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install a newer version of Sunrise, which opens it."
           }
         }
       }
@@ -11048,6 +14784,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Today is clear"
+          }
+        }
+      }
+    },
+    "apple.widget.capture.accessibility": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture a task"
+          }
+        }
+      }
+    },
+    "apple.widget.capture.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens Sunrise with the capture sheet ready for a new task."
+          }
+        }
+      }
+    },
+    "apple.widget.capture.display_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Capture"
           }
         }
       }
@@ -11389,6 +15158,160 @@
           "stringUnit": {
             "state": "translated",
             "value": "Scheduled"
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit the widget to choose a stream"
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The first open tasks in a stream you choose."
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.display_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream"
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing open in this stream"
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.intent_description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick the stream this widget shows."
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.intent_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Stream"
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This stream is not available. Edit the widget to choose another."
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.open_app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Sunrise to show this stream"
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.open_count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg open"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg open"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.sample_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work"
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.stream_parameter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream"
+          }
+        }
+      }
+    },
+    "apple.widget.stream_tile.stream_type": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream"
           }
         }
       }

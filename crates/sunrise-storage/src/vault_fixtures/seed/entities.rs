@@ -19,6 +19,8 @@ const REVIEW: [u8; 16] = [0x07; 16];
 const NOTE: [u8; 16] = [0x08; 16];
 const PERSON: [u8; 16] = [0x0a; 16];
 const SAVED_VIEW: [u8; 16] = [0x2c; 16];
+const PLACE: [u8; 16] = [0x3d; 16];
+const SHIFT: [u8; 16] = [0x3e; 16];
 
 pub(super) const ROWS: &[SeedRow] = &[
     SeedRow {
@@ -118,6 +120,8 @@ pub(super) const ROWS: &[SeedRow] = &[
             ("last_completed_at_civil", T(b"2023-11-14T22:05:00")),
             ("archived", I(1)),
             ("deleted", I(0)),
+            // 0054: a policy other than the column's default.
+            ("shift_policy", T(b"skip")),
             ("scheduling_constraints", B(b"\xa1\x02\x03")),
             ("created_at_ms", I(31)),
             ("updated_at_ms", I(32)),
@@ -148,6 +152,46 @@ pub(super) const ROWS: &[SeedRow] = &[
             ("lww_seq", I(54)),
             ("lww_device", B(&DEVICE_LAPTOP)),
             ("extra", B(b"\xa1\x01\x41v")),
+        ],
+    },
+    SeedRow {
+        table: "places",
+        values: &[
+            ("id", B(&PLACE)),
+            ("name", T(b"Gym")),
+            ("lat_e7", I(437_000_000)),
+            ("lon_e7", I(-794_000_000)),
+            ("radius_m", I(150)),
+            ("address_label", T(b"1 Front St")),
+            ("deleted", I(0)),
+            ("created_at_ms", I(61)),
+            ("updated_at_ms", I(62)),
+            ("lww_hlc_ms", I(HLC_MS + 10)),
+            ("lww_hlc_logical", I(63)),
+            ("lww_seq", I(64)),
+            ("lww_device", B(&DEVICE_LAPTOP)),
+            ("extra", B(b"\xa1\x01\x41p")),
+        ],
+    },
+    SeedRow {
+        table: "shifts",
+        values: &[
+            ("id", B(&SHIFT)),
+            ("name", T(b"Travel: Tokyo")),
+            ("starts_at_ms", I(1_700_000_600_000)),
+            ("ends_at_ms", I(1_700_000_700_000)),
+            ("zone", T(b"Asia/Tokyo")),
+            ("place", B(&PLACE)),
+            ("primary_streams", B(b"\x81\x50alpha-stream-ref")),
+            ("primary_contexts", B(b"\x81\x50errands-ctx-refs")),
+            ("deleted", I(0)),
+            ("created_at_ms", I(71)),
+            ("updated_at_ms", I(72)),
+            ("lww_hlc_ms", I(HLC_MS + 11)),
+            ("lww_hlc_logical", I(73)),
+            ("lww_seq", I(74)),
+            ("lww_device", B(&DEVICE_LAPTOP)),
+            ("extra", B(b"\xa1\x01\x41s")),
         ],
     },
     SeedRow {
@@ -274,11 +318,28 @@ pub(super) const ROWS: &[SeedRow] = &[
             ("lww_hlc_logical", I(53)),
             ("lww_seq", I(54)),
             ("lww_device", B(&DEVICE_LAPTOP)),
+            // 0049's kind, series and import fields.
+            ("kind", T(b"fixed")),
+            ("rrule_cbor", B(b"\xa1\x64freq\x65DAILY")),
+            (
+                "exceptions",
+                B(b"\xa1\x70\x32\x30\x32\x33-11-15T22:35\xa1\x69cancelled\xf5"),
+            ),
+            ("split_from", B(&BLOCK_NO_STREAM)),
+            ("location", T(b"Room 4")),
+            ("notes", B(b"\xa1\x01\x41n")),
+            ("source", T(b"import:ics")),
+            ("external_id", T(b"uid@example.com")),
         ],
     },
     SeedRow {
         table: "block_tasks",
-        values: &[("block_id", B(&BLOCK)), ("task_id", B(&TASK_IN_ALPHA))],
+        values: &[
+            ("block_id", B(&BLOCK)),
+            ("task_id", B(&TASK_IN_ALPHA)),
+            // The recurring block's binding names one of its occurrences.
+            ("occurrence_key", T(b"2023-11-15T22:35")),
+        ],
     },
     // A block in the Inbox sentinel and its binding, as for the task above.
     SeedRow {

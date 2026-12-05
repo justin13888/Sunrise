@@ -11,9 +11,9 @@ use sunrise_domain::{Energy, InterruptionReason, SessionLength};
 use sunrise_id::EntityRef;
 
 use crate::dto::{
-    AttachmentDraftIn, BlockDraftIn, BlockEdit, ContextDraftIn, ContextEdit, PreferenceTarget,
-    PreferenceValue, RoutineDraftIn, RoutineEdit, SnapshotDraftIn, StreamDraftIn, StreamEdit,
-    TaskDraftIn, TaskEdit, TimeValue,
+    AttachmentDraftIn, BlockDraftIn, BlockEdit, ContextDraftIn, ContextEdit, EditScopeIn,
+    PreferenceTarget, PreferenceValue, RoutineDraftIn, RoutineEdit, SnapshotDraftIn, StreamDraftIn,
+    StreamEdit, TaskDraftIn, TaskEdit, TimeValue,
 };
 
 /// A mutating command.
@@ -143,32 +143,50 @@ pub enum CoreCommand {
         /// The draft.
         draft: BlockDraftIn,
     },
-    /// Edit a block: move it, retitle it, or change title tracking.
+    /// Edit a block: move it, retitle it, or change title tracking, as far as
+    /// `edit.scope` reaches. For one occurrence of a recurring block the
+    /// scope names its key (`BlockGridRow::occurrence_key`); an edit "this
+    /// and future" names the block that continues the series.
     UpdateBlock {
         /// Target.
         id: EntityRef,
         /// The edit.
         edit: BlockEdit,
     },
-    /// Tombstone a block. Bound tasks are untouched.
+    /// Tombstone a block, as far as `scope` reaches: one occurrence of a
+    /// recurring block is cancelled, and "this and future" ends its series
+    /// before the key. Bound tasks are untouched.
     DeleteBlock {
         /// Target.
         id: EntityRef,
+        /// How far the delete reaches; the whole block when absent.
+        #[uniffi(default = None)]
+        scope: Option<EditScopeIn>,
     },
     /// Bind a task to a block. `TaskItem::blocks` is derived from the binding,
-    /// so the symmetry needs no second command.
+    /// so the symmetry needs no second command. A recurring block binds the
+    /// task to one occurrence, so `occurrence_key` (a grid row's
+    /// `occurrence_key`) is required for one and refused for a one-off block.
     BindTask {
         /// Target block.
         block: EntityRef,
         /// Task to bind.
         task: EntityRef,
+        /// The occurrence of a recurring block to bind it to.
+        #[uniffi(default = None)]
+        occurrence_key: Option<String>,
     },
     /// Unbind a task from a block. The block survives with no tasks bound.
+    /// With `occurrence_key`, the task's binding to that occurrence of a
+    /// recurring block; without, its binding to the whole block.
     UnbindTask {
         /// Target block.
         block: EntityRef,
         /// Task to unbind.
         task: EntityRef,
+        /// The occurrence of a recurring block to unbind it from.
+        #[uniffi(default = None)]
+        occurrence_key: Option<String>,
     },
     /// Record an attachment against a task. The bytes are uploaded first,
     /// sealed under a key the client generated; this writes the metadata that
@@ -352,6 +370,65 @@ pub enum CoreCommand {
         /// What to do to each.
         action: crate::lateness::TriageActionIn,
     },
+    /// Create a Place, from an explicit user act. See
+    /// [`sunrise_core::Command::CreatePlace`].
+    CreatePlace {
+        /// The place.
+        draft: crate::places::PlaceDraftIn,
+    },
+    /// Edit a Place: only the fields set are written. See
+    /// [`sunrise_core::Command::UpdatePlace`].
+    UpdatePlace {
+        /// The place.
+        id: EntityRef,
+        /// The fields to write.
+        edit: crate::places::PlaceEdit,
+    },
+    /// Delete a Place; `Restore` brings it back. A task naming it keeps the
+    /// ref, which evaluates unknown.
+    DeletePlace {
+        /// The place.
+        id: EntityRef,
+    },
+    /// Withdraw this device's own revocation of a device (ADR-0056). Offer it
+    /// only on a row whose `withdrawable` is true; the outcome's `withdrawal`
+    /// says whether the device is back. Refused with
+    /// [`crate::BindingError::FeatureUnsupportedByDevices`] while a device to
+    /// update lacks `core.revoke_withdraw` or, for a removal the account
+    /// identity made, `core.revoke_withdraw_authority`; there is no override.
+    /// See [`sunrise_core::Command::WithdrawRevocation`].
+    WithdrawRevocation {
+        /// The device, as the row's `deviceRef`.
+        device_id: EntityRef,
+    },
+    /// Start a context shift (ADR-0073). See
+    /// [`sunrise_core::Command::CreateShift`].
+    CreateShift {
+        /// The shift.
+        draft: crate::shifts::ShiftDraftIn,
+    },
+    /// Edit a shift: only the fields set are written. See
+    /// [`sunrise_core::Command::UpdateShift`].
+    UpdateShift {
+        /// The shift.
+        id: EntityRef,
+        /// The fields to write.
+        edit: crate::shifts::ShiftEdit,
+    },
+    /// End a shift, now unless `at` names another moment. Nothing else is
+    /// written: what the shift held back comes back by itself. See
+    /// [`sunrise_core::Command::EndShift`].
+    EndShift {
+        /// The shift.
+        id: EntityRef,
+        /// When it ends.
+        at: Option<jiff::Timestamp>,
+    },
+    /// Delete a shift; `Restore` brings it back.
+    DeleteShift {
+        /// The shift.
+        id: EntityRef,
+    },
 }
 
 /// One item of [`CoreCommand::BulkTasks`].
@@ -452,11 +529,31 @@ impl CoreCommand {
             Self::CreateBlock { draft } => Command::CreateBlock(draft.into()),
             Self::UpdateBlock { id, edit } => Command::UpdateBlock {
                 id,
+                scope: edit.scope.clone().map(Into::into).unwrap_or_default(),
                 patch: edit.into(),
             },
-            Self::DeleteBlock { id } => Command::DeleteBlock(id),
-            Self::BindTask { block, task } => Command::BindTask { block, task },
-            Self::UnbindTask { block, task } => Command::UnbindTask { block, task },
+            Self::DeleteBlock { id, scope } => Command::DeleteBlock {
+                id,
+                scope: scope.map(Into::into).unwrap_or_default(),
+            },
+            Self::BindTask {
+                block,
+                task,
+                occurrence_key,
+            } => Command::BindTask {
+                block,
+                task,
+                occurrence: occurrence_key,
+            },
+            Self::UnbindTask {
+                block,
+                task,
+                occurrence_key,
+            } => Command::UnbindTask {
+                block,
+                task,
+                occurrence: occurrence_key,
+            },
             Self::MaterializeRoutines { now_ms } => Command::MaterializeRoutines { now_ms },
             Self::RevokeDevice { device_id, reason } => Command::RevokeDevice {
                 device_id,
@@ -529,6 +626,20 @@ impl CoreCommand {
                 ids,
                 action: action.into(),
             },
+            Self::CreatePlace { draft } => Command::CreatePlace(draft.into()),
+            Self::UpdatePlace { id, edit } => Command::UpdatePlace {
+                id,
+                patch: edit.into(),
+            },
+            Self::DeletePlace { id } => Command::DeletePlace(id),
+            Self::WithdrawRevocation { device_id } => Command::WithdrawRevocation { device_id },
+            Self::CreateShift { draft } => Command::CreateShift(draft.into()),
+            Self::UpdateShift { id, edit } => Command::UpdateShift {
+                id,
+                patch: edit.into(),
+            },
+            Self::EndShift { id, at } => Command::EndShift { id, at },
+            Self::DeleteShift { id } => Command::DeleteShift(id),
         })
     }
 }
@@ -557,6 +668,69 @@ impl From<DeviceRevokeReason> for sunrise_core::RevokeReason {
             DeviceRevokeReason::Stolen => Self::Stolen,
             DeviceRevokeReason::Retired => Self::Retired,
             DeviceRevokeReason::Compromised => Self::Compromised,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CoreCommand;
+    use crate::dto::{BlockEdit, EditScopeIn};
+    use sunrise_core::Command;
+    use sunrise_domain::EditScope;
+    use sunrise_id::{EntityKind, EntityRef};
+
+    const KEY: &str = "2026-03-11T09:00";
+
+    fn lower(cmd: CoreCommand) -> Command {
+        cmd.into_core().expect("lowers")
+    }
+
+    /// Each `EditScopeIn` a block edit or delete carries reaches the core's
+    /// command as the same scope, and an absent one is the whole block.
+    #[test]
+    fn a_block_commands_scope_lowers_to_the_cores() {
+        let id = EntityRef::new(EntityKind::Block, [1; 16]);
+        let cases = [
+            (None, EditScope::All),
+            (Some(EditScopeIn::All), EditScope::All),
+            (
+                Some(EditScopeIn::This { key: KEY.into() }),
+                EditScope::This { key: KEY.into() },
+            ),
+            (
+                Some(EditScopeIn::ThisAndFuture { key: KEY.into() }),
+                EditScope::ThisAndFuture { key: KEY.into() },
+            ),
+        ];
+        for (given, want) in cases {
+            let edit = BlockEdit {
+                set_title: Some("Retro".into()),
+                scope: given.clone(),
+                ..BlockEdit::default()
+            };
+            match lower(CoreCommand::UpdateBlock { id, edit }) {
+                Command::UpdateBlock {
+                    id: got,
+                    scope,
+                    patch,
+                } => {
+                    assert_eq!(got, id);
+                    assert_eq!(scope, want, "edit scope {given:?}");
+                    assert_eq!(patch.title, Some(Some("Retro".into())));
+                }
+                other => panic!("expected UpdateBlock, got {other:?}"),
+            }
+            match lower(CoreCommand::DeleteBlock {
+                id,
+                scope: given.clone(),
+            }) {
+                Command::DeleteBlock { id: got, scope } => {
+                    assert_eq!(got, id);
+                    assert_eq!(scope, want, "delete scope {given:?}");
+                }
+                other => panic!("expected DeleteBlock, got {other:?}"),
+            }
         }
     }
 }

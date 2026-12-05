@@ -21,8 +21,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sunrise_domain::{
-    Attachment, Context, FocusSession, NoteBody, Preferences, ReviewSnapshot, Routine, SavedView,
-    Stream, Task,
+    Attachment, Context, FocusSession, NoteBody, Place, Preferences, ReviewSnapshot, Routine,
+    SavedView, Shift, Stream, Task,
 };
 use sunrise_id::EntityRef;
 
@@ -56,7 +56,7 @@ pub const ATTACHMENT_SECRET_FIELDS: [&str; 2] = ["blob_key", "thumbnail_blob_key
 /// the tests until the export carries it. `note` and `person` have no table of
 /// their own (a note is a task's, stream's or routine's body), and `device`
 /// and `identity` are the account's membership, not its data.
-pub const EXPORTED_KINDS: [&str; 10] = [
+pub const EXPORTED_KINDS: [&str; 12] = [
     "task",
     "stream",
     "context",
@@ -67,6 +67,8 @@ pub const EXPORTED_KINDS: [&str; 10] = [
     "review_snapshot",
     "preferences",
     "saved_view",
+    "place",
+    "shift",
 ];
 
 /// Every live record this replica holds, as it materializes them.
@@ -94,6 +96,10 @@ pub struct VaultRecords {
     pub preferences: Option<Preferences>,
     /// Live saved views (#341), by id.
     pub saved_views: Vec<SavedView>,
+    /// Live places (#1128), by id. Never presence: that is in memory only.
+    pub places: Vec<Place>,
+    /// Live context shifts (#1244), by id.
+    pub shifts: Vec<Shift>,
 }
 
 /// One file of an export: a path relative to the export root, always with
@@ -260,7 +266,7 @@ impl Manifest {
         use sunrise_cbor::version::{doc_schema_fingerprint, DOC_SCHEMA_V, STORAGE_V};
         let at = i64::try_from(exported_at_ms)
             .ok()
-            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+            .and_then(sunrise_domain::time::timestamp_at_ms)
             .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
         Self {
             format: EXPORT_FORMAT.to_owned(),
@@ -491,6 +497,8 @@ pub fn entity_files(records: &VaultRecords) -> Result<Vec<ExportFile>, ExportErr
         )?,
         rows("preferences", records.preferences.iter().map(|p| (p.id, p)))?,
         rows("saved_view", records.saved_views.iter().map(|v| (v.id, v)))?,
+        rows("place", records.places.iter().map(|p| (p.id, p)))?,
+        rows("shift", records.shifts.iter().map(|s| (s.id, s)))?,
     ];
     out.extend(
         records

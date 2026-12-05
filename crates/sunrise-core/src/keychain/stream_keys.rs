@@ -72,7 +72,7 @@ impl Keychain {
     /// rather than a rare one — left the device with the payload's epochs and
     /// the current one, and a permanent hole where the epochs in between should
     /// have been. Ops sealed under those parked in `deferred_ops` until
-    /// `engine::sync::DEFERRED_TTL_MS` dropped them, and nothing surfaced
+    /// `engine::deferred::DEFERRED_TTL_MS` dropped them, and nothing surfaced
     /// it: it presents as "some items from around when I set up this device
     /// never arrived". That was
     /// [#107](https://github.com/justin13888/Sunrise/issues/107).

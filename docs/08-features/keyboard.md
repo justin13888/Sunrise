@@ -99,6 +99,7 @@ Defaults follow platform conventions.
 | Quick capture (in-app) | `Cmd+N` | `Ctrl+N` | `n` |
 | Today | `Cmd+1` | `Ctrl+1` | `g t` |
 | Inbox | `Cmd+2` | `Ctrl+2` | `g i` |
+| Upcoming | `Cmd+3` | `Ctrl+3` | — |
 | Search (keeping the query) | `Cmd+F` | `Ctrl+F` | `/` |
 | Search (fresh query) | `Cmd+K` | `Ctrl+K` | `/` |
 | Open command palette | `Cmd+Shift+P` | `Ctrl+Shift+P` | `Ctrl+Shift+P` |
@@ -128,7 +129,6 @@ They join the table above, with their hints, when their features land.
 
 | Action | macOS | Desktop (Win/Linux) | Spec |
 |---|---|---|---|
-| Upcoming | `Cmd+3` | `Ctrl+3` | [`planning-views.md`](./planning-views.md) |
 | Needs decision (triage) | `Cmd+4` | `Ctrl+4` | [`planning-views.md`](./planning-views.md) |
 | Save search | `Cmd+S` (in search) | `Ctrl+S` | [`search.md`](./search.md) |
 | Nudge item by one snap | `Opt+↑/↓` | `Alt+↑/↓` | [`planner.md`](./planner.md) |
@@ -179,11 +179,32 @@ not shadow:
 | Strikethrough | `Cmd+X` |
 | Code | `Cmd+E` |
 
+### Calendar block
+
+A block on the calendar grid that has keyboard focus takes the planning keys,
+the keyboard path of every drag ([`planner.md`](./planner.md) §Client
+contract). Each previews the plan the same drag would, and nothing is written
+until Return. They are `Keymap.planning`, not `AppAction`s: each acts on one
+block and the plan in progress, so none runs from the palette. The block's
+tooltip and spoken hint list them. One event of a repeating block takes them
+too: they preview that event alone, and Return asks "which events?" before
+it commits.
+
+| Action | macOS |
+|---|---|
+| Move one snap earlier / later | `Opt+Up` / `Opt+Down` |
+| Move the end one snap earlier / later | `Opt+Shift+Up` / `Opt+Shift+Down` |
+| Move a day earlier / later | `Opt+Left` / `Opt+Right` |
+| Commit the plan | `Return` |
+| Cancel the plan | `Esc` |
+
 ## Vim mode (opt-in)
 
-Settings toggle `editor.vim_mode: bool = false`. Persisted as a per-device
-local pref (not synced) — `UserDefaults`, under the literal key
-`editor.vim_mode`. Reachable from Settings → Keyboard and from the `?` cheat
+Settings toggle `keyboard.vim_mode: bool = false`. Persisted as a per-device
+local pref (not synced): the core preference `keyboard.vim_mode`, written to
+this device's overlay (`docs/02-domain/preferences.md`). An earlier build kept
+it in `UserDefaults` under `editor.vim_mode`; the first vault bind moves it and
+deletes that key. Reachable from Settings → Keyboard and from the `?` cheat
 sheet, which carries the same toggle so the mode is discoverable from the place
 that documents it. **Available on macOS only.** Web is unbuilt.
 

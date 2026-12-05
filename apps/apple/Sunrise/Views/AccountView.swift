@@ -46,6 +46,10 @@ struct AccountView: View {
     /// The day schedule, for Settings → Day schedule. Defaulted for the same
     /// reason; the Mac passes it and iOS does not yet.
     var daySchedule: DayScheduleModel?
+    /// The scheduler, for one switch per kind of notification. Defaulted for
+    /// the reason `storage` is: with no open vault there is no catalog policy
+    /// to show, and the section is left out.
+    var reminders: ReminderScheduler?
 
     @State private var pairing: PairingModel?
     @State private var newVaultName = ""
@@ -70,9 +74,8 @@ struct AccountView: View {
                 )
                 .textInput(.url)
                 .textContentType(.URL)
-                Text(L10n.Account.relayHint(device: Platform.deviceName))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                SettingsCaption(hint: L10n.Account.relayHint(device: Platform.deviceName),
+                                refusal: settings.relayURLRefusal)
             }
 
             Section(L10n.Account.sectionAccount) {
@@ -82,6 +85,7 @@ struct AccountView: View {
                     prompt: Text(verbatim: "https://issuer.example")
                 )
                 .textInput(.url)
+                SettingsCaption(refusal: settings.oidcIssuerRefusal)
                 TextField(L10n.Account.clientId, text: $settings.oidcClientID)
                     .textInput(.opaque)
                 LabeledContent(L10n.Account.thisDevice, value: String(deviceID.prefix(16)))
@@ -134,6 +138,7 @@ struct AccountView: View {
             }
 
             if let bridge = session?.bridge {
+                SharedStreamsSection(bridge: bridge) { session?.shareRelayTarget() }
                 ParkedOpsSection(bridge: bridge)
             }
         }
@@ -250,7 +255,7 @@ struct AccountView: View {
     /// `Settings → Keyboard`. One toggle, and it is the one the spec names.
     ///
     /// `docs/07-clients/parity-matrix.md` §Vim-mode opt-in calls for a settings
-    /// toggle `editor.vim_mode`; the `?` cheat sheet carries the same switch,
+    /// toggle `keyboard.vim_mode`; the `?` cheat sheet carries the same switch,
     /// because that is where somebody asking "what are the keys" already is.
     /// Both bind to the same ``KeyboardPreferences``, so this is one setting
     /// with two entry points rather than two sources of truth — flip it here
@@ -303,9 +308,7 @@ struct AccountView: View {
                 isOn: $notifications.isEnabled
             )
             Toggle(L10n.Account.Notifications.primaryDevice, isOn: $notifications.isPrimaryDevice)
-            Text(L10n.Account.Notifications.primaryCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            SettingsCaption(hint: L10n.Account.Notifications.primaryCaption, refusal: notifications.refusal)
 
             Picker(L10n.Account.Notifications.remindMe, selection: $notifications.leadMinutes) {
                 ForEach(NotificationPreferences.leadChoices, id: \.self) { minutes in
@@ -318,6 +321,12 @@ struct AccountView: View {
 
             LabeledContent(L10n.Account.Notifications.scheduledNow, value: "\(scheduledCount)")
                 .foregroundStyle(.secondary)
+        }
+
+        if let reminders, let policy = reminders.catalogPolicy {
+            NotificationKindsSection(policy: policy) { kind, on in
+                Task { await reminders.setKind(kind, enabled: on) }
+            }
         }
 
         Section(L10n.Account.QuietHours.title) {

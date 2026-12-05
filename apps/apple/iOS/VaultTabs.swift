@@ -26,7 +26,7 @@ struct VaultTabs: View {
     /// Shared with the Mac: one row selection and one set of row sheets for
     /// the whole app, so "Schedule…" means the same thing however it was
     /// asked for.
-    @State private var keys = KeyboardPreferences()
+    private var keys: KeyboardPreferences { surfaces.keyboard }
     @State private var rows = ListSelection()
     @State private var sheets = RowSheets()
     @State private var palette = CommandPaletteModel()
@@ -52,7 +52,8 @@ struct VaultTabs: View {
             .modifier(rowSheets)
             .sheet(isPresented: $showingSettings) { settingsSheet }
             .modifier(library)
-            .modifier(Routing(surfaces: surfaces, show: show, reveal: reveal, perform: perform))
+            .modifier(Routing(surfaces: surfaces, triage: models.triage, show: show, reveal: reveal,
+                              perform: perform, showSettings: { showingSettings = true }))
             .modifier(Lifecycle(
                 bridge: bridge, session: session,
                 models: models,
@@ -62,8 +63,7 @@ struct VaultTabs: View {
             ))
     }
 
-    /// Split out of `body`, and not for tidiness: with the six modifiers above
-    /// inline, the type checker gives up on the whole expression.
+    /// Split out of `body`: with the six modifiers above inline, the type checker gives up.
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab(AppTab.today.title, systemImage: AppTab.today.symbol, value: AppTab.today) {
@@ -137,7 +137,7 @@ struct VaultTabs: View {
                 await models.savedViews.save(
                     name: name,
                     destination: destination,
-                    query: models.search.text,
+                    query: models.search.canonical,
                     contexts: destination.contextNames(in: models.list.names)
                 )
             }
@@ -178,12 +178,9 @@ struct VaultTabs: View {
 
     private var searchRoot: some View {
         SearchView(
-            model: models.search,
-            selection: rows,
-            sheets: sheets,
-            preferences: keys,
-            escapes: escapes,
-            focus: $pane
+            model: models.search, savedViews: models.savedViews,
+            selection: rows, sheets: sheets, preferences: keys, escapes: escapes, focus: $pane,
+            open: { $0.route(show: show, reveal: { surfaces.open(.entity($0)) }) }
         )
         .navigationTitle(L10n.Tabs.search)
         .toolbar {
@@ -206,6 +203,7 @@ struct VaultTabs: View {
                 Section(L10n.Ios.sectionToday) {
                     menuLink(to: .morning)
                     menuLink(to: .evening)
+                    Button(L10n.Triage.title, systemImage: "tray.full") { surfaces.open(.triage) }
                 }
                 Section {
                     menuLink(to: .routines)
@@ -369,14 +367,15 @@ extension VaultTabs {
 
     private func navigate(_ action: AppAction) -> Bool {
         switch action {
-        case .today, .inbox: // and the keyboard to the rows, as the Mac does, so `?` and `X` answer
-            show(.list(action == .today ? .todayAll : .inbox))
+        case .today, .inbox, .upcoming: // and the keyboard to the rows, as the Mac does: `?` and `X` answer
+            show(.list(action == .today ? .todayAll : action == .inbox ? .inbox : .upcomingDefault))
             pane = .rows
         case .morningSummary: show(.morning)
         case .endOfDay: show(.evening)
         // ⌘F keeps the query, ⌘K starts afresh; both land in the field, as the Mac does.
         case .searchInView, .searchGlobal:
-            if action == .searchGlobal { models.search.clear() }
+            let from = TabRoute.showing(tab: tab, todayPath: todayPath, browsePath: browsePath)
+            if action == .searchGlobal { models.search.clear() } else { models.search.open(from: from) }
             tab = .search
             pane = .search
         case .importCalendar: importingIcal = true
@@ -444,7 +443,7 @@ extension VaultTabs {
                 model: models.savedViews,
                 contexts: models.list.names,
                 recall: show,
-                saveCurrent: { savingView = destination }
+                saveCurrent: { savingView = destination }, canSave: destination.primary != nil
             )
             .accessibilityIdentifier("saved-views")
         }

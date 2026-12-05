@@ -10,14 +10,17 @@ use std::time::Duration;
 use super::{
     Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, IdentityChainPinned,
     KeyBundlePinned, MetadataError, MetadataStore, NewDevice, NewTombstone, PinnedIdentityChain,
-    PinnedKeyBundle, PinnedSnapshot, RetiredRecoveryBlob, StoreStats,
+    PinnedKeyBundle, PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, StoreStats,
 };
+use super::{GrantCreated, ViewerGrant};
 use crate::account_ns::account_key;
 use crate::auth::Subject;
 use crate::relay::{FrameHead, StreamKey};
 use crate::relay_log::{Appended, DurableCaps, Replay};
 
+mod grants;
 mod pins;
+mod reinstatement;
 
 /// A backend that never answers, standing in for a shared one that lost its
 /// connection.
@@ -118,8 +121,17 @@ impl MetadataStore for Unreachable {
         &self,
         _: &str,
         _: &str,
+        _: Option<SignedBy<'_>>,
         _: u64,
     ) -> Result<usize, MetadataError> {
+        Err(down())
+    }
+    async fn reinstate_devices_by_vault_id(
+        &self,
+        _: &str,
+        _: &str,
+        _: SignedBy<'_>,
+    ) -> Result<Reinstatement, MetadataError> {
         Err(down())
     }
     async fn touch_device(&self, _: &str, _: u64) -> Result<(), MetadataError> {
@@ -217,6 +229,31 @@ impl MetadataStore for Unreachable {
     async fn pinned_key_bundle(&self, _: &str) -> Result<Option<PinnedKeyBundle>, MetadataError> {
         Err(down())
     }
+    async fn create_viewer_grant(
+        &self,
+        _: &ViewerGrant,
+        _: &[u8; 32],
+        _: u64,
+    ) -> Result<GrantCreated, MetadataError> {
+        Err(down())
+    }
+    async fn claim_viewer_grant(
+        &self,
+        _: &[u8; 32],
+        _: &str,
+        _: u64,
+    ) -> Result<Option<ViewerGrant>, MetadataError> {
+        Err(down())
+    }
+    async fn viewer_grant(&self, _: &[u8; 16]) -> Result<Option<ViewerGrant>, MetadataError> {
+        Err(down())
+    }
+    async fn viewer_grants(&self, _: &str) -> Result<Vec<ViewerGrant>, MetadataError> {
+        Err(down())
+    }
+    async fn withdraw_viewer_grant(&self, _: &[u8; 16], _: &str) -> Result<bool, MetadataError> {
+        Err(down())
+    }
     async fn collectable_blobs(
         &self,
         _: u64,
@@ -308,6 +345,10 @@ fn head(seq: u64) -> Vec<FrameHead> {
 pub(crate) async fn run(store: &dyn MetadataStore) {
     accounts(store).await;
     revocation_is_atomic_and_scoped(store).await;
+    reinstatement::only_the_recorded_revoker_reinstates(store).await;
+    reinstatement::an_unrecorded_revoke_cannot_be_reinstated(store).await;
+    reinstatement::a_reinstatement_signed_before_the_revoke_changes_nothing(store).await;
+    reinstatement::a_revoked_device_cannot_register_again(store).await;
     relay_log_is_ordered_and_deduplicated(store).await;
     the_size_bound_evicts_oldest_first(store).await;
     the_blob_ledger_sums_what_is_readable(store).await;
@@ -316,6 +357,10 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     pins::a_key_bundle_goes_with_its_account(store).await;
     pins::one_identity_chain_is_pinned_per_account(store).await;
     pins::a_replaced_recovery_blob_leaves_a_bounded_check(store).await;
+    grants::a_grant_is_claimed_once_by_another_account(store).await;
+    grants::a_grant_is_listed_and_withdrawn_by_either_party(store).await;
+    grants::expired_grants_do_not_count_toward_the_cap(store).await;
+    grants::a_grant_goes_with_either_account(store).await;
     erasure_is_whole_and_touches_no_other_account(store).await;
     store
         .ping(Duration::from_secs(2))

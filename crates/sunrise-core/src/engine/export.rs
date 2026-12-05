@@ -50,6 +50,12 @@ impl Engine {
         let mut views = super::saved_view::read_saved_views(conn)?;
         views.sort_by_key(|v| v.id);
         out.saved_views = views;
+        let mut places = super::place::read_places(conn)?;
+        places.sort_by_key(|p| p.id);
+        out.places = places;
+        let mut shifts = super::shift::read_shifts(conn)?;
+        shifts.sort_by_key(|s| s.id);
+        out.shifts = shifts;
         for id in ids(
             conn,
             "SELECT stream_id FROM streams WHERE deleted = 0 ORDER BY stream_id ASC",

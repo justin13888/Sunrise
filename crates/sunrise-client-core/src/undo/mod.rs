@@ -62,7 +62,7 @@ mod tests;
 use inverse::invert_one;
 use sunrise_core::queries::{ContextRow, StreamRow};
 use sunrise_core::Command;
-use sunrise_domain::{RoutineRow, SavedView, Task};
+use sunrise_domain::{Place, RoutineRow, SavedView, Shift, Task};
 use sunrise_id::EntityRef;
 
 /// What [`invert`] needs to read out of whatever the client is holding.
@@ -89,6 +89,19 @@ pub trait EntityLookup {
     /// holds none can leave this out: an edit of a view is then not
     /// undoable, which is what a miss always means here.
     fn saved_view(&self, id: EntityRef) -> Option<&SavedView> {
+        let _ = id;
+        None
+    }
+    /// The place `id`, if this client is holding it. A client that holds
+    /// none can leave this out: an edit of a place is then not undoable.
+    fn place(&self, id: EntityRef) -> Option<&Place> {
+        let _ = id;
+        None
+    }
+    /// The shift `id`, if this client is holding it. A client that holds
+    /// none can leave this out: an edit or an end of a shift is then not
+    /// undoable.
+    fn shift(&self, id: EntityRef) -> Option<&Shift> {
         let _ = id;
         None
     }
@@ -133,6 +146,22 @@ pub enum NotUndoable {
     Unsupported,
 }
 
+impl NotUndoable {
+    /// What to tell the user when a step could not be recorded.
+    ///
+    /// Worded here rather than in each client's `switch`: two clients would
+    /// otherwise word one refusal differently, and then disagree about *why*,
+    /// which is the only part that matters. The `Deleted` wording is kept with
+    /// the variant, which [`invert`] no longer produces.
+    #[must_use]
+    pub const fn explanation(self) -> &'static str {
+        match self {
+            Self::Deleted => "Deleting cannot be undone \u{2014} the vault keeps a tombstone.",
+            Self::Unsupported => "This cannot be undone.",
+        }
+    }
+}
+
 /// Build the commands that undo `cmds`, or say why they cannot be built.
 ///
 /// Reads the *current* rows, so it must be called **before** the core has
@@ -175,6 +204,8 @@ pub const fn is_create(cmd: &Command) -> bool {
             | Command::CreateBlock(_)
             | Command::AttachFile(_)
             | Command::CreateSavedView(_)
+            | Command::CreatePlace(_)
+            | Command::CreateShift(_)
     )
 }
 
@@ -213,9 +244,14 @@ pub fn invert_create(cmd: &Command, created: EntityRef) -> Result<Command, NotUn
         // already materialized — `DeleteRoutine` stops generation and leaves
         // existing Tasks standing, and undo is a new write, not a rollback.
         Command::CreateRoutine(_) => Ok(Command::DeleteRoutine(created)),
-        Command::CreateBlock(_) => Ok(Command::DeleteBlock(created)),
+        Command::CreateBlock(_) => Ok(Command::DeleteBlock {
+            id: created,
+            scope: sunrise_domain::EditScope::All,
+        }),
         Command::AttachFile(_) => Ok(Command::DetachFile(created)),
         Command::CreateSavedView(_) => Ok(Command::DeleteSavedView(created)),
+        Command::CreatePlace(_) => Ok(Command::DeletePlace(created)),
+        Command::CreateShift(_) => Ok(Command::DeleteShift(created)),
         _ => Err(NotUndoable::Unsupported),
     }
 }

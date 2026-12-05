@@ -11,10 +11,87 @@ and committed exactly as previewed when it ends.
 reasoning; this page is the contract. [#343](https://github.com/justin13888/Sunrise/issues/343) builds the solver and the seam,
 and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client surfaces.
 
-> **Status: not built.** No solver, no `plan_preview` and no `PlanDiff` exist
-> in the tree. Calendar drags are resolved in Swift by `BlockDrag`
-> (`apps/apple/Sunrise/Calendar/BlockLayout.swift:182`), which this page
-> retires.
+> **Status: solver and seam built ([#343](https://github.com/justin13888/Sunrise/issues/343)); the Apple calendar uses them ([#344](https://github.com/justin13888/Sunrise/issues/344)).**
+> `sunrise_domain::planner::solve` is the solver, `Core::plan_preview`,
+> `Core::plan_commit` and `Core::plan_cancel` are the seam, and all three
+> cross UniFFI (`crates/sunrise-core-bindings/src/planner.rs`). The Apple
+> client's calendar block move and resize send `MoveBlock` and `ResizeBlock`
+> (edge `End`) on each snapped position, draw the diff, and commit it on drop
+> (`apps/apple/Sunrise/Calendar/CalendarPlanner.swift`); the keyboard path is
+> `Keymap.planning`. A task dragged over the grid, from a list or along the
+> grid where it is drawn, sends `MoveTask` the same way, and its drop commits
+> that diff as one undo step: the drop **plans the task** (it writes the
+> task's `planned_at`, in the slot the planner gave it: its estimate, or
+> `default_task_duration_s`) and does **not** make a block. It can, because
+> the grid draws every open task planned for a time beside its blocks, so a
+> planned task stays where it was dropped; a block bound to the task is a
+> separate act (the block editor, or a block's grip dropped on the task row).
+> Where that client stops short of the contract below:
+>
+> - A drag of one event of a repeating block is planned through
+>   `MoveBlockOccurrence` and `ResizeBlockOccurrence` (§Recurring blocks):
+>   it previews as *this event*, with the ghost on the event dragged and on
+>   no other, and its drop, or Return after a planning key, asks "which
+>   events?" with the plan still drawn. The question offers *this event*,
+>   *this and following* and *all events*, each committed at its scope
+>   ([#1324](https://github.com/justin13888/Sunrise/issues/1324)).
+> - A block's top edge is not draggable, so `ResizeBlock { edge: Start }` is
+>   never sent.
+> - The undo step is ordered against the command stack in Swift
+>   (`UndoJournal`, beside `CoreBridge`), not in `sunrise-client-core`, and a
+>   planner commit has no redo.
+> - Task → day in Upcoming sends `BulkDefer { to: day, place: false }`, and
+>   a task dropped into its no-date lane sends `Unschedule { keep: Nothing }`,
+>   previewed while the drag hovers and committed on drop by the Apple
+>   client's `UpcomingPlanner` (`planning-views.md` §Upcoming). Triage Defer
+>   and "Plan my day" send no intent yet.
+>
+> What this build does differently from the contract below:
+>
+> - `plan_preview` takes only the intent: `now` is the core's clock and the
+>   zone is the reader's zone every query reads in. The commit recomputes the
+>   base at the preview's `now`, so it refuses only when an input row changed.
+> - `PlanBase` digests the planner inputs themselves (every field the solve
+>   reads, independent of order), not each row's HLC: an edit to a field the
+>   planner does not read, such as a title, does not make a diff stale.
+> - `solve` returns `Result`: an intent naming an item the inputs do not hold,
+>   or the wrong kind, is an error rather than a diff.
+> - There are no external events to read yet ([#930](https://github.com/justin13888/Sunrise/issues/930)).
+>   A task bound to a block is not placed on its own.
+> - `Unschedule` takes tasks only.
+> - `AutoPlace` and `BulkDefer { place: true }` place each listed task in the
+>   first free slot at or after `max(wake, now, not_before)`, in order, and
+>   move nothing else.
+> - No Place annotation is produced (it is optional, §Places), and there is no
+>   per-gesture day-line cache: each preview gathers its days afresh.
+> - `committable` is false only for a Blocking violation the diff introduces
+>   or one standing on an item it writes. A hard constraint already broken on
+>   an item the gesture leaves alone is reported (§Hard and soft in
+>   `scheduling-constraints.md` only flags it) and refuses nothing.
+> - The ripple search branches over at most 4 snapped candidate slots per
+>   item besides unscheduling it (`BRANCH` in `planner/search.rs`): the best
+>   by the objective among those generated outward until four are clean.
+> - UniFFI carries `NotCommittable` and `Invalid` as one
+>   `BindingError::PlanRefused(String)`, whose message names which; `Stale`
+>   and `Unknown` keep their own variants, and `Closed` and `Engine` cross as
+>   `BindingError::Core`. A client knows a refused drop before committing it
+>   from the diff's `committable`. `PlanError::code` answers a registered
+>   `ErrorCode` for every variant: `PLAN_NOT_COMMITTABLE`, `PLAN_INVALID`,
+>   `PLAN_CLOSED` and `PLAN_FAILED` besides `PLAN_STALE` and `PLAN_UNKNOWN`.
+> - `plan_commit` stores the inverse in `planner_commits` and
+>   `planner_commit_fields` (migration 0050), and only for each field whose
+>   register its write changed. `Core::plan_undo` and its UniFFI binding are
+>   built ([#1158](https://github.com/justin13888/Sunrise/issues/1158)).
+>   The newest 64 commits keep their inverse (`PLAN_UNDO_HISTORY`), and an
+>   undone commit is forgotten, so a second undo is `PLAN_UNKNOWN`.
+>   `PlanUndoSkip::field` is a `PlanField` (`PlannedAt`, `StartsAt`,
+>   `EndsAt`, `OccurrenceStartsAt` and `OccurrenceEndsAt` for the
+>   exception a drag of one event wrote, and `Until` for the rule a drag of
+>   this and the following events ended), and `restored` counts fields. An item deleted since the commit,
+>   or one its restored fields would leave invalid, is skipped whole. In a
+>   vault an older device shares, every write is a full-state op that writes
+>   every field, so an edit of any field of an item since the commit skips
+>   its undo.
 
 ## Principles
 
@@ -77,10 +154,12 @@ pub enum PlanIntent {
     /// Drag a task onto the grid, or along it. `to` is the new start;
     /// the duration is the task's estimate, or `default_task_duration_s`.
     MoveTask { task: EntityRef, to: SlotTarget },
-    /// Drag a block. Its duration is kept.
-    MoveBlock { block: EntityRef, to_start: SunriseTime },
+    /// Drag a block. Its duration is kept. For a recurring block, `occurrence`
+    /// names the event dragged and how far the drag reaches, and `to_start`
+    /// is that event's; it is `None` for a block with no rule.
+    MoveBlock { block: EntityRef, occurrence: Option<PlanOccurrence>, to_start: SunriseTime },
     /// Drag a block's top or bottom edge.
-    ResizeBlock { block: EntityRef, edge: Edge, to: SunriseTime },
+    ResizeBlock { block: EntityRef, occurrence: Option<PlanOccurrence>, edge: Edge, to: SunriseTime },
     /// Move many tasks to a day (Upcoming drag, triage Defer, "Move to tomorrow").
     /// `place` = false keeps them date-only on that day; true slots them into
     /// free time as AutoPlace would.
@@ -100,6 +179,21 @@ pub enum SlotTarget {
 }
 
 pub enum Edge { Start, End }
+
+/// One event of a recurring block, by its occurrence key (the key the
+/// calendar query gives its row), and how far a drag of it reaches.
+pub struct PlanOccurrence { key: String, scope: OccurrenceScope }
+
+pub enum OccurrenceScope {
+    /// That event alone: the commit writes its exception.
+    This,
+    /// Every event: the commit moves the series' anchor by as much as the
+    /// event moved.
+    All,
+    /// That event and every later one: the commit splits the series at it
+    /// and moves the block that continues it by as much as the event moved.
+    ThisAndFollowing,
+}
 
 pub enum UnscheduleKeep {
     /// Keep the civil date; drop the time of day. The item moves to the
@@ -209,13 +303,15 @@ pub enum PlanError {
     Stale,        // PLAN_STALE (commit only): an input changed since the preview; preview again
     Unknown,      // PLAN_UNKNOWN: a diff evicted or the vault reopened, or no such commit
     NotCommittable, // the diff carries a Blocking violation
-    Invalid(String), // the intent names nothing, or the wrong kind
+    Invalid(String), // the intent names nothing, or the wrong kind; or, at commit, a block move would strand a recurring block's exception or occurrence binding
 }
 ```
 
-The error codes `PLAN_STALE` and `PLAN_UNKNOWN` join the error-code registry
-([`../10-cross-cutting/error-handling.md`](../10-cross-cutting/error-handling.md))
-when [#343](https://github.com/justin13888/Sunrise/issues/343) lands.
+`PlanError::code` answers the registry's `ErrorCode` (`PLAN_STALE` and
+`PLAN_UNKNOWN` among the six in `crates/sunrise-error/codes.toml`, listed in
+[`../10-cross-cutting/error-handling.md`](../10-cross-cutting/error-handling.md)),
+and UniFFI carries those two as `BindingError::PlanStale` and
+`BindingError::PlanUnknown`.
 
 ## Inputs
 
@@ -225,7 +321,7 @@ pub struct PlanInputs {
     pub zone: TimeZone,                 // the reader's zone; resolves Floating and AllDay
     pub window: Vec<PlannerDay>,        // the planner days the intent touches, resolved
     pub tasks: Vec<PlanTask>,           // open tasks placed in, or targeted at, the window
-    pub blocks: Vec<PlanBlock>,         // Sunrise blocks in the window, recurrences expanded
+    pub blocks: Vec<PlanBlock>,         // Sunrise blocks in the window, recurrences expanded: one per occurrence, with its key
     pub events: Vec<PlanEvent>,         // external calendar events in the window
     pub snap_s: u32,                    // preference `planner.snap_s`; default 900 (15 min)
     pub default_task_duration_s: u32,   // preference `planner.default_task_duration_s`; default 1800
@@ -251,7 +347,7 @@ pub struct PlannerDay {
 | Task `blocked_by` | [`../02-domain/tasks.md`](../02-domain/tasks.md) | Ordering: a task starts no earlier than each timed blocker's end (`BeforeBlocker`, Hard). An untimed blocker gives `Info`. |
 | Task `scheduling_constraints` | [`../02-domain/scheduling-constraints.md`](../02-domain/scheduling-constraints.md) | A `hard` time dimension (time of day, day of week, date range) is **Blocking**; a `soft` one is Soft |
 | Task Place requirement | [ADR-0051](../11-adr/0051-places.md) | Not a placement input: an `Info` annotation only (§Places below) |
-| Block `kind` | [`../02-domain/time-blocks.md`](../02-domain/time-blocks.md) ([#342](https://github.com/justin13888/Sunrise/issues/342)) | `fixed` never moves; `flexible` may. Until the field exists, every block is `fixed`. |
+| Block `kind` | [`../02-domain/time-blocks.md`](../02-domain/time-blocks.md) ([#342](https://github.com/justin13888/Sunrise/issues/342)) | `fixed` never moves; `flexible` may. The planner reads `Block::effective_kind`, so a block with no `kind` is `flexible` when Sunrise created it and `fixed` when it was imported (`time-blocks.md` §Migration default). |
 | Tasks bound to a block | `Block.tasks` | Move with their block; they are not placed independently |
 | External events | [ADR-0049](../11-adr/0049-calendar-integrations-per-device-oauth.md) | Always fixed. An event whose busy treatment is `free` is drawn and never blocks. |
 | Day schedule | [ADR-0050](../11-adr/0050-preferences-and-day-schedule.md), [`../02-domain/day-schedule.md`](../02-domain/day-schedule.md) | Each planner day's **plannable window** `plannable(d)`, wake to sleep; civil midnight to midnight when unset |
@@ -286,7 +382,8 @@ The name match serves this annotation and nothing else.
 
 - **Blocking**: the write would be rejected by an ordinary submit. That is
   either a failure of the entity's own invariants (for example a block whose
-  end precedes its start after a resize) or a violation of a `hard` time
+  end precedes its start after a resize, or a recurring block whose move
+  would leave an exception applying to nothing) or a violation of a `hard` time
   constraint (`OutsideTimeOfDay`, `WrongDayOfWeek`, `OutsideDateRange`), which
   is structural ([`../02-domain/scheduling-constraints.md`](../02-domain/scheduling-constraints.md)
   §Hard and soft). It holds for the subject too: the drop is shown as refused,
@@ -350,12 +447,100 @@ by one snap re-solves one day's movable set and no more.
    `Command::Triage` with `Defer` writes
    ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4). Rippled items get
    positions only. Nothing else is written, and `target_at` and `hard_due_at`
-   are never written.
+   are never written. A recurring block is written as §Recurring blocks
+   says: a drag of one event writes that occurrence's exception, a drag
+   of every event moves the series anchor, and a drag of this and the
+   following events splits the series. A move of the anchor carries its
+   exceptions and occurrence bindings with
+   the occurrences they named, through the same path an edit of the whole
+   block takes (`time-blocks.md` §Recurring blocks). A move that would leave
+   an exception applying to nothing, or a binding naming no occurrence, is
+   flagged by the preview, through the
+   same check, as a Blocking `Invalid` violation the diff introduces on the
+   block, so the diff is not committable and step 3 refuses it. The base
+   digests a block's occurrences in the window but not its rule, so a rule
+   changed since the preview can still strand one here: that commit is
+   refused as `PLAN_INVALID`, and nothing is written.
 5. Stores the inverse (each written field's prior value, and the stamp this
    commit wrote) with a commit record in the local database, and returns the
    commit's id.
 
 The staleness check (step 2) is a commit rule. It does not apply to undo.
+
+### Recurring blocks
+
+The planner reads a recurring block as its occurrences, as the calendar query
+expands them (`time-blocks.md` §Recurring blocks): each occurrence overlapping
+the window is one `PlanBlock` with its occurrence key, at the times its
+exception gives it, and a cancelled one is not there. A block intent on a
+recurring block names the event dragged, by key, and how far the drag
+reaches; one that names no occurrence, a key the rule does not produce, or a
+cancelled event is `PLAN_INVALID`, and so is an occurrence named on a block
+with no rule. The diff's subject move carries the occurrence key; nothing
+else that moves ever has one.
+
+- **This event.** Only that occurrence moves. Every other occurrence in the
+  window, of this series or another, is fixed: rippling one would write an
+  exception nobody asked for. The commit writes the occurrence's exception
+  (its `starts_at` and `ends_at`, over whatever else it overrides), as an
+  edit of one occurrence does, and leaves the series alone.
+- **All events.** The other occurrences of the series in the window move with
+  the dragged one, so none is in its way. The commit moves the anchor's start
+  and end by as much as the dragged event's moved, in the anchor's own kind,
+  as the calendar's edit of every event does. An event an exception already
+  moved on its own would stay where its exception puts it, so a drag of every
+  event from it is flagged as a Blocking `Invalid` violation.
+
+- **This and following.** The later occurrences of the series in the window
+  move with the dragged one, so none of them is in its way; the earlier ones
+  are fixed. The commit splits the series at the dragged event, as an edit of
+  "this and future" events does (`time-blocks.md` §Recurring blocks): the
+  block's rule ends before the event (its `UNTIL`), keeping the exceptions
+  and occurrence bindings before it, and the block at
+  `split_block_id(series root, key)` continues the series from the event with
+  the ones at or after it. The continuation's anchor then moves by as much as
+  the dragged event moved, as a drag of every event moves a series, carrying
+  its exceptions and bindings, both blocks in one group. A drag from an event
+  an exception already moved on its own is flagged as a Blocking `Invalid`
+  violation, as for every event, and so is one at a key the series was
+  already split at, whose continuation is live. From the series' first
+  event nothing is left before it, so the drag moves every event, as **All
+  events** does, and splits nothing
+  ([#1324](https://github.com/justin13888/Sunrise/issues/1324)).
+
+A drag of this and the following events stores its inverse as three rows: the
+ended block's rule (`Until`, the prior value its `UNTIL`, `None` where it had
+none), and the continuation's `StartsAt` and `EndsAt`, whose prior values are
+where the split put its anchor before the drag moved it. Its undo joins the
+series back whole or not at all: where all three rows are still held, both
+blocks are live, the continuation is bound to no task as a whole, and its
+rule is still the one the split gave it (the series' own, a `COUNT` reduced
+at most), the
+continuation's anchor goes back, which carries its exceptions and bindings
+back to the keys the series gave them, the ended block's `UNTIL` is restored
+and it takes those exceptions and bindings, and the continuation is
+tombstoned, in one group. Otherwise both blocks are left as they are and all
+three rows are reported skipped. A later commit or undo that renews the
+ended block's rule and leaves it as it was keeps the split's undo, as for any
+other field below. A later drag of this and the following events of the
+continuation renews its anchor the same way, but it writes the
+continuation's `UNTIL`, so the first split's undo then leaves the series
+split: joining it would restore the whole series beside the second
+continuation, every event from that continuation's key on shown twice. Undone newest first, the second split's
+undo gives the continuation its rule back, and the first split's undo then
+joins the whole series.
+
+A drag of one event stores its inverse against the occurrence's entry in the
+`exceptions` map (`OccurrenceStartsAt`, `OccurrenceEndsAt`, the prior value
+`None` where the exception overrode nothing), and its undo writes the
+exception's start and end back. An exception the undo leaves overriding
+nothing, neither cancelled nor setting any field, is removed from the map, so
+the event is the rule's again: it is not exported as a `RECURRENCE-ID`
+override, and a later move of the anchor does not count it as an exception it
+could strand. A block's every write is full-state, so it
+renews every field's stamp; a planner commit or undo moves every kept
+commit's record of a field it renewed and left as it was on to the new stamp,
+so dragging a second event of a series keeps the first drag's undo.
 
 ### Undo
 
@@ -371,7 +556,23 @@ inverse **per field**, in one local transaction:
   ‘Standup’ was changed since"). The inverse-command undo
   (`crates/sunrise-client-core/src/undo/mod.rs`) has no such rule: it writes
   the prior value back as a new write, whatever has changed since;
-- a restored deferral writes `-1` on `deferred_count`.
+- a restored deferral writes `-1` on `deferred_count`;
+- a recurring block's restored anchor carries its exceptions and occurrence
+  bindings back with it, as the commit carried them; one it would leave
+  applying to nothing skips the block whole, like a restore that would leave
+  it invalid;
+- a drag of one event restores that occurrence's exception's start and end;
+  an exception gone or cancelled since skips them, and one the restore would
+  leave ending before it starts skips the block whole.
+
+Undos of successive commits on one item restore newest-first. Undoing the
+newer commit writes the field back to the older commit's value, and the older
+commit then counts the field as its own again, so its undo restores it. This
+holds only where the newer commit wrote over the older one's write directly,
+and where the newer undo wrote the field back. A write by anyone else in
+between, or a newer undo that left the field as it was, keeps the older
+commit's field skipped. Undoing the older commit while the newer one's write
+stands skips the field.
 
 Undo never refuses as stale and never re-solves.
 
@@ -402,7 +603,8 @@ where a touch gesture replaces a pointer.
 - **Drop** commits the diff on screen. `PLAN_STALE` or `PLAN_UNKNOWN` triggers
   one immediate re-preview at the same position and a second commit only if
   the new diff has the same moves; otherwise the new diff is shown and the drop
-  waits for the user.
+  waits for the user, with a commit and a cancel control on screen beside the
+  note that says so: a touch client has no Return or Esc to press.
 - **Cancel** (Esc, or dropping back at the origin) commits nothing.
 - **Undo** is one step, labelled by the gesture ("Undo move ‘Standup’ (moved
   3)"), and calls `plan_undo` with the commit's id (§Undo).
@@ -422,8 +624,11 @@ for the typical week defined in
 [`../10-cross-cutting/performance-budgets.md`](../10-cross-cutting/performance-budgets.md)
 §Planner preview (200 open tasks, 60 blocks, 40 external events, 20
 dependencies). The bench `plan_preview` in `sunrise-bench` measures a
-single-block move with a three-item ripple, a cross-day move, and an
-`AutoPlace` of 20 tasks over that fixture, and joins the baseline set.
+single-block move dropped onto three tasks (the ripple chains through the
+day's own tasks), a cross-day move, an `AutoPlace` of 20 tasks, and a drag of
+one event of a daily recurring stand-in, over that fixture with five
+recurring stand-ins added, and joins the baseline set; the measured figures are in
+`performance-budgets.md` §Planner preview.
 
 ## Tests
 

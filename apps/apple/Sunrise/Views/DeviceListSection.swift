@@ -19,6 +19,7 @@ struct DeviceListSection: View {
     @Bindable var model: DeviceListModel
 
     @State private var revoking: DeviceListModel.DeviceRow?
+    @State private var withdrawing: DeviceListModel.DeviceRow?
 
     var body: some View {
         Section(L10n.Devices.title) {
@@ -32,6 +33,7 @@ struct DeviceListSection: View {
             }
             identityKeyDisclosure
             revocationDisclosure
+            withdrawalReport
             if let error = model.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption)
@@ -60,6 +62,22 @@ struct DeviceListSection: View {
         } message: {
             Text(L10n.Devices.removeConfirmMessage)
         }
+        // ADR-0056 §6: the three things a withdrawal does that a user would
+        // not guess, stated before the button rather than after it.
+        .confirmationDialog(
+            Self.withdrawConfirmTitle(nickname: withdrawing?.nickname),
+            isPresented: Binding(get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(L10n.Devices.withdrawConfirm) {
+                if let row = withdrawing { Task { await model.withdraw(row) } }
+                withdrawing = nil
+            }
+            .accessibilityIdentifier("devices.withdrawConfirm")
+            Button(L10n.Devices.cancel, role: .cancel) { withdrawing = nil }
+        } message: {
+            Text(Self.withdrawConfirmMessage(device: Platform.deviceName))
+        }
     }
 
     /// The confirmation dialog's title. A nickname is a non-optional `String`,
@@ -68,6 +86,26 @@ struct DeviceListSection: View {
     nonisolated static func removeConfirmTitle(nickname: String?) -> String {
         guard let nickname, !nickname.isEmpty else { return L10n.Devices.removeConfirmTitleUnnamed }
         return L10n.Devices.removeConfirmTitle(name: nickname)
+    }
+
+    /// The withdrawal confirmation's title, unnamed on the same terms as
+    /// ``removeConfirmTitle(nickname:)``.
+    nonisolated static func withdrawConfirmTitle(nickname: String?) -> String {
+        guard let nickname, !nickname.isEmpty else { return L10n.Devices.withdrawConfirmTitleUnnamed }
+        return L10n.Devices.withdrawConfirmTitle(name: nickname)
+    }
+
+    /// ADR-0056 §6's three warnings, in its order: the keys the device is sent,
+    /// the other devices whose removals still stand, and the relay, which
+    /// refuses a device it was told of until the next sync asks it to let
+    /// the device back in, and refuses that request where it recorded
+    /// another remover (ADR-0056 §5).
+    nonisolated static func withdrawConfirmMessage(device: String) -> String {
+        [
+            L10n.Devices.withdrawConfirmKeys(device: device),
+            L10n.Devices.withdrawConfirmOthers,
+            L10n.Devices.withdrawConfirmRelay
+        ].joined(separator: "\n\n")
     }
 
     @ViewBuilder
@@ -96,10 +134,20 @@ struct DeviceListSection: View {
                 Button(L10n.Devices.remove, role: .destructive) { revoking = row }
                     .accessibilityIdentifier("devices.revoke")
             }
+            // Only where the core says this device may withdraw: a removal
+            // another device made, or one signed as the account identity, is
+            // not this device's to take back (ADR-0056 §6).
+            if row.withdrawable {
+                Button(L10n.Devices.withdraw) { withdrawing = row }
+                    .accessibilityIdentifier("devices.withdraw")
+            }
         }
         .contextMenu {
             if !row.isThisDevice && !row.revoked {
                 Button(L10n.Devices.removeEllipsis, role: .destructive) { revoking = row }
+            }
+            if row.withdrawable {
+                Button(L10n.Devices.withdrawEllipsis) { withdrawing = row }
             }
         }
     }
@@ -112,7 +160,15 @@ struct DeviceListSection: View {
     private func marks(_ row: DeviceListModel.DeviceRow) -> [String] {
         var out: [String] = []
         if row.isThisDevice { out.append(L10n.Devices.markThisDevice(device: Platform.deviceName)) }
-        if row.revoked { out.append(L10n.Devices.markRemoved) }
+        // ADR-0058 §7: a removal only the identity-holding device can take
+        // back, beside one a later change can. Both say "removed"; the signed
+        // one says who can take it back, and the ordinary one says what
+        // taking it back would leave.
+        if row.revoked {
+            out.append(
+                row.revokedByAuthority ? L10n.Devices.markRemovedByAuthority : L10n.Devices.markRemoved
+            )
+        }
         if !row.revoked, row.readBounded {
             // The two removal facts have come apart. Since ADR-0041 the
             // register is a fold, so a removal stops being recorded once the
@@ -123,6 +179,9 @@ struct DeviceListSection: View {
             // its remedy, for the same reason the two marks below are.
             out.append(L10n.Devices.markReadBounded)
         }
+        // ADR-0056 §5: a reinstatement still queued, or one the relay
+        // refused, which is the only state that sends the user to pair again.
+        if let relay = row.relayMark(device: Platform.deviceName) { out.append(relay) }
         if !row.current {
             out.append(L10n.Devices.markNotCurrent)
         }
@@ -183,12 +242,53 @@ struct DeviceListSection: View {
                         Text(id).monospaced()
                     }
                 }
+                authorityNotice(done)
                 Text(done.relayPending ? L10n.Devices.relayPending : L10n.Devices.relayTold)
                 unwoundNotice(done)
                 Button(L10n.Devices.done) { model.dismissRevocation() }
             }
             .font(.caption)
             .accessibilityIdentifier("devices.revocationResult")
+        }
+    }
+
+    /// What the last withdrawal did, in the model's words: only a reinstated
+    /// device is called back, and the relay's half is said either way.
+    @ViewBuilder
+    private var withdrawalReport: some View {
+        if let done = model.lastWithdrawal {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(done.lines(device: Platform.deviceName), id: \.self) { line in
+                    Text(line)
+                }
+                Button(L10n.Devices.done) { model.dismissWithdrawal() }
+            }
+            .font(.caption)
+            .accessibilityIdentifier("devices.withdrawalResult")
+        }
+    }
+
+    /// Which kind of removal went through (ADR-0058 §7).
+    ///
+    /// On the effective branch only: a signed removal is never gated, so a
+    /// gated one is ordinary, and the gated report already says nothing was
+    /// removed. When only out-of-date builds kept it ordinary, those devices
+    /// are listed, because updating them is the remedy.
+    @ViewBuilder
+    private func authorityNotice(_ done: DeviceListModel.Revocation) -> some View {
+        switch done.authority {
+        case .signed:
+            Text(L10n.Devices.authoritySigned)
+                .accessibilityIdentifier("devices.authoritySigned")
+        case .ordinary:
+            Text(L10n.Devices.authorityOrdinary(device: Platform.deviceName))
+                .accessibilityIdentifier("devices.authorityOrdinary")
+        case let .awaitsUpdate(ids):
+            Text(L10n.Devices.authorityAwaitsUpdate(count: ids.count))
+                .accessibilityIdentifier("devices.authorityAwaitsUpdate")
+            ForEach(ids, id: \.self) { id in
+                Text(id).monospaced()
+            }
         }
     }
 

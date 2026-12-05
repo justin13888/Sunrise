@@ -254,7 +254,8 @@ The user's `identity_pub_*` is signed-by-self; a hostile server substituting key
 |---|---|---|---|
 | POST | `/api/v1/devices` | `{ device_pub_s, device_pub_d?, device_cert?, vault_device_id?, nickname, platform, app_version? }` | `201` + `{ device_id }` |
 | DELETE | `/api/v1/devices/<dev_id>` | — | 204 (revocation; only callable by another paired device) |
-| DELETE | `/api/v1/devices/by-vault-id/<vault_dev_id>` | — | 204 (the same revocation, addressed by the id the vault knows the device by) |
+| DELETE | `/api/v1/devices/by-vault-id/<vault_dev_id>` | — | 204 (the same revocation, addressed by the id the vault knows the device by; a device-signed request records the signer as the revoker) |
+| POST | `/api/v1/devices/by-vault-id/<vault_dev_id>/reinstate` | — | 204 (undoes that revocation; only the recorded revoker, device-signed — see [Reinstatement](#reinstatement-only-on-the-revokers-word)) |
 | GET | `/api/v1/devices` | — | `[DeviceMeta]` |
 | POST | `/api/v1/devices/push-tokens` | `PushRegistration` = `{ device_id, platform, token }` | `200` + `{ "registered": true }` |
 
@@ -291,6 +292,23 @@ transport.
 characters; each failure is a `400 VALIDATION_INVALID`. It rides the bootstrap
 exemption, because the device it registers cannot have signed the request.
 
+Because a bearer alone reaches it, it refuses a `device_pub_s` or a
+`vault_device_id` that a **revoked** row of the same account carries, with
+`403 DEVICE_REVOKED_REGISTER`, and writes nothing
+([#1300](https://github.com/justin13888/Sunrise/issues/1300)). Without that a
+revoked device still holding a bearer would register its own key again and
+sign under the fresh row, and the revocation would no longer hold at the relay.
+Either field is enough: a fresh key under a revoked vault id is the same device
+trying again. The way back is the revoker's reinstatement (below), which leaves
+no revoked row behind, or pairing again, which mints a new key and vault id. A
+row revoked by the relay-id route or by an unsigned request has no recorded
+revoker, so for that device pairing again is the only way back. Another
+account's rows are not consulted. The refusal binds the revoked key and vault
+id, not the bearer: the relay never verifies `device_cert`, so a revoked device
+still holding a bearer can register a freshly generated key under a fresh vault
+id and sign under that active row, for as long as it can present a bearer the
+relay accepts.
+
 #### Two names for one device, and why the second exists
 
 `device_id` is a ULID the relay mints at registration and returns to the device
@@ -323,8 +341,8 @@ material the relay handles already. See
 
 #### Revocation is a soft delete
 
-Revocation does **not** delete a row, and there is no Postgres. `Store::revoke_device`
-runs one SQLite transaction that sets `revoked = 1, revoked_at_ms = <now>` on
+Revocation does **not** delete a row. `Store::revoke_device` (and its Postgres
+twin) runs one transaction that sets `revoked = 1, revoked_at_ms = <now>` on
 the matching row and deletes that device's `push_tokens` entries. The device row
 survives on purpose: `DeviceMeta.revoked` and `revoked_at_ms` are part of the
 `GET /api/v1/devices` contract, so a listing has to be able to report a device
@@ -341,7 +359,8 @@ Three consequences are observable and tested:
   evidence; signing out locally is a key wipe, not a server call.
 - **The `by-vault-id` route revokes *every* active row carrying that vault id**,
   not one. A device re-registering is a second row rather than an error (it is
-  what lets a client run the bootstrap on every start), and every one of those
+  what lets a client run the bootstrap on every start) until it is revoked,
+  when registration refuses it, and every one of those
   rows is the device the caller means; revoking one and leaving the rest would
   leave the device authenticating under a row its owner cannot name.
 - **Revoking twice is a `404 DEVICE_NOT_FOUND`**, because the `UPDATE` is
@@ -354,6 +373,41 @@ Three consequences are observable and tested:
   connection-affinity window and no cache to expire — an earlier draft of this
   document asked clients to tolerate one, and nothing in the code produces it.
   For the `/sync` session, see [`auth.md`](./auth.md) §device-binding.
+
+#### Reinstatement only on the revoker's word
+
+A revocation withdrawn in the vault ([ADR-0056](../11-adr/0056-a-revocation-is-withdrawn-only-by-its-author.md)
+§5) has a relay half, and this is it.
+
+- **The revoke records its signer.** A device-signed `DELETE
+  /api/v1/devices/by-vault-id/<id>` writes the signing device's Ed25519 key
+  (`device_pub_s`) into `devices.revoked_by_key` on every row it revokes. The
+  key and not the relay's row id, because a client re-registers on every start
+  and gets a new row id each time while its key stays, and because only the
+  holder of the private key can sign as it. An unsigned revoke, and every row
+  revoked before migration 0009 added the column, records nobody.
+- **`POST /api/v1/devices/by-vault-id/<id>/reinstate` accepts only that
+  device, and only signed.** It sets `revoked = 0` on the rows whose
+  `revoked_by_key` is the key that signed the request, and clears
+  `revoked_at_ms` and `revoked_by_key`, so a later revoke records its own
+  author. Any other caller — another device on
+  the account, or an unsigned request — gets `403 DEVICE_NOT_REVOKER`. Letting
+  any account device reinstate any other would be the third-party un-revoke
+  ADR-0056 §3 rejects.
+- **It must be signed after the revoke.** The revoke records the `Date` it
+  was signed under in `devices.revoked_signed_at_ms`, and a reinstatement is
+  accepted only where its own signed `Date` is strictly later, both on the
+  revoker's clock. `header_sig_v2` has no nonce, so without this a captured
+  reinstatement could be replayed inside the ±300 s window to undo a revoke
+  made after it. A reinstatement that is not later changes nothing and gets
+  `409 DEVICE_REINSTATE_PREDATES_REVOKE`. A genuine one signed in the
+  revoke's own second succeeds when signed again.
+- **It is idempotent.** Where no row was revoked by the caller and one carrying
+  the id is already active, the answer is `204`, so a client that lost the
+  first reply retries until it hears one. `sunrise_devices_reinstate_total`
+  counts only the call that changed a row.
+- **Push tokens are not restored.** The revocation deleted them; the device
+  registers them again on its next session.
 
 #### `DeviceMeta` schema
 
@@ -380,7 +434,10 @@ DeviceMeta = {
 | 403 | `AUTH_DEVICE_NOT_OWNER` | Caller is not a paired device of the account; the `DELETE` target is the caller itself; or a push registration names a device the account does not actively own. | No. |
 | 401 | `AUTH_DEVICE_SIG_INVALID` | The caller **is** an active device of this account and its `header_sig_v2` binding still did not check out: an unverifiable `X-Sunrise-Device-Sig`, no `Date` header alongside it, or a `Date` outside ±300 s. Also returned, before any device lookup, when `require_device_sig` is set and the caller did not present a **complete** binding — `X-Sunrise-Device` and `X-Sunrise-Device-Sig` are read together, so either one missing takes this path, not only both — which `GET /meta`'s `device_binding_required` already advertises. | No — re-sign with a correct clock. Never refresh the bearer; it was not the problem. |
 | 401 | `AUTH_TOKEN_INVALID` | `X-Sunrise-Device` names a device that is **not** an active row on this account, or the token's own `device_id` claim disagrees with it. Deliberately the same answer a bad bearer gets: a finer code here would tell an unauthenticated caller which devices an account has. | No. |
-| 404 | `DEVICE_NOT_FOUND` | `<dev_id>` does not match any **active** device on this account — including a device already revoked. For `by-vault-id`, also a device that registered before it sent a `vault_device_id`, which is **still accepted by this relay**: the `404` is not a statement that the device is refused. | No. |
+| 404 | `DEVICE_NOT_FOUND` | `<dev_id>` does not match any **active** device on this account — including a device already revoked. For `by-vault-id`, also a device that registered before it sent a `vault_device_id`, which is **still accepted by this relay**: the `404` is not a statement that the device is refused. For `reinstate`, no row on this account carries the vault id, revoked or not. | No. |
+| 403 | `DEVICE_NOT_REVOKER` | A `reinstate` from a caller that is not the device recorded as the revoker: another device revoked it, the revoke was unsigned or predates the record, or the reinstatement itself is unsigned. | No — the device is readmitted only by pairing it again. |
+| 403 | `DEVICE_REVOKED_REGISTER` | A `POST /api/v1/devices` whose `device_pub_s` or `vault_device_id` a revoked device of the same account carries. Nothing was written. | No — the device comes back only when its revoker reinstates it, or by pairing again. |
+| 409 | `DEVICE_REINSTATE_PREDATES_REVOKE` | A `reinstate` from the recorded revoker whose signed `Date` is not later than the `Date` its revoke was signed under: a replayed reinstatement captured before the device was revoked again, or a genuine one signed in the revoke's own second. Nothing changed. | Yes — sign it again; a genuine request succeeds once its `Date` passes the revoke's. |
 
 ### Blobs
 
@@ -446,13 +503,16 @@ upload is driven from, what a retry re-uses, and every bound on it. Before
 workspace called any of the four, so an attachment was readable only on the
 device that made it.
 
-The client does **not** go through the generated relay client. All four are
-reached with the transport's own hyper client, which already holds the bearer,
-the base URL and the device binding the sync session uses. The generated
-client has carried all four since spargen 0.5 accepted the empty Schema Object
-kynos describes a raw binary body with (until then the chunk `PUT` and the
-blob `GET` were omitted from it); moving the upload onto it would add a second
-place for those three to live and simplify nothing.
+All four go through the generated relay client
+([#774](https://github.com/justin13888/Sunrise/issues/774)):
+`SseTransport` calls `sunrise_relay_client::api::Client` with the bearer, the
+base URL and the device binding the sync session already holds
+(`crates/sunrise-sync/src/sse/blobs.rs`). The generated client has carried the
+chunk `PUT` and the blob `GET` since spargen 0.5 accepted the empty Schema
+Object kynos describes a raw binary body with. The transport's bounds still
+apply: a fetched attachment is read under its own cap and idle deadline and a
+refusal under a document's, through `sunrise_relay_client::bounded`
+([ADR-0023](../11-adr/0023-sse-sync-transport.md) §Amendment 2026-11).
 
 **Deletion is a tombstone, not an unlink.**
 `DELETE /api/v1/blobs/<blob_id> { stream_id, device_id, seq }` answers
@@ -486,6 +546,7 @@ lifts the tombstone, because the attachment is back.
 | 401 | `AUTH_TOKEN_INVALID` | Missing or unverifiable bearer. | After OIDC refresh. |
 | 409 | `BLOB_CHUNK_MISSING` | `finalize` names a chunk that was never uploaded. | After uploading it. |
 | 404 | `BLOB_NOT_FOUND` | No committed blob under that id **for this account**, on a fetch or a `DELETE`. | No. |
+| 404 | `SYNC_OP_INVALID` | A chunk `PUT` under a well-formed upload id that is not open **for this account**: `init` never handed it out, or it was finalized or swept. Nothing is stored. | No: the client drops the id and reserves a new one with `init`. |
 | 403 | `ACCOUNT_PENDING_DELETION` | `init`, a chunk `PUT` or `finalize` for an account whose deletion is confirmed. | No. |
 | 413 | `VALIDATION_PAYLOAD_TOO_LARGE` | Body over `max_body_bytes`. | No (shrink). |
 
@@ -605,26 +666,58 @@ The client is `sunrise_sync::Transport::identity_chain_latest` and
 `crates/sunrise-core/src/identity_chain_sync.rs`; a recovery reads the record
 from `getRecoveryBlob` instead.
 
-### Sharing — NOT IMPLEMENTED
+### Viewer grants (sharing, the relay half)
 
-No `api/shares.rs` exists, no `shares` table is in `store/`'s schema, and
-`/api/v1/shares/*` is not mounted. Sharing is blocked upstream of the API:
-[ADR-0024](../11-adr/0024-key-hierarchy.md) records that under the implemented
-derived-key model there is no key unit smaller than the whole vault to grant,
-so the `share_envelope` this section posts has nothing to carry until that ADR
-lands.
+How a second account reads one of an owner's Streams
+([ADR-0074](../11-adr/0074-a-viewer-reads-a-shared-stream-through-a-relay-grant.md)).
+The grant is the relay's routing record and nothing more: the Stream key
+reaches the recipient HPKE-sealed to its identity, beside the claim token, and
+the relay holds neither.
 
-| Method | Path | Body | Returns | Status |
-|---|---|---|---|---|
-| POST | `/api/v1/shares` | `{ stream_id, recipient_idn, share_envelope }` | `{ share_id }` | **NOT IMPLEMENTED** |
-| DELETE | `/api/v1/shares/<share_id>` | — | 204 | **NOT IMPLEMENTED** |
-| GET | `/api/v1/shares/incoming` | — | `[{ share_id, granter_idn, share_envelope, created_at }]` | **NOT IMPLEMENTED** |
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/api/v1/sync/grants` | `{ stream_id, claim, expires_at_ms? }` | `201 { grant_id, stream_id, expires_at_ms?, created_ms }` |
+| POST | `/api/v1/sync/grants/claim` | `{ claim }` | `200 { grant_id, stream_id, expires_at_ms?, created_ms, claimed_ms }`, or `404 RELAY_GRANT_REVOKED` |
+| GET | `/api/v1/sync/grants` | — | `200 { owned: [grant…], held: [grant…] }` |
+| DELETE | `/api/v1/sync/grants/{grant_id}` | — | `204`, or `404 RELAY_GRANT_REVOKED` |
 
-`POST /api/v1/shares` is idempotent on `(stream_id, recipient_idn)`:
-- If a `pending` or `accepted` grant already exists, return `200 OK` with the existing `share_id`.
-- If only `revoked` or `declined` grants exist, create a new grant and return `201 Created`.
+- `claim` is 32 random bytes the owner's device draws, as 64 lowercase hex
+  characters. The relay stores only its BLAKE3 under
+  `sunrise.relay.viewer_grant.claim.v1`. The first account other than the
+  owner to present it is bound as the recipient and answered again on a later
+  claim; the owner, any other account, an unknown token and an expired grant
+  all get the same `404`.
+- Registering the same token again for the same Stream and expiry answers the
+  grant it made (`201`); a token another grant holds is `409`, and so is an
+  owner already holding 256 grants that have not expired. Registering first
+  deletes the owner's expired grants.
+- `DELETE` is the owner withdrawing or the recipient declining. A third account
+  gets `404`.
+- A session reads the Stream by naming the grant in its subscription:
+  `POST /api/v1/sync/subscribe` with `{ stream_id, grant, cursors }`. The grant
+  must be claimed by the caller's account, name that Stream, and not have
+  expired, or the subscribe is `403 RELAY_GRANT_REVOKED`; `GET /sync/events`
+  checks again on open and on every `device_recheck_ms` tick, and closes the
+  stream with `RELAY_GRANT_REVOKED` once the grant is gone. Publishing is
+  unchanged and always lands in the caller's own channel, so a viewer cannot
+  write.
+- The owner's pinned snapshot and blobs are read with the same grant as a
+  query: `GET /api/v1/snapshots/{stream_id}?grant=…` answers the owner's pin
+  for that Stream, and `GET /api/v1/blobs/{blob_id}?grant=…` the owner's blob.
+  A grant not in force for the caller is `403 RELAY_GRANT_REVOKED` on either,
+  checked before anything of the owner's is read; the snapshot read also
+  requires the grant to name the path's Stream. The query is part of the
+  signed target.
+- A fresh batch the owner publishes to the Stream also queues a push wake for
+  every account holding a grant in force on it, so a viewer's devices with no
+  stream open are woken as the owner's are.
 
-The `share_envelope` is opaque to the server.
+Account-level rate-limit group. Implemented in `api/sync/grants.rs`, over
+`store/viewer_grants.rs` (relay migration 0010, Postgres 0004). No client
+drives it yet ([#1320](https://github.com/justin13888/Sunrise/issues/1320)).
+
+The `/api/v1/shares/*` routes earlier revisions of this page specified were
+never built; ADR-0074 replaces them.
 
 ### Pairing rendezvous
 
@@ -637,9 +730,10 @@ a binding that is supplied is still verified.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/api/v1/pairing/send` | `{ pair_id, role, index, message }` | `200 { sent, expires_at_ms }` |
+| POST | `/api/v1/pairing/send` | `{ pair_id, role, index, message }` | `200 { sent, expires_at_ms, code? }` |
 | POST | `/api/v1/pairing/receive` | `{ pair_id, role, after }` | `200 { messages, expires_at_ms }`: the other role's messages from index `after` on |
 | POST | `/api/v1/pairing/abort` | `{ pair_id, role }` | `204`, whether or not a session was dropped |
+| POST | `/api/v1/pairing/resolve` | `{ code }` | `200 { pair_id, expires_at_ms }`: the session a typed six-digit code names |
 
 `pair_id` is the QR's, 16 bytes base64url; `role` is `new_device` or
 `existing_device`; `message` is one Noise message, base64url, 1 to 64 KiB
@@ -657,11 +751,23 @@ decoded. The relay never reads it.
 - **At most 4096 live sessions per relay.** Past that, opening one is `429`
   until the oldest expires.
 - **300 s from the opening message**, then the session is dropped whatever its
-  state. Sessions live in memory and do not survive a restart.
+  state. On a single-binary relay sessions live in memory and do not survive
+  a restart. On a relay running as several nodes over Postgres they are shared
+  rows, so the two devices may reach different nodes, and a database that does
+  not answer is `503 RELAY_STORAGE_UNAVAILABLE`, which the client retries
+  ([`self-hosting.md`](self-hosting.md) §Several nodes over Postgres).
 - A session that is not live **for the caller's account** — never opened,
   expired, aborted, overflowed, or another account's — is `404
   RELAY_PAIR_SESSION_GONE`. The answer is the same in every case, so the route
   is not an oracle for live pair ids. Start again from a new code.
+- **Each session gets a six-digit `code`** when it opens, for an existing
+  device that cannot scan the QR. `send` returns it to the new device until the
+  existing device has sent its first message; after that it no longer
+  resolves. It is unique among the live sessions of one account, and `resolve`
+  answers only within the caller's account: a code that is unknown there —
+  never given, expired, spent, or another account's — is the same `404
+  RELAY_PAIR_SESSION_GONE`. Every lookup, hit or miss, is charged to ledgers
+  of its own under the same limits as opening a session (§Rate limits).
 
 Clients poll `receive`; there is no stream.
 
@@ -694,9 +800,10 @@ stays `200` while the server drains: a draining process is alive.
 Readiness is the same route with `?deep=1`, not a separate `/api/v1/ready`.
 The query was already specified here, so a probe configuration written against
 it needs no change, and one route keeps the two probes from drifting apart.
-`deep` is the only query parameter on the surface; the route is unsigned, so
-the signed operations' canonical target (`api/signed.rs`) is untouched. A
-`deep` that is not an integer from 0 to 255 is a `400`.
+The route is unsigned, so `deep` is no part of any signature; the one other
+query on the surface, a viewer grant's `?grant=` (§Viewer grants), is on
+signed reads, whose canonical target is the path and query together
+(`api/signed.rs`). A `deep` that is not an integer from 0 to 255 is a `400`.
 
 `?deep=1` answers `200` only if all of these pass, and `503` otherwise:
 
@@ -787,9 +894,9 @@ refills continuously.
 | `probe` | `GET /api/v1/health`, `GET /metrics` (loopback bind only) | none | 120 / min (`probe_per_min`) |
 | `meta` | `GET /api/v1/meta` | none | 60 / min (`meta_per_min`) |
 | `bootstrap` | `POST /api/v1/accounts`, `POST /api/v1/devices` | bearer | 10 / min (`bootstrap_per_min`) |
-| `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/push-tokens` | bearer+sig | 60 / min (`account_per_min`) |
+| `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate`, `POST /api/v1/devices/push-tokens`, `POST /api/v1/sync/grants`, `POST /api/v1/sync/grants/claim`, `GET /api/v1/sync/grants`, `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | 60 / min (`account_per_min`) |
 | `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 600 / min (`blob_per_min`) |
-| `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events`; the pairing rendezvous's `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort` | bearer+sig (+session); pairing bearer only | 600 / min (`sync_per_min`) |
+| `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events`; the pairing rendezvous's `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort`, `POST /api/v1/pairing/resolve` | bearer+sig (+session); pairing bearer only | 600 / min (`sync_per_min`) |
 
 **Failed authentication.** Every `401` an address earns on a `bootstrap`,
 `account`, `blob` or `sync` route is counted, 20 per five minutes
@@ -885,7 +992,7 @@ that have not been built.
 | `/api/v1/blobs/*` | yes (S3-backed) | yes (S3-backed) | **yes — local-disk-backed** |
 | `/api/v1/snapshots/*` | yes | yes | **yes — built; the record is a local-disk blob** |
 | `/api/v1/accounts/me/key_bundle` | yes | yes | **yes — built; the bundle is a local-disk blob** |
-| `/api/v1/shares/*` | yes | yes | **no route** |
+| `/api/v1/sync/grants/*` (viewer grants) | yes | yes | **yes — built ([ADR-0074](../11-adr/0074-a-viewer-reads-a-shared-stream-through-a-relay-grant.md))** |
 | `/api/v1/pairing/*` | yes | yes | **yes — built, in memory** |
 | `/api/v1/meta`, `/api/v1/health` | yes | yes | **yes — built** |
 | `/metrics` (router root, not under `/api/v1`) | yes | yes | **yes — built, unauthenticated** |

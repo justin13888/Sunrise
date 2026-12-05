@@ -17,6 +17,23 @@ struct TaskRowView: View {
     var isTicked = false
     let complete: () async -> Void
     let edit: () -> Void
+    /// Told when a drag of this row starts. A drop target cannot read a
+    /// drag's payload until the drop, so a list that previews what dropping
+    /// would do (Upcoming) learns what is being dragged here.
+    var onDrag: (() -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.searchHighlights) private var highlights
+
+    /// The title, with what a search matched in it marked. Plain outside
+    /// search, and plain when the highlight was computed for a title the
+    /// row no longer carries — a rename that synced in between.
+    private var title: AttributedString {
+        guard let highlighted = highlights[facets.id], highlighted.text == facets.title else {
+            return AttributedString(facets.title)
+        }
+        return highlighted.attributed
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -27,6 +44,12 @@ struct TaskRowView: View {
                     .foregroundStyle(facets.isDone ? .green : .secondary)
             }
             .buttonStyle(.plain)
+            // Completing a task: the circle becomes a check once the core has
+            // written the op, and the swap is drawn rather than cut. The
+            // same on the first completion as on the hundredth (ADR-0072
+            // decision 4), and `nil` under Reduce Motion.
+            .contentTransition(.symbolEffect(.replace))
+            .animation(Motion.fast(reduceMotion: reduceMotion), value: facets.isDone)
             .accessibilityLabel(
                 facets.isDone ? L10n.TaskRow.completed : L10n.TaskRow.complete(title: facets.title)
             )
@@ -48,7 +71,7 @@ struct TaskRowView: View {
                             .foregroundStyle(priority <= 2 ? .orange : .secondary)
                             .accessibilityLabel(L10n.TaskRow.priority(priority: Int(priority)))
                     }
-                    Text(facets.title)
+                    Text(title)
                         .strikethrough(facets.isDone)
                         .foregroundStyle(facets.isDone ? .secondary : .primary)
                     if facets.isBlocked {
@@ -70,12 +93,21 @@ struct TaskRowView: View {
         .accessibilityAddTraits(isTicked || isCursor ? [.isSelected] : [])
         .accessibilityValue(isTicked ? L10n.TaskRow.selected : "")
         .onTapGesture(count: 2, perform: edit)
-        // Dragged onto the calendar grid, a task becomes a block bound to it.
+        // Dragged onto the calendar grid, a task is planned for the time it is
+        // dropped at.
         // The payload is the id's own text — the same string the CLI accepts —
         // so a drop target has something it can verify rather than an opaque
         // pasteboard type only this app understands.
-        .draggable(facets.id)
+        // The payload is an autoclosure, read when the drag starts, which is
+        // when ``onDrag`` fires.
+        .draggable(dragPayload())
         .padding(.vertical, 3)
+    }
+
+    private func dragPayload() -> String {
+        onDrag?()
+        TaskDragLedger.lend(facets.id)
+        return facets.id
     }
 
     @ViewBuilder

@@ -13,10 +13,18 @@ beneath the table. Nothing else in this ADR changes. See the **Amendment** at
 the end of this file.
 
 **Amended (2026-11):** the `Transport` trait is no longer the three-method
-pipe the Consequences describe, and the account and blob routes are reached
-through a hand-written client rather than a generated one. Neither changes the
-decision; both are recorded in the second **Amendment** at the end of this
-file.
+pipe the Consequences describe, and the account and blob routes, first reached
+through a hand-written client, now go through the generated one (#774).
+Neither changes the decision; both are recorded in the second **Amendment** at
+the end of this file.
+
+**Amended (2026-11, #1263):** the `cursor replay` row's claim that resumption
+is "a rename of machinery that exists" held for a session with one stream and
+not for one with several: a single `relay_frames.id` resumed every stream of
+the session, and could skip frames of one stream that the client never
+received. The event id of a session subscribed to two or more streams is now a
+position per stream. The third **Amendment** at the end of this file records
+the rule and the alternatives.
 
 ## Context
 
@@ -126,7 +134,7 @@ its semantics, its error mapping and its frozen fixtures.
   byte-frame pipe, which is why ADR-0005's claim that the wire protocol is
   transport-agnostic held; a future P2P or WebTransport path re-enters here.
   (It has since widened to fifteen methods; see the
-  [2026-11 amendment](#amendment-2026-11-the-transport-widened-and-the-account-and-blob-routes-are-hand-written).)
+  [2026-11 amendment](#amendment-2026-11-the-transport-widened-and-the-account-and-blob-routes-use-the-generated-client).)
 
 ## Amendment (2026-09): the mapping table was missing a row
 
@@ -142,7 +150,7 @@ as its own session-keyed operation, is in `schemas/generated/openapi.v1.json` as
 complete mapping in its module header since it was written. The implementation
 was never ambiguous about it; this ADR was.
 
-## Amendment (2026-11): the Transport widened, and the account and blob routes are hand-written
+## Amendment (2026-11): the Transport widened, and the account and blob routes use the generated client
 
 **What the original text said.** The Consequences called the `Transport` trait
 "a three-method byte-frame pipe", and said `spargen` "generates a client for
@@ -181,18 +189,120 @@ carried as whole frames, and a P2P or WebTransport path still re-enters here.
 What changed is that the seam also carries the account API, and a new
 transport either implements it or answers `Unsupported`.
 
-**The account and blob routes are hand-written.** `SseTransport` reaches every
-route it calls — `/sync`, `/devices/by-vault-id/{id}`, `/blobs`,
-`/snapshots/{stream}` and `/accounts/me` — through its own `hyper` client in
-`crates/sunrise-sync/src/sse/`, not through the `spargen`-generated
-`sunrise_relay_client::api::Client`. The generated client covers the
-bootstrap, push-registration and recovery-read paths in `sunrise-relay-client`. So the first
-Consequence holds for the document — every route above is in
-`schemas/generated/openapi.v1.json` — but not, today, for the client.
+**The account and blob routes use the generated client.** When the trait
+widened, `SseTransport` reached every route it calls through its own `hyper`
+client in `crates/sunrise-sync/src/sse/`, so the first Consequence held for the
+document and not for the client. #774 (Q-C-10) decided that: the twelve
+account and blob methods above now call the `spargen`-generated
+`sunrise_relay_client::api::Client` (`crates/sunrise-sync/src/sse/rest.rs`),
+and `sunrise-sync`'s `sse` feature reaches `reqwest` through
+`sunrise-relay-client`, the one crate that names it. Their request bodies and
+replies are the description's types, so a reply missing a required field is a
+malformed exchange rather than a zero the hand-written reader filled in.
 
-Whether the account and blob methods move onto the generated client is an open
-decision, tracked in #774 (Q-C-10); it changes a dependency on that path and
-moves code across crates, so it is not taken here. Until it is, those routes
-stay hand-written.
+They stay on the trait, for the reason given above: the driver holds one
+transport, one signer, one bearer and the reachability state, and the move
+changes how the transport makes those calls, not who makes them. The four
+`/sync` operations and the event stream were outside #774 and stay on `hyper`,
+in `http`, `events` and `session` beside the frame table they implement.
+
+What the move had to keep is recorded where it is kept:
+
+* **The bounds.** Every call carries the head deadline, body cap and per-frame
+  idle deadline the hand-written client held, with a refusal read as a document
+  on every route. `sunrise_relay_client::bounded` holds them in an
+  `HttpBackend`, the seam the generated client executes through, because the
+  generated client reads a success body whole and has nowhere to state a head
+  deadline.
+* **The refusal map.** A refusal is still classified by status, problem `code`,
+  `Date` and `Retry-After`. The backend records the reply as sent beside the
+  typed result, because a documented status whose body does not decode reaches
+  the generated client's caller with no status at all.
+* **The binding and the wire.** Each call is signed over the value the
+  generated client serializes (ADR-0022), HTTP/1.1, no redirect followed, no
+  proxy read from the environment, and no `Authorization` header from a
+  transport built without a bearer, as before.
+* **Strict replies.** The account and blob response types are
+  `additionalProperties: false`, so the generated models refuse a field they do
+  not know. That is the rule `docs/10-cross-cutting/protocol-versioning.md` §6
+  already states for the REST bodies outside the sync surface: a field added to
+  one is a new OpenAPI document version, not a minor change.
 
 Neither part changes the decision. Both record its shape as built.
+
+## Amendment (2026-11): a resume position per stream
+
+**What the original text said.** The `cursor replay` row maps to SSE
+`Last-Event-ID`, and the paragraph under the table calls resumption "a rename
+of machinery that exists", because the relay already numbers every frame with a
+durable `relay_frames.id`.
+
+**Why that was wrong for more than one stream.** `relay_frames.id` is one
+sequence for the whole table, not one per channel. A session subscribed to
+streams A and B is replayed one stream after the other, so a session whose A
+frames are 1, 5 and 9 and whose B frames are 2 and 3 is sent 1, 5, 9, then 2,
+3. A client whose stream drops after 9 resumed with `Last-Event-ID: 9`, B's
+replay then selected `id > 9`, and 2 and 3 were never sent. Nothing reported
+it: a gap covers only what retention deleted. The live half has the same hole,
+because the relay publishes each channel in log order but makes no promise
+across channels, so a live frame of A can reach a stream before a lower-id
+frame of B.
+
+**The rule.** An `ops` event's `id:` is a statement about every stream of the
+session, not about the frame it rides on:
+
+* For a session subscribed to **one** stream it is that frame's
+  `relay_frames.id`, in decimal, exactly as before. One stream cannot skip
+  another, and the single-stream case keeps its wire form.
+* For a session subscribed to **two or more** it is
+  `<set>:<i>=<id>[,<i>=<id>…]`. `<set>` is 16 lowercase hex characters naming
+  the session's stream set: the first 8 bytes of a BLAKE3 key derivation, with
+  context `sunrise sync resume stream set`, over the stream ids in the order
+  the `Subscribe` listed them. Each `<i>=<id>` pair names a stream by its
+  zero-based index in that list and the highest `relay_frames.id` of that
+  stream the client has been sent, on this stream or on the one it resumed
+  from. A stream with no pair has had nothing sent since the `Subscribe`.
+
+A reconnect presenting a position resumes each stream on its own pair: the
+replay of stream `i` selects `id > <id>` where the pair exists, and selects by
+the `Subscribe`'s cursors where it does not, exactly as a first connection
+does. Cursor gaps are reported on the cursors either way.
+
+The id is opaque to a client, which stores the last one it saw and presents it
+verbatim. `SseTransport` always did.
+
+**What a server does with an id it cannot apply.** Each falls back to replay
+from the cursors, which over-delivers to the op-log gate and never skips:
+
+* a set name that is not the session's current set — an id minted before a
+  later `Subscribe` replaced the streams;
+* an index outside the set;
+* a bare `relay_frames.id` presented to a session subscribed to two or more
+  streams, which is what a client held from a server built before this rule.
+
+Each still counts as a resume claim for the `SYNC_RESUME_CONFLICT` order: an
+id presented on the first stream after a `Subscribe` is refused whatever its
+form, so the order a client follows does not depend on which form it holds.
+An id that is neither form, or `0`, is no claim and is ignored, as before.
+
+**Why per stream, and not a rule that keeps one number safe.** The issue
+offered a server-side alternative: send an id only once every lower id of every
+subscribed channel has been sent. The replay half of that is cheap — merge the
+streams' replays into one log order. The live half is not. A relay that has
+delivered frame 11 of B cannot know whether frame 10 of A has committed and not
+yet reached it, on this node or through the cluster's bus, without a store
+read per frame or a watermark the bus does not carry. A position per stream
+needs neither: within one channel the relay already publishes in log order
+(`RelayHub::ordered`, and the bus reads each channel in order), so the highest
+id sent on a stream is a true prefix of that stream.
+
+**Why an index and a set name rather than the stream ids.** Thirty-two hex
+characters per stream put an account with a few hundred streams past the 8 KiB
+header line common proxies allow, and the id comes back as a header. An index
+costs a few characters, and the set name is what keeps it honest: an index
+means something only against the list it was minted from, and a `Subscribe`
+can replace that list.
+
+**What it costs.** An event id grows with the number of streams that have had
+a frame sent, and the server formats one per `ops` event. Both are linear in
+the streams of one session.

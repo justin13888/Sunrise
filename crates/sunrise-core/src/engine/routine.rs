@@ -33,6 +33,7 @@ use super::task::{decode_constraints, read_task};
 use super::write::{Appended, PatchBuilder, WriteMode};
 use super::{Engine, EngineError, META_STREAM};
 use crate::commands::CommandResult;
+use crate::feature::ROUTINE_SHIFT_POLICY_FEATURE;
 use crate::inner_op::InnerOp;
 use crate::queries::QueryResult;
 use jiff::Timestamp;
@@ -43,8 +44,8 @@ use sunrise_domain::Unknowns;
 use sunrise_domain::{
     catchup_title, catchup_view, materialization_horizon_days, occurrence_key_at,
     parse_occurrence_key, split_routine_id, CatchupView, EditScope, Routine, RoutineCatchupPolicy,
-    RoutineDraft, RoutinePatch, StreakOutcome, SunriseTime, Task, TaskPatch, TaskState,
-    TaskTemplate,
+    RoutineDraft, RoutinePatch, ShiftPolicy, StreakOutcome, SunriseTime, Task, TaskPatch,
+    TaskState, TaskTemplate,
 };
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
@@ -146,6 +147,13 @@ impl Engine {
         db: &mut Db,
         routine: &Routine,
     ) -> Result<Routine, EngineError> {
+        // A policy other than `pause` is on the wire, which only a vault that
+        // requires `routine.shift_policy` takes (ADR-0073 §3).
+        if !routine.shift_policy.is_default_pause()
+            && !self.vault_requires(db.conn(), ROUTINE_SHIFT_POLICY_FEATURE)?
+        {
+            self.require_features(db, &[ROUTINE_SHIFT_POLICY_FEATURE], false)?;
+        }
         if self.vault_requires(db.conn(), ROUTINE_CIVIL_TIMES_FEATURE)? {
             return Ok(routine.clone());
         }
@@ -220,11 +228,12 @@ impl Engine {
         let due = parse_occurrence_key(&key)
             .and_then(|c| routine.occurrence_instant(c, &reader))
             .unwrap_or(occurrence_at);
-        let outcome = routine.record_occurrence_completion(&key, due, ms_to_ts(done_ms as i64));
+        let outcome =
+            routine.record_occurrence_completion(&key, due, ms_to_ts(done_ms.cast_signed()));
         if outcome == StreakOutcome::Duplicate {
             return None;
         }
-        routine.updated_at = ms_to_ts(now_ms as i64);
+        routine.updated_at = ms_to_ts(now_ms.cast_signed());
         Some((key, outcome))
     }
 
@@ -242,8 +251,8 @@ impl Engine {
         let routine_id = self.fresh_id(EntityKind::Routine, now_ms);
         let mut routine = Routine {
             id: routine_id,
-            created_at: ms_to_ts(now_ms as i64),
-            updated_at: ms_to_ts(now_ms as i64),
+            created_at: ms_to_ts(now_ms.cast_signed()),
+            updated_at: ms_to_ts(now_ms.cast_signed()),
             template: d.template,
             rrule: d.rrule,
             timezone: d.timezone,
@@ -260,6 +269,7 @@ impl Engine {
             streak_started_at: None,
             forgivenesses_in_window: 0,
             split_from: None,
+            shift_policy: sunrise_domain::ShiftPolicy::Pause,
             streak_keys: Vec::new(),
             paused: false,
             paused_until: None,
@@ -344,7 +354,7 @@ impl Engine {
         let now_ms = self.clock.now_ms();
         let mut routine = read_routine(db.conn(), id.bytes())?
             .ok_or_else(|| EngineError::NotFound(format!("routine {id}")))?;
-        let effect = patch.apply_to(&mut routine, ms_to_ts(now_ms as i64))?;
+        let effect = patch.apply_to(&mut routine, ms_to_ts(now_ms.cast_signed()))?;
 
         let wire = self.routine_op_form(db, &routine)?;
         let op = InnerOp::RoutineUpdate(Box::new(wire));
@@ -490,7 +500,7 @@ impl Engine {
         patch: RoutinePatch,
     ) -> Result<CommandResult, EngineError> {
         let now_ms = self.clock.now_ms();
-        let now = ms_to_ts(now_ms as i64);
+        let now = ms_to_ts(now_ms.cast_signed());
         let routine = read_routine(db.conn(), id.bytes())?
             .ok_or_else(|| EngineError::NotFound(format!("routine {id}")))?;
         // Splitting again where the series was already split edits the
@@ -511,7 +521,7 @@ impl Engine {
         let reader = self.device_zone();
         let mut adopted = Vec::new();
         let mut dropped = Vec::new();
-        for t in self.untouched_open_occurrences(db.conn(), &routine, Some(key))? {
+        for t in Self::untouched_open_occurrences(db.conn(), &routine, Some(key))? {
             match occurrence_key_of_task(&routine, &t) {
                 Some(k) if next.has_occurrence(&k) => {
                     let mut t = template_onto(t, &next, &reader);
@@ -568,7 +578,6 @@ impl Engine {
     /// by a user, not done or cancelled, not deleted), each at or after
     /// `from` when it is given, by id.
     fn untouched_open_occurrences(
-        &self,
         conn: &rusqlite::Connection,
         routine: &Routine,
         from: Option<&str>,
@@ -616,12 +625,12 @@ impl Engine {
     ) -> Result<Vec<Task>, EngineError> {
         let reader = self.device_zone();
         let mut out = Vec::new();
-        for t in self.untouched_open_occurrences(conn, of, from)? {
+        for t in Self::untouched_open_occurrences(conn, of, from)? {
             let mut next = template_onto(t.clone(), routine, &reader);
             if next == t {
                 continue;
             }
-            next.updated_at = ms_to_ts(now_ms as i64);
+            next.updated_at = ms_to_ts(now_ms.cast_signed());
             out.push(next);
         }
         Ok(out)
@@ -777,7 +786,7 @@ impl Engine {
         let SunriseTime::Zoned { tz: new, .. } = &routine.starts_at else {
             return Ok(());
         };
-        let now = ms_to_ts(now_ms as i64);
+        let now = ms_to_ts(now_ms.cast_signed());
         for raw in routine_task_ids(db.conn(), routine.id.bytes())? {
             let Some(mut t) = read_task(db.conn(), &raw)? else {
                 continue;
@@ -830,7 +839,7 @@ impl Engine {
         let mut routine = read_routine(db.conn(), id.bytes())?
             .ok_or_else(|| EngineError::NotFound(format!("routine {id}")))?;
         routine.deleted = true;
-        routine.updated_at = ms_to_ts(now_ms as i64);
+        routine.updated_at = ms_to_ts(now_ms.cast_signed());
         let op = InnerOp::RoutineDelete(Box::new(self.routine_op_form(db, &routine)?));
         let done = db.with_tx(|tx| self.append_and_fold(tx, &op, &META_STREAM, now_ms))?;
         let (op_id, seq) = (done.op_id, done.seq);
@@ -841,21 +850,21 @@ impl Engine {
         &self,
         db: &mut Db,
         id: EntityRef,
-        occurrence_key: String,
+        occurrence_key: &str,
     ) -> Result<CommandResult, EngineError> {
         require_kind(id, EntityKind::Routine)?;
         let now_ms = self.clock.now_ms();
         let mut routine = read_routine(db.conn(), id.bytes())?
             .ok_or_else(|| EngineError::NotFound(format!("routine {id}")))?;
-        if !routine.skipped_keys.contains(&occurrence_key) {
-            routine.skipped_keys.push(occurrence_key.clone());
+        if !routine.skipped_keys.iter().any(|k| k == occurrence_key) {
+            routine.skipped_keys.push(occurrence_key.to_owned());
         }
-        routine.updated_at = ms_to_ts(now_ms as i64);
+        routine.updated_at = ms_to_ts(now_ms.cast_signed());
 
         // Tombstone the already-materialized task for this occurrence, but only
         // if it exists and is still an untouched (Todo, non-deferred) routine
         // task — a user who already started/edited it keeps it.
-        let task_id = routine.occurrence_task_id(&occurrence_key);
+        let task_id = routine.occurrence_task_id(occurrence_key);
         let existing = read_task(db.conn(), task_id.bytes())?;
         let drop_task = existing
             .as_ref()
@@ -875,7 +884,7 @@ impl Engine {
             let mut members = vec![(op.clone(), META_STREAM)];
             if let Some(mut t) = drop_task {
                 t.deleted = true;
-                t.updated_at = ms_to_ts(now_ms as i64);
+                t.updated_at = ms_to_ts(now_ms.cast_signed());
                 let stream = domain_bytes(t.stream_id);
                 members.push((InnerOp::TaskDelete(t), stream));
             }
@@ -949,13 +958,24 @@ impl Engine {
             return Ok(());
         }
         let window = (
-            ms_to_ts(window_start_ms as i64),
-            ms_to_ts(window_end_ms as i64),
+            ms_to_ts(window_start_ms.cast_signed()),
+            ms_to_ts(window_end_ms.cast_signed()),
         );
-        let occ = routine
-            .occurrences_in(window, &reader)
-            .map_err(|e| EngineError::Invalid(format!("routine expand: {e}")))?;
-        let now_ts = ms_to_ts(now_ms as i64);
+        let now_ts = ms_to_ts(now_ms.cast_signed());
+        let shifts = super::shift::keyed_shifts(db.conn())?;
+        let ShiftedWindow {
+            occ,
+            reanchored,
+            held_from,
+        } = shifted_window(routine, window, &reader, &shifts, now_ts)?;
+        // A future occurrence a shift holds back is held only while the
+        // shift stays as it is: ending it early, or deleting it, gives the
+        // occurrence back. The watermark stops short of it, so a later scan
+        // sees it again (ADR-0073 §4: nothing is rewritten, generation is
+        // re-derived).
+        let watermark_ms = held_from.map_or(window_end_ms, |at| {
+            window_end_ms.min(u64::try_from(at.as_millisecond().max(0)).unwrap_or(0))
+        });
         let first_scan = ms_to_ts(i64::try_from(mat_until).unwrap_or(i64::MAX));
 
         // Partition into missed (<= now) and future (> now). A missed one in
@@ -998,8 +1018,14 @@ impl Engine {
         let routine = routine.clone();
         db.with_tx(|tx| -> rusqlite::Result<()> {
             for (occ, title_override) in &jobs {
-                let task =
+                let mut task =
                     build_routine_task(&routine, occ, title_override.clone(), now_ms, &reader);
+                // A `shift_tz` shift moved it: planned `zoned` in the shift's
+                // zone at the key's wall clock (ADR-0073 §4).
+                if let Some(planned) = reanchored.get(&occ.key) {
+                    task.planned_at = Some(planned.clone());
+                    task.hard_constraint_violated = hard_violated(&task, &reader);
+                }
                 // An occurrence is generated once: its id is a function of the
                 // routine and the key, so one this replica already holds,
                 // whoever generated it, is not generated again. Each one it
@@ -1010,7 +1036,7 @@ impl Engine {
                 let stream = domain_bytes(task.stream_id);
                 self.append_and_fold(tx, &InnerOp::TaskCreate(task), &stream, now_ms)?;
             }
-            set_materialized_until(tx, routine.id.bytes(), window_end_ms)?;
+            set_materialized_until(tx, routine.id.bytes(), watermark_ms)?;
             Ok(())
         })?;
         Ok(())
@@ -1030,8 +1056,11 @@ impl Engine {
         now_ms: u64,
     ) -> Result<Vec<Task>, EngineError> {
         let horizon_ms = u64::from(materialization_horizon_days(&routine.rrule.freq)) * 86_400_000;
-        let now_ts = ms_to_ts(now_ms as i64);
-        let window = (now_ts, ms_to_ts(now_ms.saturating_add(horizon_ms) as i64));
+        let now_ts = ms_to_ts(now_ms.cast_signed());
+        let window = (
+            now_ts,
+            ms_to_ts(now_ms.saturating_add(horizon_ms).cast_signed()),
+        );
         let valid: BTreeSet<[u8; 16]> = routine
             .occurrences_in(window, &self.device_zone())
             .map_err(|e| EngineError::Invalid(format!("routine expand: {e}")))?
@@ -1051,7 +1080,7 @@ impl Engine {
         )?;
         // The index key prefilters, widened (time.md §2 rule 2); whether a
         // task is in the future is decided on its resolved time below.
-        let floor = (now_ms as i64).saturating_sub(PREFILTER_SLACK_MS);
+        let floor = (now_ms.cast_signed()).saturating_sub(PREFILTER_SLACK_MS);
         let ids = stmt
             .query_map(params![rid_blob, floor], |row| row.get::<_, Vec<u8>>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1078,7 +1107,7 @@ impl Engine {
                 continue;
             }
             t.deleted = true;
-            t.updated_at = ms_to_ts(now_ms as i64);
+            t.updated_at = ms_to_ts(now_ms.cast_signed());
             out.push(t);
         }
         Ok(out)
@@ -1086,10 +1115,11 @@ impl Engine {
 
     pub(super) fn query_routines(&self, db: &Db) -> Result<QueryResult, EngineError> {
         let now_ms = self.clock.now_ms();
+        let shifts = super::shift::keyed_shifts(db.conn())?;
         Ok(QueryResult::Routines(
             read_routines(db.conn())?
                 .into_iter()
-                .map(|r| self.streak_now(r, now_ms))
+                .map(|r| self.streak_now(r, &shifts, now_ms))
                 .collect(),
         ))
     }
@@ -1100,10 +1130,27 @@ impl Engine {
     /// are as of the newest key, a function of the data; "as of now" is a
     /// function of the clock, so it is applied here, at read time, and never
     /// written (ADR-0065 §5).
-    pub(super) fn streak_now(&self, mut routine: Routine, now_ms: u64) -> Routine {
+    ///
+    /// `shifts` are the vault's live shifts ([`super::shift::keyed_shifts`]):
+    /// an occurrence the routine's policy held back while one covered it is
+    /// neither counted nor missed, in the stored streak and as of now alike
+    /// (ADR-0073 §4). The stored fields are derived with no shift, so with
+    /// any shift they are derived again here, from the same keys.
+    pub(super) fn streak_now(
+        &self,
+        mut routine: Routine,
+        shifts: &[(EntityRef, sunrise_domain::Shift)],
+        now_ms: u64,
+    ) -> Routine {
         let now = ms_to_ts(i64::try_from(now_ms).unwrap_or(i64::MAX));
+        let policy = routine.shift_policy.clone();
+        if !shifts.is_empty() {
+            routine
+                .derived_streak_across(shifts, &policy)
+                .apply_to(&mut routine);
+        }
         routine
-            .streak_as_of(now, &self.device_zone())
+            .streak_as_of_across(now, &self.device_zone(), shifts, &policy)
             .apply_to(&mut routine);
         routine
     }
@@ -1164,8 +1211,8 @@ fn build_routine_task(
     let mut task = Task {
         reminder_lead_s: draft.reminder_lead_s,
         id: routine.occurrence_task_id(key),
-        created_at: ms_to_ts(now_ms as i64),
-        updated_at: ms_to_ts(now_ms as i64),
+        created_at: ms_to_ts(now_ms.cast_signed()),
+        updated_at: ms_to_ts(now_ms.cast_signed()),
         title: title_override.unwrap_or(draft.title),
         body: draft.body,
         stream_id: routine.template.stream_id,
@@ -1200,6 +1247,70 @@ fn build_routine_task(
     // same, and flagged (§Scheduling constraints on occurrences).
     task.hard_constraint_violated = hard_violated(&task, reader);
     task
+}
+
+/// What a routine generates in a window once the shifts are applied
+/// ([`shifted_window`]).
+struct ShiftedWindow {
+    /// The occurrences to generate, by instant.
+    occ: Vec<sunrise_domain::Occurrence>,
+    /// The plan of each occurrence a `shift_tz` shift moved, by key.
+    reanchored: BTreeMap<String, SunriseTime>,
+    /// The earliest occurrence after now that a shift held back, which the
+    /// watermark must not pass.
+    held_from: Option<Timestamp>,
+}
+
+/// `routine`'s occurrences in `window` for a reader in `reader`, under its
+/// shift policy while one of `shifts` is in force
+/// ([`Routine::occurrences_under_shifts`], ADR-0073 §4).
+///
+/// With no shift this is [`Routine::occurrences_in`]. An occurrence a `pause`
+/// or `skip` shift holds back is not generated, so it is never missed and
+/// never becomes a catch-up; one after `now` is reported in `held_from`.
+fn shifted_window(
+    routine: &Routine,
+    window: (Timestamp, Timestamp),
+    reader: &jiff::tz::TimeZone,
+    shifts: &[(EntityRef, sunrise_domain::Shift)],
+    now: Timestamp,
+) -> Result<ShiftedWindow, EngineError> {
+    let expand =
+        |e: sunrise_domain::ExpandError| EngineError::Invalid(format!("routine expand: {e}"));
+    let base = routine.occurrences_in(window, reader).map_err(expand)?;
+    if shifts.is_empty() {
+        return Ok(ShiftedWindow {
+            occ: base,
+            reanchored: BTreeMap::new(),
+            held_from: None,
+        });
+    }
+    let shifted = routine
+        .occurrences_under_shifts(window, reader, shifts, &routine.shift_policy)
+        .map_err(expand)?;
+    let generated: BTreeSet<&str> = shifted
+        .generate
+        .iter()
+        .map(|o| o.occurrence.key.as_str())
+        .collect();
+    let held_from = base
+        .iter()
+        .filter(|o| o.at > now && !generated.contains(o.key.as_str()))
+        .map(|o| o.at)
+        .min();
+    let mut reanchored = BTreeMap::new();
+    let mut occ = Vec::with_capacity(shifted.generate.len());
+    for g in shifted.generate {
+        if g.reanchored {
+            reanchored.insert(g.occurrence.key.clone(), g.planned_at);
+        }
+        occ.push(g.occurrence);
+    }
+    Ok(ShiftedWindow {
+        occ,
+        reanchored,
+        held_from,
+    })
 }
 
 /// The SQL predicate, over `tasks`, of an occurrence nobody has edited: every
@@ -1295,7 +1406,7 @@ pub(super) fn encode_blob_opt<T: serde::Serialize>(
     Ok(Some(bytes))
 }
 
-fn decode_blob_opt<T: serde::de::DeserializeOwned + serde::Serialize + Default>(
+pub(super) fn decode_blob_opt<T: serde::de::DeserializeOwned + serde::Serialize + Default>(
     blob: Option<Vec<u8>>,
 ) -> Result<T, EngineError> {
     match blob {
@@ -1332,7 +1443,7 @@ impl StreakStateProj {
         Self {
             grace_window_s: r.grace_window_s,
             forgiveness_disabled: !r.forgiveness_enabled,
-            streak_started_at_ms: r.streak_started_at.map(|t| t.as_millisecond()),
+            streak_started_at_ms: r.streak_started_at.map(jiff::Timestamp::as_millisecond),
             forgivenesses_in_window: r.forgivenesses_in_window,
             streak_keys: r.streak_keys.clone(),
         }
@@ -1405,7 +1516,7 @@ const ROUTINE_COLUMNS: &str = "rrule_text, timezone,
      template, skip_dates, skipped_keys, catchup_policy,
      last_completed_at_ms, last_completed_at_kind, last_completed_at_tz, last_completed_at_civil,
      paused_until_ms, paused_until_kind, paused_until_tz, paused_until_civil,
-     created_at_ms, updated_at_ms, streak_state, extra, rrule_cbor, split_from";
+     created_at_ms, updated_at_ms, streak_state, extra, rrule_cbor, split_from, shift_policy";
 
 /// One `SunriseTime`'s four columns, starting at `at`.
 fn time_at(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<Option<SunriseTime>> {
@@ -1441,6 +1552,7 @@ struct RoutineRowRaw {
     extra: Option<Vec<u8>>,
     rrule_blob: Option<Vec<u8>>,
     split_from: Option<Vec<u8>>,
+    shift_policy: String,
 }
 
 impl RoutineRowRaw {
@@ -1467,6 +1579,7 @@ impl RoutineRowRaw {
             extra: r.get(from + 30)?,
             rrule_blob: r.get(from + 31)?,
             split_from: r.get(from + 32)?,
+            shift_policy: r.get(from + 33)?,
         })
     }
 }
@@ -1515,6 +1628,7 @@ fn routine_from_row(id: &[u8; 16], v: RoutineRowRaw) -> Result<Routine, EngineEr
         split_from: v
             .split_from
             .map(|b| EntityRef::new(EntityKind::Routine, super::ids::blob16(&b))),
+        shift_policy: ShiftPolicy::from_raw(&v.shift_policy),
         unknown: decode_unknowns(v.extra),
     };
     Ok(routine.normalized())

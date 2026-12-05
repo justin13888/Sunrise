@@ -26,10 +26,14 @@ transport.
 The forcing constraint is [ADR-0021](../11-adr/0021-kynos-openapi-server.md):
 `kynos` excludes bidirectional streaming on principle, and an event stream is a
 single response body, so SSE is the only streaming shape that lands inside the
-authoritative OpenAPI document. Cursor resumption is a rename rather than new
-machinery — the relay already keeps a durable, monotonically-ordered
-`relay_frames.id` per channel and already reports a typed gap when a cursor
-falls below `relay_evicted`.
+authoritative OpenAPI document. Cursor resumption reuses existing machinery —
+the relay already keeps a durable, monotonically-ordered `relay_frames.id` and
+already reports a typed gap when a cursor falls below `relay_evicted`. That id
+is one sequence across every channel, so the `Last-Event-ID` of a session
+subscribed to several streams carries a position per stream rather than one
+number ([ADR-0023's third
+amendment](../11-adr/0023-sse-sync-transport.md#amendment-2026-11-a-resume-position-per-stream);
+the grammar is in [`wire-protocol.md`](./wire-protocol.md#connection-lifecycle)).
 
 Negotiation semantics do not move. `Hello::negotiate` in
 `crates/sunrise-wire-protocol/src/negotiation.rs` keeps its rules, its error
@@ -59,7 +63,7 @@ path would re-enter.
 
 **Keepalive is implemented, and it is a comment rather than a frame.** The
 stream emits a `:sunrise` comment every `KEEP_ALIVE_SECS` = 15 s
-(`crates/sunrise-server/src/api/sync/stream.rs:29-38#KEEP_ALIVE_SECS`, `:209-212`). The `0x0C Ping` /
+(`crates/sunrise-server/src/api/sync/stream.rs:30-39#KEEP_ALIVE_SECS`, `:209-212`). The `0x0C Ping` /
 `0x0D Pong` pair still exists in the message catalog and both sides still answer
 one, but neither sends one unprompted: a comment does the same job — stopping an
 intermediary from reaping an idle connection — with no frame type and nothing

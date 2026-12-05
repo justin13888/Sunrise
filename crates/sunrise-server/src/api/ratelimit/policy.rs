@@ -27,7 +27,7 @@ pub enum RouteGroup {
     Account,
     /// The four blob routes.
     Blob,
-    /// The five sync routes, and the three pairing rendezvous routes.
+    /// The five sync routes, and the four pairing rendezvous routes.
     Sync,
 }
 
@@ -83,17 +83,31 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
         ("GET", "/api/v1/health" | "/metrics") => Probe,
         ("GET", "/api/v1/meta") => Meta,
         ("POST", "/api/v1/accounts" | "/api/v1/devices") => Bootstrap,
+        // The `/api/v1/sync/grants` rows are the viewer grants of ADR-0074:
+        // account-level records, written rarely, and a claim is a token
+        // guess this group's budget slows.
         (
             "GET",
-            "/api/v1/accounts/me" | "/api/v1/accounts/me/recovery_blob" | "/api/v1/devices",
+            "/api/v1/accounts/me"
+            | "/api/v1/accounts/me/recovery_blob"
+            | "/api/v1/devices"
+            | "/api/v1/sync/grants",
         )
         | (
             "DELETE",
             "/api/v1/accounts/me"
             | "/api/v1/devices/{device_id}"
-            | "/api/v1/devices/by-vault-id/{vault_device_id}",
+            | "/api/v1/devices/by-vault-id/{vault_device_id}"
+            | "/api/v1/sync/grants/{grant_id}",
         )
-        | ("POST", "/api/v1/devices/push-tokens" | "/api/v1/accounts/me/delete/initiate")
+        | (
+            "POST",
+            "/api/v1/devices/push-tokens"
+            | "/api/v1/devices/by-vault-id/{vault_device_id}/reinstate"
+            | "/api/v1/accounts/me/delete/initiate"
+            | "/api/v1/sync/grants"
+            | "/api/v1/sync/grants/claim",
+        )
         | ("PUT", "/api/v1/accounts/me/recovery_blob") => Account,
         ("POST", "/api/v1/blobs/init" | "/api/v1/blobs/finalize")
         | ("PUT", "/api/v1/blobs/{upload_id}/{chunk_idx}")
@@ -114,7 +128,9 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
             // limits in `api/pairing.rs` are what bound pairing itself.
             | "/api/v1/pairing/send"
             | "/api/v1/pairing/receive"
-            | "/api/v1/pairing/abort",
+            | "/api/v1/pairing/abort"
+            // Once a pairing, and charged to code-lookup ledgers of its own.
+            | "/api/v1/pairing/resolve",
         )
         | ("GET", "/api/v1/sync/events") => Sync,
         _ => return None,
