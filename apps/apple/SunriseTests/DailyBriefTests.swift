@@ -234,18 +234,17 @@ struct BriefNotActionableHereTests {
         )
     }
 
-    /// A vault with "Lift" (hard, at the gym) and "Stretch" (soft, at the
-    /// gym), both undated inbox tasks, so both appear in the morning's triage
-    /// and the evening's backlog.
-    private func vault() async throws -> (TestVault, EntityRef) {
-        let vault = try await TestVault()
-        let made = try await vault.bridge.submit(.createPlace(draft: PlaceDraftIn(
+    /// Writes "Lift" (hard, at the gym) and "Stretch" (soft, at the gym), both
+    /// undated inbox tasks, so both appear in the morning's triage and the
+    /// evening's backlog. Returns the gym.
+    private func seed(_ bridge: CoreBridge) async throws -> EntityRef {
+        let made = try await bridge.submit(.createPlace(draft: PlaceDraftIn(
             name: "Gym", latE7: 10, lonE7: 20, radiusM: 150, addressLabel: nil
         )))
         let gym = made.entity
-        _ = try await vault.bridge.submit(.createTask(draft: draft("Lift", [atPlace(gym, .hard)])))
-        _ = try await vault.bridge.submit(.createTask(draft: draft("Stretch", [atPlace(gym, .soft)])))
-        return (vault, gym)
+        _ = try await bridge.submit(.createTask(draft: draft("Lift", [atPlace(gym, .hard)])))
+        _ = try await bridge.submit(.createTask(draft: draft("Stretch", [atPlace(gym, .soft)])))
+        return gym
     }
 
     private func rows(
@@ -259,7 +258,8 @@ struct BriefNotActionableHereTests {
 
     @Test
     func aMorningRowCarriesAViolatedHardRequirement() async throws {
-        let (vault, gym) = try await vault()
+        let vault = try await TestVault()
+        let gym = try await seed(vault.bridge)
         let model = MorningSummaryModel(bridge: vault.bridge)
         await model.refresh()
         let unknown = try rows(model.sections.first { $0.id == "triage" }, model.facets(for:))
@@ -275,7 +275,8 @@ struct BriefNotActionableHereTests {
 
     @Test
     func anEveningRowCarriesAViolatedHardRequirement() async throws {
-        let (vault, gym) = try await vault()
+        let vault = try await TestVault()
+        let gym = try await seed(vault.bridge)
         let model = EndOfDayPlanModel(bridge: vault.bridge)
         await model.refresh()
         let unknown = try rows(model.sections.first { $0.id == "backlog" }, model.facets(for:))
