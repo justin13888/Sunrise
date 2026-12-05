@@ -8,10 +8,13 @@ half of [#411](https://github.com/justin13888/Sunrise/issues/411) that
 open: two replicas that already exist, holding the same ledger, settle on
 different read bounds when the decisive revocation is an ordinary row.
 
-**Built by** [#1246](https://github.com/justin13888/Sunrise/issues/1246).
-Until it lands, the divergence stays pinned as current behaviour in
+**Built by** [#1246](https://github.com/justin13888/Sunrise/issues/1246), at
+`DOC_SCHEMA_V = 35` and migration 0060, in
+`crates/sunrise-core/src/engine/revocation_read_bound.rs`.
 `the_register_is_the_same_whichever_order_the_two_revocations_arrive`
-(`crates/sunrise-core/src/engine/tests/revocation_fold.rs`).
+(`crates/sunrise-core/src/engine/tests/revocation_fold.rs`) now asserts the two
+replicas agree once each has the other's claims, and
+`crates/sunrise-core/src/engine/tests/revocation_read_bound.rs` pins the rest.
 
 **Amends** the read-bound section of `refold_device_revocations`
 (`crates/sunrise-core/src/engine/revocation.rs`), which says no rule over the
@@ -114,6 +117,13 @@ a vault never heals, because no fold will bound C again. A bound whose device
 no live pair names is not emitted: it is either an orphan that
 `release_orphan_read_bounds` will take back, or one a withdrawal released.
 
+As built, the two cases are one rule: a fold claims every row of its own
+(`from_sponsor = 0`, `from_claim = 0`) it has not yet claimed
+(`claim_sent = 0`), so the first fold after the vault comes to require the
+feature drains the backlog and every later fold claims only what is new. The
+`basis` is the author of the ordinary register row naming the device, else of
+the newest live ordinary pair naming it.
+
 ### 3. Who is believed
 
 A replica stores every `device.read_bound` op in a ledger of its own, keyed
@@ -190,7 +200,13 @@ that requires it, following ADR-0045 §7 the way ADR-0056 §7 does for the
 withdrawal. Unlike the withdrawal, a build that parks the op loses nothing it
 had. It keeps the bound it had, and it converges when it upgrades and drains
 the parked op. So enabling the feature needs no refusal while another device
-lacks it, and no user confirmation. The feature gate is there so that a
+lacks it, and no user confirmation. As built, the replica requires the
+feature itself, through `require_if_unanimous`, at the first fold with
+something to claim, and only when every live device advertises it: a
+structural feature required over a device that lacks it would lock that
+device's entity writes, which is a cost the withdrawal accepts and this op
+does not need to. Until then nothing is claimed, and the backlog rule of §2
+claims it once the last device advertises the feature. The feature gate is there so that a
 fingerprinted schema version names the op kind, as every op kind has one. A
 new `DOC_SCHEMA_V`, fingerprint and storage migration land with the
 implementation, each taking the next number free on master when it merges.
