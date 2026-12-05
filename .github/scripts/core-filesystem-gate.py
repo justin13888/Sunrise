@@ -91,7 +91,7 @@ What checks this gate
 blind again. `.github/scripts/test_core_filesystem_gate.py` is the rest of it:
 the exit codes CI reads, asserted against real files in a temp crate, run by
 the `core-filesystem-gate-contract` job ("Core filesystem gate contract") on
-every trigger this workflow has -- and by `mise run core-filesystem-gate-test`.
+every trigger this workflow has -- and by `mise run gate-contracts`.
 """
 
 from __future__ import annotations

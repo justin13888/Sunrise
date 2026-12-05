@@ -54,7 +54,8 @@ below pin the behaviour, not the docstring, and say so at each one —
 depends on is that a gate which cannot measure anything is red rather than
 green, and that part is true.
 
-Run it with `mise run orphan-crate-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_orphan_crate_gate.py`.
 """
 
 from __future__ import annotations

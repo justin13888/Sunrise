@@ -41,7 +41,8 @@ load-bearing: an attached path dependency is a workspace member, and
 `--all-features` would turn on *its* `unchecked` feature directly, so the
 clean case could never be built.
 
-Run it with `mise run kynos-waiver-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_kynos_waiver_gate.py`.
 """
 
 from __future__ import annotations

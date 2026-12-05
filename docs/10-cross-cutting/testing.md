@@ -895,7 +895,7 @@ was scored, do not read a verdict into this" is the contract `ci.yml` and the
 gate's own printed remedies are built on, so it is asserted rather than
 described: `.github/scripts/test_mutants_gate.py` synthesises its own outcomes
 files and checks the code for every route in about a second. `mise run
-mutants-gate-test` locally, and the `Mutation gate contract` job in CI, which
+gate-contracts` locally, and the `Mutation gate contract` job in CI, which
 carries no schedule condition and so runs on every push, pull request and
 nightly alike. It is one of three such jobs — `Mutation flag gate` and `Mutation
 flag gate contract`, above under §Features, are the others — and between them

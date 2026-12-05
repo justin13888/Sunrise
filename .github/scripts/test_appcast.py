@@ -22,8 +22,8 @@ None of the three is visible to `actionlint`, and the only other way to check
 them is to publish a release and see. So they are asserted here, against the
 pure function the script is built around: files in, XML string out, no network.
 
-Run it with `python3 .github/scripts/test_appcast.py`, or through the
-`appcast-gate-test` step in `ci.yml`.
+Run it with `python3 .github/scripts/test_appcast.py`, or with every other
+contract through `mise run gate-contracts`.
 """
 
 from __future__ import annotations

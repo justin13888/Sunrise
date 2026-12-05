@@ -17,7 +17,8 @@ Fixtures are synthesised in a temp directory holding a minimal
 subprocess runs with its cwd there, so the gate's relative paths cannot reach
 the repository's own source.
 
-Run it with `mise run apply-refusal-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_apply_refusal_gate.py`.
 """
 
 from __future__ import annotations

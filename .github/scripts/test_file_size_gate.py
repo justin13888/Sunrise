@@ -33,7 +33,8 @@ looking for a file to split when somebody has just finished splitting one.
 A baseline entry can sit only a few lines above its threshold, so code 2 is
 not a theoretical branch — deleting those lines reaches it.
 
-Run it with `mise run file-size-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_file_size_gate.py`.
 """
 
 from __future__ import annotations

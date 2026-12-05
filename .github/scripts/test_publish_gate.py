@@ -32,7 +32,8 @@ What the exit codes are
 is `raise SystemExit(str)` exactly as in `orphan-crate-gate.py`. The names
 below record what a route means, the values what it does.
 
-Run it with `mise run publish-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_publish_gate.py`.
 """
 
 from __future__ import annotations

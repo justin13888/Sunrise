@@ -84,8 +84,8 @@ Exit codes
 0 clean; 1 a violation, or a span the gate could not find (a renamed function
 would otherwise make this read nothing and pass).
 
-Run it with `mise run apply-refusal`; `mise run apply-refusal-gate-test`
-asserts it can still say no.
+Run it with `mise run apply-refusal`; `test_apply_refusal_gate.py`, run by
+`mise run gate-contracts`, asserts it can still say no.
 """
 
 from __future__ import annotations
