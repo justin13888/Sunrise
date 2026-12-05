@@ -121,11 +121,12 @@ struct TaskPlaceRequirementTests {
     /// The owned constraint stops at the core's `MAX_AT_PLACE`, so a ninth
     /// place cannot make the whole save fail validation.
     @Test
-    func theOwnedConstraintStopsAtTheCoresPlaceLimit() {
+    func theOwnedConstraintStopsAtTheCoresPlaceLimit() throws {
         let full = refs(TaskPlaceRequirementModel.maxPlacesPerConstraint)
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace(Array(full.dropLast()))]))
+        let held = [atPlace(Array(full.dropLast()))]
+        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
         #expect(model.canAdd)
-        model.add(full.last!)
+        model.add(try #require(full.last))
         #expect(!model.canAdd)
         model.add(gym)
         #expect(model.edited == [atPlace(full)], "the place past the limit is not added")
@@ -163,7 +164,8 @@ struct TaskPlaceRequirementTests {
 
         var softMixed = mixed
         softMixed.severity = .soft
-        let soft = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym], .soft), softMixed]))
+        let bothSoft = [atPlace([gym], .soft), softMixed]
+        let soft = TaskPlaceRequirementModel(task: Fixture.task(constraints: bothSoft))
         #expect(!soft.isHardElsewhere)
     }
 
