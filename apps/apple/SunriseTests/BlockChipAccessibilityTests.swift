@@ -15,7 +15,7 @@ struct BlockChipAccessibilityTests {
     /// 2026-03-02 04:00 to 05:00 UTC.
     private static let startMs: Int64 = 1_772_424_000_000
     private static let endMs: Int64 = startMs + 3_600_000
-    private static let utc = TimeZone(identifier: "UTC")!
+    private static let utc = TimeZone.gmt
     private static let english = Locale(identifier: "en_US")
 
     private func label(

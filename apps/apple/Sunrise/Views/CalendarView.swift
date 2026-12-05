@@ -294,7 +294,7 @@ private struct DayColumn: View {
                         dayStartMs: dayStartMs,
                         conflicted: isConflicted(placed),
                         streamName: model.names.stream(placed.row.block.streamId),
-                        timeZone: TimeZone(identifier: model.timeZone) ?? .current,
+                        timeZone: model.timeZone,
                         open: { edit(placed.row) },
                         delete: {
                             reaching(placed.row, .delete) { reach in
@@ -507,16 +507,4 @@ private struct DayColumn: View {
                 )
             }
     }
-}
-
-/// One entry of a block's Resolve menu: the other block, and the three
-/// documented actions against it.
-struct ResolveOption: Identifiable {
-    let conflict: BlockConflict
-    let otherTitle: String
-    let keepBoth: () -> Void
-    let merge: () -> Void
-    let adjust: () -> Void
-
-    var id: String { "\(conflict.a)|\(conflict.b)" }
 }

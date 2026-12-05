@@ -9,8 +9,9 @@ struct BlockChip: View {
     /// The stream the block is filed in, by name, for the spoken label; nil
     /// where the name has not loaded.
     let streamName: String?
-    /// The grid's zone, so the spoken time range is the one the grid draws.
-    let timeZone: TimeZone
+    /// The grid's zone, by identifier, so the spoken time range is the one
+    /// the grid draws.
+    let timeZone: String
     let open: () -> Void
     let delete: () -> Void
     let resolve: [ResolveOption]
@@ -89,7 +90,7 @@ struct BlockChip: View {
                 title: placed.row.title,
                 startMs: placed.startMs,
                 endMs: placed.endMs,
-                timeZone: timeZone,
+                timeZone: TimeZone(identifier: timeZone) ?? .current,
                 stream: streamName
             )
         )
@@ -234,6 +235,18 @@ struct BlockChip: View {
 
     /// How tall the resize strip is.
     private static let resizeGrip: CGFloat = 6
+}
+
+/// One entry of a block's Resolve menu: the other block, and the three
+/// documented actions against it.
+struct ResolveOption: Identifiable {
+    let conflict: BlockConflict
+    let otherTitle: String
+    let keepBoth: () -> Void
+    let merge: () -> Void
+    let adjust: () -> Void
+
+    var id: String { "\(conflict.a)|\(conflict.b)" }
 }
 
 /// One item of the plan on screen: a ghost where it goes, a faint dashed
