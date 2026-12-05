@@ -97,7 +97,7 @@ struct TaskRowAccessibilityTests {
                     "#travel",
                     "@errands",
                     L10n.TaskRow.due(when: "tomorrow"),
-                    "30m",
+                    "30m"
                 ].joined(separator: ", ")
         )
     }
