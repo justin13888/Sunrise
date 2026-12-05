@@ -3,8 +3,8 @@ import Foundation
 /// "Here now" and the place catalogue, for the Places sheet.
 ///
 /// Every answer is the core's, read now: `here_now` for the tasks, the
-/// catalogue from `Query::Places`, and `place_requirements` for the tasks a
-/// `hard` requirement marks "not actionable here". Nothing is cached past a
+/// catalogue from `Query::Places`, and `place_requirements` for how many open
+/// tasks name each place. Nothing is cached past a
 /// refresh, because presence moves without the change feed hearing of it;
 /// ``PlaceMonitor/presenceRevision`` is what the view refreshes on.
 @MainActor
@@ -14,9 +14,6 @@ final class HereNowModel {
     private(set) var hereNow: [TaskItem] = []
     /// Every live place, by name.
     private(set) var places: [PlaceItem] = []
-    /// Tasks whose `hard` requirement is known violated: shown as "not
-    /// actionable here", never blocked.
-    private(set) var notActionableHere: Set<EntityRef> = []
     /// How many open tasks name each place.
     private(set) var taskCounts: [String: Int] = [:]
     private(set) var errorMessage: String?
@@ -38,7 +35,6 @@ final class HereNowModel {
             let requirements = try await bridge.placeRequirements()
             self.hereNow = here
             self.places = places
-            notActionableHere = Set(requirements.filter(\.notActionableHere).map(\.task))
             var counts: [String: Int] = [:]
             for requirement in requirements {
                 for place in Set(requirement.places) { counts[place, default: 0] += 1 }
