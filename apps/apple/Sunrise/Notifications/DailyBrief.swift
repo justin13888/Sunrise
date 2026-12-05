@@ -323,8 +323,10 @@ enum DailyBrief {
 
     /// The tasks whose `hard` place requirement is known not to be met here.
     ///
-    /// Advisory, as on the task lists: a read that fails shows no row as not
-    /// actionable rather than failing the brief.
+    /// The one read behind every "not actionable here" chip: the briefs and
+    /// ``TaskListModel`` both call it, so the list and a brief cannot disagree
+    /// about a row. Advisory: a read that fails shows no row as not actionable
+    /// rather than failing the screen.
     static func notActionableHere(bridge: CoreBridge) async -> Set<EntityRef> {
         Set(((try? await bridge.placeRequirements()) ?? [])
             .filter(\.notActionableHere)
