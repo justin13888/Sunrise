@@ -209,9 +209,7 @@ struct VaultWindow: View {
         }
         // Keep the File menu's two print items in step with what is on screen;
         // the menu lives in a scene that cannot see `selection`.
-        .modifier(
-            PrintMenuSync(surfaces: surfaces, destination: selection, reviewTab: review.tab)
-        )
+        .modifier(PrintMenuSync(surfaces: surfaces, destination: selection, reviewTab: review.tab))
         // A deep link, a tapped notification or ⌘⌥M asked for a screen. The
         // window is the only thing that can grant that, so it is the thing
         // that takes the request and clears it.
@@ -274,6 +272,8 @@ struct VaultWindow: View {
         .task { await undo.follow() }
         .task { await savedViews.load() }
         .task { await daySchedule.follow() }
+        // "Not actionable here" follows presence, which no change batch announces (#1349).
+        .modifier(PresenceRefresh(models: models, monitor: surfaces.places))
         .onChange(of: settings.relayURL) { Task { await startSync() } }
         .onChange(of: account.accessToken) { _, token in
             Task { await bridge.setSyncCredential(token) }

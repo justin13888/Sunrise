@@ -205,6 +205,23 @@ final class TaskListModel {
         }
     }
 
+    /// The ``PlaceMonitor/presenceRevision`` this list last re-read for. It
+    /// starts where a monitor starts, so a monitor that has not moved costs
+    /// no re-read and one that moved before the list looked still gets one.
+    private var presenceSeen = 0
+
+    /// Re-read the list because presence moved, so "not actionable here"
+    /// follows the user in and out of a required place (#1349).
+    ///
+    /// A presence change is not a vault change, so ``follow()`` never sees
+    /// it: the shell hands this the monitor's revision whenever it changes.
+    /// `nil` — no monitor — and a revision already read for do nothing.
+    func presenceChanged(to revision: Int?) async {
+        guard let revision, revision != presenceSeen else { return }
+        presenceSeen = revision
+        await refresh()
+    }
+
     func facets(for task: TaskItem) -> TaskFacets {
         TaskFacets(
             task: task,

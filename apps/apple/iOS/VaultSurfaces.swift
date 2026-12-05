@@ -109,6 +109,8 @@ extension VaultTabs {
                 .task { await surfaces.reminders?.follow() }
                 .task { await models.undo.follow() }
                 .task { await models.savedViews.load() }
+                // "Not actionable here" follows presence, as on the Mac (#1349).
+                .modifier(PresenceRefresh(models: models, monitor: surfaces.places))
                 // The focus Live Activity follows the running session, and
                 // whatever the share extension left waiting is filed into the
                 // Inbox now that a vault is open (`mobile-ios.md` §Live
