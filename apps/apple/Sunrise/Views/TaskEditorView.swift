@@ -182,6 +182,12 @@ struct TaskEditorView: View {
                         Text(Self.label(severity)).tag(severity)
                     }
                 }
+                if places.isHardElsewhere {
+                    Label(L10n.TaskEditor.placeHardElsewhere, systemImage: "info.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("taskEditor.place.hardElsewhere")
+                }
             }
             ForEach(rows) { row in
                 HStack {
@@ -211,7 +217,13 @@ struct TaskEditorView: View {
                     Button(place.name) { places.add(place.id) }
                 }
             }
+            .disabled(!places.canAdd)
             .accessibilityIdentifier("taskEditor.place.add")
+            if !places.canAdd {
+                Text(L10n.TaskEditor.placeAddLimit(count: TaskPlaceRequirementModel.maxPlacesPerConstraint))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             Text(L10n.TaskEditor.placesSection)
         } footer: {

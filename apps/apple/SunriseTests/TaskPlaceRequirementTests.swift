@@ -113,7 +113,75 @@ struct TaskPlaceRequirementTests {
         #expect(model.edited == [atPlace([gym, office], .unknown("must"))])
     }
 
+    /// `n` distinct place refs, none of them `gym` or `office`.
+    private func refs(_ count: Int) -> [EntityRef] {
+        (0..<count).map { String(format: "plc_01HZX4T7Q00000000000001%02dZ", $0) }
+    }
+
+    /// The owned constraint stops at the core's `MAX_AT_PLACE`, so a ninth
+    /// place cannot make the whole save fail validation.
+    @Test
+    func theOwnedConstraintStopsAtTheCoresPlaceLimit() {
+        let full = refs(TaskPlaceRequirementModel.maxPlacesPerConstraint)
+        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace(Array(full.dropLast()))]))
+        #expect(model.canAdd)
+        model.add(full.last!)
+        #expect(!model.canAdd)
+        model.add(gym)
+        #expect(model.edited == [atPlace(full)], "the place past the limit is not added")
+        model.remove(full[0])
+        #expect(model.canAdd, "removing one makes room again")
+    }
+
+    /// With no place-only constraint, a first place needs a constraint of its
+    /// own, which a task already at the core's `MAX_CONSTRAINTS` has no room for.
+    @Test
+    func aFirstPlaceWaitsOnTheCoresConstraintLimit() {
+        var weekday = atPlace([])
+        weekday.daysOfWeek = [.mo]
+        let held = Array(repeating: weekday, count: TaskPlaceRequirementModel.maxConstraints)
+        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
+        #expect(!model.canAdd)
+        model.add(gym)
+        #expect(model.edited == nil)
+    }
+
+    /// The core reads every place-naming constraint as one requirement, hard
+    /// when any is: a hard mixed constraint keeps the task hard whatever the
+    /// owned one's picker says, and the editor says so.
+    @Test
+    func aHardConstraintTheEditorDoesNotOwnIsReported() {
+        var mixed = atPlace([office], .hard)
+        mixed.daysOfWeek = [.sa]
+        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym], .soft), mixed]))
+        #expect(model.isHardElsewhere)
+        model.severity = .hard
+        #expect(!model.isHardElsewhere, "nothing to explain when the picker says Required")
+        model.severity = .soft
+        model.remove(office)
+        #expect(!model.isHardElsewhere, "the mixed constraint no longer names a place")
+
+        var softMixed = mixed
+        softMixed.severity = .soft
+        let soft = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym], .soft), softMixed]))
+        #expect(!soft.isHardElsewhere)
+    }
+
     // MARK: - Against a vault
+
+    /// The editor's limits are the core's: a task naming
+    /// `maxPlacesPerConstraint` places in one constraint saves, and one more
+    /// is refused.
+    @Test
+    func theEditorsPlaceLimitIsTheCores() async throws {
+        let vault = try await TestVault()
+        let limit = TaskPlaceRequirementModel.maxPlacesPerConstraint
+        let atLimit = draft("Full", constraints: [atPlace(refs(limit))])
+        _ = try await vault.bridge.submit(.createTask(draft: atLimit))
+        let past = draft("Over", constraints: [atPlace(refs(limit + 1))])
+        await #expect(throws: (any Error).self) { try await vault.bridge.submit(.createTask(draft: past)) }
+        await vault.bridge.shutdown()
+    }
 
     /// What the editor writes reaches the core as `at_place`, and a hard
     /// requirement known unmet shows "not actionable here" on its row while

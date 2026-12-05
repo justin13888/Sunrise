@@ -1356,6 +1356,13 @@ place_severity_other = "As set elsewhere"
 # The menu of places to add, and what it says when every place is added already.
 place_add = "Require a Place"
 place_add_none = "No other places. Add one in Here Now."
+# Under the disabled add menu once the task requires as many places as one
+# requirement may name. {count} is that limit.
+place_add_limit = "A task can require up to {count} places. Remove one to add another."
+# Under the requirement picker when it says "Preferred" (or a newer client's
+# severity) but another rule on the task, one that also sets a time or day,
+# requires one of these places, so the task still counts as "Required".
+place_hard_elsewhere = "Another rule on this task requires one of these places, so it stays Required."
 # A required place that no longer exists (or this vault cannot read).
 place_deleted = "Deleted place"
 # Spoken name of a required place's remove button. {place} is its name.

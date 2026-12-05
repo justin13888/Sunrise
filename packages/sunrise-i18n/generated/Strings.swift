@@ -1807,6 +1807,12 @@ enum L10n {
         static var placeAdd: String { L10n.tr("apple.task_editor.place_add") }
         /// No other places. Add one in Here Now.
         static var placeAddNone: String { L10n.tr("apple.task_editor.place_add_none") }
+        /// A task can require up to {count} places. Remove one to add another.
+        static func placeAddLimit(count: String) -> String {
+            L10n.tr("apple.task_editor.place_add_limit", count)
+        }
+        /// Another rule on this task requires one of these places, so it stays Required.
+        static var placeHardElsewhere: String { L10n.tr("apple.task_editor.place_hard_elsewhere") }
         /// Deleted place
         static var placeDeleted: String { L10n.tr("apple.task_editor.place_deleted") }
         /// Remove {place}

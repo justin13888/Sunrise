@@ -30,6 +30,15 @@ struct RequiredPlaceRow: Identifiable, Equatable {
 ///
 /// A value, like ``TaskEditorFields``, so a save is testable without a window.
 struct TaskPlaceRequirementModel {
+    /// The most places one `at_place` may name: the core's `MAX_AT_PLACE`
+    /// (`crates/sunrise-domain/src/constraint/mod.rs`). A save naming more
+    /// fails validation and loses the sheet's other edits, so the editor
+    /// stops adding at it.
+    static let maxPlacesPerConstraint = 8
+    /// The most constraints one task may carry: the core's `MAX_CONSTRAINTS`.
+    /// A first place needs a constraint of its own, so it waits on this.
+    static let maxConstraints = 16
+
     /// What the task held when the editor opened.
     private let seed: [Constraint]
     /// The list as edited.
@@ -100,10 +109,34 @@ struct TaskPlaceRequirementModel {
     /// Whether the task names any place this editor can set the severity of.
     var hasOwnedPlaces: Bool { owned != nil }
 
+    /// Whether the requirement is `hard` whatever the picker says: the core
+    /// reads a task's places as one requirement, `hard` when any constraint
+    /// naming a place is (`TaskPlaceReq::of` in
+    /// `crates/sunrise-domain/src/place.rs`). So a `hard` constraint this
+    /// editor does not own — one that also sets a time window, say — keeps
+    /// the task "not actionable here" while the picker says "Preferred".
+    var isHardElsewhere: Bool {
+        guard severity != .hard else { return false }
+        return constraints.indices.contains { index in
+            index != owned
+                && !constraints[index].atPlace.isEmpty
+                && constraints[index].severity == .hard
+        }
+    }
+
+    /// Whether ``add(_:)`` has room for another place: the owned constraint
+    /// is below ``maxPlacesPerConstraint``, or there is none yet and the task
+    /// is below ``maxConstraints``.
+    var canAdd: Bool {
+        if let owned { return constraints[owned].atPlace.count < Self.maxPlacesPerConstraint }
+        return constraints.count < Self.maxConstraints
+    }
+
     /// Require `place` too. Any one of the owned constraint's places
-    /// satisfies it, so this widens where the task can be done.
+    /// satisfies it, so this widens where the task can be done. Does nothing
+    /// once ``canAdd`` is false, rather than write a list the core refuses.
     mutating func add(_ place: EntityRef) {
-        guard !constraints.contains(where: { $0.atPlace.contains(place) }) else { return }
+        guard canAdd, !constraints.contains(where: { $0.atPlace.contains(place) }) else { return }
         if let owned {
             constraints[owned].atPlace.append(place)
         } else {

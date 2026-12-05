@@ -13523,6 +13523,17 @@
         }
       }
     },
+    "apple.task_editor.place_add_limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task can require up to %1$@ places. Remove one to add another."
+          }
+        }
+      }
+    },
     "apple.task_editor.place_add_none": {
       "extractionState": "manual",
       "localizations": {
@@ -13552,6 +13563,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Required"
+          }
+        }
+      }
+    },
+    "apple.task_editor.place_hard_elsewhere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another rule on this task requires one of these places, so it stays Required."
           }
         }
       }
