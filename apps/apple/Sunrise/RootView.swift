@@ -57,6 +57,15 @@ struct RootView: View {
                             // vault switch has to start a new one rather than
                             // inherit the old one's.
                             await surfaces.startRoutineTimer()
+                            // Places, last: after the scheduler has read the
+                            // catalog policy an arrival is posted under. Does
+                            // nothing until the user opts in on this device;
+                            // opted in, it asks the OS for every region's
+                            // state, which is how presence is rebuilt, then
+                            // re-selects as the vault changes, for as long as
+                            // this vault is the open one.
+                            await surfaces.places?.start()
+                            await surfaces.places?.follow()
                         }
                         // A share link's accept sheet, over the open vault on
                         // either platform. Here rather than with `onOpenURL`

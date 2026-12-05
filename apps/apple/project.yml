@@ -300,6 +300,26 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: >-
           Sunrise uses the camera only to scan the pairing code another of
           your devices shows. Nothing it sees is stored or sent.
+        # Location, for places (ADR-0051 §3), under the same two gates as the
+        # camera: the hardened runtime's `personal-information.location`,
+        # merged into Debug by this setting and written out in
+        # `macOS/Sunrise.entitlements` for Release, and a purpose string, or
+        # the prompt never appears. Asked only after "Remind me when I'm
+        # here" or "Use My Current Location". The iOS target carries the
+        # same words.
+        ENABLE_RESOURCE_ACCESS_LOCATION: YES
+        INFOPLIST_KEY_NSLocationUsageDescription: >-
+          Sunrise lets the system watch the places you add, to show the tasks
+          for where you are. Where you are never leaves this device and is
+          never stored.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: >-
+          Sunrise lets the system watch the places you add, to show the tasks
+          for where you are. Where you are never leaves this device and is
+          never stored.
+        INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription: >-
+          Sunrise lets the system watch the places you add, to show the tasks
+          for where you are. Where you are never leaves this device and is
+          never stored.
       # `keychain-access-groups`, which is what the data-protection keychain
       # needs — the one that makes the vault root's `ThisDeviceOnly` class mean
       # something on the Mac — on **Release only**.
@@ -502,6 +522,19 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: >-
           Sunrise uses the camera only to scan the pairing code another of
           your devices shows. Nothing it sees is stored or sent.
+        # Region monitoring for places (ADR-0051 §3), asked for only after
+        # "Remind me when I'm here" or "Use My Current Location". Always is
+        # what lets a region enter reach the app in the background; no
+        # `location` background mode, because region monitoring needs none.
+        # The macOS target carries the same words.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: >-
+          Sunrise lets the system watch the places you add, to show the tasks
+          for where you are. Where you are never leaves this device and is
+          never stored.
+        INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription: >-
+          Sunrise lets the system watch the places you add, to show the tasks
+          for where you are. Where you are never leaves this device and is
+          never stored.
       # Which APNs gateway the token belongs to. A development-signed build
       # gets sandbox tokens, a distribution-signed one production tokens, and
       # the relay's `[push.apns]` table has to name the same one.

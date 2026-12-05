@@ -1994,6 +1994,81 @@ enum L10n {
         static var dropConfirm: String { L10n.tr("apple.triage.drop_confirm") }
     }
 
+    enum Places {
+        /// Here Now
+        static var title: String { L10n.tr("apple.places.title") }
+        /// Tasks for here
+        static var hereNowHeader: String { L10n.tr("apple.places.here_now_header") }
+        /// No open task needs the place you are at.
+        static var hereNowEmpty: String { L10n.tr("apple.places.here_now_empty") }
+        /// Places
+        static var placesHeader: String { L10n.tr("apple.places.places_header") }
+        /// No places yet. Add one, then require it on a task.
+        static var placesEmpty: String { L10n.tr("apple.places.places_empty") }
+        /// {count, plural, =0 {No tasks} one {# task} other {# tasks}}
+        static func taskCount(count: Int) -> String {
+            L10n.tr("apple.places.task_count", count)
+        }
+        /// Not actionable here
+        static var notActionable: String { L10n.tr("apple.places.not_actionable") }
+        /// Remind me when I'm here
+        static var optIn: String { L10n.tr("apple.places.opt_in") }
+        /// Sunrise asks for location access, then lets the system watch your places. Where you are never leaves this device and is never stored.
+        static var optInCaption: String { L10n.tr("apple.places.opt_in_caption") }
+        /// Waiting for location access.
+        static var awaiting: String { L10n.tr("apple.places.awaiting") }
+        /// Location access is off, so place requirements show as unknown. Turn it on for Sunrise in the system's privacy settings to use places.
+        static var refused: String { L10n.tr("apple.places.refused") }
+        /// This device cannot watch places, so place requirements show as unknown.
+        static var unavailable: String { L10n.tr("apple.places.unavailable") }
+        /// {count, plural, =0 {Watching no places yet} one {Watching # place} other {Watching # places}}
+        static func monitoring(count: Int) -> String {
+            L10n.tr("apple.places.monitoring", count)
+        }
+        /// Stop watching
+        static var stop: String { L10n.tr("apple.places.stop") }
+        /// Add Place
+        static var add: String { L10n.tr("apple.places.add") }
+        /// Edit Place
+        static var edit: String { L10n.tr("apple.places.edit") }
+        /// Delete Place
+        static var delete: String { L10n.tr("apple.places.delete") }
+        /// Delete {place}?
+        static func deleteConfirm(place: String) -> String {
+            L10n.tr("apple.places.delete_confirm", place)
+        }
+        /// Tasks that require it keep it, and it reads as unknown for them.
+        static var deleteMessage: String { L10n.tr("apple.places.delete_message") }
+        /// Name
+        static var name: String { L10n.tr("apple.places.name") }
+        /// Label
+        static var label: String { L10n.tr("apple.places.label") }
+        /// Shown with the place. Sunrise never looks up an address from the point.
+        static var labelCaption: String { L10n.tr("apple.places.label_caption") }
+        /// Search for a place
+        static var search: String { L10n.tr("apple.places.search") }
+        /// Search
+        static var searchButton: String { L10n.tr("apple.places.search_button") }
+        /// Use My Current Location
+        static var useCurrentLocation: String { L10n.tr("apple.places.use_current_location") }
+        /// No location is available. Pick the point on the map instead.
+        static var noLocation: String { L10n.tr("apple.places.no_location") }
+        /// Click or tap the map to put the place there.
+        static var mapHint: String { L10n.tr("apple.places.map_hint") }
+        /// Radius: {metres} m
+        static func radius(metres: String) -> String {
+            L10n.tr("apple.places.radius", metres)
+        }
+        /// At {place}
+        static func arrivalTitle(place: String) -> String {
+            L10n.tr("apple.places.arrival_title", place)
+        }
+        /// {count, plural, one {# task for here} other {# tasks for here}}
+        static func arrivalBody(count: Int) -> String {
+            L10n.tr("apple.places.arrival_body", count)
+        }
+    }
+
     enum Attachments {
         /// Attachments
         static var title: String { L10n.tr("apple.attachments.title") }

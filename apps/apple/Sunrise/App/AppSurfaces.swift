@@ -62,6 +62,8 @@ final class AppSurfaces {
     /// same reason the menu bar is: there is nothing to remind anyone about
     /// until there is something to read it from.
     private(set) var reminders: ReminderScheduler?
+    /// The place region manager (ADR-0051 §3), rebuilt with every vault, like the schedule.
+    private(set) var places: PlaceMonitor?
 
     /// What reports the OS time zone to the open vault. Absent until a vault
     /// opens, and rebuilt with every vault, like the reminder schedule: the
@@ -129,7 +131,7 @@ final class AppSurfaces {
     private(set) var pendingCommand: AppAction?
 
     /// A link asked for a sheet (``DeepLink/sheet``): Settings, from a sync or security notification,
-    /// or the triage queue. Taken and cleared like ``pendingDestination``, by the shell that presents it.
+    /// the triage queue, or Here Now. Taken and cleared like ``pendingDestination``, by the shell that presents it.
     private(set) var pendingSheet: DeepLink.Sheet?
     /// A share link, for the accept sheet over an open vault; one window takes it (``ShareInviteInbox/take()``).
     var shareInbox = ShareInviteInbox()
@@ -206,6 +208,10 @@ final class AppSurfaces {
             // A tapped notification arrives outside every view, so it is the
             // one route that may have no window to land in.
             self?.open(link, raisingAWindow: true)
+        }
+        // Idle until the user opts in; the scheduler posts an arrival only when its switch is on.
+        places = PlaceMonitor(bridge: bridge, monitor: SystemRegionMonitor()) { [weak self] arrival in
+            await self?.reminders?.postPlaceArrival(arrival)
         }
         // Not awaited: `attach` cannot, and the windows watch what each read changes.
         _Concurrency.Task { [notifications] in await notifications.bind(to: bridge) }
@@ -393,16 +399,10 @@ final class AppSurfaces {
 
     /// Make sure something is on screen to receive ``pendingDestination``.
     ///
-    /// SwiftUI can only open a `WindowGroup` window from inside a view —
-    /// `openWindow` is an `@Environment` value — and a notification tap
-    /// arrives outside every one. Handing the link back to LaunchServices is
-    /// the supported way round it: the OS delivers it to this app's
-    /// `WindowGroup`, which opens a window to receive it, and the `onOpenURL`
-    /// on `RootView` finds the destination already set.
-    ///
-    /// Not recursive, by construction: `onOpenURL` calls ``open(_:)`` without
-    /// this flag, and the check below short-circuits once a window exists
-    /// anyway.
+    /// SwiftUI opens a `WindowGroup` window only from inside a view, and a
+    /// notification tap arrives outside every one, so the link goes back to
+    /// LaunchServices, which opens a window whose `onOpenURL` finds the
+    /// destination already set. Not recursive: `onOpenURL` omits the flag.
     private func raiseWindow(for link: DeepLink) {
         #if os(macOS)
         let app = NSApplication.shared
@@ -413,11 +413,8 @@ final class AppSurfaces {
         guard !hasWindow, let url = link.url else { return }
         Platform.openExternal(url)
         #endif
-        // Nothing to do on iOS. There is exactly one scene and the system has
-        // already brought it forward — a notification tap *is* the app being
-        // launched or resumed, so by the time this runs there is always
-        // somewhere for ``pendingDestination`` to land. The macOS problem this
-        // solves (a tap arriving with every window closed) cannot occur.
+        // Nothing to do on iOS: its one scene is already forward when a tap
+        // launches or resumes the app, so there is always somewhere to land.
     }
 
     /// The window has taken the pending destination; stop offering it.
@@ -489,6 +486,8 @@ final class AppSurfaces {
         menuBar = nil
         reminders?.stopObservingTimeChanges()
         reminders = nil
+        places?.stop()
+        places = nil
         notifications.unbind()
         keyboard.unbind()
         ical = nil

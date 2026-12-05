@@ -41,6 +41,7 @@ struct VaultWindow: View {
     @State private var deviceID = ""
     @State private var showingSettings = false
     @State private var showingTriage = false
+    @State private var showingPlaces = false
 
     // The keyboard. One selection and one set of row sheets for the whole
     // window, shared by Today, a stream, Search and the command palette — so
@@ -111,10 +112,14 @@ struct VaultWindow: View {
                     .accessibilityIdentifier("triage.open")
             }
             ToolbarItem(placement: .primaryAction) {
+                Button(L10n.Places.title, systemImage: "mappin.and.ellipse") { showingPlaces = true }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button(L10n.Mac.settings, systemImage: "gearshape") { showingSettings = true }
             }
         }
         .sheet(isPresented: $showingTriage) { TriageSheet(model: models.triage) }
+        .sheet(isPresented: $showingPlaces) { HereNowSheet(bridge: bridge, monitor: surfaces.places) }
         .sheet(isPresented: $savingView) {
             SaveViewSheet(
                 name: $newViewName,
@@ -224,6 +229,7 @@ struct VaultWindow: View {
             switch sheet {
             case .settings: showingSettings = true
             case .triage: showingTriage = true
+            case .places: showingPlaces = true
             }
         }
         // …and which *thing* on that screen. Taken separately because it is a

@@ -1476,6 +1476,53 @@ drop_title = "{count, plural, one {Drop # task?} other {Drop # tasks?}}"
 drop_reason = "Reason (optional)"
 drop_confirm = "Drop"
 
+[apple.places]
+# The Places sheet's title, the Mac toolbar button and the iOS overflow menu
+# item that open it. "Here now" is the list of tasks the place the user is at
+# satisfies.
+title = "Here Now"
+# Its two sections: the tasks satisfied here, and every place the user entered.
+here_now_header = "Tasks for here"
+here_now_empty = "No open task needs the place you are at."
+places_header = "Places"
+places_empty = "No places yet. Add one, then require it on a task."
+# How many open tasks name a place, under its name.
+task_count = "{count, plural, =0 {No tasks} one {# task} other {# tasks}}"
+# A task whose hard place requirement is known not to be met where the user is.
+# It never blocks anything; it only says so.
+not_actionable = "Not actionable here"
+# The opt-in. Location permission is asked only after this button.
+opt_in = "Remind me when I'm here"
+opt_in_caption = "Sunrise asks for location access, then lets the system watch your places. Where you are never leaves this device and is never stored."
+# The states after opting in.
+awaiting = "Waiting for location access."
+refused = "Location access is off, so place requirements show as unknown. Turn it on for Sunrise in the system's privacy settings to use places."
+unavailable = "This device cannot watch places, so place requirements show as unknown."
+monitoring = "{count, plural, =0 {Watching no places yet} one {Watching # place} other {Watching # places}}"
+stop = "Stop watching"
+# The editor's buttons and title.
+add = "Add Place"
+edit = "Edit Place"
+delete = "Delete Place"
+# The confirmation before a delete. {place} is its name.
+delete_confirm = "Delete {place}?"
+delete_message = "Tasks that require it keep it, and it reads as unknown for them."
+# The editor's fields.
+name = "Name"
+label = "Label"
+label_caption = "Shown with the place. Sunrise never looks up an address from the point."
+search = "Search for a place"
+search_button = "Search"
+use_current_location = "Use My Current Location"
+no_location = "No location is available. Pick the point on the map instead."
+map_hint = "Click or tap the map to put the place there."
+# The radius control. {metres} is a whole number.
+radius = "Radius: {metres} m"
+# The place_arrival notification: its title names the place, its body the one
+# task, or how many there are.
+arrival_title = "At {place}"
+arrival_body = "{count, plural, one {# task for here} other {# tasks for here}}"
+
 [apple.attachments]
 title = "Attachments"
 empty_title = "No attachments"
