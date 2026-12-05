@@ -135,7 +135,7 @@ What checks this gate
 
 `.github/scripts/test_file_size_gate.py`, run by the `file-size-gate-contract`
 job ("File size gate contract") on every trigger this workflow has, and by
-`mise run file-size-gate-test`. It synthesises packages in a temp directory and
+`mise run gate-contracts`. It synthesises packages in a temp directory and
 asserts each exit code above: `new_violations`, `stale` and `missing`, which
 until that file existed nothing asserted, and the scope partition -- a crate in
 neither table, a crate in both, and an `UNGATED` entry whose crate is gone.

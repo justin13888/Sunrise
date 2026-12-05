@@ -31,7 +31,8 @@ requires plus whatever the case is about. Every subprocess runs with its cwd
 inside that directory, so the gate's relative `CRATE_SRC` cannot resolve to
 the repository's own source even if a case forgets to arrange one.
 
-Run it with `mise run core-filesystem-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_core_filesystem_gate.py`.
 """
 
 from __future__ import annotations

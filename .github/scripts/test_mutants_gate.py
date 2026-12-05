@@ -33,7 +33,8 @@ inside the temp directory, so the gate's default relative `--baseline`
 cannot resolve to the repository's own floors even if a case forgets to
 pass one. `test_default_baseline_is_relative_to_cwd` pins that.
 
-Run it with `mise run mutants-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_mutants_gate.py`.
 """
 
 from __future__ import annotations

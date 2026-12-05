@@ -92,7 +92,8 @@ way and are just as bad: `--output out/run#3 --all-features` was red on a
 correct tree, and `./ci/wrap.sh --tag v1#2 cargo mutants -p x` was not
 recognised as an invocation at all.
 
-Run it with `mise run mutants-flags-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_mutants_flags_gate.py`.
 """
 
 from __future__ import annotations

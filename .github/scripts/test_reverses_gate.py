@@ -20,7 +20,7 @@ Each case runs the gate as a subprocess, either on a body file or on a
 synthesised event payload through `GITHUB_EVENT_PATH`, the two ways it reads a
 body.
 
-Run it with `mise run reverses-gate-test`, or directly:
+Run it with `mise run gate-contracts`, or directly:
 `python3 .github/scripts/test_reverses_gate.py`.
 """
 

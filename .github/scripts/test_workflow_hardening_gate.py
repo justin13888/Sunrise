@@ -49,7 +49,8 @@ own workflows — that is what the `workflow-hardening` job in ci.yml is for. A
 contract test that also did would go red for a dependabot bump rather than for
 a change to the contract.
 
-Run it with `mise run workflow-hardening-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_workflow_hardening_gate.py`.
 """
 
 from __future__ import annotations

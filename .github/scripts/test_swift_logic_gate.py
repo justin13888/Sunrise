@@ -15,7 +15,8 @@ lists — so the logic under test is the shipped logic, read from the shipped
 file at run time. `ShippedList` then runs the gate unmodified against a tree
 built from the entries it declares.
 
-Run it with `mise run swift-logic-gate-test`, or directly.
+Run it with `mise run gate-contracts`, or directly:
+`python3 .github/scripts/test_swift_logic_gate.py`.
 """
 
 from __future__ import annotations
