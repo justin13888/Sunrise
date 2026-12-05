@@ -9,8 +9,9 @@ privacy argument and the alternatives are
 [ADR-0051](../11-adr/0051-places.md). Implementation is tracked in [#339](https://github.com/justin13888/Sunrise/issues/339).
 
 > **Implemented so far** ([#339](https://github.com/justin13888/Sunrise/issues/339),
-> [#1128](https://github.com/justin13888/Sunrise/issues/1128)): everything but
-> the clients.
+> [#1128](https://github.com/justin13888/Sunrise/issues/1128),
+> [#1129](https://github.com/justin13888/Sunrise/issues/1129)): the core, and
+> the Apple apps but for requiring a place from a task.
 >
 > - `crates/sunrise-domain/src/place.rs` holds `PlaceId`, `Place` (the vault
 >   record) with §Validation
@@ -36,9 +37,12 @@ privacy argument and the alternatives are
 >   live places, and `DeletePlace` forgets the deleted place. The bindings
 >   expose all of them with the same names
 >   (`crates/sunrise-core-bindings/src/places.rs`).
-> - Not yet: search does not index places, and the Apple opt-in flow, region
->   manager and view
->   ([#1129](https://github.com/justin13888/Sunrise/issues/1129)).
+> - The Apple apps ([#1129](https://github.com/justin13888/Sunrise/issues/1129)):
+>   the opt-in and region manager (`apps/apple/Sunrise/Places/PlaceMonitor.swift`
+>   over `CLLocationManager`), the Place editor, the Here Now sheet and
+>   `place_arrival`.
+> - Not yet: search does not index places, and no Apple task editor can
+>   require a place ([#1347](https://github.com/justin13888/Sunrise/issues/1347)).
 
 ## Fields
 
