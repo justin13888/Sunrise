@@ -41,8 +41,18 @@ struct TaskFacets: Equatable {
     /// How many times this has been pushed out. Shown from the second
     /// deferral, where it stops being noise and starts being a pattern.
     let deferrals: Int64
+    /// A `hard` place requirement known not to be met where the user is
+    /// (`TaskPlaceStatusItem.notActionableHere`). Said on the row; it never
+    /// blocks a write, and an unknown evaluation never sets it.
+    let notActionableHere: Bool
 
-    init(task: TaskItem, nowMs: UInt64, timeZone: String, names: NameBook) {
+    init(
+        task: TaskItem,
+        nowMs: UInt64,
+        timeZone: String,
+        names: NameBook,
+        notActionableHere: Bool = false
+    ) {
         id = task.id
         title = task.title
         isDone = task.state == .done || task.state == .cancelled
@@ -63,6 +73,7 @@ struct TaskFacets: Equatable {
         constraints = summary.isEmpty ? nil : summary
         isBlocked = !task.blockedBy.isEmpty
         deferrals = task.deferredCount
+        self.notActionableHere = notActionableHere
     }
 }
 

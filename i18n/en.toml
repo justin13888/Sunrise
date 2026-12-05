@@ -1343,6 +1343,30 @@ estimate = "Estimate"
 estimate_none = "none"
 has_deadline = "Has a deadline"
 due = "Due"
+# The Places section: the places a task requires, any one of which satisfies
+# it, and how strongly. "Required" makes the task "not actionable here" away
+# from them; "Preferred" only ranks it lower. Neither blocks anything.
+places_section = "Places"
+places_footer = "Any one of these places satisfies the task."
+place_severity = "Requirement"
+place_hard = "Required"
+place_soft = "Preferred"
+# A severity a newer client wrote, offered as itself so saving keeps it.
+place_severity_other = "As set elsewhere"
+# The menu of places to add, and what it says when every place is added already.
+place_add = "Require a Place"
+place_add_none = "No other places. Add one in Here Now."
+# Under the disabled add menu once the task requires as many places as one
+# requirement may name. {count} is that limit.
+place_add_limit = "A task can require up to {count} places. Remove one to add another."
+# Under the requirement picker when it says "Preferred" (or a newer client's
+# severity) but another rule on the task, one that also sets a time or day,
+# requires one of these places, so the task still counts as "Required".
+place_hard_elsewhere = "Another rule on this task requires one of these places, so it stays Required."
+# A required place that no longer exists (or this vault cannot read).
+place_deleted = "Deleted place"
+# Spoken name of a required place's remove button. {place} is its name.
+place_remove = "Remove {place}"
 
 [apple.task_row]
 # Spoken name of the completion button on a done task.
