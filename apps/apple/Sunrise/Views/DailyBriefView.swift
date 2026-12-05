@@ -14,12 +14,14 @@ struct DailyBriefBody: View {
     let symbol: String
     let errorMessage: String?
     let bridge: CoreBridge
-    /// The three facts a row's facets are built from. Passed as values rather
-    /// than as a closure back into the model, so the whole strip is resolved
-    /// once per refresh and two rows cannot disagree about what "today" is.
+    /// The facts a row's facets are built from. Passed as values rather than
+    /// as a closure back into the model, so the whole strip is resolved once
+    /// per refresh and two rows cannot disagree about what "today" is.
     let nowMs: UInt64
     let timeZone: String
     let names: NameBook
+    /// The tasks whose `hard` place requirement is known not to be met here.
+    let notActionableHere: Set<EntityRef>
     let complete: (TaskItem) async -> Void
     let snooze: (TaskItem, SnoozeSpan) async -> Void
     let apply: (TaskEdit, TaskItem) async -> Void
@@ -80,7 +82,10 @@ struct DailyBriefBody: View {
 
     private func row(_ task: TaskItem) -> some View {
         TaskRowView(
-            facets: TaskFacets(task: task, nowMs: nowMs, timeZone: timeZone, names: names),
+            facets: DailyBrief.facets(
+                for: task, nowMs: nowMs, timeZone: timeZone, names: names,
+                notActionableHere: notActionableHere
+            ),
             complete: { await complete(task) },
             edit: { editing = task }
         )
@@ -125,6 +130,7 @@ struct MorningSummaryView: View {
             nowMs: model.nowMs,
             timeZone: model.timeZone,
             names: model.names,
+            notActionableHere: model.notActionableHere,
             complete: { await model.complete($0) },
             snooze: { await model.snooze($0, $1) },
             apply: { await model.apply($0, to: $1) },
@@ -156,6 +162,7 @@ struct EndOfDayPlanView: View {
             nowMs: model.nowMs,
             timeZone: model.timeZone,
             names: model.names,
+            notActionableHere: model.notActionableHere,
             complete: { await model.complete($0) },
             snooze: { await model.snooze($0, $1) },
             apply: { await model.apply($0, to: $1) },

@@ -214,6 +214,87 @@ struct EndOfDayPlanModelTests {
     }
 }
 
+/// The "not actionable here" row status on the two briefs, as the task lists
+/// show it: a `hard` place requirement known unmet sets it; a soft one, and an
+/// unknown one, do not.
+@MainActor
+struct BriefNotActionableHereTests {
+    private func atPlace(_ place: EntityRef, _ severity: ConstraintSeverity) -> Constraint {
+        Constraint(
+            timeOfDay: nil, daysOfWeek: [], dateRange: nil,
+            severity: severity, atPlace: [place], extra: nil
+        )
+    }
+
+    private func draft(_ title: String, _ constraints: [Constraint]) -> TaskDraftIn {
+        TaskDraftIn(
+            title: title, body: nil, streamId: nil, contexts: [], priority: nil,
+            energy: nil, estimatedDurationS: nil, scheduledAt: nil, dueAt: nil,
+            schedulingConstraints: constraints, assignee: nil, reminderLeadS: nil
+        )
+    }
+
+    /// A vault with "Lift" (hard, at the gym) and "Stretch" (soft, at the
+    /// gym), both undated inbox tasks, so both appear in the morning's triage
+    /// and the evening's backlog.
+    private func vault() async throws -> (TestVault, EntityRef) {
+        let vault = try await TestVault()
+        let made = try await vault.bridge.submit(.createPlace(draft: PlaceDraftIn(
+            name: "Gym", latE7: 10, lonE7: 20, radiusM: 150, addressLabel: nil
+        )))
+        let gym = made.entity
+        _ = try await vault.bridge.submit(.createTask(draft: draft("Lift", [atPlace(gym, .hard)])))
+        _ = try await vault.bridge.submit(.createTask(draft: draft("Stretch", [atPlace(gym, .soft)])))
+        return (vault, gym)
+    }
+
+    private func rows(
+        _ section: BriefSection?, _ facets: (TaskItem) -> TaskFacets
+    ) throws -> [String: Bool] {
+        let section = try #require(section)
+        return Dictionary(uniqueKeysWithValues: section.tasks.map {
+            ($0.title, facets($0).notActionableHere)
+        })
+    }
+
+    @Test
+    func aMorningRowCarriesAViolatedHardRequirement() async throws {
+        let (vault, gym) = try await vault()
+        let model = MorningSummaryModel(bridge: vault.bridge)
+        await model.refresh()
+        let unknown = try rows(model.sections.first { $0.id == "triage" }, model.facets(for:))
+        #expect(unknown == ["Lift": false, "Stretch": false], "unknown is never shown as a violation")
+
+        try await vault.bridge.onPlacePresence(gym, present: false)
+        await model.refresh()
+        let away = try rows(model.sections.first { $0.id == "triage" }, model.facets(for:))
+        #expect(away["Lift"] == true)
+        #expect(away["Stretch"] == false, "a soft requirement only ranks lower")
+        await vault.bridge.shutdown()
+    }
+
+    @Test
+    func anEveningRowCarriesAViolatedHardRequirement() async throws {
+        let (vault, gym) = try await vault()
+        let model = EndOfDayPlanModel(bridge: vault.bridge)
+        await model.refresh()
+        let unknown = try rows(model.sections.first { $0.id == "backlog" }, model.facets(for:))
+        #expect(unknown == ["Lift": false, "Stretch": false], "unknown is never shown as a violation")
+
+        try await vault.bridge.onPlacePresence(gym, present: false)
+        await model.refresh()
+        let away = try rows(model.sections.first { $0.id == "backlog" }, model.facets(for:))
+        #expect(away["Lift"] == true)
+        #expect(away["Stretch"] == false, "a soft requirement only ranks lower")
+
+        try await vault.bridge.onPlacePresence(gym, present: true)
+        await model.refresh()
+        let here = try rows(model.sections.first { $0.id == "backlog" }, model.facets(for:))
+        #expect(here.values.allSatisfy { !$0 })
+        await vault.bridge.shutdown()
+    }
+}
+
 /// Both briefs are reachable without ever allowing a notification.
 struct BriefDestinationTests {
     @Test
