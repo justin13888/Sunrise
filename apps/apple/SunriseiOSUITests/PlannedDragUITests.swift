@@ -76,10 +76,13 @@ final class PlannedDragUITests: SunriseUITestCase {
         activate(field, named: "the draft sheet's title field")
         field.typeText(title)
         activate(app.buttons["Add block"], named: "the draft sheet's Add block")
-        XCTAssertTrue(
-            app.staticTexts[title].appears(within: 10),
-            "\(title) reached the grid"
-        )
+        // By the label's title rather than a static text of it: on iOS a
+        // block is one element whose label is "title, time range, stream"
+        // (`BlockChip.spokenLabel`), so its title is no element of its own.
+        let block = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "\(title), "))
+            .firstMatch
+        XCTAssertTrue(block.appears(within: 10), "\(title) reached the grid")
     }
 
     /// The overflow menu, from Browse, where the phone keeps Undo.

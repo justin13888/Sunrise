@@ -1303,6 +1303,22 @@ enum L10n {
         static var blockFlexible: String { L10n.tr("apple.calendar.block_flexible") }
         /// Repeats
         static var blockRepeats: String { L10n.tr("apple.calendar.block_repeats") }
+        /// Move earlier
+        static var actionEarlier: String { L10n.tr("apple.calendar.action_earlier") }
+        /// Move later
+        static var actionLater: String { L10n.tr("apple.calendar.action_later") }
+        /// End earlier
+        static var actionShorter: String { L10n.tr("apple.calendar.action_shorter") }
+        /// End later
+        static var actionLonger: String { L10n.tr("apple.calendar.action_longer") }
+        /// Move to the day before
+        static var actionPreviousDay: String { L10n.tr("apple.calendar.action_previous_day") }
+        /// Move to the day after
+        static var actionNextDay: String { L10n.tr("apple.calendar.action_next_day") }
+        /// Apply plan
+        static var actionCommit: String { L10n.tr("apple.calendar.action_commit") }
+        /// Discard plan
+        static var actionCancel: String { L10n.tr("apple.calendar.action_cancel") }
         /// A repeating block cannot be merged. Adjust its times instead.
         static var noteMergeRepeating: String { L10n.tr("apple.calendar.note_merge_repeating") }
     }
