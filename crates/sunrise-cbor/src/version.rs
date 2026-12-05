@@ -707,7 +707,13 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// which starts with one empty-blob row meaning "any Stream" where the log
 /// already holds a grant. No row is otherwise rewritten and no projection
 /// moves.
-pub const STORAGE_V: u16 = 58;
+///
+/// `59` is migration `0059_shared_stream_pending_by_envelope.sql` (#1346):
+/// `shared_stream_pending` is rebuilt keyed by the envelope's bytes as well
+/// as the device and `seq` it claims, so an unverified envelope no longer
+/// shadows another that claims the same ones. Every waiting row is copied as
+/// it is; no projection moves.
+pub const STORAGE_V: u16 = 59;
 
 #[cfg(test)]
 mod tests;
