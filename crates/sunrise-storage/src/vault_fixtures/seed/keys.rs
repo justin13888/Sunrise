@@ -274,6 +274,19 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
+        // 0060 (ADR-0077): the laptop's claim that its own fold bounded the
+        // retired device, on the strength of its own revocation above.
+        table: "device_read_bound_claims",
+        values: &[
+            ("sender", B(&DEVICE_LAPTOP)),
+            ("device_id", B(&DEVICE_RETIRED)),
+            ("basis", B(&DEVICE_LAPTOP)),
+            ("op_hlc_ms", I(RETIRED_AT_MS)),
+            ("op_hlc_logical", I(3)),
+            ("recorded_at_ms", I(RETIRED_AT_MS + 2)),
+        ],
+    },
+    SeedRow {
         table: "stream_key_senders",
         values: &[
             ("stream_id", B(&STREAM_ALPHA)),

@@ -336,7 +336,15 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// recipient that reads only that Stream. They need no feature: the
 /// account's own replicas store nothing from either, and a v33 build parks
 /// them at no cost to itself. The floor does not move.
-pub const DOC_SCHEMA_V: u16 = 34;
+///
+/// `35` adds the control family `DeviceReadBound` (ADR-0077, #1246): a
+/// replica's claim that its own revocation fold bounded a device's reads,
+/// from one ordinary revocation pair, which a receiver believes while the
+/// sender has no revoker and the pair is live in its own ledger. Its feature,
+/// the structural `core.read_bound`, names it, and the op is emitted only into
+/// a vault that requires it. A v34 build parks it and keeps the bound it had.
+/// Every v1..v34 payload shape is unchanged, so the floor does not move.
+pub const DOC_SCHEMA_V: u16 = 35;
 
 mod fingerprint;
 #[cfg(test)]
@@ -713,7 +721,13 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// as the device and `seq` it claims, so an unverified envelope no longer
 /// shadows another that claims the same ones. Every waiting row is copied as
 /// it is; no projection moves.
-pub const STORAGE_V: u16 = 59;
+///
+/// `60` is migration `0060_device_read_bound_claims.sql` (#1246, ADR-0077):
+/// `device_read_bound_claims`, the ledger of `device_read_bound` ops, which
+/// starts empty, and two columns on `device_read_bounds`, `from_claim` and
+/// `claim_sent`, both 0 on every existing row. No row is otherwise rewritten
+/// and no projection moves.
+pub const STORAGE_V: u16 = 60;
 
 #[cfg(test)]
 mod tests;

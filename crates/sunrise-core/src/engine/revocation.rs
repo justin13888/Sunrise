@@ -25,9 +25,11 @@
 //!   and `CommandResult::revocation_gated` in [`Engine::revoke_device`] below.
 //! - **"Is this device read-bounded?"** — `device_read_bounds`, via
 //!   [`Engine::is_read_bounded`]. A ratchet: written by the fold's upsert
-//!   (`INSERT ... ON CONFLICT(device_id) DO UPDATE SET from_sponsor = 0`) and,
-//!   once at pairing, by [`adopt_sponsor_read_bounds`]; never deleted for a
-//!   device with a cert here. It has
+//!   (`INSERT ... ON CONFLICT(device_id) DO UPDATE SET from_sponsor = 0,
+//!   from_claim = 0`), by the claims the fold believes
+//!   ([`super::revocation_read_bound`]) and, once at pairing, by
+//!   [`adopt_sponsor_read_bounds`]; never deleted for a device with a cert
+//!   here but by a withdrawal (ADR-0056 §4). It has
 //!   to be monotone or it is not a bound; it gates all four key sites —
 //!   `emit_key_envelopes`' anti-join and `backfill_key_envelopes`' early
 //!   return in [`super::oplog`], the survivor roster `rotate_identity` builds
@@ -45,8 +47,9 @@
 //!   ([`adopt_sponsor_read_bounds`]), so it starts where its sponsor stands
 //!   rather than as the weakest replica
 //!   ([#282](https://github.com/justin13888/Sunrise/issues/282));
-//!   [#1167](https://github.com/justin13888/Sunrise/issues/1167) holds the half
-//!   between replicas that already exist, for a revocation nobody signed.
+//!   for replicas that already exist and a revocation nobody signed, each
+//!   claims what its own fold bounded (ADR-0077,
+//!   [#1246](https://github.com/justin13888/Sunrise/issues/1246)).
 //!
 //! They were one table until `migrations/0028_device_read_bounds.sql`, and
 //! while they were, an ordinary unwind released the read bound: the device
@@ -54,6 +57,7 @@
 //! held epoch of every stream.
 
 use super::revocation_authority::{RevokeAuthority, IDENTITY};
+use super::revocation_read_bound::{bound_from_claims, OrdinaryPairs};
 use super::revocation_withdraw::{pair_heads, release_withdrawn_read_bounds};
 use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::{hex_bytes, hex_short};
@@ -1154,6 +1158,8 @@ impl Engine {
         // Every device a live pair names, gated or not: condition (b) of the
         // read-bound release below.
         let live_named: BTreeSet<Vec<u8>> = rows.iter().map(|r| r.revoked.clone()).collect();
+        // The live ordinary pairs, which the read-bound claims read (ADR-0077).
+        let ordinary = OrdinaryPairs::of(&rows);
 
         // Who has revoked whom, over the **whole ledger** — every revoker and
         // not only the one currently winning the register, and every row and
@@ -1453,13 +1459,17 @@ impl Engine {
         // ([`adopt_sponsor_read_bounds`], #282), where it used to start empty
         // and meet every op late.
         //
-        // What is not closed is two replicas that already exist. No rule over
-        // the ledger alone can close it: the honest ledger above and a revoked
+        // Two replicas that already exist are not closed by the ledger. No rule
+        // over it alone can close them: the honest ledger above and a revoked
         // device back-dating `X -> V` below its own cut are the same rows with
         // the names changed, so a rule that bounds C also lets a revoked device
         // bound any honest device. Closing it needs information the ledger
-        // does not carry. A holder's signature (ADR-0058, #411) supplies it, and
-        // [#1167](https://github.com/justin13888/Sunrise/issues/1167) holds the rest.
+        // does not carry. A holder's signature (ADR-0058, #411) supplies it for
+        // an authority row; for an ordinary one, the replica that bounded C
+        // says so in a `device.read_bound` claim, and a replica believes the
+        // claim of a sender nothing revokes while the pair it names is live
+        // (ADR-0077, #1246, `super::revocation_read_bound`). A believed claim
+        // writes a row marked `from_claim`, which this upsert makes its own.
         //
         // A device the discount pass rehabilitates reads `current` in the
         // device list while receiving no keys; that asymmetry is real, and
@@ -1478,12 +1488,13 @@ impl Engine {
             let mut bound = tx.prepare(
                 "INSERT INTO device_read_bounds (device_id, first_bound_at_ms)
                  VALUES (?1, ?2)
-                 ON CONFLICT(device_id) DO UPDATE SET from_sponsor = 0",
+                 ON CONFLICT(device_id) DO UPDATE SET from_sponsor = 0, from_claim = 0",
             )?;
             for (device_id, row) in &register {
                 bound.execute(params![device_id, row.recorded_at_ms])?;
             }
         }
+        bound_from_claims(tx, &ordinary, &revokers)?;
         tx.execute("DELETE FROM device_revocations", [])?;
         {
             let mut insert = tx.prepare(
@@ -1505,6 +1516,7 @@ impl Engine {
             }
         }
         release_withdrawn_read_bounds(tx, &withdrawn, &register, &live_named, &revokers)?;
+        self.claim_read_bounds(tx, &ordinary, &register, &authority_named, &revokers)?;
         Ok(skipped)
     }
 

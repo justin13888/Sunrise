@@ -25,6 +25,7 @@ use crate::bytes::hex_short;
 use crate::commands::CommandResult;
 use crate::control_op::Recipient;
 use crate::events::DomainEvent;
+use crate::feature::READ_BOUND_FEATURE;
 use crate::inner_op::{decode_inner_op, encode_inner_op, InnerOp, InnerOpError, OpEffect};
 use crate::keychain::{EnvelopeRecipient, KeySource};
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -846,14 +847,32 @@ impl Engine {
             InnerOp::DeviceRevokeWithdrawByIdentity(p) => {
                 self.apply_device_revoke_withdraw(tx, p, sender, hlc, now_ms)
             }
+            InnerOp::DeviceReadBound(p) => {
+                self.apply_device_read_bound(tx, p, sender, hlc, now_ms)?;
+                Ok(Vec::new())
+            }
             // The feature folds (ADR-0045 §7). Neither refuses: a malformed id
             // is skipped and logged, and the rest of the op still counts.
+            //
+            // Either can open the way for this replica's read-bound claims
+            // (ADR-0077 §2): the vault coming to require `core.read_bound`, or
+            // the last current device to lack it advertising it. The fold
+            // claims what it may, so it runs again when one of those lands.
             InnerOp::VaultRequires(p) => {
+                let was = self.vault_requires(tx, READ_BOUND_FEATURE)?;
                 Self::apply_vault_requires(tx, p, now_ms)?;
+                if !was && self.vault_requires(tx, READ_BOUND_FEATURE)? {
+                    self.refold_device_revocations(tx)?;
+                }
                 Ok(Vec::new())
             }
             InnerOp::DeviceFeatures(p) => {
                 Self::apply_device_features(tx, p, sender, hlc, now_ms)?;
+                if p.features.iter().any(|f| f == READ_BOUND_FEATURE)
+                    && !self.vault_requires(tx, READ_BOUND_FEATURE)?
+                {
+                    self.refold_device_revocations(tx)?;
+                }
                 Ok(Vec::new())
             }
             // Kept as it came; the share fold decides what it counts for.

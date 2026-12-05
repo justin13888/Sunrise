@@ -108,6 +108,10 @@ pub const REVOKE_WITHDRAW_FEATURE: &str = "core.revoke_withdraw";
 /// revocation only in a vault that requires it.
 pub const REVOKE_WITHDRAW_AUTHORITY_FEATURE: &str = "core.revoke_withdraw_authority";
 
+/// The id of the feature that carries read-bound claims (ADR-0077 §7): a
+/// replica says what its own fold bounded only in a vault that requires it.
+pub const READ_BOUND_FEATURE: &str = "core.read_bound";
+
 /// Every feature this build supports.
 pub static FEATURES: &[Feature] = &[
     // The vault's Preferences entity (ADR-0050, issue #337). It has no op
@@ -329,6 +333,19 @@ pub static FEATURES: &[Feature] = &[
         field_op_kinds: &[],
         retyped: &[],
         since: 31,
+    },
+    // A replica's claim that its own fold bounded a device (ADR-0077, issue
+    // #1246). A build that parks it keeps the bound it had, so nothing is
+    // refused or confirmed for it; but the feature is structural, so a build
+    // that lacks it may write no entity, and the fold requires it only once
+    // every other current device advertises it (§7).
+    Feature {
+        id: READ_BOUND_FEATURE,
+        op_kinds: &["DeviceReadBound"],
+        fields: &[],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 35,
     },
 ];
 

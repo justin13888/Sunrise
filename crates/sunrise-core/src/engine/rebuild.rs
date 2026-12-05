@@ -199,6 +199,7 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("device_revocations", Source),
         ("device_revoke_ops", Source),
         ("device_read_bounds", Source),
+        ("device_read_bound_claims", Source),
         ("relay_revocation_intents", Source),
         ("relay_reinstatement_intents", Source),
         ("vault_required_features", Source),

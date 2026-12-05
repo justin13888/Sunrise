@@ -88,6 +88,7 @@ mod review;
 mod revocation;
 mod revocation_authority;
 mod revocation_ledger;
+mod revocation_read_bound;
 mod revocation_withdraw;
 mod routine;
 mod saved_view;
