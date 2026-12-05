@@ -207,6 +207,52 @@ struct PlaceMonitorTests {
         await vault.bridge.shutdown()
     }
 
+    /// Two vault windows on macOS each hold a monitor over the same OS
+    /// regions and the same defaults. An opt-out in the newer one must hold
+    /// in the older, whose change loop keeps running.
+    @Test
+    func anOptOutInAnotherMonitorHoldsInThisOne() async throws {
+        let vault = try await TestVault()
+        let (defaults, name) = scratchDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: name) }
+        let gym = try await place("Gym", in: vault)
+        _ = try await task("Stretch", at: [gym], in: vault)
+        let fake = FakeRegionMonitor(access: .always)
+        let older = PlaceMonitor(bridge: vault.bridge, monitor: fake, defaults: defaults)
+        await older.optIn()
+        let newer = PlaceMonitor(bridge: vault.bridge, monitor: fake, defaults: defaults)
+        #expect(newer.isOptedIn)
+
+        await newer.optOut()
+        await older.reconcile()
+        await older.handle(.entered(gym))
+
+        #expect(fake.monitored.isEmpty, "the older monitor registers nothing again")
+        #expect(try await vault.bridge.evaluatePlace([gym]) == .unknown, "nor reports presence")
+        #expect(older.state == .off)
+        await vault.bridge.shutdown()
+    }
+
+    /// When-in-use, granted earlier by "use my current location", is asked
+    /// to become Always on the opt-in, and the regions go in at once.
+    @Test
+    func theOptInFromWhenInUseAsksForAlwaysAndRegisters() async throws {
+        let vault = try await TestVault()
+        let (defaults, name) = scratchDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: name) }
+        let gym = try await place("Gym", in: vault)
+        _ = try await task("Stretch", at: [gym], in: vault)
+        let fake = FakeRegionMonitor(access: .whenInUse)
+        let monitor = PlaceMonitor(bridge: vault.bridge, monitor: fake, defaults: defaults)
+
+        await monitor.optIn()
+
+        #expect(fake.accessRequests == 1)
+        #expect(fake.places == [gym])
+        #expect(monitor.state == .monitoring(1))
+        await vault.bridge.shutdown()
+    }
+
     @Test
     func deletingAPlaceStopsItsRegion() async throws {
         let vault = try await TestVault()

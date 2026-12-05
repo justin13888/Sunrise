@@ -58,7 +58,11 @@ final class PlaceMonitor {
     /// The `UserDefaults` key the opt-in is kept under.
     static let optInKey = "places.monitoring.optedIn"
 
-    /// Whether the user asked for place monitoring on this device.
+    /// Whether the user asked for place monitoring on this device, as last
+    /// read from `defaults`. Every entry point that may register a region
+    /// or report presence reads it again (``syncOptIn()``): on macOS each
+    /// vault window builds its own monitor, and an opt-out in one must hold
+    /// in the others too.
     private(set) var isOptedIn: Bool
     /// The authorization as last read.
     private(set) var access: LocationAccess
@@ -113,6 +117,7 @@ final class PlaceMonitor {
             _Concurrency.Task { await self.handle(event) }
         }
         access = monitor.access
+        syncOptIn()
         guard isOptedIn else { return }
         if access.isRefused {
             await bridge.clearPlacePresence()
@@ -135,6 +140,7 @@ final class PlaceMonitor {
     func follow(debounce: Duration = ReminderScheduler.changeDebounce) async {
         for await batch in await bridge.changes() {
             guard !batch.isClosed else { return }
+            syncOptIn()
             guard isOptedIn else { continue }
             try? await _Concurrency.Task.sleep(for: debounce)
             await reconcile()
@@ -145,13 +151,24 @@ final class PlaceMonitor {
     /// "Remind me when I'm here": the explicit act that may ask for
     /// permission. Asking again after a refusal is the system's to refuse,
     /// so a refused state only records the choice.
+    ///
+    /// When-in-use access, granted earlier through the Place editor's "use my
+    /// current location", is asked to become Always too: on iOS a region
+    /// enter reaches a suspended app only with Always. The regions are
+    /// registered at once all the same, because when-in-use already lets
+    /// them report while the app is open.
     func optIn() async {
         isOptedIn = true
         defaults.set(true, forKey: Self.optInKey)
         access = monitor.access
-        if access == .notDetermined {
+        switch access {
+        case .notDetermined:
             monitor.requestAccess()
             return
+        case .whenInUse:
+            monitor.requestAccess()
+        case .denied, .restricted, .always:
+            break
         }
         await reconcile()
     }
@@ -176,6 +193,7 @@ final class PlaceMonitor {
     /// as a new region: its presence is forgotten until the state answer
     /// arrives.
     func reconcile() async {
+        syncOptIn()
         guard isOptedIn, access.allowsMonitoring, monitor.isAvailable else { return }
         let near = monitor.approximatePosition
         let wanted: [MonitoredRegion]
@@ -255,6 +273,7 @@ final class PlaceMonitor {
             await accessChanged(to: now)
             return
         }
+        syncOptIn()
         guard isOptedIn else { return }
         switch event {
         case .access:
@@ -276,6 +295,7 @@ final class PlaceMonitor {
     private func accessChanged(to now: LocationAccess) async {
         let before = access
         access = now
+        syncOptIn()
         guard isOptedIn, now != before else { return }
         if now.isRefused {
             monitoredCount = 0
@@ -298,6 +318,16 @@ final class PlaceMonitor {
         guard place.hasPrefix("plc_") else { return }
         try? await bridge.forgetPlacePresence(place)
         presenceChanged()
+    }
+
+    /// Read the opt-in again, so a choice another monitor recorded holds
+    /// here too. An opt-out seen this way zeroes the count this instance
+    /// shows; the monitor that took it already dropped the regions.
+    private func syncOptIn() {
+        let stored = defaults.bool(forKey: Self.optInKey)
+        guard stored != isOptedIn else { return }
+        isOptedIn = stored
+        if !stored { monitoredCount = 0 }
     }
 
     private func presenceChanged() {
