@@ -134,6 +134,31 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         }
     }
 
+    /// A calendar block reads its title, its time range and its stream, and
+    /// the grid with a block on it passes the audit too. The block is the
+    /// harness's weekly series (`-sunrise-ui-test-weekly-block`): "Studio
+    /// hours", 04:00 to 05:00 on the wall clock, today.
+    ///
+    /// XCUITest has no query for an element's custom actions, so the move
+    /// and resize actions are pinned in `BlockChipAccessibilityTests`, and
+    /// what they do is the planning keys' path `PlannedDragTests` covers.
+    func testACalendarBlockReadsTitleTimeAndStream() throws {
+        relaunch(adding: ["-sunrise-ui-test-weekly-block"])
+        createVault()
+        open("calendar")
+        let chip = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'calendar-block' AND label BEGINSWITH 'Studio hours, '")
+        ).firstMatch
+        XCTAssertTrue(chip.appears(within: 15), "the block is one element named by its title first")
+        XCTAssertTrue(chip.label.contains("4:00"), "the label says when the block runs: \(chip.label)")
+        XCTAssertEqual(
+            chip.label.components(separatedBy: ", ").count,
+            3,
+            "the label is title, time range and stream: \(chip.label)"
+        )
+        try audit("Calendar with a block")
+    }
+
     // MARK: - Helpers
 
     /// Select a sidebar row and wait until it is the selection, so the audit

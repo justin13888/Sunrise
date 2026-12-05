@@ -77,7 +77,11 @@ Accessibility is a baseline, not a feature. Every release passes the checks in t
 
 ### The Apple audit
 
-`apps/apple/SunriseUITests/AccessibilityAuditUITests.swift` runs XCUITest's `performAccessibilityAudit()` over every issue type on ten macOS screens: Onboarding, Pairing, Today, Inbox, Search, Calendar, Focus, a stream, the task editor and Settings. A screen fails once and lists all of its issues. The same file asserts names VoiceOver reads: a task row's completion button names its task, and the toolbar's icon buttons and the fixed sidebar rows have a name.
+`apps/apple/SunriseUITests/AccessibilityAuditUITests.swift` runs XCUITest's `performAccessibilityAudit()` over every issue type on ten macOS screens: Onboarding, Pairing, Today, Inbox, Search, Calendar, Focus, a stream, the task editor and Settings, and over the calendar again with a block on it. A screen fails once and lists all of its issues. The same file asserts names VoiceOver reads: a task row's completion button names its task, the toolbar's icon buttons and the fixed sidebar rows have a name, and a calendar block reads its title, time range and stream.
+
+A calendar block (`apps/apple/Sunrise/Views/BlockChip.swift`) is one element whose label is its title, its time range in the grid's zone and its stream, and whose value says whether it is fixed or flexible and whether it repeats. Every planning key is an accessibility action on it, on the Mac and on iOS: Move earlier, Move later, End earlier, End later, Move to the day before, Move to the day after, Apply plan and Discard plan. An action is the key's own press, so it previews through `plan_preview` with ghosts and a spoken summary exactly as the key and the drag do, and nothing is written until Apply plan. XCUITest cannot read an element's custom actions, so `apps/apple/SunriseTests/BlockChipAccessibilityTests.swift` pins that every planning key has a named action, and the label's parts.
+
+Reduce Motion is honoured wherever the app animates: every animation goes through `Motion` in `apps/apple/Sunrise/Design/Tokens.swift`, which returns no animation when `accessibilityReduceMotion` is on. The calendar grid does not animate.
 
 What it does not cover yet:
 
@@ -85,7 +89,7 @@ What it does not cover yet:
 - **It is not a pull-request gate.** The macOS UI test target is compiled on every `mise run macos-app` but skipped there. It runs under `mise run macos-uitest`, which needs developer mode and the one-time automation grant for Xcode Helper.
 - **No iOS twin.** `mise run ios-app` runs the iOS UI tests on every build, so an audit there waits until the fixes it would demand have landed.
 - **A task row's label and actions.** Only the completion button's name is asserted. A task row is not one accessibility element and has no custom actions: Complete, Defer, Schedule and Move live only in the context menu, the swipe actions and the list's keys (`apps/apple/Sunrise/Views/TaskListView.swift`), and `apps/apple/Sunrise` has no `accessibilityAction` at all. Building them is a change to the row, not to this test, and goes to #1348 with the assertion that reads them.
-- **Not yet asserted:** a calendar block's label and its move and resize actions, Dynamic Type at `accessibility5`, Reduce Motion and the keyboard-only walk. These are checked by hand with the [checklist template](../../qa/a11y-checklist-template.md) until tests exist for them.
+- **Not yet asserted:** Dynamic Type at `accessibility5`, Reduce Motion and the keyboard-only walk. These are checked by hand with the [checklist template](../../qa/a11y-checklist-template.md) until tests exist for them. A calendar block's height is its duration, so at the largest sizes its title is cut to the lines that fit; VoiceOver reads its full label, and the block editor shows the title whole.
 
 ## Reduced-functionality fallbacks
 

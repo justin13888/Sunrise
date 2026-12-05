@@ -2388,6 +2388,94 @@
         }
       }
     },
+    "apple.calendar.action_cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard plan"
+          }
+        }
+      }
+    },
+    "apple.calendar.action_commit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply plan"
+          }
+        }
+      }
+    },
+    "apple.calendar.action_earlier": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move earlier"
+          }
+        }
+      }
+    },
+    "apple.calendar.action_later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move later"
+          }
+        }
+      }
+    },
+    "apple.calendar.action_longer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End later"
+          }
+        }
+      }
+    },
+    "apple.calendar.action_next_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to the day after"
+          }
+        }
+      }
+    },
+    "apple.calendar.action_previous_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to the day before"
+          }
+        }
+      }
+    },
+    "apple.calendar.action_shorter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End earlier"
+          }
+        }
+      }
+    },
     "apple.calendar.adjust_times": {
       "extractionState": "manual",
       "localizations": {

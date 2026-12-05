@@ -6,6 +6,11 @@ struct BlockChip: View {
     let width: CGFloat
     let dayStartMs: Int64
     let conflicted: Bool
+    /// The stream the block is filed in, by name, for the spoken label; nil
+    /// where the name has not loaded.
+    let streamName: String?
+    /// The grid's zone, so the spoken time range is the one the grid draws.
+    let timeZone: TimeZone
     let open: () -> Void
     let delete: () -> Void
     let resolve: [ResolveOption]
@@ -78,6 +83,16 @@ struct BlockChip: View {
         .opacity(offset == 0 && stretch == 0 && !isMoving ? 1 : DropHighlight.ghostOpacity)
         .onTapGesture(perform: open)
         .gesture(moveGesture)
+        .accessibilityElement(children: Self.childrenBehavior)
+        .accessibilityLabel(
+            Self.spokenLabel(
+                title: placed.row.title,
+                startMs: placed.startMs,
+                endMs: placed.endMs,
+                timeZone: timeZone,
+                stream: streamName
+            )
+        )
         .accessibilityIdentifier("calendar-block")
         .accessibilityValue(kindDescription)
         .accessibilityHint(planningHint)
@@ -98,6 +113,42 @@ struct BlockChip: View {
             Divider()
             Button(L10n.Action.delete, role: .destructive, action: delete)
         }
+    }
+
+    /// What VoiceOver reads for a block: its title, when it runs and the
+    /// stream it is filed in — "Studio hours, 4:00 – 5:00 AM, Work". The time
+    /// range is the grid's, in the grid's zone; a stream whose name has not
+    /// loaded is left out rather than read as an id.
+    static func spokenLabel(
+        title: String?,
+        startMs: Int64,
+        endMs: Int64,
+        timeZone: TimeZone,
+        stream: String?,
+        locale: Locale = .current
+    ) -> String {
+        let formatter = DateIntervalFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        let range = formatter.string(
+            from: Date(timeIntervalSince1970: Double(startMs) / 1000),
+            to: Date(timeIntervalSince1970: Double(endMs) / 1000)
+        )
+        let named = title.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.Calendar.untitledBlock
+        return ([named, range] + [stream].compactMap { $0 }).joined(separator: ", ")
+    }
+
+    /// The chip is one element VoiceOver lands on and reads as a whole. On
+    /// the Mac it still contains the bind grip, a control of its own; iOS has
+    /// no grip, so the chip folds its text into the one element.
+    private static var childrenBehavior: AccessibilityChildBehavior {
+        #if os(macOS)
+        .contain
+        #else
+        .combine
+        #endif
     }
 
     /// What the solid or dashed edge and the glyphs say, for a reader that
@@ -311,15 +362,33 @@ struct PlanDecisionBanner: View {
 /// The planning keys on a block (``Keymap/planning``): the block takes
 /// keyboard focus, and a press it holds is handed to `handle`.
 ///
-/// The Mac only, as the keyboard path of a pointer drag. On iOS the chip
-/// stays a plain tap target: making it focusable there changes what a tap
-/// does on a phone, which has no keys to press.
+/// The keys are the Mac's only, as the keyboard path of a pointer drag. On
+/// iOS the chip stays a plain tap target: making it focusable there changes
+/// what a tap does on a phone, which has no keys to press.
+///
+/// Every planning key is also an accessibility action, on both platforms,
+/// for a reader who can neither drag nor press it: VoiceOver's actions
+/// rotor, Voice Control and Switch Control. An action is the key's own
+/// press handed to `handle`, so it previews through `plan_preview` exactly
+/// as the key does, and nothing is written until Apply plan
+/// (`docs/08-features/planner.md` §Client contract).
 struct PlanningKeys: ViewModifier {
     var focus: FocusState<String?>.Binding
     let id: String
     let handle: (KeyChord) -> Bool
 
     func body(content: Content) -> some View {
+        keyed(content)
+            .accessibilityActions {
+                ForEach(Keymap.planning.indices, id: \.self) { index in
+                    let binding = Keymap.planning[index]
+                    Button(binding.key.spokenName) { _ = handle(binding.chord) }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func keyed(_ content: Content) -> some View {
         #if os(macOS)
         content
             .focusable()
@@ -330,6 +399,22 @@ struct PlanningKeys: ViewModifier {
         #else
         content
         #endif
+    }
+}
+
+extension PlanKey {
+    /// The key's name as an accessibility action on a block.
+    var spokenName: String {
+        switch self {
+        case .earlier: L10n.Calendar.actionEarlier
+        case .later: L10n.Calendar.actionLater
+        case .shorter: L10n.Calendar.actionShorter
+        case .longer: L10n.Calendar.actionLonger
+        case .previousDay: L10n.Calendar.actionPreviousDay
+        case .nextDay: L10n.Calendar.actionNextDay
+        case .commit: L10n.Calendar.actionCommit
+        case .cancel: L10n.Calendar.actionCancel
+        }
     }
 }
 

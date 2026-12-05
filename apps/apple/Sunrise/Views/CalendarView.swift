@@ -293,6 +293,8 @@ private struct DayColumn: View {
                         width: track.blockWidth,
                         dayStartMs: dayStartMs,
                         conflicted: isConflicted(placed),
+                        streamName: model.names.stream(placed.row.block.streamId),
+                        timeZone: TimeZone(identifier: model.timeZone) ?? .current,
                         open: { edit(placed.row) },
                         delete: {
                             reaching(placed.row, .delete) { reach in

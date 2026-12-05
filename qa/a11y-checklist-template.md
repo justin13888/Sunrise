@@ -45,7 +45,9 @@ What each column checks:
 - **VoiceOver names and order:** every control is announced with a name that
   says what it does, and the reading order matches the visual order. A task row
   reads its title, its state and its actions. A calendar block reads its title,
-  time range and stream.
+  time range and stream, and its actions rotor moves it earlier and later,
+  ends it earlier and later, moves it a day either way, and applies or
+  discards the plan those preview.
 - **Keyboard only:** with the pointer untouched, every control is reachable,
   the focus ring is visible on each one, and Tab moves in visual order.
 - **Largest text size:** at the largest accessibility size (iOS `accessibility5`,
