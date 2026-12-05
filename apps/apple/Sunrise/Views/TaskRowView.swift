@@ -21,6 +21,12 @@ struct TaskRowView: View {
     /// drag's payload until the drop, so a list that previews what dropping
     /// would do (Upcoming) learns what is being dragged here.
     var onDrag: (() -> Void)?
+    /// What the row offers as accessibility actions, on the Mac (#1352).
+    /// Given, the row is one element: its title as the label, its state and
+    /// chips as the value, and these actions in place of its completion
+    /// button. `nil` leaves its parts separate elements, as the daily brief
+    /// draws them.
+    var actions: TaskRowActions?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.searchHighlights) private var highlights
@@ -86,12 +92,7 @@ struct TaskRowView: View {
             Spacer(minLength: 0)
         }
         .contentShape(.rect)
-        // The enclosing `List` draws the highlight, so the cursor is visible
-        // without a background of our own. What it does *not* do is say so out
-        // loud, and a multi-selection made with `Space` has to reach VoiceOver
-        // as a selection rather than as an unexplained tick.
-        .accessibilityAddTraits(isTicked || isCursor ? [.isSelected] : [])
-        .accessibilityValue(isTicked ? L10n.TaskRow.selected : "")
+        .modifier(rowElement)
         .onTapGesture(count: 2, perform: edit)
         // Dragged onto the calendar grid, a task is planned for the time it is
         // dropped at.
@@ -110,9 +111,19 @@ struct TaskRowView: View {
         return facets.id
     }
 
+    private var rowElement: TaskRowElement {
+        TaskRowElement(
+            title: facets.title,
+            value: Self.spokenValue(facets, isTicked: isTicked),
+            isSelected: isTicked || isCursor,
+            isTicked: isTicked,
+            actions: actions
+        )
+    }
+
     @ViewBuilder
     private var facetLine: some View {
-        let chips = chipTexts
+        let chips = Self.chips(facets)
         if !chips.isEmpty {
             HStack(spacing: 8) {
                 ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
@@ -124,12 +135,26 @@ struct TaskRowView: View {
         }
     }
 
-    private struct Chip {
+    struct Chip: Equatable {
         let text: String
         var isLate = false
     }
 
-    private var chipTexts: [Chip] {
+    /// What the row's one accessibility element reads after its title: the
+    /// state the row draws as marks — the multi-selection tick, the check,
+    /// the priority badge, the waiting icon — then every chip, in the order
+    /// they are drawn. Empty for an open task with nothing on it.
+    nonisolated static func spokenValue(_ facets: TaskFacets, isTicked: Bool) -> String {
+        var parts: [String] = []
+        if isTicked { parts.append(L10n.TaskRow.selected) }
+        if facets.isDone { parts.append(L10n.TaskRow.completed) }
+        if let priority = facets.priority { parts.append(L10n.TaskRow.priority(priority: Int(priority))) }
+        if facets.isBlocked { parts.append(L10n.TaskRow.waiting) }
+        parts.append(contentsOf: chips(facets).map(\.text))
+        return parts.joined(separator: ", ")
+    }
+
+    nonisolated static func chips(_ facets: TaskFacets) -> [Chip] {
         var chips: [Chip] = []
         // First, and drawn like a late date: it is the one fact on the row
         // about where the user is now. It blocks nothing.
@@ -151,5 +176,92 @@ struct TaskRowView: View {
             chips.append(Chip(text: L10n.TaskRow.deferred(count: Int(facets.deferrals))))
         }
         return chips
+    }
+}
+
+/// An accessibility action on a task row (#1352): a `rowMenu` entry, for a
+/// VoiceOver, Voice Control or Switch Control user who cannot open the menu.
+/// The list runs each through the same handler as its menu entry.
+enum TaskRowAction: Hashable, CaseIterable {
+    case complete
+    case reopen
+    case deferTomorrow
+    case schedule
+    case move
+
+    /// What a row offers, in the menu's order. A done or cancelled task is
+    /// reopened where an open one is completed, as the menu swaps the two.
+    /// Every one writes the task, so a vault whose edit gate locks tasks
+    /// offers none: the menu disables them, and an action list has no
+    /// disabled entry to show instead.
+    static func offered(isDone: Bool, editable: Bool) -> [TaskRowAction] {
+        guard editable else { return [] }
+        return [isDone ? .reopen : .complete, .deferTomorrow, .schedule, .move]
+    }
+
+    /// The action's name in the actions rotor.
+    var spokenName: String {
+        switch self {
+        case .complete: L10n.TaskRow.actionComplete
+        case .reopen: L10n.TaskRow.actionReopen
+        case .deferTomorrow: L10n.TaskRow.actionDefer
+        case .schedule: L10n.TaskRow.actionSchedule
+        case .move: L10n.TaskRow.actionMove
+        }
+    }
+}
+
+/// The actions a row offers, and what runs one.
+struct TaskRowActions {
+    let offered: [TaskRowAction]
+    let perform: (TaskRowAction) -> Void
+}
+
+/// How a row reaches accessibility.
+///
+/// On the Mac, a row given actions is one element, so VoiceOver stops on it
+/// once rather than on its title, each chip and its completion button in
+/// turn. It keeps the static-text role its title had, so a query for the
+/// title still finds the row. Its completion button is folded into it, and
+/// completing is the row's Complete action instead.
+///
+/// Elsewhere, and for a row with no actions, the parts stay separate. In
+/// every case the enclosing `List` draws the cursor's highlight but does not
+/// say so out loud, and a multi-selection made with `Space` has to reach
+/// VoiceOver as a selection rather than as an unexplained tick.
+private struct TaskRowElement: ViewModifier {
+    let title: String
+    let value: String
+    let isSelected: Bool
+    let isTicked: Bool
+    let actions: TaskRowActions?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        if let actions {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(title)
+                .accessibilityValue(value)
+                .accessibilityAddTraits(isSelected ? [.isStaticText, .isSelected] : [.isStaticText])
+                .accessibilityIdentifier("task-row")
+                .accessibilityActions {
+                    ForEach(actions.offered, id: \.self) { action in
+                        Button(action.spokenName) { actions.perform(action) }
+                    }
+                }
+        } else {
+            separate(content)
+        }
+        #else
+        separate(content)
+        #endif
+    }
+
+    private func separate(_ content: Content) -> some View {
+        content
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            .accessibilityValue(isTicked ? L10n.TaskRow.selected : "")
     }
 }

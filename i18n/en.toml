@@ -1384,13 +1384,15 @@ place_deleted = "Deleted place"
 place_remove = "Remove {place}"
 
 [apple.task_row]
-# Spoken name of the completion button on a done task.
+# Spoken name of the completion button on a done task, and the first word of a
+# done or cancelled row's spoken state.
 completed = "Completed"
 # Spoken name of the completion button. {title} is the task's title.
 complete = "Complete “{title}”"
 # Spoken form of the !N priority badge.
 priority = "Priority {priority, number}"
-# Tooltip on the icon of a task blocked by another.
+# Tooltip on the icon of a task blocked by another, also read as part of the
+# row's spoken state.
 waiting = "Waiting on another task"
 # Spoken state of a row ticked into a multi-selection.
 selected = "Selected"
@@ -1398,6 +1400,15 @@ selected = "Selected"
 due = "due {when}"
 # Row chip: how many times the task was deferred. Keep it very short.
 deferred = "{count, plural, one {deferred #×} other {deferred #×}}"
+# The actions VoiceOver, Voice Control and Switch Control offer on a task row:
+# the row's context-menu entries, for a reader who cannot open the menu. No
+# trailing ellipsis or key: Schedule and Move open their sheet as the menu
+# does, and the action list prints no shortcut.
+action_complete = "Complete"
+action_reopen = "Reopen"
+action_defer = "Defer to tomorrow"
+action_schedule = "Schedule"
+action_move = "Move to stream"
 
 [apple.focus]
 # The Focus screen's title, also its sidebar entry.
