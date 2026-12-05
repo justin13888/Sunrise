@@ -111,6 +111,7 @@ mod from_v17;
 mod later_migrations;
 mod read_bound_claims;
 mod seed;
+mod shared_stream_migrations;
 
 use curated::{seed_v13, seed_v17};
 use seed::seed_every_table;
