@@ -216,10 +216,12 @@ pub(super) fn pair_heads(
 ///
 /// Per replica, like the bound itself: a replica that learned the author was
 /// revoked before it saw the withdrawal fails (c) and keeps the bound, and one
-/// that saw the withdrawal first has already released it. That is the
-/// non-convergence [#1167](https://github.com/justin13888/Sunrise/issues/1167)
-/// owns. Keys a released device is then sent are not taken back by a later
-/// revocation of the withdrawal's author; revoke the device again.
+/// that saw the withdrawal first has already released it. Read-bound claims
+/// (ADR-0078, [#1246](https://github.com/justin13888/Sunrise/issues/1246))
+/// close the bounding half of that non-convergence and not this releasing
+/// half, which ADR-0078 §Consequences leaves open. Keys a released device is
+/// then sent are not taken back by a later revocation of the withdrawal's
+/// author; revoke the device again.
 ///
 /// A row adopted from a sponsor (`from_sponsor = 1`) is released too. The
 /// mark exists so that [`Engine::release_orphan_read_bounds`] does not release

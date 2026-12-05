@@ -109,9 +109,10 @@ pub use conflicts::{
     WriteOrigin,
 };
 pub use control_op::{
-    DeviceFeaturesPayload, DeviceRevokeByIdentityPayload, DeviceRevokePayload,
-    DeviceRevokeWithdrawByIdentityPayload, DeviceRevokeWithdrawPayload, IdentityTransitionPayload,
-    KeyEnvelopePayload, KeyShare, Recipient, RevokeReason, RosterEntry, VaultRequiresPayload,
+    DeviceFeaturesPayload, DeviceReadBoundPayload, DeviceRevokeByIdentityPayload,
+    DeviceRevokePayload, DeviceRevokeWithdrawByIdentityPayload, DeviceRevokeWithdrawPayload,
+    IdentityTransitionPayload, KeyEnvelopePayload, KeyShare, Recipient, RevokeReason, RosterEntry,
+    VaultRequiresPayload,
 };
 pub use core::{
     AcceptedStream, Core, CoreError, PlanCommitResult, PlanUndoResult, ReceivedShare,

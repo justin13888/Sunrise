@@ -287,6 +287,30 @@ pub struct DeviceRevokeWithdrawByIdentityPayload {
     pub identity_sig: [u8; 64],
 }
 
+/// The sender's own revocation fold **bounded a device's reads**, from one
+/// ordinary revocation pair (ADR-0078 §1, `DOC_SCHEMA_V = 35`).
+///
+/// A claim about the sender's fold and nothing else: "my fold bounded
+/// `device_id`, from the pair `(basis, device_id)`". It writes no register row,
+/// names no cut and no reason, and is not a revocation. A receiver stores it
+/// whatever the sender's standing, and its fold bounds `device_id` from it
+/// while the sender has no revoker and the pair `(basis, device_id)` is live
+/// in its own ledger (§3). The sender is the authenticated envelope's, so a
+/// claim cannot speak for another replica.
+///
+/// It is emitted only into a vault that requires `core.read_bound`
+/// ([`crate::feature`]). A build that parks it keeps the bound it had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceReadBoundPayload {
+    /// The device the sender's fold bounded.
+    #[serde(with = "serde_bytes")]
+    pub device_id: [u8; 16],
+    /// The author of the ordinary revocation pair whose row put `device_id`
+    /// in the sender's register.
+    #[serde(with = "serde_bytes")]
+    pub basis: [u8; 16],
+}
+
 /// One surviving device's re-issued [`DeviceCert`], signed by the **new**
 /// `ID_S_priv`.
 ///
@@ -666,6 +690,10 @@ sunrise_id::describe_value_types! {
             identity_id: [u8; 16];
             identity_sig: [u8; 64];
         }
+        DeviceReadBoundPayload {
+            device_id: [u8; 16];
+            basis: [u8; 16];
+        }
         RosterEntry {
             cert: Vec<u8>;
         }
@@ -811,6 +839,7 @@ op_payloads! {
     ShareResealRequest(ShareResealRequestPayload),
     StreamWriterCert(StreamWriterCertPayload),
     StreamShareGrant(StreamShareGrantPayload),
+    DeviceReadBound(DeviceReadBoundPayload),
 }
 
 #[cfg(test)]
@@ -962,6 +991,19 @@ mod tests {
         );
     }
 
+    /// The read-bound claim's record (ADR-0078), beside the test above.
+    #[test]
+    fn the_read_bound_payload_record_writes_its_described_names() {
+        assert_wire_names(
+            "DeviceReadBoundPayload",
+            &DeviceReadBoundPayload {
+                device_id: [9u8; 16],
+                basis: [7u8; 16],
+            },
+            &[],
+        );
+    }
+
     /// The share families' records, beside the test above.
     #[test]
     fn share_payload_records_write_their_described_names() {
@@ -1036,6 +1078,7 @@ mod tests {
             "DeviceRevokeByIdentityPayload",
             "DeviceRevokeWithdrawPayload",
             "DeviceRevokeWithdrawByIdentityPayload",
+            "DeviceReadBoundPayload",
             "IdentityTransitionPayload",
             "RosterEntry",
             "KeyShare",

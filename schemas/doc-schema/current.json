@@ -1777,6 +1777,15 @@
         {
             "field_op_kinds": [],
             "fields": [],
+            "id": "core.read_bound",
+            "op_kinds": ["DeviceReadBound"],
+            "retyped": [],
+            "scope": "structural",
+            "since": 35
+        },
+        {
+            "field_op_kinds": [],
+            "fields": [],
             "id": "core.revoke_authority",
             "op_kinds": ["DeviceRevokeByIdentity"],
             "retyped": [],
@@ -1922,6 +1931,7 @@
         "ContextUpdate",
         "DeviceCertPublish",
         "DeviceFeatures",
+        "DeviceReadBound",
         "DeviceRevoke",
         "DeviceRevokeByIdentity",
         "DeviceRevokeWithdraw",
@@ -1959,6 +1969,10 @@
         {
             "payload": "DeviceFeaturesPayload",
             "variant": "DeviceFeatures"
+        },
+        {
+            "payload": "DeviceReadBoundPayload",
+            "variant": "DeviceReadBound"
         },
         {
             "payload": "DeviceRevokePayload",
@@ -2159,6 +2173,21 @@
             ],
             "keeps_unknowns": true,
             "name": "DeviceFeaturesPayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "basis",
+                    "type": "[u8;16]"
+                },
+                {
+                    "name": "device_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "DeviceReadBoundPayload",
             "shape": "record"
         },
         {

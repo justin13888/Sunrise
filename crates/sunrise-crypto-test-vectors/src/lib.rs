@@ -350,6 +350,9 @@ pub const ENVELOPE_INNER: &[u8] = b"inner-op-canonical-cbor";
 /// `StreamShareGrant` op families) moved the same three regions and nothing
 /// else.
 ///
+/// The 34 → 35 re-freeze (#1246, the `DeviceReadBound` op family) moved the
+/// same three regions and nothing else.
+///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 7,
 /// hlc = [1_700_000_000_000, 0], AeadAlgId::None, epoch = 0, nonce = [0; 24],
 /// stream_key = None, DEVICE_SIGNING_SECRET)`.
@@ -367,10 +370,10 @@ pub mod signed_only_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040705821b0000018bcfe56800000600",
         "070108000958180000000000000000000000000000000000000000000000",
-        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b58404b",
-        "535dd48da8c58f261c68f3b8fccfd9af0dd7c80ee3b2959c3b6a97214300",
-        "67543995066d955aa2c6b4538a997e0f3194a41c9fc71cc0826b7c475f3a",
-        "e3dd050c18220d483e1717301ffda3a0",
+        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b5840fd",
+        "4687ec0928ee836ad0008293a8ad884b8f2b87ed6aea823606a6c3fc6c88",
+        "caff08092cdcc11a83974d736bcc01ec4a8389f19dd8696ec35cf8ca87a4",
+        "a6d4090c18230d480c61d4dac6bd0603",
     ));
 }
 
@@ -481,6 +484,9 @@ pub mod signed_only_envelope {
 /// `StreamShareGrant` op families) moved the same four regions; the
 /// ciphertext at `[94..117]` is again untouched.
 ///
+/// The 34 → 35 re-freeze (#1246, the `DeviceReadBound` op family) moved the
+/// same four regions; the ciphertext at `[94..117]` is again untouched.
+///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 9,
 /// hlc = [1_700_000_000_001, 0], AeadAlgId::XChaCha20Poly1305, epoch = 3,
 /// nonce = [0x55; 24], stream_key = STREAM_KEY, DEVICE_SIGNING_SECRET)`.
@@ -500,11 +506,11 @@ pub mod sealed_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040905821b0000018bcfe56801000601",
         "070108030958185555555555555555555555555555555555555555555555",
-        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb8370dcc",
-        "2671f0ff9ec792089bcc8222870b5840455b734d0959bedd2eac7a777ea2",
-        "7b3e526333d5564836b034a0a61adbd9b72233e33c9f2df5e5d0cde37339",
-        "49441a87a130a499c38d513e2fde855b978156020c18220d483e1717301f",
-        "fda3a0",
+        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb8668026",
+        "96cbf08c2ddd950ae08849c0950b58405644318b021cc46dee5f6250a665",
+        "5a145a89a62b25eb0ef32d07f109b2aff4af07fe2240634094c6a802683e",
+        "a91f7c512fa4fca996d756f4735c9b0763db55020c18230d480c61d4dac6",
+        "bd0603",
     ));
 }
 

@@ -20,9 +20,9 @@
 //! contend with one another and re-delivery is a no-op. See ADR-0013 and
 //! [`crate::engine`]'s `materialize_focus_remote`.
 //!
-//! Sixteen families are **control** ops rather than entities: `KeyEnvelope`,
+//! Seventeen families are **control** ops rather than entities: `KeyEnvelope`,
 //! `DeviceRevoke`, `DeviceRevokeByIdentity`, `DeviceRevokeWithdraw`,
-//! `DeviceRevokeWithdrawByIdentity`, `DeviceCertPublish` and
+//! `DeviceRevokeWithdrawByIdentity`, `DeviceReadBound`, `DeviceCertPublish` and
 //! `IdentityTransition` carry key material and trust, `StreamDigest` carries a replica's frontier in one
 //! stream (ADR-0043 §5), and `VaultRequires` and `DeviceFeatures` carry the
 //! vault's feature state (ADR-0045 §7), and `ShareGrant`, `ShareRevoke`,
@@ -53,10 +53,11 @@
 //! emits the full-state ops (clarification D9).
 
 use crate::control_op::{
-    DeviceFeaturesPayload, DeviceRevokeByIdentityPayload, DeviceRevokePayload,
-    DeviceRevokeWithdrawByIdentityPayload, DeviceRevokeWithdrawPayload, IdentityTransitionPayload,
-    KeyEnvelopePayload, ShareDeclinePayload, ShareGrantOpPayload, ShareResealRequestPayload,
-    ShareRevokePayload, StreamShareGrantPayload, StreamWriterCertPayload, VaultRequiresPayload,
+    DeviceFeaturesPayload, DeviceReadBoundPayload, DeviceRevokeByIdentityPayload,
+    DeviceRevokePayload, DeviceRevokeWithdrawByIdentityPayload, DeviceRevokeWithdrawPayload,
+    IdentityTransitionPayload, KeyEnvelopePayload, ShareDeclinePayload, ShareGrantOpPayload,
+    ShareResealRequestPayload, ShareRevokePayload, StreamShareGrantPayload,
+    StreamWriterCertPayload, VaultRequiresPayload,
 };
 use serde::{Deserialize, Serialize};
 use sunrise_domain::{
@@ -202,6 +203,11 @@ macro_rules! define_inner_op {
             /// the epoch its recipient holds (ADR-0076 §2). Control op, in an
             /// entity stream.
             StreamShareGrant(StreamShareGrantPayload),
+            /// The sender's own revocation fold bounded a device's reads, on
+            /// the strength of one ordinary revocation pair (ADR-0078 §1).
+            /// Control op, on the vault-meta stream, and emitted only into a
+            /// vault that requires `core.read_bound`.
+            DeviceReadBound(DeviceReadBoundPayload),
         }
 
         impl InnerOp {
@@ -235,6 +241,7 @@ macro_rules! define_inner_op {
                     Self::ShareResealRequest(_) => "share.reseal_request",
                     Self::StreamWriterCert(_) => "stream.writer_cert",
                     Self::StreamShareGrant(_) => "stream.share_grant",
+                    Self::DeviceReadBound(_) => "device.read_bound",
                 }
             }
 
@@ -250,7 +257,8 @@ macro_rules! define_inner_op {
                     | Self::DeviceRevokeWithdrawByIdentity(_)
                     | Self::DeviceCertPublish(_)
                     | Self::DeviceFeatures(_)
-                    | Self::StreamWriterCert(_) => "device",
+                    | Self::StreamWriterCert(_)
+                    | Self::DeviceReadBound(_) => "device",
                     Self::IdentityTransition(_) => "identity",
                     Self::Patch(p) => p.target.kind().tag(),
                     Self::StreamDigest(_)
@@ -323,6 +331,8 @@ macro_rules! define_inner_op {
                     // The envelope's stream, which the payload names only
                     // inside the grant; the zero ref, as for a digest.
                     Self::StreamShareGrant(_) => EntityRef::new(EntityKind::Stream, [0u8; 16]),
+                    // The device bounded, as a revocation names its target.
+                    Self::DeviceReadBound(p) => EntityRef::new(EntityKind::Device, p.device_id),
                 }
             }
 
@@ -345,7 +355,8 @@ macro_rules! define_inner_op {
                     | Self::ShareDecline(_)
                     | Self::ShareResealRequest(_)
                     | Self::StreamWriterCert(_)
-                    | Self::StreamShareGrant(_) => OpEffect::Control,
+                    | Self::StreamShareGrant(_)
+                    | Self::DeviceReadBound(_) => OpEffect::Control,
                     Self::Patch(p) => p.effect(),
                 }
             }
@@ -361,7 +372,8 @@ macro_rules! define_inner_op {
                     | Self::DeviceRevokeWithdrawByIdentity(_)
                     | Self::DeviceCertPublish(_)
                     | Self::DeviceFeatures(_)
-                    | Self::StreamWriterCert(_) => EntityKind::Device,
+                    | Self::StreamWriterCert(_)
+                    | Self::DeviceReadBound(_) => EntityKind::Device,
                     Self::IdentityTransition(_) => EntityKind::Identity,
                     Self::Patch(p) => p.target.kind(),
                     Self::StreamDigest(_)
@@ -396,6 +408,7 @@ macro_rules! define_inner_op {
                         | Self::ShareResealRequest(_)
                         | Self::StreamWriterCert(_)
                         | Self::StreamShareGrant(_)
+                        | Self::DeviceReadBound(_)
                 )
             }
         }
@@ -870,7 +883,7 @@ mod tests {
     fn known_kinds_is_the_derives_variant_list() {
         let kinds = known_kinds();
         assert_eq!(kinds.first(), Some(&"TaskCreate"));
-        assert_eq!(kinds.last(), Some(&"StreamShareGrant"));
+        assert_eq!(kinds.last(), Some(&"DeviceReadBound"));
         for name in [
             "BlockCreate",
             "AttachmentDelete",
@@ -889,8 +902,8 @@ mod tests {
     /// feature control families, then the identity-signed revocation, then the
     /// withdrawal, then the identity-signed withdrawal, then the share grant,
     /// revocation and decline, then the re-seal request, then the shared
-    /// Stream's writer cert and grant copy — read out of the derive, so it is the list the
-    /// decoder actually accepts.
+    /// Stream's writer cert and grant copy, then the read-bound claim — read
+    /// out of the derive, so it is the list the decoder actually accepts.
     #[test]
     fn the_derive_declares_the_registry_ops_then_the_control_families() {
         let mut expected: Vec<&str> = sunrise_id::registry::ENTITIES
@@ -915,6 +928,7 @@ mod tests {
             "ShareResealRequest",
             "StreamWriterCert",
             "StreamShareGrant",
+            "DeviceReadBound",
         ]);
         assert_eq!(known_kinds(), expected.as_slice());
     }
