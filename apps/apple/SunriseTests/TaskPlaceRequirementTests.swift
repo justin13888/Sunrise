@@ -93,11 +93,12 @@ struct TaskPlaceRequirementTests {
     /// with what can still be added beside it.
     @Test
     func aRefTheCatalogueLacksReadsAsADeletedPlace() {
-        let model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym, office]), atPlace([gym])]))
+        let named = [atPlace([gym, office]), atPlace([gym])]
+        let model = TaskPlaceRequirementModel(task: Fixture.task(constraints: named))
         let rows = model.rows(catalogue: [place(office, "Office")])
         #expect(rows == [
             RequiredPlaceRow(ref: gym, name: nil),
-            RequiredPlaceRow(ref: office, name: "Office"),
+            RequiredPlaceRow(ref: office, name: "Office")
         ])
         #expect(rows[0].isDeleted && !rows[1].isDeleted)
         #expect(model.addable(catalogue: [place(office, "Office")]).isEmpty)
@@ -105,7 +106,8 @@ struct TaskPlaceRequirementTests {
 
     @Test
     func aSeverityANewerClientWroteIsOfferedAsItselfAndKept() {
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym], .unknown("must"))]))
+        let held = [atPlace([gym], .unknown("must"))]
+        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
         #expect(model.severityChoices == [.hard, .soft, .unknown("must")])
         model.add(office)
         #expect(model.edited == [atPlace([gym, office], .unknown("must"))])
@@ -124,7 +126,8 @@ struct TaskPlaceRequirementTests {
         )))
         let place = made.entity
         _ = try await vault.bridge.submit(.createTask(draft: draft("Lift")))
-        _ = try await vault.bridge.submit(.createTask(draft: draft("Stretch", constraints: [atPlace([place], .soft)])))
+        let soft = draft("Stretch", constraints: [atPlace([place], .soft)])
+        _ = try await vault.bridge.submit(.createTask(draft: soft))
 
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
         await list.refresh()
