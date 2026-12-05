@@ -126,12 +126,15 @@ struct TaskPlaceRequirementTests {
         let held = [atPlace(Array(full.dropLast()))]
         var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
         #expect(model.canAdd)
+        #expect(model.addLimit == nil)
         model.add(try #require(full.last))
         #expect(!model.canAdd)
+        #expect(model.addLimit == .places, "the editor names the per-requirement place limit")
         model.add(gym)
         #expect(model.edited == [atPlace(full)], "the place past the limit is not added")
         model.remove(full[0])
         #expect(model.canAdd, "removing one makes room again")
+        #expect(model.addLimit == nil)
     }
 
     /// With no place-only constraint, a first place needs a constraint of its
@@ -143,8 +146,28 @@ struct TaskPlaceRequirementTests {
         let held = Array(repeating: weekday, count: TaskPlaceRequirementModel.maxConstraints)
         var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
         #expect(!model.canAdd)
+        #expect(model.addLimit == .constraints, "the constraint limit, not the place limit, is what stops it")
         model.add(gym)
         #expect(model.edited == nil)
+    }
+
+    /// A place-only constraint among a full set still takes places up to its
+    /// own limit: the constraint count only stops a first place.
+    @Test
+    func anOwnedConstraintAmongAFullSetNamesThePlaceLimit() {
+        var weekday = atPlace([])
+        weekday.daysOfWeek = [.mo]
+        let others = Array(repeating: weekday, count: TaskPlaceRequirementModel.maxConstraints - 1)
+        let held = others + [atPlace([gym])]
+        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
+        #expect(model.addLimit == nil, "the owned constraint has room")
+        model.add(office)
+        #expect(model.edited?.last == atPlace([gym, office]))
+        let extra = refs(TaskPlaceRequirementModel.maxPlacesPerConstraint - 2)
+        for ref in extra {
+            model.add(ref)
+        }
+        #expect(model.addLimit == .places)
     }
 
     /// The core reads every place-naming constraint as one requirement, hard

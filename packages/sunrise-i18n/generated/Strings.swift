@@ -1827,6 +1827,10 @@ enum L10n {
         static func placeAddLimit(count: String) -> String {
             L10n.tr("apple.task_editor.place_add_limit", count)
         }
+        /// This task already has {count} scheduling rules, the most a task can have, so it has no room for a place.
+        static func placeAddConstraintLimit(count: String) -> String {
+            L10n.tr("apple.task_editor.place_add_constraint_limit", count)
+        }
         /// Another rule on this task requires one of these places, so it stays Required.
         static var placeHardElsewhere: String { L10n.tr("apple.task_editor.place_hard_elsewhere") }
         /// Deleted place

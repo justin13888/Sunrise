@@ -219,9 +219,8 @@ struct TaskEditorView: View {
             }
             .disabled(!places.canAdd)
             .accessibilityIdentifier("taskEditor.place.add")
-            if !places.canAdd {
-                let limit = String(TaskPlaceRequirementModel.maxPlacesPerConstraint)
-                Text(L10n.TaskEditor.placeAddLimit(count: limit))
+            if let limit = places.addLimit {
+                Text(Self.message(limit))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -229,6 +228,17 @@ struct TaskEditorView: View {
             Text(L10n.TaskEditor.placesSection)
         } footer: {
             Text(L10n.TaskEditor.placesFooter)
+        }
+    }
+
+    /// What the line under the disabled add menu says: the limit that is
+    /// actually reached, the owned requirement's places or the task's rules.
+    private static func message(_ limit: TaskPlaceRequirementModel.AddLimit) -> String {
+        switch limit {
+        case .places:
+            L10n.TaskEditor.placeAddLimit(count: String(TaskPlaceRequirementModel.maxPlacesPerConstraint))
+        case .constraints:
+            L10n.TaskEditor.placeAddConstraintLimit(count: String(TaskPlaceRequirementModel.maxConstraints))
         }
     }
 
