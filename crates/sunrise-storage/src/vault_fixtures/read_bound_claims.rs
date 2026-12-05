@@ -1,7 +1,5 @@
-//! Migration 0060 (#1246, ADR-0078) over the committed v59 vault.
-//!
-//! Its own module because `later_migrations.rs` is past its package's file
-//! size threshold.
+//! Migration 0060 (#1246, ADR-0078) over the committed v59 vault: the
+//! replicated device read bounds and their claim ledger.
 
 use super::{fixture_name, open_migrated, row_count};
 
