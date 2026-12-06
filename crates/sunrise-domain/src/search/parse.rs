@@ -126,7 +126,11 @@ fn cmp_at(chars: &[char], at: usize) -> Option<(Cmp, usize)> {
 fn value_items(chars: &[char], mut at: usize) -> (Vec<String>, usize, bool) {
     let mut items = Vec::new();
     let mut open = false;
-    loop {
+    // Every pass but the last consumes a comma, so there are at most one
+    // more passes than scalars. Bounded rather than a bare `loop` so that a
+    // read that consumed nothing (a mutant of `quoted`, say) ends the scan
+    // instead of pushing items until memory runs out.
+    for _ in 0..=chars.len() {
         if chars.get(at) == Some(&'"') {
             let (text, next, closed) = quoted(chars, at);
             items.push(text);
@@ -210,7 +214,13 @@ fn raw_term(chars: &[char], start: usize, end: usize, open_quote: bool) -> Expr 
 fn lex(chars: &[char], notices: &mut Vec<ParseNotice>) -> Vec<Token> {
     let mut out = Vec::new();
     let mut i = 0;
-    while i < chars.len() {
+    // Every pass consumes at least one scalar, so `chars.len()` passes reach
+    // the end. Bounded for the reason `value_items` gives: a pass that
+    // consumed nothing must not push tokens forever.
+    for _ in 0..chars.len() {
+        if i >= chars.len() {
+            break;
+        }
         let c = chars[i];
         if is_ws(c) {
             i += 1;
@@ -360,6 +370,7 @@ impl Parser<'_> {
     fn and_expr(&mut self, depth: usize) -> Vec<Expr> {
         let mut items = Vec::new();
         while self.abort.is_none() {
+            let before = self.pos;
             match self.peek() {
                 None => break,
                 Some(Tok::RParen) if depth > 0 => break,
@@ -374,6 +385,11 @@ impl Parser<'_> {
                         items.push(e);
                     }
                 }
+            }
+            // Every pass takes a token or aborts. One that did neither would
+            // do neither again, pushing a notice each time, so stop instead.
+            if self.pos == before {
+                break;
             }
         }
         items
@@ -402,11 +418,14 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self, depth: usize) -> Option<Expr> {
-        let mut negated = false;
-        while self.peek() == Some(&Tok::Minus) {
-            negated = !negated;
-            self.pos += 1;
-        }
+        // Counted rather than stepped one at a time, so no change to the
+        // step can leave this spinning on the same `-`.
+        let minuses = self.toks[self.pos..]
+            .iter()
+            .take_while(|t| t.tok == Tok::Minus)
+            .count();
+        self.pos += minuses;
+        let negated = minuses % 2 == 1;
         let atom = self.atom(depth)?;
         Some(if negated {
             Expr::Not(Box::new(atom))

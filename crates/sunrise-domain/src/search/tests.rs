@@ -410,3 +410,24 @@ fn cjk_is_recognized() {
     assert!("한국어".chars().all(is_cjk));
     assert!(!"tokyo".chars().any(is_cjk));
 }
+
+#[test]
+fn a_match_resumes_after_itself() {
+    // Matches do not overlap: the second `aa` would start inside the first.
+    assert_eq!(match_ranges("aaa", &["aa"]), vec![(0, 2)]);
+    assert_eq!(match_ranges("aaaa", &["aa"]), vec![(0, 4)]);
+}
+
+#[test]
+fn a_stray_paren_alone_is_noted_once() {
+    let p = parse_with_notices(")");
+    assert!(p.query.is_empty());
+    assert_eq!(
+        p.notices,
+        vec![ParseNotice {
+            kind: NoticeKind::StrayParen,
+            start: 0,
+            end: 1
+        }]
+    );
+}

@@ -74,13 +74,12 @@ fn fold_mapped(text: &str) -> (Vec<char>, Vec<u32>, Vec<bool>) {
 pub fn match_ranges(text: &str, needles: &[&str]) -> Vec<(u32, u32)> {
     let (hay, from, vanished) = fold_mapped(text);
     // A match ends after the marks that follow its last letter, which fold
-    // to nothing but are drawn on it.
+    // to nothing but are drawn on it. Counted rather than stepped, so no
+    // change to the step can leave it spinning.
     let end_after = |last: u32| {
-        let mut end = last as usize + 1;
-        while vanished.get(end) == Some(&true) {
-            end += 1;
-        }
-        u32::try_from(end).unwrap_or(u32::MAX)
+        let after = last as usize + 1;
+        let marks = vanished[after..].iter().take_while(|&&v| v).count();
+        u32::try_from(after + marks).unwrap_or(u32::MAX)
     };
     let mut ranges = Vec::new();
     for needle in needles {
@@ -88,13 +87,14 @@ pub fn match_ranges(text: &str, needles: &[&str]) -> Vec<(u32, u32)> {
         if n.is_empty() || n.len() > hay.len() {
             continue;
         }
-        let mut i = 0;
-        while i + n.len() <= hay.len() {
-            if hay[i..i + n.len()] == n[..] {
+        // A `for` over the start positions rather than a hand-advanced
+        // index, so no change to the step can make the scan unbounded: a
+        // match only moves where the next one may start.
+        let mut next = 0;
+        for i in 0..=hay.len() - n.len() {
+            if i >= next && hay[i..i + n.len()] == n[..] {
                 ranges.push((from[i], end_after(from[i + n.len() - 1])));
-                i += n.len();
-            } else {
-                i += 1;
+                next = i + n.len();
             }
         }
     }
