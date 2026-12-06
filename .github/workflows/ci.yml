@@ -2069,6 +2069,9 @@ jobs:
         image: alpine/minio:RELEASE.2025-10-15T17-29-55Z@sha256:cf23643a6cf9ce159c57643ceb88279e431262282428c9e0bf3a7ef1a97e84b4
         ports:
           - 9000:9000
+        # The image runs as uid 100 but only declares `VOLUME /data`, which
+        # Docker mounts root-owned, so MinIO fails with "file access denied".
+        options: --user root
     env:
       # ADR-0062 §1: the S3 suites run where a job provides a store and skip
       # with a printed reason everywhere else. Set, an unreachable store fails
