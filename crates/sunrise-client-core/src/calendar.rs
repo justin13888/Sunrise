@@ -23,6 +23,8 @@ use thiserror::Error;
 use crate::civil::{instant, value_at, CivilError, TimeKind};
 use crate::editor::{block_form, block_patch, EditorError};
 
+pub mod chip;
+
 /// The kind a block drawn on the grid, or made by dropping a task on it, is
 /// written as unless the user picks another: 09:00 in this zone, named
 /// (`docs/02-domain/time-blocks.md`). A one-off block is a commitment in a

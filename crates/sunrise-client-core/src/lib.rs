@@ -44,7 +44,7 @@
 //! * [`schedule`] — defer, snooze, schedule and the Today capture default,
 //!   in civil days and in the kind the plan already has.
 //! * [`calendar`] — the grid's days and week start, block layout, snapping,
-//!   drags, and the Resolve menu's merge.
+//!   drags, the Resolve menu's merge, and what a block's label says.
 //! * [`relay_url`] — the one rule for what a relay URL is, shared with the
 //!   web client through `vectors/relay-url.json`.
 //! * [`sync_status`] — the sync badge and the sync plan, as codes.
@@ -62,10 +62,14 @@
 //!   travel through.
 //! * [`palette`] — a command palette's ranking of a typed query against
 //!   command names, and its clamped highlight.
+//! * [`places`] — the task editor's place requirement, the Place editor, the
+//!   region manager's decisions, "here now"'s counts and `place_arrival`.
 //! * [`selection`] — a list's keyboard selection: cursor, ticked rows and the
 //!   anchor a range grows from.
 //! * [`task_order`] — a drag in a task list as the one `MoveTasks` it is,
 //!   and the one-time import of an order a device kept for itself.
+//! * [`task_row`] — a task row's chips, what its accessibility element reads,
+//!   and the actions it offers.
 //! * [`note_blocks`] — a note body as a block editor edits it, and the
 //!   interlock that opens a body read-only rather than losing what it holds.
 //! * [`print`](mod@print) — a printed document's pagination and file name.
@@ -111,6 +115,7 @@ pub mod note_blocks;
 pub mod pairing;
 pub mod pairing_flow;
 pub mod palette;
+pub mod places;
 pub mod preferences;
 pub mod print;
 #[cfg(feature = "relay")]
@@ -126,6 +131,7 @@ pub mod share;
 pub mod sync;
 pub mod sync_status;
 pub mod task_order;
+pub mod task_row;
 #[cfg(test)]
 mod test_support;
 pub mod undo;
