@@ -593,6 +593,13 @@ fn a_match_resumes_after_itself() {
 }
 
 #[test]
+fn a_needle_matches_the_whole_text_and_empty_or_longer_ones_nothing() {
+    assert_eq!(match_ranges("pass", &["pass"]), vec![(0, 4)]);
+    assert_eq!(match_ranges("pass", &[""]), vec![]);
+    assert_eq!(match_ranges("pass", &["passport"]), vec![]);
+}
+
+#[test]
 fn a_stray_paren_alone_is_noted_once() {
     let p = parse_with_notices(")");
     assert!(p.query.is_empty());
