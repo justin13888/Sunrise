@@ -5,6 +5,11 @@ import Testing
 
 /// The task editor's place requirement (`at_place`, ADR-0051 §2), the
 /// "deleted place" row, and the "not actionable here" row status.
+///
+/// The rules are `sunrise_client_core::places::requirement`'s, tested there.
+/// The model cases here pin the wiring: that the editor's constraints cross
+/// the seam and come back as themselves, weekdays and an unknown severity
+/// included.
 @MainActor
 struct TaskPlaceRequirementTests {
     private let gym: EntityRef = "plc_01HZX4T7Q0000000000000000Z"
@@ -97,10 +102,10 @@ struct TaskPlaceRequirementTests {
         let model = TaskPlaceRequirementModel(task: Fixture.task(constraints: named))
         let rows = model.rows(catalogue: [place(office, "Office")])
         #expect(rows == [
-            RequiredPlaceRow(ref: gym, name: nil),
-            RequiredPlaceRow(ref: office, name: "Office")
+            RequiredPlaceRow(place: gym, name: nil, deleted: true),
+            RequiredPlaceRow(place: office, name: "Office", deleted: false)
         ])
-        #expect(rows[0].isDeleted && !rows[1].isDeleted)
+        #expect(rows.map(\.id) == [gym, office])
         #expect(model.addable(catalogue: [place(office, "Office")]).isEmpty)
     }
 
@@ -264,7 +269,7 @@ struct TaskPlaceRequirementTests {
         let lift = try #require(list.tasks.first { $0.title == "Lift" })
         var requirement = TaskPlaceRequirementModel(task: lift)
         let rows = requirement.rows(catalogue: try await vault.bridge.places())
-        #expect(rows == [RequiredPlaceRow(ref: place, name: nil)])
+        #expect(rows == [RequiredPlaceRow(place: place, name: nil, deleted: true)])
 
         try await vault.bridge.onPlacePresence(place, present: false)
         await list.refresh()

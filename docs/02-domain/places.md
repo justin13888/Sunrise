@@ -40,7 +40,11 @@ privacy argument and the alternatives are
 > - The Apple apps ([#1129](https://github.com/justin13888/Sunrise/issues/1129)):
 >   the opt-in and region manager (`apps/apple/Sunrise/Places/PlaceMonitor.swift`
 >   over `CLLocationManager`), the Place editor, the Here Now sheet and
->   `place_arrival`.
+>   `place_arrival`. What they decide is the client layer's
+>   (`crates/sunrise-client-core/src/places.rs`): the task editor's
+>   requirement and its limits, the Place editor's write, the monitoring
+>   state, what each region event does, the region plan, and what an arrival
+>   says and when it may be posted.
 > - Not yet: search does not index places, and no Apple task editor can
 >   require a place ([#1347](https://github.com/justin13888/Sunrise/issues/1347)).
 

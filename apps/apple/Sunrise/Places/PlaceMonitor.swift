@@ -1,31 +1,5 @@
 import Foundation
 
-/// One region enter, for an open task that requires the place: what the
-/// `place_arrival` notification is built from. It carries the place's name
-/// and never its id, so nothing posted pairs a place id with a presence
-/// (ADR-0051 §3).
-struct PlaceArrival: Sendable {
-    /// The place's display name.
-    let placeName: String
-    /// The open tasks that require it, title and id.
-    let tasks: [TaskItem]
-}
-
-/// Where this device stands with place monitoring, as the views say it.
-enum PlaceMonitoringState: Equatable, Sendable {
-    /// The user has not asked for it. Nothing is registered.
-    case off
-    /// The user asked; the system prompt is up or has not been answered.
-    case awaitingPermission
-    /// The user asked and location was refused, or is not theirs to grant.
-    /// Every place requirement reads as unknown.
-    case refused
-    /// This device cannot monitor regions.
-    case unavailable
-    /// Monitoring this many places.
-    case monitoring(Int)
-}
-
 /// The region manager ADR-0051 §3 and §5 describe: it registers one region
 /// per place the core selects, forwards what the OS reports to the core's
 /// presence, and does nothing at all until the user opts in.
@@ -36,7 +10,7 @@ enum PlaceMonitoringState: Equatable, Sendable {
 /// and it holds no location.
 ///
 /// **Selection.** The core picks the places (``CoreBridge/selectRegions(near:cap:)``)
-/// under the OS cap, leaving one slot. That slot is this type's re-selection
+/// under the OS cap, leaving one slot. That slot is the re-selection
 /// trigger: a region around the position the selection was made from, whose
 /// exit re-runs the selection, so the nearest set follows the user.
 ///
@@ -45,16 +19,21 @@ enum PlaceMonitoringState: Equatable, Sendable {
 /// unknown goes to ``CoreBridge/forgetPlacePresence(_:)``; a refusal goes to
 /// ``CoreBridge/clearPlacePresence()``. Nothing here keeps a state, a
 /// crossing or a position.
+///
+/// **Decisions.** Every one is the core's
+/// (`sunrise_client_core::places::regions` and `::here`): what the state
+/// reads, what the opt-in asks, what an access change and each event do, the
+/// regions to register and drop, and what an arrival is about. This type
+/// holds the opt-in and the count, and makes the OS and core calls they name.
 @MainActor
 @Observable
 final class PlaceMonitor {
-    /// iOS monitors at most 20 regions per app, and macOS has a similar limit.
-    static let regionCap: UInt32 = 20
+    /// The OS's cap on monitored regions: the core leaves one of them for the
+    /// re-selection trigger.
+    static var regionCap: UInt32 { placeRegionCap() }
     /// The re-selection trigger's identifier. Not a `plc_` id, so it is never
     /// mistaken for a place.
-    static let reselectIdentifier = "sunrise.places.reselect"
-    /// How far the user moves before the selection is run again.
-    static let reselectRadiusM: UInt32 = 2000
+    static var reselectIdentifier: String { placeReselectIdentifier() }
     /// The `UserDefaults` key the opt-in is kept under.
     static let optInKey = "places.monitoring.optedIn"
 
@@ -98,19 +77,20 @@ final class PlaceMonitor {
 
     /// What the views say about monitoring now.
     var state: PlaceMonitoringState {
-        guard isOptedIn else { return .off }
-        if access.isRefused { return .refused }
-        guard monitor.isAvailable else { return .unavailable }
-        guard access.allowsMonitoring else { return .awaitingPermission }
-        return .monitoring(monitoredCount)
+        placeMonitoringState(
+            optedIn: isOptedIn,
+            access: access,
+            available: monitor.isAvailable,
+            count: UInt32(clamping: monitoredCount)
+        )
     }
 
     /// Take the OS's events, and pick up where an earlier launch left off.
     ///
     /// With the user opted in and permission granted, this re-selects and
     /// asks the OS for every region's state, which is how presence is rebuilt
-    /// after a launch: the core starts with none. Without the opt-in it does
-    /// nothing else.
+    /// after a launch: the core starts with none. A refusal clears it.
+    /// Without the opt-in it does nothing else.
     func start() async {
         monitor.onEvent = { [weak self] event in
             guard let self else { return }
@@ -118,13 +98,7 @@ final class PlaceMonitor {
         }
         access = monitor.access
         syncOptIn()
-        guard isOptedIn else { return }
-        if access.isRefused {
-            await bridge.clearPlacePresence()
-            presenceChanged()
-            return
-        }
-        await reconcile()
+        await apply(placeAccessChange(before: nil, now: access, optedIn: isOptedIn))
     }
 
     /// Stop taking the OS's events: the vault is closing, and its handle with
@@ -149,28 +123,15 @@ final class PlaceMonitor {
     }
 
     /// "Remind me when I'm here": the explicit act that may ask for
-    /// permission. Asking again after a refusal is the system's to refuse,
-    /// so a refused state only records the choice.
-    ///
-    /// When-in-use access, granted earlier through the Place editor's "use my
-    /// current location", is asked to become Always too: on iOS a region
-    /// enter reaches a suspended app only with Always. The regions are
-    /// registered at once all the same, because when-in-use already lets
-    /// them report while the app is open.
+    /// permission. What it asks for, and whether it registers at once, is
+    /// the core's ``placeOptInStep(access:)``.
     func optIn() async {
         isOptedIn = true
         defaults.set(true, forKey: Self.optInKey)
         access = monitor.access
-        switch access {
-        case .notDetermined:
-            monitor.requestAccess()
-            return
-        case .whenInUse:
-            monitor.requestAccess()
-        case .denied, .restricted, .always:
-            break
-        }
-        await reconcile()
+        let step = placeOptInStep(access: access)
+        if step.requestAccess { monitor.requestAccess() }
+        if step.reconcile { await reconcile() }
     }
 
     /// Stop monitoring on this device: every region is dropped and every
@@ -178,8 +139,8 @@ final class PlaceMonitor {
     func optOut() async {
         isOptedIn = false
         defaults.set(false, forKey: Self.optInKey)
-        for region in monitor.monitored where Self.isOurs(region.identifier) {
-            monitor.stopMonitoring(region.identifier)
+        for identifier in placeRegionsOurs(monitored: monitor.monitored) {
+            monitor.stopMonitoring(identifier)
         }
         monitoredCount = 0
         await bridge.clearPlacePresence()
@@ -194,60 +155,34 @@ final class PlaceMonitor {
     /// arrives.
     func reconcile() async {
         syncOptIn()
-        guard isOptedIn, access.allowsMonitoring, monitor.isAvailable else { return }
+        guard case .monitoring = state else { return }
         let near = monitor.approximatePosition
-        let wanted: [MonitoredRegion]
+        let plan: RegionPlan
         do {
             let selected = try await bridge.selectRegions(near: near, cap: Self.regionCap)
             let places = try await bridge.places()
-            let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            wanted = selected.compactMap { byID[$0].map(MonitoredRegion.init(place:)) }
+            plan = placeRegionPlan(
+                selected: selected, places: places, near: near, monitored: monitor.monitored
+            )
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
             return
         }
-        let plan = Self.plan(wanted: wanted, near: near, monitored: monitor.monitored)
         for identifier in plan.stop {
             monitor.stopMonitoring(identifier)
-            if identifier != Self.reselectIdentifier {
+            if plan.forget.contains(identifier) {
                 try? await bridge.forgetPlacePresence(identifier)
             }
         }
         for region in plan.start {
             monitor.startMonitoring(region)
         }
-        for region in wanted {
+        for region in plan.wanted {
             monitor.requestState(region.identifier)
         }
-        monitoredCount = wanted.count
+        monitoredCount = plan.wanted.count
         if !plan.stop.isEmpty { presenceChanged() }
-    }
-
-    /// What to register and what to drop, from what is wanted and what the
-    /// OS holds. Pure, so the rule is asserted on its own: a region the OS
-    /// holds with the same geometry is left alone, one that moved is dropped
-    /// and registered again, and a region that is not ours is never touched.
-    static func plan(
-        wanted: [MonitoredRegion],
-        near: ApproxPosition?,
-        monitored: [MonitoredRegion]
-    ) -> (start: [MonitoredRegion], stop: [String]) {
-        var target = wanted
-        if let near {
-            target.append(MonitoredRegion(
-                identifier: reselectIdentifier,
-                latE7: near.latE7,
-                lonE7: near.lonE7,
-                radiusM: reselectRadiusM
-            ))
-        }
-        let held = monitored.filter { isOurs($0.identifier) }
-        let heldSet = Set(held)
-        let targetSet = Set(target)
-        let start = target.filter { !heldSet.contains($0) }
-        let stop = Set(held.filter { !targetSet.contains($0) }.map(\.identifier))
-        return (start, stop.sorted())
     }
 
     /// One fix for the Place editor's "use my current location", read when
@@ -259,36 +194,28 @@ final class PlaceMonitor {
         return position
     }
 
-    /// Whether this app registered `identifier`: a place, or the trigger.
-    static func isOurs(_ identifier: String) -> Bool {
-        identifier.hasPrefix("plc_") || identifier == reselectIdentifier
-    }
-
-    /// Act on one thing the OS reported.
-    ///
-    /// A region event before the opt-in, or after the opt-out, is dropped:
-    /// nothing reaches the core's presence unless the user asked for it.
+    /// Act on one thing the OS reported, as ``placeRegionAction(event:optedIn:)``
+    /// says: nothing reaches the core's presence before the opt-in or after
+    /// the opt-out, and only a place's region reaches it at all.
     func handle(_ event: RegionEvent) async {
         if case let .access(now) = event {
             await accessChanged(to: now)
             return
         }
         syncOptIn()
-        guard isOptedIn else { return }
-        switch event {
-        case .access:
+        switch placeRegionAction(event: event, optedIn: isOptedIn) {
+        case .ignore:
             break
-        case let .state(identifier, inside?):
-            await report(identifier, present: inside)
-        case let .state(identifier, nil), let .failed(identifier):
-            await forget(identifier)
-        case let .entered(identifier):
-            await report(identifier, present: true)
-            await arrived(at: identifier)
-        case let .exited(identifier) where identifier == Self.reselectIdentifier:
+        case let .report(place, present):
+            await report(place, present: present)
+        case let .forget(place):
+            try? await bridge.forgetPlacePresence(place)
+            presenceChanged()
+        case let .arrive(place):
+            await report(place, present: true)
+            await arrived(at: place)
+        case .reselect:
             await reconcile()
-        case let .exited(identifier):
-            await report(identifier, present: false)
         }
     }
 
@@ -296,27 +223,24 @@ final class PlaceMonitor {
         let before = access
         access = now
         syncOptIn()
-        guard isOptedIn, now != before else { return }
-        if now.isRefused {
+        await apply(placeAccessChange(before: before, now: now, optedIn: isOptedIn))
+    }
+
+    private func apply(_ change: PlaceAccessChange) async {
+        switch change {
+        case .nothing:
+            break
+        case .clearPresence:
             monitoredCount = 0
             await bridge.clearPlacePresence()
             presenceChanged()
-        } else if now.allowsMonitoring {
+        case .reconcile:
             await reconcile()
         }
     }
 
-    /// Only a place's region: the trigger, or a region this app did not
-    /// register, is not a place and never reaches presence.
     private func report(_ place: String, present: Bool) async {
-        guard place.hasPrefix("plc_") else { return }
         try? await bridge.onPlacePresence(place, present: present)
-        presenceChanged()
-    }
-
-    private func forget(_ place: String) async {
-        guard place.hasPrefix("plc_") else { return }
-        try? await bridge.forgetPlacePresence(place)
         presenceChanged()
     }
 
@@ -336,16 +260,14 @@ final class PlaceMonitor {
 
     /// The open tasks requiring `place`, handed on for `place_arrival`.
     private func arrived(at place: String) async {
-        guard place.hasPrefix("plc_") else { return }
         do {
-            let requiring = Set(try await bridge.placeRequirements()
-                .filter { $0.places.contains(place) }
-                .map(\.task))
-            guard !requiring.isEmpty,
-                  let name = try await bridge.places().first(where: { $0.id == place })?.name else { return }
-            let tasks = try await bridge.hereNow().filter { requiring.contains($0.id) }
-            guard !tasks.isEmpty else { return }
-            await arrive(PlaceArrival(placeName: name, tasks: tasks))
+            let requirements = try await bridge.placeRequirements()
+            let places = try await bridge.places()
+            let hereNow = try await bridge.hereNow()
+            let arrival = placeArrival(
+                place: place, requirements: requirements, places: places, hereNow: hereNow
+            )
+            if let arrival { await arrive(arrival) }
         } catch {
             errorMessage = error.localizedDescription
         }

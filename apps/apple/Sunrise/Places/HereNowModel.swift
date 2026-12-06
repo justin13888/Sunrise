@@ -3,8 +3,8 @@ import Foundation
 /// "Here now" and the place catalogue, for the Places sheet.
 ///
 /// Every answer is the core's, read now: `here_now` for the tasks, the
-/// catalogue from `Query::Places`, and `place_requirements` for how many open
-/// tasks name each place. Nothing is cached past a
+/// catalogue from `Query::Places`, and `place_requirements` counted per
+/// place by `sunrise_client_core::places::here`. Nothing is cached past a
 /// refresh, because presence moves without the change feed hearing of it;
 /// ``PlaceMonitor/presenceRevision`` is what the view refreshes on.
 @MainActor
@@ -35,11 +35,7 @@ final class HereNowModel {
             let requirements = try await bridge.placeRequirements()
             self.hereNow = here
             self.places = places
-            var counts: [String: Int] = [:]
-            for requirement in requirements {
-                for place in Set(requirement.places) { counts[place, default: 0] += 1 }
-            }
-            taskCounts = counts
+            taskCounts = placeTaskCounts(requirements: requirements).mapValues(Int.init)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

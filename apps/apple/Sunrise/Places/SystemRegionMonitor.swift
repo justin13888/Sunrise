@@ -5,9 +5,9 @@ import Foundation
 /// selected Place, and the OS does the geometry (ADR-0051 §3).
 ///
 /// Thin on purpose. Every decision — which regions, when to ask, what a
-/// refusal means — is ``PlaceMonitor``'s; this file only translates between
-/// CoreLocation's types and the seam's. Nothing here stores a fix, a region
-/// state or a crossing.
+/// refusal means — is the core's, through ``PlaceMonitor``; this file only
+/// translates between CoreLocation's types and the seam's. Nothing here
+/// stores a fix, a region state or a crossing.
 @MainActor
 final class SystemRegionMonitor: NSObject, RegionMonitoring {
     private let manager = CLLocationManager()
@@ -36,8 +36,8 @@ final class SystemRegionMonitor: NSObject, RegionMonitoring {
             guard let circle = region as? CLCircularRegion else { return nil }
             return MonitoredRegion(
                 identifier: circle.identifier,
-                latE7: PlaceGeometry.e7(circle.center.latitude),
-                lonE7: PlaceGeometry.e7(circle.center.longitude),
+                latE7: placeE7(degrees: circle.center.latitude),
+                lonE7: placeE7(degrees: circle.center.longitude),
                 radiusM: UInt32(clamping: Int(circle.radius.rounded()))
             )
         }
@@ -55,8 +55,8 @@ final class SystemRegionMonitor: NSObject, RegionMonitoring {
 
     func startMonitoring(_ region: MonitoredRegion) {
         let center = CLLocationCoordinate2D(
-            latitude: PlaceGeometry.degrees(region.latE7),
-            longitude: PlaceGeometry.degrees(region.lonE7)
+            latitude: placeDegrees(e7: region.latE7),
+            longitude: placeDegrees(e7: region.lonE7)
         )
         let radius = min(Double(region.radiusM), manager.maximumRegionMonitoringDistance)
         let circle = CLCircularRegion(center: center, radius: radius, identifier: region.identifier)
@@ -111,7 +111,7 @@ final class SystemRegionMonitor: NSObject, RegionMonitoring {
                 answerFix(nil)
             }
         }
-        onEvent?(.access(now))
+        onEvent?(.access(access: now))
     }
 
     fileprivate func located(_ position: ApproxPosition?) {
@@ -145,12 +145,12 @@ extension SystemRegionMonitor: CLLocationManagerDelegate {
 
     nonisolated func locationManager(_: CLLocationManager, didEnterRegion region: CLRegion) {
         let identifier = region.identifier
-        MainActor.assumeIsolated { report(.entered(identifier)) }
+        MainActor.assumeIsolated { report(.entered(identifier: identifier)) }
     }
 
     nonisolated func locationManager(_: CLLocationManager, didExitRegion region: CLRegion) {
         let identifier = region.identifier
-        MainActor.assumeIsolated { report(.exited(identifier)) }
+        MainActor.assumeIsolated { report(.exited(identifier: identifier)) }
     }
 
     nonisolated func locationManager(
@@ -173,7 +173,7 @@ extension SystemRegionMonitor: CLLocationManagerDelegate {
         withError _: any Error
     ) {
         guard let identifier = region?.identifier else { return }
-        MainActor.assumeIsolated { report(.failed(identifier)) }
+        MainActor.assumeIsolated { report(.failed(identifier: identifier)) }
     }
 
     nonisolated func locationManager(_: CLLocationManager, didUpdateLocations locations: [CLLocation]) {

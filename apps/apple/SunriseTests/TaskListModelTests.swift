@@ -299,7 +299,7 @@ struct TaskListModelTests {
         let row = try #require(model.tasks.first)
         #expect(!model.facets(for: row).notActionableHere, "unknown before any crossing")
 
-        await monitor.handle(.exited(gym))
+        await monitor.handle(.exited(identifier: gym))
         #expect(!model.facets(for: row).notActionableHere, "nothing re-read the list yet")
         await model.presenceChanged(to: monitor.presenceRevision)
         #expect(model.facets(for: row).notActionableHere)
@@ -312,8 +312,8 @@ struct TaskListModelTests {
         await model.presenceChanged(to: nil)
         #expect(model.facets(for: row).notActionableHere, "no monitor, no re-read")
 
-        await monitor.handle(.exited(gym))
-        await monitor.handle(.entered(gym))
+        await monitor.handle(.exited(identifier: gym))
+        await monitor.handle(.entered(identifier: gym))
         await model.presenceChanged(to: monitor.presenceRevision)
         #expect(!model.facets(for: row).notActionableHere)
         await vault.bridge.shutdown()

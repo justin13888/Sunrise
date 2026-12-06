@@ -193,20 +193,20 @@ struct TaskEditorView: View {
                 HStack {
                     Label(
                         row.name ?? L10n.TaskEditor.placeDeleted,
-                        systemImage: row.isDeleted ? "mappin.slash" : "mappin.and.ellipse"
+                        systemImage: row.deleted ? "mappin.slash" : "mappin.and.ellipse"
                     )
-                    .foregroundStyle(row.isDeleted ? .secondary : .primary)
+                    .foregroundStyle(row.deleted ? .secondary : .primary)
                     Spacer()
                     Button(
                         L10n.TaskEditor.placeRemove(place: row.name ?? L10n.TaskEditor.placeDeleted),
                         systemImage: "minus.circle"
                     ) {
-                        places.remove(row.ref)
+                        places.remove(row.place)
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                 }
-                .accessibilityIdentifier("taskEditor.place.\(row.ref)")
+                .accessibilityIdentifier("taskEditor.place.\(row.place)")
             }
             let addable = places.addable(catalogue: catalogue)
             Menu(L10n.TaskEditor.placeAdd, systemImage: "plus") {
@@ -233,7 +233,7 @@ struct TaskEditorView: View {
 
     /// What the line under the disabled add menu says: the limit that is
     /// actually reached, the owned requirement's places or the task's rules.
-    private static func message(_ limit: TaskPlaceRequirementModel.AddLimit) -> String {
+    private static func message(_ limit: PlaceAddLimit) -> String {
         switch limit {
         case .places:
             L10n.TaskEditor.placeAddLimit(count: String(TaskPlaceRequirementModel.maxPlacesPerConstraint))

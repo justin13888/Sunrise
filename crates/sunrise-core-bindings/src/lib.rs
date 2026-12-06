@@ -80,6 +80,8 @@ pub mod notes;
 pub mod notifications;
 pub mod pairing;
 pub mod pairing_relay;
+pub mod place_editing;
+pub mod place_monitor;
 pub mod places;
 pub mod planner;
 pub mod print;

@@ -326,7 +326,7 @@ struct BriefNotActionableHereTests {
         }
         #expect(try lift() == (false, false), "unknown before any crossing")
 
-        await monitor.handle(.exited(gym))
+        await monitor.handle(.exited(identifier: gym))
         #expect(try lift() == (false, false), "nothing re-read the briefs yet")
         await models.presenceChanged(to: monitor.presenceRevision)
         #expect(try lift() == (true, true))
@@ -336,7 +336,7 @@ struct BriefNotActionableHereTests {
         await models.presenceChanged(to: monitor.presenceRevision)
         #expect(try lift() == (true, true))
 
-        await monitor.handle(.entered(gym))
+        await monitor.handle(.entered(identifier: gym))
         await models.presenceChanged(to: monitor.presenceRevision)
         #expect(try lift() == (false, false))
         await vault.bridge.shutdown()

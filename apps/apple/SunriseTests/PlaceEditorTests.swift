@@ -30,7 +30,7 @@ struct PlaceEditorTests {
         }
         #expect(draft.name == "Office")
         #expect(draft.latE7 == 436_532_000 && draft.lonE7 == -793_832_000)
-        #expect(draft.radiusM == PlaceGeometry.defaultRadiusM)
+        #expect(draft.radiusM == placeRadiusBounds().defaultM)
         #expect(draft.addressLabel == nil)
     }
 
@@ -62,11 +62,13 @@ struct PlaceEditorTests {
         #expect(!editor.canSave, "below the core's 50 m floor")
     }
 
+    /// The fixed point is the core's (`places::editor`); this pins that the
+    /// position the OS reports is converted through it.
     @Test
-    func fixedPointRoundsToTheNearestTenMillionth() {
-        #expect(PlaceGeometry.e7(0.000_000_06) == 1)
-        #expect(PlaceGeometry.e7(-180) == -1_800_000_000)
-        #expect(PlaceGeometry.degrees(436_532_000) == 43.6532)
+    func aPositionIsConvertedThroughTheCoresFixedPoint() {
+        #expect(ApproxPosition(latitude: 0.000_000_06, longitude: -180)
+            == ApproxPosition(latE7: 1, lonE7: -1_800_000_000))
+        #expect(placeDegrees(e7: 436_532_000) == 43.6532)
     }
 
     /// Saving through the sheet's model writes the place and reads it back.

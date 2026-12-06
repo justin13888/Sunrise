@@ -7,6 +7,10 @@ import Foundation
 /// location" tapped once. Nothing here reverse-geocodes: the label is what
 /// the user typed or the search result's own text, because turning a point
 /// into an address would send the point to a geocoding service.
+///
+/// The fields are the sheet's, bound to its controls; what they mean is the
+/// core's (`sunrise_client_core::places::editor`): whether they can be saved,
+/// what a search result changes, and the write a save makes.
 @MainActor
 @Observable
 final class PlaceEditorModel: Identifiable {
@@ -23,27 +27,39 @@ final class PlaceEditorModel: Identifiable {
 
     init(editing original: PlaceItem? = nil) {
         self.original = original
-        name = original?.name ?? ""
-        latitude = original.map { PlaceGeometry.degrees($0.latE7) }
-        longitude = original.map { PlaceGeometry.degrees($0.lonE7) }
-        radiusM = original?.radiusM ?? PlaceGeometry.defaultRadiusM
-        addressLabel = original?.addressLabel ?? ""
+        let form = placeEditorForm(original: original)
+        name = form.name
+        latitude = form.latitude
+        longitude = form.longitude
+        radiusM = form.radiusM
+        addressLabel = form.addressLabel
     }
 
     /// Whether this edits an existing place.
     var isEditing: Bool { original != nil }
 
-    /// The point, when one is chosen and valid.
-    var point: ApproxPosition? {
-        guard let latitude, let longitude,
-              PlaceGeometry.isValid(latitude: latitude, longitude: longitude) else { return nil }
-        return ApproxPosition(latitude: latitude, longitude: longitude)
+    /// What the sheet holds, as the core reads it.
+    private var form: PlaceEditorForm {
+        get {
+            PlaceEditorForm(
+                name: name, latitude: latitude, longitude: longitude,
+                radiusM: radiusM, addressLabel: addressLabel
+            )
+        }
+        set {
+            name = newValue.name
+            latitude = newValue.latitude
+            longitude = newValue.longitude
+            radiusM = newValue.radiusM
+            addressLabel = newValue.addressLabel
+        }
     }
 
+    /// The point, when one is chosen and valid.
+    var point: ApproxPosition? { placeEditorPoint(form: form) }
+
     /// Whether the core would accept what is entered.
-    var canSave: Bool {
-        !name.trimmed.isEmpty && point != nil && PlaceGeometry.radiusRange.contains(radiusM)
-    }
+    var canSave: Bool { placeEditorCanSave(form: form) }
 
     /// Set the point from a map pick, or from "use my current location".
     func pick(latitude: Double, longitude: Double) {
@@ -55,42 +71,19 @@ final class PlaceEditorModel: Identifiable {
     /// yet, and its own address text as the label. The text came with the
     /// result; nothing is looked up from the point.
     func choose(name resultName: String?, address: String?, latitude: Double, longitude: Double) {
-        pick(latitude: latitude, longitude: longitude)
-        if name.trimmed.isEmpty, let resultName, !resultName.trimmed.isEmpty {
-            name = resultName.trimmed
-        }
-        if let address, !address.trimmed.isEmpty {
-            addressLabel = address.trimmed
-        }
+        form = placeEditorChoose(
+            form: form, name: resultName, address: address,
+            latitude: latitude, longitude: longitude
+        )
     }
 
     /// The write this editor makes: a create, an edit of the fields that
     /// changed, or `nil` when it cannot save or nothing changed.
     func command() -> CoreCommand? {
-        guard canSave, let point else { return nil }
-        let label = addressLabel.trimmed
-        guard let original else {
-            return .createPlace(draft: PlaceDraftIn(
-                name: name.trimmed,
-                latE7: point.latE7,
-                lonE7: point.lonE7,
-                radiusM: radiusM,
-                addressLabel: label.isEmpty ? nil : label
-            ))
+        switch placeEditorWrite(form: form, original: original) {
+        case let .create(draft)?: .createPlace(draft: draft)
+        case let .update(id, edit)?: .updatePlace(id: id, edit: edit)
+        case nil: nil
         }
-        var edit = PlaceEdit(
-            name: nil, latE7: nil, lonE7: nil, radiusM: nil,
-            addressLabel: nil, clearAddressLabel: false
-        )
-        if name.trimmed != original.name { edit.name = name.trimmed }
-        if point.latE7 != original.latE7 { edit.latE7 = point.latE7 }
-        if point.lonE7 != original.lonE7 { edit.lonE7 = point.lonE7 }
-        if radiusM != original.radiusM { edit.radiusM = radiusM }
-        if label != (original.addressLabel ?? "") {
-            if label.isEmpty { edit.clearAddressLabel = true } else { edit.addressLabel = label }
-        }
-        let unchanged = edit.name == nil && edit.latE7 == nil && edit.lonE7 == nil
-            && edit.radiusM == nil && edit.addressLabel == nil && !edit.clearAddressLabel
-        return unchanged ? nil : .updatePlace(id: original.id, edit: edit)
     }
 }

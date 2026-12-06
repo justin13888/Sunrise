@@ -46,6 +46,10 @@ final class FakeRegionMonitor: RegionMonitoring {
 /// does nothing before the opt-in, registers what the core selects, forwards
 /// crossings to presence, and treats a refusal as "every place unknown"
 /// (ADR-0051 §3, §5).
+///
+/// The rules themselves — the state, the opt-in, what each event does and
+/// the region plan — are `sunrise_client_core::places::regions`'s, tested
+/// there; these pin that the monitor makes the calls they name.
 @MainActor
 struct PlaceMonitorTests {
     private func scratchDefaults() -> (UserDefaults, String) {
@@ -119,11 +123,11 @@ struct PlaceMonitorTests {
         #expect(monitor.state == .awaitingPermission)
 
         fake.access = .always
-        await monitor.handle(.access(.always))
+        await monitor.handle(.access(access: .always))
 
         #expect(fake.places == [gym], "only a place an open task requires")
         #expect(fake.stateRequests.contains(gym), "presence is rebuilt from the OS's answer")
-        #expect(monitor.state == .monitoring(1))
+        #expect(monitor.state == .monitoring(count: 1))
         #expect(defaults.bool(forKey: PlaceMonitor.optInKey))
         await vault.bridge.shutdown()
     }
@@ -139,16 +143,16 @@ struct PlaceMonitorTests {
         let monitor = PlaceMonitor(bridge: vault.bridge, monitor: fake, defaults: defaults)
         await monitor.optIn()
 
-        await monitor.handle(.entered(gym))
+        await monitor.handle(.entered(identifier: gym))
         #expect(try await vault.bridge.hereNow().map(\.id) == [stretch])
 
-        await monitor.handle(.exited(gym))
+        await monitor.handle(.exited(identifier: gym))
         #expect(try await vault.bridge.hereNow().isEmpty)
         #expect(try await vault.bridge.evaluatePlace([gym]) == .violated)
 
         await monitor.handle(.state(identifier: gym, inside: true))
         fake.access = .denied
-        await monitor.handle(.access(.denied))
+        await monitor.handle(.access(access: .denied))
 
         #expect(monitor.state == .refused)
         #expect(try await vault.bridge.hereNow().isEmpty)
@@ -171,7 +175,7 @@ struct PlaceMonitorTests {
         ) { arrivals.append($0) }
         await monitor.optIn()
 
-        await monitor.handle(.entered(gym))
+        await monitor.handle(.entered(identifier: gym))
 
         #expect(arrivals.map(\.placeName) == ["Gym"])
         #expect(arrivals.first?.tasks.map(\.id) == [stretch])
@@ -197,7 +201,7 @@ struct PlaceMonitorTests {
         let monitor = PlaceMonitor(bridge: vault.bridge, monitor: fake, defaults: defaults)
         await monitor.optIn()
         #expect(fake.monitored.map(\.identifier).contains(PlaceMonitor.reselectIdentifier))
-        await monitor.handle(.entered(gym))
+        await monitor.handle(.entered(identifier: gym))
 
         await monitor.optOut()
 
@@ -225,7 +229,7 @@ struct PlaceMonitorTests {
 
         await newer.optOut()
         await older.reconcile()
-        await older.handle(.entered(gym))
+        await older.handle(.entered(identifier: gym))
 
         #expect(fake.monitored.isEmpty, "the older monitor registers nothing again")
         #expect(try await vault.bridge.evaluatePlace([gym]) == .unknown, "nor reports presence")
@@ -249,7 +253,7 @@ struct PlaceMonitorTests {
 
         #expect(fake.accessRequests == 1)
         #expect(fake.places == [gym])
-        #expect(monitor.state == .monitoring(1))
+        #expect(monitor.state == .monitoring(count: 1))
         await vault.bridge.shutdown()
     }
 
@@ -270,27 +274,5 @@ struct PlaceMonitorTests {
 
         #expect(fake.places.isEmpty)
         await vault.bridge.shutdown()
-    }
-
-    /// The pure rule: unchanged regions stay, a moved one is registered
-    /// again, the trigger follows the position, and nothing foreign moves.
-    @Test
-    func thePlanTouchesOnlyWhatChanged() {
-        let kept = MonitoredRegion(identifier: "plc_A", latE7: 1, lonE7: 1, radiusM: 150)
-        let moved = MonitoredRegion(identifier: "plc_B", latE7: 2, lonE7: 2, radiusM: 150)
-        let movedNow = MonitoredRegion(identifier: "plc_B", latE7: 3, lonE7: 3, radiusM: 150)
-        let gone = MonitoredRegion(identifier: "plc_C", latE7: 4, lonE7: 4, radiusM: 150)
-        let foreign = MonitoredRegion(identifier: "other", latE7: 5, lonE7: 5, radiusM: 150)
-        let near = ApproxPosition(latE7: 9, lonE7: 9)
-
-        let plan = PlaceMonitor.plan(
-            wanted: [kept, movedNow],
-            near: near,
-            monitored: [kept, moved, gone, foreign]
-        )
-
-        #expect(plan.stop == ["plc_B", "plc_C"])
-        #expect(plan.start.map(\.identifier) == ["plc_B", PlaceMonitor.reselectIdentifier])
-        #expect(plan.start.last?.latE7 == 9)
     }
 }

@@ -143,7 +143,7 @@ private struct MonitoringRow: View {
         case .unavailable:
             stateRow(L10n.Places.unavailable, symbol: "location.slash")
         case let .monitoring(count):
-            stateRow(L10n.Places.monitoring(count: count), symbol: "location.fill")
+            stateRow(L10n.Places.monitoring(count: Int(count)), symbol: "location.fill")
         }
     }
 

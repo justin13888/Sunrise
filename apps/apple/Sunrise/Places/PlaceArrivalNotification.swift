@@ -1,53 +1,49 @@
 import Foundation
 
 /// The `place_arrival` notification (`docs/08-features/notifications.md`
-/// row 18): built here, posted by ``ReminderScheduler/postPlaceArrival(_:)``.
+/// row 18): decided by the core (`sunrise_client_core::places::here`), worded
+/// and posted here by ``ReminderScheduler/postPlaceArrival(_:)``.
 extension PlaceArrival {
     /// The one identifier every arrival is posted under, in the alerts'
-    /// namespace, which no re-plan cancels. One rather than one per place, so
-    /// a later arrival replaces an earlier one, and so the identifier never
-    /// names the place.
-    static var identifier: String {
-        "\(NotificationCatalog.prefixes.alert)place_arrival"
-    }
+    /// namespace, which no re-plan cancels.
+    static var identifier: String { placeArrivalIdentifier() }
 
     /// The notification, due at `nowMs` and posted at once.
     ///
-    /// It names the place and the tasks, and carries no place id: the id
-    /// paired with "arrived" would be a presence value leaving the core
-    /// (ADR-0051 §3). Mark Done acts on the task when there is exactly one;
-    /// with more, the button has no task to act on and Open "Here now" is
-    /// the way in.
+    /// The core says what it carries: the place's name and the tasks, never
+    /// the place's id (ADR-0051 §3), the one task's title as the body and
+    /// the task Mark Done acts on when there is exactly one, and a count
+    /// with no task to act on when there are more. This words it.
     func notification(nowMs: UInt64) -> PlannedNotification {
-        let only = tasks.count == 1 ? tasks.first : nil
+        let notice = placeArrivalNotice(arrival: self)
         return PlannedNotification(
-            identifier: Self.identifier,
-            title: L10n.Places.arrivalTitle(place: placeName),
-            body: only?.title ?? L10n.Places.arrivalBody(count: tasks.count),
+            identifier: notice.identifier,
+            title: L10n.Places.arrivalTitle(place: notice.placeName),
+            body: notice.singleTitle ?? L10n.Places.arrivalBody(count: Int(notice.taskCount)),
             category: .catalog(.placeArrival),
             fireAtMs: Int64(clamping: nowMs),
-            entity: only?.id ?? "",
+            entity: notice.entity ?? "",
             link: .hereNow,
-            level: NotificationCatalog.info(.placeArrival)?.level ?? .active,
+            level: notice.level,
             postsWhenDue: true
         )
     }
 }
 
 extension ReminderScheduler {
-    /// Post `place_arrival` for a region enter, when this device may.
-    ///
-    /// Evaluated and delivered on this device only (row 18): the switch is a
-    /// device-scoped key, read from the catalog policy the last reconcile
-    /// read, and the kind is off unless that policy lists it on. A device
-    /// that is not the primary one still posts it, as the kind's audience
-    /// says. Nothing is posted while notifications are off or not allowed.
-    /// An arrival the OS refuses is not retried: the next enter is the next
-    /// arrival, and there is nothing to show for the one missed.
+    /// Post `place_arrival` for a region enter, when this device may: the
+    /// core's ``placeArrivalMayPost(allowsScheduling:notificationsOn:policy:taskCount:)``
+    /// over the OS's authorization, the notifications switch, and the
+    /// catalog policy the last reconcile read. An arrival the OS refuses is
+    /// not retried: the next enter is the next arrival, and there is nothing
+    /// to show for the one missed.
     func postPlaceArrival(_ arrival: PlaceArrival) async {
-        guard authorization.allowsScheduling, preferences.isEnabled,
-              catalogPolicy?.toggles.first(where: { $0.kind == .placeArrival })?.enabled == true,
-              !arrival.tasks.isEmpty else { return }
+        guard placeArrivalMayPost(
+            allowsScheduling: authorization.allowsScheduling,
+            notificationsOn: preferences.isEnabled,
+            policy: catalogPolicy,
+            taskCount: UInt32(clamping: arrival.tasks.count)
+        ) else { return }
         let now = await bridge.nowMs()
         try? await center.schedule(arrival.notification(nowMs: now))
     }

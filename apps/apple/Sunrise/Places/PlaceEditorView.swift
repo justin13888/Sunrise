@@ -126,14 +126,15 @@ struct PlaceEditorSheet: View {
     private var coordinate: CLLocationCoordinate2D? {
         editor.point.map {
             CLLocationCoordinate2D(
-                latitude: PlaceGeometry.degrees($0.latE7),
-                longitude: PlaceGeometry.degrees($0.lonE7)
+                latitude: placeDegrees(e7: $0.latE7),
+                longitude: placeDegrees(e7: $0.lonE7)
             )
         }
     }
 
     private var radiusBounds: ClosedRange<Double> {
-        Double(PlaceGeometry.radiusRange.lowerBound)...Double(PlaceGeometry.radiusRange.upperBound)
+        let bounds = placeRadiusBounds()
+        return Double(bounds.minM)...Double(bounds.maxM)
     }
 
     private var radius: Binding<Double> {
@@ -159,7 +160,7 @@ struct PlaceEditorSheet: View {
             return
         }
         noLocation = false
-        editor.pick(latitude: PlaceGeometry.degrees(here.latE7), longitude: PlaceGeometry.degrees(here.lonE7))
+        editor.pick(latitude: placeDegrees(e7: here.latE7), longitude: placeDegrees(e7: here.lonE7))
         recenter()
     }
 
