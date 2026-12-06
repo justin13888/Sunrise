@@ -494,9 +494,10 @@ would mutate that half too. It is not the only unscoped crate with pure logic:
 and SAS) and `sunrise-wire-protocol` (framing and CBOR) have no tokio, network
 or I/O dependency at all, and they are the next scope additions (#769), with their
 floors recorded only after #518 lands. The nightly cannot yet record the floor it already owes:
-`sunrise-core`'s 24 shards still time out at the job's 120 minutes (`ci.yml`'s
-`Mutation coverage` comment), and #518 waits for a nightly in which all of them
-complete. A floor seeded while the crate the scope exists for has none would
+`sunrise-core`'s 24 shards timed out at the job's 120 minutes, and it now runs
+in 47 round-robin shards under 360 minutes, the most a hosted job may run
+(`ci.yml`'s `Mutation coverage` comment). #518 waits for a nightly in which all
+of them complete. A floor seeded while the crate the scope exists for has none would
 buy cost before the measurement the scope was built to make. Revisit it once
 #518 has recorded that floor. The change is then `-p sunrise-client-core` in
 both places above, a matrix row and its `--expect-shards` entry, and a floor

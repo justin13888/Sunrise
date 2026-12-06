@@ -1417,7 +1417,29 @@ jobs:
     # passed `sunrise-core` on 766 of its 2502 mutants that way (#517). The
     # gate now reads the missing `end_time` and leaves the crate unscored, so
     # one timed-out shard costs its whole crate that night's comparison.
-    timeout-minutes: 120
+    #
+    # The scheduled nightly 47651119142 at `fa84717` (2026-12-06) cancelled
+    # every `sunrise-core` shard at 120 minutes again, and four of the six
+    # `sunrise-domain` shards with it. `sunrise-core` had grown to 5,110
+    # mutants (213 a shard, from each shard's "Found N mutants to test"); the
+    # baseline phase was 186-386 s and a mutant cost 96-265 s on a shard's
+    # average, 159 s over all of them, so a shard finished 25-72 mutants. That
+    # is about 226 runner-hours for one pass. Shards of 60-90 minutes would
+    # be 150-230 legs, far past a sensible matrix, so the bound moved this
+    # time instead of only the shard count: 360 minutes, the most a hosted
+    # job may run. `sunrise-core` goes to 47 shards, which fills the matrix
+    # to 64 legs, and every shard now takes mutants round-robin
+    # (`--sharding round-robin`) rather than a contiguous slice, so each
+    # shard pays the crate's average rate rather than its slowest files'. A
+    # slice at the slowest observed 265 s would need about 8 hours for 109
+    # mutants; at the 159 s average it is about 289 minutes plus about 7 of
+    # baseline and setup, under 360 with about a fifth to spare. The cost is
+    # the runner time, which this does not reduce: the nightly holds the
+    # `CI-refs/heads/master` concurrency group for as long as the waves of
+    # `sunrise-core` shards take to drain. `sunrise-domain` (3,390 mutants,
+    # 565 a shard, 10-16 s each) goes from 6 to 12 shards, about 283 mutants
+    # and 50-75 minutes each, well inside the bound.
+    timeout-minutes: 360
     # Nightly and on demand, never on a pull request. The six scoped crates
     # generate 4,911 mutants — the sum of the six populations recorded on
     # the matrix below — and each one is an incremental rebuild plus a test
@@ -1444,45 +1466,76 @@ jobs:
         # Shard counts are not proportional to those populations, and should
         # not be: per-mutant cost differs across the crates, so the population
         # is not the cost. The wall clocks above are what they balance against —
-        # sunrise-core at 24 shards is about 105 mutants, which fits 120
-        # minutes only at about 60 s a mutant, and its test run is far above
-        # that (#1122, #1279; see the `timeout-minutes` comment); sunrise-domain at 6 is about 241 and took 24-33
-        # minutes; sunrise-sync whole took 61.
+        # sunrise-core at 47 shards is about 109 mutants, which fits the 360
+        # minutes only round-robin and at about its 159 s average a mutant
+        # (#1122, #1279; see the `timeout-minutes` comment); sunrise-domain at
+        # 12 is about 283 at 10-16 s; sunrise-sync whole took 61 minutes at
+        # `5948c54`. The populations above are older than the
+        # `timeout-minutes` comment's, which supersede them for these two.
         #
         # `--shard k/n` is zero-based: cargo-mutants requires k < n and rejects
         # n/n outright ("shard k must be less than n"). So a crate split n ways
         # is 0/n through (n-1)/n, and a crate run whole is 0/1.
         include:
-          - { crate: sunrise-domain, shard: 0/6 }
-          - { crate: sunrise-domain, shard: 1/6 }
-          - { crate: sunrise-domain, shard: 2/6 }
-          - { crate: sunrise-domain, shard: 3/6 }
-          - { crate: sunrise-domain, shard: 4/6 }
-          - { crate: sunrise-domain, shard: 5/6 }
-          - { crate: sunrise-core, shard: 0/24 }
-          - { crate: sunrise-core, shard: 1/24 }
-          - { crate: sunrise-core, shard: 2/24 }
-          - { crate: sunrise-core, shard: 3/24 }
-          - { crate: sunrise-core, shard: 4/24 }
-          - { crate: sunrise-core, shard: 5/24 }
-          - { crate: sunrise-core, shard: 6/24 }
-          - { crate: sunrise-core, shard: 7/24 }
-          - { crate: sunrise-core, shard: 8/24 }
-          - { crate: sunrise-core, shard: 9/24 }
-          - { crate: sunrise-core, shard: 10/24 }
-          - { crate: sunrise-core, shard: 11/24 }
-          - { crate: sunrise-core, shard: 12/24 }
-          - { crate: sunrise-core, shard: 13/24 }
-          - { crate: sunrise-core, shard: 14/24 }
-          - { crate: sunrise-core, shard: 15/24 }
-          - { crate: sunrise-core, shard: 16/24 }
-          - { crate: sunrise-core, shard: 17/24 }
-          - { crate: sunrise-core, shard: 18/24 }
-          - { crate: sunrise-core, shard: 19/24 }
-          - { crate: sunrise-core, shard: 20/24 }
-          - { crate: sunrise-core, shard: 21/24 }
-          - { crate: sunrise-core, shard: 22/24 }
-          - { crate: sunrise-core, shard: 23/24 }
+          - { crate: sunrise-domain, shard: 0/12 }
+          - { crate: sunrise-domain, shard: 1/12 }
+          - { crate: sunrise-domain, shard: 2/12 }
+          - { crate: sunrise-domain, shard: 3/12 }
+          - { crate: sunrise-domain, shard: 4/12 }
+          - { crate: sunrise-domain, shard: 5/12 }
+          - { crate: sunrise-domain, shard: 6/12 }
+          - { crate: sunrise-domain, shard: 7/12 }
+          - { crate: sunrise-domain, shard: 8/12 }
+          - { crate: sunrise-domain, shard: 9/12 }
+          - { crate: sunrise-domain, shard: 10/12 }
+          - { crate: sunrise-domain, shard: 11/12 }
+          - { crate: sunrise-core, shard: 0/47 }
+          - { crate: sunrise-core, shard: 1/47 }
+          - { crate: sunrise-core, shard: 2/47 }
+          - { crate: sunrise-core, shard: 3/47 }
+          - { crate: sunrise-core, shard: 4/47 }
+          - { crate: sunrise-core, shard: 5/47 }
+          - { crate: sunrise-core, shard: 6/47 }
+          - { crate: sunrise-core, shard: 7/47 }
+          - { crate: sunrise-core, shard: 8/47 }
+          - { crate: sunrise-core, shard: 9/47 }
+          - { crate: sunrise-core, shard: 10/47 }
+          - { crate: sunrise-core, shard: 11/47 }
+          - { crate: sunrise-core, shard: 12/47 }
+          - { crate: sunrise-core, shard: 13/47 }
+          - { crate: sunrise-core, shard: 14/47 }
+          - { crate: sunrise-core, shard: 15/47 }
+          - { crate: sunrise-core, shard: 16/47 }
+          - { crate: sunrise-core, shard: 17/47 }
+          - { crate: sunrise-core, shard: 18/47 }
+          - { crate: sunrise-core, shard: 19/47 }
+          - { crate: sunrise-core, shard: 20/47 }
+          - { crate: sunrise-core, shard: 21/47 }
+          - { crate: sunrise-core, shard: 22/47 }
+          - { crate: sunrise-core, shard: 23/47 }
+          - { crate: sunrise-core, shard: 24/47 }
+          - { crate: sunrise-core, shard: 25/47 }
+          - { crate: sunrise-core, shard: 26/47 }
+          - { crate: sunrise-core, shard: 27/47 }
+          - { crate: sunrise-core, shard: 28/47 }
+          - { crate: sunrise-core, shard: 29/47 }
+          - { crate: sunrise-core, shard: 30/47 }
+          - { crate: sunrise-core, shard: 31/47 }
+          - { crate: sunrise-core, shard: 32/47 }
+          - { crate: sunrise-core, shard: 33/47 }
+          - { crate: sunrise-core, shard: 34/47 }
+          - { crate: sunrise-core, shard: 35/47 }
+          - { crate: sunrise-core, shard: 36/47 }
+          - { crate: sunrise-core, shard: 37/47 }
+          - { crate: sunrise-core, shard: 38/47 }
+          - { crate: sunrise-core, shard: 39/47 }
+          - { crate: sunrise-core, shard: 40/47 }
+          - { crate: sunrise-core, shard: 41/47 }
+          - { crate: sunrise-core, shard: 42/47 }
+          - { crate: sunrise-core, shard: 43/47 }
+          - { crate: sunrise-core, shard: 44/47 }
+          - { crate: sunrise-core, shard: 45/47 }
+          - { crate: sunrise-core, shard: 46/47 }
           - { crate: sunrise-crypto, shard: 0/2 }
           - { crate: sunrise-crypto, shard: 1/2 }
           - { crate: sunrise-sync, shard: 0/1 }
@@ -1511,9 +1564,9 @@ jobs:
           # contents until the next manifest change — and cargo-mutants copies
           # the tree into temporary directories and builds there, so a leg's
           # `target/` at job end holds the baseline build and nothing else, the
-          # least representative snapshot of the thirty-five. The other
-          # question is that there are thirty-five legs: left saving, they
-          # would race for one immutable key, and thirty-four would upload
+          # least representative snapshot of the sixty-four. The other
+          # question is that there are sixty-four legs: left saving, they
+          # would race for one immutable key, and sixty-three would upload
           # ~700 MiB apiece to lose it.
           save-if: false
       - name: Install cargo-mutants
@@ -1561,7 +1614,7 @@ jobs:
           # it from there, so the floor a nightly's artifacts produce is
           # stamped with the revision the mutants actually ran against
           # rather than with whatever HEAD was when someone downloaded
-          # them. Thirty-five shards write thirty-five stamps and the gate
+          # them. Sixty-four shards write sixty-four stamps and the gate
           # refuses if they do not agree on a revision.
           .github/scripts/mutants-gate.py \
             --record-revision out/mutants/revision.json
@@ -1577,7 +1630,7 @@ jobs:
           # something the local task does not is a floor nobody can reproduce.
           cargo mutants -p ${{ matrix.crate }} \
             --all-features \
-            --jobs 1 --shard ${{ matrix.shard }} \
+            --jobs 1 --shard ${{ matrix.shard }} --sharding round-robin \
             --output out/mutants || rc=$?
           case "$rc" in
             0 | 2 | 3) ;;
@@ -1606,7 +1659,7 @@ jobs:
   mutants-gate:
     name: Mutation coverage gate
     runs-on: ubuntu-latest
-    # Downloads thirty-five small artefacts and runs one Python script over them.
+    # Downloads sixty-four small artefacts and runs one Python script over them.
     # Seconds of work; the artefact download is the only part that can stall.
     timeout-minutes: 10
     needs: mutants
@@ -1627,7 +1680,7 @@ jobs:
         # a short crate is reported as a broken run and left unscored.
         run: |
           .github/scripts/mutants-gate.py outcomes/*/outcomes.json \
-            --expect-shards sunrise-domain=6,sunrise-core=24,sunrise-crypto=2,sunrise-sync=1,sunrise-cbor=1,sunrise-id=1
+            --expect-shards sunrise-domain=12,sunrise-core=47,sunrise-crypto=2,sunrise-sync=1,sunrise-cbor=1,sunrise-id=1
 
   mutants-gate-contract:
     name: Mutation gate contract
