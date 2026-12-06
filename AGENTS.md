@@ -4,7 +4,7 @@ Managed by Bun workspace. Core logic must be isolated to make it possible to det
 
 ## Gates
 
-The README's [Development](README.md#development) section is the reference; `mise.toml` holds every task and `lefthook.yaml` only calls them.
+The README's [Development](README.md#development) section is the reference; `mise.toml` holds every task and `hk.pkl` only calls them.
 
 - A fresh checkout needs `mise install`, then `mise run setup` (`bun install` and the git hooks).
 - The pre-commit hook fixes Biome and runs the typecheck when the staged files reach them, `rust-fmt-check` and `rust-clippy-workspace` for staged Rust, and `rust-clippy-fuzz-staged` when `.github/scripts/fuzz-closure-touched.py` says the staged files reach `fuzz/` (including `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rust-toolchain*` or `clippy.toml`, not only staged Rust).

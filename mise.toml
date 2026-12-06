@@ -1,5 +1,5 @@
 # Sunrise developer task runner.
-# All project commands live here; git hooks (lefthook.yaml) call these tasks.
+# All project commands live here; git hooks (hk.pkl) call these tasks.
 # Run `mise tasks` to see everything available, `mise run <task>` to run one.
 #
 # Task names are exactly the recipe names this file replaces, so every command
@@ -33,6 +33,8 @@ node = "22.23.3"
 # macOS only: the Apple tasks run nowhere else (`apple-preflight` refuses
 # them), so a Linux or Windows `mise install` has no reason to fetch it.
 swiftlint = { version = "0.57.1", os = ["macos"] }
+# The git hook manager: `mise run setup` installs `hk.pkl`'s hooks with it.
+hk = "2.15.0"
 
 [env]
 # The UniFFI-exported crate, its underscored cargo lib name, and the framework.
@@ -67,7 +69,14 @@ ios_sim = "iPhone 17 Pro"
 
 [tasks.setup]
 description = "Install JS dependencies and git hooks"
-run = ["bun install", "lefthook install"]
+# The hooks were lefthook's until hk replaced it; a clone set up before then
+# still has lefthook's scripts in its hooks directory, which would run beside
+# hk's. Remove only a script lefthook wrote, then install hk's.
+run = [
+  "bun install",
+  'hooks="$(git rev-parse --git-path hooks)"; for h in pre-commit pre-push; do if grep -qs LEFTHOOK "$hooks/$h"; then rm "$hooks/$h"; echo "setup: removed the lefthook $h hook"; fi; done',
+  "hk install --mise",
+]
 
 # --- JavaScript / TypeScript (Bun + Biome + tsc) ---
 
@@ -87,8 +96,8 @@ run = "bun run ci"
 description = "Type-check every workspace package"
 run = "bun run typecheck"
 
-# The pre-commit hook's typecheck. It decides here rather than with a lefthook
-# `glob`, which sees only added, copied, modified and renamed files: deleting
+# The pre-commit hook's typecheck. It decides here rather than with a hook
+# `glob`, so that a deletion counts as surely as an edit: deleting
 # a module another one imports must still run `tsc`. `bun.lock` alone can move
 # a dependency's types. Pre-push and CI always run `typecheck`.
 [tasks.typecheck-staged]

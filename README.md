@@ -99,7 +99,6 @@ and never committed, so it has no drift gate to protect and no formatter reaches
 - [Bun](https://bun.sh) — JS/TS package manager and runtime
 - [Rust](https://rustup.rs) — toolchain version is pinned in `rust-toolchain.toml`
 - [mise](https://mise.jdx.dev) — task runner; all project tasks live in `mise.toml`
-- [lefthook](https://github.com/evilmartians/lefthook) — git hooks manager
 
 Building the Apple clients additionally needs Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen),
 SwiftLint at the version `mise.toml`'s `[tools]` pins (`mise install` fetches
@@ -117,8 +116,8 @@ with no manifest change.
 ### Getting started
 
 ```bash
-mise install      # the Node (and, on macOS, the SwiftLint) that mise.toml pins
-mise run setup    # install JS dependencies (bun install) and git hooks (lefthook install)
+mise install      # the Node, hk (and, on macOS, the SwiftLint) that mise.toml pins
+mise run setup    # install JS dependencies (bun install) and git hooks (hk install --mise)
 ```
 
 `mise install` comes first. `mise run test` runs vitest under the pinned Node, the
@@ -254,7 +253,7 @@ All project commands are centralized in [`mise.toml`](mise.toml). Run `mise task
 
 ### Git hooks
 
-Git hooks are managed by [lefthook](https://github.com/evilmartians/lefthook) and defined in `lefthook.yaml`, which simply calls mise tasks so there is a single source of truth:
+Git hooks are managed by [hk](https://hk.jdx.dev), which `mise install` provides, and defined in `hk.pkl`, which simply calls mise tasks so there is a single source of truth. A hook never stages or stashes: what `mise run fix` rewrites stays in the working tree for you to stage. `HK_SKIP_STEPS=<step>` skips one step and `HK=0` skips the hooks:
 
 - **pre-commit** — `mise run fix`, `mise run typecheck`, and (for staged `*.rs` files) `mise run rust-fmt-check` + `mise run rust-clippy-workspace`. The `fuzz/` clippy (`mise run rust-clippy-fuzz-staged`) runs only when the staged files reach it, as `.github/scripts/fuzz-closure-touched.py` decides: anything under `fuzz/`, a file in a workspace crate the fuzz package compiles, or `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rust-toolchain*` or `clippy.toml`. Run the lot, both clippy halves always, with `mise run pre-commit`.
 - **pre-push** — `mise run ci`, `mise run typecheck`, `mise run rust-fmt-check` and `mise run rust-clippy-workspace`: the pre-commit checks over the whole tree, and no test suite. The tests run in CI on every push to `master`, nightly and on dispatch, not on a pull request (below). Run them locally before pushing with `mise run pre-push`, an explicit opt-in that runs the hook's checks and both suites whole, or scope them to what the push can affect with `mise run rust-test-changed` and `mise run test-changed`, as `.github/scripts/prepush-scope.py` decides from the changed files: the changed crates, every crate depending on one, and the crates whose sources name a changed file, with the `event_catalog` gate always run in full (`mise run log-fields`); the Vitest suite whenever a file it reads changed. A change to `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rust-toolchain*` or `clippy.toml` widens the Rust run to the whole suite, and `SUNRISE_FULL_PREPUSH=1` widens both.

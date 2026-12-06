@@ -1034,7 +1034,7 @@ covered in six local shards records one floor rather than six — and a stale
 directory from an earlier crate is scored with them, which is what the gate's
 "undeclared crate" failure means when it names one you did not ask for.
 
-It is deliberately **not** in `lefthook.yaml`: adding hours to a push is how a
+It is deliberately **not** in a git hook (`hk.pkl`): adding hours to a push is how a
 hook gets bypassed. For the same reason the pre-push hook runs no test suite at
 all (#1117): format, lint and typecheck only. The whole suite runs in CI on
 every push to `master`, nightly and on dispatch, and locally through

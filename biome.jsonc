@@ -34,7 +34,7 @@
     // the repository, and holding output that a CI drift gate regenerates and
     // compares with `git diff --exit-code`. Files in one are written by a
     // generator and are never edited by hand, so they are not ours to
-    // *format*: `lefthook.yaml`'s pre-commit `biome check --write .` would
+    // *format*: the pre-commit hook's `biome check --write .` (`hk.pkl`) would
     // otherwise rewrite one, and that gate would then fail with "stale;
     // regenerate it" while naming the wrong cause.
     //

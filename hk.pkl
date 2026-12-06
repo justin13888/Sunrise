@@ -1,0 +1,66 @@
+// Git hooks via hk (https://hk.jdx.dev). All command logic lives in mise.toml;
+// these hooks only call `mise run <task>`. Run `mise tasks` to see them.
+// `mise run setup` installs them (`hk install --mise`).
+//
+// Every step is a `check` and the hooks never stash or stage: a step that
+// rewrites files (`mise run fix`) leaves its edits in the working tree for you
+// to look at and stage, and a commit carries exactly what you staged.
+// Skip a step once with `HK_SKIP_STEPS=<name>`, or every hook with `HK=0`.
+amends "hk:/Config.pkl"
+
+hooks {
+    ["pre-commit"] {
+        fix = false
+        stash = "none"
+        stage = false
+        steps {
+            // The Biome fix and the typecheck run only when the commit stages
+            // a file each tool reads, so a commit staging only Rust, Swift or
+            // Markdown skips them; pre-push and pull-request CI still run both
+            // on every change. Biome's glob follows what `biome.jsonc` handles
+            // (its defaults, which include GraphQL and leave HTML off): a
+            // language enabled there joins it in the same change.
+            ["biome-check"] {
+                glob = List("**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json,jsonc,css,graphql,gql}")
+                check = "mise run fix"
+            }
+            // No glob: deleting a module another one imports must still run
+            // `tsc`, and the task decides from the staged files itself.
+            ["bun-typecheck"] {
+                check = "mise run typecheck-staged"
+            }
+            ["rust-fmt"] {
+                glob = List("**/*.rs")
+                check = "mise run rust-fmt-check"
+            }
+            ["rust-clippy"] {
+                glob = List("**/*.rs")
+                check = "mise run rust-clippy-workspace"
+            }
+            // No glob: a crate's manifest, `Cargo.lock` or the toolchain file
+            // reach fuzz/ too, and the task's script decides from the staged
+            // files.
+            ["rust-clippy-fuzz"] {
+                check = "mise run rust-clippy-fuzz-staged"
+            }
+        }
+    }
+
+    // As light as pre-commit, over the whole tree rather than the staged
+    // files: format, lint and typecheck, and no test suite (#1117). A push
+    // that took 15-22 minutes timed out over SSH. The test suites run in CI on
+    // every push to `master`, nightly and on dispatch; `mise run pre-push` runs
+    // them locally as an explicit opt-in, and `mise run rust-test-changed` /
+    // `mise run test-changed` run only what a push can affect.
+    ["pre-push"] {
+        fix = false
+        stash = "none"
+        stage = false
+        steps {
+            ["biome-ci"] { check = "mise run ci" }
+            ["bun-typecheck"] { check = "mise run typecheck" }
+            ["rust-fmt"] { check = "mise run rust-fmt-check" }
+            ["rust-clippy"] { check = "mise run rust-clippy-workspace" }
+        }
+    }
+}
