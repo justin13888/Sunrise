@@ -289,7 +289,20 @@ impl Transport for SseTransport {
             }
 
             // Drain what is already buffered before waiting on the socket.
-            while let Some((id, data)) = self.take_event() {
+            loop {
+                let held = self.buf.len();
+                let Some((id, data)) = self.take_event() else {
+                    break;
+                };
+                // An event takes at least its blank line out of `buf`. One
+                // that took nothing would come back again forever, and an
+                // empty one would spin here without ever reaching the socket,
+                // so a reader that made no progress is a protocol error.
+                if self.buf.len() == held {
+                    return Err(TransportError::Protocol(
+                        "the event reader took nothing from the buffer".to_owned(),
+                    ));
+                }
                 if let Some(id) = id {
                     self.last_event_id = Some(id);
                 }
