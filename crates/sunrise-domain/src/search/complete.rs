@@ -363,6 +363,14 @@ mod tests {
     }
 
     #[test]
+    fn a_place_value_offers_nothing() {
+        // Places are not in the names a completion is handed, and a place is
+        // not a date: `place:to` must not offer `today`.
+        assert!(labels("place:").is_empty());
+        assert!(labels("place:to").is_empty());
+    }
+
+    #[test]
     fn a_comma_list_completes_its_last_item() {
         assert_eq!(texts("kind:task,no"), ["kind:task,note "]);
         assert_eq!(texts("context:errands,h"), ["context:errands,home "]);

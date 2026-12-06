@@ -412,6 +412,180 @@ fn cjk_is_recognized() {
 }
 
 #[test]
+fn a_query_with_a_clause_is_not_empty() {
+    assert!(!parse("deploy").is_empty());
+    assert!(!parse("is:late").is_empty());
+}
+
+#[test]
+fn a_kind_reads_back_from_its_exact_keyword_only() {
+    for k in SearchKind::ALL {
+        assert_eq!(SearchKind::from_keyword(k.as_str()), Some(k));
+    }
+    assert_eq!(SearchKind::from_keyword("note"), Some(SearchKind::Note));
+    assert_eq!(
+        SearchKind::from_keyword("Note"),
+        None,
+        "an index row is lowercase"
+    );
+    assert_eq!(SearchKind::from_keyword("notes"), None);
+    assert_eq!(SearchKind::from_keyword(""), None);
+}
+
+#[test]
+fn keyword_values_spell_their_keywords() {
+    let states = [
+        StateValue::Todo,
+        StateValue::InProgress,
+        StateValue::Done,
+        StateValue::Cancelled,
+        StateValue::Open,
+    ]
+    .map(StateValue::as_str);
+    assert_eq!(states, ["todo", "in_progress", "done", "cancelled", "open"]);
+    let is = [
+        IsValue::Late,
+        IsValue::LateHard,
+        IsValue::Stale,
+        IsValue::Blocked,
+        IsValue::Recurring,
+        IsValue::Unplanned,
+        IsValue::Inbox,
+        IsValue::Fixed,
+        IsValue::Flexible,
+    ]
+    .map(IsValue::as_str);
+    assert_eq!(
+        is,
+        [
+            "late",
+            "late-hard",
+            "stale",
+            "blocked",
+            "recurring",
+            "unplanned",
+            "inbox",
+            "fixed",
+            "flexible"
+        ]
+    );
+    let has = [
+        HasValue::Attachment,
+        HasValue::Note,
+        HasValue::Estimate,
+        HasValue::Deadline,
+        HasValue::Place,
+        HasValue::Dependency,
+    ]
+    .map(HasValue::as_str);
+    assert_eq!(
+        has,
+        [
+            "attachment",
+            "note",
+            "estimate",
+            "deadline",
+            "place",
+            "dependency"
+        ]
+    );
+}
+
+#[test]
+fn every_notice_has_its_stable_code() {
+    let codes = [
+        NoticeKind::UnknownKey,
+        NoticeKind::BadValue,
+        NoticeKind::UnclosedQuote,
+        NoticeKind::UnclosedGroup,
+        NoticeKind::StrayParen,
+        NoticeKind::EmptyPhrase,
+        NoticeKind::LiteralOr,
+        NoticeKind::TooLong,
+        NoticeKind::TooManyClauses,
+        NoticeKind::TooDeep,
+        NoticeKind::UnknownName,
+        NoticeKind::AmbiguousName,
+        NoticeKind::Unsupported,
+    ]
+    .map(NoticeKind::code);
+    assert_eq!(
+        codes,
+        [
+            "unknown_key",
+            "bad_value",
+            "unclosed_quote",
+            "unclosed_group",
+            "stray_paren",
+            "empty_phrase",
+            "literal_or",
+            "too_long",
+            "too_many_clauses",
+            "too_deep",
+            "unknown_name",
+            "ambiguous_name",
+            "unsupported"
+        ]
+    );
+}
+
+#[test]
+fn every_fixed_date_word_parses() {
+    for (word, value) in [
+        ("today", DateValue::Today),
+        ("tomorrow", DateValue::Tomorrow),
+        ("yesterday", DateValue::Yesterday),
+        ("this-week", DateValue::ThisWeek),
+        ("next-week", DateValue::NextWeek),
+        ("last-week", DateValue::LastWeek),
+        ("this-month", DateValue::ThisMonth),
+        ("next-month", DateValue::NextMonth),
+        ("last-month", DateValue::LastMonth),
+    ] {
+        assert_eq!(DateValue::parse(word), Some(value), "{word}");
+    }
+}
+
+#[test]
+fn a_range_that_ends_where_it_starts_covers_nothing() {
+    // `tomorrow` starts on the 22nd and `today` ends on it: no day between.
+    assert!(DateSpan::Range(DateValue::Tomorrow, DateValue::Today)
+        .days(date(2026, 10, 21), &Weekday::Mo)
+        .is_none());
+}
+
+#[test]
+fn an_offset_takes_up_to_three_digits() {
+    assert_eq!(
+        DateValue::parse("+999d"),
+        Some(DateValue::Offset {
+            n: MAX_OFFSET,
+            unit: OffsetUnit::Days
+        })
+    );
+    assert_eq!(
+        DateValue::parse("-100w"),
+        Some(DateValue::Offset {
+            n: -100,
+            unit: OffsetUnit::Weeks
+        })
+    );
+    assert!(DateValue::parse("+1000d").is_none());
+}
+
+#[test]
+fn an_absolute_date_needs_every_digit() {
+    assert!(DateValue::parse("26-10").is_none(), "a two-digit year");
+    assert!(DateValue::parse("2026-1").is_none(), "a one-digit month");
+    assert!(DateValue::parse("2026-10-1").is_none(), "a one-digit day");
+    assert!(DateValue::parse("02026-10").is_none(), "a five-digit year");
+    assert_eq!(
+        DateValue::parse("2026-10-01"),
+        Some(DateValue::Day(date(2026, 10, 1)))
+    );
+}
+
+#[test]
 fn a_match_resumes_after_itself() {
     // Matches do not overlap: the second `aa` would start inside the first.
     assert_eq!(match_ranges("aaa", &["aa"]), vec![(0, 2)]);
