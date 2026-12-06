@@ -38,8 +38,8 @@ keychain, `prime_hlc` and the open-time checks, then the query. The app's own la
 render are not in it. Each open is a new connection with an empty page cache, but the operating
 system's file cache is warm after the first, because dropping it needs root. The row
 `cold_start/today_10000` records `cold_start_today_10k_tasks_p50_ms` and `_p99_ms` in
-`bench/baseline.json`, `null` until a runner records them
-([#1250](https://github.com/justin13888/Sunrise/issues/1250)).
+`bench/baseline.json`, taken from the nightly runners like every value there (its `_provenance`
+names the run; [#1250](https://github.com/justin13888/Sunrise/issues/1250)).
 
 ## Quick capture (trigger → input ready)
 
@@ -127,8 +127,8 @@ solve, for four gestures: `ripple` (a 90-minute block dropped onto a busy aftern
 ripple chains), `cross_day` (a task dragged onto a busy hour of the next day), `auto_place` (20
 unplanned tasks into one day) and `occurrence` (one event of a daily recurring stand-in dragged onto
 the day's blocks, with four more series expanded into every day's inputs). The rows
-`plan_preview/{ripple,cross_day,auto_place,occurrence}` join `bench/baseline.json`, recorded as
-`null` until a nightly run reports them.
+`plan_preview/{ripple,cross_day,auto_place,occurrence}` join `bench/baseline.json`, with the
+values a nightly run's runners reported.
 
 Measured on an Apple M3 Pro under load from other work (not Baseline A), release build, rustc
 1.91.1, at the revision that built [#343](https://github.com/justin13888/Sunrise/issues/343):
@@ -185,7 +185,7 @@ sample is the process's resident set after its queries: `VmRSS` from `/proc/self
 `ps -o rss=` elsewhere. It is the whole bench process, the async runtime and Criterion's
 bookkeeping included, so it overstates the core slightly and never understates it. The value goes
 through a custom Criterion measurement whose unit is bytes, and the row `rss/steady_10000` records
-`rss_steady_10k_tasks_p99_mib` in `bench/baseline.json`, `null` until a runner records it
+`rss_steady_10k_tasks_p99_mib` in `bench/baseline.json`, taken from the nightly runners
 ([#1250](https://github.com/justin13888/Sunrise/issues/1250)). Nothing compares it with the ceilings
 above yet; the regression comparisons in [Regression policy](#regression-policy) compare it with
 itself.
