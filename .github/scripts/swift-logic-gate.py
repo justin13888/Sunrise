@@ -226,6 +226,10 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Undo/UndoModel.swift": SEAM,
     "apps/apple/Sunrise/Views/AccountView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/AttachmentsView.swift": PRESENTATION,
+    # BlockChip's and TaskRowView's chips, marks and actions are
+    # `sunrise_client_core::calendar::chip`'s and `task_row`'s; these keep
+    # the words and the closures the menus run.
+    "apps/apple/Sunrise/Views/BlockChip.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/BlockEditorView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/BrowseSidebar.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/CalendarView.swift": PRESENTATION,
@@ -240,6 +244,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Views/RoutinesView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/TaskEditorView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/TaskListView.swift": PRESENTATION,
+    "apps/apple/Sunrise/Views/TaskRowView.swift": PRESENTATION,
     "apps/apple/Widgets/Extension/CaptureWidget.swift": PLATFORM,
     "apps/apple/Widgets/Extension/NextUpProvider.swift": PLATFORM,
     "apps/apple/Widgets/Extension/NextUpWidget.swift": PLATFORM,

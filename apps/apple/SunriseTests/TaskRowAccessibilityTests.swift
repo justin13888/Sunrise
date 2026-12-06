@@ -10,6 +10,10 @@ import Testing
 /// XCUITest has no query for an element's custom actions, so the list of them
 /// is pinned here as the pure function the row draws them from. What each one
 /// does is its `rowMenu` entry's handler, which the list shares with it.
+///
+/// Which actions, chips and marks, and their order, are
+/// `sunrise_client_core::task_row`'s, tested there; these pin that the row
+/// reads them through the seam and words them.
 struct TaskRowAccessibilityTests {
     private let names = NameBook(
         streams: ["str_01ARZ3NDEKTSV4RRFFQ69G5FAV": "travel"],
@@ -58,7 +62,8 @@ struct TaskRowAccessibilityTests {
     /// same, and none of them carries the menu's ellipsis.
     @Test
     func everyActionHasItsOwnName() {
-        let names = TaskRowAction.allCases.map(\.spokenName)
+        let all: [TaskRowAction] = [.complete, .reopen, .deferTomorrow, .schedule, .move]
+        let names = all.map(\.spokenName)
         #expect(names.allSatisfy { !$0.isEmpty && !$0.hasSuffix("…") })
         #expect(Set(names).count == names.count)
         #expect(TaskRowAction.complete.spokenName == "Complete")

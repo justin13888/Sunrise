@@ -117,10 +117,13 @@ struct BlockChip: View {
     }
 
     /// What VoiceOver reads for a block: its title, when it runs and the
-    /// stream it is filed in — "Studio hours, 4:00 – 5:00 AM, Work". The time
-    /// range is the grid's, in the grid's zone; a stream whose name has not
-    /// loaded is left out rather than read as an id. Nonisolated: it reads
-    /// nothing of the view, and a test calls it off the main actor.
+    /// stream it is filed in — "Studio hours, 4:00 – 5:00 AM, Work". Which
+    /// parts, in what order, is the core's
+    /// (`sunrise_client_core::calendar::chip`): an empty title reads as the
+    /// grid draws it, and a stream whose name has not loaded is left out
+    /// rather than read as an id. The time range is formatted here, in the
+    /// grid's zone. Nonisolated: it reads nothing of the view, and a test
+    /// calls it off the main actor.
     nonisolated static func spokenLabel(
         title: String?,
         startMs: Int64,
@@ -138,8 +141,9 @@ struct BlockChip: View {
             from: Date(timeIntervalSince1970: Double(startMs) / 1000),
             to: Date(timeIntervalSince1970: Double(endMs) / 1000)
         )
-        let named = title.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.Calendar.untitledBlock
-        return ([named, range] + [stream].compactMap { $0 }).joined(separator: ", ")
+        let label = blockChipLabel(title: title, stream: stream, isFixed: true, recurs: false)
+        let named = label.title ?? L10n.Calendar.untitledBlock
+        return ([named, range] + [label.stream].compactMap { $0 }).joined(separator: ", ")
     }
 
     /// The chip is one element VoiceOver lands on and reads as a whole. On
@@ -154,11 +158,19 @@ struct BlockChip: View {
     }
 
     /// What the solid or dashed edge and the glyphs say, for a reader that
-    /// cannot see them.
+    /// cannot see them: the core's marks, in its order, worded.
     private var kindDescription: String {
-        let kind = placed.row.isFixed ? L10n.Calendar.blockFixed : L10n.Calendar.blockFlexible
-        guard placed.row.recurs else { return kind }
-        return ListFormatter.localizedString(byJoining: [kind, L10n.Calendar.blockRepeats])
+        let marks = blockChipLabel(
+            title: nil, stream: nil, isFixed: placed.row.isFixed, recurs: placed.row.recurs
+        ).marks
+        let words = marks.map { mark in
+            switch mark {
+            case .fixed: L10n.Calendar.blockFixed
+            case .flexible: L10n.Calendar.blockFlexible
+            case .repeats: L10n.Calendar.blockRepeats
+            }
+        }
+        return words.count == 1 ? words[0] : ListFormatter.localizedString(byJoining: words)
     }
 
     /// The planning keys, where they work: on the Mac, on every block, one

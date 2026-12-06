@@ -97,6 +97,7 @@ pub mod shares;
 pub mod shifts;
 pub mod sync_status;
 pub mod task_order;
+pub mod task_row;
 pub mod types;
 pub mod upcoming;
 pub mod vault_repair;

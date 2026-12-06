@@ -140,63 +140,72 @@ struct TaskRowView: View {
         var isLate = false
     }
 
-    /// What the row's one accessibility element reads after its title: the
-    /// state the row draws as marks — the multi-selection tick, the check,
-    /// the priority badge, the waiting icon — then every chip, in the order
-    /// they are drawn. Empty for an open task with nothing on it.
+    /// What the row's one accessibility element reads after its title, as
+    /// the core orders it (`sunrise_client_core::task_row::row_spoken`): the
+    /// state the row draws as marks, then every chip in the order they are
+    /// drawn. Empty for an open task with nothing on it.
     nonisolated static func spokenValue(_ facets: TaskFacets, isTicked: Bool) -> String {
-        var parts: [String] = []
-        if isTicked { parts.append(L10n.TaskRow.selected) }
-        if facets.isDone { parts.append(L10n.TaskRow.completed) }
-        if let priority = facets.priority { parts.append(L10n.TaskRow.priority(priority: Int(priority))) }
-        if facets.isBlocked { parts.append(L10n.TaskRow.waiting) }
-        parts.append(contentsOf: chips(facets).map(\.text))
-        return parts.joined(separator: ", ")
+        taskRowSpoken(facts: facts(facets), isTicked: isTicked).map { part in
+            switch part {
+            case .selected: L10n.TaskRow.selected
+            case .completed: L10n.TaskRow.completed
+            case let .priority(priority): L10n.TaskRow.priority(priority: Int(priority))
+            case .waiting: L10n.TaskRow.waiting
+            case let .chip(chip): Self.chip(chip).text
+            }
+        }
+        .joined(separator: ", ")
     }
 
+    /// The chips the row draws, in the core's order
+    /// (`sunrise_client_core::task_row::row_chips`), worded.
     nonisolated static func chips(_ facets: TaskFacets) -> [Chip] {
-        var chips: [Chip] = []
-        // First, and drawn like a late date: it is the one fact on the row
-        // about where the user is now. It blocks nothing.
-        if facets.notActionableHere {
-            chips.append(Chip(text: L10n.Places.notActionable, isLate: true))
+        taskRowChips(facts: facts(facets)).map(Self.chip)
+    }
+
+    /// One chip's words, and whether the core says it is drawn late.
+    nonisolated private static func chip(_ chip: TaskRowChip) -> Chip {
+        let text = switch chip {
+        case .notActionableHere: L10n.Places.notActionable
+        case let .stream(name): "#\(name)"
+        case let .context(name): "@\(name)"
+        case let .due(when, _): L10n.TaskRow.due(when: when)
+        case let .scheduled(when, _): when
+        case let .estimate(words), let .energy(words), let .constraints(words): words
+        case let .deferred(count): L10n.TaskRow.deferred(count: Int(count))
         }
-        if let stream = facets.streamName { chips.append(Chip(text: "#\(stream)")) }
-        chips.append(contentsOf: facets.contextNames.map { Chip(text: "@\($0)") })
-        if let due = facets.due {
-            chips.append(Chip(text: L10n.TaskRow.due(when: due.text), isLate: due.isPast))
-        }
-        if let scheduled = facets.scheduled, facets.due == nil {
-            chips.append(Chip(text: scheduled.text, isLate: scheduled.isPast))
-        }
-        if let estimate = facets.estimate { chips.append(Chip(text: estimate)) }
-        if let energy = facets.energy { chips.append(Chip(text: energy)) }
-        if let constraints = facets.constraints { chips.append(Chip(text: constraints)) }
-        if facets.deferrals > 1 {
-            chips.append(Chip(text: L10n.TaskRow.deferred(count: Int(facets.deferrals))))
-        }
-        return chips
+        return Chip(text: text, isLate: taskRowChipIsLate(chip: chip))
+    }
+
+    /// What the core reads a row from.
+    nonisolated private static func facts(_ facets: TaskFacets) -> TaskRowFacts {
+        let day = { (label: DayLabel) in TaskRowDay(text: label.text, isPast: label.isPast) }
+        return TaskRowFacts(
+            isDone: facets.isDone,
+            priority: facets.priority,
+            isBlocked: facets.isBlocked,
+            notActionableHere: facets.notActionableHere,
+            stream: facets.streamName,
+            contexts: facets.contextNames,
+            due: facets.due.map(day),
+            scheduled: facets.scheduled.map(day),
+            estimate: facets.estimate,
+            energy: facets.energy,
+            constraints: facets.constraints,
+            deferrals: facets.deferrals
+        )
     }
 }
 
 /// An accessibility action on a task row (#1352): a `rowMenu` entry, for a
 /// VoiceOver, Voice Control or Switch Control user who cannot open the menu.
-/// The list runs each through the same handler as its menu entry.
-enum TaskRowAction: Hashable, CaseIterable {
-    case complete
-    case reopen
-    case deferTomorrow
-    case schedule
-    case move
-
-    /// What a row offers, in the menu's order. A done or cancelled task is
-    /// reopened where an open one is completed, as the menu swaps the two.
-    /// Every one writes the task, so a vault whose edit gate locks tasks
-    /// offers none: the menu disables them, and an action list has no
-    /// disabled entry to show instead.
+/// The list runs each through the same handler as its menu entry. Which a row
+/// offers is the core's (`sunrise_client_core::task_row::row_actions`).
+extension TaskRowAction {
+    /// What a row offers, in the menu's order: none when the vault's edit
+    /// gate locks tasks.
     static func offered(isDone: Bool, editable: Bool) -> [TaskRowAction] {
-        guard editable else { return [] }
-        return [isDone ? .reopen : .complete, .deferTomorrow, .schedule, .move]
+        taskRowActions(isDone: isDone, editable: editable)
     }
 
     /// The action's name in the actions rotor.
