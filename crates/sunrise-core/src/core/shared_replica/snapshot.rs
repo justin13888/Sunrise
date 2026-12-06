@@ -34,7 +34,7 @@ use sunrise_storage::Db;
 impl Core {
     /// Apply `record`, the owner's pinned snapshot of `stream_id`, in the
     /// replica of the share of it from `granter_identity_id` (ADR-0074 §6).
-    /// See the [module docs](self) for the order it is checked in.
+    /// The `shared_replica::snapshot` module docs give the order it is checked in.
     ///
     /// Returns [`SnapshotApplied::NoKey`] where the share holds no key at the
     /// record's epoch, [`SnapshotApplied::Pending`] where a retained op waits
