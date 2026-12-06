@@ -2776,12 +2776,18 @@ jobs:
         # from the seeds. Persisting a growing corpus across nightlies is the
         # obvious next step and is deliberately not in this commit — it needs a
         # cache key policy nobody has watched behave.
+        #
+        # libFuzzer's 2048 MB default RSS limit is too low for half an hour:
+        # `identity_chain` was killed for RSS after 8.7M executions while its
+        # live heap was 27 MB, and the saved "reproducer" was the empty input.
+        # RSS grows over a long run whatever the input, so the process limit is raised to 4096 MB, and one allocation is capped
+        # at 2048 MB so a real runaway allocation is still a finding.
         run: |
           set -euo pipefail
           mkdir -p "fuzz/corpus/${{ matrix.target }}"
           cargo fuzz run --fuzz-dir fuzz "${{ matrix.target }}" \
             "fuzz/corpus/${{ matrix.target }}" "fuzz/seeds/${{ matrix.target }}" \
-            -- -max_total_time=1800
+            -- -max_total_time=1800 -rss_limit_mb=4096 -malloc_limit_mb=2048
       - name: Upload the input a finding left behind
         # `fuzz/artifacts/<target>/crash-<sha1>` is the reproducer, and it is
         # the only thing a red run produces that is worth anything. Without
@@ -2925,14 +2931,15 @@ jobs:
       - name: Fuzz ${{ matrix.target }} for 120 seconds
         # The committed seeds are the second, read-only corpus, as in the
         # nightly job. A finding's reproducer is uploaded below, and it joins
-        # `fuzz/seeds/<target>/` in the commit that fixes it.
+        # `fuzz/seeds/<target>/` in the commit that fixes it. The memory
+        # limits are the nightly job's, for the reason given there.
         if: steps.build.outcome == 'success'
         run: |
           set -euo pipefail
           mkdir -p "fuzz/corpus/$TARGET"
           cargo fuzz run --fuzz-dir fuzz "$TARGET" \
             "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" \
-            -- -max_total_time=120
+            -- -max_total_time=120 -rss_limit_mb=4096 -malloc_limit_mb=2048
       - name: Upload the input a finding left behind
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
