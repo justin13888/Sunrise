@@ -27,6 +27,16 @@ ignore = [
     # will stop coming. Remove this entry once `oauth2` drops `chrono` or
     # `sunrise-auth` moves off `oauth2` (#1192).
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, reached only through oauth2 5.0; see the comment above" },
+
+    # `curve25519-dalek` miscomputes a scalar multiplication on an
+    # attacker-chosen point on its AVX-512 backend. On the 4.1.3 we lock, that
+    # backend is selected only by a build compiled on nightly and run on an
+    # AVX-512 CPU. Every build that ships uses stable (`rust-toolchain.toml`);
+    # only the fuzz targets build on nightly, and they never ship. The fix is
+    # 5.1.0, which takes `ed25519-dalek` 3, `x25519-dalek` 3 and `snow` 0.10,
+    # and `hpke` 0.13 still pins `x25519-dalek` 2. Remove this entry with that
+    # upgrade (#1354), or sooner if a shipped build ever moves to nightly.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only on 4.1.3 and no shipped build uses nightly; see the comment above and #1354" },
 ]
 
 [bans]
