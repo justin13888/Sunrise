@@ -48,9 +48,10 @@ struct SunriseApp: App {
         WindowGroup(L10n.Common.productName, id: SunriseWindow.main.rawValue) {
             RootView(session: session, surfaces: surfaces)
                 .frame(minWidth: 720, minHeight: 480)
-                .sheet(isPresented: exportSheetShown) {
-                    ExportEverythingSheet(model: exporter)
-                }
+                .modifier(ExportEverythingSheetHost(exporter: exporter))
+                #if DEBUG
+                .modifier(UITestSecondWindow())
+                #endif
         }
         .defaultSize(width: 1000, height: 700)
         .commands {
@@ -100,15 +101,6 @@ struct SunriseApp: App {
         }
         .menuBarExtraStyle(.window)
     }
-
-    /// Up while an export runs and until its outcome is dismissed. Closing it
-    /// any other way is ``ExportEverythingModel/dismiss()``'s to refuse.
-    private var exportSheetShown: Binding<Bool> {
-        Binding(
-            get: { exporter.phase != nil },
-            set: { shown in if !shown { exporter.dismiss() } }
-        )
-    }
 }
 
 /// The app's windows, by id.
@@ -138,3 +130,28 @@ extension OpenWindowAction {
         }
     }
 }
+
+#if DEBUG
+/// Under `-sunrise-ui-test-second-window`, beside a scratch vault, the first
+/// window opens a second as it appears, so a test can check what shows in one
+/// window and not the other (#1353). The app has no New Window command for a
+/// test to choose instead.
+private struct UITestSecondWindow: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+    @MainActor private static var opened = false
+
+    private static var requested: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return UITestHarness.scratchVault(arguments: arguments) != nil
+            && arguments.contains("-sunrise-ui-test-second-window")
+    }
+
+    func body(content: Content) -> some View {
+        content.task {
+            guard Self.requested, !Self.opened else { return }
+            Self.opened = true
+            openWindow(id: SunriseWindow.main.rawValue)
+        }
+    }
+}
+#endif

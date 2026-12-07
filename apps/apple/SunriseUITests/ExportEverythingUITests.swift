@@ -24,24 +24,8 @@ final class ExportEverythingUITests: SunriseUITestCase {
         createVault()
         capture("Renew passport")
 
-        let parent = FileManager.default.temporaryDirectory
-            .appending(path: "sunrise-export-uitest-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        self.parent = parent
         let name = "Everything"
-
-        activate(app.menuBars.menuBarItems["File"], named: "the File menu")
-        activate(app.menuItems["Export Everything…"], named: "File → Export Everything…")
-
-        let nameField = app.textFields["saveAsNameTextField"]
-        XCTAssertTrue(nameField.appears(within: 10), "the save panel opens with a name field")
-
-        // Go to the parent folder, then name the new one inside it.
-        app.typeKey("g", modifierFlags: [.command, .shift])
-        app.typeText(parent.path(percentEncoded: false) + "\n")
-        activate(nameField, named: "the save panel's name field")
-        nameField.typeKey("a", modifierFlags: .command)
-        nameField.typeText(name + "\n")
+        let parent = try exportThroughThePanel(naming: name)
 
         // The sheet's Done button is drawn only once the export is over.
         let done = app.buttons["export-everything.done"]
@@ -71,5 +55,58 @@ final class ExportEverythingUITests: SunriseUITestCase {
             waitUntil(timeout: 10) { !done.exists },
             "Done puts the sheet away"
         )
+    }
+
+    /// The sheet is a window's, not the app's: with two vault windows open,
+    /// it shows in the one in front and not in both (#1353). It used to be
+    /// attached to every window, and every window drew it.
+    func testTheExportSheetShowsInOneWindow() throws {
+        relaunch(adding: ["-sunrise-ui-test-second-window"])
+        XCTAssertTrue(
+            waitUntil(timeout: 20) { self.app.windows.count >= 2 },
+            "the harness opened a second window"
+        )
+        activate(
+            app.windows.firstMatch.buttons["onboarding.create"],
+            named: "the front window's Create button",
+            timeout: 20
+        )
+        _ = try exportThroughThePanel(naming: "Everything")
+
+        let done = app.buttons.matching(identifier: "export-everything.done")
+        XCTAssertTrue(done.firstMatch.appears(within: 60), "the export sheet reaches its outcome")
+        XCTAssertGreaterThanOrEqual(app.windows.count, 2, "both windows are still open")
+        XCTAssertEqual(done.count, 1, "one window shows the export sheet, not every window")
+        XCTAssertEqual(app.sheets.count, 1, "no other window has a sheet")
+
+        activate(done.firstMatch, named: "the export sheet's Done button")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { !done.firstMatch.exists },
+            "Done puts the sheet away"
+        )
+    }
+
+    /// File → Export Everything…, through the save panel to a new folder
+    /// called `name` in a temporary directory of its own, which tear-down
+    /// removes. Returns that directory.
+    private func exportThroughThePanel(naming name: String) throws -> URL {
+        let parent = FileManager.default.temporaryDirectory
+            .appending(path: "sunrise-export-uitest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        self.parent = parent
+
+        activate(app.menuBars.menuBarItems["File"], named: "the File menu")
+        activate(app.menuItems["Export Everything…"], named: "File → Export Everything…")
+
+        let nameField = app.textFields["saveAsNameTextField"]
+        XCTAssertTrue(nameField.appears(within: 10), "the save panel opens with a name field")
+
+        // Go to the parent folder, then name the new one inside it.
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        app.typeText(parent.path(percentEncoded: false) + "\n")
+        activate(nameField, named: "the save panel's name field")
+        nameField.typeKey("a", modifierFlags: .command)
+        nameField.typeText(name + "\n")
+        return parent
     }
 }

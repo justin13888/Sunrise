@@ -41,6 +41,12 @@ final class ExportEverythingModel {
     /// down.
     private(set) var phase: Phase?
 
+    /// The window the sheet is on: the one that was in front when the export
+    /// began. The model is the app's, but a sheet is a window's, and every
+    /// window shows the same model, so without this each open window drew
+    /// the sheet (#1353).
+    private(set) var presenter: UUID?
+
     /// The app starts with nothing to show. A test starts mid-export, which a
     /// headless run cannot otherwise reach: getting there takes the save panel.
     init(phase: Phase? = nil) {
@@ -79,6 +85,19 @@ final class ExportEverythingModel {
     func dismiss() {
         guard !isRunning else { return }
         phase = nil
+        presenter = nil
+    }
+
+    /// Show the sheet in `window`, if there is one to show and no window
+    /// shows it yet.
+    func present(in window: UUID) {
+        guard phase != nil, presenter == nil else { return }
+        presenter = window
+    }
+
+    /// `window` closed. A sheet it held passes to the next window in front.
+    func windowClosed(_ window: UUID) {
+        if presenter == window { presenter = nil }
     }
 }
 
@@ -101,6 +120,41 @@ enum ExportEverythingPanel {
     static func suggestedName(now: Date, zone: TimeZone = .current) -> String {
         let date = now.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day())
         return L10n.Mac.exportEverythingFolder(date: date)
+    }
+}
+
+/// Export Everything's sheet, attached to every vault window and shown in
+/// one: the window in front when the export began, or the next one in front
+/// if that window closes while the sheet is up.
+struct ExportEverythingSheetHost: ViewModifier {
+    let exporter: ExportEverythingModel
+
+    @State private var window = UUID()
+    @Environment(\.appearsActive) private var appearsActive
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: shown) {
+                ExportEverythingSheet(model: exporter)
+            }
+            .onChange(of: exporter.phase != nil, initial: true) { claim() }
+            .onChange(of: exporter.presenter, initial: true) { claim() }
+            .onChange(of: appearsActive, initial: true) { claim() }
+            .onDisappear { exporter.windowClosed(window) }
+    }
+
+    private func claim() {
+        if appearsActive { exporter.present(in: window) }
+    }
+
+    /// Up in this window while it holds the export, until its outcome is
+    /// dismissed. Closing it any other way is
+    /// ``ExportEverythingModel/dismiss()``'s to refuse.
+    private var shown: Binding<Bool> {
+        Binding(
+            get: { exporter.presenter == window },
+            set: { shown in if !shown { exporter.dismiss() } }
+        )
     }
 }
 
