@@ -2643,6 +2643,10 @@ enum L10n {
         static var moveToStream: String { L10n.tr("apple.undo.move_to_stream") }
         /// add a context
         static var addContext: String { L10n.tr("apple.undo.add_context") }
+        /// capture “{title}”
+        static func captureTask(title: String) -> String {
+            L10n.tr("apple.undo.capture_task", title)
+        }
         /// Restored {restored, number} of {total, number}; the rest were changed since
         static func restoredSome(restored: Int, total: Int) -> String {
             L10n.tr("apple.undo.restored_some", restored, total)

@@ -14569,6 +14569,17 @@
         }
       }
     },
+    "apple.undo.capture_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "capture “%1$@”"
+          }
+        }
+      }
+    },
     "apple.undo.delete_context": {
       "extractionState": "manual",
       "localizations": {

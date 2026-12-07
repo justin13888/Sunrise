@@ -441,7 +441,19 @@ final class TaskListModel {
         if case .today = kind, draft.scheduledAt == nil, draft.dueAt == nil {
             draft.scheduledAt = .instant(at: Int64(await bridge.nowMs()))
         }
-        await run(.createTask(draft: draft))
+        // Undoable, as every user-made create is
+        // (`docs/07-clients/interaction-patterns.md` §Undo): the core records
+        // the delete of the task it mints, so ⌘Z takes a capture back.
+        do {
+            _ = try await bridge.submitUndoable(
+                .createTask(draft: draft),
+                label: L10n.Undo.captureTask(title: draft.title)
+            )
+            await refresh()
+        } catch {
+            await refresh()
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func run(_ command: CoreCommand) async {

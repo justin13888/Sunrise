@@ -1851,6 +1851,8 @@ unarchive_context = "unarchive @{name}"
 delete_context = "delete @{name}"
 move_to_stream = "move to stream"
 add_context = "add a context"
+# {title} is the captured task's title.
+capture_task = "capture “{title}”"
 # After undoing a planned move, when some of what it moved was changed again
 # since and left as it is: how many of its changes were put back.
 restored_some = "Restored {restored, number} of {total, number}; the rest were changed since"
