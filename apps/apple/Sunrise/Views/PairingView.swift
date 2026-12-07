@@ -222,6 +222,7 @@ struct PairingView: View {
             )
             .textInput(.email)
             .textFieldStyle(.roundedBorder)
+            .accessibilityLabel(L10n.Pairing.email)
             .accessibilityIdentifier("pairing.email")
             if !model.accountTag.isEmpty {
                 LabeledContent(L10n.Pairing.accountTag, value: model.accountTag)

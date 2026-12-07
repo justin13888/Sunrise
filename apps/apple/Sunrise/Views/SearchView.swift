@@ -76,6 +76,9 @@ struct SearchView: View {
             // takes the same input mode.
             .textInput(.syntax)
             .focused(focus, equals: .search)
+            // Named outright: on macOS a field with a prompt reads only the
+            // prompt, and the auditor finds it unnamed (#1353).
+            .accessibilityLabel(L10n.Search.field)
             .accessibilityIdentifier("search.field")
             .modifier(SearchFieldKeys(model: model, focus: focus))
             if !model.text.isEmpty {

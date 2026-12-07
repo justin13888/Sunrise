@@ -39,11 +39,13 @@ struct BlockChip: View {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
                 if placed.row.recurs {
                     Image(systemName: "repeat")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
                 Text(placed.row.title ?? L10n.Calendar.untitledBlock)
                     .font(.caption.weight(.medium))
