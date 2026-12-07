@@ -255,11 +255,27 @@ fn read_dep_info(path: &Path) -> Option<DepInfo> {
 /// Those are excluded by [`indexable_dep_info`] below rather than here, because
 /// the reason is different: they are per-unit records, they just do not start
 /// with a source file.
+///
+/// Cargo 1.100's build-dir layout has no `deps/`: each unit writes its record
+/// to `target/<profile>/build/<package>/<hash>/out/`, so a `.d` directly under
+/// an `out/` three levels below a `build/` is per-unit too. The uplifted copy
+/// stays beside the artefact in either layout.
 fn is_per_unit_dep_info(path: &Path) -> bool {
-    path.parent()
-        .and_then(|d| d.file_name())
-        .and_then(|d| d.to_str())
-        == Some("deps")
+    fn name(p: Option<&Path>) -> Option<&str> {
+        p.and_then(Path::file_name).and_then(|d| d.to_str())
+    }
+    let parent = path.parent();
+    match name(parent) {
+        Some("deps") => true,
+        Some("out") => {
+            let build = parent
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .and_then(Path::parent);
+            name(build) == Some("build")
+        }
+        _ => false,
+    }
 }
 
 /// The crate root a `.d` records, when it records one at all.
