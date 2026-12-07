@@ -91,7 +91,7 @@ pub(super) fn authorization(
         request.amz_date,
         hex::encode(Sha256::digest(canonical_request.as_bytes()))
     );
-    let secret = zeroize::Zeroizing::new(format!("AWS4{}", &*credentials.secret_access_key));
+    let secret = zeroize::Zeroizing::new(format!("AWS4{}", *credentials.secret_access_key));
     let k_date = hmac_sha256(secret.as_bytes(), date.as_bytes());
     let k_region = hmac_sha256(&k_date, region.as_bytes());
     let k_service = hmac_sha256(&k_region, b"s3");

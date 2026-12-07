@@ -207,7 +207,7 @@ impl Deadlines {
 /// park the driver for as long as the relay liked with nothing in the UI to
 /// say why; past this cap the driver retries anyway and the relay can refuse
 /// again. [`SyncShared::wake_reconnect`] still cuts any wait short.
-pub(super) const MAX_RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
+pub(super) const MAX_RETRY_AFTER: Duration = Duration::from_mins(15);
 
 /// Sleep for the next backoff delay, interruptible by shutdown and cut short
 /// by [`SyncShared::wake_reconnect`]. Returns `false` if shutdown was
@@ -270,7 +270,7 @@ pub(super) fn next_backoff_delay(backoff: &mut Backoff, jitter_unit: f64) -> Dur
         d
     } else {
         backoff.reset();
-        Duration::from_millis(30_000)
+        Duration::from_secs(30)
     }
 }
 

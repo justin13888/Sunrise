@@ -96,13 +96,13 @@ impl Authenticator<AccountToken, ServerState> for ServerState {
     /// every lookup taking the account id as a filter rather than trusting an
     /// id the caller supplied. A scope string would be a second, weaker place
     /// to express the same thing.
-    async fn authorize(
+    fn authorize(
         &self,
         _credential: &Verified,
         _scopes: &[kynos::security::Unscoped],
         _context: &ServerState,
-    ) -> Result<(), AuthRejection> {
-        Ok(())
+    ) -> impl std::future::Future<Output = Result<(), AuthRejection>> + Send {
+        std::future::ready(Ok(()))
     }
 }
 

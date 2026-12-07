@@ -44,8 +44,11 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // The Core API is async by design (the FFI seam expects async); a few methods
-// don't await internally yet, hence `unused_async`. The remaining entries are
-// style-only.
+// don't await internally yet, hence `unused_async`. Clippy 1.100 reports the
+// same inherent `impl Core` methods under `unused_async_trait_impl` too, and
+// its suggested `std::future::ready` would run each method's work at the call
+// instead of at the first poll, so that lint is allowed for the same reason.
+// The remaining entries are style-only.
 //
 // `clippy::disallowed_methods` is deliberately NOT allowed here. It is the
 // determinism gate from docs/01-architecture/shared-core.md, and this is the
@@ -57,6 +60,7 @@
     clippy::missing_errors_doc,
     clippy::module_name_repetitions,
     clippy::unused_async,
+    clippy::unused_async_trait_impl,
     clippy::map_unwrap_or,
     clippy::manual_let_else
 )]

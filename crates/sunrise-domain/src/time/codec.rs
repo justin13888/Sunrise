@@ -230,8 +230,10 @@ pub(super) fn decode_raw_sidecar(s: &str) -> Option<Unknowns> {
         _ => None,
     };
     let bytes = hex
-        .chunks_exact(2)
-        .map(|p| Some((nibble(p[0])? << 4) | nibble(p[1])?))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[hi, lo]| Some((nibble(hi)? << 4) | nibble(lo)?))
         .collect::<Option<Vec<u8>>>()?;
     if bytes.is_empty() {
         return Some(Unknowns::new());

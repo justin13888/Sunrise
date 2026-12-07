@@ -639,7 +639,7 @@ mod tests {
     }
 
     fn sorted(mut k: Vec<BundledKey>) -> Vec<BundledKey> {
-        k.sort_by(|a, b| (a.stream_id, a.epoch).cmp(&(b.stream_id, b.epoch)));
+        k.sort_by_key(|a| (a.stream_id, a.epoch));
         k
     }
 

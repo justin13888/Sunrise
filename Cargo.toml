@@ -31,6 +31,11 @@ must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 similar_names = "allow"
+# Clippy 1.100's `assert_is_empty` wants `assert!(x.is_empty())` spelled
+# `assert_eq!(x, [] as [T; 0])` so a failure prints `x`. `assert!(x.is_empty())`
+# reads as the intent, and the suggested form, with its element type spelled
+# out at every site, is less readable.
+assert_is_empty = "allow"
 # Hard denies aligned with docs/01-architecture/shared-core.md determinism rules.
 disallowed_methods = "deny"
 disallowed_types = "deny"

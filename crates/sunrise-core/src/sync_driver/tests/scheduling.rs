@@ -109,7 +109,7 @@ fn the_exhausted_arm_is_thirty_seconds_regardless_of_jitter() {
         assert!(backoff.exhausted(), "five attempts exhaust the policy");
         assert_eq!(
             next_backoff_delay(&mut backoff, unit),
-            Duration::from_millis(30_000),
+            Duration::from_secs(30),
             "jitter {unit} must not move the exhausted delay"
         );
         assert_eq!(backoff.attempt(), 0, "the exhausted arm resets the counter");
@@ -194,7 +194,7 @@ fn the_resync_deadline_fires_at_the_interval_and_not_before() {
     let deadlines = Deadlines::new(interval, Arc::clone(&clock) as Arc<dyn MonotonicClock>);
 
     assert!(!deadlines.resync_due(), "nothing is due at t=0");
-    clock.advance(interval - Duration::from_millis(1));
+    clock.advance(interval.checked_sub(Duration::from_millis(1)).unwrap());
     assert!(
         !deadlines.resync_due(),
         "one millisecond short of the interval is still short"
@@ -219,7 +219,7 @@ fn a_resync_rearms_the_interval_and_opens_the_minimum_gap() {
         "the next one is a full interval out"
     );
 
-    clock.advance(interval - Duration::from_millis(1));
+    clock.advance(interval.checked_sub(Duration::from_millis(1)).unwrap());
     assert!(!deadlines.resync_due());
     clock.advance(Duration::from_millis(1));
     assert!(deadlines.resync_due(), "and it fires on that interval too");
@@ -247,7 +247,11 @@ fn loss_evidence_cannot_pull_a_resync_inside_the_minimum_gap() {
         "the floor holds the resync off at t=0"
     );
 
-    clock.advance(MIN_RESYNC_GAP - Duration::from_millis(1));
+    clock.advance(
+        MIN_RESYNC_GAP
+            .checked_sub(Duration::from_millis(1))
+            .unwrap(),
+    );
     assert!(!deadlines.resync_due(), "still inside the gap");
     clock.advance(Duration::from_millis(1));
     assert!(

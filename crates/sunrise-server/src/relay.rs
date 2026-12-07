@@ -305,7 +305,7 @@ impl Channel {
             })
             .collect();
         // Deterministic order: the caller turns this into a wire message.
-        gaps.sort_unstable_by(|a, b| a.device_id.cmp(&b.device_id));
+        gaps.sort_unstable_by_key(|a| a.device_id);
         gaps
     }
 }

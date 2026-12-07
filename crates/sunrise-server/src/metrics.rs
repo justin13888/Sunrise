@@ -241,10 +241,19 @@ fn home(name: &str, labels: Labels<'_>) -> usize {
 }
 
 /// Add `delta` to an `f64` stored as bits.
+///
+/// The compare-exchange loop is spelled out: `fetch_update` is deprecated on
+/// the floating stable, and its replacements `try_update` and `update` are
+/// stable only from 1.95, above the 1.91.1 `rust-version` floor (ADR-0077).
 fn add_f64(cell: &AtomicU64, delta: f64) {
-    let _ = cell.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |bits| {
-        Some((f64::from_bits(bits) + delta).to_bits())
-    });
+    let mut bits = cell.load(Ordering::Relaxed);
+    loop {
+        let next = (f64::from_bits(bits) + delta).to_bits();
+        match cell.compare_exchange_weak(bits, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(actual) => bits = actual,
+        }
+    }
 }
 
 /// A sample value as the exposition format spells it.

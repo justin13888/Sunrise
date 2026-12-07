@@ -922,7 +922,7 @@ impl Engine {
                 requests.push((p.epoch, stamp, p));
             }
         }
-        requests.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        requests.sort_by_key(|a| (a.0, a.1));
         Ok(requests.into_iter().map(|(_, _, p)| p).collect())
     }
 

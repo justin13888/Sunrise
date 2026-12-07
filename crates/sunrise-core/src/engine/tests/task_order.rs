@@ -2,7 +2,6 @@
 //! `Task.sort_order` (issue #340, `docs/02-domain/tasks.md`).
 
 use super::field_merge::task_at;
-use super::support::*;
 use super::*;
 use proptest::prelude::*;
 

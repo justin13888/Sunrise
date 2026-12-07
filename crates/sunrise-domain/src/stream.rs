@@ -340,7 +340,7 @@ where
             mark.insert(n, 2);
         }
     }
-    rooted.sort_by(|a, b| a.stream.cmp(&b.stream));
+    rooted.sort_by_key(|a| a.stream);
     (kept, rooted)
 }
 

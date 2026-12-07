@@ -481,9 +481,16 @@ mod tests {
     struct Unanswering;
 
     impl opentelemetry_sdk::trace::SpanExporter for Unanswering {
-        async fn export(&self, _batch: Vec<SpanData>) -> opentelemetry_sdk::error::OTelSdkResult {
+        // The sleep runs at the call rather than at the first poll. The batch
+        // thread calls `export` and blocks on the future at once, so the
+        // thread is held for the same three seconds either way.
+        fn export(
+            &self,
+            _batch: Vec<SpanData>,
+        ) -> impl std::future::Future<Output = opentelemetry_sdk::error::OTelSdkResult> + Send
+        {
             std::thread::sleep(Duration::from_secs(3));
-            Ok(())
+            std::future::ready(Ok(()))
         }
     }
 

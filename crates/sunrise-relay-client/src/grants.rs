@@ -351,8 +351,8 @@ fn parse_hex16(text: &str) -> Option<[u8; 16]> {
         return None;
     }
     let mut out = [0u8; 16];
-    for (slot, pair) in out.iter_mut().zip(raw.chunks_exact(2)) {
-        *slot = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    for (slot, &[hi, lo]) in out.iter_mut().zip(raw.as_chunks::<2>().0) {
+        *slot = (nibble(hi)? << 4) | nibble(lo)?;
     }
     Some(out)
 }
