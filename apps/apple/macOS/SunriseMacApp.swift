@@ -115,3 +115,26 @@ struct SunriseApp: App {
 enum SunriseWindow: String {
     case main
 }
+
+extension OpenWindowAction {
+    /// Bring a vault window forward, opening one only when there is none.
+    ///
+    /// What every menu command that needs a window means by "open a window if
+    /// there is none". Not `openWindow(id:)` on its own: on a `WindowGroup`
+    /// that opens a *new* window on every call, so each such command opened
+    /// another window beside the one already there. File → Export
+    /// Everything… left two, both showing its sheet (#1353). Panels do not
+    /// count, as in `AppSurfaces.raiseWindow`: the capture panel and the menu
+    /// bar's own window cannot show a screen.
+    @MainActor
+    func showMainWindow() {
+        let app = NSApplication.shared
+        app.activate()
+        let shown = { (window: NSWindow) in window.isVisible && window.canBecomeMain }
+        if let window = app.mainWindow.flatMap({ shown($0) ? $0 : nil }) ?? app.windows.first(where: shown) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            callAsFunction(id: SunriseWindow.main.rawValue)
+        }
+    }
+}

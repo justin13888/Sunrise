@@ -25,7 +25,7 @@ struct MenuBarScene: View {
         if let model = surfaces.menuBar {
             MenuBarView(
                 model: model,
-                openMain: { openWindow(id: SunriseWindow.main.rawValue) },
+                openMain: { openWindow.showMainWindow() },
                 openCapture: { surfaces.openQuickCapture() },
                 hotkey: surfaces.hotkeyStatus
             )
@@ -43,7 +43,7 @@ struct MenuBarScene: View {
             // one of those is resolved.
             VStack(alignment: .leading, spacing: 8) {
                 Text(L10n.Menu.notUnlocked).font(.callout)
-                Button(L10n.Menu.openApp) { openWindow(id: SunriseWindow.main.rawValue) }
+                Button(L10n.Menu.openApp) { openWindow.showMainWindow() }
                 Button(L10n.Menu.quitApp) { NSApplication.shared.terminate(nil) }
             }
             .padding(12)
