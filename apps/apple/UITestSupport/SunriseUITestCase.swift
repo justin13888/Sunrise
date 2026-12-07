@@ -33,9 +33,16 @@ class SunriseUITestCase: XCTestCase {
             // below then match the covered copy in the back window, which
             // exists but is never hittable, and every test after it fails.
             "-ApplePersistenceIgnoreState", "YES"
-        ]
+        ] + Self.extraLaunchArguments
         launchInFront()
     }
+
+    /// Arguments a suite adds to every launch, the first one included.
+    ///
+    /// For a setting the whole suite runs under, such as the appearance the
+    /// accessibility audit forces. ``relaunch(adding:)`` keeps them, since it
+    /// appends to the arguments this launch used.
+    class var extraLaunchArguments: [String] { [] }
 
     override func tearDown() async throws {
         app.terminate()

@@ -14,6 +14,7 @@ struct HourGutter: View {
                     .foregroundStyle(.muted)
                     .fixedSize()
                     .frame(height: metrics.hourHeight, alignment: .top)
+                    .accessibilityIdentifier("calendar.hour.\(hour)")
             }
         }
         // As wide as its widest label, and never narrower than 52: the labels

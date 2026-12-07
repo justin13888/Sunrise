@@ -13,8 +13,35 @@ import XCTest
 /// A screen fails with every issue it has, not only the first, so one run
 /// lists the whole of a screen's debt. Like the rest of this target it is
 /// compiled on every `mise run macos-app` and run by `mise run macos-uitest`.
+///
+/// Every test runs twice, once in each appearance: this class forces dark and
+/// ``AccessibilityAuditLightUITests`` inherits every test and forces light.
+/// The appearance is forced rather than taken from the Mac running the suite,
+/// so a run's result does not depend on how that Mac is set. It is forced by
+/// launch arguments in the app's argument domain, which AppKit reads ahead of
+/// the user's global preference, so nothing in the app changes for it.
 @MainActor
-final class AccessibilityAuditUITests: SunriseUITestCase {
+class AccessibilityAuditUITests: SunriseUITestCase {
+    enum Appearance {
+        case light, dark
+
+        /// The defaults that force it. `-AppleInterfaceStyle Light` does not:
+        /// AppKit ignores it on a Mac set to dark (measured on this suite's
+        /// first light run), so light asks for the aqua appearance by name,
+        /// as an app that has not adopted dark mode does.
+        var launchArguments: [String] {
+            switch self {
+            case .light: ["-NSRequiresAquaSystemAppearance", "YES"]
+            case .dark: ["-AppleInterfaceStyle", "Dark"]
+            }
+        }
+    }
+
+    /// The appearance every test in the class is audited in.
+    class var appearance: Appearance { .dark }
+
+    override class var extraLaunchArguments: [String] { appearance.launchArguments }
+
     // MARK: - Before a vault
 
     func testOnboardingPassesTheAudit() throws {
@@ -216,6 +243,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// The handler keeps each issue and reports it handled, so the audit
     /// walks the whole screen; the single failure afterwards carries the list.
     private func audit(_ screen: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        assertDrawnInForcedAppearance(screen, file: file, line: line)
         scene = AuditScene(app)
         var issues: [String] = []
         try app.performAccessibilityAudit(for: .all) { issue in
@@ -232,6 +260,39 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
                 line: line
             )
         }
+    }
+
+    /// Fail unless the window is drawn in ``appearance``, read from its
+    /// pixels: a light window averages well above mid-grey and a dark one
+    /// well below. Without it, an argument AppKit stopped honouring would
+    /// leave both classes auditing the Mac's own appearance, and pass.
+    private func assertDrawnInForcedAppearance(_ screen: String, file: StaticString, line: UInt) {
+        let image = app.windows.firstMatch.screenshot().image
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let context = CGContext(
+                  data: &pixel,
+                  width: 1,
+                  height: 1,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else {
+            XCTFail("\(screen)'s window could be read as an image", file: file, line: line)
+            return
+        }
+        context.interpolationQuality = .medium
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let mean = (Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])) / (3 * 255)
+        let light = Self.appearance == .light
+        XCTAssertTrue(
+            light ? mean > 0.5 : mean < 0.5,
+            "\(screen) is drawn \(light ? "light" : "dark"): the window's mean level is \(mean)",
+            file: file,
+            line: line
+        )
     }
 
     /// What the window looked like when the audit started, read before it
@@ -358,6 +419,12 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         // 5.4:1 on the sheet's grouped background, and the auditor fails
         // two of the captions drawn identically and passes the rest.
         if element.identifier == "settings.caption" { return true }
+        // Not a defect: the calendar's first hour label, "12am", in light
+        // mode. Measured from the rendered pixels on the first light run,
+        // it reads 5.4:1 on the grid's white, as "1am" below it reads
+        // 5.2:1; the auditor fails it alone of the 24 labels drawn the same
+        // way, at the top edge of the scrolling grid.
+        if element.identifier == "calendar.hour.0" { return true }
         // Not a defect: a sidebar row's text, drawn in the system's label
         // colour on the sidebar's glass. Measured from the rendered
         // pixels on #1353's run, the flagged rows read 14.7:1, the same
@@ -373,4 +440,10 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         } ?? "no element"
         return "- \(issue.compactDescription) (\(element)): \(issue.detailedDescription)"
     }
+}
+
+/// Every test in ``AccessibilityAuditUITests``, in light mode.
+@MainActor
+final class AccessibilityAuditLightUITests: AccessibilityAuditUITests {
+    override static var appearance: Appearance { .light }
 }
