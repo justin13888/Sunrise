@@ -1,0 +1,50 @@
+import SwiftUI
+
+/// What a screen says when it has nothing to show: a symbol, a title and a
+/// sentence of why.
+///
+/// In place of `ContentUnavailableView`, which the iOS accessibility audit
+/// fails on the two screens a new vault opens on, Today and Focus: its title
+/// and description only partly follow Dynamic Type, its description is drawn
+/// in a grey under 4.5:1, and in the height a list leaves it the description
+/// is cut off at the larger sizes. This one sets every line in a text style,
+/// draws the description in the palette's muted colour, and scrolls when the
+/// text outgrows the space.
+struct EmptyStateView: View {
+    let title: String
+    let systemImage: String
+    let description: String
+
+    var body: some View {
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 8) {
+                    Image(systemName: systemImage)
+                        .font(.largeTitle)
+                        .imageScale(.large)
+                        .foregroundStyle(.muted)
+                        .padding(.bottom, 4)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(.title2.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(description)
+                        .font(.callout)
+                        .foregroundStyle(.muted)
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+}
+
+#Preview {
+    EmptyStateView(
+        title: "Today",
+        systemImage: "sun.max",
+        description: "Nothing is scheduled or due today."
+    )
+}

@@ -116,10 +116,10 @@ struct FocusView: View {
                 .padding(12)
         }
         if model.plan.isEmpty {
-            ContentUnavailableView(
-                L10n.Focus.emptyTitle,
+            EmptyStateView(
+                title: L10n.Focus.emptyTitle,
                 systemImage: "timer",
-                description: Text(L10n.Focus.emptyMessage)
+                description: L10n.Focus.emptyMessage
             )
         } else {
             List(model.plan, id: \.task.id) { row in

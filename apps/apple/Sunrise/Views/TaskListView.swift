@@ -80,10 +80,10 @@ struct TaskRows: View {
             }
 
             if model.showsNothing {
-                ContentUnavailableView(
-                    model.kind.title,
+                EmptyStateView(
+                    title: model.kind.title,
                     systemImage: model.kind.symbol,
-                    description: Text(model.emptyDescription(hinted: KeyboardClass.isDesktopClass))
+                    description: model.emptyDescription(hinted: KeyboardClass.isDesktopClass)
                 )
             } else {
                 list
