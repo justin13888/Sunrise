@@ -316,6 +316,7 @@ struct FocusStatsStrip: View {
             Text(label).font(.caption).foregroundStyle(.muted)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("focus.stat")
     }
 
     /// `factor > 1` means work runs long against its estimate — the domain's

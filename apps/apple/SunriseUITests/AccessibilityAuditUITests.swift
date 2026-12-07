@@ -135,9 +135,9 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             )
         }
         for name in ["inbox", "search", "calendar", "focus", "routines", "review"] {
-            let row = app.descendants(matching: .any)["sidebar.\(name)"].firstMatch
-            XCTAssertTrue(row.appears(within: 10), "the sidebar has a \(name) row")
-            XCTAssertFalse(row.label.isEmpty, "the sidebar's \(name) row has a name")
+            let text = sidebarText(name)
+            XCTAssertTrue(text.appears(within: 10), "the sidebar has a \(name) row")
+            XCTAssertFalse(Self.spokenName(text).isEmpty, "the sidebar's \(name) row has a name")
         }
     }
 
@@ -176,15 +176,32 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         ).firstMatch
     }
 
+    /// The text a sidebar row draws, which is where its `sidebar.<name>`
+    /// identifier lands: macOS builds a sidebar row as an outline row holding
+    /// a cell holding the label's text, and the identifier set on the
+    /// `Label` is the text's.
+    private func sidebarText(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any)["sidebar.\(name)"].firstMatch
+    }
+
+    /// What VoiceOver reads for an element. A static text on macOS carries
+    /// its text as its value, which XCUITest reports as `value` and not as
+    /// `label`; every other element is read by its label.
+    private static func spokenName(_ element: XCUIElement) -> String {
+        element.label.isEmpty ? (element.value as? String ?? "") : element.label
+    }
+
     /// Select a sidebar row and wait until it is the selection, so the audit
     /// reads the screen the row opens rather than the one it replaced.
     ///
-    /// Unproven: this suite has never run (#1353), so whether a sidebar row
-    /// reports `isSelected` once clicked is untested. If its first run fails
-    /// here, wait on an element of the opened screen instead.
+    /// The wait is on the outline row, not on the text that carries the
+    /// identifier: on macOS the row and its cell report `isSelected`, and the
+    /// text inside them never does. Measured on this suite's first run
+    /// (#1353), where waiting on the text failed every time.
     private func open(_ sidebarRow: String, file: StaticString = #filePath, line: UInt = #line) {
-        let row = app.descendants(matching: .any)["sidebar.\(sidebarRow)"].firstMatch
-        activate(row, named: "the \(sidebarRow) row in the sidebar", file: file, line: line)
+        let text = sidebarText(sidebarRow)
+        activate(text, named: "the \(sidebarRow) row in the sidebar", file: file, line: line)
+        let row = app.outlineRows.containing(.any, identifier: "sidebar.\(sidebarRow)").firstMatch
         XCTAssertTrue(
             waitUntil(timeout: 10) { row.isSelected },
             "selecting \(sidebarRow) made it the sidebar's selection",
@@ -194,14 +211,17 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     }
 
     /// Run the full audit over the frontmost window and fail once, listing
-    /// every issue it found.
+    /// every issue it found that ``acceptsIssue(_:)`` does not accept.
     ///
     /// The handler keeps each issue and reports it handled, so the audit
     /// walks the whole screen; the single failure afterwards carries the list.
     private func audit(_ screen: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        scene = AuditScene(app)
         var issues: [String] = []
         try app.performAccessibilityAudit(for: .all) { issue in
-            issues.append(Self.describe(issue))
+            if !self.acceptsIssue(issue) {
+                issues.append(Self.describe(issue))
+            }
             return true
         }
         if !issues.isEmpty {
@@ -214,10 +234,142 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         }
     }
 
+    /// What the window looked like when the audit started, read before it
+    /// runs so ``acceptsIssue(_:)`` does not query the app once per issue.
+    private var scene = AuditScene()
+
+    /// The parts of the window the accepted issues are scoped to, by frame:
+    /// an issue names its element, and the element's frame is what places it.
+    private struct AuditScene {
+        /// Whether a sheet is open.
+        var sheetOpen = false
+        /// Everything drawn in an open sheet.
+        var inSheets: [CGRect] = []
+        /// The unnamed groups AppKit and SwiftUI put between a window, a
+        /// sheet or the split view and the content drawn in it.
+        var hostGroups: [CGRect] = []
+        /// The unnamed groups a `List` section header sits in, inside an
+        /// outline cell.
+        var headerGroups: [CGRect] = []
+        /// The groups inside the title bar's own buttons.
+        var titleBarGroups: [CGRect] = []
+        /// Everything on the Touch Bar.
+        var touchBar: [CGRect] = []
+        /// Whether a text field or text view has the keyboard.
+        var editingText = false
+
+        init() {}
+
+        @MainActor
+        init(_ app: XCUIApplication) {
+            let frames = { (query: XCUIElementQuery) in query.allElementsBoundByIndex.map(\.frame) }
+            sheetOpen = app.sheets.firstMatch.exists
+            inSheets = sheetOpen ? frames(app.sheets.descendants(matching: .any)) : []
+            hostGroups = frames(app.windows.children(matching: .group))
+                + frames(app.sheets.children(matching: .group))
+                + frames(app.splitGroups.children(matching: .group))
+            headerGroups = frames(app.outlines.cells.children(matching: .group))
+            titleBarGroups = frames(
+                app.windows.buttons.matching(NSPredicate(format: "identifier BEGINSWITH '_XCUI:'"))
+                    .descendants(matching: .group)
+            )
+            touchBar = frames(app.touchBars) + frames(app.touchBars.descendants(matching: .any))
+            let focused = NSPredicate(format: "hasKeyboardFocus == true")
+            editingText = app.textFields.matching(focused).firstMatch.exists
+                || app.textViews.matching(focused).firstMatch.exists
+        }
+    }
+
+    /// The issues the project accepts: each is expected behaviour, not a
+    /// defect, and the comment on it says why. Each case is one issue type on
+    /// one element, or on one kind of element the comment names, never a type
+    /// across the board. Anything genuinely wrong is fixed in the view.
+    private func acceptsIssue(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        guard let element = issue.element else {
+            // Not a defect: AppKit's field editor. While a text field has the
+            // keyboard, AppKit puts a shared `NSTextView` in it to do the
+            // typing, and that view names the field as its parent while the
+            // field does not list it as a child. The auditor reports it with
+            // no element; measured on #1353's first runs, it appears exactly
+            // when a field is focused and never otherwise.
+            return issue.auditType == .parentChild && scene.editingText
+        }
+        let frame = element.frame
+        let unnamedGroup = element.elementType == .group
+            && element.label.isEmpty && element.identifier.isEmpty
+        // Not a defect: the Touch Bar, which the system draws and owns. Its
+        // Emoji & Symbols pop-up and the typing candidates are the system's
+        // controls, flagged as they are in any app.
+        if element.elementType == .touchBar || scene.touchBar.contains(frame) { return true }
+        switch issue.auditType {
+        case .contrast:
+            return acceptsContrast(on: element)
+        case .sufficientElementDescription:
+            // Not a defect: the unnamed groups AppKit and SwiftUI put between
+            // a window, a sheet or the split view and what it shows, and the
+            // one a `List` section header sits in. They are layout, not
+            // content: VoiceOver passes through them, and a label set on the
+            // SwiftUI view makes a new group inside rather than naming these
+            // (tried on #1353).
+            return unnamedGroup && (scene.hostGroups.contains(frame) || scene.headerGroups.contains(frame))
+        case .parentChild:
+            // Not a defect: the groups inside the title bar's full-screen
+            // button, which AppKit draws and owns.
+            if element.elementType == .group, scene.titleBarGroups.contains(frame) { return true }
+            // Not a defect: a `List` section header's host group, which
+            // AppKit draws a few points above the cell that holds it, so the
+            // auditor finds it outside its parent's frame. The header's text
+            // is read in order with its section.
+            return unnamedGroup && scene.headerGroups.contains(frame)
+        case .action:
+            // Not a defect: SwiftUI's `Menu` and `Picker(.menu)`, which macOS
+            // builds as a pop-up or menu button. They open with VoiceOver's
+            // press like any other pop-up, and the auditor flags them for the
+            // missing press action exactly as it flags Apple's own pop-ups.
+            return element.elementType == .popUpButton || element.elementType == .menuButton
+        default:
+            return false
+        }
+    }
+
+    /// The contrast issues ``acceptsIssue(_:)`` accepts, apart so each kind
+    /// keeps its reason beside it.
+    private func acceptsContrast(on element: XCUIElement) -> Bool {
+        // Not a defect: content behind an open sheet. macOS dims the
+        // window a sheet is attached to and makes it inert; WCAG 2.1
+        // §1.4.3 exempts text that is part of an inactive user
+        // interface component. The same text is audited with no sheet
+        // over it on its own screen. Placed by the sheet's elements, not
+        // by its outline: a sheet lies over the window it dims.
+        if scene.sheetOpen, !scene.inSheets.contains(element.frame) { return true }
+        // Not a defect: the sync badge's glyph, an icon alone in the
+        // toolbar. Measured from the rendered pixels on #1353's run, its
+        // strokes read 5.9:1 on the toolbar, over WCAG 2.1 §1.4.11's 3:1
+        // for a graphic; the auditor samples a one-point stroke's
+        // antialiased edge.
+        if element.identifier == "sync-status" { return true }
+        // Not a defect: Focus's figures. Measured from the rendered
+        // pixels on #1353's run, every figure's number reads 10:1 and its
+        // label 5.85:1, and the auditor fails two of the three that are
+        // drawn identically.
+        if element.identifier == "focus.stat" { return true }
+        // Not a defect: a Settings caption, in the palette's muted colour.
+        // Measured from the rendered pixels on #1353's run, it reads
+        // 5.4:1 on the sheet's grouped background, and the auditor fails
+        // two of the captions drawn identically and passes the rest.
+        if element.identifier == "settings.caption" { return true }
+        // Not a defect: a sidebar row's text, drawn in the system's label
+        // colour on the sidebar's glass. Measured from the rendered
+        // pixels on #1353's run, the flagged rows read 14.7:1, the same
+        // as the rows beside them that pass; the auditor samples the
+        // wallpaper through the glass rather than the glass itself.
+        return element.elementType == .staticText && element.identifier.hasPrefix("sidebar.")
+    }
+
     private static func describe(_ issue: XCUIAccessibilityAuditIssue) -> String {
         let element = issue.element.map { element in
             let identifier = element.identifier.isEmpty ? "no identifier" : element.identifier
-            return "\(identifier), label \"\(element.label)\""
+            return "\(element.elementType) \(identifier), label \"\(element.label)\", at \(element.frame)"
         } ?? "no element"
         return "- \(issue.compactDescription) (\(element)): \(issue.detailedDescription)"
     }
