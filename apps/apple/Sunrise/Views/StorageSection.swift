@@ -24,12 +24,10 @@ struct StorageSection: View {
             }
             Toggle("Download attachments on cellular", isOn: cellular)
                 .accessibilityIdentifier("auto-fetch-on-cellular")
-            Text(
-                "Thumbnails always download. Files you open always download. "
+            SettingsCaption(
+                hint: "Thumbnails always download. Files you open always download. "
                     + "This decides whether smaller files download on their own over cellular."
             )
-            .font(.caption)
-            .foregroundStyle(.secondary)
             Button("Clear cache", role: .destructive) { confirmingClear = true }
                 .disabled(model.evictableBytes == 0)
                 .accessibilityIdentifier("clear-attachment-cache")

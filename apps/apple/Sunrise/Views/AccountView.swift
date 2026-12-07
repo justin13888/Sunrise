@@ -106,7 +106,7 @@ struct AccountView: View {
                 }
                 Text(hotkey.explanation)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                 // Named because `docs/07-clients/desktop.md` says quick capture
                 // needs it. It does not: the shortcut is registered with
                 // `RegisterEventHotKey`, which reserves one combination rather
@@ -119,13 +119,13 @@ struct AccountView: View {
                                 ? L10n.Account.QuickCapture.granted
                                 : L10n.Account.QuickCapture.notGranted
                         )
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         Button(L10n.Action.openSettings) { HotkeyCenter.openAccessibilitySettings() }
                     }
                 }
                 Text(L10n.Account.QuickCapture.accessibilityNotRequired)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             #endif
 
@@ -180,7 +180,7 @@ struct AccountView: View {
 
                 Text(L10n.Vaults.switchCaption)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
 
                 HStack(spacing: 12) {
                     Button(L10n.Vaults.addVault) { addingVault = true }
@@ -201,7 +201,7 @@ struct AccountView: View {
                         : L10n.Vaults.cannotAddDeviceCaption(device: Platform.deviceName)
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             }
         }
     }
@@ -267,9 +267,9 @@ struct AccountView: View {
                 .accessibilityIdentifier("account.vimMode")
             Text(L10n.Account.Keyboard.vimModeCaption(device: Platform.deviceName))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             LabeledContent(L10n.Account.Keyboard.shortcutReference) {
-                Text(L10n.Account.Keyboard.shortcutReferenceValue).foregroundStyle(.secondary)
+                Text(L10n.Account.Keyboard.shortcutReferenceValue).foregroundStyle(.muted)
             }
         }
     }
@@ -287,7 +287,7 @@ struct AccountView: View {
         Section(L10n.Account.Notifications.title) {
             LabeledContent(L10n.Account.Notifications.systemPermission) {
                 HStack(spacing: 8) {
-                    Text(authorization.summary).foregroundStyle(.secondary)
+                    Text(authorization.summary).foregroundStyle(.muted)
                     Image(systemName: authorization.isActive
                         ? "checkmark.circle"
                         : "exclamationmark.triangle")
@@ -301,7 +301,7 @@ struct AccountView: View {
             }
             Text(authorization.explanation)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
 
             Toggle(
                 L10n.Account.Notifications.remindOnDevice(device: Platform.deviceName),
@@ -317,10 +317,10 @@ struct AccountView: View {
             }
             Text(L10n.Account.Notifications.leadCaption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
 
             LabeledContent(L10n.Account.Notifications.scheduledNow, value: "\(scheduledCount)")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
         }
 
         if let reminders, let policy = reminders.catalogPolicy {
@@ -342,7 +342,7 @@ struct AccountView: View {
             .disabled(!notifications.quietHoursEnabled)
             Text(L10n.Account.QuietHours.caption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
         }
     }
 
@@ -382,7 +382,7 @@ struct AccountView: View {
             LabeledContent(L10n.SignIn.signedIn) {
                 HStack(spacing: 12) {
                     Text(expiry(expiresAtMs))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                     Button(L10n.SignIn.signOut, role: .destructive) { account.signOut() }
                 }
             }
@@ -468,7 +468,7 @@ private struct SignOutIncompleteRow: View {
             .foregroundStyle(.orange)
             Text(SignOutCopy.incompleteCaption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             HStack(spacing: 12) {
                 Button(L10n.SignIn.signOut) { account.signOut() }
                 Button(L10n.Action.dismiss) { account.dismissSignOutIncomplete() }
@@ -507,7 +507,7 @@ private struct SignOutRetryRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(SignOutCopy.retryCaption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             HStack(spacing: 12) {
                 Button(L10n.SignIn.signOut) { account.signOut() }
                 Button(L10n.Action.dismiss) { account.dismissSignOutRetry() }

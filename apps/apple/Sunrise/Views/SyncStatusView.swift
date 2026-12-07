@@ -12,14 +12,18 @@ struct SyncStatusView: View {
                 presentation.detail.map { L10n.Sync.accessibility(label: presentation.label, detail: $0) }
                     ?? presentation.label
             )
+            .accessibilityIdentifier("sync-status")
     }
 
-    private var colour: Color {
+    /// The palette's colours rather than the system's: the badge is read as
+    /// text, and the system green, orange and secondary grey are all under
+    /// 4.5:1 on a light toolbar (#1353).
+    private var colour: ThemedColor {
         switch presentation.tone {
-        case .ok: .green
-        case .working: .accentColor
-        case .idle: .secondary
-        case .alert: .orange
+        case .ok: .success
+        case .working: .accent
+        case .idle: .muted
+        case .alert: .warning
         }
     }
 }

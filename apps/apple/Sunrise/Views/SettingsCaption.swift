@@ -16,7 +16,8 @@ struct SettingsCaption: View {
                 if let hint {
                     Text(hint)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
+                        .accessibilityIdentifier("settings.caption")
                 }
                 if let refusal {
                     Label(refusal, systemImage: "exclamationmark.triangle")

@@ -65,7 +65,7 @@ struct NotificationKindsSection: View {
         let keys = KeyboardClass.isDesktopClass ? Self.keys(for: info.kind) : ""
         if info.enabledKey == nil {
             LabeledContent(Self.title(of: info.kind)) {
-                Text(L10n.Account.NotificationKinds.alwaysOn).foregroundStyle(.secondary)
+                Text(L10n.Account.NotificationKinds.alwaysOn).foregroundStyle(.muted)
             }
             .accessibilityIdentifier("notifications.kind.\(info.tag)")
         } else {
@@ -82,7 +82,7 @@ struct NotificationKindsSection: View {
                         Text(Self.title(of: info.kind))
                         if !keys.isEmpty {
                             Spacer()
-                            Text(keys).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(keys).font(.caption.monospaced()).foregroundStyle(.muted)
                         }
                     }
                 }
@@ -90,7 +90,7 @@ struct NotificationKindsSection: View {
                 if info.kind == .windDown {
                     Text(L10n.Account.NotificationKinds.windDownCaption)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                     windDownDelivery
                 }
             }
@@ -104,7 +104,7 @@ struct NotificationKindsSection: View {
         LabeledContent(L10n.Account.NotificationKinds.timeSensitive) {
             if let timeSensitive = windDown.timeSensitive {
                 HStack(spacing: 8) {
-                    Text(timeSensitive.summary).foregroundStyle(.secondary)
+                    Text(timeSensitive.summary).foregroundStyle(.muted)
                     Image(systemName: timeSensitive.isAllowed
                         ? "checkmark.circle"
                         : "exclamationmark.triangle")
@@ -118,7 +118,7 @@ struct NotificationKindsSection: View {
         if let caption = windDown.timeSensitive?.caption {
             Text(caption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
         }
         // Borderless, because this sits in the same form row as the switch:
         // a plain button there makes the whole row its tap target on iOS,

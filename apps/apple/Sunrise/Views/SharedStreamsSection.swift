@@ -18,13 +18,13 @@ struct SharedStreamsSection: View {
         Section(L10n.Sharing.section) {
             if let rows = model.rows {
                 if rows.isEmpty {
-                    Text(L10n.Sharing.none).foregroundStyle(.secondary)
+                    Text(L10n.Sharing.none).foregroundStyle(.muted)
                 }
                 // By the whole row: two owners can name the same Stream id.
                 ForEach(rows, id: \.self) { row in
                     rowView(row)
                 }
-                Text(L10n.Sharing.caption).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.Sharing.caption).font(.caption).foregroundStyle(.muted)
             }
             if let error = model.errorMessage {
                 Text(error).font(.caption).foregroundStyle(.red)
@@ -53,11 +53,11 @@ struct SharedStreamsSection: View {
                 Text(L10n.Sharing.rowFrom(identity: row.granterIdentityId))
                     .font(.caption)
                     .monospaced()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .textSelection(.enabled)
                 Text(SharedStreamsModel.state(of: row, now: Date()))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             Spacer()
             if model.declining == row.stream {

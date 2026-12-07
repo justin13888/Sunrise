@@ -156,6 +156,24 @@ extension ShapeStyle where Self == ThemedColor {
         )
     }
 
+    /// A good state, said in colour: synced. The system green is under 3:1 on
+    /// a light surface; the palette's holds AA in both schemes.
+    static var success: ThemedColor {
+        ThemedColor(
+            light: Color(SunriseTokens.Surface.Light.success),
+            dark: Color(SunriseTokens.Surface.Dark.success)
+        )
+    }
+
+    /// A state that wants attention, said in colour. The system orange is
+    /// about 2:1 on a light surface; the palette's holds AA in both schemes.
+    static var warning: ThemedColor {
+        ThemedColor(
+            light: Color(SunriseTokens.Surface.Light.warning),
+            dark: Color(SunriseTokens.Surface.Dark.warning)
+        )
+    }
+
     /// Text drawn on an ``accent`` fill.
     static var accentText: ThemedColor {
         ThemedColor(

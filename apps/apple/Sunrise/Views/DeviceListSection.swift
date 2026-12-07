@@ -29,7 +29,7 @@ struct DeviceListSection: View {
             if model.rows.isEmpty {
                 Text(L10n.Devices.empty)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             identityKeyDisclosure
             revocationDisclosure
@@ -37,7 +37,7 @@ struct DeviceListSection: View {
             if let error = model.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .accessibilityIdentifier("devices.error")
             }
         }
@@ -116,16 +116,16 @@ struct DeviceListSection: View {
                 Spacer()
                 Text(row.platform)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             Text(String(row.deviceID.prefix(16)))
                 .font(.caption2)
                 .monospaced()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             ForEach(marks(row), id: \.self) { mark in
                 Text(mark)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         }
         .accessibilityIdentifier("devices.row")
@@ -199,7 +199,7 @@ struct DeviceListSection: View {
         if model.holdsIdentityKey {
             Text(L10n.Devices.identityKey(device: Platform.deviceName))
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.muted)
             .accessibilityIdentifier("devices.identityKey")
         }
     }

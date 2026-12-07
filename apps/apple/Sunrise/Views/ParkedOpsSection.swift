@@ -16,11 +16,11 @@ struct ParkedOpsSection: View {
             switch model.rows {
             case nil:
                 LabeledContent("Changes waiting for an update") {
-                    Text(model.errorMessage ?? "Checking…").foregroundStyle(.secondary)
+                    Text(model.errorMessage ?? "Checking…").foregroundStyle(.muted)
                 }
             case let rows? where rows.isEmpty:
                 LabeledContent("Changes waiting for an update", value: "None")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             case let rows?:
                 ForEach(rows) { row in
                     LabeledContent(row.label, value: "\(row.count)")
@@ -29,7 +29,7 @@ struct ParkedOpsSection: View {
             if let rows = model.rows {
                 Text(ParkedOpsModel.caption(for: rows))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         }
         .accessibilityIdentifier("account.parkedOps")
