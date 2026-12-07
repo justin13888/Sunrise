@@ -58,7 +58,7 @@ async fn a_stalled_blob_fetch_is_reported_rather_than_parking_the_caller() {
     // A lower bound only: the diagnostic names the fifteen seconds that ran,
     // and the harness timeout bounds the wait.
     assert!(
-        elapsed >= std::time::Duration::from_millis(11_000),
+        elapsed >= std::time::Duration::from_secs(11),
         "it waited an attachment's worth of patience, not a document's: two seconds \
              here is a minimum inter-frame arrival rate on a hundred megabytes, and with \
              no `Range` header and ten attempts it is an attachment that never arrives: \

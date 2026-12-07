@@ -66,7 +66,7 @@ impl RollingFile {
             std::fs::create_dir_all(parent)?;
         }
         let file = open_append(&path)?;
-        let written = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let written = file.metadata().map_or(0, |m| m.len());
         Ok(Self {
             inner: Arc::new(Mutex::new(RollingState {
                 path,

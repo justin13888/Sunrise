@@ -89,7 +89,7 @@ pub struct SunriseLogin {
 // safe to print.
 impl std::fmt::Debug for SunriseLogin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let pending = self.session.lock().map(|g| g.is_some()).unwrap_or(false);
+        let pending = self.session.lock().is_ok_and(|g| g.is_some());
         f.debug_struct("SunriseLogin")
             .field("login_in_progress", &pending)
             .finish_non_exhaustive()

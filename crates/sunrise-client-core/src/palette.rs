@@ -61,7 +61,7 @@ pub fn palette_rank(query: &str, titles: &[&str]) -> Vec<usize> {
         .collect();
     if !query.is_empty() {
         // Stable: equal scores stay in catalogue order.
-        scored.sort_by(|a, b| b.1.cmp(&a.1));
+        scored.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
     }
     scored.into_iter().map(|(i, _)| i).collect()
 }

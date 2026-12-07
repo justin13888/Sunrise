@@ -709,7 +709,7 @@ fn violations_order_by_severity_desc_then_item_rule_with() {
     ];
     got.sort_by(PlanViolation::order);
     let mut by_rule = [rule_a, rule_b];
-    by_rule.sort_by(|a, b| a.rule.cmp(&b.rule));
+    by_rule.sort_by_key(|a| a.rule);
     let expected = vec![
         high,
         item_a,

@@ -173,7 +173,7 @@ pub fn relative_day(at: jiff::Timestamp, now_ms: u64, tz: &jiff::tz::TimeZone) -
     };
     let today = now.to_zoned(tz.clone()).date();
     let then = at.to_zoned(tz.clone()).date();
-    let days = then.since(today).map(|d| d.get_days()).unwrap_or(0);
+    let days = then.since(today).map_or(0, |d| d.get_days());
     let text = match days {
         0 => "today".to_string(),
         1 => "tomorrow".to_string(),

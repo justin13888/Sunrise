@@ -15,7 +15,7 @@ use thiserror::Error;
 pub const MAGIC_LEN: usize = 5;
 
 /// First two bytes of every prefix: ASCII "SR".
-pub const MAGIC_FIRST_TWO: [u8; 2] = [b'S', b'R'];
+pub const MAGIC_FIRST_TWO: [u8; 2] = *b"SR";
 
 /// Discriminator byte assigning a magic prefix to a structure kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

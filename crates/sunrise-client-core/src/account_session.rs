@@ -38,7 +38,7 @@ pub const RENEWAL_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// How long a login waits for the browser redirect: long enough for a
 /// password manager and a second factor, short enough that an abandoned login
 /// does not hold a loopback port.
-pub const REDIRECT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+pub const REDIRECT_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// Why the account is in [`AccountState::Failed`].
 #[derive(Debug, Clone, PartialEq, Eq)]

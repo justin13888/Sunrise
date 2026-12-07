@@ -323,7 +323,7 @@ impl Engine {
                 });
             }
         }
-        out.sort_by(|a, b| (a.at_ms, a.kind, a.subject).cmp(&(b.at_ms, b.kind, b.subject)));
+        out.sort_by_key(|a| (a.at_ms, a.kind, a.subject));
         Ok(out)
     }
 
