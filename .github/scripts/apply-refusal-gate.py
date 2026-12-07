@@ -129,7 +129,10 @@ PROPAGATES: dict[str, str] = {
     "refold_device_revocations": "register fold",
     "compact_device_revoke_ops": "device_revoke_ops delete",
     "release_orphan_read_bounds": "device_read_bounds delete",
+    # Read-bound claims (revocation_read_bound.rs, ADR-0078).
+    "apply_device_read_bound": "device_read_bound_claims write and register fold; a self or over-cap claim is logged",
     # Feature folds (features.rs). A malformed id is skipped and logged.
+    "vault_requires": "vault_required_features read",
     "apply_vault_requires": "vault_required_features write",
     "apply_device_features": "device_features write",
     # Share ops (share_grant.rs). Nothing is stored beside a share op: a grant,
