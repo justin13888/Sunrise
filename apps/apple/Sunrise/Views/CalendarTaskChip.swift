@@ -76,6 +76,34 @@ struct TaskChip: View {
     }
 }
 
+/// A day column, named by its day for VoiceOver: one element holding the
+/// blocks drawn on it. Applied twice, inside the column's drag-to-create and
+/// drop target and outside them, it names the column at the one each
+/// platform needs.
+///
+/// On the Mac, inside. Named outside, macOS folds the drag and drop's
+/// accessibility node into the canvas's first element, and that element
+/// reports the whole column as its frame: a block an hour long read 1,056
+/// points tall (#1353). On iOS, outside, where the drop target makes the
+/// column an element of its own and the name has to be on that one.
+struct DayColumnName: ViewModifier {
+    let name: String
+    let insideDragAndDrop: Bool
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        let here = insideDragAndDrop
+        #else
+        let here = !insideDragAndDrop
+        #endif
+        if here {
+            content.accessibilityElement(children: .contain).accessibilityLabel(name)
+        } else {
+            content
+        }
+    }
+}
+
 /// **Task → Calendar**: a day column as the drop target for a task dragged
 /// from a list.
 ///

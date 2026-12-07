@@ -328,6 +328,7 @@ private struct DayColumn: View {
                 }
             }
             .frame(height: metrics.dayHeight)
+            .modifier(DayColumnName(name: day("EEEE d MMMM"), insideDragAndDrop: true))
             .contentShape(Rectangle())
             .gesture(dragToCreate)
             .modifier(GridTaskDropTarget(model: model, dayOffset: dayOffset))
@@ -336,8 +337,7 @@ private struct DayColumn: View {
         .border(.quaternary, width: 0.5)
         // The drop target makes the column an element on iOS, and an unnamed
         // one; named by its day, it holds the blocks drawn on it.
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(day("EEEE d MMMM"))
+        .modifier(DayColumnName(name: day("EEEE d MMMM"), insideDragAndDrop: false))
     }
 
     private var hourLines: some View {
