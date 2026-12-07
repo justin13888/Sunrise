@@ -1421,26 +1421,17 @@ jobs:
     # The scheduled nightly 47651119142 at `fa84717` (2026-12-06) cancelled
     # every `sunrise-core` shard at 120 minutes again, and four of the six
     # `sunrise-domain` shards with it. `sunrise-core` had grown to 5,110
-    # mutants (213 a shard, from each shard's "Found N mutants to test"); the
-    # baseline phase was 186-386 s and a mutant cost 96-265 s on a shard's
-    # average, 159 s over all of them, so a shard finished 25-72 mutants. That
-    # is about 226 runner-hours for one pass. Shards of 60-90 minutes would
-    # be 150-230 legs, far past a sensible matrix, so the bound moved this
-    # time instead of only the shard count: 360 minutes, the most a hosted
-    # job may run. `sunrise-core` goes to 47 shards, which fills the matrix
-    # to 64 legs, and every shard now takes mutants round-robin
-    # (`--sharding round-robin`) rather than a contiguous slice, so each
-    # shard pays the crate's average rate rather than its slowest files'. A
-    # slice at the slowest observed 265 s would need about 8 hours for 109
-    # mutants; at the 159 s average it is about 289 minutes plus about 7 of
-    # baseline and setup, under 360 with about a fifth to spare. The cost is
-    # the runner time, which this does not reduce: the nightly holds the
-    # `CI-refs/heads/master` concurrency group for as long as the waves of
-    # `sunrise-core` shards take to drain. `sunrise-domain` (3,390 mutants,
-    # 565 a shard, 10-16 s each) goes from 6 to 12 shards, about 283 mutants
-    # and 50-75 minutes each, well inside the bound.
-    timeout-minutes: 360
-    # Nightly and on demand, never on a pull request. The six scoped crates
+    # mutants at 96-265 s each, about 226 runner-hours a pass, which no
+    # nightly matrix can hold: it now runs weekly in a workflow of its own,
+    # `.github/workflows/mutation-core.yml`, whose comment carries the
+    # arithmetic, under a concurrency group of its own so it never queues a
+    # push to `master` behind it. What stays here finishes inside this
+    # bound: `sunrise-domain` (3,390 mutants, 565 a shard, 10-16 s each)
+    # went from 6 to 12 shards, about 283 mutants and 50-75 minutes each,
+    # and `sunrise-sync` whole took 61 minutes at `5948c54`.
+    timeout-minutes: 120
+    # Nightly and on demand, never on a pull request: five of the six scoped
+    # crates, `sunrise-core` running weekly in mutation-core.yml. The six
     # generate 4,911 mutants — the sum of the six populations recorded on
     # the matrix below — and each one is an incremental rebuild plus a test
     # run; a full pass is hours, which is exactly why
@@ -1466,12 +1457,10 @@ jobs:
         # Shard counts are not proportional to those populations, and should
         # not be: per-mutant cost differs across the crates, so the population
         # is not the cost. The wall clocks above are what they balance against —
-        # sunrise-core at 47 shards is about 109 mutants, which fits the 360
-        # minutes only round-robin and at about its 159 s average a mutant
-        # (#1122, #1279; see the `timeout-minutes` comment); sunrise-domain at
-        # 12 is about 283 at 10-16 s; sunrise-sync whole took 61 minutes at
-        # `5948c54`. The populations above are older than the
-        # `timeout-minutes` comment's, which supersede them for these two.
+        # sunrise-domain at 12 is about 283 at 10-16 s; sunrise-sync whole
+        # took 61 minutes at `5948c54`. The populations above are older than
+        # the `timeout-minutes` comment's, which supersede them for
+        # sunrise-domain. sunrise-core's shards are in mutation-core.yml.
         #
         # `--shard k/n` is zero-based: cargo-mutants requires k < n and rejects
         # n/n outright ("shard k must be less than n"). So a crate split n ways
@@ -1489,53 +1478,6 @@ jobs:
           - { crate: sunrise-domain, shard: 9/12 }
           - { crate: sunrise-domain, shard: 10/12 }
           - { crate: sunrise-domain, shard: 11/12 }
-          - { crate: sunrise-core, shard: 0/47 }
-          - { crate: sunrise-core, shard: 1/47 }
-          - { crate: sunrise-core, shard: 2/47 }
-          - { crate: sunrise-core, shard: 3/47 }
-          - { crate: sunrise-core, shard: 4/47 }
-          - { crate: sunrise-core, shard: 5/47 }
-          - { crate: sunrise-core, shard: 6/47 }
-          - { crate: sunrise-core, shard: 7/47 }
-          - { crate: sunrise-core, shard: 8/47 }
-          - { crate: sunrise-core, shard: 9/47 }
-          - { crate: sunrise-core, shard: 10/47 }
-          - { crate: sunrise-core, shard: 11/47 }
-          - { crate: sunrise-core, shard: 12/47 }
-          - { crate: sunrise-core, shard: 13/47 }
-          - { crate: sunrise-core, shard: 14/47 }
-          - { crate: sunrise-core, shard: 15/47 }
-          - { crate: sunrise-core, shard: 16/47 }
-          - { crate: sunrise-core, shard: 17/47 }
-          - { crate: sunrise-core, shard: 18/47 }
-          - { crate: sunrise-core, shard: 19/47 }
-          - { crate: sunrise-core, shard: 20/47 }
-          - { crate: sunrise-core, shard: 21/47 }
-          - { crate: sunrise-core, shard: 22/47 }
-          - { crate: sunrise-core, shard: 23/47 }
-          - { crate: sunrise-core, shard: 24/47 }
-          - { crate: sunrise-core, shard: 25/47 }
-          - { crate: sunrise-core, shard: 26/47 }
-          - { crate: sunrise-core, shard: 27/47 }
-          - { crate: sunrise-core, shard: 28/47 }
-          - { crate: sunrise-core, shard: 29/47 }
-          - { crate: sunrise-core, shard: 30/47 }
-          - { crate: sunrise-core, shard: 31/47 }
-          - { crate: sunrise-core, shard: 32/47 }
-          - { crate: sunrise-core, shard: 33/47 }
-          - { crate: sunrise-core, shard: 34/47 }
-          - { crate: sunrise-core, shard: 35/47 }
-          - { crate: sunrise-core, shard: 36/47 }
-          - { crate: sunrise-core, shard: 37/47 }
-          - { crate: sunrise-core, shard: 38/47 }
-          - { crate: sunrise-core, shard: 39/47 }
-          - { crate: sunrise-core, shard: 40/47 }
-          - { crate: sunrise-core, shard: 41/47 }
-          - { crate: sunrise-core, shard: 42/47 }
-          - { crate: sunrise-core, shard: 43/47 }
-          - { crate: sunrise-core, shard: 44/47 }
-          - { crate: sunrise-core, shard: 45/47 }
-          - { crate: sunrise-core, shard: 46/47 }
           - { crate: sunrise-crypto, shard: 0/2 }
           - { crate: sunrise-crypto, shard: 1/2 }
           - { crate: sunrise-sync, shard: 0/1 }
@@ -1543,100 +1485,12 @@ jobs:
           - { crate: sunrise-id, shard: 0/1 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      # Toolchain, cache, cargo-mutants and the run, shared with
+      # mutation-core.yml so the two matrices cannot measure differently.
+      - uses: ./.github/actions/mutants-shard
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
-        with:
-          # Reads the `rust` gate's entry rather than keeping one of its own.
-          # Same runner image and the same workflow-level `RUSTFLAGS`, so the
-          # same env hash — the segment these three and the `rust` job already
-          # agreed on, and the job id that `shared-key` substitutes for is the
-          # only one they differed in. Not a full key match: the `rust` gate
-          # also declares `workspaces: . + fuzz`, which folds `fuzz/`'s manifests
-          # into the trailing lock hash. rust-cache fixes its restore-key before
-          # that hash, so this is a prefix hit — master's newest `rust` entry —
-          # rather than an exact one, which is all this job needs.
-          shared-key: rust
-          # Reader, not writer, and here that settles two questions at once.
-          # rust-cache skips saving whenever the restore was an exact key hit,
-          # so under one shared key the first job to finish decides the entry's
-          # contents until the next manifest change — and cargo-mutants copies
-          # the tree into temporary directories and builds there, so a leg's
-          # `target/` at job end holds the baseline build and nothing else, the
-          # least representative snapshot of the sixty-four. The other
-          # question is that there are sixty-four legs: left saving, they
-          # would race for one immutable key, and sixty-three would upload
-          # ~700 MiB apiece to lose it.
-          save-if: false
-      - name: Install cargo-mutants
-        uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73  # v2.87.17
-        with:
-          tool: cargo-mutants
-      - name: Mutate ${{ matrix.crate }} (shard ${{ matrix.shard }})
-        # Builds every mutant the way `mise run mutants` does, which sets no
-        # `RUSTFLAGS`. Under the workflow-level `-D warnings` a mutant that
-        # replaces a function body leaves its parameters unused, the
-        # `unused_variables` warning becomes an error, and cargo-mutants scores
-        # it `unviable` instead of running the tests against it. The gate
-        # drops `unviable` from the denominator, so a missed body replacement
-        # vanished from the rate rather than counting against it (#403): 812
-        # of `sunrise-core`'s 1313 mutants on nightly 35978884844. Warning
-        # discipline is the `rust` job's clippy step, not this one's.
-        #
-        # Cleared on this step, not on the job, because rust-cache folds every
-        # `RUST*` variable into the env hash at its own step: a job-level
-        # override would change that hash and lose the prefix hit on the
-        # `rust` entry the cache step above relies on. A step's `env` is not
-        # in the environment the cache step hashes.
-        env:
-          RUSTFLAGS: ""
-        # `--jobs 1` here for the same reason the mise task pins it: each job
-        # is a full copy of the tree plus a resident rustc, and a hosted runner
-        # has less headroom than the laptop the figure was measured on.
-        #
-        # cargo-mutants exits 2 when mutants survived and 3 when some timed
-        # out. Both mean the run measured something, and on this workspace
-        # both are the ordinary result — no scoped crate is near 100%. Whether
-        # that measurement is good enough is the gate's question, not this
-        # step's, so 0/2/3 are success here and every other code propagates.
-        # Red on this step now means the shard could not be measured at all.
-        run: |
-          # cargo-mutants creates its own `mutants.out` but not the parent it
-          # was told to put it in, and `out/` is gitignored, so a fresh
-          # checkout has none. `mise.toml`'s `mutants` task has always created
-          # it; this job never did, so every shard failed here with
-          # `create output parent directory ... No such file or directory`
-          # before it measured a single mutant.
-          mkdir -p out/mutants
-          # The revision this shard is measured at, captured before the
-          # run and moved beside the outcomes after it. `--update` reads
-          # it from there, so the floor a nightly's artifacts produce is
-          # stamped with the revision the mutants actually ran against
-          # rather than with whatever HEAD was when someone downloaded
-          # them. Sixty-four shards write sixty-four stamps and the gate
-          # refuses if they do not agree on a revision.
-          .github/scripts/mutants-gate.py \
-            --record-revision out/mutants/revision.json
-          rc=0
-          # `--all-features` for the reason mise.toml's `mutants` task spells
-          # out at length: cargo-mutants mutates the source file, cargo decides
-          # whether that file is compiled, and a module behind a non-default
-          # feature is mutated, not built, and then scored MISSED. That reads
-          # in outcomes.json exactly like a mutant the tests failed to kill.
-          # Without this flag every one of `sunrise-sync`'s 94 `src/sse.rs`
-          # mutants missed — 94 of 94 — and this job reported it as the crate's
-          # coverage. The two must stay in step; a matrix that measures
-          # something the local task does not is a floor nobody can reproduce.
-          cargo mutants -p ${{ matrix.crate }} \
-            --all-features \
-            --jobs 1 --shard ${{ matrix.shard }} --sharding round-robin \
-            --output out/mutants || rc=$?
-          case "$rc" in
-            0 | 2 | 3) ;;
-            *) exit "$rc" ;;
-          esac
-          mv out/mutants/revision.json out/mutants/mutants.out/revision.json
+          crate: ${{ matrix.crate }}
+          shard: ${{ matrix.shard }}
       - name: Upload outcomes
         # `always()`, so a shard cancelled at `timeout-minutes` still
         # uploads the outcomes it reached. The gate reads their null
@@ -1659,7 +1513,7 @@ jobs:
   mutants-gate:
     name: Mutation coverage gate
     runs-on: ubuntu-latest
-    # Downloads sixty-four small artefacts and runs one Python script over them.
+    # Downloads seventeen small artefacts and runs one Python script over them.
     # Seconds of work; the artefact download is the only part that can stall.
     timeout-minutes: 10
     needs: mutants
@@ -1678,9 +1532,11 @@ jobs:
         # it. Without it a shard whose runner died is silently a crate that
         # scores low, and the gate blames the tests for a dead runner. With it,
         # a short crate is reported as a broken run and left unscored.
+        # `sunrise-core` is not here: mutation-core.yml scores it weekly, and
+        # a crate in the baseline that a run does not measure is left alone.
         run: |
           .github/scripts/mutants-gate.py outcomes/*/outcomes.json \
-            --expect-shards sunrise-domain=12,sunrise-core=47,sunrise-crypto=2,sunrise-sync=1,sunrise-cbor=1,sunrise-id=1
+            --expect-shards sunrise-domain=12,sunrise-crypto=2,sunrise-sync=1,sunrise-cbor=1,sunrise-id=1
 
   mutants-gate-contract:
     name: Mutation gate contract

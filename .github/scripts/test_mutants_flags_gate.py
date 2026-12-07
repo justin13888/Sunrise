@@ -112,6 +112,10 @@ GATE = pathlib.Path(__file__).resolve().parent / "mutants-flags-gate.py"
 # copy of a number is the thing this gate exists to stop, and a contract
 # test that keeps its own copy asserts that the two copies agree instead
 # of asserting anything about the tree.
+# Where the gate's CI role lives (`REQUIRED_ROLES`): the composite action
+# both CI mutation matrices run. A default-set fixture writes its CI
+# invocation here, as the real tree does.
+CI_ROLE = ".github/actions/mutants-shard/action.yml"
 EXPECTED_INVOCATIONS = int(re.search(
     r"^EXPECTED_INVOCATIONS = (\d+)$", GATE.read_text(), re.M).group(1))
 
@@ -1097,7 +1101,7 @@ class FlagsGateContract(unittest.TestCase):
         # line that will not lex and names no cargo-mutants is skipped
         # and counted.
         self.write("mise.toml", MISE_WITH_FLAG)
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         self.write(
             ".github/workflows/other.yml",
             "jobs:\n  b:\n    steps:\n"
@@ -1113,7 +1117,7 @@ class FlagsGateContract(unittest.TestCase):
         # rather than telling the reader to balance a quote that is an
         # English apostrophe.
         self.write("mise.toml", MISE_WITH_FLAG)
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         self.write(
             ".github/workflows/other.yml",
             "jobs:\n  b:\n    steps:\n"
@@ -1130,7 +1134,7 @@ class FlagsGateContract(unittest.TestCase):
         # hundred would mean the gate had stopped reading most of what
         # it was pointed at, and nothing else would say so.
         self.write("mise.toml", MISE_WITH_FLAG)
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         clean = self.run_gate_with_defaults()
         self.assert_code(clean, 0)
         self.write(".github/scripts/prose.sh", "#!/bin/bash\necho it's fine\n")
@@ -1229,7 +1233,7 @@ class FlagsGateContract(unittest.TestCase):
         # bypasses by naming its files. A workflow the defaults do not
         # reach is a file nothing checks.
         self.write("mise.toml", MISE_WITH_FLAG)
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         self.write(
             ".github/workflows/nightly.yaml",
             "jobs:\n  m:\n    steps:\n"
@@ -1240,7 +1244,7 @@ class FlagsGateContract(unittest.TestCase):
 
     def test_the_defaults_pass_on_a_tree_that_is_in_step(self):
         self.write("mise.toml", MISE_WITH_FLAG)
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         self.assert_code(
             self.run_gate_with_defaults(),
             0, "2 cargo-mutants invocation(s) carry")
@@ -1251,7 +1255,7 @@ class FlagsGateContract(unittest.TestCase):
         # `.github/workflows/` alone left it outside the gate: an
         # unflagged invocation there was executed and reported OK.
         self.write("mise.toml", MISE_WITH_FLAG)
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         self.write(
             ".github/actions/rust-checks/action.yml",
             "runs:\n  using: composite\n  steps:\n"
@@ -1265,7 +1269,7 @@ class FlagsGateContract(unittest.TestCase):
         # a script under `.github/scripts/` runs whatever is in it, and
         # what was in it was invisible.
         self.write("mise.toml", MISE_WITH_FLAG)
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         self.write(
             ".github/scripts/nightly.sh",
             "#!/bin/bash\ncargo mutants -p sunrise-core --jobs 1\n")
@@ -1278,7 +1282,7 @@ class FlagsGateContract(unittest.TestCase):
         # moved to a file of its own outside `workflows/` is still
         # something that runs.
         self.write("mise.toml", MISE_WITH_FLAG)
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         self.write(
             ".github/mutants.yml",
             "jobs:\n  m:\n    steps:\n"
@@ -1439,12 +1443,12 @@ class FlagsGateContract(unittest.TestCase):
         # round 3 recorded as not closed) is the same news.
         self.write("mise.toml", MISE_WITH_FLAG + MISE_WITH_FLAG.replace(
             "[tasks.mutants]", "[tasks.mutants-again]"))
-        self.write(".github/workflows/ci.yml",
-                   "jobs:\n  build:\n    steps: []\n")
+        self.write(CI_ROLE,
+                   "runs:\n  using: composite\n  steps: []\n")
         self.assert_code(
             self.run_gate_with_defaults(),
-            2, "in the wrong place", ".github/workflows/ci.yml",
-            "the `mutants` matrix")
+            2, "in the wrong place", CI_ROLE,
+            "the `mutants-shard` action")
 
     def test_the_local_task_losing_its_invocation_is_2(self):
         # The mirror, and the reason this is stated per role rather than
@@ -1452,7 +1456,7 @@ class FlagsGateContract(unittest.TestCase):
         # and nobody can reproduce it locally is the same divergence
         # from the other end.
         self.write("mise.toml", "[tasks.test]\nrun = \"cargo test\"\n")
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         self.write(
             ".github/workflows/nightly.yml",
             "jobs:\n  m:\n    steps:\n"
@@ -1469,7 +1473,7 @@ class FlagsGateContract(unittest.TestCase):
         # different fix.
         self.write("mise.toml", MISE_WITH_FLAG + MISE_WITH_FLAG.replace(
             "[tasks.mutants]", "[tasks.mutants-again]"))
-        self.write(".github/workflows/ci.yml", CI_WITH_FLAG)
+        self.write(CI_ROLE, CI_WITH_FLAG)
         result = self.run_gate_with_defaults(expect=3)
         self.assert_code(result, 0, "3 cargo-mutants invocation(s) carry")
 

@@ -1,0 +1,133 @@
+# One shard of a mutation run: toolchain, cache, cargo-mutants, and the run
+# itself, leaving `out/mutants/mutants.out/{outcomes,revision}.json` behind.
+#
+# A composite action because two workflows run it: ci.yml's nightly `mutants`
+# matrix and mutation-core.yml's weekly `sunrise-core` matrix. The flags that
+# decide what a floor measures (`--all-features`, `--jobs 1`, the sharding)
+# have to be the same in both, and `.github/scripts/mutants-flags-gate.py`
+# holds this file, as the CI role, to `mise.toml`'s `mutants` task.
+#
+# The caller checks out first, because an action stored in the repository
+# cannot check out the repository it lives in, and uploads the two files
+# afterwards under `if: always()`, because the artifact name wants
+# `strategy.job-index`, which a composite action cannot read, and because a
+# shard cancelled at its `timeout-minutes` must still publish what it reached.
+name: Mutation shard
+description: Run one shard of cargo-mutants over one crate, the way the nightly gate scores it.
+
+inputs:
+  crate:
+    description: The package to mutate, e.g. sunrise-domain.
+    required: true
+  shard:
+    description: The zero-based `k/n` shard to run; `0/1` runs the crate whole.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      with:
+        toolchain: stable
+    - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      with:
+        # Reads the `rust` gate's entry rather than keeping one of its own.
+        # Same runner image and the same workflow-level `RUSTFLAGS` (each
+        # caller sets ci.yml's), so the same env hash — the segment these
+        # jobs and the `rust` job already agreed on, and the job id that
+        # `shared-key` substitutes for is the only one they differed in. Not
+        # a full key match: the `rust` gate also declares `workspaces: . +
+        # fuzz`, which folds `fuzz/`'s manifests into the trailing lock hash.
+        # rust-cache fixes its restore-key before that hash, so this is a
+        # prefix hit — master's newest `rust` entry — rather than an exact
+        # one, which is all a shard needs.
+        shared-key: rust
+        # Reader, not writer, and here that settles two questions at once.
+        # rust-cache skips saving whenever the restore was an exact key hit,
+        # so under one shared key the first job to finish decides the entry's
+        # contents until the next manifest change — and cargo-mutants copies
+        # the tree into temporary directories and builds there, so a leg's
+        # `target/` at job end holds the baseline build and nothing else, the
+        # least representative snapshot there is. The other question is that
+        # the matrices run dozens of legs: left saving, they would race for
+        # one immutable key, and all but one would upload ~700 MiB apiece to
+        # lose it.
+        save-if: false
+    - name: Install cargo-mutants
+      uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73  # v2.87.17
+      with:
+        tool: cargo-mutants
+    - name: Mutate ${{ inputs.crate }} (shard ${{ inputs.shard }})
+      shell: bash
+      # Builds every mutant the way `mise run mutants` does, which sets no
+      # `RUSTFLAGS`. Under the workflow-level `-D warnings` a mutant that
+      # replaces a function body leaves its parameters unused, the
+      # `unused_variables` warning becomes an error, and cargo-mutants scores
+      # it `unviable` instead of running the tests against it. The gate
+      # drops `unviable` from the denominator, so a missed body replacement
+      # vanished from the rate rather than counting against it (#403): 812
+      # of `sunrise-core`'s 1313 mutants on nightly 35978884844. Warning
+      # discipline is the `rust` job's clippy step, not this one's.
+      #
+      # Cleared on this step, not on the job, because rust-cache folds every
+      # `RUST*` variable into the env hash at its own step: a job-level
+      # override would change that hash and lose the prefix hit on the
+      # `rust` entry the cache step above relies on. A step's `env` is not
+      # in the environment the cache step hashes.
+      env:
+        RUSTFLAGS: ""
+        CRATE: ${{ inputs.crate }}
+        SHARD: ${{ inputs.shard }}
+      # `--jobs 1` here for the same reason the mise task pins it: each job
+      # is a full copy of the tree plus a resident rustc, and a hosted runner
+      # has less headroom than the laptop the figure was measured on.
+      #
+      # `--sharding round-robin` deals mutant `i` to shard `i % n` instead
+      # of giving each shard a contiguous slice of files, so every shard pays
+      # the crate's average cost a mutant rather than its slowest files'.
+      # `sunrise-core`'s slices ran 96-265 s a mutant on nightly 47651119142,
+      # and only the average fits its shards under the job's bound
+      # (mutation-core.yml).
+      #
+      # cargo-mutants exits 2 when mutants survived and 3 when some timed
+      # out. Both mean the run measured something, and on this workspace
+      # both are the ordinary result — no scoped crate is near 100%. Whether
+      # that measurement is good enough is the gate's question, not this
+      # step's, so 0/2/3 are success here and every other code propagates.
+      # Red on this step now means the shard could not be measured at all.
+      run: |
+        # cargo-mutants creates its own `mutants.out` but not the parent it
+        # was told to put it in, and `out/` is gitignored, so a fresh
+        # checkout has none. `mise.toml`'s `mutants` task has always created
+        # it; this job never did, so every shard failed here with
+        # `create output parent directory ... No such file or directory`
+        # before it measured a single mutant.
+        mkdir -p out/mutants
+        # The revision this shard is measured at, captured before the
+        # run and moved beside the outcomes after it. `--update` reads
+        # it from there, so the floor a run's artifacts produce is
+        # stamped with the revision the mutants actually ran against
+        # rather than with whatever HEAD was when someone downloaded
+        # them. Every shard writes a stamp and the gate refuses if they
+        # do not agree on a revision.
+        .github/scripts/mutants-gate.py \
+          --record-revision out/mutants/revision.json
+        rc=0
+        # `--all-features` for the reason mise.toml's `mutants` task spells
+        # out at length: cargo-mutants mutates the source file, cargo decides
+        # whether that file is compiled, and a module behind a non-default
+        # feature is mutated, not built, and then scored MISSED. That reads
+        # in outcomes.json exactly like a mutant the tests failed to kill.
+        # Without this flag every one of `sunrise-sync`'s 94 `src/sse.rs`
+        # mutants missed — 94 of 94 — and this job reported it as the crate's
+        # coverage. The two must stay in step; a matrix that measures
+        # something the local task does not is a floor nobody can reproduce.
+        cargo mutants -p "$CRATE" \
+          --all-features \
+          --jobs 1 --shard "$SHARD" --sharding round-robin \
+          --output out/mutants || rc=$?
+        case "$rc" in
+          0 | 2 | 3) ;;
+          *) exit "$rc" ;;
+        esac
+        mv out/mutants/revision.json out/mutants/mutants.out/revision.json

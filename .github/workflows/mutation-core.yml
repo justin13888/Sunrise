@@ -1,0 +1,157 @@
+name: Mutation coverage (sunrise-core)
+
+# `sunrise-core`'s mutation run, weekly and on demand, out of ci.yml's nightly
+# `mutants` matrix. The other five scoped crates stay there.
+#
+# Why its own workflow. The scheduled nightly 47651119142 at `fa84717`
+# (2026-12-06) cancelled all 24 `sunrise-core` shards at ci.yml's 120 minutes.
+# The crate had grown to 5,110 mutants (213 a shard, from each shard's
+# "Found N mutants to test"); the baseline phase was 186-386 s and a mutant
+# cost 96-265 s on a shard's average, 159 s over all of them, so a shard
+# finished 25-72 mutants. One pass is about 226 runner-hours. Shards of 60-90
+# minutes would be 150-230 legs, so the bound moved instead: 360 minutes, the
+# most a hosted job may run, over 47 shards dealt round-robin (the
+# `mutants-shard` action), about 109 mutants each. At the 159 s average that
+# is about 289 minutes plus about 7 of baseline and setup, under 360 with
+# about a fifth to spare. A contiguous slice at the slowest observed 265 s
+# would need about 8 hours, which is why the sharding is round-robin.
+#
+# That much runner time could not stay in ci.yml. ci.yml's concurrency group
+# (`CI-<ref>`) does not cancel a scheduled run, so a nightly that held it for
+# the many hours the waves of these shards take to drain queued every push to
+# `master` behind it, and GitHub cancels all but the newest queued run. This
+# workflow has a group of its own: it never blocks or queues a push, and a
+# second run of it waits for the first rather than cancelling a pass that is
+# hours in. Weekly rather than nightly because a pass outlasts a night.
+#
+# A shard that times out is not harmless: the upload step still publishes its
+# partial outcomes, and the gate reads the missing `end_time` and leaves the
+# crate unscored, so one timed-out shard costs the whole week's comparison.
+# Re-count the population when it grows and raise the shard count before a
+# shard reaches the bound.
+
+on:
+  schedule:
+    # 06:00 UTC on Saturdays, two hours after ci.yml's nightly starts.
+    - cron: "0 6 * * 6"
+  workflow_dispatch:
+
+# Every job checks out, and `actions/checkout` wants `contents: read`. The
+# `taiki-e/install-action` step reads the token for public API reads, which
+# this scope satisfies. ci.yml's `permissions` comment gives the reasoning.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# ci.yml's, so the shards' rust-cache env hash matches the `rust` entry they
+# restore from (see the `mutants-shard` action) and the property tests run at
+# the depth the nightly runs them.
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+  SUNRISE_PROPTEST_DEPTH: full
+
+jobs:
+  mutants:
+    name: Mutation coverage (sunrise-core, ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    # The most a hosted job may run; the header says why it needs all of it.
+    timeout-minutes: 360
+    strategy:
+      # Not fail-fast: the gate needs every shard's outcomes, and a shard
+      # that failed says more as a missing shard than as a cancelled matrix.
+      fail-fast: false
+      matrix:
+        # `--shard k/n` is zero-based: 0/47 through 46/47. The count is
+        # repeated in the gate's `--expect-shards` below.
+        shard:
+          - 0/47
+          - 1/47
+          - 2/47
+          - 3/47
+          - 4/47
+          - 5/47
+          - 6/47
+          - 7/47
+          - 8/47
+          - 9/47
+          - 10/47
+          - 11/47
+          - 12/47
+          - 13/47
+          - 14/47
+          - 15/47
+          - 16/47
+          - 17/47
+          - 18/47
+          - 19/47
+          - 20/47
+          - 21/47
+          - 22/47
+          - 23/47
+          - 24/47
+          - 25/47
+          - 26/47
+          - 27/47
+          - 28/47
+          - 29/47
+          - 30/47
+          - 31/47
+          - 32/47
+          - 33/47
+          - 34/47
+          - 35/47
+          - 36/47
+          - 37/47
+          - 38/47
+          - 39/47
+          - 40/47
+          - 41/47
+          - 42/47
+          - 43/47
+          - 44/47
+          - 45/47
+          - 46/47
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: ./.github/actions/mutants-shard
+        with:
+          crate: sunrise-core
+          shard: ${{ matrix.shard }}
+      - name: Upload outcomes
+        # `always()`, so a shard cancelled at `timeout-minutes` still uploads
+        # the outcomes it reached, for the gate to report as unfinished. Both
+        # files travel together; ci.yml's `Upload outcomes` says why.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: mutants-sunrise-core-${{ strategy.job-index }}
+          path: |
+            out/mutants/mutants.out/outcomes.json
+            out/mutants/mutants.out/revision.json
+
+  mutants-gate:
+    name: Mutation coverage gate (sunrise-core)
+    runs-on: ubuntu-latest
+    # Downloads forty-seven small artefacts and runs one Python script over
+    # them. Seconds of work; the download is the only part that can stall.
+    timeout-minutes: 10
+    needs: mutants
+    # `always()` so a dead shard is reported as a short crate, not as silence.
+    if: always()
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: mutants-*
+          path: outcomes
+      - name: Compare against mutants/baseline.json
+        # `--expect-shards` mirrors the matrix above and has to be edited with
+        # it, for the reason ci.yml's gate gives. The baseline's other crates
+        # are not measured here, and the gate leaves them alone.
+        run: |
+          .github/scripts/mutants-gate.py outcomes/*/outcomes.json \
+            --expect-shards sunrise-core=47

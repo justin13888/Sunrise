@@ -483,8 +483,9 @@ Six crates: `sunrise-core`, `sunrise-crypto`, `sunrise-sync`, `sunrise-domain`,
 canonical encoder, the HLC and the relay-side envelope header decoder; the
 Crockford codec — where a survivor is a protocol defect and the population is
 cheap. Widening past these six is a separate cost decision. The scope is
-enforced by the `-p <crate>` in `mise.toml`'s `mutants` task and in `ci.yml`'s
-matrix, and nowhere else.
+enforced by the `-p <crate>` in `mise.toml`'s `mutants` task and in the two CI
+matrices — `ci.yml`'s nightly `mutants` matrix for five of the crates and
+`mutation-core.yml`'s weekly one for `sunrise-core` — and nowhere else.
 
 `sunrise-client-core` stays out for now (#763). Only its pure half is
 deterministic logic: its default `relay` feature pulls in tokio,
@@ -493,11 +494,13 @@ would mutate that half too. It is not the only unscoped crate with pure logic:
 `sunrise-http-sig` (request signing), `sunrise-pairing` (the Noise handshake
 and SAS) and `sunrise-wire-protocol` (framing and CBOR) have no tokio, network
 or I/O dependency at all, and they are the next scope additions (#769), with their
-floors recorded only after #518 lands. The nightly cannot yet record the floor it already owes:
-`sunrise-core`'s 24 shards timed out at the job's 120 minutes, and it now runs
-in 47 round-robin shards under 360 minutes, the most a hosted job may run
-(`ci.yml`'s `Mutation coverage` comment). #518 waits for a nightly in which all
-of them complete. A floor seeded while the crate the scope exists for has none would
+floors recorded only after #518 lands. CI cannot yet record the floor it already owes:
+`sunrise-core`'s 24 shards timed out at the nightly's 120 minutes. It now runs
+weekly in its own workflow, `.github/workflows/mutation-core.yml`, in 47
+round-robin shards under 360 minutes, the most a hosted job may run, with a
+concurrency group of its own so its hours never queue a push to `master` (the
+workflow's header comment has the arithmetic). #518 waits for a weekly run in
+which all of them complete. A floor seeded while the crate the scope exists for has none would
 buy cost before the measurement the scope was built to make. Revisit it once
 #518 has recorded that floor. The change is then `-p sunrise-client-core` in
 both places above, a matrix row and its `--expect-shards` entry, and a floor
@@ -569,7 +572,8 @@ anyway, because the failure it prevents is silent: the next feature-gated module
 would otherwise start under-reporting with nothing to say so.
 
 That leaves the rule written in three places — the `mutants` task in
-`mise.toml`, the `mutants` matrix in `.github/workflows/ci.yml`, and the
+`mise.toml`, the `mutants-shard` composite action that both CI mutation
+matrices (`ci.yml`'s nightly and `mutation-core.yml`'s weekly) run, and the
 sentence in bold at the top of this section — with nothing keeping them in step.
 `.github/scripts/mutants-flags-gate.py` now enforces the executable copies: it
 joins shell continuations, splits each joined line into the commands it actually
@@ -614,11 +618,9 @@ unable to separate or quote anything. `cargo mutants -p ${{ inputs.crate ||
 'sunrise-core' }} --all-features` was exit 1 on a workflow that runs correctly.
 This one is scoped to `*.yml` and `*.yaml`, because `${{` means nothing in
 `mise.toml` or a `.sh` and a gate claiming otherwise would be asserting a rule
-it cannot support. It is **latent** here rather than live: `ci.yml`'s invocation
-is `-p ${{ matrix.crate }}`, which holds no operator, and is one edit from
-holding one — the `mutants` matrix is `schedule || workflow_dispatch`, the
-dispatch is already declared, and a crate input with a default is the natural
-next change on that line. The shape is live in `release.yml`'s `runs-on:`.
+it cannot support. It is **latent** here rather than live: the `mutants-shard`
+action's invocation is `-p "$CRATE"`, which holds no `${{`, and its callers
+pass `${{ matrix.crate }}` and a literal, neither holding an operator. The shape is live in `release.yml`'s `runs-on:`.
 
 A **command substitution is a command too**. `$( … )` and backticks open a
 nested context whose words are its own, and the enclosing command resumes after
@@ -928,7 +930,7 @@ comparable across floors if they are:
 **The measurement, not the recording.** `--update` does not ask git what HEAD
 is. It reads the revision from a `revision.json` written beside each
 `outcomes.json` while the measurement was running — `mise.toml`'s `mutants` task
-and `ci.yml`'s `mutants` matrix both call `mutants-gate.py --record-revision`
+and the `mutants-shard` action both CI matrices run call `mutants-gate.py --record-revision`
 around the cargo-mutants run — and refuses, exit 2, when an outcomes file
 carries no stamp or when two stamps name different revisions. The gap between
 the two is the reason: a `sunrise-core` pass is about five hours and a

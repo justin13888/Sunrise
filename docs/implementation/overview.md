@@ -138,7 +138,8 @@ caller. Crate-level reachability is the floor, not the ceiling.
   nightly rather than per-pull-request: `ci.yml`'s `Mutation coverage` job runs
   the scoped crates as a per-crate shard matrix — the counts live in that
   matrix and are sized by mutant count — on `schedule` and `workflow_dispatch`
-  only, and `Mutation coverage gate` feeds every shard's `outcomes.json` to
+  only (`sunrise-core`, too slow for a night, runs weekly in
+  `mutation-core.yml` with a gate of its own), and `Mutation coverage gate` feeds every shard's `outcomes.json` to
   `.github/scripts/mutants-gate.py`, which aggregates per crate and compares
   against `mutants/baseline.json` with `--expect-shards` mirroring that matrix,
   so a shard whose runner died reads as a broken run rather than as a coverage
