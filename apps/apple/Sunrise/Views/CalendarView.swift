@@ -9,6 +9,10 @@ struct CalendarView: View {
     @State private var editing: BlockGridRow?
     @State private var adjusting: BlockConflict?
     @State private var pendingReach: PendingBlockReach?
+    /// How tall an hour label draws at the current text size, which sets how
+    /// tall an hour is (``CalendarMetrics``).
+    @ScaledMetric(relativeTo: .caption) private var hourLabelHeight: CGFloat = 16
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,9 +63,7 @@ struct CalendarView: View {
     /// `ViewThatFits` rather than a size class or a width test, because the
     /// question really is "does this row fit", and the answer depends on the
     /// date being drawn as much as on the device. A Mac window and an iPad
-    /// take the wide row; an iPhone takes the stacked one; a Mac window
-    /// dragged narrow takes the stacked one too, which is the right answer
-    /// there for the same reason.
+    /// take the wide row; an iPhone takes the stacked one.
     private var toolbar: some View {
         ViewThatFits(in: .horizontal) {
             wideToolbar
@@ -82,18 +84,31 @@ struct CalendarView: View {
         }
     }
 
+    /// The stepper and the date share a row, and at the accessibility text
+    /// sizes the date takes a line of its own below the stepper. The date
+    /// wraps at its words rather than being cut or shrunk: the stepper keeps
+    /// its width, so the date is never offered less than a word, which is
+    /// what once wrapped it into a column of single characters.
+    ///
+    /// `AnyLayout` rather than a third `ViewThatFits` candidate, so the date
+    /// stays the same view as the text grows (see `FocusStatsStrip`).
     private var stackedToolbar: some View {
-        VStack(spacing: 8) {
+        let dateRow = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return VStack(spacing: 8) {
             HStack(spacing: 12) {
                 spanPicker
                 snapPicker
                     .labelsHidden()
                     .fixedSize()
             }
-            HStack(spacing: 12) {
-                stepper
-                dateLabel
-                Spacer(minLength: 0)
+            dateRow {
+                HStack(spacing: 12) { stepper }.fixedSize()
+                Text(rangeTitle)
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -116,28 +131,22 @@ struct CalendarView: View {
 
     @ViewBuilder
     private var stepper: some View {
-        Button(L10n.Calendar.previous, systemImage: "chevron.left") {
-            Task { await model.step(-1) }
-        }
-        .labelStyle(.iconOnly)
+        step(L10n.Calendar.previous, "chevron.left", by: -1)
         Button(L10n.Calendar.today) { Task { await model.goToToday() } }
-        Button(L10n.Calendar.next, systemImage: "chevron.right") {
-            Task { await model.step(1) }
-        }
-        .labelStyle(.iconOnly)
+        step(L10n.Calendar.next, "chevron.right", by: 1)
     }
 
-    /// The date, on one line whatever happens.
-    ///
-    /// `lineLimit(1)` is the half that matters: without it a `Text` given less
-    /// width than one word wraps per character, which is what turned this into
-    /// a vertical column of letters on an iPhone rather than merely truncating
-    /// it.
+    /// The 44-point frame is on the label: outside it, the hit area stays the glyph's.
+    private func step(_ title: String, _ symbol: String, by offset: Int) -> some View {
+        Button { Task { await model.step(offset) } } label: {
+            Label(title, systemImage: symbol).labelStyle(.iconOnly).modifier(MinimumTouchTarget())
+        }
+    }
+
+    /// The date in the wide row, whole, on one line: a row too narrow for it
+    /// does not fit, and `toolbar` takes the stacked one.
     private var dateLabel: some View {
-        Text(rangeTitle)
-            .font(.headline)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+        Text(rangeTitle).font(.headline).fixedSize()
     }
 
     private var rangeTitle: String {
@@ -170,6 +179,7 @@ struct CalendarView: View {
             }
             .padding(.bottom, 24)
         }
+        .environment(\.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight))
     }
 }
 
@@ -185,49 +195,39 @@ struct BlockDraftSheet: Identifiable {
     var id: String { "\(fromMs)-\(toMs)" }
 }
 
-/// Times down the left-hand side.
-private struct HourGutter: View {
-    let timeZone: String
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            Color.clear.frame(height: CalendarMetrics.headerHeight)
-            ForEach(0..<24, id: \.self) { hour in
-                Text(label(hour))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(height: CalendarMetrics.hourHeight, alignment: .top)
-            }
-        }
-        .frame(width: 52)
-        .padding(.trailing, 4)
-    }
-
-    private func label(_ hour: Int) -> String {
-        let formatter = DateFormatter()
-        formatter.timeZone = TimeZone(identifier: timeZone)
-        formatter.dateFormat = "ha"
-        let midnight = Calendar(identifier: .gregorian).startOfDay(for: Date())
-        let at = midnight.addingTimeInterval(Double(hour) * 3600)
-        return formatter.string(from: at).lowercased()
-    }
-}
-
-/// Fixed geometry, in one place so the gutter and the columns cannot disagree.
-enum CalendarMetrics {
-    static let hourHeight: CGFloat = 44
+/// The grid's geometry, in one place so the gutter and the columns cannot
+/// disagree; `CalendarView` puts it in the environment for the grid. An hour
+/// is 44 points, and more when larger text makes its label taller, so labels
+/// never run into each other. A Mac has no Dynamic Type: its hour stays 44.
+struct CalendarMetrics {
     static let headerHeight: CGFloat = 24
-    static var dayHeight: CGFloat { hourHeight * 24 }
+    static let standard = CalendarMetrics(hourHeight: 44)
+
+    let hourHeight: CGFloat
+    var dayHeight: CGFloat { hourHeight * 24 }
+
+    /// The geometry for an hour label `labelHeight` points tall.
+    init(labelHeight: CGFloat) {
+        self.init(hourHeight: max(44, (labelHeight + 12).rounded()))
+    }
+
+    init(hourHeight: CGFloat) {
+        self.hourHeight = hourHeight
+    }
 
     /// Where an instant sits in a day column.
-    static func offset(ms: Int64, dayStartMs: Int64) -> CGFloat {
+    func offset(ms: Int64, dayStartMs: Int64) -> CGFloat {
         CGFloat(ms - dayStartMs) / 3_600_000 * hourHeight
     }
 
     /// The instant at a vertical position.
-    static func instant(at y: CGFloat, dayStartMs: Int64) -> Int64 {
+    func instant(at y: CGFloat, dayStartMs: Int64) -> Int64 {
         dayStartMs + Int64(max(0, min(dayHeight, y)) / hourHeight * 3_600_000)
     }
+}
+
+extension EnvironmentValues {
+    @Entry var calendarMetrics = CalendarMetrics.standard
 }
 
 /// One day's column of the grid.
@@ -250,6 +250,7 @@ private struct DayColumn: View {
     @State private var dragCancelled = false
     /// The block with keyboard focus, which the planning keys act on.
     @FocusState private var focusedBlock: String?
+    @Environment(\.calendarMetrics) private var metrics
 
     private var dayStartMs: Int64 { model.dayStartMs(offset: dayOffset) }
 
@@ -267,10 +268,12 @@ private struct DayColumn: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var header: String {
+    private var header: String { day("EEE d") }
+
+    private func day(_ format: String) -> String {
         let formatter = DateFormatter()
         formatter.timeZone = TimeZone(identifier: model.timeZone)
-        formatter.dateFormat = "EEE d"
+        formatter.dateFormat = format
         return formatter.string(from: Date(timeIntervalSince1970: Double(dayStartMs) / 1000))
     }
 
@@ -324,30 +327,36 @@ private struct DayColumn: View {
                         .allowsHitTesting(false)
                 }
             }
-            .frame(height: CalendarMetrics.dayHeight)
+            .frame(height: metrics.dayHeight)
             .contentShape(Rectangle())
             .gesture(dragToCreate)
             .modifier(GridTaskDropTarget(model: model, dayOffset: dayOffset))
         }
-        .frame(height: CalendarMetrics.dayHeight)
+        .frame(height: metrics.dayHeight)
         .border(.quaternary, width: 0.5)
+        // The drop target makes the column an element on iOS, and an unnamed
+        // one; named by its day, it holds the blocks drawn on it.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(day("EEEE d MMMM"))
     }
 
     private var hourLines: some View {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { _ in
                 Divider()
-                Spacer(minLength: 0).frame(height: CalendarMetrics.hourHeight - 1)
+                Spacer(minLength: 0).frame(height: metrics.hourHeight - 1)
             }
         }
+        // Rules, not content: the gutter's labels say which hour each is.
+        .accessibilityHidden(true)
     }
 
     /// The overlap regions, shaded. `docs/02-domain/time-blocks.md` §Conflicts
     /// asks for exactly this and for the Resolve menu on top of it.
     private var shading: some View {
         ForEach(model.shading(dayOffset: dayOffset)) { placed in
-            let top = CalendarMetrics.offset(ms: placed.conflict.fromMs, dayStartMs: dayStartMs)
-            let bottom = CalendarMetrics.offset(ms: placed.conflict.toMs, dayStartMs: dayStartMs)
+            let top = metrics.offset(ms: placed.conflict.fromMs, dayStartMs: dayStartMs)
+            let bottom = metrics.offset(ms: placed.conflict.toMs, dayStartMs: dayStartMs)
             Rectangle()
                 .fill(Color.orange.opacity(0.22))
                 .frame(height: max(2, bottom - top))
@@ -374,11 +383,11 @@ private struct DayColumn: View {
                     dragTo = nil
                 }
                 let start = model.snap(
-                    CalendarMetrics.instant(at: value.startLocation.y, dayStartMs: dayStartMs),
+                    metrics.instant(at: value.startLocation.y, dayStartMs: dayStartMs),
                     dayOffset: dayOffset
                 )
                 let end = model.snap(
-                    CalendarMetrics.instant(at: value.location.y, dayStartMs: dayStartMs),
+                    metrics.instant(at: value.location.y, dayStartMs: dayStartMs),
                     dayOffset: dayOffset
                 )
                 let from = min(start, end)
@@ -411,7 +420,7 @@ private struct DayColumn: View {
         let row = placed.row
         let zone = model.timeZone
         let held = timeValueMs(value: mode == .move ? row.block.startsAt : row.block.endsAt, tz: zone)
-        let deltaMs = Int64(points / CalendarMetrics.hourHeight * 3_600_000)
+        let deltaMs = Int64(points / metrics.hourHeight * 3_600_000)
         let toMs = model.snap(held + deltaMs, dayOffset: dayOffset)
         let planner = model.planner
         guard ended else {

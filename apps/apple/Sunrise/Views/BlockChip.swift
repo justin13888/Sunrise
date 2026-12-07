@@ -26,10 +26,11 @@ struct BlockChip: View {
     /// pointer instead of jumping when the write lands.
     @State private var offset: CGFloat = 0
     @State private var stretch: CGFloat = 0
+    @Environment(\.calendarMetrics) private var metrics
 
     var body: some View {
-        let top = CalendarMetrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
-        let bottom = CalendarMetrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
+        let top = metrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
+        let bottom = metrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
         let laneWidth = max(24, width / CGFloat(placed.laneCount))
 
         VStack(alignment: .leading, spacing: 2) {
@@ -273,6 +274,7 @@ struct PlanGhostView: View {
     let width: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.calendarMetrics) private var metrics
 
     var body: some View {
         let palette = SunrisePalette.resolved(for: colorScheme)
@@ -329,11 +331,11 @@ struct PlanGhostView: View {
     }
 
     private func top(of span: GridSpan) -> CGFloat {
-        CalendarMetrics.offset(ms: span.startMs, dayStartMs: dayStartMs)
+        metrics.offset(ms: span.startMs, dayStartMs: dayStartMs)
     }
 
     private func height(of span: GridSpan) -> CGFloat {
-        max(4, CalendarMetrics.offset(ms: span.endMs, dayStartMs: dayStartMs) - top(of: span))
+        max(4, metrics.offset(ms: span.endMs, dayStartMs: dayStartMs) - top(of: span))
     }
 }
 

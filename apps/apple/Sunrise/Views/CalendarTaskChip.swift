@@ -17,11 +17,12 @@ struct TaskChip: View {
     /// The live offset while a drag is in flight, so the chip follows the
     /// pointer instead of jumping when the write lands.
     @State private var offset: CGFloat = 0
+    @Environment(\.calendarMetrics) private var metrics
 
     var body: some View {
         let dayStartMs = model.dayStartMs(offset: dayOffset)
-        let top = CalendarMetrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
-        let bottom = CalendarMetrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
+        let top = metrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
+        let bottom = metrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
         let laneWidth = max(24, track.taskWidth / CGFloat(placed.laneCount))
         // The plan on screen moves this task: its ghost is drawn where it
         // goes, so the chip fades to show where it was.
@@ -64,7 +65,7 @@ struct TaskChip: View {
     private func drag(byPoints points: CGFloat, ended: Bool) {
         let zone = model.timeZone
         guard let start = BlockLayout.timedStartMs(of: placed.task, timeZone: zone) else { return }
-        let deltaMs = Int64(points / CalendarMetrics.hourHeight * 3_600_000)
+        let deltaMs = Int64(points / metrics.hourHeight * 3_600_000)
         let toMs = model.snap(start + deltaMs, dayOffset: dayOffset)
         let (planner, task) = (model.planner, placed.task.id)
         guard ended else {
@@ -91,13 +92,14 @@ struct TaskChip: View {
 struct GridTaskDropTarget: ViewModifier {
     let model: CalendarModel
     let dayOffset: Int
+    @Environment(\.calendarMetrics) private var metrics
 
     func body(content: Content) -> some View {
-        let (model, dayOffset) = (model, dayOffset)
+        let (model, dayOffset, metrics) = (model, dayOffset, metrics)
         content.onDrop(
             of: [.text],
             delegate: Delegate(planner: model.planner, timeZone: model.timeZone) { y in
-                let instant = CalendarMetrics.instant(at: y, dayStartMs: model.dayStartMs(offset: dayOffset))
+                let instant = metrics.instant(at: y, dayStartMs: model.dayStartMs(offset: dayOffset))
                 return model.snap(instant, dayOffset: dayOffset)
             }
         )
