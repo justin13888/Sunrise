@@ -727,10 +727,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # `rust-version: stable` makes the action's entrypoint run `rustup
+      # default stable` before anything else. Its image ships only the numbered
+      # toolchain it was built on, and rust-toolchain.toml names `stable`
+      # (ADR-0077), so without this the entrypoint's `rustup show` stops with
+      # "override toolchain 'stable-x86_64-unknown-linux-musl' is not
+      # installed" before its fallback installs one.
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25  # v2.1.1
         with:
           command: check
           arguments: --all-features
+          rust-version: stable
 
   # The web core (ADR-0055): `sunrise-core` built and linted for
   # `wasm32-unknown-unknown`. The `rust` job compiles for the host only, and
