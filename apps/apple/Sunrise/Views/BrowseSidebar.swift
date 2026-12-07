@@ -228,8 +228,15 @@ struct BrowseSidebar: View {
     /// smaller problem than an unreachable control — a heading with no name is
     /// skipped, not mis-actioned — and it is recorded in #38 rather than
     /// worked around with a fake row.
+    ///
+    /// Drawn in the palette's muted colour: the system's header grey is the
+    /// label colour at 60%, under the 4.5:1 the accessibility spec asks for.
     private func header(_ title: String) -> some View {
         Text(title)
+            .foregroundStyle(.muted)
+            #if os(iOS)
+            .font(.headline)
+            #endif
     }
 
     private func streamRow(_ row: StreamListRow) -> some View {
@@ -243,14 +250,18 @@ struct BrowseSidebar: View {
                 Spacer()
                 if row.openTaskCount > 0 {
                     Text("\(row.openTaskCount)")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .monospacedDigit()
                 }
             }
         } icon: {
+            // The stream's colour, which is never the only thing naming it
+            // (accessibility.md §Color and contrast), so VoiceOver skips it
+            // rather than reading "Circle" before every stream.
             Image(systemName: "circle.fill")
                 .foregroundStyle(row.color.tint)
-                .font(.caption2)
+                .font(.caption)
+                .accessibilityHidden(true)
         }
         .tag(Destination.list(.stream(id: row.id, name: row.name)))
         .accessibilityIdentifier("sidebar.stream.\(row.name.lowercased())")
@@ -297,7 +308,7 @@ struct BrowseSidebar: View {
             Spacer()
             if row.taskCount > 0 {
                 Text("\(row.taskCount)")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .monospacedDigit()
             }
         }
