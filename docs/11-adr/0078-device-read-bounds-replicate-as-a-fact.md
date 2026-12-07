@@ -1,4 +1,4 @@
-# 0077 — A replica that bounds a device says so in an op, and an ungated sender's word bounds it everywhere
+# 0078 — A replica that bounds a device says so in an op, and an ungated sender's word bounds it everywhere
 
 **Status:** accepted
 
