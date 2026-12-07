@@ -23,16 +23,35 @@ struct OnboardingView: View {
     @State private var tips = KeyboardTips()
 
     var body: some View {
+        // Scrolls, so the larger text sizes push the screen past the fold
+        // rather than squeezing every line into a height it cannot fit; the
+        // minimum height keeps the content centred when it does fit.
+        GeometryReader { proxy in
+            ScrollView {
+                content
+                    .padding(40)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .sheet(item: $pairing.endingThePairingOnDismiss) { model in
+            PairingView(model: model) { pairing = nil }
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 16) {
             Image(systemName: "sunrise")
                 .font(.system(size: 48))
                 .foregroundStyle(.orange)
+                .accessibilityHidden(true)
             Text(L10n.Onboarding.welcome)
                 .font(.largeTitle.weight(.semibold))
             Text(L10n.Onboarding.intro(device: Platform.deviceName))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 420)
 
             Button(L10n.Onboarding.create) {
@@ -56,22 +75,26 @@ struct OnboardingView: View {
             VStack(spacing: 6) {
                 Text(L10n.Onboarding.alreadyUsing)
                     .font(.callout)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button(L10n.Onboarding.pair) { pairing = makePairing() }
                     .controlSize(.large)
                     .disabled(isWorking)
                     .accessibilityIdentifier("onboarding.pair")
                 Text(L10n.Onboarding.pairCaption)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 380)
                 Button(L10n.Onboarding.restore) { session?.beginRestore() }
                     .disabled(isWorking || session == nil)
                     .accessibilityIdentifier("onboarding.restore")
                 Text(L10n.Onboarding.restoreCaption)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 380)
             }
 
@@ -89,11 +112,6 @@ struct OnboardingView: View {
             Divider().frame(maxWidth: 320)
             KeyboardTipsCoachmark(tips: tips)
             #endif
-        }
-        .padding(40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(item: $pairing.endingThePairingOnDismiss) { model in
-            PairingView(model: model) { pairing = nil }
         }
     }
 
