@@ -26,9 +26,15 @@ class SunriseUITestCase: XCTestCase {
             .appending(path: "sunrise-uitests-\(UUID().uuidString)")
         scratch = directory
         app.launchArguments = [
-            "-sunrise-ui-test-vault", directory.path(percentEncoded: false)
+            "-sunrise-ui-test-vault", directory.path(percentEncoded: false),
+            // No restored windows. A run that is stopped mid-test kills the
+            // app rather than quitting it, so macOS reopens that instance's
+            // window at the next launch, beside the new one. The queries
+            // below then match the covered copy in the back window, which
+            // exists but is never hittable, and every test after it fails.
+            "-ApplePersistenceIgnoreState", "YES"
         ]
-        app.launch()
+        launchInFront()
     }
 
     override func tearDown() async throws {
@@ -46,7 +52,21 @@ class SunriseUITestCase: XCTestCase {
     func relaunch(adding flags: [String]) {
         app.terminate()
         app.launchArguments.append(contentsOf: flags)
+        launchInFront()
+    }
+
+    /// Launch, then bring the app to the front.
+    ///
+    /// On macOS a launch does not take focus from the app the user is in
+    /// (activation is cooperative since macOS 14), so a run started from a
+    /// full-screen terminal can leave the window behind it, where nothing is
+    /// hittable. `activate()` asks for the front on the test's behalf. iOS
+    /// launches into the foreground regardless.
+    private func launchInFront() {
         app.launch()
+        #if os(macOS)
+        app.activate()
+        #endif
     }
 
     // MARK: - A seeded relay
