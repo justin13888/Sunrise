@@ -349,6 +349,16 @@ sandboxed. The extension needs nothing but read access to its App Group
 container, so the sandbox costs it nothing. It has no network entitlement,
 and it opens no Keychain item and no vault.
 
+Neither side opens that container unless macOS has validated the group: the
+group must be entitled *and* carry the prefix of the team that signed the
+process (`WidgetSnapshotStore.isGranted`). Any other opener makes macOS ask
+whether "Sunrise" may "access data from other apps", and a team-less build
+(signed ad hoc by a Debug Run or `macos-uitest`, or unsigned by
+`macos-app`) carries the bare `dev.sunrise` group, which is never validated.
+Each rebuild is a new signature, so the question used to come back on every
+run. Such a build now publishes no widget snapshot and its widgets stay
+empty; a team-signed build, Debug or Release, feeds them as before.
+
 ### The data-protection keychain is not a one-line entitlement
 
 The Mac's missing protection class (§Platform integration, and

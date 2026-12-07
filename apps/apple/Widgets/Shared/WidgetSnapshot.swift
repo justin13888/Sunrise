@@ -146,10 +146,11 @@ struct WidgetSnapshotStore: Sendable {
     /// **Granted, not merely named.** iOS enforces that itself: its
     /// `containerURL` answers `nil` to a process without the entitlement.
     /// macOS answers with a path either way, so there the grant is read off
-    /// this process's own signature. That keeps a build with no entitlements
-    /// (`mise run macos-app` signs nothing) from writing into a group
-    /// container it was never given — which is also the container a signed,
-    /// installed Sunrise's widgets read.
+    /// this process's own signature (``isGranted(_:)``). That keeps a build
+    /// with no entitlements (`mise run macos-app` signs nothing), or one
+    /// signed ad hoc (a Debug Run, `macos-uitest`), out of a group container
+    /// macOS would not let it into without asking — which is also the
+    /// container a signed, installed Sunrise's widgets read.
     static func appGroup(bundle: Bundle = .main) -> WidgetSnapshotStore? {
         guard let group = bundle.object(forInfoDictionaryKey: groupInfoKey) as? String,
               !group.isEmpty,
@@ -160,6 +161,20 @@ struct WidgetSnapshotStore: Sendable {
         return WidgetSnapshotStore(directory: directory)
     }
 
+    /// Whether macOS lets this process into `group`'s container without
+    /// asking. Always `true` on iOS, where `containerURL` is the check.
+    ///
+    /// Entitled is not enough on macOS. Since macOS 15 a process that opens
+    /// `~/Library/Group Containers/<group>` gets in silently only when the
+    /// group is *validated*: prefixed with the team that signed it (what a
+    /// Developer ID build carries, ``groupInfoKey``) or authorised by a
+    /// provisioning profile. Every other opener makes the system ask the user
+    /// whether "Sunrise" may "access data from other apps". A team-less build
+    /// is signed ad hoc with the bare `dev.sunrise` group, so it is never
+    /// validated, and each rebuild is a new signature the answer does not
+    /// carry over to: the question came back on every Debug Run and UI-test
+    /// pass. Such a build has no widgets worth feeding (its extension is
+    /// refused the same way), so it publishes nothing instead.
     static func isGranted(_ group: String) -> Bool {
         #if os(macOS)
         guard let task = SecTaskCreateFromSelf(nil),
@@ -169,12 +184,41 @@ struct WidgetSnapshotStore: Sendable {
                   nil
               ),
               let groups = value as? [String] else { return false }
-        return groups.contains(group)
+        return isValidated(group, entitled: groups, team: signingTeam())
         #else
         // `containerURL` is the check on iOS; see above.
         return true
         #endif
     }
+
+    /// The macOS rule ``isGranted(_:)`` applies, apart from reading the
+    /// process: `group` is among the `entitled` groups and carries the
+    /// prefix of the `team` that signed the process. With no team (ad hoc or
+    /// unsigned) nothing is validated.
+    static func isValidated(_ group: String, entitled: [String], team: String?) -> Bool {
+        guard entitled.contains(group), let team, !team.isEmpty else { return false }
+        return group.hasPrefix(team + ".")
+    }
+
+    #if os(macOS)
+    /// The team identifier in this process's code signature, or `nil` for an
+    /// ad hoc or unsigned build.
+    static func signingTeam() -> String? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess,
+              let staticCode else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(
+            staticCode,
+            SecCSFlags(rawValue: kSecCSSigningInformation),
+            &info
+        ) == errSecSuccess,
+            let info = info as? [String: Any] else { return nil }
+        return info[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+    #endif
 
     /// The snapshot on disk, or `nil` for none, an unreadable one, or one
     /// from a different ``WidgetSnapshot/currentVersion``.

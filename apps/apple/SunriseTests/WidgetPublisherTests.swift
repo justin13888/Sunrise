@@ -407,7 +407,38 @@ struct WidgetPublisherTests {
     func aGroupThisProcessWasNotGrantedIsRefused() {
         #expect(!WidgetSnapshotStore.isGranted("dev.sunrise.not-granted"))
     }
+
+    /// A test host with no team (signed ad hoc, or not at all, as every local
+    /// and CI build is) stays out of even its own group, which macOS would
+    /// not open without asking. A host a team signed has nothing to show here.
+    @Test
+    func aTeamlessBuildDoesNotOpenItsGroup() throws {
+        let group = try #require(
+            Bundle.main.object(forInfoDictionaryKey: WidgetSnapshotStore.groupInfoKey) as? String
+        )
+        guard WidgetSnapshotStore.signingTeam() == nil else { return }
+        #expect(!WidgetSnapshotStore.isGranted(group))
+        #expect(WidgetSnapshotStore.appGroup() == nil)
+    }
     #endif
+
+    /// A group macOS opens without asking: entitled, and prefixed with the
+    /// team that signed the process.
+    @Test
+    func onlyAnEntitledTeamPrefixedGroupIsValidated() {
+        let validated = WidgetSnapshotStore.isValidated
+        let team = "ABCDE12345"
+        let entitled = ["\(team).dev.sunrise"]
+        #expect(validated("\(team).dev.sunrise", entitled, team))
+        // Signed ad hoc or not at all: no team, nothing validated.
+        #expect(!validated("dev.sunrise", ["dev.sunrise"], nil))
+        #expect(!validated("dev.sunrise", ["dev.sunrise"], ""))
+        // Another team's prefix, or a group the process was not entitled to.
+        #expect(!validated("\(team).dev.sunrise", entitled, "ZZZZZ99999"))
+        #expect(!validated("\(team).other", entitled, team))
+        // The bare form under a team: entitled, but not prefixed.
+        #expect(!validated("dev.sunrise", ["dev.sunrise"], team))
+    }
 }
 
 @MainActor
