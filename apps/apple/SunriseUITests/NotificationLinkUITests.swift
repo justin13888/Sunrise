@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Where a notification's tap lands, driven through the real window.
@@ -10,10 +11,33 @@ import XCTest
 /// per-kind switches in it.
 @MainActor
 final class NotificationLinkUITests: SunriseUITestCase {
+    /// Hand `link` to the running app, as Launch Services hands it a tapped
+    /// notification's link.
+    ///
+    /// Not `XCUIApplication.open(_:)`: on macOS that *launches* the app with
+    /// the URL, terminating the instance the test drove (#1353). Its vault key
+    /// lived in that process's in-memory key store, so the relaunched app came
+    /// up on the locked screen and the link never reached an open vault. This
+    /// asks the system to open the URL with the very bundle that is running,
+    /// which delivers it to that instance, as a tap does.
     private func open(_ link: String) throws {
         let url = try XCTUnwrap(URL(string: link))
-        app.open(url)
+        let running = try XCTUnwrap(
+            NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleIdentifier)
+                .max { ($0.launchDate ?? .distantPast) < ($1.launchDate ?? .distantPast) },
+            "the app is running to take the link"
+        )
+        let bundle = try XCTUnwrap(running.bundleURL, "the running app has a bundle")
+        let opened = expectation(description: "the system handed \(link) to the app")
+        NSWorkspace.shared.open([url], withApplicationAt: bundle, configuration: .init()) { _, error in
+            XCTAssertNil(error, "the system opened \(link)")
+            opened.fulfill()
+        }
+        wait(for: [opened], timeout: 10)
     }
+
+    /// The app under test, as `project.yml` names it.
+    private static let bundleIdentifier = "dev.sunrise.Sunrise"
 
     func testTheMorningBriefLinkOpensTheMorningBrief() throws {
         createVault()

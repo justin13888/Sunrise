@@ -234,8 +234,12 @@ final class RecurringBlockScopeUITests: SunriseUITestCase {
         // into whichever match `firstMatch` returns, clear of the resize strip
         // on its bottom edge, and pressed before it moves: the grid sits in a
         // scroll view, whose pan takes a drag that starts moving at once.
-        let origin = app.frame.origin
-        let grip = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+        //
+        // Measured from the window: on macOS the application element's frame
+        // is unbounded, so an offset from its origin is -inf (#1353).
+        let window = app.windows.firstMatch
+        let origin = window.frame.origin
+        let grip = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
             dx: event.midX - origin.x,
             dy: event.minY + event.height * 0.3 - origin.y
         ))
