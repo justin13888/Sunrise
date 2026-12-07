@@ -126,43 +126,39 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// the iOS 26 floating bar: about 25.
     private static let tabBarShadow: CGFloat = 32
 
-    /// The issues the project accepts. Each case is one issue type on one
-    /// element, or on one kind of element the comment names, never a type
-    /// across the board.
+    /// The issues the project accepts: each is expected behaviour, not a
+    /// defect, and the comment on it says why. Each case is one issue type on
+    /// one element, or on one kind of element the comment names, never a type
+    /// across the board. Anything genuinely wrong is fixed in the view.
     private func acceptsIssue(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
         guard let element = issue.element else { return false }
         switch issue.auditType {
         case .contrast:
-            // The capture bar's Add, while the field is empty. A disabled
-            // control is greyed out on purpose, and WCAG 2.1 §1.4.3 exempts
-            // "text that is part of an inactive user interface component".
-            // Enabled, it is the palette's accent with white text, which
-            // passes, and the exception lapses.
+            // Not a defect: the capture bar's Add while it is disabled, with
+            // the field empty. A disabled control is greyed out on purpose,
+            // and WCAG 2.1 §1.4.3 exempts "text that is part of an inactive
+            // user interface component". Enabled, it is the palette's accent
+            // with its accent text, which passes, and the exception lapses.
             if element.identifier == "capture.add" { return !element.isEnabled }
-            // Scrolling content that sits under the floating tab bar, or in
-            // its shadow, when the audit runs: the auditor measures the text
-            // against the bar's glass rather than the surface it is drawn on.
-            // The same text passes once it is scrolled clear, and content
-            // pinned to the bottom of a screen is kept clear of the bar
-            // instead (`FocusStatsStrip`).
+            // Not a defect: scrolling content that happens to sit under the
+            // floating tab bar, or in its shadow, when the audit runs. The
+            // auditor measures the text against the bar's glass rather than
+            // the surface it is drawn on; the system draws scrolled content
+            // under the bar by design, and the same text passes once it is
+            // scrolled clear. Content pinned to the bottom of a screen, which
+            // can never scroll clear, is kept off the bar instead
+            // (`FocusStatsStrip`), so it is not accepted here.
             return scrollsUnderTheTabBar(element)
         case .dynamicType, .textClipped:
-            // Browse's Streams and Contexts headers and its stream rows,
-            // which are set in text styles and grow with them. The auditor
-            // steps the text size up while it watches, and in Browse's
-            // lazily built list the larger rows above push these off the
-            // bottom of the screen, where their cells are let go and it can
-            // no longer measure them. Nearer the top, the same rows pass.
+            // Not a defect: Browse's Streams and Contexts headers and its
+            // stream rows, which are set in text styles and do grow with
+            // them. The auditor steps the text size up while it watches, and
+            // in Browse's lazily built list the larger rows above push these
+            // off the bottom of the screen, where the list lets their cells
+            // go and the auditor can no longer measure them. It reads that as
+            // text that stopped scaling. Nearer the top, the same rows pass.
             return ["Streams", "Contexts"].contains(element.label)
                 || element.identifier.hasPrefix("sidebar.stream.")
-                // The capture field while it is empty and showing its example
-                // line. A one-line field shrinks a placeholder that does not
-                // fit, and the example is a whole capture line; typed text is
-                // set at the full size and scrolls. The field is named
-                // "Capture" for VoiceOver, so nothing is lost with the
-                // example. A multi-line field would remove this exception
-                // (`docs/10-cross-cutting/accessibility.md`).
-                || (issue.auditType == .textClipped && isShowingItsPlaceholder(element))
         default:
             return false
         }
@@ -176,14 +172,6 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
                 .matching(NSPredicate(format: "label == %@", element.label))
                 .firstMatch.exists
         }
-    }
-
-    private func isShowingItsPlaceholder(_ element: XCUIElement) -> Bool {
-        guard element.identifier == "capture.field", let placeholder = element.placeholderValue else {
-            return false
-        }
-        let value = element.value as? String ?? ""
-        return value.isEmpty || value == placeholder
     }
 
     private static func describe(_ issue: XCUIAccessibilityAuditIssue) -> String {
