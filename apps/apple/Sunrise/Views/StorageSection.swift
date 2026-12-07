@@ -15,6 +15,9 @@ struct StorageSection: View {
                         + AttachmentCacheModel.format(model.limitBytes)
                 )
                 .monospacedDigit()
+                // A form row's value is drawn in the system's secondary
+                // label colour, under 4.5:1 on a light form.
+                .foregroundStyle(.muted)
             }
             .accessibilityIdentifier("attachment-cache-usage")
             Picker("Limit", selection: limit) {

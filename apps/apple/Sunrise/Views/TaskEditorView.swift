@@ -114,7 +114,7 @@ struct TaskEditorView: View {
                     Text(fields.estimateMinutes > 0
                         ? shortDuration(secs: UInt64(fields.estimateMinutes * 60))
                         : L10n.TaskEditor.estimateNone)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 }
             }
 
@@ -222,12 +222,13 @@ struct TaskEditorView: View {
             if let limit = places.addLimit {
                 Text(Self.message(limit))
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         } header: {
             Text(L10n.TaskEditor.placesSection)
         } footer: {
             Text(L10n.TaskEditor.placesFooter)
+                .foregroundStyle(.muted)
         }
     }
 

@@ -133,7 +133,7 @@ struct RoutineEditorView: View {
                         Text(estimateMinutes > 0
                             ? shortDuration(secs: UInt64(estimateMinutes * 60))
                             : L10n.RoutineEditor.estimateNone)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                     }
                 }
             }

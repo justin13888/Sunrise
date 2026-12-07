@@ -78,7 +78,7 @@ struct KeyboardTipsCoachmark: View {
                 .font(.callout.weight(.medium))
             Text(Self.text)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.muted)
             Toggle(L10n.Keyboard.showTips, isOn: $tips.isEnabled)
                 .accessibilityIdentifier("onboarding.keyboardTips")
         }

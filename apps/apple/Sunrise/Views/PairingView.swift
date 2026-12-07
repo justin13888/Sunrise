@@ -214,7 +214,7 @@ struct PairingView: View {
                 .font(.title3.weight(.semibold))
             Text(L10n.Pairing.accountExplanation)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             TextField(
                 L10n.Pairing.email,
                 text: $model.accountEmail,
