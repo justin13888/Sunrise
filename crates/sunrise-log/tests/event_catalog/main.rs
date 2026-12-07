@@ -62,7 +62,8 @@
 //! **coverage**. Conflating those two questions in one `max_by_key` is what
 //! #84 reported.
 //!
-//! Only the per-unit records rustc writes under a `deps/` directory are read.
+//! Only the per-unit records rustc writes under a `deps/` directory (a unit's
+//! `build/<package>/<hash>/out/` in cargo 1.100's layout) are read.
 //! Cargo also writes an uplifted `.d` beside each finished artefact whose
 //! dependency line is the whole transitive source closure in topological order
 //! — `target/debug/libsunrise_bench.d` names 95 files across 10 crates — so its

@@ -47,12 +47,20 @@ pub fn binary() -> &'static Path {
         if let Some(p) = std::env::var_os("SUNRISE_CLI_BIN") {
             return PathBuf::from(p);
         }
-        // target/<profile>/deps/<this test> -> target/<profile>/sunrise
+        // target/<profile>/deps/<this test> -> target/<profile>/sunrise. Cargo
+        // 1.100's build-dir layout puts the test under
+        // target/<profile>/build/<package>/<hash>/out/ instead, so the
+        // profile directory is the nearest ancestor named after a profile
+        // rather than a fixed two levels up.
         let exe = std::env::current_exe().expect("the test binary's path");
         let profile_dir = exe
-            .parent()
-            .and_then(Path::parent)
-            .expect("a target/<profile>/deps layout")
+            .ancestors()
+            .skip(1)
+            .find(|dir| {
+                dir.file_name()
+                    .is_some_and(|n| n == "debug" || n == "release")
+            })
+            .expect("a target/<profile>/ layout")
             .to_path_buf();
         let target_dir = profile_dir.parent().expect("a target directory");
         let release = profile_dir.file_name().is_some_and(|n| n == "release");
