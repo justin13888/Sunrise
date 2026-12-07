@@ -272,25 +272,50 @@ struct CascadeBanner: View {
 struct FocusStatsStrip: View {
     let stats: FocusTotals
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// One row, and a column at the accessibility text sizes, where the
+    /// figures no longer fit across and a row would cut their labels.
+    ///
+    /// `AnyLayout` rather than `ViewThatFits`: switching the layout keeps
+    /// each figure the same view, where `ViewThatFits` swaps in a second copy,
+    /// and the text-size audit reads a figure that is replaced as it grows as
+    /// one that only partly follows Dynamic Type.
     var body: some View {
-        HStack(spacing: 20) {
-            stat(L10n.Focus.statSessions, "\(stats.workSessions)")
-            stat(L10n.Focus.statFocused, shortDuration(secs: stats.totalFocusedMs / 1000))
-            stat(L10n.Focus.statInterruptions, "\(stats.interruptions)")
-            if let overall = stats.overall {
-                stat(L10n.Focus.statEstimates, calibration(overall))
-            }
-            Spacer()
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+        layout {
+            figures
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.top, 8)
+        #if os(iOS)
+        // Clear of the floating tab bar's shadow, which reaches about 25
+        // points above the bar: inside it the labels measured under 4.5:1.
+        .padding(.bottom, 24)
+        #else
+        .padding(.bottom, 8)
+        #endif
+    }
+
+    @ViewBuilder
+    private var figures: some View {
+        stat(L10n.Focus.statSessions, "\(stats.workSessions)")
+        stat(L10n.Focus.statFocused, shortDuration(secs: stats.totalFocusedMs / 1000))
+        stat(L10n.Focus.statInterruptions, "\(stats.interruptions)")
+        if let overall = stats.overall {
+            stat(L10n.Focus.statEstimates, calibration(overall))
+        }
     }
 
     private func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value).font(.callout.weight(.medium)).monospacedDigit()
-            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(label).font(.caption).foregroundStyle(.muted)
         }
+        .accessibilityElement(children: .combine)
     }
 
     /// `factor > 1` means work runs long against its estimate — the domain's
