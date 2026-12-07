@@ -15,36 +15,54 @@ struct CaptureBar: View {
     var focus: FocusState<PaneFocus?>.Binding
     let commit: (TaskDraftIn) async -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// The field and Add side by side, and at the accessibility text sizes
+    /// Add below the field: beside it, the field was left a sliver and Add
+    /// broke its own word across two lines.
+    private var barLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "plus.circle")
-                    .foregroundStyle(.secondary)
-                TextField(
-                    L10n.Capture.field,
-                    text: $model.text,
-                    prompt: Text(L10n.Capture.prompt)
-                )
-                .textFieldStyle(.plain)
-                // The grammar in the placeholder is the reason. Left to the
-                // iOS defaults this field autocapitalises `renew` and offers
-                // to correct `#travel`, and what the parser then reads is not
-                // what was typed. See `docs/08-features/keyboard.md`
-                // §Mobile keyboards.
-                .textInput(.syntax)
-                .focused(focus, equals: .capture)
-                .onSubmit(submit)
-                .accessibilityIdentifier("capture.field")
-                // Escape out of the field and onto the rows, so somebody who
-                // hit ⌘N by mistake is one key from the list again rather than
-                // reaching for the mouse.
-                .onKeyPress(.escape) {
-                    focus.wrappedValue = .rows
-                    return .handled
+            barLayout {
+                HStack(spacing: 8) {
+                    Image(systemName: "plus.circle")
+                        .foregroundStyle(.muted)
+                        .accessibilityHidden(true)
+                    TextField(
+                        L10n.Capture.field,
+                        text: $model.text,
+                        prompt: Text(L10n.Capture.prompt)
+                    )
+                    .textFieldStyle(.plain)
+                    // The grammar in the placeholder is the reason. Left to the
+                    // iOS defaults this field autocapitalises `renew` and offers
+                    // to correct `#travel`, and what the parser then reads is not
+                    // what was typed. See `docs/08-features/keyboard.md`
+                    // §Mobile keyboards.
+                    .textInput(.syntax)
+                    .focused(focus, equals: .capture)
+                    .onSubmit(submit)
+                    .accessibilityIdentifier("capture.field")
+                    // The field's name, which iOS otherwise leaves empty and
+                    // reads the example line in its place.
+                    .accessibilityLabel(L10n.Capture.field)
+                    // Escape out of the field and onto the rows, so somebody who
+                    // hit ⌘N by mistake is one key from the list again rather than
+                    // reaching for the mouse.
+                    .onKeyPress(.escape) {
+                        focus.wrappedValue = .rows
+                        return .handled
+                    }
                 }
                 Button(L10n.Action.add, action: submit)
                     .accessibilityIdentifier("capture.add")
-                    .buttonStyle(.borderedProminent)
+                    .accentProminentButton()
+                    .fixedSize()
                     .disabled(!model.canCommit)
                     .keyboardShortcut(Keymap.submitCapture)
             }
