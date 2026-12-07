@@ -40,9 +40,9 @@ struct CaptureBar: View {
                     )
                     .textFieldStyle(.plain)
                     // The grammar in the placeholder is the reason. Left to the
-                    // iOS defaults this field autocapitalises `renew` and offers
-                    // to correct `#travel`, and what the parser then reads is not
-                    // what was typed. See `docs/08-features/keyboard.md`
+                    // iOS defaults this field autocapitalises the first word and
+                    // offers to correct `#travel`, and what the parser then reads
+                    // is not what was typed. See `docs/08-features/keyboard.md`
                     // §Mobile keyboards.
                     .textInput(.syntax)
                     .focused(focus, equals: .capture)

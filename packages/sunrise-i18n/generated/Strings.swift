@@ -2173,7 +2173,7 @@ enum L10n {
     enum Capture {
         /// Capture
         static var field: String { L10n.tr("apple.capture.field") }
-        /// Renew passport #travel ^next saturday !1 ~1h
+        /// Call ^fri !1
         static var prompt: String { L10n.tr("apple.capture.prompt") }
         /// {count, plural, one {# tag} other {# tags}}
         static func tags(count: Int) -> String {

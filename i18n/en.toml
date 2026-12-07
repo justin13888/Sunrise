@@ -1604,10 +1604,12 @@ not_local = "{filename} is not on this device yet. Use Download."
 [apple.capture]
 # The capture field's name.
 field = "Capture"
-# Example line in the empty capture field. #travel, ^next saturday, !1 and ~1h
-# are capture syntax (stream, date, priority, duration): keep the symbols, and
-# keep the date phrase one the app's parser understands.
-prompt = "Renew passport #travel ^next saturday !1 ~1h"
+# Example line in the empty capture field. ^fri and !1 are capture syntax (date,
+# priority): keep the symbols, and keep the date one the app's parser
+# understands. Keep it short: the field is one line, and the line must fit
+# whole at the largest text size on the narrowest iPhone (about 220 points of
+# 53-point text on an iPhone SE).
+prompt = "Call ^fri !1"
 # Parse preview: how many streams and contexts the line carries.
 tags = "{count, plural, one {# tag} other {# tags}}"
 # Quick capture: after saving, and when saving failed. {reason} is the error.
