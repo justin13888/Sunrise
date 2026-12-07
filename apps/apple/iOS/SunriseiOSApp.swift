@@ -41,6 +41,11 @@ struct SunriseiOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(session: session, surfaces: surfaces)
+                // The palette's accent rather than the system blue, which
+                // measures under 4.5:1 against white as the text of a link or
+                // a bordered button (`docs/10-cross-cutting/accessibility.md`).
+                // The Mac keeps the accent colour its user chose.
+                .tint(ThemedColor.accent)
         }
         // An iPad with a hardware keyboard gets the Mac's ⌘ bindings, the
         // palette and the cheat sheet (`docs/08-features/keyboard.md` Rule 3).

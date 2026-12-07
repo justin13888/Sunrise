@@ -376,7 +376,7 @@ struct PlanDecisionBanner: View {
             Button(L10n.Action.cancel) { planner.cancel() }
                 .accessibilityIdentifier("calendar-plan-cancel")
             Button(L10n.Calendar.planCommitChanged) { Task { await planner.commitPlan() } }
-                .buttonStyle(.borderedProminent)
+                .accentProminentButton()
                 .accessibilityIdentifier("calendar-plan-commit")
         }
         .padding(.horizontal, 12)

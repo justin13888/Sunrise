@@ -80,7 +80,7 @@ struct QuickCaptureView: View {
                     .accessibilityIdentifier("quick-capture.cancel")
                 Spacer()
                 Button(L10n.Action.add, action: submit)
-                    .buttonStyle(.borderedProminent)
+                    .accentProminentButton()
                     .disabled(!model.canCommit)
                     .disabledUnlessEditable(.task)
                     .accessibilityIdentifier("quick-capture.add")

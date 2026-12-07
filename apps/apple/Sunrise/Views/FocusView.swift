@@ -162,7 +162,7 @@ struct PlanRowView: View {
             }
             Spacer(minLength: 0)
             Button(L10n.Focus.start) { Task { await start() } }
-                .buttonStyle(.borderedProminent)
+                .accentProminentButton()
                 .disabledUnlessEditable(.focusSession)
                 .accessibilityLabel(L10n.Focus.startLabel(title: row.task.title))
         }
@@ -202,7 +202,7 @@ struct RunningSessionView: View {
                 Spacer()
                 // Done ends the session and completes its task.
                 Button(L10n.Focus.done) { Task { await end(true) } }
-                    .buttonStyle(.borderedProminent)
+                    .accentProminentButton()
                     .disabledUnlessEditable(.focusSession, .task)
                 Button(L10n.Focus.stop) { Task { await end(false) } }
                     .disabledUnlessEditable(.focusSession)

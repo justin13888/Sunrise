@@ -34,7 +34,7 @@ struct DesignTokensTests {
         #expect(StreamColor.pink.tint(for: .dark) == Color(SunriseTokens.Stream.Dark.pink))
     }
 
-    /// `StreamTint` is a `ShapeStyle` so that `.foregroundStyle(stream.tint)`
+    /// `ThemedColor` is a `ShapeStyle` so that `.foregroundStyle(stream.tint)`
     /// follows the colour scheme with no `@Environment` at the call site.
     @Test
     func theStreamStyleResolvesAgainstTheEnvironment() {

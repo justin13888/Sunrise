@@ -76,7 +76,7 @@ struct VaultOpenFailureView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Button(title(remedy)) { Task { await model.perform(remedy) } }
-                        .buttonStyle(.borderedProminent)
+                        .accentProminentButton()
                         .tint(remedy == model.remedies.first ? .accentColor : .secondary)
                         .controlSize(.large)
                         .disabled(model.running != nil)

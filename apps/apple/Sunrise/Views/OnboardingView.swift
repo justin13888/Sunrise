@@ -42,7 +42,7 @@ struct OnboardingView: View {
                     isWorking = false
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .accentProminentButton()
             .controlSize(.large)
             .disabled(isWorking)
             .accessibilityIdentifier("onboarding.create")

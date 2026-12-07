@@ -113,20 +113,80 @@ extension StreamColor {
     /// `ShapeStyle.resolve(in:)` is handed the `EnvironmentValues` the view is
     /// drawing in, which is how `.foregroundStyle(stream.tint)` follows the
     /// colour scheme without every call site plumbing one through.
-    var tint: StreamTint { StreamTint(light: Color(lightToken), dark: Color(darkToken)) }
+    var tint: ThemedColor { ThemedColor(light: Color(lightToken), dark: Color(darkToken)) }
 }
 
-/// A stream swatch that resolves against the environment it is drawn in.
+/// A token colour that resolves against the environment it is drawn in: a
+/// stream's swatch, or one of the palette's semantic colours.
 ///
 /// It holds the two resolved colours rather than the `StreamColor` itself:
 /// `ShapeStyle` refines `Sendable`, and the UniFFI-generated enum is `public`,
 /// so it gets no implicit `Sendable` conformance. `Color` has one.
-struct StreamTint: ShapeStyle {
+struct ThemedColor: ShapeStyle {
     let light: Color
     let dark: Color
 
     func resolve(in environment: EnvironmentValues) -> Color {
         environment.colorScheme == .dark ? dark : light
+    }
+}
+
+/// The palette's text colours as styles, so `.foregroundStyle(.muted)` follows
+/// the colour scheme with no `@Environment` at the call site.
+///
+/// `.muted` is what secondary text uses where it has to be read. The system's
+/// `.secondary` is the label colour at 60% opacity, which measures about
+/// 3.5:1 on a white surface; the accessibility audit fails it, and
+/// `docs/10-cross-cutting/accessibility.md` asks for 4.5:1. The palette's
+/// muted holds AA on both schemes' surfaces (ADR-0030).
+extension ShapeStyle where Self == ThemedColor {
+    static var muted: ThemedColor {
+        ThemedColor(
+            light: Color(SunriseTokens.Surface.Light.muted),
+            dark: Color(SunriseTokens.Surface.Dark.muted)
+        )
+    }
+
+    /// The accent, as a tint: links, bordered buttons and the fill behind
+    /// ``accentText``.
+    static var accent: ThemedColor {
+        ThemedColor(
+            light: Color(SunriseTokens.Surface.Light.accent),
+            dark: Color(SunriseTokens.Surface.Dark.accent)
+        )
+    }
+
+    /// Text drawn on an ``accent`` fill.
+    static var accentText: ThemedColor {
+        ThemedColor(
+            light: Color(SunriseTokens.Surface.Light.accentText),
+            dark: Color(SunriseTokens.Surface.Dark.accentText)
+        )
+    }
+}
+
+/// A filled button in the palette's accent, with the palette's own text
+/// colour on it.
+///
+/// On iOS the system's `.borderedProminent` draws white on the tint, and the
+/// system blue it defaults to holds under 4.5:1 against white. The palette's
+/// pair is checked by the palette gate (ADR-0030) in both schemes, so the fill
+/// and its label come from it together: white on the light accent, near-black
+/// on the dark one. On macOS the fill stays the user's own accent colour,
+/// which is the platform's choice to make.
+///
+/// A modifier rather than a `PrimitiveButtonStyle` that wraps
+/// `.borderedProminent`: that style re-entered itself and overflowed the
+/// stack at launch.
+extension View {
+    func accentProminentButton() -> some View {
+        #if os(iOS)
+        buttonStyle(.borderedProminent)
+            .tint(ThemedColor.accent)
+            .foregroundStyle(.accentText)
+        #else
+        buttonStyle(.borderedProminent)
+        #endif
     }
 }
 

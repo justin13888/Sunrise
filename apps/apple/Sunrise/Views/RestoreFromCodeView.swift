@@ -163,7 +163,7 @@ struct RestoreFromCodeView: View {
                 Button(L10n.Action.cancel, role: .cancel, action: dismiss)
                 Spacer()
                 Button(L10n.Recovery.Restore.submit) { Task { await model.restoreAccount() } }
-                    .buttonStyle(.borderedProminent)
+                    .accentProminentButton()
                     .disabled(!model.canRestore)
                     .accessibilityIdentifier("restore.submit")
             case .signingIn, .restoring:
@@ -171,7 +171,7 @@ struct RestoreFromCodeView: View {
             case .restored, .incomplete:
                 Spacer()
                 Button(L10n.Action.done, action: dismiss)
-                    .buttonStyle(.borderedProminent)
+                    .accentProminentButton()
                     .accessibilityIdentifier("restore.done")
             }
         }

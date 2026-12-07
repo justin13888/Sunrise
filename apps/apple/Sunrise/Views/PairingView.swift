@@ -119,7 +119,7 @@ struct PairingView: View {
         switch model.phase {
         case .idle:
             Button(L10n.Pairing.begin) { Task { await model.begin() } }
-                .buttonStyle(.borderedProminent)
+                .accentProminentButton()
                 .disabled(model.accountEmail.trimmed.isEmpty)
                 .accessibilityIdentifier("pairing.begin")
         case .handOff where model.transport == .relay:
@@ -130,18 +130,18 @@ struct PairingView: View {
             Button(handOff.leg == .grant ? L10n.Pairing.pastedIt : L10n.Pairing.continueButton) {
                 model.advance()
             }
-            .buttonStyle(.borderedProminent)
+            .accentProminentButton()
             .accessibilityIdentifier("pairing.continue")
         case .awaiting:
             Button(L10n.Pairing.continueButton) { Task { await model.submit() } }
-                .buttonStyle(.borderedProminent)
+                .accentProminentButton()
                 .disabled(model.pasted.trimmed.isEmpty)
                 .accessibilityIdentifier("pairing.submit")
         case .comparing, .working, .done:
             EmptyView()
         case .mismatch, .failed:
             Button(L10n.Pairing.startOver) { model.cancel() }
-                .buttonStyle(.borderedProminent)
+                .accentProminentButton()
                 .accessibilityIdentifier("pairing.restart")
         }
     }
@@ -308,7 +308,7 @@ struct PairingView: View {
             if prompt.leg == .code {
                 HStack(spacing: 12) {
                     Button(L10n.Pairing.scanCode, systemImage: "qrcode.viewfinder") { scanning = true }
-                        .buttonStyle(.borderedProminent)
+                        .accentProminentButton()
                         .accessibilityIdentifier("pairing.scan")
                     if model.transport == .relay {
                         Button(L10n.Pairing.enterCode, systemImage: "number") {
@@ -422,7 +422,7 @@ private struct SASConfirmation: View {
                 // No `.defaultAction`: a return keypress must not be able to
                 // confirm a code nobody compared.
                 Button(L10n.Pairing.sasMatch) { answer(true) }
-                    .buttonStyle(.borderedProminent)
+                    .accentProminentButton()
                     .accessibilityIdentifier("pairing.sas.match")
                 Button(L10n.Pairing.sasDiffer, role: .destructive) { answer(false) }
                     .accessibilityIdentifier("pairing.sas.mismatch")

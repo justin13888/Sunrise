@@ -41,7 +41,7 @@ struct LockedView: View {
                 // when the vault refused — the same button, but a retry and a
                 // deliberate reopen are not the same request.
                 Button(reason.repairTitle) { Task { await retry() } }
-                    .buttonStyle(.borderedProminent)
+                    .accentProminentButton()
                     .accessibilityIdentifier("locked.retry")
                 #if os(macOS)
                 // macOS only, and not for want of an iOS equivalent: iOS has

@@ -270,7 +270,7 @@ private struct UpcomingDecisionBanner: View {
             Button(L10n.Action.cancel) { model.upcomingPlanner.cancel() }
                 .accessibilityIdentifier("upcoming-plan-cancel")
             Button(L10n.Calendar.planCommitChanged) { Task { await model.commitUpcomingPlan() } }
-                .buttonStyle(.borderedProminent)
+                .accentProminentButton()
                 .accessibilityIdentifier("upcoming-plan-commit")
         }
         .padding(.horizontal, 12)
