@@ -15,7 +15,7 @@ import WidgetKit
 /// iOS only: the accessory families are the Lock Screen's, and a Mac has the
 /// ⌘⇧N hotkey and the menu bar item for the same job.
 struct CaptureWidget: Widget {
-    static let kind = "dev.sunrise.widget.capture"
+    static let kind = "net.justinchung.sunrise.widget.capture"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: CaptureProvider()) { _ in

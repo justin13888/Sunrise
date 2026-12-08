@@ -85,13 +85,13 @@ enum UITestHarness {
     /// The `UserDefaults` suite the relay session's settings read, emptied at
     /// launch. Never `.standard`: `AppSettings` moves what it finds there into
     /// its directory and deletes it, and those are the developer's values.
-    static let relaySettingsSuite = "dev.sunrise.ui-test.relay-settings"
+    static let relaySettingsSuite = "net.justinchung.sunrise.ui-test.relay-settings"
 
     /// The `UserDefaults` suite the multi-vault registry is kept in.
     ///
     /// Never `.standard`: the registry persists its list, and a list a previous
     /// test left behind would put vaults on screen this launch never added.
-    static let registrySuite = "dev.sunrise.ui-test.vaults"
+    static let registrySuite = "net.justinchung.sunrise.ui-test.vaults"
 
     /// Whether this process should present the recovery ceremony.
     ///

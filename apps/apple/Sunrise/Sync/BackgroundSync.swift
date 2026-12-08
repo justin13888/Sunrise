@@ -58,9 +58,9 @@ final class BackgroundSync {
     /// The refresh task's identifier. Listed in the app's
     /// `BGTaskSchedulerPermittedIdentifiers` (`project.yml`); a mismatch makes
     /// `BGTaskScheduler.submit` throw.
-    static let refreshTaskID = "dev.sunrise.SunriseiOS.refresh"
+    static let refreshTaskID = "net.justinchung.sunrise.refresh"
     /// The maintenance task's identifier, listed beside it.
-    static let maintenanceTaskID = "dev.sunrise.SunriseiOS.maintenance"
+    static let maintenanceTaskID = "net.justinchung.sunrise.maintenance"
     /// The soonest the next refresh may run: the widget's refresh cadence
     /// (`mobile-ios.md` §Widget refresh cadence). The OS treats it as a floor
     /// and usually runs later.

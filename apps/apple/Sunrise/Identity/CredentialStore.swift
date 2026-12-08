@@ -57,7 +57,7 @@ protocol CredentialStore: Sendable {
 /// The real one: the same Keychain that holds the vault root, under its own
 /// service so a user revoking one does not lose the other.
 struct KeychainCredentialStore: CredentialStore {
-    static let service = "dev.sunrise.Sunrise.oidc-credentials"
+    static let service = "net.justinchung.sunrise.oidc-credentials"
 
     /// `ThisDeviceOnly`, the same class as the vault root, and the argument is
     /// not that a session is as valuable as a vault. It is that a restored

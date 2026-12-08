@@ -192,8 +192,8 @@ document's intent, not yet implemented).
 
   Two things differ from iOS. The extension is **sandboxed**, because macOS
   loads no widget that is not (see [Sandboxing](#sandboxing)). And its App
-  Group is **`$(TeamIdentifierPrefix)dev.sunrise`**, not iOS's
-  `group.dev.sunrise`: a Developer ID build is granted a group prefixed with
+  Group is **`$(TeamIdentifierPrefix)net.justinchung.sunrise`**, not iOS's
+  `group.net.justinchung.sunrise`: a Developer ID build is granted a group prefixed with
   its own team without a provisioning profile, and `release.yml` exports
   with none. On a Mac, `containerURL` returns a path whether or not the
   group was granted. So the app first reads the grant off its own signature
@@ -227,9 +227,9 @@ document's intent, not yet implemented).
   overwriting the first. Four services hold something of the user's, and
   **all four** ask for
   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`:
-  `dev.sunrise.Sunrise.vault-root`, `dev.sunrise.Sunrise.oidc-credentials`,
-  `dev.sunrise.Sunrise.relay-device-id`, and
-  `dev.sunrise.Sunrise.vault-root.set-aside`. The last holds the root of a vault
+  `net.justinchung.sunrise.vault-root`, `net.justinchung.sunrise.oidc-credentials`,
+  `net.justinchung.sunrise.relay-device-id`, and
+  `net.justinchung.sunrise.vault-root.set-aside`. The last holds the root of a vault
   a recovery-code restore moved aside (#1222), under the account
   `<vault>/<set-aside directory name>`, written before the restore stores its
   new root, so the directory moved aside still has the key that opens it. The
@@ -242,7 +242,7 @@ document's intent, not yet implemented).
 
   A **fifth** service is written, and it is not one of those four.
   `KeychainDomain.probe()` adds one fixed non-secret byte under
-  `dev.sunrise.Sunrise.keychain-domain-probe` on every cold launch to find out
+  `net.justinchung.sunrise.keychain-domain-probe` on every cold launch to find out
   which keychain this binary can reach, and deletes it again — sweeping the
   whole service under both domains, so a probe killed before its cleanup is
   reclaimed by the next one rather than leaving residue for the life of the
@@ -354,7 +354,7 @@ group must be entitled *and* carry the prefix of the team that signed the
 process (`WidgetSnapshotStore.isGranted`). Any other opener makes macOS ask
 whether "Sunrise" may "access data from other apps", and a team-less build
 (signed ad hoc by a Debug Run or `macos-uitest`, or unsigned by
-`macos-app`) carries the bare `dev.sunrise` group, which is never validated.
+`macos-app`) carries the bare `net.justinchung.sunrise` group, which is never validated.
 Each rebuild is a new signature, so the question used to come back on every
 run. Such a build now publishes no widget snapshot and its widgets stay
 empty; a team-signed build, Debug or Release, feeds them as before.
@@ -394,7 +394,7 @@ Mac app buildable by a contributor with no Apple account, the same thing
 
 It is therefore on **Release only**: `apps/apple/macOS/Sunrise.entitlements`
 carries `keychain-access-groups` with the one group
-`$(AppIdentifierPrefix)dev.sunrise.Sunrise`, and `apps/apple/project.yml`
+`$(AppIdentifierPrefix)net.justinchung.sunrise`, and `apps/apple/project.yml`
 points the `Sunrise` target's Release configuration at it. Debug signs with
 `apps/apple/macOS/SunriseDebug.entitlements` instead, which carries only the
 widgets' App Group, and the Release file carries that group too. Release is the configuration the team signs: `release.yml`
@@ -633,7 +633,7 @@ home for the other half: the **relay device id**, a ULID the relay mints at
 travels back through the op stream, so a client that loses it cannot get it
 again.
 
-It lives in the Keychain, under `dev.sunrise.Sunrise.relay-device-id`, per
+It lives in the Keychain, under `net.justinchung.sunrise.relay-device-id`, per
 vault, in the vault root's own protection class
 (`KeychainRelayDeviceIDStore`). The class is not about secrecy — the id is sent
 in the clear on every request that uses it, which is why the CLI keeps its copy

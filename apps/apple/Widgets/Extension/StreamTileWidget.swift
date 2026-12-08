@@ -9,7 +9,7 @@ import WidgetKit
 /// the snapshot and computes nothing, so the stream list the picker offers
 /// comes from the snapshot too — the extension never opens the vault.
 struct StreamTileWidget: Widget {
-    static let kind = "dev.sunrise.widget.stream-tile"
+    static let kind = "net.justinchung.sunrise.widget.stream-tile"
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(

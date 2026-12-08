@@ -121,7 +121,7 @@ struct RelayDeviceBinding: Codable, Equatable, Sendable {
 struct KeychainRelayDeviceIDStore: RelayDeviceIDStore {
     /// Shown as "Sunrise relay device" in Keychain Access. Its own service, so
     /// a user clearing one item does not lose the others.
-    static let service = "dev.sunrise.Sunrise.relay-device-id"
+    static let service = "net.justinchung.sunrise.relay-device-id"
 
     /// The vault root's class, for the reason argued on the type: the id and
     /// the key it names have to be present or absent together.

@@ -7,7 +7,7 @@ import WidgetKit
 /// in every size rather than a widget per size, because the question is the
 /// same at every size — only how many rows answer it changes.
 struct NextUpWidget: Widget {
-    static let kind = "dev.sunrise.widget.next-up"
+    static let kind = "net.justinchung.sunrise.widget.next-up"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: NextUpProvider()) { entry in

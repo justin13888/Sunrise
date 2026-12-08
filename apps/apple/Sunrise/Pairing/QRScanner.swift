@@ -382,7 +382,7 @@ private struct CameraScannerView: NSViewRepresentable {
 final class CameraQRCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
     @unchecked Sendable {
     let session = AVCaptureSession()
-    private let queue = DispatchQueue(label: "dev.sunrise.pairing.qr-capture")
+    private let queue = DispatchQueue(label: "net.justinchung.sunrise.pairing.qr-capture")
     private let lock = NSLock()
     private var delivered = false
     private var frames = 0

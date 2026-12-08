@@ -664,7 +664,7 @@ mod file_tests {
             key_path = "/etc/sunrise/AuthKey_ABC123DEFG.p8"
             key_id = "ABC123DEFG"
             team_id = "DEF123GHIJ"
-            topic = "dev.sunrise.app"
+            topic = "net.justinchung.sunrise"
             environment = "sandbox"
             "#,
             "t.toml",

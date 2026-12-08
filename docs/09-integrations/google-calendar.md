@@ -38,8 +38,7 @@ token path.**
 
   | Platform | Google client type | Redirect |
   |---|---|---|
-  | macOS | iOS (bound to the macOS app's bundle id) | Custom scheme, as for iOS |
-  | iOS / iPadOS | iOS | Custom scheme from the bundle id |
+  | macOS, iOS / iPadOS | iOS (bound to the Apple apps' shared bundle id) | Custom scheme from the bundle id |
   | Windows, Linux | Desktop app | Loopback |
   | Android | Android (package + signing cert) | App link |
 
@@ -95,10 +94,10 @@ relay in possession of every user's calendar tokens.
 Sunrise's official builds use one Google Cloud project, owned by the project
 owner:
 
-- **OAuth clients**, one per platform from the table in §Auth: two iOS-type
-  clients, one bound to the macOS app's bundle id (`dev.sunrise.Sunrise`) and
-  one to the iOS app's (`dev.sunrise.SunriseiOS`). An iOS client has no
-  `client_secret`, so each Apple build needs only a `client_id`. Windows,
+- **OAuth clients**, one per platform from the table in §Auth: one iOS-type
+  client, bound to the bundle id the macOS and iOS apps share
+  (`net.justinchung.sunrise`). An iOS client has no `client_secret`, so each
+  Apple build needs only a `client_id`. Windows,
   Linux and Android clients are registered when those apps ship. The Windows
   and Linux ones are Desktop app clients, which come with a secret (§Auth).
 - **Data Access** lists exactly `openid`, `calendar.readonly` and

@@ -37,7 +37,7 @@ final class NotificationLinkUITests: SunriseUITestCase {
     }
 
     /// The app under test, as `project.yml` names it.
-    private static let bundleIdentifier = "dev.sunrise.Sunrise"
+    private static let bundleIdentifier = "net.justinchung.sunrise"
 
     func testTheMorningBriefLinkOpensTheMorningBrief() throws {
         createVault()

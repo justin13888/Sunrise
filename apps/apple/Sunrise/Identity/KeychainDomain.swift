@@ -94,7 +94,7 @@ enum KeychainDomain: Sendable, Equatable {
 
     /// The service the probe writes under. It never holds anything of the
     /// user's, which is what makes writing it on every cold launch acceptable.
-    static let probeService = "dev.sunrise.Sunrise.keychain-domain-probe"
+    static let probeService = "net.justinchung.sunrise.keychain-domain-probe"
 
     /// The protection class the probe writes its byte under.
     ///

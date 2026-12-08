@@ -51,7 +51,7 @@ struct KeychainMigrationTests {
         let run = UUID().uuidString
         func item(_ role: String) -> KeychainItem {
             KeychainItem(
-                service: "dev.sunrise.Sunrise.tests.\(run).\(role)",
+                service: "net.justinchung.sunrise.tests.\(run).\(role)",
                 account: "migration",
                 accessibility: .afterFirstUnlockThisDeviceOnly,
                 domain: .login
@@ -314,7 +314,7 @@ struct KeychainMigrationTests {
     @Test
     func twoNamesForOneItemAreLeftAlone() throws {
         let item = KeychainItem(
-            service: "dev.sunrise.Sunrise.tests.\(UUID().uuidString)",
+            service: "net.justinchung.sunrise.tests.\(UUID().uuidString)",
             account: "migration",
             accessibility: .afterFirstUnlockThisDeviceOnly,
             domain: .login
@@ -341,7 +341,7 @@ struct KeychainMigrationTests {
     func oneNameInTwoDomainsIsOneItemOnlyWhereThePlatformHasOneKeychain() {
         func item(_ domain: KeychainDomain) -> KeychainItem {
             KeychainItem(
-                service: "dev.sunrise.Sunrise.tests.domains",
+                service: "net.justinchung.sunrise.tests.domains",
                 account: "migration",
                 accessibility: .afterFirstUnlockThisDeviceOnly,
                 domain: domain

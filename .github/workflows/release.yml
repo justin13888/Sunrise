@@ -740,8 +740,8 @@ jobs:
           # The team-prefixed bundle id the `Sunrise` target signs as
           # (apps/apple/project.yml). A profile for any other App ID cannot be
           # applied to it.
-          if [ "$(pb Entitlements:com.apple.application-identifier)" != "${MACOS_TEAM_ID}.dev.sunrise.Sunrise" ]; then
-            echo "::error title=The provisioning profile is for a different app or team::MACOS_PROVISIONING_PROFILE is not a profile for the App ID dev.sunrise.Sunrise on team MACOS_TEAM_ID. docs/07-clients/releasing.md says how to create the right one. Nothing is signed, notarized or published."
+          if [ "$(pb Entitlements:com.apple.application-identifier)" != "${MACOS_TEAM_ID}.net.justinchung.sunrise" ]; then
+            echo "::error title=The provisioning profile is for a different app or team::MACOS_PROVISIONING_PROFILE is not a profile for the App ID net.justinchung.sunrise on team MACOS_TEAM_ID. docs/07-clients/releasing.md says how to create the right one. Nothing is signed, notarized or published."
             fail=1
           fi
           # Developer ID profiles provision every Mac; a development profile
@@ -886,10 +886,10 @@ jobs:
           # (apps/apple/macOS/Sunrise.entitlements), which is restricted: the
           # export re-signs, and a re-signature that embeds no profile ships
           # an app AMFI kills on launch. Nothing else in the bundle needs one.
-          # The App Group is team-prefixed (`$(TeamIdentifierPrefix)dev.sunrise`,
+          # The App Group is team-prefixed (`$(TeamIdentifierPrefix)net.justinchung.sunrise`,
           # apps/apple/project.yml), which Developer ID grants without a
           # profile, and the widget extension's plain `app-sandbox` needs no
-          # profile either, so `dev.sunrise.Sunrise.Widgets` is signed by the
+          # profile either, so `net.justinchung.sunrise.widgets` is signed by the
           # identity alone, as before.
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -903,7 +903,7 @@ jobs:
             <key>signingCertificate</key><string>Developer ID Application</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>dev.sunrise.Sunrise</key><string>${MACOS_PROFILE_NAME}</string>
+              <key>net.justinchung.sunrise</key><string>${MACOS_PROFILE_NAME}</string>
             </dict>
             <key>stripSwiftSymbols</key><true/>
           </dict>
@@ -925,9 +925,9 @@ jobs:
           codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/signed-entitlements.plist" 2>/dev/null
           group=$(/usr/libexec/PlistBuddy -c "Print :keychain-access-groups:0" \
             "$RUNNER_TEMP/signed-entitlements.plist" 2>/dev/null || true)
-          if [ "$group" != "${MACOS_TEAM_ID}.dev.sunrise.Sunrise" ]; then
+          if [ "$group" != "${MACOS_TEAM_ID}.net.justinchung.sunrise" ]; then
             plutil -p "$RUNNER_TEMP/signed-entitlements.plist" || true
-            echo "::error title=The exported app does not carry its keychain access group::The signed entitlements printed above do not hold keychain-access-groups = <team>.dev.sunrise.Sunrise, so the app would run on the login keychain rather than the data-protection keychain (docs/07-clients/desktop.md). Nothing is notarized or published."
+            echo "::error title=The exported app does not carry its keychain access group::The signed entitlements printed above do not hold keychain-access-groups = <team>.net.justinchung.sunrise, so the app would run on the login keychain rather than the data-protection keychain (docs/07-clients/desktop.md). Nothing is notarized or published."
             exit 1
           fi
           if [ ! -f "$app/Contents/embedded.provisionprofile" ]; then
@@ -1675,10 +1675,10 @@ jobs:
       # do and is not reversible from here.
       #
       # Three, because the app embeds two extensions and an App Store profile
-      # names exactly one App ID (#377): the app `dev.sunrise.SunriseiOS`, the
-      # widgets `dev.sunrise.SunriseiOS.Widgets`, and the share extension
-      # `dev.sunrise.SunriseiOS.Share` (apps/apple/project.yml). All three
-      # carry the App Group `group.dev.sunrise`, which on iOS only a profile
+      # names exactly one App ID (#377): the app `net.justinchung.sunrise`, the
+      # widgets `net.justinchung.sunrise.widgets`, and the share extension
+      # `net.justinchung.sunrise.share` (apps/apple/project.yml). All three
+      # carry the App Group `group.net.justinchung.sunrise`, which on iOS only a profile
       # can grant.
       #
       # Asserted here, as `macos-app` asserts its profile, rather than
@@ -1745,7 +1745,7 @@ jobs:
               ok=0
             fi
             if ! pb Entitlements:com.apple.security.application-groups | grep -qE '^ *group\.dev\.sunrise$'; then
-              echo "::error title=The provisioning profile does not grant the App Group::$secret does not grant group.dev.sunrise, which $bundle needs to share the app's container. Enable the group on the App ID, regenerate the profile and replace the secret, as ADR-0039 Decision 5 describes. Nothing is built or uploaded."
+              echo "::error title=The provisioning profile does not grant the App Group::$secret does not grant group.net.justinchung.sunrise, which $bundle needs to share the app's container. Enable the group on the App ID, regenerate the profile and replace the secret, as ADR-0039 Decision 5 describes. Nothing is built or uploaded."
               ok=0
             fi
             # ISO 8601 in UTC on both sides, so a string comparison is a date
@@ -1761,9 +1761,9 @@ jobs:
               fail=1
             fi
           }
-          install_profile IOS_PROVISIONING_PROFILE dev.sunrise.SunriseiOS IOS_PROFILE_NAME
-          install_profile IOS_WIDGETS_PROVISIONING_PROFILE dev.sunrise.SunriseiOS.Widgets IOS_WIDGETS_PROFILE_NAME
-          install_profile IOS_SHARE_PROVISIONING_PROFILE dev.sunrise.SunriseiOS.Share IOS_SHARE_PROFILE_NAME
+          install_profile IOS_PROVISIONING_PROFILE net.justinchung.sunrise IOS_PROFILE_NAME
+          install_profile IOS_WIDGETS_PROVISIONING_PROFILE net.justinchung.sunrise.widgets IOS_WIDGETS_PROFILE_NAME
+          install_profile IOS_SHARE_PROVISIONING_PROFILE net.justinchung.sunrise.share IOS_SHARE_PROFILE_NAME
           [ "$fail" -eq 0 ] || exit 1
       - name: mise run apple-xcframework
         if: env.CONFIGURED == 'true'
@@ -1853,9 +1853,9 @@ jobs:
             <key>signingCertificate</key><string>Apple Distribution</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>dev.sunrise.SunriseiOS</key><string>${IOS_PROFILE_NAME}</string>
-              <key>dev.sunrise.SunriseiOS.Widgets</key><string>${IOS_WIDGETS_PROFILE_NAME}</string>
-              <key>dev.sunrise.SunriseiOS.Share</key><string>${IOS_SHARE_PROFILE_NAME}</string>
+              <key>net.justinchung.sunrise</key><string>${IOS_PROFILE_NAME}</string>
+              <key>net.justinchung.sunrise.widgets</key><string>${IOS_WIDGETS_PROFILE_NAME}</string>
+              <key>net.justinchung.sunrise.share</key><string>${IOS_SHARE_PROFILE_NAME}</string>
             </dict>
             <key>stripSwiftSymbols</key><true/>
             <key>uploadSymbols</key><true/>
@@ -1889,7 +1889,7 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/sunrise-ios.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/ios.p12" "$RUNNER_TEMP/AuthKey_ios.p8"
-          for bundle in dev.sunrise.SunriseiOS dev.sunrise.SunriseiOS.Widgets dev.sunrise.SunriseiOS.Share; do
+          for bundle in net.justinchung.sunrise net.justinchung.sunrise.widgets net.justinchung.sunrise.share; do
             rm -f "$RUNNER_TEMP/$bundle.mobileprovision" "$RUNNER_TEMP/$bundle.plist"
           done
 
