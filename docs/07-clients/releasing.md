@@ -167,8 +167,14 @@ profile names it.
    → Identifiers → **+** → **App IDs** → *App*. Description `Sunrise`,
    **Explicit** Bundle ID `net.justinchung.sunrise`, the one App ID the macOS
    and iOS apps share ([ADR-0039](../11-adr/0039-ios-distribution.md)), so it
-   may already exist from the iOS setup. No capability is expected
-   to need ticking: a macOS profile grants the team's keychain groups
+   may already exist from the iOS setup. Tick **Time Sensitive
+   Notifications**: the Release entitlements carry
+   `com.apple.developer.usernotifications.time-sensitive` (wind-down,
+   [`notifications.md`](../08-features/notifications.md) §Wind-down), and only
+   a profile issued after the App ID gained the capability grants it. If the
+   App ID already exists, enable the capability on it and regenerate the
+   profile in step 2; an older profile does not carry it. No other capability
+   is expected to need ticking: a macOS profile grants the team's keychain groups
    (`<TEAMID>.*`) by default, and the App Group the app uses is
    team-prefixed, which Developer ID grants without a profile. That second
    half is unverified against a real profile: once the archive names a
@@ -176,7 +182,7 @@ profile names it.
    against it and refuse. It would refuse at archive, before anything is
    signed or shipped; the troubleshooting row for
    `… doesn't include the com.apple.security.application-groups entitlement`
-   says what to do. Skip this step if the App ID exists.
+   says what to do. Apart from the capability, skip this step if the App ID exists.
 2. Profiles → **+** → under *Distribution*, **Developer ID** → App ID
    `net.justinchung.sunrise` → the **Developer ID Application** certificate whose
    `.p12` is `MACOS_CERTIFICATE_P12` → name it, e.g. `Sunrise Developer ID`.
@@ -188,14 +194,15 @@ profile names it.
 
    ```
    security cms -D -i Sunrise_Developer_ID.provisionprofile | plutil -p - \
-     | grep -E 'application-identifier|keychain-access-groups|ProvisionsAllDevices|ExpirationDate' -A2
+     | grep -E 'application-identifier|keychain-access-groups|time-sensitive|ProvisionsAllDevices|ExpirationDate' -A2
    ```
 
    You must see `com.apple.application-identifier` =
    `<TEAMID>.net.justinchung.sunrise`, a `keychain-access-groups` array (normally
-   `<TEAMID>.*`), `ProvisionsAllDevices => true` — which is what makes it a
+   `<TEAMID>.*`), `com.apple.developer.usernotifications.time-sensitive =>
+   true`, `ProvisionsAllDevices => true` — which is what makes it a
    Developer ID profile rather than a development one — and an
-   `ExpirationDate` in the future. The pipeline asserts the same four things
+   `ExpirationDate` in the future. The pipeline asserts the same five things
    before it builds.
 4. Base64 it into `MACOS_PROVISIONING_PROFILE`:
 
@@ -345,7 +352,9 @@ code-signature check is a separate gate they do not hold.
    unwrapped with `security cms -D`, and **asserted** before anything is
    built: its App ID is `$MACOS_TEAM_ID.net.justinchung.sunrise`, it provisions
    all devices (a Developer ID profile, not a development one), it grants a
-   `keychain-access-groups` entry, and it has not expired. Every failing check
+   `keychain-access-groups` entry and
+   `com.apple.developer.usernotifications.time-sensitive`, and it has not
+   expired. Every failing check
    is reported, then the job stops. It is then copied into Xcode's profiles
    directory under its own UUID, and its Name is what the next two steps
    refer to it by.
@@ -389,7 +398,8 @@ code-signature check is a separate gate they do not hold.
    `signingStyle: manual` export options plist whose `provisioningProfiles`
    maps `net.justinchung.sunrise` to the profile. The step then **asserts** that
    the exported app's signed entitlements carry `keychain-access-groups` =
-   `<TEAMID>.net.justinchung.sunrise` and that
+   `<TEAMID>.net.justinchung.sunrise` and
+   `com.apple.developer.usernotifications.time-sensitive` = `true`, and that
    `Sunrise.app/Contents/embedded.provisionprofile` exists. A profile that
    silently failed to embed would otherwise sign, notarize and staple without
    complaint and be found by the first user whose Mac kills the app.
@@ -573,10 +583,10 @@ correct behaviour and it is why the file name says `UNSIGNED`.
 | `errSecInternalComponent` from `codesign` | `security set-key-partition-list` did not run or did not match the keychain password. The workflow does it; a local reproduction usually has not. |
 | `No Developer ID Application identity in the signing keychain` | The keychain step's assertion. The `.p12` decoded and imported, but the keychain holds no *valid* `Developer ID Application` identity: exported without its private key, a different certificate type, an expired certificate, or a chain that does not validate on the runner. The listings printed under the error say which — an expired or untrusted certificate appears in the non-`-v` identity list with its reason, and a `.p12` that carried no key leaves a certificate but no identity. |
 | `No signing certificate "Developer ID Application" found` from `xcodebuild` | Usually a valid identity that does not match `MACOS_TEAM_ID`, since the assertion above intercepts the missing-private-key case earlier under its own message. Check the team in the identity's name against the secret; a keychain search-list or partition-list problem affecting the `xcodebuild` step alone can also reach here. |
-| `The provisioning profile is for a different app or team`, `… is not a Developer ID profile`, `… grants no keychain access group`, or `… has expired` | The profile step's assertions, each naming the one check that failed. Regenerate the profile as [`MACOS_PROVISIONING_PROFILE`](#macos_provisioning_profile) describes — Developer ID type, App ID `net.justinchung.sunrise`, the same team as `MACOS_TEAM_ID` — and replace the secret. |
+| `The provisioning profile is for a different app or team`, `… is not a Developer ID profile`, `… grants no keychain access group`, `… does not grant time-sensitive notifications`, or `… has expired` | The profile step's assertions, each naming the one check that failed. Regenerate the profile as [`MACOS_PROVISIONING_PROFILE`](#macos_provisioning_profile) describes — Developer ID type, App ID `net.justinchung.sunrise`, the same team as `MACOS_TEAM_ID` — and replace the secret. |
 | `xcodebuild archive` reports the profile does not include the signing certificate | The profile was generated against a different Developer ID Application certificate than the one in `MACOS_CERTIFICATE_P12`, usually after a certificate renewal. Regenerate the profile against the current certificate. |
 | `xcodebuild archive` reports the profile `doesn't include the com.apple.security.application-groups entitlement` | Xcode checked the App Group against the manual profile, which the runbook could not confirm before the first signed tag. On the App ID `net.justinchung.sunrise`, enable **App Groups**, regenerate the Developer ID profile, confirm with the step-3 command (add `application-groups` to its pattern) that it lists the team-prefixed group `<TEAMID>.net.justinchung.sunrise`, replace `MACOS_PROVISIONING_PROFILE`, and re-push the tag. Then correct step 1 of [`MACOS_PROVISIONING_PROFILE`](#macos_provisioning_profile) to say the capability is required. |
-| `The exported app does not carry its keychain access group` or `… embeds no provisioning profile` | The export's post-condition. The archive and export ran, but the bundle they produced would either run on the login keychain or be killed by AMFI on launch. The signed entitlements are printed above the error. Check that `apps/apple/project.yml` still points the `Sunrise` target's Release `CODE_SIGN_ENTITLEMENTS` at `macOS/Sunrise.entitlements`, and that the export options plist's `provisioningProfiles` key is the app's bundle id. |
+| `The exported app does not carry its keychain access group`, `… does not carry the time-sensitive entitlement`, or `… embeds no provisioning profile` | The export's post-condition. The archive and export ran, but the bundle they produced would either run on the login keychain or be killed by AMFI on launch. The signed entitlements are printed above the error. Check that `apps/apple/project.yml` still points the `Sunrise` target's Release `CODE_SIGN_ENTITLEMENTS` at `macOS/Sunrise.entitlements`, and that the export options plist's `provisioningProfiles` key is the app's bundle id. |
 | notarytool: `Team is not yet configured for notarization` | The Apple Developer Program membership is not active, or the account has not accepted the current agreements. |
 | notarytool status `Invalid`, log says `The executable does not have the hardened runtime enabled` | `ENABLE_HARDENED_RUNTIME: YES` is missing from `apps/apple/project.yml`'s `settings.base`, or a target overrode it back to `NO`. |
 | notarytool status `Invalid`, log says `The signature does not include a secure timestamp` | `--timestamp` did not reach `codesign`, usually because `OTHER_CODE_SIGN_FLAGS` was overridden elsewhere. |
