@@ -206,7 +206,9 @@ this order:
 2. **Enable it on the app's App ID** `net.justinchung.sunrise`: App Groups →
    Configure → tick `group.net.justinchung.sunrise`. The same App ID needs **Push
    Notifications** too, because the app's entitlements carry
-   `aps-environment`.
+   `aps-environment`, and **Time Sensitive Notifications**, because they carry
+   `com.apple.developer.usernotifications.time-sensitive` (wind-down, #1152).
+   The extensions' App IDs need neither.
 3. **Create the App ID `net.justinchung.sunrise.widgets`** (Identifiers → **+**
    → App IDs → App, explicit bundle ID), with App Groups enabled and
    `group.net.justinchung.sunrise` ticked.
@@ -218,13 +220,14 @@ this order:
 
 `ios-release` checks each profile before it archives anything: the App ID is
 the one its secret is for on team `MACOS_TEAM_ID`, it is an App Store profile
-rather than a development or ad-hoc one, it grants `group.net.justinchung.sunrise`, and it
-has not expired. Each failure is reported by the secret's name. To check a
+rather than a development or ad-hoc one, it grants `group.net.justinchung.sunrise`, the
+app's profile also grants `com.apple.developer.usernotifications.time-sensitive`,
+and it has not expired. Each failure is reported by the secret's name. To check a
 profile before uploading it:
 
 ```sh
 security cms -D -i SunriseWidgets_AppStore.mobileprovision | plutil -p - \
-  | grep -E 'application-identifier|application-groups|group\.|ProvisionedDevices|ExpirationDate'
+  | grep -E 'application-identifier|application-groups|group\.|time-sensitive|ProvisionedDevices|ExpirationDate'
 ```
 
 And one prerequisite that is not a secret: **an App Store Connect app record

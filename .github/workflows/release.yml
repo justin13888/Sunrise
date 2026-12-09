@@ -754,6 +754,13 @@ jobs:
             echo "::error title=The provisioning profile grants no keychain access group::MACOS_PROVISIONING_PROFILE grants no keychain-access-groups, so the app this release signs would be killed by AMFI on launch. Nothing is signed, notarized or published."
             fail=1
           fi
+          # Release's entitlements carry the time-sensitive key (#1152), a
+          # `com.apple.developer` entitlement only a profile issued after the
+          # App ID gained Time Sensitive Notifications grants (#1329).
+          if [ "$(pb Entitlements:com.apple.developer.usernotifications.time-sensitive)" != "true" ]; then
+            echo "::error title=The provisioning profile does not grant time-sensitive notifications::MACOS_PROVISIONING_PROFILE does not grant com.apple.developer.usernotifications.time-sensitive, which the Release entitlements carry, so the archive would be refused. Enable Time Sensitive Notifications on the App ID net.justinchung.sunrise, regenerate the profile and replace the secret, as docs/07-clients/releasing.md describes. Nothing is signed, notarized or published."
+            fail=1
+          fi
           # ISO 8601 in UTC on both sides, so a string comparison is a date
           # comparison.
           if [[ "$expires" < "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]; then
@@ -930,11 +937,18 @@ jobs:
             echo "::error title=The exported app does not carry its keychain access group::The signed entitlements printed above do not hold keychain-access-groups = <team>.net.justinchung.sunrise, so the app would run on the login keychain rather than the data-protection keychain (docs/07-clients/desktop.md). Nothing is notarized or published."
             exit 1
           fi
+          ts=$(/usr/libexec/PlistBuddy -c "Print :com.apple.developer.usernotifications.time-sensitive" \
+            "$RUNNER_TEMP/signed-entitlements.plist" 2>/dev/null || true)
+          if [ "$ts" != "true" ]; then
+            plutil -p "$RUNNER_TEMP/signed-entitlements.plist" || true
+            echo "::error title=The exported app does not carry the time-sensitive entitlement::The signed entitlements printed above do not hold com.apple.developer.usernotifications.time-sensitive = true, so wind-down would be delivered as an active notification rather than a time-sensitive one (docs/08-features/notifications.md). Nothing is notarized or published."
+            exit 1
+          fi
           if [ ! -f "$app/Contents/embedded.provisionprofile" ]; then
             echo "::error title=The exported app embeds no provisioning profile::Sunrise.app carries keychain-access-groups but no Contents/embedded.provisionprofile, so AMFI would kill it on launch. Nothing is notarized or published."
             exit 1
           fi
-          echo "keychain-access-groups and embedded.provisionprofile are both present"
+          echo "keychain-access-groups, the time-sensitive entitlement and embedded.provisionprofile are all present"
       # The half of the update mechanism that lives in the bundle rather than
       # in this workflow, checked here because the two can be configured
       # independently and either one alone is useless.
@@ -1746,6 +1760,13 @@ jobs:
             fi
             if ! pb Entitlements:com.apple.security.application-groups | grep -qE '^ *group\.dev\.sunrise$'; then
               echo "::error title=The provisioning profile does not grant the App Group::$secret does not grant group.net.justinchung.sunrise, which $bundle needs to share the app's container. Enable the group on the App ID, regenerate the profile and replace the secret, as ADR-0039 Decision 5 describes. Nothing is built or uploaded."
+              ok=0
+            fi
+            # Only the app carries the time-sensitive key (#1152); the
+            # extensions post no notifications.
+            if [ "$bundle" = net.justinchung.sunrise ] \
+              && [ "$(pb Entitlements:com.apple.developer.usernotifications.time-sensitive)" != "true" ]; then
+              echo "::error title=The provisioning profile does not grant time-sensitive notifications::$secret does not grant com.apple.developer.usernotifications.time-sensitive, which the app's entitlements carry. Enable Time Sensitive Notifications on the App ID $bundle, regenerate the profile and replace the secret, as ADR-0039 Decision 5 describes. Nothing is built or uploaded."
               ok=0
             fi
             # ISO 8601 in UTC on both sides, so a string comparison is a date
