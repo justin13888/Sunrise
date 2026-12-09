@@ -170,7 +170,7 @@ struct WidgetSnapshotStore: Sendable {
     /// Developer ID build carries, ``groupInfoKey``) or authorised by a
     /// provisioning profile. Every other opener makes the system ask the user
     /// whether "Sunrise" may "access data from other apps". A team-less build
-    /// is signed ad hoc with the bare `dev.sunrise` group, so it is never
+    /// is signed ad hoc with the bare `net.justinchung.sunrise` group, so it is never
     /// validated, and each rebuild is a new signature the answer does not
     /// carry over to: the question came back on every Debug Run and UI-test
     /// pass. Such a build has no widgets worth feeding (its extension is

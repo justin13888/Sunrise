@@ -101,7 +101,7 @@ streams              = 4                  # event streams per device at once
 key_path    = "/etc/sunrise/AuthKey_ABC123DEFG.p8"   # the .p8 key Apple issued; mode 0600
 key_id      = "ABC123DEFG"                # the key's 10-character Key ID (JWT `kid`)
 team_id     = "DEF123GHIJ"                # 10-character Apple Developer Team ID (JWT `iss`)
-topic       = "dev.sunrise.app"           # the app's bundle id, sent as `apns-topic`
+topic       = "net.justinchung.sunrise"           # the app's bundle id, sent as `apns-topic`
 environment = "production"                # "sandbox" for development builds' tokens
 
 [observability]                           # optional; absent = no tracing at all

@@ -389,13 +389,13 @@ struct WidgetPublisherTests {
             Bundle.main.object(forInfoDictionaryKey: WidgetSnapshotStore.groupInfoKey) as? String
         )
         #if os(iOS)
-        #expect(group == "group.dev.sunrise")
+        #expect(group == "group.net.justinchung.sunrise")
         // iOS hands a container only to a process the group was granted to,
         // so this is the entitlement being in force, not merely declared.
         // (macOS returns a path whether or not it was.)
         #expect(WidgetSnapshotStore.appGroup() != nil)
         #else
-        #expect(group.hasSuffix("dev.sunrise"))
+        #expect(group.hasSuffix("net.justinchung.sunrise"))
         #endif
     }
 
@@ -405,7 +405,7 @@ struct WidgetPublisherTests {
     #if os(macOS)
     @Test
     func aGroupThisProcessWasNotGrantedIsRefused() {
-        #expect(!WidgetSnapshotStore.isGranted("dev.sunrise.not-granted"))
+        #expect(!WidgetSnapshotStore.isGranted("net.justinchung.sunrise.not-granted"))
     }
 
     /// A test host with no team (signed ad hoc, or not at all, as every local
@@ -428,16 +428,16 @@ struct WidgetPublisherTests {
     func onlyAnEntitledTeamPrefixedGroupIsValidated() {
         let validated = WidgetSnapshotStore.isValidated
         let team = "ABCDE12345"
-        let entitled = ["\(team).dev.sunrise"]
-        #expect(validated("\(team).dev.sunrise", entitled, team))
+        let entitled = ["\(team).net.justinchung.sunrise"]
+        #expect(validated("\(team).net.justinchung.sunrise", entitled, team))
         // Signed ad hoc or not at all: no team, nothing validated.
-        #expect(!validated("dev.sunrise", ["dev.sunrise"], nil))
-        #expect(!validated("dev.sunrise", ["dev.sunrise"], ""))
+        #expect(!validated("net.justinchung.sunrise", ["net.justinchung.sunrise"], nil))
+        #expect(!validated("net.justinchung.sunrise", ["net.justinchung.sunrise"], ""))
         // Another team's prefix, or a group the process was not entitled to.
-        #expect(!validated("\(team).dev.sunrise", entitled, "ZZZZZ99999"))
+        #expect(!validated("\(team).net.justinchung.sunrise", entitled, "ZZZZZ99999"))
         #expect(!validated("\(team).other", entitled, team))
         // The bare form under a team: entitled, but not prefixed.
-        #expect(!validated("dev.sunrise", ["dev.sunrise"], team))
+        #expect(!validated("net.justinchung.sunrise", ["net.justinchung.sunrise"], team))
     }
 }
 

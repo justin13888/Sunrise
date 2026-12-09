@@ -4,13 +4,23 @@
 
 **Amended (#377):** one provisioning profile became three. The app now embeds
 two extensions with App IDs of their own, the widgets
-(`dev.sunrise.SunriseiOS.Widgets`) and the share extension
-(`dev.sunrise.SunriseiOS.Share`), and all three bundles carry the App Group
-`group.dev.sunrise`. An App Store profile names exactly one App ID, so the six
+(`net.justinchung.sunrise.widgets`) and the share extension
+(`net.justinchung.sunrise.share`), and all three bundles carry the App Group
+`group.net.justinchung.sunrise`. An App Store profile names exactly one App ID, so the six
 secrets are now eight, and `ios-release` sets the profile per target. This is
 revisit trigger 4 firing; see
 [Amendment](#amendment-377-one-profile-per-signed-bundle) below. Counts in the
 body that say six now say eight.
+
+**Amended (#1329):** the bundle identifiers moved from `dev.sunrise.*` to
+`net.justinchung.*` before any App ID was registered, because `dev.sunrise`
+implied a domain the project does not hold. The macOS and iOS apps now share
+one bundle identifier, `net.justinchung.sunrise`, and the macOS and iOS widget
+extensions share `net.justinchung.sunrise.widgets`. One identifier keeps a
+universal-purchase listing open if the Mac app ever joins the Mac App Store;
+separate identifiers would have closed it for good. The Developer ID `.dmg`
+is unaffected: one App ID carries a Developer ID profile and App Store profiles
+side by side.
 
 **Amends:** [`../07-clients/overview.md`](../07-clients/overview.md)
 §Distribution, whose iOS row said "TestFlight → App Store when a release is
@@ -182,25 +192,25 @@ Actions). All eight, or `ios-release` does nothing.
 | `IOS_APPSTORE_API_ISSUER_ID` | The team's Issuer ID, a UUID | Shown above the key table; the same for every key on the team |
 | `IOS_DISTRIBUTION_CERTIFICATE_P12` | Base64 of a `.p12` holding the **Apple Distribution** certificate *and* its private key | Create the certificate at developer.apple.com → Certificates → **+** → Apple Distribution, install it, then export it with its key from Keychain Access → My Certificates. The same procedure `releasing.md` gives for the Developer ID `.p12`, including the `openssl pkcs12` check that the private key is really in there |
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | The password set when exporting that `.p12` | — |
-| `IOS_PROVISIONING_PROFILE` | Base64 of an **App Store** provisioning profile for `dev.sunrise.SunriseiOS`, granting the App Group `group.dev.sunrise` | developer.apple.com → Profiles → **+** → App Store, against the App ID for that bundle identifier and the certificate above. `base64 -i Sunrise_AppStore.mobileprovision \| pbcopy` |
-| `IOS_WIDGETS_PROVISIONING_PROFILE` | Base64 of an **App Store** provisioning profile for `dev.sunrise.SunriseiOS.Widgets`, the embedded widget extension, granting the same group | The same, against that App ID. `base64 -i SunriseWidgets_AppStore.mobileprovision \| pbcopy` |
-| `IOS_SHARE_PROVISIONING_PROFILE` | Base64 of an **App Store** provisioning profile for `dev.sunrise.SunriseiOS.Share`, the embedded share extension, granting the same group | The same, against that App ID. `base64 -i SunriseShare_AppStore.mobileprovision \| pbcopy` |
+| `IOS_PROVISIONING_PROFILE` | Base64 of an **App Store** provisioning profile for `net.justinchung.sunrise`, granting the App Group `group.net.justinchung.sunrise` | developer.apple.com → Profiles → **+** → App Store, against the App ID for that bundle identifier and the certificate above. `base64 -i Sunrise_AppStore.mobileprovision \| pbcopy` |
+| `IOS_WIDGETS_PROVISIONING_PROFILE` | Base64 of an **App Store** provisioning profile for `net.justinchung.sunrise.widgets`, the embedded widget extension, granting the same group | The same, against that App ID. `base64 -i SunriseWidgets_AppStore.mobileprovision \| pbcopy` |
+| `IOS_SHARE_PROVISIONING_PROFILE` | Base64 of an **App Store** provisioning profile for `net.justinchung.sunrise.share`, the embedded share extension, granting the same group | The same, against that App ID. `base64 -i SunriseShare_AppStore.mobileprovision \| pbcopy` |
 
 The three profiles need the App IDs and the App Group to exist first, on
 developer.apple.com → Certificates, Identifiers & Profiles → Identifiers. In
 this order:
 
-1. **Register the App Group** `group.dev.sunrise` (Identifiers → **+** → App
+1. **Register the App Group** `group.net.justinchung.sunrise` (Identifiers → **+** → App
    Groups). `apps/apple/project.yml`'s `SUNRISE_APP_GROUP` is where the name
    comes from.
-2. **Enable it on the app's App ID** `dev.sunrise.SunriseiOS`: App Groups →
-   Configure → tick `group.dev.sunrise`. The same App ID needs **Push
+2. **Enable it on the app's App ID** `net.justinchung.sunrise`: App Groups →
+   Configure → tick `group.net.justinchung.sunrise`. The same App ID needs **Push
    Notifications** too, because the app's entitlements carry
    `aps-environment`.
-3. **Create the App ID `dev.sunrise.SunriseiOS.Widgets`** (Identifiers → **+**
+3. **Create the App ID `net.justinchung.sunrise.widgets`** (Identifiers → **+**
    → App IDs → App, explicit bundle ID), with App Groups enabled and
-   `group.dev.sunrise` ticked.
-4. **Create the App ID `dev.sunrise.SunriseiOS.Share`** the same way, with the
+   `group.net.justinchung.sunrise` ticked.
+4. **Create the App ID `net.justinchung.sunrise.share`** the same way, with the
    same group.
 5. **Issue one App Store profile per App ID** against the Apple Distribution
    certificate, and store each in its secret above. A profile issued before
@@ -208,7 +218,7 @@ this order:
 
 `ios-release` checks each profile before it archives anything: the App ID is
 the one its secret is for on team `MACOS_TEAM_ID`, it is an App Store profile
-rather than a development or ad-hoc one, it grants `group.dev.sunrise`, and it
+rather than a development or ad-hoc one, it grants `group.net.justinchung.sunrise`, and it
 has not expired. Each failure is reported by the secret's name. To check a
 profile before uploading it:
 
@@ -218,7 +228,7 @@ security cms -D -i SunriseWidgets_AppStore.mobileprovision | plutil -p - \
 ```
 
 And one prerequisite that is not a secret: **an App Store Connect app record
-for the bundle identifier `dev.sunrise.SunriseiOS`**, which is what
+for the bundle identifier `net.justinchung.sunrise`**, which is what
 `apps/apple/project.yml` ships. Without the record there is nothing for a build
 to be uploaded *to*, and the upload fails with an Apple error rather than a
 useful one. Renaming that identifier later is a new app record, not a rename.
@@ -375,10 +385,10 @@ created.
 
 **What changed in the tree.** The iOS app gained two embedded extensions, each
 its own bundle with its own App ID: `SunriseWidgetsiOS`
-(`dev.sunrise.SunriseiOS.Widgets`, the widgets and the focus Live Activity) and
-`SunriseShare` (`dev.sunrise.SunriseiOS.Share`, the share sheet entry). All
+(`net.justinchung.sunrise.widgets`, the widgets and the focus Live Activity) and
+`SunriseShare` (`net.justinchung.sunrise.share`, the share sheet entry). All
 three bundles carry `com.apple.security.application-groups` =
-`group.dev.sunrise`, the container the app shares with both.
+`group.net.justinchung.sunrise`, the container the app shares with both.
 
 **Why one profile stopped being enough.** An App Store profile names exactly
 one App ID, and on iOS a `group.` App Group is granted only by a profile. The

@@ -61,7 +61,7 @@
 	<true/>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)dev.sunrise.Sunrise</string>
+		<string>$(AppIdentifierPrefix)net.justinchung.sunrise</string>
 	</array>
 </dict>
 </plist>

@@ -18,7 +18,7 @@ enum SoftwareUpdateChannel {
     /// Read by ``UpdaterChannelDelegate`` rather than passed to it, because
     /// Sparkle asks for the allowed channels at the moment it checks — so the
     /// toggle takes effect on the next check with nothing to wire up.
-    static let includeBetaKey = "dev.sunrise.updates.includeBeta"
+    static let includeBetaKey = "net.justinchung.sunrise.updates.includeBeta"
 }
 
 /// Sparkle's answer to "which channels is this installation subscribed to?".

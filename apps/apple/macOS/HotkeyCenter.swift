@@ -9,7 +9,7 @@ extension Notification.Name {
     /// function pointer: `InstallEventHandler` takes a `@convention(c)`
     /// closure, which can capture nothing at all. Posting is the one thing such
     /// a closure can do that reaches Swift.
-    static let sunriseQuickCapture = Notification.Name("dev.sunrise.quickCapture")
+    static let sunriseQuickCapture = Notification.Name("net.justinchung.sunrise.quickCapture")
 }
 
 /// Whether the system-wide hotkey is live, and why not when it is not.

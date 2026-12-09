@@ -257,7 +257,7 @@ struct KeychainDomainTests {
     @Test
     func aCrossDomainWriteKeepsWhatItJustWrote() throws {
         let item = KeychainItem(
-            service: "dev.sunrise.Sunrise.tests.\(UUID().uuidString).cross-write",
+            service: "net.justinchung.sunrise.tests.\(UUID().uuidString).cross-write",
             account: "credentials",
             accessibility: .afterFirstUnlockThisDeviceOnly,
             domain: KeychainDomain.current

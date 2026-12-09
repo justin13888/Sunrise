@@ -41,7 +41,7 @@ packages:
     exactVersion: 2.10.0
 
 options:
-  bundleIdPrefix: dev.sunrise
+  bundleIdPrefix: net.justinchung
   createIntermediateGroups: true
   # Both must equal the matching `*_target` in mise.toml, which is what the
   # xcframework's slices are built against.
@@ -109,9 +109,9 @@ settings:
     # keychain group (#389); the team-prefixed form keeps the App Group off
     # that profile, where the `group.` form would need it registered there.
     # With no team configured (every local and CI build) the prefix is
-    # empty and the Mac group is plain `dev.sunrise`.
-    "SUNRISE_APP_GROUP[sdk=iphone*]": group.dev.sunrise
-    "SUNRISE_APP_GROUP[sdk=macosx*]": $(TeamIdentifierPrefix)dev.sunrise
+    # empty and the Mac group is plain `net.justinchung.sunrise`.
+    "SUNRISE_APP_GROUP[sdk=iphone*]": group.net.justinchung.sunrise
+    "SUNRISE_APP_GROUP[sdk=macosx*]": $(TeamIdentifierPrefix)net.justinchung.sunrise
 
 # Builds `out/SunriseCore.xcframework` + `out/swift/sunrise_core_bindings.swift`,
 # but only when there is something to build.
@@ -272,7 +272,7 @@ targets:
       - target: SunriseWidgets
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.Sunrise
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise
         PRODUCT_NAME: Sunrise
         # Pinned rather than derived from the target name, and it is what makes
         # one test bundle serve both apps. Xcode would otherwise name the
@@ -390,7 +390,7 @@ targets:
         # `Viewer` rather than `Editor`: this app displays what the URL names,
         # it does not claim ownership of a document format.
         CFBundleURLTypes:
-          - CFBundleURLName: dev.sunrise.Sunrise
+          - CFBundleURLName: net.justinchung.sunrise
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes: [sunrise]
         # XcodeGen writes literal defaults for these two; deferring to the
@@ -501,7 +501,7 @@ targets:
       - target: SunriseShare
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.SunriseiOS
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise
         PRODUCT_NAME: Sunrise
         # See the macOS target: pinned so `SunriseTests/` needs no conditional
         # imports.
@@ -550,7 +550,7 @@ targets:
         # notification bodies and the widget's tap target are `sunrise://`
         # links, so without this a tapped reminder opens nothing.
         CFBundleURLTypes:
-          - CFBundleURLName: dev.sunrise.SunriseiOS
+          - CFBundleURLName: net.justinchung.sunrise
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes: [sunrise]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -566,8 +566,8 @@ targets:
         # one missing here throws; these are `BackgroundSync.refreshTaskID`
         # and `BackgroundSync.maintenanceTaskID`.
         BGTaskSchedulerPermittedIdentifiers:
-          - dev.sunrise.SunriseiOS.refresh
-          - dev.sunrise.SunriseiOS.maintenance
+          - net.justinchung.sunrise.refresh
+          - net.justinchung.sunrise.maintenance
         # The focus Live Activity (`mobile-ios.md` §Live Activities). Without
         # it `Activity.request` throws and a session has no Lock Screen timer.
         # Drawn by `SunriseWidgetsiOS`; started and ended by
@@ -637,7 +637,7 @@ targets:
       base:
         # Under the app's own identifier, which the system requires of an
         # embedded extension.
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.Sunrise.Widgets
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise.widgets
         PRODUCT_NAME: SunriseWidgets
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Sunrise
@@ -683,7 +683,7 @@ targets:
       - sdk: ActivityKit.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.SunriseiOS.Widgets
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise.widgets
         PRODUCT_NAME: SunriseWidgets
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Sunrise
@@ -723,7 +723,7 @@ targets:
       - sdk: UniformTypeIdentifiers.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.SunriseiOS.Share
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise.share
         PRODUCT_NAME: SunriseShare
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Sunrise
@@ -766,7 +766,7 @@ targets:
       - target: Sunrise
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.SunriseUITests
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.SunriseUITests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Sunrise
         # The runner dlopens this bundle, and both are signed ad-hoc (the
@@ -787,7 +787,7 @@ targets:
       - target: Sunrise
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.SunriseTests
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.SunriseTests
         GENERATE_INFOPLIST_FILE: YES
 
   # The iOS twin of `SunriseUITests`, and — unlike it — actually run.
@@ -807,7 +807,7 @@ targets:
       - target: SunriseiOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.SunriseiOSUITests
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.SunriseiOSUITests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: SunriseiOS
 
@@ -829,7 +829,7 @@ targets:
       - target: SunriseiOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sunrise.SunriseiOSTests
+        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.SunriseiOSTests
         GENERATE_INFOPLIST_FILE: YES
         # Spelled out because the target is `SunriseiOS` and its product is
         # `Sunrise.app` — the app a user installs is called Sunrise on both

@@ -13,7 +13,7 @@ struct KeychainItemTests {
         _ accessibility: KeychainAccessibility = .afterFirstUnlockThisDeviceOnly
     ) -> KeychainItem {
         KeychainItem(
-            service: "dev.sunrise.Sunrise.tests.\(UUID().uuidString)",
+            service: "net.justinchung.sunrise.tests.\(UUID().uuidString)",
             account: "vault-root",
             accessibility: accessibility,
             domain: KeychainDomain.current

@@ -80,7 +80,7 @@ The simulator is `iPhone 17 Pro` by default, set as `ios_sim` in `mise.toml` so
 CI and a laptop stay on one device. To start over from first run:
 
 ```
-xcrun simctl uninstall 'iPhone 17 Pro' dev.sunrise.SunriseiOS
+xcrun simctl uninstall 'iPhone 17 Pro' net.justinchung.sunrise
 ```
 
 The build is signed ad-hoc (`CODE_SIGN_IDENTITY=-`), and it has to be: iOS gates
@@ -465,8 +465,8 @@ OS entry points run one sync, and never two at once:
 
 | Entry point | Identifier | When the OS runs it |
 |---|---|---|
-| `BGAppRefreshTask` | `dev.sunrise.SunriseiOS.refresh` | no sooner than 15 minutes after the request; the OS decides when |
-| `BGProcessingTask` | `dev.sunrise.SunriseiOS.maintenance` | on external power and a network, no sooner than a day after the request |
+| `BGAppRefreshTask` | `net.justinchung.sunrise.refresh` | no sooner than 15 minutes after the request; the OS decides when |
+| `BGProcessingTask` | `net.justinchung.sunrise.maintenance` | on external power and a network, no sooner than a day after the request |
 | silent push | — | when the relay's dispatcher sends one ([Push handling](#push-handling)) |
 
 The app asks for the next refresh and maintenance window whenever it goes to
@@ -574,7 +574,7 @@ implements no protection classes and the guarantee therefore does not yet hold.
 
 ### The OIDC credential is in the same class, and why
 
-`dev.sunrise.Sunrise.oidc-credentials` — the access and refresh tokens from a
+`net.justinchung.sunrise.oidc-credentials` — the access and refresh tokens from a
 completed login — asks for `…AfterFirstUnlockThisDeviceOnly` too
 (`KeychainCredentialStore.accessibility`). It was deliberately left in
 `…AfterFirstUnlock` when the vault root moved, on the argument that a session
@@ -604,7 +604,7 @@ the user is already standing in front of.
 
 ### The relay device id is here too
 
-`dev.sunrise.Sunrise.relay-device-id` holds the ULID the relay mints at
+`net.justinchung.sunrise.relay-device-id` holds the ULID the relay mints at
 registration, per vault, in the same class — so on iOS a restore onto new
 hardware leaves neither the vault root nor the device id behind, and the two
 halves of the binding stay consistent. The argument for the Keychain over

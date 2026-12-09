@@ -798,7 +798,7 @@ mod tests {
             key_path: PathBuf::from("/etc/sunrise/AuthKey.p8"),
             key_id: "ABC123DEFG".into(),
             team_id: "DEF123GHIJ".into(),
-            topic: "dev.sunrise.app".into(),
+            topic: "net.justinchung.sunrise".into(),
             environment: ApnsEnvironment::Production,
         };
         let mut c = cfg("127.0.0.1:8443");

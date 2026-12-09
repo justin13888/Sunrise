@@ -37,7 +37,7 @@ struct KeychainMigrationFallbackTests {
     /// One `(service, account)` across the two domains — production's exact
     /// shape — with the destination in the keychain this build cannot reach.
     private func crossDomainPair() -> (source: KeychainItem, destination: KeychainItem) {
-        let service = "dev.sunrise.Sunrise.tests.\(UUID().uuidString).cross-domain"
+        let service = "net.justinchung.sunrise.tests.\(UUID().uuidString).cross-domain"
         func item(_ domain: KeychainDomain) -> KeychainItem {
             KeychainItem(
                 service: service,
@@ -180,7 +180,7 @@ struct KeychainMigrationFallbackTests {
     /// done with them.
     @Test
     func theUnreachableDomainRefusesMutationsAndAnswersReadsAsEmpty() {
-        let service = "dev.sunrise.Sunrise.tests.\(UUID().uuidString).statuses"
+        let service = "net.justinchung.sunrise.tests.\(UUID().uuidString).statuses"
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -226,7 +226,7 @@ struct KeychainMigrationFallbackTests {
         let run = UUID().uuidString
         func item(_ role: String, _ domain: KeychainDomain) -> KeychainItem {
             KeychainItem(
-                service: "dev.sunrise.Sunrise.tests.\(run).\(role)",
+                service: "net.justinchung.sunrise.tests.\(run).\(role)",
                 account: "migration",
                 accessibility: .afterFirstUnlockThisDeviceOnly,
                 domain: domain
@@ -277,7 +277,7 @@ struct KeychainMigrationFallbackTests {
     /// fallback arm to answer with.
     @Test
     func aSecretInTheOtherDomainIsFoundByTheSecondRead() throws {
-        let service = "dev.sunrise.Sunrise.tests.\(UUID().uuidString).other-domain"
+        let service = "net.justinchung.sunrise.tests.\(UUID().uuidString).other-domain"
         func item(_ domain: KeychainDomain) -> KeychainItem {
             KeychainItem(
                 service: service,
@@ -312,7 +312,7 @@ struct KeychainMigrationFallbackTests {
     /// done with them.
     @Test
     func aRefusalOnThisDomainDoesNotSpareTheCopyInTheOther() throws {
-        let service = "dev.sunrise.Sunrise.tests.\(UUID().uuidString).cross-delete"
+        let service = "net.justinchung.sunrise.tests.\(UUID().uuidString).cross-delete"
         func item(_ domain: KeychainDomain) -> KeychainItem {
             KeychainItem(
                 service: service,
@@ -354,7 +354,7 @@ struct KeychainMigrationFallbackTests {
     @Test
     func aWriteRefusedInItsOwnDomainIsNotReportedAsAPartialSuccess() throws {
         let addressed = KeychainItem(
-            service: "dev.sunrise.Sunrise.tests.\(UUID().uuidString).own-domain-write",
+            service: "net.justinchung.sunrise.tests.\(UUID().uuidString).own-domain-write",
             account: "credentials",
             accessibility: .afterFirstUnlockThisDeviceOnly,
             domain: .dataProtection

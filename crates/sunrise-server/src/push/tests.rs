@@ -21,7 +21,7 @@ const STREAM_A: [u8; 16] = [0xa1; 16];
 const STREAM_B: [u8; 16] = [0xb2; 16];
 const KEY_ID: &str = "ABC123DEFG";
 const TEAM_ID: &str = "DEF123GHIJ";
-const TOPIC: &str = "dev.sunrise.app";
+const TOPIC: &str = "net.justinchung.sunrise";
 
 /// A throwaway P-256 key, generated for these tests and used nowhere else.
 const TEST_P8: &str = "-----BEGIN PRIVATE KEY-----

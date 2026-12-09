@@ -19,7 +19,7 @@ struct KeychainMigrationVerifyTests {
         let run = UUID().uuidString
         func item(_ role: String) -> KeychainItem {
             KeychainItem(
-                service: "dev.sunrise.Sunrise.tests.\(run).\(role)",
+                service: "net.justinchung.sunrise.tests.\(run).\(role)",
                 account: "verify",
                 accessibility: .afterFirstUnlockThisDeviceOnly,
                 domain: .login
