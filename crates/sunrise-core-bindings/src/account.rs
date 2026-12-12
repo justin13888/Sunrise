@@ -1,6 +1,8 @@
 //! This device and its account on the relay: the device's identity, whether it
 //! holds the account's identity key, the recovery blob, and registration.
 
+use std::sync::Arc;
+
 use zeroize::Zeroize as _;
 
 #[cfg(doc)]
@@ -68,9 +70,13 @@ impl SunriseCore {
     /// Rename this device to `nickname`, trimmed: `Command::RenameDevice`.
     ///
     /// Re-issues this device's cert under the new name and publishes it, so
-    /// every replica's device list shows it after the next sync. The relay's
-    /// label for the device is the one it was registered under and does not
-    /// change.
+    /// every replica's device list shows it after the next sync.
+    ///
+    /// Where [`Self::start_sync`] has named a relay and a relay device id,
+    /// the relay's label is then set to the new name in the background
+    /// ([`Self::rename_relay_device`]). The vault rename does not wait on it
+    /// and does not fail with it: a relay that was not reached hears the name
+    /// on the next session start, which sends it again.
     ///
     /// # Errors
     ///
@@ -81,7 +87,39 @@ impl SunriseCore {
         self.inner
             .submit(sunrise_core::Command::RenameDevice { nickname })
             .await?;
+        self.announce_nickname();
         Ok(())
+    }
+
+    /// Set the relay's label for this device to the name its cert carries,
+    /// signed as `relay_device_id`, and wait for the answer.
+    ///
+    /// `relay_device_id` is the id [`Self::register_relay_device`] or
+    /// [`Self::bootstrap_account`] returned. [`Self::rename_device`] and
+    /// [`Self::start_sync`] already send this without being asked; this is
+    /// for a caller that wants to know whether the relay heard. Idempotent at
+    /// the relay.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Relay`] with what the relay or the request builder
+    /// said.
+    pub async fn rename_relay_device(
+        &self,
+        relay_url: String,
+        bearer: String,
+        relay_device_id: String,
+    ) -> Result<(), BindingError> {
+        tell_relay(
+            Arc::clone(&self.inner),
+            RelayTarget {
+                url: relay_url,
+                relay_device_id,
+            },
+            bearer,
+        )
+        .await
+        .map_err(|e| BindingError::Relay(e.to_string()))
     }
 
     /// Whether a revocation of `device` is still owed to the relay.
@@ -308,6 +346,57 @@ pub(crate) fn device_label(nickname: String) -> sunrise_client_core::account::De
         platform: platform_tag(),
         app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
     }
+}
+
+/// The relay this device last started a sync session against, and the id it
+/// answers to there: what a rename is told to.
+#[derive(Debug, Clone)]
+pub(crate) struct RelayTarget {
+    pub(crate) url: String,
+    pub(crate) relay_device_id: String,
+}
+
+/// How long a background rename may take before it is abandoned. The next
+/// session start sends the name again, so giving up costs only latency.
+const ANNOUNCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl SunriseCore {
+    /// Send this device's name to the relay [`Self::start_sync`] last named,
+    /// in the background, when it named one and a bearer is held.
+    ///
+    /// Fire and forget, and bounded: the result is not reported, because the
+    /// next session start sends the name again, and that resend is what
+    /// carries a rename made offline to the relay.
+    pub(crate) fn announce_nickname(&self) {
+        let target = self.relay_target.lock().map_or(None, |guard| guard.clone());
+        let (Some(target), Some(bearer)) = (target, self.inner.sync_credential().get()) else {
+            return;
+        };
+        let core = Arc::clone(&self.inner);
+        self.rt.spawn(async move {
+            let _ = tokio::time::timeout(ANNOUNCE_TIMEOUT, tell_relay(core, target, bearer)).await;
+        });
+    }
+}
+
+/// `PUT /api/v1/devices/me/nickname` with the name `core`'s cert carries,
+/// signed by its device key.
+async fn tell_relay(
+    core: Arc<sunrise_core::Core>,
+    target: RelayTarget,
+    bearer: String,
+) -> Result<(), sunrise_relay_client::RenameError> {
+    let nickname = core.device_nickname();
+    let now_ms = core.now_ms();
+    sunrise_relay_client::rename_device(
+        target.url.trim(),
+        &bearer,
+        &target.relay_device_id,
+        &nickname,
+        now_ms,
+        move |message| core.sign_with_device_key(message),
+    )
+    .await
 }
 
 /// This build's platform tag, as `POST /api/v1/devices` names them. One
