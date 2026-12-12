@@ -150,9 +150,11 @@ pub struct ServerConfig {
     /// no push at all; see `docs/06-server/push-notifications.md`.
     #[serde(default)]
     pub push: super::push::PushConfig,
-    /// The `[observability]` table: OpenTelemetry trace export. Absent — the
-    /// default — exports nothing and starts no exporter; see
-    /// `docs/06-server/observability.md` §Tracing.
+    /// The `[observability]` table: OpenTelemetry trace export and the
+    /// dedicated `/metrics` listener. Absent — the default — exports nothing,
+    /// starts no exporter and opens no second listener; see
+    /// `docs/06-server/observability.md` §Tracing and
+    /// `docs/06-server/metrics.md`.
     #[serde(default)]
     pub observability: Option<super::observability::ObservabilityConfig>,
     /// Days between `DELETE /api/v1/accounts/me` and the maintenance pass
@@ -413,7 +415,7 @@ impl ServerConfig {
             }
         }
         if let Some(obs) = &self.observability {
-            obs.validate()?;
+            obs.validate(&self.bind)?;
         }
         self.validate_backend()?;
         self.blobs.validate()?;

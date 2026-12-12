@@ -94,6 +94,30 @@ pub fn build_service(state: ServerState) -> kynos::Result<Service<ServerState>> 
     api::router(&config, &state.metrics).build(state)
 }
 
+/// Serve `GET /metrics`, and nothing else, on `listener` until `shutdown`
+/// resolves: the `[observability] metrics_listen` listener.
+///
+/// It shares `state`, so it reads the registry the main listener records
+/// into. Its stop waits at most a second for a scrape in flight, rather than
+/// `[server] shutdown_grace_secs`: a scrape takes milliseconds, one cut short
+/// is retried at the next interval, and nothing else is in flight on it.
+///
+/// # Errors
+/// Returns kynos's error if the surface cannot be built or the listener fails
+/// terminally.
+pub async fn serve_metrics_until(
+    state: ServerState,
+    listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> kynos::Result<()> {
+    kynos::server::Server::new(api::metrics_router().build(state)?)
+        .listener(listener)
+        .graceful_shutdown(kynos::server::shutdown::Shutdown::on(shutdown))
+        .shutdown_timeout(std::time::Duration::from_secs(1))
+        .serve()
+        .await
+}
+
 /// Serve the typed surface on `listener` until the process ends.
 ///
 /// [`serve_until`] with a trigger that never fires, for the tests and
