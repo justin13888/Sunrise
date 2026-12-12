@@ -134,6 +134,9 @@ impl MetadataStore for Unreachable {
     ) -> Result<Reinstatement, MetadataError> {
         Err(down())
     }
+    async fn rename_device(&self, _: &str, _: &str, _: &str) -> Result<usize, MetadataError> {
+        Err(down())
+    }
     async fn touch_device(&self, _: &str, _: u64) -> Result<(), MetadataError> {
         Err(down())
     }
@@ -349,6 +352,7 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     reinstatement::an_unrecorded_revoke_cannot_be_reinstated(store).await;
     reinstatement::a_reinstatement_signed_before_the_revoke_changes_nothing(store).await;
     reinstatement::a_revoked_device_cannot_register_again(store).await;
+    a_rename_reaches_every_active_row_of_the_key(store).await;
     relay_log_is_ordered_and_deduplicated(store).await;
     the_size_bound_evicts_oldest_first(store).await;
     the_blob_ledger_sums_what_is_readable(store).await;
@@ -465,6 +469,77 @@ async fn revocation_is_atomic_and_scoped(store: &dyn MetadataStore) {
         store
             .revoke_device(&alice.account_id, &d.device_id, NOW + 2)
             .await,
+        Err(MetadataError::NotFound)
+    ));
+}
+
+/// A rename reaches every active row carrying the key on this account, and
+/// nothing else: not another device, not a revoked row, not another account.
+async fn a_rename_reaches_every_active_row_of_the_key(store: &dyn MetadataStore) {
+    let dana = store
+        .resolve_account(&subject("rename-dana"), true, NOW)
+        .await
+        .unwrap();
+    let erin = store
+        .resolve_account(&subject("rename-erin"), true, NOW)
+        .await
+        .unwrap();
+    let account = dana.account_id.as_str();
+    // Two rows for one key, a device that registered again; one of them
+    // revoked; and another device beside them.
+    let first = store
+        .register_device(account, &new_device("phone"), NOW)
+        .await
+        .unwrap();
+    let second = store
+        .register_device(account, &new_device("phone"), NOW)
+        .await
+        .unwrap();
+    let revoked = store
+        .register_device(account, &new_device("phone"), NOW)
+        .await
+        .unwrap();
+    store
+        .revoke_device(account, &revoked.device_id, NOW)
+        .await
+        .unwrap();
+    let other = store
+        .register_device(account, &new_device("laptop"), NOW)
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(
+            store
+                .rename_device(&erin.account_id, "key-phone", "Stolen")
+                .await,
+            Err(MetadataError::NotFound)
+        ),
+        "another account reaches no row"
+    );
+    assert_eq!(
+        store
+            .rename_device(account, "key-phone", "Desk Phone")
+            .await
+            .unwrap(),
+        2
+    );
+    let names: HashMap<String, String> = store
+        .list_devices(account)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|d| (d.device_id, d.nickname))
+        .collect();
+    assert_eq!(names[&first.device_id], "Desk Phone");
+    assert_eq!(names[&second.device_id], "Desk Phone");
+    assert_eq!(
+        names[&revoked.device_id], "phone",
+        "a revoked row keeps its name"
+    );
+    assert_eq!(names[&other.device_id], "laptop");
+    assert!(matches!(
+        store.rename_device(account, "key-nobody", "Ghost").await,
         Err(MetadataError::NotFound)
     ));
 }

@@ -191,6 +191,7 @@ sunrise_device_sig_rejected_total         {reason}
 sunrise_devices                           {state}
 sunrise_devices_register_total
 sunrise_devices_reinstate_total
+sunrise_devices_rename_total
 sunrise_devices_revoke_total
 sunrise_http_in_flight_requests
 sunrise_http_request_duration_seconds     {endpoint, method}

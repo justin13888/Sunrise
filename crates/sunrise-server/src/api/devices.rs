@@ -119,6 +119,15 @@ pub struct DeviceRegisterResponse {
     pub device_id: String,
 }
 
+/// `PUT /api/v1/devices/me/nickname` request body.
+#[derive(Debug, Clone, Serialize, Deserialize, kynos::Schema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceRenameRequest {
+    /// The signing device's new name: what its re-issued `DeviceCert` carries,
+    /// so the relay's label and the account's device lists agree.
+    pub nickname: String,
+}
+
 /// `POST /api/v1/devices/push-tokens` request body.
 #[derive(Debug, Clone, Serialize, Deserialize, kynos::Schema)]
 #[serde(deny_unknown_fields)]
@@ -169,6 +178,17 @@ fn is_ed25519_pub(s: &str) -> bool {
     ed25519_dalek::VerifyingKey::from_bytes(&bytes).is_ok()
 }
 
+/// The one nickname rule, for registration and rename alike: non-blank and at
+/// most [`MAX_NICKNAME_BYTES`].
+fn check_nickname(nickname: &str) -> Result<(), ApiError> {
+    if nickname.trim().is_empty() || nickname.len() > MAX_NICKNAME_BYTES {
+        return Err(ApiError::validation(format!(
+            "nickname must be 1..={MAX_NICKNAME_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
 /// Every device on the calling account, revoked ones included.
 #[kynos::get("/api/v1/devices", operation_id = "listDevices")]
 pub async fn list(
@@ -211,11 +231,7 @@ pub async fn register(
             "device_pub_s must be a base64url no-pad Ed25519 public key",
         ));
     }
-    if body.nickname.trim().is_empty() || body.nickname.len() > MAX_NICKNAME_BYTES {
-        return Err(ApiError::validation(format!(
-            "nickname must be 1..={MAX_NICKNAME_BYTES} bytes"
-        )));
-    }
+    check_nickname(&body.nickname)?;
     if !PLATFORMS.contains(&body.platform.as_str()) {
         return Err(ApiError::validation(format!(
             "platform must be one of {PLATFORMS:?}"
@@ -470,6 +486,62 @@ pub async fn reinstate_by_vault_id(
             "this reinstatement was signed no later than the revocation it would undo; sign it again",
         )),
     }
+}
+
+/// Rename the signing device: set its relay `nickname` to the name its
+/// re-issued `DeviceCert` carries.
+///
+/// A device's relay label was fixed at registration, so after
+/// `Command::RenameDevice` the account's own device lists followed the new
+/// cert by sync while the relay's kept the old name. This is how the relay
+/// learns it.
+///
+/// **Only the device itself, and only device-signed.** The device renamed is
+/// the one whose signature verified, never one the request names, so no path
+/// or body field can aim it at another device. An unsigned request has no
+/// device to rename and is refused with `403 AUTH_DEVICE_NOT_OWNER`.
+///
+/// Every active row of the account carrying the signing key is renamed: a
+/// device registering again is a second row rather than an error, and each of
+/// those rows is this device. Revoked rows keep the name they were revoked
+/// under.
+///
+/// Idempotent: renaming to the current name is a `204` like any other.
+#[kynos::put("/api/v1/devices/me/nickname", operation_id = "renameDevice")]
+pub async fn rename_nickname(
+    Inject(state): Inject<ServerState>,
+    Signed {
+        caller,
+        value: body,
+    }: Signed<DeviceRenameRequest>,
+) -> Result<NoContent, ApiError> {
+    let Some(device) = caller.device.as_ref() else {
+        return Err(ApiError::forbidden(
+            codes::AUTH_DEVICE_NOT_OWNER,
+            "a rename must be signed by the device it renames",
+        ));
+    };
+    check_nickname(&body.nickname)?;
+
+    state
+        .store
+        .rename_device(
+            &caller.principal.account.account_id,
+            &device.device_pub_s,
+            &body.nickname,
+        )
+        .await
+        .map_err(|e| match e {
+            // The signing row was active a moment ago; a revoke that landed
+            // in between leaves nothing to rename.
+            crate::store::MetadataError::NotFound => ApiError::not_found(
+                codes::DEVICE_NOT_FOUND,
+                "no active device on this account carries the signing key",
+            ),
+            other => other.into(),
+        })?;
+    state.metrics.incr("sunrise_devices_rename_total");
+    Ok(NoContent)
 }
 
 /// File a push token against one of the caller's devices.
