@@ -79,6 +79,7 @@ pub mod bounded;
 pub mod grants;
 mod push;
 mod recovery;
+mod rename;
 
 pub use account::{
     decode_public_key, decode_recovery_blob, encode_public_key, encode_recovery_blob,
@@ -87,6 +88,7 @@ pub use account::{
 pub use bootstrap::{bootstrap, register_device, BootstrapError, BootstrapOutcome, DeviceIdentity};
 pub use push::{register_push_token, PushTokenError, PushTokenRegistration};
 pub use recovery::{RecoveryMaterial, RelayRecovery, RelayRefusal, RetiredCode};
+pub use rename::{rename_device, RenameError};
 
 /// The generated client for the relay at `base_url`, carrying `bearer` as the
 /// account's bearer token.

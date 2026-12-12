@@ -469,6 +469,31 @@ impl PgStore {
         Ok(outcome)
     }
 
+    /// `Store::rename_device`: every active row of the account carrying the
+    /// key, in one statement.
+    pub(super) async fn rename_device(
+        &self,
+        account_id: &str,
+        device_pub_s: &str,
+        nickname: &str,
+    ) -> Result<usize, MetadataError> {
+        let _op = op("store.rename_device");
+        let changed = self
+            .client()
+            .await?
+            .execute(
+                "UPDATE devices SET nickname = $3
+                 WHERE account_id = $1 AND device_pub_s = $2 AND NOT revoked",
+                &[&account_id, &device_pub_s, &nickname],
+            )
+            .await
+            .map_err(unavailable)?;
+        if changed == 0 {
+            return Err(MetadataError::NotFound);
+        }
+        Ok(usize::try_from(changed).unwrap_or(usize::MAX))
+    }
+
     pub(super) async fn touch_device(
         &self,
         device_id: &str,

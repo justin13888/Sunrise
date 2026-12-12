@@ -189,6 +189,13 @@ pub trait MetadataStore: Send + Sync + std::fmt::Debug {
         vault_device_id: &str,
         caller: SignedBy<'_>,
     ) -> Result<Reinstatement, MetadataError>;
+    /// [`Store::rename_device`].
+    async fn rename_device(
+        &self,
+        account_id: &str,
+        device_pub_s: &str,
+        nickname: &str,
+    ) -> Result<usize, MetadataError>;
     /// [`Store::touch_device`].
     async fn touch_device(&self, device_id: &str, now_ms: u64) -> Result<(), MetadataError>;
     /// [`Store::upsert_push_token`].
@@ -560,6 +567,19 @@ impl MetadataStore for Store {
             account_id,
             vault_device_id,
             caller,
+        )?)
+    }
+    async fn rename_device(
+        &self,
+        account_id: &str,
+        device_pub_s: &str,
+        nickname: &str,
+    ) -> Result<usize, MetadataError> {
+        Ok(Self::rename_device(
+            self,
+            account_id,
+            device_pub_s,
+            nickname,
         )?)
     }
     async fn touch_device(&self, device_id: &str, now_ms: u64) -> Result<(), MetadataError> {

@@ -108,7 +108,10 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
             | "/api/v1/sync/grants"
             | "/api/v1/sync/grants/claim",
         )
-        | ("PUT", "/api/v1/accounts/me/recovery_blob") => Account,
+        | (
+            "PUT",
+            "/api/v1/accounts/me/recovery_blob" | "/api/v1/devices/me/nickname",
+        ) => Account,
         ("POST", "/api/v1/blobs/init" | "/api/v1/blobs/finalize")
         | ("PUT", "/api/v1/blobs/{upload_id}/{chunk_idx}")
         | ("GET" | "DELETE", "/api/v1/blobs/{blob_id}")

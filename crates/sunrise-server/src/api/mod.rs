@@ -125,6 +125,7 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
             devices::revoke,
             devices::revoke_by_vault_id,
             devices::reinstate_by_vault_id,
+            devices::rename_nickname,
             devices::push_tokens
         ])
         .mount(kynos::routes![
@@ -460,6 +461,7 @@ mod tests {
             "/api/v1/devices",
             "/api/v1/devices/{device_id}",
             "/api/v1/devices/push-tokens",
+            "/api/v1/devices/me/nickname",
             "/api/v1/pairing/send",
             "/api/v1/pairing/receive",
             "/api/v1/pairing/abort",

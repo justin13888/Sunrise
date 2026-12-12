@@ -101,9 +101,13 @@ struct TaskPlaceRequirementModel {
 
     /// The task's constraints changed under the editor: take them, unless
     /// the user changed the list and it has not been written yet, when the
-    /// list as edited stays and the next save writes it whole.
+    /// list as edited stays and the next save writes it whole. A severity
+    /// picked before any place was added changes no list, so it carries
+    /// across: the next first place is still added at it.
     mutating func rebase(onto task: TaskItem) {
         guard edited == nil else { return }
+        let pending = state.pendingSeverity
         state = placeRequirementNew(constraints: task.schedulingConstraints)
+        state.pendingSeverity = pending
     }
 }

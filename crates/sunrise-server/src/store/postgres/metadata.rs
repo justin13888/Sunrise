@@ -129,6 +129,14 @@ impl MetadataStore for PgStore {
     ) -> Result<Reinstatement, MetadataError> {
         Self::reinstate_devices_by_vault_id(self, account_id, vault_device_id, caller).await
     }
+    async fn rename_device(
+        &self,
+        account_id: &str,
+        device_pub_s: &str,
+        nickname: &str,
+    ) -> Result<usize, MetadataError> {
+        Self::rename_device(self, account_id, device_pub_s, nickname).await
+    }
     async fn touch_device(&self, device_id: &str, now_ms: u64) -> Result<(), MetadataError> {
         Self::touch_device(self, device_id, now_ms).await
     }

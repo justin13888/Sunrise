@@ -460,6 +460,39 @@ impl Store {
         Ok(outcome)
     }
 
+    /// Set the nickname of every active row on this account that carries
+    /// `device_pub_s`, and return how many changed.
+    ///
+    /// Keyed on the signing key rather than one relay row id, for the reason
+    /// [`Self::revoke_devices_by_vault_id`] names every row of a vault id: a
+    /// device registering again is a second row rather than an error, and
+    /// every one of those rows is the device being renamed. The key rather
+    /// than the vault id, because a device that registered without a vault id
+    /// still has one, and only the holder of its private half can sign as it.
+    ///
+    /// Revoked rows keep the name they were revoked under: the account's
+    /// device list then shows a revoked device as the user knew it.
+    ///
+    /// Returns [`StoreError::NotFound`] when no active row on this account
+    /// carries the key.
+    pub fn rename_device(
+        &self,
+        account_id: &str,
+        device_pub_s: &str,
+        nickname: &str,
+    ) -> Result<usize, StoreError> {
+        let conn = self.tx("store.rename_device");
+        let changed = conn.execute(
+            "UPDATE devices SET nickname = ?3 \
+             WHERE account_id = ?1 AND device_pub_s = ?2 AND revoked = 0",
+            params![account_id, device_pub_s, nickname],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(changed)
+    }
+
     /// Record the last time a device made an authenticated request.
     pub fn touch_device(&self, device_id: &str, now_ms: u64) -> Result<(), StoreError> {
         let conn = self.tx("store.touch_device");
