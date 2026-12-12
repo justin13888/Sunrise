@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Lint the `sunrise-server` chart, render it, and check what it renders.
 
-Four checks, none of which needs a cluster:
+Five checks, none of which needs a cluster:
 
 - `helm lint --strict` over every values file in `examples/`, and the values
   the `helm-kind` job installs;
+- Chart.yaml's `org.opencontainers.image.source` annotation, which `helm push`
+  publishes and GHCR links the chart's package by;
 - each example rendered and validated by `kubeconform` against the Kubernetes
   schemas and the CRD schemas of the Gateway API, Cilium and the Prometheus
   operator, strict, so a misspelt field fails;
@@ -262,6 +264,26 @@ def lint(c: Checks) -> None:
             c.fail(f"helm lint with {example.name}: {done.stdout}{done.stderr}")
         else:
             c.ok(f"helm lint --strict with {example.name}")
+
+
+def chart_metadata(c: Checks) -> None:
+    # `helm push` derives `org.opencontainers.image.source` from `sources[0]`,
+    # a path inside the repository, unless Chart.yaml's annotations set it;
+    # GHCR links the published chart to the repository that annotation names.
+    done = subprocess.run(
+        [c.helm, "show", "chart", str(CHART)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if done.returncode != 0:
+        c.fail(f"helm show chart: {done.stderr.strip()}")
+        return
+    c.expect(
+        "Chart.yaml names the repository as the OCI image source",
+        done.stdout,
+        ["org.opencontainers.image.source: https://github.com/justin13888/Sunrise\n"],
+    )
 
 
 def kubeconform(c: Checks, binary: str) -> None:
@@ -529,6 +551,7 @@ def main() -> int:
     c = Checks(args.helm)
     try:
         lint(c)
+        chart_metadata(c)
         if not args.no_kubeconform:
             kubeconform(c, args.kubeconform)
         try:
