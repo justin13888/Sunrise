@@ -1395,7 +1395,7 @@ jobs:
       && needs.verify.outputs.dry_run == 'false'
     runs-on: ubuntu-latest
     # Downloads at most two artifacts, runs `changelog.sh` over a full-depth
-    # clone, and makes two `gh` calls. Everything it does is I/O, and the two
+    # clone, and makes three `gh` calls. Everything it does is I/O, and the two
     # unbounded parts are the `fetch-depth: 0` checkout and the upload of the
     # `.dmg`, which is the largest file this workflow produces. 20 leaves room
     # for both to be slow without leaving a tag half-published for six hours.
@@ -1429,6 +1429,7 @@ jobs:
           name: macos-app
       - name: Release notes
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.verify.outputs.version }}
           OWNER: ${{ github.repository_owner }}
@@ -1445,6 +1446,18 @@ jobs:
                    --match "${TRAIN}-v[0-9]*.[0-9]*.[0-9]*" \
                    --match 'v[0-9]*.[0-9]*.[0-9]*' \
                    "${TAG}^" 2>/dev/null || true)
+          # The body is assembled from three parts that `release-notes.py`
+          # fits under GitHub's 125,000-character limit (#1412): the changes,
+          # the artifacts and checksums, and GitHub's own pull-request list.
+          # A range long enough to overflow -- `core-v0.2.0`'s, every commit
+          # since `v0.1.0-rc.1` -- keeps the artifacts whole, cuts the
+          # changelog at an item with a line saying how many commits are not
+          # shown, and links the full comparison instead.
+          if [ -n "$prev" ]; then
+            more_url="https://github.com/${GITHUB_REPOSITORY}/compare/${prev}...${TAG}"
+          else
+            more_url="https://github.com/${GITHUB_REPOSITORY}/commits/${TAG}"
+          fi
           {
             if [ -n "$prev" ]; then
               echo "Changes since [\`${prev}\`](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${prev})."
@@ -1453,6 +1466,19 @@ jobs:
             fi
             echo
             .github/scripts/changelog.sh "$prev" "$TAG"
+          } > CHANGES.md
+          # GitHub's PR and contributor list, fetched here rather than asked
+          # for with `generate_release_notes` on the create call: GitHub
+          # appends that list *after* checking nothing, so a body measured
+          # without it is not the body that is posted. `previous_tag_name` is
+          # the same predecessor the changelog spans, rather than whichever
+          # Release GitHub would pick across the two interleaved trains.
+          # `.github/release.yml` still controls how it groups them.
+          prev_arg=()
+          if [ -n "$prev" ]; then prev_arg=(-f previous_tag_name="$prev"); fi
+          gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="$TAG" "${prev_arg[@]}" --jq .body > GENERATED.md
+          {
             echo '## Artifacts'
             echo
             if [ "$TRAIN" = "core" ]; then
@@ -1515,7 +1541,12 @@ jobs:
             echo '```'
             cat dist/*.sha256
             echo '```'
-          } > NOTES.md
+          } > ARTIFACTS.md
+          .github/scripts/release-notes.py \
+            --changes CHANGES.md \
+            --artifacts ARTIFACTS.md \
+            --generated GENERATED.md \
+            --more-url "$more_url" > NOTES.md
           cat NOTES.md
       - name: Create release
         env:
@@ -1541,15 +1572,15 @@ jobs:
             app)  name="Sunrise app ${VERSION}";  latest=true ;;
           esac
           if [ "$PRERELEASE" = "true" ]; then latest=false; fi
-          # `generate_release_notes` appends GitHub's own PR/contributor list
-          # underneath the body above, which is where the links this workflow
-          # cannot derive from a commit log come from. `.github/release.yml`
-          # controls how it groups them.
+          # No `generate_release_notes`: GitHub's PR/contributor list is
+          # already in NOTES.md (see `Release notes`), and asking for it here
+          # would append it again, past the length `release-notes.py` bounded.
+          # The body goes as a file, not `$(cat NOTES.md)`: one argument is
+          # capped at 131,072 bytes, which multi-byte text can reach first.
           gh api "repos/${GITHUB_REPOSITORY}/releases" \
             -f tag_name="$TAG" \
             -f name="$name" \
-            -f "body=$(cat NOTES.md)" \
-            -F generate_release_notes=true \
+            -F body=@NOTES.md \
             -F prerelease="$PRERELEASE" \
             -f make_latest="$latest" \
             -F draft=false
