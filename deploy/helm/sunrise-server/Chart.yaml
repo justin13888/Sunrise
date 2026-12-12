@@ -8,12 +8,22 @@ type: application
 # `version` and `appVersion` follow the workspace version in the root
 # `Cargo.toml`, which a `core-v*` tag releases: the chart installs the image
 # that release pushed, `ghcr.io/justin13888/sunrise-server:<appVersion>`.
+# `release.yml`'s `chart` job packages both from the tag itself, so a
+# published chart never disagrees with its tag even if these lag; it pushes to
+# `oci://ghcr.io/justin13888/charts/sunrise-server`.
 version: 0.2.0
 appVersion: "0.2.0"
 kubeVersion: ">=1.29.0-0"
 home: https://github.com/justin13888/Sunrise
 sources:
   - https://github.com/justin13888/Sunrise/tree/master/deploy/helm/sunrise-server
+# `helm push` writes `org.opencontainers.image.source` from `sources[0]`, a
+# path inside the repository; GHCR links a package to the repository that
+# annotation names, and expects the repository's own URL. A Chart.yaml
+# annotation overrides the derived one, so the published chart names this
+# repository.
+annotations:
+  org.opencontainers.image.source: https://github.com/justin13888/Sunrise
 keywords:
   - sunrise
   - sync

@@ -9,7 +9,8 @@ name: Release
 #
 #   * **core** -- the Cargo workspace. Its version is `[workspace.package]` in
 #     Cargo.toml, and it ships `binaries` (the CLI and server tarballs) and
-#     `image` (the server container).
+#     `image-build` and `image` (the multi-arch server container), and
+#     `chart` (the Helm chart, as an OCI artifact).
 #   * **app** -- `apps/` and `packages/`. Its version is the root
 #     package.json's, repeated in every app-train manifest and in
 #     `apps/apple/project.yml`'s MARKETING_VERSION (the publish gate in
@@ -341,11 +342,14 @@ jobs:
             timeout: 45
         # Not built here, and deliberately:
         #
-        #   aarch64-unknown-linux-gnu — needs `ubuntu-24.04-arm`, which is free
-        #     only for public repositories; this repo is private, so the runner
-        #     class is a billing decision rather than a code one. Cross-
-        #     compiling instead is not a one-liner: rusqlite's bundled SQLCipher
-        #     is C, so it would need a cross gcc plus an arm64 libssl sysroot.
+        #   aarch64-unknown-linux-gnu — no tarball yet. The `image` job already
+        #     ships the server for linux/arm64, built on `ubuntu-24.04-arm`
+        #     (free, as the repository is public). A tarball leg would be the
+        #     same runner and one more matrix entry; it is left out until an
+        #     arm64 Linux user of the bare CLI asks for one, not for a runner
+        #     or billing reason. Cross-compiling instead is not a one-liner:
+        #     rusqlite's bundled SQLCipher is C, so it would need a cross gcc
+        #     plus an arm64 libssl sysroot.
         #   x86_64-apple-darwin  — no Intel Mac target is claimed by the app.
         #   *-pc-windows-msvc    — no Windows client exists yet.
     steps:
@@ -414,83 +418,262 @@ jobs:
   #     attestation through Sigstore, keylessly. That is the part a consumer
   #     can verify: `gh attestation verify oci://… --repo justin13888/Sunrise`
   #     proves this image came from this workflow at this commit.
+  #
+  # Two jobs, because the image is two architectures and neither is emulated.
+  # QEMU, for a workspace that compiles SQLCipher, ring and zstd from C, would
+  # run the arm64 leg for 30-60 minutes on top of the native one and is the kind
+  # of slow-and-flaky a release path should not have. So `image-build` builds
+  # each platform on a runner of its own architecture (`ubuntu-24.04-arm` is
+  # free, as the repository is public) and pushes it by digest only, untagged;
+  # `image` then writes one multi-arch index over both digests, tags it, and
+  # attests it. A tag therefore never names a half-built image: until `image`
+  # runs, nothing is tagged at all, and a failed leg leaves only unreferenced
+  # digests behind.
   # ---------------------------------------------------------------------
-  image:
-    name: Image (linux/amd64)
+  image-build:
+    name: Image (${{ matrix.platform }})
     needs: verify
     # As with `binaries`: a dry run publishes nothing, so it builds nothing,
     # and the image is the core train's.
     if: needs.verify.outputs.dry_run == 'false' && needs.verify.outputs.train == 'core'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     # The compile inside this image is the same workspace the ubuntu
     # `binaries` leg builds at `--release`, so it starts from that leg's 60.
     # The ten minutes on top are the parts that are not the compile: the
-    # remaining image layers, the registry push, and the Sigstore round trip
-    # the attestation step makes. `cache-from: type=gha` does not shorten the
-    # first tag -- there is nothing in that cache until a run has populated it
-    # -- so this is sized for a cold build, which is the one that will happen.
+    # remaining image layers and the push by digest. `cache-from: type=gha`
+    # does not shorten the first tag -- there is nothing in that cache until a
+    # run has populated it -- so this is sized for a cold build, which is the
+    # one that will happen. Each leg is native, so the arm64 one costs what the
+    # amd64 one does rather than an emulated multiple of it.
     timeout-minutes: 70
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
+    strategy:
+      # Both or neither: `image` refuses to merge an index with a platform
+      # missing, so a leg that keeps running after the other failed would only
+      # spend an hour building a digest nothing tags.
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      # GHCR rejects an uppercase path segment, and `github.repository_owner`
+      # keeps the account's display casing. `platform_slug` names this leg's
+      # cache scope and digest artifact, neither of which may hold a `/`.
+      - name: Image name
+        id: name
+        env:
+          OWNER: ${{ github.repository_owner }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          echo "image=ghcr.io/${OWNER,,}/sunrise-server" >> "$GITHUB_OUTPUT"
+          echo "platform_slug=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
+      # Labels only: the tags are written once, on the merged index, by
+      # `image`. The labels land in each platform's image config, which is
+      # where `docker inspect` reads them.
+      - name: Labels
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051  # v5.10.0
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=raw,value=${{ needs.verify.outputs.version }}
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Lowercases the owner for us — GHCR rejects an uppercase path segment
-      # and `github.repository_owner` preserves the account's display casing.
-      #
-      # `value=` on every `semver` line. By default the action parses the
-      # pushed tag, and `core-v0.2.0` is not a semver string -- only a bare
-      # `v` prefix is stripped -- so it would produce no version tags at all.
-      # `verify` has already removed the train prefix and checked what is left
-      # against Cargo.toml, so its output is the version to tag.
-      - name: Tags and labels
-        id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051  # v5.10.0
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/sunrise-server
-          tags: |
-            type=semver,pattern={{version}},value=${{ needs.verify.outputs.version }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.verify.outputs.version }}
-            type=semver,pattern={{major}},value=${{ needs.verify.outputs.version }},enable=${{ needs.verify.outputs.prerelease == 'false' }}
-            type=raw,value=latest,enable=${{ needs.verify.outputs.prerelease == 'false' }}
-      - name: Build and push
+      # `push-by-digest` pushes the platform's manifest (with its provenance
+      # and SBOM attestation manifests beside it) under no tag, and
+      # `name-canonical` makes the digest output name that exact object.
+      - name: Build and push by digest
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
         with:
           context: .
-          push: true
-          # linux/amd64 only. Adding linux/arm64 means either QEMU emulation —
-          # which for a workspace that compiles SQLCipher, ring and zstd from C
-          # would run 30-60 minutes and is the kind of slow-and-flaky a release
-          # path should not have — or a native `ubuntu-24.04-arm` leg
-          # pushing by digest with a `buildx imagetools create` merge job. The
-          # second is the right answer; it is a billing decision (see the
-          # binaries matrix), not a technical one, so it is left as a note
-          # rather than a job that cannot get a runner.
-          platforms: linux/amd64
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             VERSION=${{ needs.verify.outputs.version }}
             VCS_REF=${{ github.sha }}
           provenance: true
           sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # One scope per platform: two legs writing one scope would evict
+          # each other's layers on every release.
+          cache-from: type=gha,scope=release-${{ steps.name.outputs.platform_slug }}
+          cache-to: type=gha,mode=max,scope=release-${{ steps.name.outputs.platform_slug }}
+      # The digest travels to `image` as an empty file named after it, one
+      # artifact per leg, merged there by pattern. Kept as long as the
+      # `binaries` tarballs: "Re-run failed jobs" on `image` (a Sigstore or
+      # registry flake) reads these artifacts from the original run, and once
+      # they expire it finds no digests and fails before writing the index, and
+      # only "Re-run all jobs" (both legs rebuilt) recovers. releasing.md's
+      # troubleshooting table says the same.
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+          echo "pushed ${DIGEST}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: image-digest-${{ steps.name.outputs.platform_slug }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    name: Image (multi-arch manifest)
+    needs: [verify, image-build]
+    if: needs.verify.outputs.dry_run == 'false' && needs.verify.outputs.train == 'core'
+    runs-on: ubuntu-24.04
+    # No compile: a download of two empty files, one registry write of an
+    # index, one inspect, and the Sigstore round trip the attestation makes.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: image-digest-*
+          merge-multiple: true
+      - name: Image name
+        id: name
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "image=ghcr.io/${OWNER,,}/sunrise-server" >> "$GITHUB_OUTPUT"
+      # `value=` on every `semver` line. By default the action parses the
+      # pushed tag, and `core-v0.2.0` is not a semver string -- only a bare
+      # `v` prefix is stripped -- so it would produce no version tags at all.
+      # `verify` has already removed the train prefix and checked what is left
+      # against Cargo.toml, so its output is the version to tag.
+      - name: Tags
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051  # v5.10.0
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.verify.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.verify.outputs.version }}
+            type=semver,pattern={{major}},value=${{ needs.verify.outputs.version }},enable=${{ needs.verify.outputs.prerelease == 'false' }}
+            type=raw,value=latest,enable=${{ needs.verify.outputs.prerelease == 'false' }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # One index over both platform digests, written under every tag at once.
+      # `imagetools create` copies each source's attestation manifests into the
+      # index, so the per-platform provenance and SBOM survive the merge.
+      - name: Merge and tag
+        id: merge
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          count=$(find . -maxdepth 1 -type f | wc -l)
+          if [ "$count" -ne 2 ]; then
+            echo "::error::expected one digest per platform (2), found ${count}"
+            exit 1
+          fi
+          tags=()
+          while IFS= read -r t; do tags+=(-t "$t"); done \
+            < <(jq -r '.tags[]' <<<"$DOCKER_METADATA_OUTPUT_JSON")
+          sources=()
+          for d in *; do sources+=("${IMAGE}@sha256:${d}"); done
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          digest=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" \
+                     --format '{{json .Manifest}}' | jq -r '.digest')
+          docker buildx imagetools inspect "${IMAGE}:${VERSION}"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+      # The subject is the index, which is what every tag above resolves to, so
+      # `gh attestation verify oci://…:<version>` finds it.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/sunrise-server
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
           push-to-registry: true
+
+  # ---------------------------------------------------------------------
+  # Helm chart → GHCR as an OCI artifact. Core train.
+  #
+  # `deploy/helm/sunrise-server` is packaged with `version` and `appVersion`
+  # both set to the tag's version, so `helm install … --version X` installs
+  # the image `sunrise-server:X` that `image` just tagged. After `image`, never
+  # beside it: a chart published before its image exists installs a pod that
+  # cannot pull. The same `GITHUB_TOKEN` authenticates the push; there is no
+  # stored registry credential here either.
+  # ---------------------------------------------------------------------
+  chart:
+    name: Helm chart
+    needs: [verify, image]
+    if: needs.verify.outputs.dry_run == 'false' && needs.verify.outputs.train == 'core'
+    runs-on: ubuntu-24.04
+    # One pinned download, a `helm package` and a `helm push` of a few
+    # kilobytes.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # The pin `ci.yml`'s `helm-chart` job lints and renders the chart with,
+      # so what is published is what was checked. Move both together.
+      HELM_VERSION: v4.3.3
+      HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install helm
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz linux-amd64/helm
+          install -m 0755 linux-amd64/helm "$bin/helm"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Package
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The schema requires an issuer, a client ID and a hostname, which
+          # no default supplies; the shipped SQLite example does.
+          helm lint --strict deploy/helm/sunrise-server \
+            -f deploy/helm/sunrise-server/examples/sqlite.yaml
+          helm package deploy/helm/sunrise-server \
+            --version "$VERSION" --app-version "$VERSION" \
+            --destination "$RUNNER_TEMP/chart"
+          ls -l "$RUNNER_TEMP/chart"
+      - name: Push
+        env:
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" \
+            | helm registry login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          helm push "$RUNNER_TEMP/chart/sunrise-server-${VERSION}.tgz" "oci://ghcr.io/${OWNER,,}/charts"
 
   # ---------------------------------------------------------------------
   # The macOS app: a Developer ID-signed, notarized, stapled `.dmg`. App
@@ -1186,15 +1369,20 @@ jobs:
   # not exist until the artifacts it advertises do.
   #
   # One job for both trains. A core tag skips `macos-app` and an app tag skips
-  # `binaries` and `image`, so `needs` always contains skipped jobs, and a job
-  # whose `if:` holds no status function is skipped whenever any of its needs
-  # was. Hence `always()`, and then the conditions it would otherwise have
-  # implied, spelled out: `verify` succeeded, and nothing this train ran failed
-  # or was cancelled. A skipped need is the other train's and is not a failure.
+  # `binaries`, `image-build`, `image` and `chart`, so `needs` always contains
+  # skipped jobs, and a job whose `if:` holds no status function is skipped
+  # whenever any of its needs was. Hence `always()`, and then the conditions it
+  # would otherwise have implied, spelled out: `verify` succeeded, and nothing
+  # this train ran failed or was cancelled. A skipped need is the other train's
+  # and is not a failure.
+  #
+  # Every core job is named here, not only the last of each chain: a job
+  # skipped because a job it needs failed reports `skipped`, so naming only
+  # `chart` would read a failed `image-build` as the other train's.
   # ---------------------------------------------------------------------
   release:
     name: GitHub Release
-    needs: [verify, binaries, image, macos-app]
+    needs: [verify, binaries, image-build, image, chart, macos-app]
     # The dry-run clause is stated rather than inferred, because this is the
     # one job whose accidental execution would publish: a dispatch leaves
     # `macos-app` successful and the other two skipped, which every other
@@ -1284,6 +1472,14 @@ jobs:
               echo
               echo '```'
               echo "gh attestation verify oci://ghcr.io/${OWNER,,}/sunrise-server:${VERSION} --repo ${GITHUB_REPOSITORY}"
+              echo '```'
+              echo
+              printf "One multi-arch tag: \`linux/amd64\` and \`linux/arm64\`, each built natively.\n"
+              echo
+              echo '### Helm chart'
+              echo
+              echo '```'
+              echo "helm install sunrise oci://ghcr.io/${OWNER,,}/charts/sunrise-server --version ${VERSION} -f values.yaml"
               echo '```'
               echo
               echo 'See [docs/06-server/self-hosting.md](https://github.com/'"${GITHUB_REPOSITORY}"'/blob/'"${TAG}"'/docs/06-server/self-hosting.md) for configuration.'
