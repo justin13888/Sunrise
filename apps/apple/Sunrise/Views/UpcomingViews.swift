@@ -113,16 +113,24 @@ extension TaskRows {
                         .accessibilityHidden(true)
                     Text(L10n.Unplanned.title)
                     Text("\(model.unplannedTotal)")
-                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
+                // The label colour itself rather than the header's inherited
+                // secondary: at a header's size the iOS audit fails the
+                // secondary for contrast and only nearly passes the palette's
+                // muted. `Color.primary`, not the hierarchical `.primary`,
+                // which a section header resolves to its own dimmed style.
+                .foregroundStyle(Color.primary)
+                // The whole width up to the summary folds the section: on
+                // iOS the header's accessibility element spans the row, so
+                // a press anywhere on it lands on the button.
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityValue(folded ? L10n.Unplanned.collapsed : L10n.Unplanned.expanded)
             .accessibilityHint(L10n.Unplanned.toggleHint)
             .accessibilityIdentifier("unplanned-header")
-            Spacer(minLength: 8)
             if upcoming, planner.target == .noDate, let summary = planner.summary {
                 Text(summary)
                     .font(.caption.weight(.medium))
