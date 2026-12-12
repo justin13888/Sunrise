@@ -64,7 +64,7 @@ the columns, RFC 4180 quoting, `contexts` separated by `;`.
 | `planned_at` | time | When you mean to do it. |
 | `target_at` | time | The soft deadline. |
 | `due_at` | time | The hard deadline. |
-| `done` | boolean | `true` completes the task, `false` reopens a done one. CSV also reads `yes`/`no`, `1`/`0` and `x`. |
+| `done` | boolean | `true` completes the task, `false` reopens a done one. A task cancelled in the app stays cancelled. CSV also reads `yes`/`no`, `1`/`0` and `x`. |
 | `schema` | `1` | Optional. A row that names another version is refused. |
 
 A **time** keeps the kind its spelling says

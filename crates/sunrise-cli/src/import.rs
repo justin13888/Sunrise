@@ -752,8 +752,13 @@ pub fn patch(row: &Row, homes: &Homes, t: &Task) -> TaskPatch {
     p.planned_at = differs(row.planned_at.as_ref(), t.planned_at.as_ref()).map(Some);
     p.target_at = differs(row.target_at.as_ref(), t.target_at.as_ref()).map(Some);
     p.hard_due_at = differs(row.due_at.as_ref(), t.hard_due_at.as_ref()).map(Some);
+    // `done: true` completes only a task that can become done: one cancelled
+    // in the app since is left cancelled, an unchanged field, rather than
+    // a write the engine refuses after the other rows have landed.
     p.state = match (row.done, &t.state) {
-        (Some(true), s) if *s != TaskState::Done => Some(TaskState::Done),
+        (Some(true), s) if *s != TaskState::Done && s.can_transition_to(&TaskState::Done) => {
+            Some(TaskState::Done)
+        }
         (Some(false), TaskState::Done) => Some(TaskState::Todo),
         _ => None,
     };
@@ -1203,6 +1208,15 @@ mod tests {
             patch(&reopen, &Homes::default(), &t).state,
             Some(TaskState::Todo)
         );
+
+        // `done: true` leaves a task cancelled since as it is: the engine
+        // refuses cancelled → done, so writing it would fail the row.
+        t.state = TaskState::Cancelled;
+        let finish = Row {
+            done: Some(true),
+            ..first.clone()
+        };
+        assert!(changed(&patch(&finish, &Homes::default(), &t)).is_empty());
     }
 
     #[test]
