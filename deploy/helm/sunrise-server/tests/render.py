@@ -166,6 +166,17 @@ REFUSED: list[tuple[str, dict, list[str]]] = [
         ["/metrics/port"],
     ),
     (
+        "a ServiceMonitor the network policy admits no scraper for",
+        merge(
+            REQUIRED,
+            {
+                "metrics": {"enabled": True, "serviceMonitor": {"enabled": True}},
+                "networkPolicy": {"cilium": {"enabled": True}},
+            },
+        ),
+        ["/networkPolicy/cilium/metricsFrom"],
+    ),
+    (
         "APNs without its ids",
         merge(REQUIRED, {"push": {"apns": {"enabled": True}}, "secrets": {"apnsKey": "k"}}),
         ["/push/apns/keyId", "/push/apns/teamId"],
@@ -384,6 +395,16 @@ def rendered_properties(c: Checks) -> None:
             '- "sunrise.example.com"',
         ],
         ["/metrics", "kind: Ingress"],
+    )
+    blobs = routes.split("name: t-sunrise-server-blobs", 1)[-1].split("---", 1)[0]
+    c.expect(
+        "blob downloads have their own, longer timeout; uploads stay on the API route",
+        blobs,
+        [
+            "type: PathPrefix\n            value: /api/v1/blobs\n          method: GET\n"
+            "      timeouts:\n        request: 30m",
+        ],
+        ["PUT", "POST"],
     )
     guard = routes.split("name: t-sunrise-server-probe-guard", 1)[-1]
     c.expect("the probe guard forwards nothing", guard, ["queryParams"], ["backendRefs"])

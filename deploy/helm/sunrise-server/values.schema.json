@@ -88,6 +88,7 @@
                     }
                 },
                 "requestTimeout": { "$ref": "#/definitions/duration" },
+                "blobDownloadTimeout": { "$ref": "#/definitions/duration" },
                 "refuseReadinessProbe": { "type": "boolean" }
             }
         },
@@ -439,6 +440,46 @@
             },
             "then": {
                 "properties": { "replicaCount": { "const": 1 } }
+            }
+        },
+        {
+            "description": "With the CiliumNetworkPolicy on, only networkPolicy.cilium.metricsFrom may reach the metrics port, so a ServiceMonitor needs its scraper listed there or it can never scrape.",
+            "if": {
+                "properties": {
+                    "metrics": {
+                        "properties": {
+                            "serviceMonitor": {
+                                "properties": { "enabled": { "const": true } },
+                                "required": ["enabled"]
+                            }
+                        },
+                        "required": ["serviceMonitor"]
+                    },
+                    "networkPolicy": {
+                        "properties": {
+                            "cilium": {
+                                "properties": { "enabled": { "const": true } },
+                                "required": ["enabled"]
+                            }
+                        },
+                        "required": ["cilium"]
+                    }
+                },
+                "required": ["metrics", "networkPolicy"]
+            },
+            "then": {
+                "properties": {
+                    "networkPolicy": {
+                        "properties": {
+                            "cilium": {
+                                "required": ["metricsFrom"],
+                                "properties": {
+                                    "metricsFrom": { "minItems": 1 }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         {

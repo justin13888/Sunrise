@@ -51,6 +51,10 @@ gateway:
   # The request timeout for every API route but the event stream, which has
   # none (`/api/v1/sync/events` is a server-sent event stream that stays open).
   requestTimeout: 60s
+  # The request timeout for attachment downloads (`GET /api/v1/blobs/...`),
+  # each one whole blob of up to 100 MB in a single response. 30m lets a
+  # 100 MB download through at about 0.5 Mbps; `0s` disables it.
+  blobDownloadTimeout: 30m
   # Refuse `GET /api/v1/health?deep=...` at the Gateway, so the readiness
   # check (which touches the database and the blob store) is the kubelet's
   # alone. It needs RegularExpression query matching, which Cilium supports;
@@ -186,7 +190,8 @@ backup:
 networkPolicy:
   cilium:
     enabled: false
-    # Endpoint selectors allowed to scrape, e.g.
+    # Endpoint selectors allowed to scrape. Nothing else reaches the metrics
+    # port, so with a ServiceMonitor this is required. For example:
     #   - matchLabels:
     #       k8s:io.kubernetes.pod.namespace: monitoring
     metricsFrom: []
