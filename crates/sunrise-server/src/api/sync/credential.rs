@@ -267,6 +267,12 @@ pub async fn refresh(
         .verify(&body.token)
         .await
         .map_err(|e| {
+            // An issuer that could not be reached refused nothing: the
+            // replacement bearer is retried as it is, and a `401` here would
+            // be charged against the caller's failed-auth budget.
+            if let crate::auth::AuthError::Transport(cause) = &e {
+                return crate::api::auth::idp_unavailable(cause);
+            }
             // Recoverable: the session keeps the credential it still has.
             tracing::warn!(
                 ev = "srv.sync.refresh_rejected",

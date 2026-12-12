@@ -55,6 +55,39 @@ The Sunrise server validates the token by:
    token carries it, it MUST equal `X-Sunrise-Device`; when it does not, the
    header stands alone. See "Device binding" below.
 
+**When the issuer is down.** An IdP outage must not become a lockout. `OidcVerifier` (`auth/oidc.rs`) and
+its fetcher (`auth/http.rs`) bound what an issuer that is slow or down can do:
+
+- **Deadlines.** Dialling the issuer gives up after 5 s
+  (`auth::http::CONNECT_TIMEOUT`), and one refresh — the discovery document
+  and the JWKS together — after 10 s (`OidcConfig::fetch_timeout`). An issuer
+  that accepts the connection and never answers fails the refresh at the
+  deadline instead of holding requests for as long as the socket stays open.
+- **Single flight.** One refresh runs at a time. A request that finds the
+  cache cold, lapsed, or missing its `kid` while a refresh is running answers
+  from the lapsed key set where that covers its `kid`, and otherwise waits for
+  the running refresh and reads its outcome. It never starts a second fetch.
+- **Stale keys.** A refresh that fails leaves the last good key set in place,
+  and it keeps verifying for an hour past its cache lifetime
+  (`OidcConfig::max_stale_secs`, the one-hour token TTL below, so a token
+  minted just before the outage verifies until it expires). Each failed
+  refresh that falls back on it logs `srv.auth.jwks_stale` at warn. After a
+  failure the issuer is not asked again for 10 s; requests in that window are
+  answered from the stale set. Past the stale window the old keys are no longer
+  trusted, so a key the issuer withdrew does not verify forever behind an
+  outage.
+- **Unknown `kid`.** The refetch an unknown `kid` forces stays limited to one
+  a minute, counted from when a refresh starts, so a failed one throttles the
+  next as well.
+- **`503`, not `401`.** When the issuer cannot be reached and no usable cached
+  key answers for the token, the request is `503 IDP_UNAVAILABLE`, logged as
+  `srv.auth.idp_unavailable`. The bearer was neither accepted nor refused, so
+  the client retries it as it is rather than refreshing it. Only a `401` is
+  charged against the address's failed-auth budget (see Anti-abuse below), so
+  clients retrying through an outage are not locked out with `429` once the
+  issuer is back. `POST /api/v1/sync/session/refresh` answers the same way for
+  a replacement bearer it cannot check.
+
 Configuration gates which verifier runs. `[auth] oidc_issuer` **and**
 `oidc_client_id` together install `OidcVerifier`; with either missing the server
 stays in single-tenant mode behind `NullVerifier`, where every caller maps to
@@ -350,7 +383,7 @@ The user's only "Sunrise password" is the recovery code, and the server never se
 
 ## Anti-abuse
 
-Login itself is delegated to the IdP (rate limits, brute-force lockout, captcha, IP throttling). The relay rate-limits its own REST and sync routes per client address and per device, and counts the `401`s each client address earns: past 20 in five minutes, that address's authenticated requests are refused with `429 RATE_LIMITED` before the bearer is verified, so guessing bearers costs the relay no signature checks. See [`api.md`](./api.md) §Rate limits.
+Login itself is delegated to the IdP (rate limits, brute-force lockout, captcha, IP throttling). The relay rate-limits its own REST and sync routes per client address and per device, and counts the `401`s each client address earns: past 20 in five minutes, that address's authenticated requests are refused with `429 RATE_LIMITED` before the bearer is verified, so guessing bearers costs the relay no signature checks. A `503 IDP_UNAVAILABLE` is not a `401` and is not counted: an issuer outage costs a client nothing against this budget. See [`api.md`](./api.md) §Rate limits.
 
 ## What we explicitly do not build
 
