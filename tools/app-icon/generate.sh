@@ -18,9 +18,11 @@
 #
 # **The accent colour is the design system's, not the icon's.** `AccentColor`
 # is read from `[surface] accent` in `packages/sunrise-ui-tokens/tokens/color/`
-# (light and dark), so the system tint Xcode applies from it (buttons, toggles,
-# selection, every `Color.accentColor`) is the colour the token contrast checks
-# already cover. Re-run this after changing that token.
+# (light and dark), the same colour the iOS app already tints with
+# (`.tint(ThemedColor.accent)`). Only the iOS target sets it as the global
+# accent; the Mac keeps the accent colour its user chose. The token contrast
+# checks pair `accent` with `accent_text`, not with the white a system control
+# may draw on it. Re-run this after changing that token.
 #
 # Requires macOS with the Xcode command line tools (`xcrun swift`). The PNGs
 # are drawn at each pixel size from vectors, not downscaled from one bitmap.

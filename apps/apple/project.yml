@@ -288,9 +288,11 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Sunrise
         # `Sunrise/Assets.xcassets`, written by `tools/app-icon/generate.sh`
         # (#1381) and compiled into both apps through the `Sunrise` source
-        # path. The accent colour is the design tokens' `accent`.
+        # path. No global accent colour here: the Mac keeps the accent colour
+        # its user chose (`accentProminentButton()` in
+        # `Sunrise/Design/Tokens.swift`), and the iOS target alone sets
+        # `AccentColor`.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         # No App Sandbox (ADR-0031). The hardened runtime is a different
@@ -516,7 +518,9 @@ targets:
         # imports.
         PRODUCT_MODULE_NAME: Sunrise
         GENERATE_INFOPLIST_FILE: YES
-        # The same display name and catalog as the macOS target.
+        # The same display name and catalog as the macOS target. Only iOS
+        # sets the global accent colour, the design tokens' `accent`, which
+        # matches the `.tint(ThemedColor.accent)` `SunriseiOSApp` applies.
         INFOPLIST_KEY_CFBundleDisplayName: Sunrise
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
