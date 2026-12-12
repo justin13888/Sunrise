@@ -98,7 +98,8 @@ impl SunriseCore {
     /// [`Self::bootstrap_account`] returned. [`Self::rename_device`] and
     /// [`Self::start_sync`] already send this without being asked; this is
     /// for a caller that wants to know whether the relay heard. Idempotent at
-    /// the relay.
+    /// the relay, and it takes its turn behind any background send still in
+    /// flight, so it cannot be overtaken by an older name.
     ///
     /// # Errors
     ///
@@ -110,6 +111,7 @@ impl SunriseCore {
         bearer: String,
         relay_device_id: String,
     ) -> Result<(), BindingError> {
+        let _turn = self.relay_send.lock().await;
         tell_relay(
             Arc::clone(&self.inner),
             RelayTarget {
@@ -367,13 +369,21 @@ impl SunriseCore {
     /// Fire and forget, and bounded: the result is not reported, because the
     /// next session start sends the name again, and that resend is what
     /// carries a rename made offline to the relay.
+    ///
+    /// Ordered: each send waits for the one before it to answer or time out
+    /// (`relay_send`), and reads the name only once it holds that turn. Every
+    /// send is spawned after the rename it follows was committed, so the last
+    /// one to run reads the latest name, and two quick renames cannot leave
+    /// the relay holding the older one.
     pub(crate) fn announce_nickname(&self) {
         let target = self.relay_target.lock().map_or(None, |guard| guard.clone());
         let (Some(target), Some(bearer)) = (target, self.inner.sync_credential().get()) else {
             return;
         };
         let core = Arc::clone(&self.inner);
+        let send = Arc::clone(&self.relay_send);
         self.rt.spawn(async move {
+            let _turn = send.lock().await;
             let _ = tokio::time::timeout(ANNOUNCE_TIMEOUT, tell_relay(core, target, bearer)).await;
         });
     }

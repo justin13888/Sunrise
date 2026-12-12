@@ -143,3 +143,43 @@ async fn a_session_start_carries_an_offline_rename_to_the_relay() {
     device.shutdown().await;
     relay.abort();
 }
+
+/// Renames made in quick succession during a session leave the relay holding
+/// the last name: the background sends take turns, each reading the name
+/// when its turn comes, so none can land an older name after a newer one.
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_renames_leave_the_relay_holding_the_last_name() {
+    let (url, relay, store) = bound_relay().await;
+    let dir = tempfile::tempdir().expect("vault dir");
+    let (device, relay_device_id) = founding_device(&url, dir.path(), 0x76).await;
+    device
+        .start_sync(
+            url.clone(),
+            Some(BEARER.into()),
+            Some(relay_device_id.clone()),
+        )
+        .expect("the session starts");
+
+    for name in ["First Phone", "Second Phone", "Third Phone"] {
+        device
+            .rename_device(name.into())
+            .await
+            .expect("the vault renames");
+    }
+    // The explicit send waits its turn behind every background send already
+    // queued, and reads the name when it runs.
+    device
+        .rename_relay_device(url.clone(), BEARER.into(), relay_device_id.clone())
+        .await
+        .expect("the relay renames the signing device");
+
+    // Any background send still to run reads the same last name; give them a
+    // bounded while and check the label never moves off it.
+    for _ in 0..20 {
+        assert_eq!(relay_label(&store, &relay_device_id).await, "Third Phone");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    device.shutdown().await;
+    relay.abort();
+}

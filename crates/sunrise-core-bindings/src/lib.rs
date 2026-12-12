@@ -161,6 +161,10 @@ pub struct SunriseCore {
     /// The relay and relay device id [`SunriseCore::start_sync`] last named,
     /// so a rename can tell that relay the new name (#1401).
     relay_target: std::sync::Mutex<Option<account::RelayTarget>>,
+    /// Held across each send of this device's name to the relay, so the
+    /// sends reach it one at a time, each reading the name once it holds the
+    /// turn: the last to run carries the latest name (#1401).
+    relay_send: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -774,6 +778,7 @@ impl SunriseCore {
             undo: sunrise_client_core::history::UndoHistory::new(),
             sync_link: background::SyncLink::new(),
             relay_target: std::sync::Mutex::new(None),
+            relay_send: Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 }
