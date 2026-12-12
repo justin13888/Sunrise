@@ -1041,20 +1041,20 @@ impl Engine {
     /// *authenticated* device and not a value the op chose. Neither this function
     /// nor `apply_device_revoke` checks that, and neither could: the column is
     /// written from `env.device_id`
-    /// (`crates/sunrise-core/src/engine/sync.rs:499#apply_remote_all_unchecked`),
+    /// (`crates/sunrise-core/src/engine/sync.rs:559#apply_remote_all_unchecked`),
     /// and what binds that id to a key lives in the sync path and in
     /// `sunrise-crypto`. Cited rather than assumed, because it is the load-bearing
     /// bound of this whole function and it is enforced in another module:
     ///
-    /// - `crates/sunrise-core/src/engine/sync.rs:294-301#apply_remote_all_unchecked`
+    /// - `crates/sunrise-core/src/engine/sync.rs:354-361#apply_remote_all_unchecked`
     ///   resolves the signing key **by** `env.device_id` — the
     ///   cert stored under that id, or, for a device publishing
     ///   its first cert, [`Self::self_authenticating_signer`].
-    /// - `crates/sunrise-core/src/engine/sync.rs:303-305#apply_remote_all_unchecked`
+    /// - `crates/sunrise-core/src/engine/sync.rs:363-365#apply_remote_all_unchecked`
     ///   verifies the envelope under that key before the op is decrypted or
     ///   applied, and `crates/sunrise-crypto/src/op_envelope/mod.rs#verify_envelope` is
     ///   the check itself: an Ed25519 verify over the envelope's own signed bytes.
-    /// - `crates/sunrise-core/src/engine/sync.rs:570-574#self_authenticating_signer`
+    /// - `crates/sunrise-core/src/engine/sync.rs:630-634#self_authenticating_signer`
     ///   closes the self-authenticating half, refusing a published cert
     ///   whose `body.device_id` is not `env.device_id` — so a device cannot
     ///   present another device's cert and author rows under its id.

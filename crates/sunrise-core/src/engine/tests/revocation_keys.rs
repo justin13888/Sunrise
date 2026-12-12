@@ -599,6 +599,68 @@ fn a_revoked_device_cannot_rotate_a_stream_key() {
     );
 }
 
+/// **A revoked device cannot rename itself** (#1383): a rename re-issues and
+/// publishes this device's cert, and a fresh cert is a pen, so the refusal
+/// `rotate_stream_key` makes holds here too. The device holds `ID_S_priv` --
+/// every engine here is a founder -- so the revocation, not the missing key,
+/// is what refuses it, and the failed command writes no `device.cert` op and
+/// keeps the cert it had.
+#[test]
+fn a_revoked_device_cannot_rename_itself() {
+    let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
+    let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
+    let mut dba = db_root(ROOT);
+    trust(&ea, &mut dba, &eb);
+    let a_id = ea.keychain.device_id();
+    assert!(
+        ea.keychain.can_rotate_identity(),
+        "an identity-holding device"
+    );
+
+    revoke(&ea, &mut dba, &eb, a_id, T0);
+    assert!(ea.is_revoked(dba.conn(), &a_id).unwrap());
+
+    let cert_ops = |db: &Db| -> i64 {
+        db.conn()
+            .query_row(
+                "SELECT count(*) FROM ops WHERE inner_kind = 'device.cert'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let ops = |db: &Db| -> i64 {
+        db.conn()
+            .query_row("SELECT count(*) FROM ops", [], |r| r.get(0))
+            .unwrap()
+    };
+    let cert_ops_before = cert_ops(&dba);
+    let ops_before = ops(&dba);
+    let cert_before = ea.keychain.cert_blob();
+
+    let err = ea
+        .apply(
+            &mut dba,
+            Command::RenameDevice {
+                nickname: "Renamed".into(),
+            },
+        )
+        .expect_err("a revoked device must not publish a fresh cert");
+    assert_invalid(&err, "this device is revoked and cannot rename itself");
+
+    assert_eq!(
+        cert_ops(&dba),
+        cert_ops_before,
+        "no device.cert op was written"
+    );
+    assert_eq!(ops(&dba), ops_before, "and nothing else was either");
+    assert_eq!(
+        ea.keychain.cert_blob(),
+        cert_before,
+        "the device keeps the cert it had"
+    );
+}
+
 /// **The peer-side half: a key a read-bounded device seals to this device is
 /// absorbed and never written under** (issue #280, ADR-0041 §Decision 4).
 ///

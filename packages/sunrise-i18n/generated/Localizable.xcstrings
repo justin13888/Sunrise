@@ -3840,6 +3840,17 @@
         }
       }
     },
+    "apple.devices.name_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        }
+      }
+    },
     "apple.devices.reason_compromised": {
       "extractionState": "manual",
       "localizations": {
@@ -4012,6 +4023,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Removed %1$@ from this account."
+          }
+        }
+      }
+    },
+    "apple.devices.rename_too_long": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That name is too long. Use at most 64 characters."
+          }
+        }
+      }
+    },
+    "apple.devices.rename_unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ was added by pairing. Its name is part of the certificate the device that added it signed, so it cannot be changed here."
           }
         }
       }
@@ -13057,6 +13090,116 @@
           "stringUnit": {
             "state": "translated",
             "value": "Signed in"
+          }
+        }
+      }
+    },
+    "apple.storage.cache": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachment cache"
+          }
+        }
+      }
+    },
+    "apple.storage.cellular": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download attachments on cellular"
+          }
+        }
+      }
+    },
+    "apple.storage.cellular_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular."
+          }
+        }
+      }
+    },
+    "apple.storage.clear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear cache"
+          }
+        }
+      }
+    },
+    "apple.storage.clear_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They download again when you open them. Thumbnails and files not yet uploaded from this device stay."
+          }
+        }
+      }
+    },
+    "apple.storage.clear_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear %1$@ of attachments?"
+          }
+        }
+      }
+    },
+    "apple.storage.limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limit"
+          }
+        }
+      }
+    },
+    "apple.storage.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Storage"
+          }
+        }
+      }
+    },
+    "apple.storage.usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ of %2$@"
+          }
+        }
+      }
+    },
+    "apple.storage.usage_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty · %1$@ limit"
           }
         }
       }

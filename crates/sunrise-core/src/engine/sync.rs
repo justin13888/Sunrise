@@ -149,6 +149,66 @@ impl Engine {
         Ok(())
     }
 
+    /// `Command::RenameDevice`: re-issue this device's own cert under
+    /// `nickname` and publish it.
+    ///
+    /// The publish is the same `device.cert` op [`Self::publish_device_cert`]
+    /// emits at open. A replica applying it upserts the device's row, name
+    /// included, so the rename reaches every device list by sync with no op
+    /// family of its own. The cert is recorded and published in one
+    /// transaction and held in memory only once that commits.
+    ///
+    /// # Errors
+    /// [`EngineError::Invalid`] for a name a cert cannot carry, on a device
+    /// that holds no `ID_S_priv` and so cannot sign its own cert, and on a
+    /// device this replica calls revoked; nothing is written for any of them.
+    /// Storage failures otherwise.
+    pub(super) fn rename_this_device(
+        &self,
+        db: &mut Db,
+        nickname: &str,
+    ) -> Result<CommandResult, EngineError> {
+        let nickname = crate::keychain::check_nickname(nickname).map_err(EngineError::Invalid)?;
+        if !self.keychain.can_rotate_identity() {
+            return Err(EngineError::Invalid(
+                "only a device holding the account identity can rename itself; \
+                 this device's certificate was issued by the device that paired it"
+                    .into(),
+            ));
+        }
+        let now_ms = self.clock.now_ms();
+        let me = self.keychain.device_id();
+        let cert = self
+            .keychain
+            .issue_own_cert(&nickname, now_ms)
+            .map_err(|e| EngineError::Invalid(e.to_string()))?;
+        let mut refused = false;
+        let mut seq = 0u64;
+        db.with_tx(|tx| -> rusqlite::Result<()> {
+            // The rule `rotate_stream_key` gives: a device its own replica
+            // calls revoked holds no pen, and a fresh cert is a pen.
+            if self.is_revoked(tx, &me)? {
+                refused = true;
+                return Ok(());
+            }
+            self.keychain.record_own_cert(tx, &cert, &nickname)?;
+            seq = self.next_seq_tx(tx, &META_STREAM)?;
+            self.emit_control_op(tx, &InnerOp::DeviceCertPublish(cert.clone()), now_ms, None)
+        })?;
+        if refused {
+            return Err(EngineError::Invalid(
+                "this device is revoked and cannot rename itself".into(),
+            ));
+        }
+        self.keychain.adopt_own_cert(cert);
+        Ok(CommandResult::new(
+            EntityRef::new(sunrise_id::EntityKind::Device, me),
+            None,
+            [0u8; 16],
+            seq,
+        ))
+    }
+
     /// Apply a remote op envelope: idempotent, and merged field by field
     /// (ADR-0044; see `merge`).
     ///
@@ -1130,9 +1190,14 @@ impl Engine {
                 // next -- but swallowing the error would leave the gap open
                 // with nothing said, which is the failure mode this arm's own
                 // comment above warns about. So it is logged and the cert
-                // stands. Nothing retries it: `publish_device_cert` is guarded
-                // once per vault, so a replica applies a given device's cert
-                // once and this runs once. What does recover the device is the
+                // stands. Nothing schedules a retry: `publish_device_cert` is
+                // guarded once per vault, but a device that renames itself
+                // (`RenameDevice`) publishes a fresh cert that every replica
+                // applies, so this runs again for each rename. That rerun is
+                // harmless because the backfill is idempotent -- it skips every
+                // `(stream, epoch)` already sealed to the device -- and it
+                // closes whatever gap the earlier run left, but no replica can
+                // count on a rename arriving. What does recover the device is the
                 // next rotation of the affected stream -- `emit_key_envelopes`
                 // seals a fresh epoch to every unrevoked device -- so it regains
                 // access to new content and not to the epoch it missed. Another

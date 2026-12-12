@@ -52,6 +52,18 @@ final class AttachmentCacheModel {
         ByteCountFormatStyle(style: .file).format(Int64(clamping: bytes))
     }
 
+    /// The cache row's value: "120 MB of 1 GB", or "Empty · 1 GB limit" when
+    /// it holds nothing, where "Zero KB of 1 GB" read as a unit to puzzle over
+    /// rather than an empty cache.
+    static func usage(used: UInt64, limit: UInt64) -> String {
+        used == 0
+            ? L10n.Storage.usageEmpty(limit: format(limit))
+            : L10n.Storage.usage(used: format(used), limit: format(limit))
+    }
+
+    /// ``usage(used:limit:)`` for what this model last read.
+    var usage: String { Self.usage(used: usedBytes, limit: limitBytes) }
+
     func refresh() async {
         do {
             let usage = try await bridge.attachmentCacheUsage()

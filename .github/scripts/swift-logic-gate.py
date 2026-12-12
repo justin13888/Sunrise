@@ -110,6 +110,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Calendar/DayScheduleModel.swift": SEAM,
     "apps/apple/Sunrise/Core/ChangeFeed.swift": SEAM,
     "apps/apple/Sunrise/Core/CoreBridge+Attachments.swift": SEAM,
+    "apps/apple/Sunrise/Core/CoreBridge+DeviceName.swift": SEAM,
     "apps/apple/Sunrise/Core/CoreBridge+Planner.swift": SEAM,
     "apps/apple/Sunrise/Core/CoreBridge+Places.swift": SEAM,
     "apps/apple/Sunrise/Core/CoreBridge+Repair.swift": SEAM,

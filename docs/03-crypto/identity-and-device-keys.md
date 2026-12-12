@@ -125,6 +125,17 @@ Verification of a device's authority to act as part of an identity requires:
 
 The DeviceCert is published as a `device_cert` op in the user's vault-meta log (a per-identity log distinct from any Stream).
 
+**The nickname is the client's, and a rename is a re-issue.** A founding or
+recovering vault signs its own cert under the name its client passes
+(`CoreConfig::device_nickname`; the Apple apps pass the computer's or phone's
+name), trimmed and cut to 64 bytes, or `sunrise-device` where none is given. A
+paired device carries the name its sponsor signed into the cert it granted.
+`Command::RenameDevice` changes the name on a device that holds `ID_S_priv`: it
+signs itself a new cert with the same keys and publishes it as another
+`device_cert` op, and every replica's device list takes the name from the cert
+it applies last. A device without `ID_S_priv` cannot sign one and is refused.
+The relay keeps the label the device was registered under.
+
 ## Vault root key (per device)
 
 Used to wrap at-rest material on a single device. Computed at unlock and held in process memory only.

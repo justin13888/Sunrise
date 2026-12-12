@@ -181,6 +181,46 @@ extension Platform {
         #endif
     }
 
+    /// What this device is called in the account's device list until the user
+    /// renames it: the computer's name on macOS ("Justin's MacBook Pro"), the
+    /// device's name on iOS.
+    ///
+    /// A name rather than ``deviceName``'s kind of device, because a list of
+    /// three devices that all read "Mac" or "iPhone" tells nobody which one to
+    /// remove. Passed where a vault is created — founding, recovered, or
+    /// joined by pairing — and fitted by ``fittedNickname(_:)`` to what a
+    /// device certificate can carry. Since iOS 16 `UIDevice.name` is the
+    /// model ("iPhone") without an entitlement this app does not hold, which
+    /// is still the right default: the user renames it in Settings.
+    @MainActor
+    static var deviceNickname: String {
+        #if os(macOS)
+        fittedNickname(Host.current().localizedName ?? deviceName)
+        #else
+        fittedNickname(UIDevice.current.name)
+        #endif
+    }
+
+    /// The longest name a device certificate carries, in UTF-8 bytes
+    /// (`sunrise_crypto::MAX_NICKNAME_BYTES`).
+    static let maxNicknameBytes = 64
+
+    /// `name` trimmed and cut to ``maxNicknameBytes`` at a character boundary,
+    /// or `fallback` where nothing is left. A host name the user never typed
+    /// must not fail a pairing for being long.
+    nonisolated static func fittedNickname(_ name: String, fallback: String = "Sunrise device") -> String {
+        var out = ""
+        var bytes = 0
+        for character in name.trimmingCharacters(in: .whitespacesAndNewlines) {
+            let width = String(character).utf8.count
+            guard bytes + width <= maxNicknameBytes else { break }
+            out.append(character)
+            bytes += width
+        }
+        let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? fallback : trimmed
+    }
+
     /// The `platform` string this device is recorded under in the account's
     /// device list.
     ///

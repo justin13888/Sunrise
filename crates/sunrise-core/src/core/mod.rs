@@ -215,12 +215,13 @@ impl Core {
         // Load-or-create the persistent device identity. The keychain takes
         // ownership of the vault root (Core no longer keeps a copy) and supplies
         // the device id + signing key used to seal every op envelope.
-        let keychain = Arc::new(Keychain::open(
+        let keychain = Arc::new(Keychain::open_named(
             &mut db,
             vault_root,
             cfg.clock.as_ref(),
             cfg.rng.as_ref(),
             &identity_seed,
+            cfg.device_nickname.as_deref(),
         )?);
         // The engine reads the reader's zone through the zone a client last
         // reported, ahead of the injected clock's own (time.md §7).
@@ -1186,6 +1187,13 @@ impl Core {
             seed_d,
             self.now_ms(),
         )?)
+    }
+
+    /// This device's name, as its own cert carries it and every replica's
+    /// device list shows it. `Command::RenameDevice` changes it.
+    #[must_use]
+    pub fn device_nickname(&self) -> String {
+        self.engine.keychain().nickname()
     }
 
     /// This device's identity-signed cert (canonical CBOR).

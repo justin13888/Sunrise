@@ -85,7 +85,7 @@ extension SessionModel {
                     relayURL: settings.relayURL.trimmed,
                     bearer: bearer,
                     code: code,
-                    nickname: Platform.deviceName
+                    nickname: Platform.deviceNickname
                 )
                 try await restoreAccount(request, onStep: onStep)
             },

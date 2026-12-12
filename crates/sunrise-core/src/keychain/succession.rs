@@ -579,7 +579,7 @@ impl Keychain {
             .optional()?;
         Ok(row.unwrap_or_else(|| {
             (
-                "sunrise-device".to_string(),
+                super::DEFAULT_DEVICE_NICKNAME.to_string(),
                 std::env::consts::OS.to_string(),
             )
         }))

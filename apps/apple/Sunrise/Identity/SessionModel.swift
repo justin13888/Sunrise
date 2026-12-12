@@ -125,7 +125,8 @@ final class SessionModel {
                 directory: $0,
                 vaultRoot: $1,
                 appVersion: $2,
-                pairedBundle: $3
+                pairedBundle: $3,
+                deviceNickname: Platform.deviceNickname
             )
         }
     ) {
@@ -153,7 +154,8 @@ final class SessionModel {
                 directory: $0,
                 vaultRoot: $1,
                 appVersion: $2,
-                pairedBundle: $3
+                pairedBundle: $3,
+                deviceNickname: Platform.deviceNickname
             )
         }
     ) {
@@ -322,7 +324,6 @@ final class SessionModel {
         let settings = currentSettings()
         let account = self.account
         account.restoreIfUnread()
-        let nickname = Platform.deviceName
         return RecoveryCodeModel { [weak self] in
             guard let bridge = self?.bridge, let store = self?.relayDeviceStore else {
                 throw RecoverySetupError.vaultClosed
@@ -339,7 +340,9 @@ final class SessionModel {
                     relayURL: settings.relayURL.trimmed,
                     bearer: bearer,
                     email: settings.accountEmail.trimmed,
-                    nickname: nickname,
+                    // The name the vault's certificate carries, so the
+                    // relay's label and the device list agree (#1383).
+                    nickname: await bridge.deviceNickname(),
                     termsAcceptedAtMs: await bridge.nowMs()
                 )
             }
@@ -366,7 +369,7 @@ final class SessionModel {
             try await bridge.registerRelayDevice(
                 relayURL: settings.relayURL.trimmed,
                 bearer: bearer,
-                nickname: Platform.deviceName
+                nickname: await bridge.deviceNickname()
             )
         }
     }

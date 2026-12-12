@@ -43,21 +43,24 @@ actor CoreBridge {
     /// ADR-0024 the root no longer implies the key schedule — Stream keys are
     /// random, not derived — so a device handed only a root would open a vault
     /// full of ciphertext it could never read. `nil` everywhere else.
+    /// `deviceNickname` names a founding vault's device (#1383).
     static func open(
         directory: URL,
         vaultRoot: Data,
         appVersion: String,
-        pairedBundle: Data? = nil
+        pairedBundle: Data? = nil,
+        deviceNickname: String? = nil
     ) async throws -> CoreBridge {
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true
         )
-        let core = try await SunriseCore.open(
+        let core = try await SunriseCore.openNamed(
             vaultDir: directory.path(percentEncoded: false),
             vaultRoot: vaultRoot,
             appVersion: appVersion,
-            pairedBundle: pairedBundle
+            pairedBundle: pairedBundle,
+            deviceNickname: deviceNickname
         )
         return await made(core)
     }
@@ -354,14 +357,8 @@ actor CoreBridge {
 
     // MARK: - Pairing
 
-    /// Whether this vault can add a device at all.
-    ///
-    /// False on a vault that was itself added by pairing: since #105 it holds
-    /// the account's public identity and no signing key, so it cannot issue the
-    /// certificate a joining device needs. Ask before offering the button — a
-    /// user who walks eight legs to a failure at the last one has been told the
-    /// wrong thing for seven of them.
-    func canSponsorPairing() -> Bool { core.canSponsorPairing() }
+    // `canSponsorPairing()` is in `CoreBridge+DeviceName.swift`, beside the
+    // rename it shares its answer with.
 
     /// Seal message 1 — this account's identity — into a confirmed pairing.
     ///

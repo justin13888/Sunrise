@@ -98,4 +98,15 @@ struct AttachmentCacheModelTests {
         #expect(model.errorMessage == nil)
         await vault.bridge.shutdown()
     }
+
+    /// An empty cache names its limit rather than a zero with a unit (#1383).
+    @Test
+    func anEmptyCacheShowsItsLimit() {
+        let limit = AttachmentCacheModel.format(1_000_000_000)
+        #expect(AttachmentCacheModel.usage(used: 0, limit: 1_000_000_000) == "Empty · \(limit) limit")
+        let used = AttachmentCacheModel.format(120_000_000)
+        #expect(
+            AttachmentCacheModel.usage(used: 120_000_000, limit: 1_000_000_000) == "\(used) of \(limit)"
+        )
+    }
 }

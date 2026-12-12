@@ -1748,6 +1748,10 @@ mod place;
 #[cfg(test)]
 mod planner;
 
+/// Naming this device, and renaming it (#1383).
+#[cfg(test)]
+mod rename;
+
 /// Sharing a Stream with another account, and opening what it sent.
 #[cfg(test)]
 mod share;

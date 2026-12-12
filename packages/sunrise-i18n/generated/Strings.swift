@@ -74,6 +74,14 @@ enum L10n {
         static func identityKey(device: String) -> String {
             L10n.tr("apple.devices.identity_key", device)
         }
+        /// Name
+        static var nameLabel: String { L10n.tr("apple.devices.name_label") }
+        /// This {device} was added by pairing. Its name is part of the certificate the device that added it signed, so it cannot be changed here.
+        static func renameUnavailable(device: String) -> String {
+            L10n.tr("apple.devices.rename_unavailable", device)
+        }
+        /// That name is too long. Use at most 64 characters.
+        static var renameTooLong: String { L10n.tr("apple.devices.rename_too_long") }
         /// {name} was NOT removed.
         static func gatedTitle(name: String) -> String {
             L10n.tr("apple.devices.gated_title", name)
@@ -2801,6 +2809,35 @@ enum L10n {
     enum Settings {
         /// Settings
         static var title: String { L10n.tr("apple.settings.title") }
+    }
+
+    enum Storage {
+        /// Storage
+        static var title: String { L10n.tr("apple.storage.title") }
+        /// Attachment cache
+        static var cache: String { L10n.tr("apple.storage.cache") }
+        /// {used} of {limit}
+        static func usage(used: String, limit: String) -> String {
+            L10n.tr("apple.storage.usage", used, limit)
+        }
+        /// Empty · {limit} limit
+        static func usageEmpty(limit: String) -> String {
+            L10n.tr("apple.storage.usage_empty", limit)
+        }
+        /// Limit
+        static var limit: String { L10n.tr("apple.storage.limit") }
+        /// Download attachments on cellular
+        static var cellular: String { L10n.tr("apple.storage.cellular") }
+        /// Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular.
+        static var cellularHint: String { L10n.tr("apple.storage.cellular_hint") }
+        /// Clear cache
+        static var clear: String { L10n.tr("apple.storage.clear") }
+        /// Clear {size} of attachments?
+        static func clearTitle(size: String) -> String {
+            L10n.tr("apple.storage.clear_title", size)
+        }
+        /// They download again when you open them. Thumbnails and files not yet uploaded from this device stay.
+        static var clearMessage: String { L10n.tr("apple.storage.clear_message") }
     }
 
     enum Widget {

@@ -178,6 +178,7 @@ use crypto::{
 use device::{
     adopt_granted_device_keys, device_id_from_pub, issue_cert, mint_own_device_keys, DeviceMaterial,
 };
+pub use device::{check_nickname, fit_nickname, DEFAULT_DEVICE_NICKNAME};
 use legacy::{legacy_cert_labels, legacy_derived_stream_key, legacy_stream_set, LEGACY_EPOCH};
 use rows::{
     insert_device_row, insert_identity_row, insert_local_identity_row, insert_stream_key_row,
@@ -807,13 +808,36 @@ impl Keychain {
         rng: &dyn Rng,
         seed: &IdentitySeed,
     ) -> Result<Self, KeychainError> {
+        Self::open_named(db, vault_root, clock, rng, seed, None)
+    }
+
+    /// [`Self::open`], naming this device `nickname` should the open create
+    /// it.
+    ///
+    /// The name reaches the cert only where this device issues its own —
+    /// cases 1 and 3, a founding or recovered vault — fitted by
+    /// [`fit_nickname`], so `None` or a blank name is
+    /// [`DEFAULT_DEVICE_NICKNAME`] and an over-long host name is cut rather
+    /// than refused. A paired device carries the name its sponsor wrote into
+    /// the cert it granted, and an existing vault keeps the name it has.
+    ///
+    /// # Errors
+    /// As [`Self::open`].
+    pub fn open_named(
+        db: &mut Db,
+        vault_root: VaultRootKey,
+        clock: &dyn Clock,
+        rng: &dyn Rng,
+        seed: &IdentitySeed,
+        nickname: Option<&str>,
+    ) -> Result<Self, KeychainError> {
         let local = load_identity_row(db)?;
         let identity_row = load_account_identity_row(db)?;
 
         let kc = match (local, identity_row) {
             (Some(local), Some(row)) => Self::load(vault_root, &local, &row)?,
             (Some(local), None) => Self::adopt_legacy_vault(db, vault_root, clock, rng, &local)?,
-            (None, _) => Self::create(db, vault_root, clock, rng, seed)?,
+            (None, _) => Self::create(db, vault_root, clock, rng, seed, nickname)?,
         };
         kc.load_cache(db)?;
         Ok(kc)
@@ -984,6 +1008,7 @@ impl Keychain {
         clock: &dyn Clock,
         rng: &dyn Rng,
         seed: &IdentitySeed,
+        nickname: Option<&str>,
     ) -> Result<Self, KeychainError> {
         let now_ms = clock.now_ms();
         let existing = load_account_identity_row(db)?;
@@ -1016,7 +1041,7 @@ impl Keychain {
             // the device it is replacing is gone rather than superseded. See
             // `docs/03-crypto/key-rotation.md` §Device key rotation.
             IdentitySeed::Own | IdentitySeed::Recovered(_) => {
-                mint_own_device_keys(&identity, rng, now_ms)?
+                mint_own_device_keys(&identity, rng, now_ms, nickname)?
             }
         };
 

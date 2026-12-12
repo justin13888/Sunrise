@@ -180,6 +180,9 @@ impl SunriseCore {
     /// It defaults to `None`, so every existing Swift call site keeps
     /// compiling and keeps meaning what it meant.
     ///
+    /// A vault this creates names its device with the core's placeholder;
+    /// [`Self::open_named`] passes the client's name instead.
+    ///
     /// # Errors
     ///
     /// For a vault that will not open, the `Vault…` variant naming why:
@@ -198,6 +201,30 @@ impl SunriseCore {
         app_version: String,
         paired_bundle: Option<Vec<u8>>,
     ) -> Result<Arc<Self>, BindingError> {
+        Self::open_named(vault_dir, vault_root, app_version, paired_bundle, None).await
+    }
+
+    /// [`Self::open`], naming this device `device_nickname` should the open
+    /// create its vault.
+    ///
+    /// The name is the computer's or phone's, which only the client knows. It
+    /// reaches the cert only where this device issues its own — a founding
+    /// vault — and is fitted to what a cert can carry: trimmed, cut to 64
+    /// bytes, and the core's placeholder where blank or `None`. A vault that
+    /// already exists keeps its name, which [`Self::rename_device`] changes,
+    /// and a paired device carries the one its sponsor certified.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`].
+    #[uniffi::constructor(default(paired_bundle = None, device_nickname = None))]
+    pub async fn open_named(
+        vault_dir: String,
+        vault_root: Vec<u8>,
+        app_version: String,
+        paired_bundle: Option<Vec<u8>>,
+        device_nickname: Option<String>,
+    ) -> Result<Arc<Self>, BindingError> {
         let root = vault_root_bytes(&vault_root)?;
         let paired = match paired_bundle {
             Some(bytes) => Some(Box::new(
@@ -206,7 +233,10 @@ impl SunriseCore {
             )),
             None => None,
         };
-        let cfg = CoreConfig::production(PathBuf::from(vault_dir), app_version);
+        let cfg = CoreConfig {
+            device_nickname,
+            ..CoreConfig::production(PathBuf::from(vault_dir), app_version)
+        };
         let core = Core::open(
             cfg,
             Unlock::DevicePaired {
