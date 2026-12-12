@@ -510,7 +510,12 @@ jobs:
           cache-from: type=gha,scope=release-${{ steps.name.outputs.platform_slug }}
           cache-to: type=gha,mode=max,scope=release-${{ steps.name.outputs.platform_slug }}
       # The digest travels to `image` as an empty file named after it, one
-      # artifact per leg, merged there by pattern.
+      # artifact per leg, merged there by pattern. Kept as long as the
+      # `binaries` tarballs: "Re-run failed jobs" on `image` (a Sigstore or
+      # registry flake) reads these artifacts from the original run, and once
+      # they expire it finds no digests and fails before writing the index, and
+      # only "Re-run all jobs" (both legs rebuilt) recovers. releasing.md's
+      # troubleshooting table says the same.
       - name: Record the digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -524,7 +529,7 @@ jobs:
           name: image-digest-${{ steps.name.outputs.platform_slug }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   image:
     name: Image (multi-arch manifest)

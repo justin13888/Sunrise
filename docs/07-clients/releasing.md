@@ -44,7 +44,7 @@ protocol surfaces do.
 
 | Train | Version lives in | Tag | What the tag ships |
 |---|---|---|---|
-| core | `[workspace.package] version` in the root `Cargo.toml` | `core-vX.Y.Z`, `core-vX.Y.Z-rc.N` | the CLI and server tarballs, the `sunrise-server` image |
+| core | `[workspace.package] version` in the root `Cargo.toml` | `core-vX.Y.Z`, `core-vX.Y.Z-rc.N` | the CLI and server tarballs (`binaries`), the multi-arch `sunrise-server` image for `linux/amd64` and `linux/arm64` (`image-build`, then `image`), the Helm chart at `oci://ghcr.io/justin13888/charts/sunrise-server` (`chart`) |
 | app | `version` in the root `package.json` | `app-vX.Y.Z`, `app-vX.Y.Z-rc.N` | this runbook's `.dmg` and update feed, the iOS upload, the web deployment |
 
 To cut a core release, bump `Cargo.toml`, merge, then tag the merge commit:
@@ -552,8 +552,8 @@ Actions → **Release** → *Run workflow* → tick **`unsigned_macos_dmg`**.
 That builds the xcframework, archives, packages
 `sunrise-<version>-aarch64-apple-darwin-UNSIGNED.dmg`, checksums it and
 uploads it as a workflow artifact. It creates no tag, no Release and no
-registry push — `verify` marks the run as a dry run and the `binaries`, `image`
-and `release` jobs skip.
+registry push — `verify` marks the run as a dry run and the `binaries`,
+`image-build`, `image`, `chart` and `release` jobs skip.
 
 What it does **not** exercise, and cannot: the keychain import, the
 provisioning profile (the dry run archives `CODE_SIGNING_ALLOWED=NO`, which
@@ -591,7 +591,8 @@ correct behaviour and it is why the file name says `UNSIGNED`.
 | notarytool status `Invalid`, log says `The executable does not have the hardened runtime enabled` | `ENABLE_HARDENED_RUNTIME: YES` is missing from `apps/apple/project.yml`'s `settings.base`, or a target overrode it back to `NO`. |
 | notarytool status `Invalid`, log says `The signature does not include a secure timestamp` | `--timestamp` did not reach `codesign`, usually because `OTHER_CODE_SIGN_FLAGS` was overridden elsewhere. |
 | `stapler` fails with `Error 65` | The submission is notarized but Apple's ticket has not propagated yet. It is a retry, not a rebuild. |
-| A core tag pushed an image to GHCR but created no Release | A `binaries` leg failed after `image` had already pushed. `release` runs only when nothing its train ran failed, so it did not — which is the intended failure mode: no Release is better than one advertising an artifact that does not exist. Fix the cause and re-run the failed jobs; `release` runs on the same tag. An app tag cannot reach this state: it pushes no image. |
+| A core tag pushed an image to GHCR but created no Release | A `binaries` leg or the `chart` job failed after `image` had already pushed. `release` runs only when nothing its train ran failed, so it did not — which is the intended failure mode: no Release is better than one advertising an artifact that does not exist. Fix the cause and re-run the failed jobs; `release` runs on the same tag. An app tag cannot reach this state: it pushes no image. |
+| A core tag created no image tag, and the run shows a failed `image-build` leg or `image` | An `image-build` leg failed, so nothing was tagged and the other leg's digest is unreferenced, or `image` failed after both legs pushed (a registry or Sigstore flake). Fix the cause and **Re-run failed jobs**: a re-run of `image` alone reads the legs' digest artifacts from the original run. Those are kept for 7 days; after that `image` finds no digests and fails before writing the index, and only **Re-run all jobs** recovers, rebuilding both legs. |
 | A published Release has the tarballs but no `.dmg` | Expected for a `core-v*` release, which ships the CLI, the server and the image. The `.dmg` is on the `app-v*` releases. |
 | `The update feed resolves to a core release` | Somebody marked a `core-v*` release as `latest` by hand, so `SUFeedURL` finds no `appcast.xml` and no installed copy is offered anything. Mark the newest stable `app-v*` release as latest, then re-run `appcast`. |
 | `The app cannot verify the update feed it ships with` | `SUPublicEDKey` is empty in `apps/apple/project.yml` while `SPARKLE_ED_PRIVATE_KEY` exists. The pair is created in one sitting; do step 3 of [`SPARKLE_ED_PRIVATE_KEY`](#sparkle_ed_private_key) and re-push the tag. |
