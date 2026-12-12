@@ -3,7 +3,8 @@
 
 Four checks, none of which needs a cluster:
 
-- `helm lint --strict` over every values file in `examples/`;
+- `helm lint --strict` over every values file in `examples/`, and the values
+  the `helm-kind` job installs;
 - each example rendered and validated by `kubeconform` against the Kubernetes
   schemas and the CRD schemas of the Gateway API, Cilium and the Prometheus
   operator, strict, so a misspelt field fails;
@@ -35,7 +36,8 @@ import sys
 import tempfile
 
 CHART = pathlib.Path(__file__).resolve().parent.parent
-EXAMPLES = sorted((CHART / "examples").glob("*.yaml"))
+# The shipped examples, and the values the `helm-kind` job installs.
+EXAMPLES = sorted((CHART / "examples").glob("*.yaml")) + [CHART / "tests" / "kind-values.yaml"]
 
 # CRD schemas, pinned to one commit of the catalogue so a run is repeatable.
 CRD_SCHEMAS = (

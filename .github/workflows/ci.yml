@@ -1919,6 +1919,198 @@ jobs:
         # asserts every claim from client containers with their own addresses.
         run: python3 deploy/test/run.py --server target/debug/sunrise-server
 
+  helm-chart:
+    name: Helm chart
+    runs-on: ubuntu-24.04
+    # Two pinned downloads, then `helm lint`, about forty `helm template`
+    # runs and `kubeconform` over three renders. No cluster and no build, so
+    # it runs on a pull request as well: a chart that does not render is a
+    # gate failure, not a test result.
+    timeout-minutes: 10
+    env:
+      HELM_VERSION: v4.3.3
+      HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+      KUBECONFORM_VERSION: v0.8.0
+      KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install helm and kubeconform
+        # Release binaries checked against the sha256 each project publishes,
+        # rather than whatever version the runner image carries this month.
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz linux-amd64/helm
+          install -m 0755 linux-amd64/helm "$bin/helm"
+          curl -fsSL --retry 3 -o kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
+          tar -xzf kubeconform.tgz kubeconform
+          install -m 0755 kubeconform "$bin/kubeconform"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Lint, render, validate and refuse
+        # `helm lint --strict` and `kubeconform -strict` over every example;
+        # the properties the chart promises, read from what it renders; and
+        # every contradictory or missing value refused by values.schema.json
+        # with a message naming it. The script's docstring lists them.
+        timeout-minutes: 5
+        run: python3 deploy/helm/sunrise-server/tests/render.py
+
+  helm-kind:
+    name: Helm chart on kind
+    runs-on: ubuntu-24.04
+    # Not observed on a runner yet. One debug build of `sunrise-server` on the
+    # shared warm cache (`deploy-test`'s figures: under a minute warm, ~4m
+    # cold), a kind cluster (about a minute), then an install and checks that
+    # finish in two or three. Each step below carries its own bound.
+    timeout-minutes: 30
+    # Off the pull-request path (#1117), with `deploy-test`'s condition.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    env:
+      HELM_VERSION: v4.3.3
+      HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      GATEWAY_API_VERSION: v1.7.0
+      GATEWAY_API_SHA256: 4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1
+      RELEASE: sunrise-server
+      NAMESPACE: sunrise
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+        with:
+          # A reader of the `rust` gate's entry, for the reason
+          # `openapi-current` gives.
+          shared-key: rust
+          save-if: false
+      - name: Install helm and kind
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz linux-amd64/helm
+          install -m 0755 linux-amd64/helm "$bin/helm"
+          curl -fsSL --retry 3 -o kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  kind" | sha256sum -c -
+          install -m 0755 kind "$bin/kind"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Build the relay
+        timeout-minutes: 15
+        run: cargo build -q -p sunrise-server --bin sunrise-server
+      - name: Package it as an image
+        # The release image's runtime stage around the binary just built:
+        # the same uid and gid, working directory and entrypoint. Ubuntu
+        # 24.04 rather than the release image's Debian, because the binary
+        # links the runner's glibc. The release image itself is built and
+        # health-checked by docker-image.yml; this job tests the chart.
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          ctx="$RUNNER_TEMP/image"
+          mkdir -p "$ctx"
+          cp target/debug/sunrise-server "$ctx/"
+          cat > "$ctx/Dockerfile" <<'EOF'
+          FROM ubuntu:24.04
+          RUN apt-get update \
+              && apt-get install --no-install-recommends -y ca-certificates libssl3t64 tzdata \
+              && rm -rf /var/lib/apt/lists/*
+          RUN groupadd --system --gid 10001 sunrise \
+              && useradd --system --uid 10001 --gid sunrise --home-dir /var/lib/sunrise \
+                  --shell /usr/sbin/nologin sunrise \
+              && install -d -o sunrise -g sunrise -m 0750 /var/lib/sunrise
+          COPY sunrise-server /usr/local/bin/sunrise-server
+          USER sunrise:sunrise
+          WORKDIR /var/lib/sunrise
+          ENTRYPOINT ["/usr/local/bin/sunrise-server"]
+          EOF
+          docker build -q -t sunrise-server:ci "$ctx"
+      - name: Start a kind cluster with the Gateway API CRDs
+        # kind has no Gateway controller, so the routes are accepted by the
+        # API server and served by nothing; the checks below reach the
+        # relay through a port-forward instead.
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          kind create cluster --name sunrise --wait 180s
+          kind load docker-image sunrise-server:ci --name sunrise
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gateway-api.yaml" \
+            "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml"
+          echo "${GATEWAY_API_SHA256}  $RUNNER_TEMP/gateway-api.yaml" | sha256sum -c -
+          kubectl apply --server-side -f "$RUNNER_TEMP/gateway-api.yaml"
+          kubectl wait --for=condition=Established --timeout=60s crd/httproutes.gateway.networking.k8s.io
+      - name: Install the chart and wait for Ready
+        # `--wait` returns once the Deployment's pod passes its readiness
+        # probe, `GET /api/v1/health?deep=1`: the encrypted database opened
+        # under the key from the chart's Secret (mode 0440 under fsGroup),
+        # and the data volume writable as uid 10001 on a read-only root.
+        timeout-minutes: 8
+        run: |
+          helm install "$RELEASE" deploy/helm/sunrise-server \
+            --namespace "$NAMESPACE" --create-namespace \
+            -f deploy/helm/sunrise-server/tests/kind-values.yaml \
+            --wait --timeout 6m
+      - name: Probe health, readiness, meta and metrics through a port-forward
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          kubectl -n "$NAMESPACE" port-forward "svc/$RELEASE" 18443:8443 > "$RUNNER_TEMP/pf-api.log" 2>&1 &
+          kubectl -n "$NAMESPACE" port-forward "svc/$RELEASE-metrics" 19464:9464 > "$RUNNER_TEMP/pf-metrics.log" 2>&1 &
+          api=http://127.0.0.1:18443
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors "$api/api/v1/health"
+          echo
+          curl -fsS "$api/api/v1/health?deep=1"
+          echo
+          curl -fsS "$api/api/v1/meta" | tee "$RUNNER_TEMP/meta.json"
+          echo
+          jq -e '.oidc_issuer == "https://issuer.invalid" and .oidc_client_id == "sunrise-ci"' "$RUNNER_TEMP/meta.json" > /dev/null \
+            || { echo "::error::/api/v1/meta does not publish the configured issuer and client id"; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$api/metrics")
+          if [[ "$code" != 404 ]]; then
+            echo "::error::/metrics answered $code on the API port, not 404"
+            exit 1
+          fi
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o "$RUNNER_TEMP/metrics.txt" http://127.0.0.1:19464/metrics
+          head -n 5 "$RUNNER_TEMP/metrics.txt"
+      - name: Run the backup job once
+        # The CronJob's own template, now: `admin backup` beside the running
+        # relay, on its node, into the backup volume.
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          kubectl -n "$NAMESPACE" create job backup-now --from="cronjob/$RELEASE-backup"
+          kubectl -n "$NAMESPACE" wait --for=condition=complete --timeout=180s job/backup-now
+          kubectl -n "$NAMESPACE" logs job/backup-now
+      - name: Restart the relay on the same volume
+        # `Recreate` stops the old pod, releasing the data directory's lock,
+        # before the new one opens the database.
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          kubectl -n "$NAMESPACE" rollout restart "deployment/$RELEASE"
+          kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=180s
+      - name: Show the cluster state
+        if: failure()
+        timeout-minutes: 2
+        run: |
+          kubectl -n "$NAMESPACE" get all,pvc,httproute -o wide || true
+          kubectl -n "$NAMESPACE" describe pods || true
+          kubectl -n "$NAMESPACE" logs --all-containers --prefix --tail=200 -l app.kubernetes.io/instance="$RELEASE" || true
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp || true
+
   postgres:
     name: Postgres backend
     runs-on: ubuntu-latest
