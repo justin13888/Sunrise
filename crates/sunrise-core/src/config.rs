@@ -371,6 +371,13 @@ pub struct CoreConfig {
     /// Sync configuration. `None` = offline mode (no driver task spawned;
     /// current single-device behavior).
     pub sync: Option<crate::sync_driver::SyncConfig>,
+    /// What to name this device should the open create its vault: the
+    /// computer's or phone's name, which the client knows and the core does
+    /// not. Read only by a founding or recovering open, and fitted to what a
+    /// cert can carry (`keychain::fit_nickname`); `None` is
+    /// `keychain::DEFAULT_DEVICE_NICKNAME`. An existing vault keeps its name,
+    /// which `Command::RenameDevice` changes.
+    pub device_nickname: Option<String>,
 }
 
 impl std::fmt::Debug for CoreConfig {
@@ -394,6 +401,7 @@ impl CoreConfig {
             rng: Arc::new(SystemRng),
             app: app.into(),
             sync: None,
+            device_nickname: None,
         }
     }
 
@@ -414,6 +422,7 @@ impl CoreConfig {
             rng,
             app: app.into(),
             sync: None,
+            device_nickname: None,
         }
     }
 }

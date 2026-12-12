@@ -464,6 +464,8 @@ impl Engine {
         result
     }
 
+    // One arm per command and nothing else: its length is the command set's.
+    #[allow(clippy::too_many_lines)]
     fn dispatch(&self, db: &mut Db, cmd: Command) -> Result<CommandResult, EngineError> {
         match cmd {
             Command::CreateTask(d) => self.create_task(db, d),
@@ -532,6 +534,7 @@ impl Engine {
                 self.revoke_device(db, device_id, reason)
             }
             Command::WithdrawRevocation { device_id } => self.withdraw_revocation(db, device_id),
+            Command::RenameDevice { nickname } => self.rename_this_device(db, &nickname),
             Command::RotateIdentity { keep_recovery_code } => {
                 let out = if keep_recovery_code {
                     self.rotate_identity(db, None, true)?

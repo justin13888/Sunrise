@@ -15,13 +15,59 @@
 //! key at all and adopts the cert its sponsor issued
 //! ([`adopt_granted_device_keys`]). [`DeviceMaterial`] is what both produce.
 
-use super::{Identity, KeychainError};
+use super::{Identity, Keychain, KeychainError};
 use crate::config::Rng;
+use rusqlite::params;
 use sunrise_crypto::{
     derive_key, DeviceCert, DeviceCertInner, DeviceDhKeyPair, DeviceSigningKeyPair,
+    MAX_NICKNAME_BYTES,
 };
 use sunrise_pairing::PairingPayload;
 use zeroize::Zeroize;
+
+/// The name a device carries when its client named none: a vault opened by a
+/// caller that passed no nickname, and the fail-open label of a device with no
+/// `devices` row (`Keychain::device_labels_tx`).
+pub const DEFAULT_DEVICE_NICKNAME: &str = "sunrise-device";
+
+/// The nickname a cert can carry for `raw`: trimmed, cut to
+/// [`MAX_NICKNAME_BYTES`] at a character boundary, and
+/// [`DEFAULT_DEVICE_NICKNAME`] where nothing is left.
+///
+/// For a name the client derived rather than one the user typed — a host name
+/// longer than a cert allows must not fail the vault's creation. A name the
+/// user types is checked by [`check_nickname`] instead, which refuses rather
+/// than cuts.
+#[must_use]
+pub fn fit_nickname(raw: Option<&str>) -> String {
+    let trimmed = raw.map(str::trim).unwrap_or_default();
+    if trimmed.is_empty() {
+        return DEFAULT_DEVICE_NICKNAME.to_string();
+    }
+    let mut end = trimmed.len().min(MAX_NICKNAME_BYTES);
+    while !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    trimmed[..end].trim_end().to_string()
+}
+
+/// A nickname the user typed, trimmed, or why a cert cannot carry it.
+///
+/// # Errors
+/// A message naming the rule when the trimmed name is empty or longer than
+/// [`MAX_NICKNAME_BYTES`] bytes of UTF-8.
+pub fn check_nickname(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("a device name cannot be empty".to_string());
+    }
+    if trimmed.len() > MAX_NICKNAME_BYTES {
+        return Err(format!(
+            "a device name is at most {MAX_NICKNAME_BYTES} bytes of UTF-8"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
 
 /// `device_id = BLAKE3.derive_key("sunrise.device_id.v1", D_S_pub)[..16]`.
 pub(super) fn device_id_from_pub(d_s_pub: &[u8; 32]) -> [u8; 16] {
@@ -166,6 +212,9 @@ pub(super) fn adopt_granted_device_keys(
 /// [`adopt_granted_device_keys`], and split out beside it so the two
 /// answers to "where does this device's cert come from" sit together.
 ///
+/// `nickname` is the client's name for this device, fitted by
+/// [`fit_nickname`]; `None` is [`DEFAULT_DEVICE_NICKNAME`].
+///
 /// # Errors
 /// [`KeychainError::IdentitySigningKeyAbsent`] if this is somehow reached
 /// on an identity that carries only a public half, and
@@ -174,9 +223,10 @@ pub(super) fn mint_own_device_keys(
     identity: &Identity,
     rng: &dyn Rng,
     now_ms: u64,
+    nickname: Option<&str>,
 ) -> Result<DeviceMaterial, KeychainError> {
     let (signing, device_dh, device_id) = mint_device_keys(rng);
-    let nickname = "sunrise-device".to_string();
+    let nickname = fit_nickname(nickname);
     let platform = std::env::consts::OS.to_string();
     let cert_blob = issue_cert(
         identity, device_id, &signing, &device_dh, now_ms, &nickname, &platform,
@@ -189,6 +239,82 @@ pub(super) fn mint_own_device_keys(
         nickname,
         platform,
     })
+}
+
+impl Keychain {
+    /// This device's name, as its own cert carries it.
+    ///
+    /// The cert rather than the `devices` row, because the cert is what every
+    /// peer's row is written from: a name read here is the name the account
+    /// shows. A cert that does not decode, which a loaded vault never holds,
+    /// reads as [`DEFAULT_DEVICE_NICKNAME`].
+    #[must_use]
+    pub fn nickname(&self) -> String {
+        DeviceCert::from_cbor(&self.identity.lock().cert_blob).map_or_else(
+            |_| DEFAULT_DEVICE_NICKNAME.to_string(),
+            |cert| cert.body.nickname,
+        )
+    }
+
+    /// Issue this device a fresh cert of its own under `nickname`.
+    ///
+    /// The same keys, the same platform and the identity in force; only the
+    /// name and `created_at_ms` change. Nothing is written: the caller records
+    /// it with [`Self::record_own_cert`] in the transaction that publishes it,
+    /// and only after that commits [`Self::adopt_own_cert`], so a publish that
+    /// rolls back leaves the old cert in force on disk and in memory alike.
+    ///
+    /// `nickname` is taken as given: [`check_nickname`] is the caller's.
+    ///
+    /// # Errors
+    /// [`KeychainError::IdentitySigningKeyAbsent`] on a device that does not
+    /// hold `ID_S_priv` — one admitted by pairing, whose cert only its sponsor
+    /// could issue — and [`KeychainError::Cert`] for a nickname a cert cannot
+    /// carry.
+    pub fn issue_own_cert(&self, nickname: &str, now_ms: u64) -> Result<Vec<u8>, KeychainError> {
+        let state = self.identity.lock();
+        let platform = DeviceCert::from_cbor(&state.cert_blob).map_or_else(
+            |_| std::env::consts::OS.to_string(),
+            |cert| cert.body.platform,
+        );
+        issue_cert(
+            &state.identity,
+            self.device_id,
+            &self.signing,
+            &self.device_dh,
+            now_ms,
+            nickname,
+            &platform,
+        )
+    }
+
+    /// Write a cert [`Self::issue_own_cert`] issued, and the name it carries,
+    /// to `local_identity` and to this device's `devices` row.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn record_own_cert(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        cert_blob: &[u8],
+        nickname: &str,
+    ) -> rusqlite::Result<()> {
+        tx.execute(
+            "UPDATE local_identity SET cert_blob = ? WHERE id = 1",
+            params![cert_blob],
+        )?;
+        tx.execute(
+            "UPDATE devices SET cert_blob = ?, nickname = ? WHERE device_id = ?",
+            params![cert_blob, nickname, &self.device_id[..]],
+        )?;
+        Ok(())
+    }
+
+    /// Hold `cert_blob` as this device's cert from now on, once the
+    /// transaction that recorded it has committed.
+    pub fn adopt_own_cert(&self, cert_blob: Vec<u8>) {
+        self.identity.lock().cert_blob = cert_blob;
+    }
 }
 
 #[cfg(test)]

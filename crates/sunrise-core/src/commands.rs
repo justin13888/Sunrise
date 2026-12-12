@@ -509,6 +509,24 @@ pub enum Command {
         /// The device whose revocation by this device is withdrawn.
         device_id: EntityRef,
     },
+    /// Rename **this** device.
+    ///
+    /// A device's name lives in its `DeviceCert`, which is signed by the
+    /// account identity, so a rename is a re-issue: this device signs itself
+    /// a new cert with the same keys under `nickname`, records it, and
+    /// publishes it as a `device.cert` op, which every replica's device list
+    /// takes the name from. Only a device holding `ID_S_priv` — the one that
+    /// created the account, or one restored from its recovery code — can
+    /// issue it; elsewhere this is refused with [`crate::EngineError::Invalid`]
+    /// and writes nothing, as it is on a device this replica calls revoked.
+    ///
+    /// `nickname` is trimmed, and refused when empty or longer than
+    /// [`sunrise_crypto::MAX_NICKNAME_BYTES`] bytes. The result names the
+    /// device.
+    RenameDevice {
+        /// The new name.
+        nickname: String,
+    },
     /// Replace the account identity, keeping every current device.
     ///
     /// The user-requested form of what a revocation does as a side effect

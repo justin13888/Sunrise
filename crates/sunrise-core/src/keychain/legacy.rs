@@ -100,7 +100,7 @@ pub(super) fn legacy_cert_labels(cert_blob: &[u8]) -> (String, String) {
     DeviceCert::from_cbor(cert_blob).map_or_else(
         |_| {
             (
-                "sunrise-device".to_string(),
+                super::DEFAULT_DEVICE_NICKNAME.to_string(),
                 std::env::consts::OS.to_string(),
             )
         },
