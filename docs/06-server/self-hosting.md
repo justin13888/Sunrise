@@ -4,24 +4,339 @@ status: accepted
 
 # Self-Hosting
 
-A first-class deployment topology, not a charity afterthought.
+A first-class deployment topology, not a charity afterthought. This is the one
+page for running the relay, whichever way you run it:
 
-## Distribution
+1. [Requirements](#requirements), and what ships.
+2. [Sign-in with Zitadel](#sign-in-with-zitadel): the OIDC application every
+   multi-user relay needs, and the two values it gives you.
+3. Then one of [Docker](#docker) on a host behind a reverse proxy, or
+   [Helm on Kubernetes](#helm-on-kubernetes) behind a Gateway.
+4. [Connecting the apps and the CLI](#connecting-the-apps-and-the-cli): the
+   server URL is all a user enters.
 
-- Single binary: `sunrise-server`.
-- OCI image: `ghcr.io/<org>/sunrise-server:<version>`, where `<version>` is the core train's, released by a `core-v<version>` tag ([ADR-0064](../11-adr/0064-two-version-trains.md)).
-- One config file: `sunrise.toml`.
+The rest is reference that applies to every deployment: the
+[`sunrise.toml` keys](#config-sunrisetoml), stopping and health, Postgres and
+object-store scale-out, the admin CLI, encryption, backup and upgrade, and
+[troubleshooting by exit code and log event](#troubleshooting).
 
-## Minimum viable host
+## Requirements
 
-- 1 vCPU, 1 GB RAM, 20 GB disk for ≤10-user instance.
-- **TLS terminates at a reverse proxy.** The binary has no ACME client and no
-  certificate loading of any kind; a `[tls]` block is rejected by the config
-  parser rather than silently ignored, precisely so nobody believes they are
-  serving HTTPS when they are not. "Reverse proxy" below walks through the two
-  tested configurations that ship in `deploy/`.
+- **What ships.** One binary, `sunrise-server`; one config file,
+  `sunrise.toml`; the OCI image `ghcr.io/justin13888/sunrise-server:<version>`
+  (`linux/amd64`), where `<version>` is the core train's, released by a
+  `core-v<version>` tag ([ADR-0064](../11-adr/0064-two-version-trains.md)); and
+  the Helm chart in
+  [`deploy/helm/sunrise-server`](../../deploy/helm/sunrise-server/). Before a
+  release has published the image, `docker build -t
+  ghcr.io/justin13888/sunrise-server:0.2.0 .` in a checkout builds the same
+  one.
+- **A host.** 1 vCPU, 1 GB RAM, 20 GB disk for a ≤10-user instance.
+- **TLS terminates in front of the relay**, at a reverse proxy or a Gateway.
+  The binary has no ACME client and no certificate loading of any kind; a
+  `[tls]` block is rejected by the config parser rather than silently ignored,
+  precisely so nobody believes they are serving HTTPS when they are not.
+  "Reverse proxy" below walks through the two tested configurations that ship
+  in `deploy/`; the chart routes through a Gateway API Gateway.
+- **An OIDC issuer** for any relay more than one person uses, or that listens
+  anywhere but loopback (see "Refusals"). Zitadel is the one this page walks
+  through; any issuer that signs JWT access tokens carrying the client id in
+  `aud` works.
 - Outbound network for the OIDC issuer's discovery and JWKS documents (HTTPS
   only — `HttpsFetch` refuses a plaintext URL before dialling).
+
+## Sign-in with Zitadel
+
+The relay verifies each request's bearer itself, against the issuer's published
+keys, so the issuer must hand the apps a **JWT** access token whose `aud`
+carries the client id. The apps and the CLI are public clients: they sign in
+through the system browser with PKCE and no client secret, catch the redirect
+on a loopback port, and keep a refresh token. In the Zitadel console:
+
+1. **Create a project**, e.g. `Sunrise`. If you turn on its *Check
+   authorization on Authentication*, every user needs a grant on the project;
+   left off, anyone in the instance may sign in (and `allow_signup` decides
+   whether they get an account).
+2. **Add an application** to it of type **Native**.
+3. **Authentication method: PKCE.**
+4. **Redirect URI: `http://127.0.0.1/callback`**, with **Development mode**
+   on: Zitadel refuses an `http://` redirect URI without it, and loopback is
+   where the clients listen. Each sign-in listens on a free port and sends
+   `http://127.0.0.1:<port>/callback` (RFC 8252 §7.3). Whether Zitadel matches
+   that against the port-less registration is not yet confirmed
+   ([#1379](https://github.com/justin13888/Sunrise/issues/1379)); a sign-in
+   the console refuses with an invalid redirect URI is that.
+5. **Grant types: Authorization Code and Refresh Token.** The clients ask for
+   `openid offline_access`; without the refresh grant a sign-in lasts one
+   access token's lifetime.
+6. **Token settings: Auth Token Type JWT.** Zitadel's default is an opaque
+   bearer the relay cannot verify, and every request then fails
+   `AUTH_TOKEN_INVALID`.
+
+Two values come out of it:
+
+| Zitadel | `sunrise.toml` | Helm value |
+|---|---|---|
+| The instance's domain, exactly as its `/.well-known/openid-configuration` gives `issuer` (`https://<instance>.zitadel.cloud`, or your own domain), no trailing slash | `[auth] oidc_issuer` | `oidc.issuer` |
+| The application's **Client ID**, on the application's page (not the project's Resource ID) | `[auth] oidc_client_id` | `oidc.clientId` |
+
+The relay publishes both at `GET /api/v1/meta`, which is where the clients read
+them. Recovering an account's key from the relay asks for a recent sign-in and
+reads `auth_time`, `acr` and `amr` from the access token; whether Zitadel's JWT
+access tokens carry them is the other half of
+[#1379](https://github.com/justin13888/Sunrise/issues/1379).
+
+## Docker
+
+The image runs the relay as uid and gid `10001`, keeps its data at
+`/var/lib/sunrise`, and reads `/etc/sunrise/sunrise.toml` with no flag. Its
+`HEALTHCHECK` runs `sunrise-server healthcheck` against the configured listener.
+On a Linux host, the simplest shape is the one the `Deploy test` CI job boots:
+the relay on the host's loopback, and one of the shipped proxies in front of it
+(see "Reverse proxy").
+
+```toml
+# /etc/sunrise/sunrise.toml
+[server]
+trusted_proxies = ["127.0.0.1"]       # the proxy on this host
+
+[auth]
+oidc_issuer    = "https://sunrise-abc123.zitadel.cloud"
+oidc_client_id = "312345678901234567"
+
+[storage]
+data_dir = "/var/lib/sunrise"
+encrypt  = true
+key_file = "/etc/sunrise/db.key"
+```
+
+```sh
+openssl rand -hex 32 | sudo tee /etc/sunrise/db.key > /dev/null
+sudo chown 10001:10001 /etc/sunrise/db.key && sudo chmod 600 /etc/sunrise/db.key
+docker volume create sunrise-data
+docker run -d --name sunrise --restart unless-stopped \
+  --network host --stop-timeout 30 \
+  -v sunrise-data:/var/lib/sunrise \
+  -v /etc/sunrise/sunrise.toml:/etc/sunrise/sunrise.toml:ro \
+  -v /etc/sunrise/db.key:/etc/sunrise/db.key:ro \
+  ghcr.io/justin13888/sunrise-server:0.2.0
+docker exec sunrise sunrise-server admin doctor
+```
+
+- `--network host` keeps the default `listen`, `127.0.0.1:8443`, reachable by
+  the proxy on the host and by nothing else.
+- Every secret file is held to the [secret-file rule](#secret-files), so the
+  key is owned by `10001` and mode `600`; a key that fails it exits 78 and names
+  the wrong bits.
+- `data_dir` must be named in the config *and* bound to named storage: the
+  image's `VOLUME` otherwise gives each `docker run` a fresh anonymous volume.
+- `--stop-timeout 30` lets the 25 s drain finish (Docker's default is 10 s).
+- Back the key up apart from the host, and schedule `sunrise-server admin
+  backup` through `docker exec` into a directory on a volume of its own (see
+  "Backup").
+- Upgrade by pulling the next tag and recreating the container with the same
+  volume; see "Upgrade" for what the first start does.
+
+## Helm on Kubernetes
+
+The chart at [`deploy/helm/sunrise-server`](../../deploy/helm/sunrise-server/)
+runs the relay as a Deployment behind Gateway API HTTPRoutes: SQLite on one
+replica by default, or several replicas over Postgres with attachments in an S3
+bucket. It needs Kubernetes 1.29 or later, the Gateway API CRDs and a Gateway
+with an HTTPS listener whose `allowedRoutes` admits the release's namespace,
+and, in SQLite mode, a StorageClass that provisions `ReadWriteOnce` volumes. It
+renders no Ingress.
+
+`values.schema.json` checks every value, and `helm template` or `helm install`
+refuses, naming the key, when one of `oidc.issuer`, `oidc.clientId`,
+`gateway.hostname` or `gateway.parentRefs` is missing, or two values contradict
+each other (Postgres mode without a bucket, a key set both inline and through
+`existingSecret`).
+
+### Install
+
+```sh
+kubectl create namespace sunrise
+kubectl -n sunrise create secret generic sunrise-secrets \
+  --from-literal=db.key="$(openssl rand -hex 32)"
+helm install sunrise-server oci://ghcr.io/justin13888/charts/sunrise-server \
+  --version 0.2.0 -n sunrise -f values.yaml
+```
+
+Publishing the chart to `oci://ghcr.io/justin13888/charts` from each `core-v*`
+tag is [#1375](https://github.com/justin13888/Sunrise/issues/1375); until a
+release has pushed it, install the same chart from a checkout with `helm
+install sunrise-server ./deploy/helm/sunrise-server -n sunrise -f values.yaml`.
+Name the release `sunrise-server`, as here, and every object is called
+`sunrise-server`; any other release name is prefixed to it. `helm install`
+prints the server URL and the checks to run.
+
+### A minimal values file
+
+```yaml
+oidc:
+  issuer: https://sunrise-abc123.zitadel.cloud   # see "Sign-in with Zitadel"
+  clientId: "312345678901234567"                 # quoted: a number would not validate
+
+gateway:
+  hostname: sunrise.example.com
+  parentRefs:
+    - name: public                               # your Gateway
+      namespace: gateway-system
+      sectionName: https                         # its HTTPS listener
+
+storage:
+  sqlite:
+    encryption:
+      enabled: true                              # db.key from the Secret above
+
+secrets:
+  existingSecret: sunrise-secrets
+
+server:
+  trustedProxies:
+    - 10.0.0.0/8                                 # your cluster's pod CIDR
+
+backup:
+  enabled: true
+```
+
+[`examples/sqlite.yaml`](../../deploy/helm/sunrise-server/examples/sqlite.yaml)
+adds metrics, a ServiceMonitor and the network policy;
+[`examples/postgres.yaml`](../../deploy/helm/sunrise-server/examples/postgres.yaml)
+is the scaled topology with APNs.
+[`values.yaml`](../../deploy/helm/sunrise-server/values.yaml) documents every
+value. The chart renders them into `sunrise.toml` in a ConfigMap; the sections
+below are the reference for what each key does.
+
+### SQLite or Postgres
+
+| | `storage.mode: sqlite` (default) | `storage.mode: postgres` |
+|---|---|---|
+| Database | `sunrise.db` on a `ReadWriteOnce` claim, `sunrise-server-data`, kept on `helm uninstall` | The database `postgres.url` names |
+| Attachments | `blobs/` on the same claim | The `storage.s3` bucket, required |
+| Replicas | Exactly 1, whatever `replicaCount` says | `replicaCount` |
+| Rollout | `Recreate`: the old pod stops before the new one starts, because the relay locks its data dir ("One relay per data dir") | Rolling, one surge pod, none unavailable |
+| Encryption at rest | `storage.sqlite.encryption.enabled` and `db.key` | Postgres's own |
+| Backup | The chart's CronJob (below) | Postgres's tooling and the bucket's |
+
+Both run the pod as uid `10001` with `fsGroup` `10001`, a read-only root
+filesystem (an `emptyDir` at `/tmp`), no privilege escalation and every
+capability dropped, with
+`--config /etc/sunrise/sunrise.toml` and `SUNRISE_CONFIG` naming the same file
+so `kubectl exec ... sunrise-server admin` finds it. Probes are startup and
+liveness on `/api/v1/health` (the startup probe allows 5 minutes for
+migrations or a first encryption) and readiness on `/api/v1/health?deep=1`. A
+stop is a 5 s `preStop` sleep, so the Gateway stops routing first, then the
+drain; `terminationGracePeriodSeconds` is `server.shutdownGraceSecs` plus 15.
+
+### Secrets
+
+Every secret file is a key of one Secret, mounted read-only at
+`/etc/sunrise/secrets` with mode `0440` and the pod's `fsGroup` as its group,
+which the [secret-file rule](#secret-files) accepts. Make it yourself and name
+it in `secrets.existingSecret`, or set the values in `secrets.*` and the chart
+creates it; setting both is refused.
+
+| Key | Needed when | Holds |
+|---|---|---|
+| `db.key` | `storage.sqlite.encryption.enabled` | 64 hex digits, `openssl rand -hex 32` |
+| `postgres.url` | Postgres mode | One connection URL, password included |
+| `postgres-ca.pem` | `storage.postgres.tls` | The database's CA |
+| `s3.toml` | Postgres mode | `access_key_id` and `secret_access_key` |
+| `s3-ca.pem` | `storage.s3.tls` | The store's private CA |
+| `apns.p8` | `push.apns.enabled` | The `.p8` key Apple issued |
+
+Back `db.key` up outside the cluster: it is the only way into the database and
+every backup of it.
+
+### Gateway API on Cilium
+
+The chart renders four HTTPRoutes on `gateway.hostname`, all to the Service's
+port `8443`:
+
+| Route | Matches | Request timeout |
+|---|---|---|
+| `sunrise-server-events` | `/api/v1/sync/events` | `0s`, none: the event stream stays open, with a keep-alive every 15 s |
+| `sunrise-server-blobs` | `GET /api/v1/blobs` | `gateway.blobDownloadTimeout` (30 m), for a whole attachment in one response |
+| `sunrise-server-api` | `/api` | `gateway.requestTimeout` (60 s) |
+| `sunrise-server-probe-guard` | `/api/v1/health` with a `deep` query | Refused at the Gateway, so the readiness check is the kubelet's alone |
+
+Nothing routes `/metrics`. The probe guard matches the query with a regular
+expression, which Cilium supports; on a Gateway that does not, set
+`gateway.refuseReadinessProbe: false`.
+
+**`server.trustedProxies` must name where the Gateway connects from.** Cilium's
+Envoy reaches the pod from an address in the pod CIDR, and the default,
+`10.0.0.0/8`, is Cilium's default cluster pool. Set your cluster's pod CIDR:
+wrong, the relay sees every user as the Gateway's address and they share one
+rate-limit bucket. With `networkPolicy.cilium.enabled`, a CiliumNetworkPolicy
+admits only the Gateway and the kubelet to the API port, and only
+`networkPolicy.cilium.metricsFrom` to the metrics port.
+
+### Metrics
+
+`metrics.enabled` sets `[observability] metrics_listen` on port `9464`, a
+separate container port and Service that no route reaches (see "Operator
+surfaces"); `metrics.serviceMonitor.enabled` renders a Prometheus Operator
+ServiceMonitor for it. [`metrics.md`](./metrics.md) lists the series.
+
+### Backups on Kubernetes
+
+`backup.enabled` (SQLite mode) renders a CronJob, `sunrise-server-backup`, that
+runs `sunrise-server admin backup` on `backup.schedule` (03:17 daily) into a
+directory per run, `sunrise-<UTC time>`, on a claim of its own,
+`sunrise-server-backup`, and deletes all but the newest `backup.keep` after a
+run succeeds. The data volume is `ReadWriteOnce`, so the job is pinned to the
+node the server pod runs on; the backup is taken while the relay serves (see
+"Backup"). Take one by hand before an upgrade:
+
+```sh
+kubectl -n sunrise create job --from=cronjob/sunrise-server-backup pre-upgrade
+```
+
+The backup claim lives in the cluster beside the data: copy it off the
+cluster as well. To restore, scale the Deployment to 0, run a pod that mounts
+both `sunrise-server-data` and `sunrise-server-backup`, follow "Restore" below
+inside it, and scale back to 1.
+
+### Upgrading the chart
+
+```sh
+helm upgrade sunrise-server oci://ghcr.io/justin13888/charts/sunrise-server \
+  --version <next> -n sunrise -f values.yaml
+```
+
+- Take a backup first (above). The new image migrates the database on its first
+  start ("Upgrade"), and an older one refuses a migrated database, so `helm
+  rollback` across a migration needs the backup restored as well.
+- SQLite mode stops the old pod before the new one starts: expect the relay to
+  be away for one pod start, and the clients to reconnect on their own.
+- Postgres mode rolls one pod at a time, except across a release that adds a
+  Postgres migration: scale to 0, upgrade, then scale back
+  ("Several nodes over Postgres" §Rolling restart).
+- A changed value restarts the pod: the config and the chart-created Secret are
+  checksummed into the pod template. A changed `existingSecret` is not seen
+  until the pod restarts: `kubectl -n sunrise rollout restart
+  deployment/sunrise-server`.
+- The data claim is kept on `helm uninstall`, so reinstalling under the same
+  release name finds the same database.
+
+## Connecting the apps and the CLI
+
+The server URL is all a user enters: `https://<gateway.hostname>`, or the
+proxy's domain. The clients read the issuer and client id from the relay's
+`GET /api/v1/meta` when they sign in.
+
+- **macOS and iOS:** in Settings, enter the URL as *Relay URL* under *Sync*,
+  then *Sign in…*. The issuer and client id under *Advanced* stay empty;
+  anything typed there wins over what the relay publishes.
+- **CLI:** `SUNRISE_SYNC_URL=https://sunrise.example.com sunrise login`.
+  `SUNRISE_OIDC_ISSUER` and `SUNRISE_OIDC_CLIENT_ID` override what the relay
+  publishes, and are needed only for a relay that publishes none.
+
+A relay with no issuer configured publishes none, and the app says so rather
+than guessing one.
 
 ## Config (`sunrise.toml`)
 
@@ -794,6 +1109,48 @@ Postgres to ask. A synthetic op round-trip needs a client that seals
 envelopes, and the server deliberately has no `sunrise-crypto` dependency. Log
 retention is the log collector's, since the relay writes to stderr and keeps
 nothing.
+
+## Troubleshooting
+
+The relay logs NDJSON to stderr (`docker logs sunrise`, `kubectl -n sunrise
+logs deployment/sunrise-server`), and a start that fails says why in one line
+before it exits. [`log-events.md`](../10-cross-cutting/log-events.md) lists
+every event.
+
+**By exit code**, for a process that stopped (Kubernetes shows it as the
+container's last exit code, and as `CrashLoopBackOff` once it repeats):
+
+| Exit | Logged as | Means | Look at |
+|---|---|---|---|
+| `0` | `srv.stop`, `result = "drained"` | A clean stop after `SIGTERM` | Nothing |
+| `1` | `srv.start.failed` | The listener (or `metrics_listen`) could not bind: the port is taken | `bind` and `cause` in the line; another process on the port, or `metrics_listen` on the `listen` port |
+| `1` | `srv.stop`, `result = "timed_out"`; `srv.stop.failed` | The drain outlasted `shutdown_grace_secs`, or a second signal cut it | A stop timeout longer than the grace ("Stopping, health and readiness") |
+| `69` | `srv.start.store_unavailable`, `err_code = STORE_LOCKED` | Another relay, or an `admin rekey`, holds `<data_dir>/sunrise.lock` | A second container or pod on the same volume ("One relay per data dir"); on the chart, a stuck old pod |
+| `69` | `srv.start.store_unavailable`, `err_code = STORE_UNAVAILABLE` | Postgres unreachable or refused the migration; `data_dir` missing or not writable by uid `10001`; `sunrise.db` unreadable | `cause`; the volume's ownership (`fsGroup` on Kubernetes, `chown 10001` on a bind mount) |
+| `78` | `srv.start.refused` | The config could not be read, parsed or accepted: an unknown key, a [refusal](#refusals), a secret file failing the [secret-file rule](#secret-files), a database a newer release migrated | The message names the key, the bits, or both schema versions |
+| `137` | nothing | `SIGKILL`: the stop timeout ran out before the drain, or the memory limit | `--stop-timeout 30`; on Kubernetes, `OOMKilled` in `kubectl describe pod` |
+
+**By log event**, for a relay that runs and still misbehaves:
+
+| Event | Means | Fix |
+|---|---|---|
+| `srv.start.in_memory` | No `data_dir`: everything is lost when the process exits | Set `[storage] data_dir` (the chart always does) |
+| `srv.start.single_tenant` | No issuer configured: one shared account, loopback only | Set `oidc_issuer` and `oidc_client_id` |
+| `srv.auth.rejected`, `AUTH_TOKEN_INVALID` | A bearer failed its signature, issuer or audience check | Zitadel's token type is JWT, not opaque; `oidc_issuer` matches the token's `iss` exactly; `oidc_client_id` is the application's Client ID |
+| `srv.auth.rejected`, `AUTH_TOKEN_EXPIRED` | The access token's `exp` passed, and the client should refresh | Persistent: the application lacks the Refresh Token grant, or the host's clock is off |
+| `srv.auth.rejected`, `AUTH_SIGNUP_DISABLED` | A new subject signed in with `allow_signup = false` | Turn signup on until everyone has an account |
+| `srv.auth.idp_unavailable` | The issuer's discovery document or keys could not be fetched and no cached key answers; requests get `503` | Egress to the issuer over HTTPS; on the chart, a network policy that lets the pod out |
+| `srv.auth.jwks_stale` | A key refresh failed and the last good keys still serve, for an hour past their lifetime | The same egress, before the hour runs out |
+| `srv.auth.step_up_required` | Recovering the account key wanted a fresher or stronger sign-in; `reason` says which claim | Sign in again; `auth_time_missing` or `acr_missing` means the issuer does not send it ([#1379](https://github.com/justin13888/Sunrise/issues/1379)) |
+| `srv.start.metrics_withheld` | `/metrics` is not served on a non-loopback `listen` | Expected; set `metrics_listen` to scrape ("Operator surfaces") |
+| `srv.store.quick_check` other than `ok` | The startup integrity check found problems | Restore a backup ("Restore") |
+| `srv.store.wal_unavailable` | The volume has no shared memory for WAL, typical of network filesystems | Put SQLite on a local block volume |
+| `srv.store.failed` | A database or blob call failed on a request, which got a retryable `503` | `cause`; the database's or bucket's health |
+
+Every user sharing one rate limit (`429`s for all at once) means
+`trusted_proxies` does not name where the proxy or Gateway connects from: see
+"Reverse proxy" step 2, or "Gateway API on Cilium". A sync stream that drops
+every 30 to 60 s means a proxy or route timeout on `/api/v1/sync/events`.
 
 ## What self-hosters give up vs managed cloud
 
