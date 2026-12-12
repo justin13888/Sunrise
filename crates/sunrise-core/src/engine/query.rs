@@ -231,6 +231,70 @@ impl Engine {
         Ok(QueryResult::Tasks(tasks))
     }
 
+    /// [`Query::Unplanned`](crate::queries::Query::Unplanned): every open,
+    /// live task with no plan and no deadline of either kind, newest first
+    /// (`created_at`, then id, both descending), with the total beside the
+    /// first `limit` (#1386).
+    ///
+    /// The SQL narrows on the storage index; membership is then decided on
+    /// the materialized task ([`sunrise_domain::Task::is_open`] and its three
+    /// times), so an unknown state a newer peer wrote reads as open here as
+    /// everywhere else. `contexts` is the same OR-set filter
+    /// [`Self::query_today`] applies.
+    pub(super) fn query_unplanned(
+        db: &Db,
+        limit: Option<u32>,
+        contexts: &[EntityRef],
+    ) -> Result<QueryResult, EngineError> {
+        let ctx_clause = if contexts.is_empty() {
+            String::new()
+        } else {
+            let placeholders = std::iter::repeat_n("?", contexts.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                " AND EXISTS (SELECT 1 FROM task_contexts tc
+                              WHERE tc.task_id = tasks.id
+                                AND tc.context_id IN ({placeholders}))"
+            )
+        };
+        let sql = format!(
+            "SELECT id FROM tasks
+             WHERE deleted = 0 AND archived = 0
+               AND state != 'done' AND state != 'cancelled'
+               AND planned_at_ms IS NULL AND target_at_ms IS NULL
+               AND hard_due_at_ms IS NULL{ctx_clause}"
+        );
+        let mut stmt = db.conn().prepare(&sql)?;
+        let bound: Vec<Vec<u8>> = contexts.iter().map(|c| c.bytes().to_vec()).collect();
+        let ids = stmt
+            .query_map(rusqlite::params_from_iter(bound.iter()), |row| {
+                row.get::<_, Vec<u8>>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut tasks = Vec::with_capacity(ids.len());
+        for raw in ids {
+            if let Some(t) = read_task(db.conn(), &super::ids::blob16(&raw))? {
+                if t.is_open() && t.planned_at.is_none() && !t.has_deadline() {
+                    tasks.push(t);
+                }
+            }
+        }
+        tasks.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        let total = u32::try_from(tasks.len()).unwrap_or(u32::MAX);
+        if let Some(limit) = limit {
+            tasks.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        }
+        Ok(QueryResult::Unplanned(crate::queries::Unplanned {
+            total,
+            tasks,
+        }))
+    }
+
     /// What moving the reader from `from` to `to` at `now_ms` changes, for
     /// [`crate::Core::on_time_zone_changed`] (`docs/10-cross-cutting/time.md`
     /// §7). Reads only; nothing stored is rewritten.

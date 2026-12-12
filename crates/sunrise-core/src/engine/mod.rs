@@ -680,6 +680,7 @@ impl Engine {
             Query::Lateness { ids } => self.query_lateness(db, &ids),
             Query::Triage => self.query_triage(db),
             Query::LapsedOccurrences { now_ms } => self.query_lapsed_occurrences(db, now_ms),
+            Query::Unplanned { limit, contexts } => Self::query_unplanned(db, limit, &contexts),
             Query::Conflicts {
                 entity,
                 include_quiet,
