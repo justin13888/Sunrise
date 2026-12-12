@@ -16,7 +16,7 @@ Everybody has their own way to stay organized — Sunrise gives you simple, well
 
 - **Local-first & end-to-end encrypted**: A deterministic Rust core owns your data; it never leaves your devices unencrypted.
 - **Offline-first sync that converges**: Every write commits locally first and syncs as an encrypted op. Concurrent edits are resolved by entity-level last-writer-wins ordered by a **hybrid logical clock**, so a device with a skewed wall clock cannot win every conflict ([ADR-0014](docs/11-adr/0014-entity-level-lww-merge.md), [ADR-0016](docs/11-adr/0016-hlc-timestamps.md)).
-- **Self-hostable sync relay**: Run your own server (REST + SSE sync, OIDC, SQLite) to keep your data yours. The relay only ever sees ciphertext.
+- **Self-hostable sync relay**: Run your own server (REST + SSE sync, OIDC, SQLite) to keep your data yours, from a Docker image or a Helm chart: [`docs/06-server/self-hosting.md`](docs/06-server/self-hosting.md) is the one deployment page. The relay only ever sees ciphertext.
 - **Scriptable**: `sunrise` is a one-shot CLI — capture, edit, defer, triage, review, export and sync from a shell, a cron job, or over SSH. Each vault is a separate account with its own key, so one machine can hold several. The graphical clients are native SwiftUI apps over one shared view layer ([ADR-0019](docs/11-adr/0019-swiftui-macos-client.md)): **macOS**, and an **iOS/iPadOS** tab shell that builds, tests and runs its UI tests in CI on every push to `master` and nightly. Android and Web are deferred.
 - **Routines with recurrence**: DST-aware RRULE-based scheduling and deterministic cross-device routine generation, driven by plain English (`every 2 weeks on tue`, `weekdays`, `monthly on the last day`).
 - **Calendar interchange**: import and export `.ics` (RFC 5545) from either client — `sunrise ical import` / `export`, or File → Import Calendar… (⌘⇧I) and Export Calendar ▸ Today | This Week on macOS — so time blocks move in and out of any calendar app. Imports are idempotent: re-importing the same file updates the blocks it already made rather than duplicating them. Anything the subset does not model is **reported, never dropped silently**. A Google Calendar provider is implemented and tested but is **not wired into any client** ([ADR-0020](docs/11-adr/0020-v1-must-demotions.md), [#930](https://github.com/justin13888/Sunrise/issues/930)).
@@ -62,7 +62,7 @@ tools/
   uniffi-bindgen/  Binding generator, deliberately outside the workspace
   kotlin-smoke/    JVM smoke test of the generated Kotlin bindings
 bench/         Performance baselines per platform (baseline.json)
-deploy/        Shipped reverse-proxy configs (Caddy, nginx) and the test that boots them
+deploy/        The Helm chart (helm/sunrise-server), shipped reverse-proxy configs (Caddy, nginx) and the test that boots them
 fuzz/          Fuzz targets and seeds, outside the workspace
 mutants/       Per-crate mutation-coverage floors (baseline.json)
 tests/         Chaos harness notes and wire-protocol fixtures
