@@ -17,6 +17,7 @@ mod conflicts;
 mod day_schedule;
 mod devices;
 mod files;
+mod import;
 mod order;
 mod organize;
 mod plumbing;
@@ -114,6 +115,7 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdRe
         "accept" => share::accept(ctx, rest).await,
 
         "capture" => tasks::capture(ctx, rest).await,
+        "import" => import::import(ctx, rest).await,
         "today" => tasks::today(ctx).await,
         "upcoming" => upcoming::upcoming(ctx, rest).await,
         "inbox" => {

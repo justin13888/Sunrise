@@ -19,7 +19,9 @@
 //! [`undo_file`], where `sunrise undo` finds the history an earlier process
 //! wrote, sealed under the vault's own key; [`args`], the flags every
 //! subcommand takes; [`zone`], which zone the reader is in and who said so;
-//! [`json`], the `--json` shapes; and [`watch`], the `sync --watch` loop.
+//! [`json`], the `--json` shapes; [`import`], what `sunrise import tasks`
+//! reads from a file and would change in the vault; and [`watch`], the
+//! `sync --watch` loop.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -31,6 +33,7 @@
 
 pub mod args;
 pub mod i18n;
+pub mod import;
 pub mod json;
 pub mod livesync;
 pub mod login;

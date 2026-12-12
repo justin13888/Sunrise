@@ -41,6 +41,48 @@ impl Engine {
         d.validate(&self.device_zone())?;
         let now_ms = self.clock.now_ms();
         let task_id = self.fresh_id(EntityKind::Task, now_ms);
+        self.create_task_at(db, task_id, d, now_ms)
+    }
+
+    /// Create the Task one external row maps onto, at the id
+    /// [`sunrise_domain::imported_task_id`] derives from `(source,
+    /// external_id)`; see
+    /// [`Command::ImportTask`](crate::commands::Command::ImportTask).
+    ///
+    /// Refused with `Invalid` when a task already holds that id, deleted or
+    /// not: a re-import is an update, which the caller writes as one.
+    pub(super) fn import_task(
+        &self,
+        db: &mut Db,
+        source: &str,
+        external_id: &str,
+        d: TaskDraft,
+    ) -> Result<CommandResult, EngineError> {
+        if external_id.trim().is_empty() {
+            return Err(EngineError::Invalid(
+                "import: a task needs an external id".into(),
+            ));
+        }
+        d.validate(&self.device_zone())?;
+        let task_id = sunrise_domain::imported_task_id(source, external_id);
+        if read_task(db.conn(), task_id.bytes())?.is_some() {
+            return Err(EngineError::Invalid(format!(
+                "import: task {task_id} already exists; update it instead"
+            )));
+        }
+        let now_ms = self.clock.now_ms();
+        self.create_task_at(db, task_id, d, now_ms)
+    }
+
+    /// The write half of a create: `d`, already validated, as a new Task at
+    /// `task_id`.
+    fn create_task_at(
+        &self,
+        db: &mut Db,
+        task_id: EntityRef,
+        d: TaskDraft,
+        now_ms: u64,
+    ) -> Result<CommandResult, EngineError> {
         let stream = home_of(d.stream_id)?;
         let mut task = Task::from_draft(task_id, ms_to_ts(now_ms.cast_signed()), d);
         task.stream_id = stream;

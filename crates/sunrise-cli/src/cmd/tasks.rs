@@ -60,7 +60,14 @@ pub(super) async fn capture(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             strings::undo::capture(&title),
         )
         .await?;
-    println!("{}  {title}", res.entity.to_str());
+    if ctx.json {
+        sunrise_cli::json::print(&serde_json::json!({
+            "id": res.entity.to_str(),
+            "title": title,
+        }));
+    } else {
+        println!("{}  {title}", res.entity.to_str());
+    }
     Ok(())
 }
 
