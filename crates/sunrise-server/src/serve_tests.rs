@@ -202,6 +202,80 @@ async fn a_drain_finishes_the_inflight_post_and_closes_the_stream() {
     assert!(TcpStream::connect(addr).await.is_err());
 }
 
+/// Send one `GET path` over a fresh connection and return the whole response.
+async fn get(addr: std::net::SocketAddr, path: &str) -> String {
+    let mut socket = TcpStream::connect(addr).await.unwrap();
+    socket
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    tokio::time::timeout(STEP, socket.read_to_end(&mut seen))
+        .await
+        .unwrap_or_else(|_| panic!("GET {path} did not complete"))
+        .unwrap();
+    String::from_utf8_lossy(&seen).into_owned()
+}
+
+/// The issue's acceptance test for `[observability] metrics_listen`: with the
+/// main listener on a non-loopback bind, the dedicated listener serves
+/// `/metrics` from the same registry, the main one still withholds it, and
+/// the dedicated one serves nothing else.
+#[tokio::test]
+async fn the_metrics_listener_serves_metrics_while_the_main_one_withholds_them() {
+    // Non-loopback, as a pod's bind is; the sockets themselves are on
+    // loopback ports the test can reach.
+    let state = ServerState::new(ServerConfig {
+        bind: "0.0.0.0:8443".into(),
+        observability: Some(crate::config::ObservabilityConfig {
+            endpoint: None,
+            metrics_listen: Some("0.0.0.0:9464".into()),
+            sample_ratio: 0.01,
+            service_name: "sunrise-server".into(),
+            deployment: None,
+        }),
+        ..ServerConfig::default()
+    });
+    let main = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let main_addr = main.local_addr().unwrap();
+    let scrape = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let scrape_addr = scrape.local_addr().unwrap();
+    let main_server = tokio::spawn(crate::serve(state.clone(), main));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let scrape_server = tokio::spawn(crate::serve_metrics_until(state, scrape, async {
+        let _ = stopped.await;
+    }));
+
+    // A request on the main listener, so the scrape has a series it recorded.
+    let health = get(main_addr, "/api/v1/health").await;
+    assert!(health.starts_with("HTTP/1.1 200"), "{health}");
+
+    let withheld = get(main_addr, "/metrics").await;
+    assert!(withheld.starts_with("HTTP/1.1 404"), "{withheld}");
+
+    let scraped = get(scrape_addr, "/metrics").await;
+    assert!(scraped.starts_with("HTTP/1.1 200"), "{scraped}");
+    assert!(
+        scraped.contains("sunrise_http_requests_total"),
+        "the scrape must read the main listener's registry: {scraped}"
+    );
+
+    // Only `/metrics`: the API is not reachable through the scrape port.
+    let api = get(scrape_addr, "/api/v1/health").await;
+    assert!(api.starts_with("HTTP/1.1 404"), "{api}");
+
+    let _ = stop.send(());
+    let served = tokio::time::timeout(STEP, scrape_server)
+        .await
+        .expect("the metrics listener must stop when told to")
+        .unwrap();
+    assert!(served.is_ok(), "{served:?}");
+    assert!(TcpStream::connect(scrape_addr).await.is_err());
+    main_server.abort();
+}
+
 /// `[server] shutdown_grace_secs` bounds the drain: a request whose body never
 /// arrives is cut at the deadline, and `serve_until` says so rather than
 /// waiting on it forever.

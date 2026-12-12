@@ -12666,7 +12666,7 @@
     "/metrics": {
       "get": {
         "summary": "The counter registry, in the Prometheus text exposition format.",
-        "description": "Unauthenticated, and mounted only on a loopback listener — see the module\ndocs for why those two facts belong together.",
+        "description": "Unauthenticated, and mounted only on a loopback main listener or the\ndedicated metrics listener — see the module docs for why.",
         "operationId": "metrics",
         "responses": {
           "200": {

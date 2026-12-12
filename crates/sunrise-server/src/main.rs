@@ -373,7 +373,7 @@ async fn run(args: Vec<String>) -> Result<(), u8> {
         );
     }
 
-    // Only with `[observability]` written: otherwise no exporter is built and
+    // Only with `[observability] endpoint` written: otherwise no exporter is built and
     // no batch thread starts. Built here rather than in `ServerState::try_new`
     // because the exporter sends on the runtime, and this is the first point
     // one is certain to exist.
@@ -410,7 +410,42 @@ async fn run(args: Vec<String>) -> Result<(), u8> {
     served
 }
 
-/// Bind `bind`, serve until `SIGTERM`/`SIGINT`, and drain.
+/// Aborts the task it holds when dropped, on every return path.
+struct AbortOnDrop(Option<tokio::task::JoinHandle<()>>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(task) = &self.0 {
+            task.abort();
+        }
+    }
+}
+
+/// Serve `/metrics` on the `[observability] metrics_listen` listener until
+/// aborted. A listener that fails terminally is logged and leaves the main
+/// listener serving: the relay's clients do not depend on its scrapes.
+fn spawn_metrics_listener(
+    state: ServerState,
+    listener: tokio::net::TcpListener,
+    addr: String,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if let Err(e) =
+            sunrise_server::serve_metrics_until(state, listener, std::future::pending()).await
+        {
+            tracing::error!(
+                ev = "srv.stop.failed",
+                err_kind = "permanent",
+                bind = %addr,
+                cause = %e,
+                "the [observability] metrics_listen listener stopped"
+            );
+        }
+    })
+}
+
+/// Bind `bind`, and `[observability] metrics_listen` when it is set, serve
+/// until `SIGTERM`/`SIGINT`, and drain.
 ///
 /// `srv.stop` is logged by `serve_until` once the drain ends, with what it
 /// drained; only failures are reported here.
@@ -435,6 +470,26 @@ async fn serve_until_signalled(state: ServerState, bind: &str) -> Result<(), u8>
             return Err(EX_FAILURE);
         }
     };
+    // Bound before either serves, so a port that is taken refuses the start
+    // rather than leaving a relay running that Prometheus cannot scrape.
+    let metrics = match state.config.metrics_listen().map(str::to_owned) {
+        None => None,
+        Some(addr) => match tokio::net::TcpListener::bind(&addr).await {
+            Ok(l) => Some(spawn_metrics_listener(state.clone(), l, addr)),
+            Err(e) => {
+                tracing::error!(
+                    ev = "srv.start.failed",
+                    bind = %addr,
+                    cause = %e,
+                    "cannot bind the [observability] metrics_listen listener"
+                );
+                return Err(EX_FAILURE);
+            }
+        },
+    };
+    // Stopped once the main listener has drained, or abandoned it: its last
+    // scrapes see the drain.
+    let _metrics = AbortOnDrop(metrics);
     let telemetry = state.telemetry.clone();
     let served = tokio::select! {
         served = sunrise_server::serve_until(state, listener, shutdown) => served,

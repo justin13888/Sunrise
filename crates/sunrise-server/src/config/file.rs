@@ -136,8 +136,9 @@ pub struct FileConfig {
     /// whole.
     pub push: Option<super::PushConfig>,
     /// The `[observability]` table, deserialized straight into the model's
-    /// type. Absent, no trace is exported; written, `endpoint` is required and
-    /// every other key defaults.
+    /// type. Absent, no trace is exported and there is no metrics listener;
+    /// written, it names `endpoint`, `metrics_listen` or both, and every other
+    /// key defaults.
     pub observability: Option<super::ObservabilityConfig>,
     /// The `[blobs]` table, deserialized straight into the model's type.
     /// Absent, blobs stay on the filesystem under `[storage] data_dir`.
