@@ -202,9 +202,9 @@ the printing, the answer to the digits and the vault directory.
 The device **being added** shows the code, as in the apps: it starts the
 Noise handshake, and the code carries the static key the other device checks
 the handshake against. `join` needs `SUNRISE_SYNC_URL` and a bearer —
-`SUNRISE_SYNC_TOKEN`, a stored sign-in in its vault directory, or, with
-`SUNRISE_OIDC_ISSUER` and `SUNRISE_OIDC_CLIENT_ID` set, a sign-in it runs
-then, because a device with no vault cannot run `sunrise login`. It refuses a
+`SUNRISE_SYNC_TOKEN`, a stored sign-in in its vault directory, or a sign-in
+it runs then against the issuer the relay publishes (or
+`SUNRISE_OIDC_ISSUER` and `SUNRISE_OIDC_CLIENT_ID`, which override it), because a device with no vault cannot run `sunrise login`. It refuses a
 directory that already holds a vault, and once paired it registers itself with
 the relay and records the id, as `sunrise bootstrap` would. `add` needs the
 vault that created the account (`identity status` says whether this one
@@ -282,11 +282,15 @@ SUNRISE_VAULT=/tmp/vault-a SUNRISE_SYNC_URL=http://127.0.0.1:8443 SUNRISE_SYNC_T
 Against a relay with an OIDC issuer configured, `sunrise login` obtains a
 bearer and stores it mode-0600 in the vault directory, `sunrise whoami` reports
 its state and `sunrise logout` forgets it. A stored login feeds sync, and
-`SUNRISE_SYNC_TOKEN` overrides it for CI:
+`SUNRISE_SYNC_TOKEN` overrides it for CI. The issuer and client ID are read
+from the relay's unauthenticated `GET /api/v1/meta`, so `SUNRISE_SYNC_URL`
+(`https://`) is all a login needs; `SUNRISE_OIDC_ISSUER` and
+`SUNRISE_OIDC_CLIENT_ID` override what the relay publishes, each on its own,
+and with both set the relay is not asked. The apps do the same: Settings asks
+for the relay URL, and the two fields sit under Advanced as the override.
 
 ```bash
-export SUNRISE_OIDC_ISSUER=https://auth.example.com
-export SUNRISE_OIDC_CLIENT_ID=sunrise
+export SUNRISE_SYNC_URL=https://relay.example.com
 cargo run -p sunrise-cli -- login     # opens a browser, waits on a loopback redirect
 ```
 

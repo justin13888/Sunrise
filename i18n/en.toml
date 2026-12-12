@@ -242,6 +242,21 @@ section_account = "Account"
 # Settings, Account: field labels. "OIDC" is a protocol name; keep it.
 oidc_issuer = "OIDC issuer"
 client_id = "Client ID"
+# Settings, Account: the disclosure that holds the issuer and client ID
+# fields, which are read from the relay unless set here.
+advanced = "Advanced"
+# Settings, Account: caption inside that disclosure. Must keep that empty
+# fields are filled from the relay, and that a typed value wins.
+oidc_override_hint = "Read from the relay when you sign in. Anything typed here is used instead."
+# Settings, Account: under the sign-in button when there is no relay to read
+# the sign-in settings from and none are typed under Advanced.
+needs_relay = "Enter the relay URL above to sign in."
+# Settings, Account: under the sign-in button when the relay publishes no
+# sign-in. It runs without accounts (self-hosted), so sync needs none.
+relay_has_no_sign_in = "This relay does not ask for sign-in. To use another provider, enter its issuer and client ID under Advanced."
+# Settings, Account: under the sign-in button when the relay's sign-in
+# settings could not be read. {reason} is the error.
+relay_unreachable = "Could not read the relay's sign-in settings: {reason}"
 # Settings, Account: label beside this device's id.
 this_device = "This device"
 # Settings, Sync and Account: under the relay or issuer field when the typed
@@ -2685,6 +2700,14 @@ signed_out = "Signed out."
 needs_config = "{error}; set {issuer} and {client_id} first"
 # {name} is an environment variable's name.
 not_set = "{name} is not set"
+# {name} is the unset OIDC variable; {var} the one that names the relay, whose
+# published sign-in settings stand in for an unset one.
+not_set_no_relay = "{name} is not set, and {var} names no relay to read it from"
+# {relay} is the relay origin; {name} the OIDC variable it left unanswered.
+# The relay runs without sign-in (self-host mode), or publishes no OIDC.
+relay_publishes_none = "the relay at {relay} publishes no OIDC sign-in, so it may not need one; set {name} to sign in anyway"
+# {relay} is the relay origin; {error} why its sign-in settings could not be read.
+relay_meta_failed = "could not read the sign-in settings the relay at {relay} publishes: {error}"
 # Printed after the sign-in URL when no browser could be opened. {error} says why.
 no_browser = "(could not open a browser: {error})"
 # `sunrise whoami`.

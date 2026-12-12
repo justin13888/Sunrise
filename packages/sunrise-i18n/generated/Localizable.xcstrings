@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "apple.account.advanced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced"
+          }
+        }
+      }
+    },
     "apple.account.client_id": {
       "extractionState": "manual",
       "localizations": {
@@ -63,6 +74,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "h j k l, gg, G, u, ⌃R, / and : in any list. Additive — ⌘N, X and the rest keep working. Stored on this %1$@ only, never synced."
+          }
+        }
+      }
+    },
+    "apple.account.needs_relay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the relay URL above to sign in."
           }
         }
       }
@@ -606,6 +628,17 @@
         }
       }
     },
+    "apple.account.oidc_override_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read from the relay when you sign in. Anything typed here is used instead."
+          }
+        }
+      }
+    },
     "apple.account.quick_capture.accessibility_not_required": {
       "extractionState": "manual",
       "localizations": {
@@ -760,6 +793,17 @@
         }
       }
     },
+    "apple.account.relay_has_no_sign_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This relay does not ask for sign-in. To use another provider, enter its issuer and client ID under Advanced."
+          }
+        }
+      }
+    },
     "apple.account.relay_hint": {
       "extractionState": "manual",
       "localizations": {
@@ -767,6 +811,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Leave empty to work entirely on this %1$@."
+          }
+        }
+      }
+    },
+    "apple.account.relay_unreachable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read the relay's sign-in settings: %1$@"
           }
         }
       }

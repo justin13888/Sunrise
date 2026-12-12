@@ -199,6 +199,18 @@ enum L10n {
         static var oidcIssuer: String { L10n.tr("apple.account.oidc_issuer") }
         /// Client ID
         static var clientId: String { L10n.tr("apple.account.client_id") }
+        /// Advanced
+        static var advanced: String { L10n.tr("apple.account.advanced") }
+        /// Read from the relay when you sign in. Anything typed here is used instead.
+        static var oidcOverrideHint: String { L10n.tr("apple.account.oidc_override_hint") }
+        /// Enter the relay URL above to sign in.
+        static var needsRelay: String { L10n.tr("apple.account.needs_relay") }
+        /// This relay does not ask for sign-in. To use another provider, enter its issuer and client ID under Advanced.
+        static var relayHasNoSignIn: String { L10n.tr("apple.account.relay_has_no_sign_in") }
+        /// Could not read the relay's sign-in settings: {reason}
+        static func relayUnreachable(reason: String) -> String {
+            L10n.tr("apple.account.relay_unreachable", reason)
+        }
         /// This device
         static var thisDevice: String { L10n.tr("apple.account.this_device") }
         /// Not saved, so the address saved before is still in use: {reason}

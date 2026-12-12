@@ -25,17 +25,24 @@ pub const ENV_ISSUER: &str = "SUNRISE_OIDC_ISSUER";
 pub const ENV_CLIENT_ID: &str = "SUNRISE_OIDC_CLIENT_ID";
 
 /// What `login` needs before it can start.
+///
+/// The issuer and client id are each either set explicitly or read from what
+/// the relay publishes at `GET /api/v1/meta`; an explicit value always wins.
 #[derive(Debug, Clone)]
 pub struct LoginConfig {
-    /// The issuer URL.
-    pub issuer: String,
-    /// The client id.
-    pub client_id: String,
+    /// The issuer URL, when set explicitly.
+    pub issuer: Option<String>,
+    /// The client id, when set explicitly.
+    pub client_id: Option<String>,
+    /// The relay origin whose meta fills in whichever of the two is unset.
+    /// `None` only when both are set.
+    pub relay: Option<String>,
 }
 
 impl LoginConfig {
-    /// Read both from the environment, reporting which one is missing rather
-    /// than a generic failure — the two are configured in different places.
+    /// Read the settings from the environment, reporting which one is missing
+    /// rather than a generic failure — they are configured in different
+    /// places.
     pub fn from_env() -> Result<Self, String> {
         Self::from_lookup(|name| std::env::var(name).ok())
     }
@@ -43,15 +50,69 @@ impl LoginConfig {
     /// [`Self::from_env`] over any source of variables, so the rule can be
     /// tested without the test process's own environment. A blank value is
     /// the same as none.
+    ///
+    /// # Errors
+    /// The unset OIDC variable, when no relay is named to read it from, or
+    /// why the relay variable is not a relay origin.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let read = |name: &str| {
-            lookup(name)
-                .filter(|v| !v.trim().is_empty())
-                .ok_or_else(|| strings::login::not_set(name))
+        let read = |name: &str| lookup(name).filter(|v| !v.trim().is_empty());
+        let issuer = read(ENV_ISSUER);
+        let client_id = read(ENV_CLIENT_ID);
+        if !sunrise_auth::needs_server_sign_in(issuer.as_deref(), client_id.as_deref()) {
+            return Ok(Self {
+                issuer,
+                client_id,
+                relay: None,
+            });
+        }
+        let unset = if issuer.is_none() {
+            ENV_ISSUER
+        } else {
+            ENV_CLIENT_ID
         };
+        let raw = read(crate::livesync::ENV_SYNC_URL).ok_or_else(|| {
+            strings::login::not_set_no_relay(unset, crate::livesync::ENV_SYNC_URL)
+        })?;
         Ok(Self {
-            issuer: read(ENV_ISSUER)?,
-            client_id: read(ENV_CLIENT_ID)?,
+            issuer,
+            client_id,
+            relay: Some(crate::livesync::relay_origin(&raw)?),
+        })
+    }
+
+    /// The issuer and client id this login runs with, asking the relay only
+    /// for what is not set explicitly.
+    ///
+    /// # Errors
+    /// [`LoginError::Provider`] carrying the catalog sentence when the relay
+    /// could not be read or publishes no OIDC sign-in.
+    pub async fn resolve(
+        &self,
+        http: &Arc<dyn HttpClient>,
+    ) -> Result<sunrise_auth::OidcSettings, LoginError> {
+        let (issuer, client_id) = (self.issuer.as_deref(), self.client_id.as_deref());
+        let published = match &self.relay {
+            Some(relay) if sunrise_auth::needs_server_sign_in(issuer, client_id) => Some(
+                sunrise_auth::fetch_server_sign_in(http, relay)
+                    .await
+                    .map_err(|e| {
+                        LoginError::Provider(strings::login::relay_meta_failed(
+                            relay,
+                            &e.to_string(),
+                        ))
+                    })?,
+            ),
+            _ => None,
+        };
+        sunrise_auth::resolve_sign_in(issuer, client_id, published.as_ref()).map_err(|missing| {
+            let name = match missing {
+                sunrise_auth::MissingSetting::Issuer => ENV_ISSUER,
+                sunrise_auth::MissingSetting::ClientId => ENV_CLIENT_ID,
+            };
+            LoginError::Provider(match &self.relay {
+                Some(relay) => strings::login::relay_publishes_none(relay, name),
+                None => strings::login::not_set(name),
+            })
         })
     }
 }
@@ -108,7 +169,8 @@ async fn login_with(
     step_up: bool,
 ) -> Result<Credentials, LoginError> {
     let http = Arc::new(HttpsClient::new()) as Arc<dyn HttpClient>;
-    let client = OidcClient::new(cfg.issuer.clone(), cfg.client_id.clone(), http);
+    let oidc = cfg.resolve(&http).await?;
+    let client = OidcClient::new(oidc.issuer, oidc.client_id, http);
 
     let metadata = client.discover().await?;
     let session = if step_up {
@@ -217,9 +279,90 @@ mod tests {
         let cfg = with(&[
             (ENV_ISSUER, "https://id.example"),
             (ENV_CLIENT_ID, "sunrise"),
+            (crate::livesync::ENV_SYNC_URL, "https://relay.example"),
         ])
         .unwrap();
-        assert_eq!(cfg.issuer, "https://id.example");
-        assert_eq!(cfg.client_id, "sunrise");
+        assert_eq!(cfg.issuer.as_deref(), Some("https://id.example"));
+        assert_eq!(cfg.client_id.as_deref(), Some("sunrise"));
+        assert_eq!(cfg.relay, None, "an explicit pair never asks the relay");
+    }
+
+    fn lookup(vars: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name| {
+            vars.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| (*v).to_owned())
+        }
+    }
+
+    #[test]
+    fn an_unset_oidc_variable_falls_back_to_the_relay() {
+        let cfg = LoginConfig::from_lookup(lookup(&[(
+            crate::livesync::ENV_SYNC_URL,
+            "https://Relay.example/",
+        )]))
+        .unwrap();
+        assert_eq!(cfg.issuer, None);
+        assert_eq!(cfg.relay.as_deref(), Some("https://relay.example"));
+
+        let e = LoginConfig::from_lookup(lookup(&[(
+            crate::livesync::ENV_SYNC_URL,
+            "https://relay.example/path",
+        )]))
+        .unwrap_err();
+        assert!(e.contains(crate::livesync::ENV_SYNC_URL), "{e}");
+    }
+
+    /// A relay that answers every request with one body.
+    #[derive(Debug)]
+    struct Relay(&'static str);
+
+    impl HttpClient for Relay {
+        fn call(&self, _: sunrise_auth::http::Request) -> sunrise_auth::http::CallFuture {
+            let body = self.0.as_bytes().to_vec();
+            Box::pin(async move { Ok(sunrise_auth::http::Response::new(body)) })
+        }
+    }
+
+    fn relay(body: &'static str) -> Arc<dyn HttpClient> {
+        Arc::new(Relay(body))
+    }
+
+    #[tokio::test]
+    async fn resolve_takes_the_relay_published_values_under_an_override() {
+        let meta = r#"{"oidc_issuer":"https://idp.example","oidc_client_id":"published"}"#;
+        let cfg = LoginConfig::from_lookup(lookup(&[
+            (crate::livesync::ENV_SYNC_URL, "https://relay.example"),
+            (ENV_CLIENT_ID, "mine"),
+        ]))
+        .unwrap();
+        let got = cfg.resolve(&relay(meta)).await.unwrap();
+        assert_eq!(got.issuer, "https://idp.example");
+        assert_eq!(got.client_id, "mine", "the explicit client id wins");
+    }
+
+    #[tokio::test]
+    async fn resolve_names_a_relay_without_oidc() {
+        let cfg = LoginConfig::from_lookup(lookup(&[(
+            crate::livesync::ENV_SYNC_URL,
+            "https://relay.example",
+        )]))
+        .unwrap();
+        let e = cfg
+            .resolve(&relay(r#"{"oidc_issuer":null,"oidc_client_id":null}"#))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("https://relay.example") && e.contains(ENV_ISSUER),
+            "{e}"
+        );
+
+        let e = cfg
+            .resolve(&relay("not json"))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("could not read the sign-in settings"), "{e}");
     }
 }

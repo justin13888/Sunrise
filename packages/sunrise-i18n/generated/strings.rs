@@ -527,6 +527,40 @@ pub mod login {
         out
     }
 
+    /// {name} is not set, and {var} names no relay to read it from
+    #[must_use]
+    pub fn not_set_no_relay(name: &str, var: &str) -> String {
+        let mut out = String::new();
+        out.push_str(name);
+        out.push_str(" is not set, and ");
+        out.push_str(var);
+        out.push_str(" names no relay to read it from");
+        out
+    }
+
+    /// the relay at {relay} publishes no OIDC sign-in, so it may not need one; set {name} to sign in anyway
+    #[must_use]
+    pub fn relay_publishes_none(relay: &str, name: &str) -> String {
+        let mut out = String::new();
+        out.push_str("the relay at ");
+        out.push_str(relay);
+        out.push_str(" publishes no OIDC sign-in, so it may not need one; set ");
+        out.push_str(name);
+        out.push_str(" to sign in anyway");
+        out
+    }
+
+    /// could not read the sign-in settings the relay at {relay} publishes: {error}
+    #[must_use]
+    pub fn relay_meta_failed(relay: &str, error: &str) -> String {
+        let mut out = String::new();
+        out.push_str("could not read the sign-in settings the relay at ");
+        out.push_str(relay);
+        out.push_str(" publishes: ");
+        out.push_str(error);
+        out
+    }
+
     /// (could not open a browser: {error})
     #[must_use]
     pub fn no_browser(error: &str) -> String {
