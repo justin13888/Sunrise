@@ -1130,15 +1130,19 @@ container's last exit code, and as `CrashLoopBackOff` once it repeats):
 | `78` | `srv.start.refused` | The config could not be read, parsed or accepted: an unknown key, a [refusal](#refusals), a secret file failing the [secret-file rule](#secret-files), a database a newer release migrated | The message names the key, the bits, or both schema versions |
 | `137` | nothing | `SIGKILL`: the stop timeout ran out before the drain, or the memory limit | `--stop-timeout 30`; on Kubernetes, `OOMKilled` in `kubectl describe pod` |
 
-**By log event**, for a relay that runs and still misbehaves:
+**By log event**, for a relay that runs and still misbehaves. The relay logs
+no event of its own for a refused bearer: a refusal shows as the `srv.req.end`
+record's status, which logs at `debug` below a `5xx` (raise `SUNRISE_LOG` to
+see it), and as `sunrise_auth_verify_total` on `/metrics`:
 
 | Event | Means | Fix |
 |---|---|---|
 | `srv.start.in_memory` | No `data_dir`: everything is lost when the process exits | Set `[storage] data_dir` (the chart always does) |
 | `srv.start.single_tenant` | No issuer configured: one shared account, loopback only | Set `oidc_issuer` and `oidc_client_id` |
-| `srv.auth.rejected`, `AUTH_TOKEN_INVALID` | A bearer failed its signature, issuer or audience check | Zitadel's token type is JWT, not opaque; `oidc_issuer` matches the token's `iss` exactly; `oidc_client_id` is the application's Client ID |
-| `srv.auth.rejected`, `AUTH_TOKEN_EXPIRED` | The access token's `exp` passed, and the client should refresh | Persistent: the application lacks the Refresh Token grant, or the host's clock is off |
-| `srv.auth.rejected`, `AUTH_SIGNUP_DISABLED` | A new subject signed in with `allow_signup = false` | Turn signup on until everyone has an account |
+| `srv.req.end`, `status = 401`, with `sunrise_auth_verify_total{result="rejected",reason="invalid"}` rising | A bearer failed its signature, issuer or audience check; the client gets `AUTH_TOKEN_INVALID` | Zitadel's token type is JWT, not opaque; `oidc_issuer` matches the token's `iss` exactly; `oidc_client_id` is the application's Client ID |
+| `srv.req.end`, `status = 401`, with `sunrise_auth_verify_total{result="rejected",reason="expired"}` rising | The access token's `exp` passed, and the client should refresh. A REST call still gets `AUTH_TOKEN_INVALID`; only the sync event stream closes with `AUTH_TOKEN_EXPIRED` | Persistent: the application lacks the Refresh Token grant, or the host's clock is off |
+| `srv.req.end`, `status = 401`, with `sunrise_auth_verify_total{result="rejected",reason="missing"}` rising | Requests arrive with no bearer at all | A proxy or route stripping the `Authorization` header |
+| `srv.req.end`, `status = 403`, while `sunrise_auth_verify_total{result="ok"}` rises | A new subject signed in with `allow_signup = false`; the client gets `AUTH_SIGNUP_DISABLED` | Turn signup on until everyone has an account |
 | `srv.auth.idp_unavailable` | The issuer's discovery document or keys could not be fetched and no cached key answers; requests get `503` | Egress to the issuer over HTTPS; on the chart, a network policy that lets the pod out |
 | `srv.auth.jwks_stale` | A key refresh failed and the last good keys still serve, for an hour past their lifetime | The same egress, before the hour runs out |
 | `srv.auth.step_up_required` | Recovering the account key wanted a fresher or stronger sign-in; `reason` says which claim | Sign in again; `auth_time_missing` or `acr_missing` means the issuer does not send it ([#1379](https://github.com/justin13888/Sunrise/issues/1379)) |
