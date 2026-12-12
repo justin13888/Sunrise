@@ -126,7 +126,7 @@ final class SessionModel {
                 vaultRoot: $1,
                 appVersion: $2,
                 pairedBundle: $3,
-                deviceNickname: await Platform.deviceNickname
+                deviceNickname: Platform.deviceNickname
             )
         }
     ) {
@@ -155,7 +155,7 @@ final class SessionModel {
                 vaultRoot: $1,
                 appVersion: $2,
                 pairedBundle: $3,
-                deviceNickname: await Platform.deviceNickname
+                deviceNickname: Platform.deviceNickname
             )
         }
     ) {
