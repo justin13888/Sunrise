@@ -51,14 +51,15 @@ struct PrintDocumentTests {
         await vault.bridge.shutdown()
     }
 
-    /// Upcoming prints a section per day that holds a task and one per
-    /// stream with undated tasks, headed as the screen heads them; the days
-    /// with nothing on them are dropped, and a capped no-date group counts
+    /// Upcoming prints its Unplanned section first and then a section per
+    /// day that holds a task, headed as the screen heads them; the days with
+    /// nothing on them are dropped, and the capped Unplanned section counts
     /// what it holds, not what it shows.
     @Test
-    func upcomingPrintsASectionPerDayAndStreamHeadedAsOnScreen() async throws {
+    func upcomingPrintsItsUnplannedSectionThenEachDayHeadedAsOnScreen() async throws {
         let vault = try await TestVault()
-        let list = TaskListModel(bridge: vault.bridge, kind: .upcomingDefault)
+        let defaults = try #require(UserDefaults(suiteName: "sunrise-tests-\(UUID().uuidString)"))
+        let list = TaskListModel(bridge: vault.bridge, kind: .upcomingDefault, defaults: defaults)
         await list.refresh()
         var report = draft("Report")
         report.scheduledAt = .allDay(date: UpcomingLayout.adding(1, to: list.upcomingToday))
@@ -72,11 +73,11 @@ struct PrintDocumentTests {
 
         #expect(document.title == L10n.Upcoming.title)
         #expect(document.sections.count == 2, "the six days with nothing on them print nothing")
-        let tomorrow = try #require(document.sections.first)
+        let lane = try #require(document.sections.first)
+        #expect(lane.rows.count == 5, "the Unplanned section shows the core's newest five")
+        let tomorrow = try #require(document.sections.last)
         #expect(tomorrow.heading == L10n.Print.sectionCount(heading: L10n.Upcoming.tomorrow, count: 1))
         #expect(tomorrow.rows.map(\.title) == ["Report"])
-        let lane = try #require(document.sections.last)
-        #expect(lane.rows.count == 5, "the no-date lane shows the core's first five")
         #expect(lane.heading.contains("6"), "and its heading counts all six: \(lane.heading)")
         await vault.bridge.shutdown()
     }

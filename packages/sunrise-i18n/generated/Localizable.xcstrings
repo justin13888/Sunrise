@@ -15042,6 +15042,105 @@
         }
       }
     },
+    "apple.unplanned.collapsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
+          }
+        }
+      }
+    },
+    "apple.unplanned.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every open task has a date or a deadline."
+          }
+        }
+      }
+    },
+    "apple.unplanned.expanded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expanded"
+          }
+        }
+      }
+    },
+    "apple.unplanned.show_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Show all %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Show all %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.unplanned.show_fewer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show fewer"
+          }
+        }
+      }
+    },
+    "apple.unplanned.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unplanned"
+          }
+        }
+      }
+    },
+    "apple.unplanned.toggle_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows or hides the unplanned tasks."
+          }
+        }
+      }
+    },
     "apple.upcoming.due": {
       "extractionState": "manual",
       "localizations": {
@@ -15060,61 +15159,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nothing coming up in the next %1$@ days, and nothing undated."
-          }
-        }
-      }
-    },
-    "apple.upcoming.more": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%#@count@"
-          },
-          "substitutions": {
-            "count": {
-              "argNum": 1,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg more"
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg more"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "apple.upcoming.no_date": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No date"
-          }
-        }
-      }
-    },
-    "apple.upcoming.no_stream": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No stream"
           }
         }
       }
@@ -15147,7 +15191,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing scheduled in the next %1$@ days. Your undated tasks are below."
+            "value": "Nothing scheduled in the next %1$@ days. Only unplanned tasks are waiting."
           }
         }
       }

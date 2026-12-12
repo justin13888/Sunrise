@@ -13,7 +13,7 @@ use crate::dto::{
     ContextListRow, DailyReviewReport, DeviceListRow, EveningReport, FocusTotals, MorningReport,
     NotificationSettings, ParkedReasonCount, PlanRow, PreferenceItem, Reminder, RoutineItem,
     SessionRow, Snapshot, StreamItem, StreamListRow, SyncSnapshot, TaskItem, TrendReport,
-    WeeklyReviewReport,
+    UnplannedReport, WeeklyReviewReport,
 };
 use crate::search::SearchReport;
 use crate::upcoming::UpcomingReport;
@@ -277,6 +277,15 @@ pub enum CoreQuery {
         /// The shift.
         id: EntityRef,
     },
+    /// The Unplanned lane (#1386): open tasks with no plan and no deadline,
+    /// newest first, with their total.
+    Unplanned {
+        /// How many tasks to return; `None` for all of them. `Some(0)` is
+        /// the count alone.
+        limit: Option<u32>,
+        /// Narrow to these contexts; empty means all.
+        contexts: Vec<EntityRef>,
+    },
 }
 
 impl CoreQuery {
@@ -403,6 +412,7 @@ impl CoreQuery {
             Self::Shifts => Query::Shifts,
             Self::ActiveShift => Query::ActiveShift,
             Self::AwaySummary { id } => Query::AwaySummary(id),
+            Self::Unplanned { limit, contexts } => Query::Unplanned { limit, contexts },
         }
     }
 }
@@ -647,6 +657,11 @@ pub enum CoreQueryResult {
         /// The summary.
         summary: crate::shifts::AwaySummaryItem,
     },
+    /// The Unplanned lane's total and its newest tasks.
+    Unplanned {
+        /// The lane.
+        report: UnplannedReport,
+    },
 }
 
 impl CoreQueryResult {
@@ -797,6 +812,9 @@ impl CoreQueryResult {
                 shift: s.as_ref().map(crate::shifts::ShiftItem::from),
             },
             QueryResult::AwaySummary(s) => Self::AwaySummary { summary: s.into() },
+            QueryResult::Unplanned(u) => Self::Unplanned {
+                report: UnplannedReport::from(&u),
+            },
         }
     }
 }
@@ -804,6 +822,32 @@ impl CoreQueryResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Unplanned lane lowers with its limit and filter, and lifts back
+    /// with its total intact when the page is shorter than it.
+    #[test]
+    fn the_unplanned_lane_crosses_the_seam_with_its_total() {
+        let ctx = EntityRef::new(sunrise_id::EntityKind::Context, [7; 16]);
+        let Query::Unplanned { limit, contexts } = (CoreQuery::Unplanned {
+            limit: Some(5),
+            contexts: vec![ctx],
+        })
+        .into_core() else {
+            panic!("Unplanned lowered into another query");
+        };
+        assert_eq!(limit, Some(5));
+        assert_eq!(contexts, vec![ctx]);
+
+        let core = QueryResult::Unplanned(sunrise_core::Unplanned {
+            total: 12,
+            tasks: Vec::new(),
+        });
+        let CoreQueryResult::Unplanned { report } = CoreQueryResult::from_core(core) else {
+            panic!("Unplanned lifted into another variant");
+        };
+        assert_eq!(report.total, 12);
+        assert!(report.tasks.is_empty());
+    }
 
     /// The parked-op count lowers to the core's query and lifts back with
     /// every row, a reason this build has no name for included.

@@ -38,6 +38,23 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         try audit("Today")
     }
 
+    /// Today with its Unplanned section pinned above the rows (#1386): an
+    /// undated task captured into the Inbox, since Today dates what is typed
+    /// into its own bar.
+    func testTodayWithUnplannedTasksPassesTheAudit() throws {
+        createVault()
+        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        activate(
+            app.cells.containing(.staticText, identifier: "sidebar.inbox").firstMatch,
+            named: "the Inbox row in Browse"
+        )
+        capture("Someday")
+        dismissKeyboard()
+        activate(app.tabBars.buttons["Today"], named: "the Today tab")
+        XCTAssertTrue(app.buttons["unplanned-header"].appears(within: 10), "Today pins the Unplanned section")
+        try audit("Today with Unplanned")
+    }
+
     /// Today at the largest accessibility text size (`accessibility5`), so
     /// text that clips or breaks only once it has grown shows up here rather
     /// than on a user's phone.

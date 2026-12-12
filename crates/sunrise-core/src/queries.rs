@@ -406,6 +406,21 @@ pub enum Query {
         /// "Now" (ms since epoch).
         now_ms: u64,
     },
+    /// The Unplanned lane (#1386): every open, live task with no
+    /// `planned_at`, no `target_at` and no `hard_due_at`, whatever its stream
+    /// and whether or not it was triaged — the tasks no dated view lists, so
+    /// they never slip. Newest first (by `created_at`, then by id, both
+    /// descending), with the total beside the first `limit`.
+    ///
+    /// Today and Upcoming pin it above their rows; the sidebar counts it.
+    Unplanned {
+        /// How many tasks to return; `None` returns them all. The total
+        /// counts every one either way.
+        limit: Option<u32>,
+        /// Filter to these contexts (empty means all), as
+        /// [`Query::Today`] filters.
+        contexts: Vec<EntityRef>,
+    },
 }
 
 /// Query result. (Not `Deserialize`: some inner types use Cow/static
@@ -513,6 +528,18 @@ pub enum QueryResult {
     ActiveShift(Option<Shift>),
     /// `AwaySummary` returns what accrued during the shift.
     AwaySummary(AwaySummary),
+    /// `Unplanned` returns the lane's total and its newest tasks.
+    Unplanned(Unplanned),
+}
+
+/// What [`Query::Unplanned`] returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Unplanned {
+    /// How many tasks the lane holds in all; `total - tasks.len()` is what a
+    /// "Show all" adds.
+    pub total: u32,
+    /// The newest of them, at most the `limit` asked for.
+    pub tasks: Vec<Task>,
 }
 
 /// One row of [`Query::Triage`].

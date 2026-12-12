@@ -1,47 +1,26 @@
 import Foundation
 
-/// One section of Upcoming as the list draws it: a day, or one stream's
-/// undated tasks.
+/// One day of Upcoming as the list draws it.
 ///
 /// Everything in it is the core's (`Query::Upcoming`): which days, which
-/// tasks on each, in what order, and how many undated ones each stream has.
-/// This only flattens the report into the rows a `List` draws, in the order
-/// they arrived.
+/// tasks on each, and in what order. This only flattens the report into the
+/// rows a `List` draws, in the order they arrived. The undated tasks are not
+/// here: they are the Unplanned section pinned above the days
+/// (`Query::Unplanned`, #1386), which replaced the per-stream no-date lane
+/// the report still carries, so no task is listed twice.
 struct UpcomingSection: Equatable, Identifiable {
-    enum Kind: Equatable {
-        /// A civil day, with when it starts in the device's zone.
-        case day(date: CivilDate, startMs: Int64)
-        /// One stream's undated tasks; `noStream` for the "No stream" group.
-        case noDate(stream: EntityRef, noStream: Bool)
-    }
-
-    let kind: Kind
-    /// Blocks overlapping the day, by start. Always empty for a no-date group.
+    /// The civil day.
+    let date: CivilDate
+    /// When the day starts in the device's zone.
+    let startMs: Int64
+    /// Blocks overlapping the day, by start.
     let blocks: [BlockGridRow]
     let rows: [UpcomingRow]
-    /// How many tasks the group holds beyond `rows`: the "N more".
-    let more: Int
 
-    var id: String {
-        switch kind {
-        case let .day(date, _): "day-\(date)"
-        case let .noDate(stream, _): "nodate-\(stream)"
-        }
-    }
+    var id: String { "day-\(date)" }
 
     /// Where a task dropped on this section goes.
-    var target: UpcomingTarget {
-        switch kind {
-        case let .day(date, _): .day(date)
-        case .noDate: .noDate
-        }
-    }
-
-    /// The day this section is, or `nil` for a no-date group.
-    var date: CivilDate? {
-        if case let .day(date, _) = kind { return date }
-        return nil
-    }
+    var target: UpcomingTarget { .day(date) }
 
     var isEmpty: Bool { rows.isEmpty && blocks.isEmpty }
 }
@@ -55,8 +34,6 @@ struct UpcomingRow: Equatable, Identifiable {
         case due
         /// Its soft deadline falls that day.
         case target
-        /// It has no date: a no-date group's row.
-        case undated
     }
 
     let task: TaskItem
@@ -69,13 +46,13 @@ struct UpcomingRow: Equatable, Identifiable {
         switch mark {
         case .due: L10n.Upcoming.due
         case .target: L10n.Upcoming.target
-        case .planned, .undated: nil
+        case .planned: nil
         }
     }
 }
 
-/// Where a task dropped in Upcoming goes: onto a day, or into the no-date
-/// lane, which takes its plan away.
+/// Where a task dropped in Upcoming goes: onto a day, or into the Unplanned
+/// section above the days, which takes its plan away.
 enum UpcomingTarget: Hashable, Sendable {
     case day(CivilDate)
     case noDate
@@ -83,38 +60,29 @@ enum UpcomingTarget: Hashable, Sendable {
 
 /// The report, as sections, and the arithmetic the keyboard needs over them.
 enum UpcomingLayout {
-    /// Every day, in order, then every no-date group, in the order the core
-    /// sent them. A day with nothing on it is kept: it is somewhere a task
-    /// can be dragged to.
+    /// Every day, in order. A day with nothing on it is kept: it is
+    /// somewhere a task can be dragged to. The report's no-date lane is not
+    /// drawn: the Unplanned section above the days lists those tasks.
     static func sections(of report: UpcomingReport) -> [UpcomingSection] {
-        let days = report.days.map { day in
+        report.days.map { day in
             UpcomingSection(
-                kind: .day(date: day.date, startMs: day.start),
+                date: day.date,
+                startMs: day.start,
                 blocks: day.blocks,
                 rows: day.planned.map { UpcomingRow(task: $0, mark: .planned) }
                     + day.due.map { UpcomingRow(task: $0, mark: .due) }
-                    + day.targets.map { UpcomingRow(task: $0, mark: .target) },
-                more: 0
+                    + day.targets.map { UpcomingRow(task: $0, mark: .target) }
             )
         }
-        let groups = report.noDate.map { group in
-            UpcomingSection(
-                kind: .noDate(stream: group.stream, noStream: group.noStream),
-                blocks: [],
-                rows: group.tasks.map { UpcomingRow(task: $0, mark: .undated) },
-                more: max(0, Int(group.total) - group.tasks.count)
-            )
-        }
-        return days + groups
     }
 
-    /// The tasks in screen order, each once. A task planned on one day and
-    /// due on another is drawn under both; the keyboard walks it where it is
-    /// first drawn.
-    static func tasks(in sections: [UpcomingSection]) -> [TaskItem] {
+    /// The tasks in screen order, each once: `first` (the Unplanned rows on
+    /// screen), then the days'. A task planned on one day and due on another
+    /// is drawn under both; the keyboard walks it where it is first drawn.
+    static func tasks(in sections: [UpcomingSection], after first: [TaskItem] = []) -> [TaskItem] {
         var seen = Set<EntityRef>()
-        return sections.flatMap(\.rows).compactMap { row in
-            seen.insert(row.task.id).inserted ? row.task : nil
+        return (first + sections.flatMap(\.rows).map(\.task)).compactMap { task in
+            seen.insert(task.id).inserted ? task : nil
         }
     }
 
@@ -165,7 +133,7 @@ enum UpcomingLayout {
 /// `docs/08-features/planning-views.md` §Upcoming).
 ///
 /// A task dragged onto a day is a `BulkDefer` to that day; dragged into the
-/// no-date lane, an `Unschedule` that keeps nothing. While the drag hovers a
+/// Unplanned section, an `Unschedule` that keeps nothing. While the drag hovers a
 /// section the plan for dropping there is previewed and its consequence put
 /// into words; the drop commits exactly that diff, as one undo step. ⌥← and
 /// ⌥→ move the selection a day the same way, and Return commits it. Nothing
@@ -400,10 +368,11 @@ final class UpcomingPlanner {
 /// and the gestures that reschedule its rows.
 extension TaskListModel {
     /// Whether the list has nothing to draw. Upcoming always has its days,
-    /// so it is empty when no day holds a task or a block and no stream has
-    /// an undated task.
+    /// so it is empty when no day holds a task or a block and nothing is
+    /// unplanned; Today, when it has no row and nothing is unplanned.
     var showsNothing: Bool {
-        kind.isUpcoming ? upcoming.allSatisfy(\.isEmpty) : tasks.isEmpty
+        if showsUnplanned { return false }
+        return kind.isUpcoming ? upcoming.allSatisfy(\.isEmpty) : tasks.isEmpty
     }
 
     /// The empty state's sentence, with the span the core actually used.
@@ -414,11 +383,11 @@ extension TaskListModel {
         return hint.isEmpty ? message : "\(message) \(hint)"
     }
 
-    /// The line above the undated tasks when no day in the span holds
-    /// anything (`docs/07-clients/shared-ui-system.md` §Empty states).
+    /// The header's line when no day in the span holds anything but some
+    /// tasks are unplanned (`docs/07-clients/shared-ui-system.md` §Empty
+    /// states).
     var upcomingNotice: String? {
-        guard kind.isUpcoming, !showsNothing,
-              upcoming.filter({ $0.date != nil }).allSatisfy(\.isEmpty) else { return nil }
+        guard kind.isUpcoming, showsUnplanned, upcoming.allSatisfy(\.isEmpty) else { return nil }
         return L10n.Upcoming.onlyUndated(span: String(upcomingSpan))
     }
 
