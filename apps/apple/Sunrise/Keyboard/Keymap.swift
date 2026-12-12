@@ -32,6 +32,8 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
     case listBottom
     case openDetail
     case closeDetail
+    /// ⌘⌥I: show or hide the task inspector beside the list.
+    case toggleInspector
     case toggleSelection
     case extendSelectionUp
     case extendSelectionDown
@@ -74,6 +76,7 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
         case .listBottom: L10n.Keyboard.Command.listBottom
         case .openDetail: L10n.Keyboard.Command.openDetail
         case .closeDetail: L10n.Keyboard.Command.closeDetail
+        case .toggleInspector: L10n.Keyboard.Command.toggleInspector
         case .toggleSelection: L10n.Keyboard.Command.toggleSelection
         case .extendSelectionUp: L10n.Keyboard.Command.extendSelectionUp
         case .extendSelectionDown: L10n.Keyboard.Command.extendSelectionDown
@@ -108,6 +111,7 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
         case .listBottom: "arrow.down.to.line"
         case .openDetail: "square.and.pencil"
         case .closeDetail: "xmark"
+        case .toggleInspector: "sidebar.trailing"
         case .toggleSelection: "checklist"
         case .undo: "arrow.uturn.backward"
         case .redo: "arrow.uturn.forward"
@@ -124,7 +128,7 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .quickCaptureGlobal, .quickCapture: .capture
         case .today, .upcoming, .inbox, .searchInView, .searchGlobal, .commandPalette, .newStream,
-             .morningSummary, .endOfDay: .navigation
+             .morningSummary, .endOfDay, .toggleInspector: .navigation
         case .moveUp, .moveDown, .listTop, .listBottom, .openDetail, .closeDetail,
              .toggleSelection, .extendSelectionUp, .extendSelectionDown: .list
         case .markDone, .deferTask, .schedule, .moveToStream, .focusMode: .task
@@ -246,6 +250,8 @@ enum Keymap {
         app(KeyChord("m", [.command, .option]), .morningSummary),
         app(KeyChord("e", [.command, .option]), .endOfDay),
         app(KeyChord("i", [.command, .shift]), .importCalendar),
+        // The system's own Show Inspector chord (Xcode, Pages, Keynote).
+        app(KeyChord("i", [.command, .option]), .toggleInspector),
         // Not in the spec's table either. `docs/07-clients/parity-matrix.md`
         // marks Print / PDF export a macOS SHOULD, and ⌘P is the chord every
         // Mac user already has in their fingers for it.
@@ -271,6 +277,7 @@ enum Keymap {
         row(KeyChord("j"), .moveDown),
         row(KeyChord(.returnKey), .openDetail),
         row(KeyChord(.rightArrow), .openDetail),
+        row(KeyChord(.downArrow, [.command]), .openDetail),
         row(KeyChord(.escape), .closeDetail),
         row(KeyChord(.leftArrow), .closeDetail),
         row(KeyChord(.space), .toggleSelection),

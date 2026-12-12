@@ -356,3 +356,45 @@ struct TaskEditorSeedTests {
         #expect(edit.setDueAt == nil && !edit.clearDueAt)
     }
 }
+
+/// The editor saves as it goes (#1382), so what one save writes must not be
+/// written again by the next, and a form that cannot be written writes
+/// nothing.
+@MainActor
+struct TaskEditorDraftTests {
+    /// A draft nobody touched is an empty edit, which the editor skips.
+    @Test
+    func anUntouchedDraftWritesNothing() throws {
+        let task = Fixture.task(priority: 2)
+        let edit = try #require(TaskEditorDraft(task: task).edit(of: task))
+        #expect(edit == TaskEdit())
+    }
+
+    /// An emptied title is not saved, and nothing else in that save is.
+    @Test
+    func anEmptyTitleIsNotSaved() {
+        let task = Fixture.task()
+        var draft = TaskEditorDraft(task: task)
+        draft.fields.title = "   "
+        draft.fields.priority = 1
+        #expect(draft.edit(of: task) == nil)
+    }
+
+    /// A note change goes out once. After the save that wrote it, a title
+    /// edit carries the title and not the note a second time.
+    @Test
+    func aSavedNoteIsNotWrittenAgain() throws {
+        let task = Fixture.task()
+        var draft = TaskEditorDraft(task: task)
+        draft.note.blocks[0].text = AttributedString("Bring the old one")
+
+        let first = try #require(draft.edit(of: task))
+        #expect(first.setBody != nil)
+        draft.markSaved()
+
+        draft.fields.title = "Renew passport today"
+        let second = try #require(draft.edit(of: task))
+        #expect(second.title == "Renew passport today")
+        #expect(second.setBody == nil && !second.clearBody)
+    }
+}

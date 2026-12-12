@@ -139,6 +139,13 @@ final class NoteEditorModel {
         }
     }
 
+    /// What is on screen was just written: the dirty check now measures from
+    /// here, so an editor that saves as it goes sends each change once rather
+    /// than the whole note again with every later keystroke.
+    func markSaved() {
+        loaded = noteBlocks
+    }
+
     // MARK: - Block edits
 
     private func index(of id: UUID) -> Int? {

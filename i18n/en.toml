@@ -1409,6 +1409,14 @@ place_hard_elsewhere = "Another rule on this task requires one of these places, 
 place_deleted = "Deleted place"
 # Spoken name of a required place's remove button. {place} is its name.
 place_remove = "Remove {place}"
+# The inspector: the panel beside a list that shows the selected task and
+# saves each change as it is made. Its spoken name, and what it says with no
+# task selected.
+inspector = "Task Inspector"
+inspector_empty_title = "No Task Selected"
+inspector_empty = "Select a task to see its details here."
+# A pushed or presented task page's navigation title.
+page_title = "Task"
 
 [apple.task_row]
 # Spoken name of the completion button on a done task, and the first word of a
@@ -1782,6 +1790,9 @@ list_top = "Go to Top"
 list_bottom = "Go to Bottom"
 open_detail = "Open"
 close_detail = "Close"
+# Shows or hides the task inspector, the panel beside a list that shows the
+# selected task. Also the toolbar button's name.
+toggle_inspector = "Show or Hide Inspector"
 toggle_selection = "Toggle Selection"
 extend_selection_up = "Extend Selection Up"
 extend_selection_down = "Extend Selection Down"

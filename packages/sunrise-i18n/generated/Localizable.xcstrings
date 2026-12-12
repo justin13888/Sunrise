@@ -6282,6 +6282,17 @@
         }
       }
     },
+    "apple.keyboard.command.toggle_inspector": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show or Hide Inspector"
+          }
+        }
+      }
+    },
     "apple.keyboard.command.toggle_selection": {
       "extractionState": "manual",
       "localizations": {
@@ -13739,6 +13750,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Has a deadline"
+          }
+        }
+      }
+    },
+    "apple.task_editor.inspector": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task Inspector"
+          }
+        }
+      }
+    },
+    "apple.task_editor.inspector_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a task to see its details here."
+          }
+        }
+      }
+    },
+    "apple.task_editor.inspector_empty_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Task Selected"
+          }
+        }
+      }
+    },
+    "apple.task_editor.page_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task"
           }
         }
       }

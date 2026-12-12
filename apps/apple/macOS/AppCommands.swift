@@ -179,15 +179,16 @@ struct PrintMenuItems: View {
     }
 }
 
-/// The View menu's additions: the two fixed lists, both searches, and the
-/// palette.
+/// The View menu's additions: the fixed lists, both searches, the palette, and
+/// the task inspector.
 struct GoMenuItems: View {
     let surfaces: AppSurfaces
 
     var body: some View {
         ForEach(CommandMenus.go, id: \.self) { action in
-            // A rule before each pair: the lists, the searches, the palette.
-            if action == .today || action == .searchInView || action == .commandPalette {
+            // A rule before each group: the lists, the searches, the palette,
+            // the inspector.
+            if [.today, .searchInView, .commandPalette, .toggleInspector].contains(action) {
                 Divider()
             }
             CommandMenuItem(surfaces: surfaces, action: action)
