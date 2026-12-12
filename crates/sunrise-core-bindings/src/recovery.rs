@@ -33,8 +33,9 @@ impl SunriseCore {
     /// implementation `sunrise recover` runs
     /// (`sunrise_client_core::recovery::recover_account`): fetch the account's identity key and its sealed
     /// blob, open the blob with `code`, create the vault from the restored
-    /// identity under `vault_root`, register this device with the relay as
-    /// `nickname`, and wait up to `catch_up_ms` for the history to replay.
+    /// identity under `vault_root` with this device's cert naming it
+    /// `nickname`, register it with the relay under the same name, and wait up
+    /// to `catch_up_ms` for the history to replay.
     /// It returns only once the replay has caught up. A vault that opens empty
     /// is not a recovery.
     ///
@@ -328,6 +329,9 @@ async fn recover_account_reporting(
 
     let mut cfg = CoreConfig::production(dir.clone(), app_version.clone());
     cfg.sync = Some(sunrise_core::SyncConfig::new(relay_url.clone()));
+    // The vault this recovery creates names its device as the relay is told
+    // to, so the device list and the relay's label agree from the start.
+    cfg.device_nickname = Some(nickname.clone());
     let bearer = step_up_bearer.clone();
     let url = relay_url.clone();
     let start_sync = move |core: &Arc<Core>, relay_device_id: &str| {

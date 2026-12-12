@@ -47,6 +47,43 @@ impl SunriseCore {
         self.inner.holds_identity_key()
     }
 
+    /// This device's name, as its own cert carries it and every device list
+    /// on the account shows it — the name to register with the relay, so the
+    /// relay's label and the account's agree.
+    #[must_use]
+    pub fn device_nickname(&self) -> String {
+        self.inner.device_nickname()
+    }
+
+    /// Whether this device can rename itself: whether it holds the account
+    /// identity's signing key, which its cert must be signed with. False on a
+    /// device admitted by pairing, whose cert only its sponsor could issue —
+    /// the same answer as [`Self::can_sponsor_pairing`], asked for another
+    /// reason.
+    #[must_use]
+    pub fn can_rename_device(&self) -> bool {
+        self.inner.can_sponsor_pairing()
+    }
+
+    /// Rename this device to `nickname`, trimmed: `Command::RenameDevice`.
+    ///
+    /// Re-issues this device's cert under the new name and publishes it, so
+    /// every replica's device list shows it after the next sync. The relay's
+    /// label for the device is the one it was registered under and does not
+    /// change.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Core`] for an empty name or one over 64 bytes, on a
+    /// device where [`Self::can_rename_device`] is false, and on one this
+    /// vault calls revoked; nothing is written for any of them.
+    pub async fn rename_device(&self, nickname: String) -> Result<(), BindingError> {
+        self.inner
+            .submit(sunrise_core::Command::RenameDevice { nickname })
+            .await?;
+        Ok(())
+    }
+
     /// Whether a revocation of `device` is still owed to the relay.
     ///
     /// The other half of what a client must say after `RevokeDevice`, and the
@@ -281,5 +318,36 @@ fn platform_tag() -> String {
         "ios".to_owned()
     } else {
         "macos".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::SunriseCore;
+
+    /// A founding vault opened through the seam carries the client's name,
+    /// and a rename through it re-issues the cert under the new one (#1383).
+    #[tokio::test]
+    async fn the_seam_names_and_renames_this_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = SunriseCore::open_named(
+            dir.path().to_string_lossy().into_owned(),
+            vec![42u8; 32],
+            "test".into(),
+            None,
+            Some("Studio Mac".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(core.device_nickname(), "Studio Mac");
+        assert!(
+            core.can_rename_device(),
+            "the founding device signs its own cert"
+        );
+
+        core.rename_device("Desk Mac".into()).await.unwrap();
+        assert_eq!(core.device_nickname(), "Desk Mac");
+        assert!(core.rename_device("  ".into()).await.is_err());
+        assert_eq!(core.device_nickname(), "Desk Mac");
     }
 }
