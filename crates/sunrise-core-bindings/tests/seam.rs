@@ -580,6 +580,7 @@ async fn the_whole_read_surface_answers() {
         CoreQuery::Search {
             text: "something".into(),
             limit: 10,
+            prefix: true,
         },
         CoreQuery::SearchGrouped {
             text: "#nowhere \"unclosed".into(),

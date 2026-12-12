@@ -94,10 +94,12 @@ struct TaskEntityQuery: EntityStringQuery {
         }
     }
 
-    /// Full-text search, through the core's own `Query::Search`.
+    /// Full-text search, through the core's own `Query::Search`. The picker
+    /// asks again as each character is typed, so the last word matches as a
+    /// prefix, as it does in the app's search field.
     func entities(matching string: String) async throws -> [TaskEntity] {
         try await IntentVault.withVault { bridge in
-            let result = try await bridge.query(.search(text: string, limit: Self.limit))
+            let result = try await bridge.query(.search(text: string, limit: Self.limit, prefix: true))
             guard case let .tasks(rows) = result else { return [] }
             return TaskListReader.open(from: rows)
         }

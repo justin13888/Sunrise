@@ -285,12 +285,15 @@ pub enum Query {
     ///
     /// The query language of [`Query::SearchGrouped`]: `text` is parsed by
     /// [`sunrise_domain::search::parse`], so operators work here too, and
-    /// only the Tasks group is returned. No word is matched as a prefix.
+    /// only the Tasks group is returned.
     Search {
         /// Raw query text, in the search grammar.
         text: String,
         /// Maximum number of tasks to return.
         limit: u32,
+        /// Also match the last bare word as a prefix, for a field the user is
+        /// still typing in, as [`Query::SearchGrouped`]'s `prefix` does.
+        prefix: bool,
     },
     /// Search every indexed kind, answered grouped by kind with highlights
     /// (`docs/08-features/search.md` §Results, ADR-0052).

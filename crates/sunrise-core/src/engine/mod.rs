@@ -659,7 +659,11 @@ impl Engine {
             } => self.query_reminder_intents(db, now_ms, horizon_ms, &settings),
             Query::DayBlocks { day_ms } => self.query_day_blocks(db, day_ms),
             Query::WeekBlocks { week_ms } => self.query_week_blocks(db, week_ms),
-            Query::Search { text, limit } => self.query_search(db, &text, limit),
+            Query::Search {
+                text,
+                limit,
+                prefix,
+            } => self.query_search(db, &text, limit, prefix),
             Query::SearchGrouped {
                 text,
                 now_ms,
