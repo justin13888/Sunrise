@@ -5,7 +5,7 @@ import Foundation
 /// `Query::Unplanned` returns them. Which tasks, in what order and how many
 /// is the core's; this holds the answer and how much of it was asked for.
 struct UnplannedLane {
-    /// The rows: the first ``TaskListModel/unplannedPreview`` of them, or
+    /// The rows: the first ``preview`` of them, or
     /// every one while ``showsAll`` is set.
     var tasks: [TaskItem] = []
     /// How many tasks are unplanned in all, listed or not.
@@ -13,6 +13,9 @@ struct UnplannedLane {
     /// Whether every unplanned task is listed rather than the first few. For
     /// one list while it is open; not kept.
     var showsAll = false
+
+    /// How many rows the section lists before "Show all".
+    static let preview: UInt32 = 5
 
     /// The section for `kind`, narrowed by the contexts a filtered Today
     /// names; empty for a list that does not pin it.
@@ -23,7 +26,7 @@ struct UnplannedLane {
     ) async throws -> UnplannedLane {
         guard kind.pinsUnplanned else { return UnplannedLane(showsAll: showsAll) }
         let contexts: [EntityRef] = if case let .today(contexts) = kind { contexts } else { [] }
-        let limit = showsAll ? nil : TaskListModel.unplannedPreview
+        let limit = showsAll ? nil : preview
         let result = try await bridge.query(.unplanned(limit: limit, contexts: contexts))
         guard case let .unplanned(report) = result else { return UnplannedLane(showsAll: showsAll) }
         return UnplannedLane(tasks: report.tasks, total: Int(report.total), showsAll: showsAll)
@@ -33,7 +36,7 @@ struct UnplannedLane {
 /// The Unplanned section as a list draws it.
 extension TaskListModel {
     /// How many rows the section lists before "Show all".
-    static let unplannedPreview: UInt32 = 5
+    static let unplannedPreview = UnplannedLane.preview
 
     /// The device-local key the section's fold is kept under.
     static let unplannedFoldedKey = "views.unplanned.folded"

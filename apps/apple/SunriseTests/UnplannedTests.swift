@@ -43,7 +43,8 @@ struct UnplannedModelTests {
         let model = TaskListModel(bridge: vault.bridge, kind: .todayAll, defaults: try defaults())
         await model.refresh()
 
-        #expect(model.groups.allSatisfy(\.tasks.isEmpty), "an undated task is in no section of Today")
+        let grouped = model.groups.flatMap(\.tasks)
+        #expect(grouped.isEmpty, "an undated task is in no section of Today")
         #expect(model.showsUnplanned)
         #expect(model.unplannedTotal == 1)
         #expect(!model.showsNothing, "Today shows its Unplanned section")

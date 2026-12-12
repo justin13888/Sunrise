@@ -58,7 +58,7 @@ extension TaskRows {
             Section {
                 if !model.unplannedFolded {
                     ForEach(model.unplannedTasks, id: \.id) { task in
-                        row(task, day: upcoming ? .noDate : nil)
+                        row(task, day: upcoming ? UpcomingTarget.noDate : nil)
                             .accessibilityIdentifier("unplanned-row")
                             .unplannedCell(
                                 upcoming: upcoming,
@@ -130,6 +130,9 @@ extension TaskRows {
                     .padding(.vertical, 2)
                     .background(.tint.opacity(0.15), in: Capsule())
                     .accessibilityIdentifier("upcoming-plan-summary")
+                    .onChange(of: summary, initial: true) { _, said in
+                        AccessibilityNotification.Announcement(said).post()
+                    }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
