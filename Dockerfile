@@ -41,8 +41,9 @@ ARG DEBIAN_SUITE=bookworm
 FROM rust:${RUST_VERSION}-slim-${DEBIAN_SUITE} AS builder
 
 # `rusqlite/bundled-sqlcipher` compiles the SQLCipher amalgamation from source.
-# Read libsqlite3-sys 0.28's build.rs: with no `OPENSSL_DIR` in the environment
-# and a non-Apple target it takes the last branch — `-DSQLITE_HAS_CODEC` plus a
+# Read libsqlite3-sys 0.40's build.rs, the version Cargo.lock pins: with no
+# `OPENSSL_DIR` in the environment and a non-Apple target it takes the last
+# branch — `-DSQLITE_HAS_CODEC` plus a
 # bare `cargo:rustc-link-lib=dylib=crypto`, with no include path added. So the
 # C compile needs `openssl/*.h` on the default search path and the link needs
 # `libcrypto.so`; `libssl-dev` is what supplies both. (On macOS the same

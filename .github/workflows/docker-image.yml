@@ -1,6 +1,7 @@
 name: Docker image
 
-# Builds the `sunrise-server` image from the `Dockerfile`, starts it, waits for
+# Builds the `sunrise-server` image from the `Dockerfile` for linux/amd64 and
+# linux/arm64, each on its own native runner, starts it, waits for
 # Docker's own `HEALTHCHECK` to report `healthy`, then stops it the way an
 # operator would and asserts the drain finished. Nothing else exercises the
 # image before a release: `release.yml` is the only other workflow that runs
@@ -43,15 +44,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Once per architecture the release publishes, each on a runner of its own
+  # architecture, as `release.yml`'s `image-build` builds it. Native rather
+  # than a cross build so the image under test is the one that runs: an arm64
+  # image that builds under emulation but whose server cannot start would pass
+  # a build-only check and fail here.
   health-and-drain:
-    name: Image health and drain
-    runs-on: ubuntu-24.04
+    name: Image health and drain (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      # Each architecture's result is its own finding; one failing says
+      # nothing about the other.
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            cache_scope: docker-image-check
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            cache_scope: docker-image-check-arm64
     # The compile is `cargo build --release -p sunrise-server` inside the
     # builder stage, cold on every run that changed a crate: the `gha` cache
     # holds image layers, and the cargo target directory is a BuildKit cache
-    # mount, which no layer cache exports. `release.yml`'s `image` job gives
-    # the same build 70 minutes with a registry push and an attestation on
-    # top; this one has neither.
+    # mount, which no layer cache exports. `release.yml`'s `image-build` legs
+    # give the same build 70 minutes with a registry push on top; this one
+    # has none.
     timeout-minutes: 60
     env:
       IMAGE: sunrise-server:ci
@@ -66,14 +84,15 @@ jobs:
           # Into the local daemon, so `docker run` below runs exactly this.
           load: true
           push: false
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           tags: ${{ env.IMAGE }}
           build-args: |
             VCS_REF=${{ github.sha }}
-          # A scope of its own, so this job's layers never evict the release
-          # image's.
-          cache-from: type=gha,scope=docker-image-check
-          cache-to: type=gha,mode=max,scope=docker-image-check
+          # A scope per architecture, so neither leg evicts the other's layers
+          # or the release image's. amd64 keeps the scope it always had, so
+          # its existing cache stays warm.
+          cache-from: type=gha,scope=${{ matrix.cache_scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}
 
       # The image's own defaults, with one config file mounted where the
       # server and the probe both look for it implicitly. `data_dir` puts the
