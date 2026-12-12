@@ -18,14 +18,13 @@
 
 use crate::api::error::ApiError;
 use crate::api::signed::SignedRejection;
-use crate::auth::Verified;
+use crate::auth::{AuthError, Verified};
 use crate::state::ServerState;
 use crate::store::{Account, MetadataError};
 use kynos::error::rejection::AuthRejection;
 use kynos::http::Parts;
-use kynos::security::auth::MaybeAuth;
-use kynos::security::carrier::BearerToken;
-use kynos::security::{Authenticates, Authenticator, Guard};
+use kynos::security::carrier::{BearerToken, Carries};
+use kynos::security::{Authenticates, Authenticator, SecurityScheme};
 
 /// A caller proven to hold a valid bearer for a resolved account.
 ///
@@ -87,7 +86,14 @@ impl Authenticator<AccountToken, ServerState> for ServerState {
         presented: BearerToken,
         _context: &ServerState,
     ) -> Result<Verified, AuthRejection> {
-        verify(self, presented.as_str()).await
+        // Off the request path: `resolve_bearer` reads the carrier itself so
+        // an unreachable issuer can answer `503` rather than the `401` this
+        // signature is limited to. Kept honest for any caller that reaches it
+        // anyway: every failure, the issuer's included, is a refusal here.
+        self.token_verifier
+            .verify(presented.as_str())
+            .await
+            .map_err(|_| AuthRejection::unauthenticated())
     }
 
     /// No scopes are defined on this surface.
@@ -125,6 +131,8 @@ impl Authenticator<AccountToken, ServerState> for ServerState {
 ///
 /// # Errors
 /// [`SignedRejection::Auth`], `401`, for every credential failure.
+/// [`SignedRejection::Binding`], `503 IDP_UNAVAILABLE`, when the verifier could
+/// not reach the issuer and held no usable cached key for the bearer.
 /// [`SignedRejection::Binding`] when the account lookup refused or failed:
 /// `403 AUTH_SIGNUP_DISABLED` when sign-up is disabled, and
 /// `503 RELAY_STORAGE_UNAVAILABLE` when the metadata store did not answer, so
@@ -152,15 +160,21 @@ async fn verify_and_resolve(
     parts: &Parts,
     state: &ServerState,
 ) -> Result<Principal, SignedRejection> {
-    // Run through `MaybeAuth`'s `Guard` check directly: a guard has a handler
-    // slot of its own rather than being an extractor, and the signed
-    // extractors *are* the signed operations' authentication, so they run the
-    // same check from inside.
-    let MaybeAuth(presented) =
-        <MaybeAuth<AccountToken> as Guard<ServerState>>::guard(parts, state).await?;
+    // The carrier is read here rather than through `MaybeAuth`'s guard. The
+    // guard routes verification through [`Authenticator::authenticate`], whose
+    // only failure is kynos's `AuthRejection` (`401` or `403`), and an issuer
+    // that could not be reached is neither: it is the relay's dependency
+    // failing. Answering `401` sends the client off to refresh a credential
+    // that was never wrong and charges the rate limiter's failed-auth budget,
+    // which turns an IdP outage into a `429` lockout. The order is the
+    // guard's: absent is the empty bearer (see above), malformed is a `401`
+    // carrying the scheme's challenge, and present is a check.
+    let challenge = <AccountToken as SecurityScheme>::challenge();
+    let presented = <AccountToken as Carries>::present(parts)
+        .map_err(|rejection| rejection.with_challenge(challenge))?;
     let verified = match presented {
-        Some(verified) => verified,
-        None => verify(state, "").await?,
+        Some(bearer) => verify(state, bearer.as_str(), challenge).await?,
+        None => verify(state, "", None).await?,
     };
     let account = state
         .store
@@ -200,12 +214,42 @@ async fn verify_and_resolve(
 }
 
 /// Verify `bearer` against the configured verifier.
-async fn verify(state: &ServerState, bearer: &str) -> Result<Verified, AuthRejection> {
+///
+/// A credential failure is a `401` carrying `challenge`. An issuer that could
+/// not be reached ([`AuthError::Transport`]) is `503 IDP_UNAVAILABLE`: the
+/// bearer was neither accepted nor refused, the client retries it as it is,
+/// and the rate limiter charges only `401`s against the caller's address.
+async fn verify(
+    state: &ServerState,
+    bearer: &str,
+    challenge: Option<&'static str>,
+) -> Result<Verified, SignedRejection> {
     state
         .token_verifier
         .verify(bearer)
         .await
-        .map_err(|_| AuthRejection::unauthenticated())
+        .map_err(|e| match e {
+            AuthError::Transport(cause) => SignedRejection::Binding(idp_unavailable(&cause)),
+            AuthError::Missing | AuthError::Invalid(_) | AuthError::Expired => {
+                SignedRejection::Auth(AuthRejection::unauthenticated().with_challenge(challenge))
+            }
+        })
+}
+
+/// `503 IDP_UNAVAILABLE`, logged once as `srv.auth.idp_unavailable`.
+///
+/// The cause names the issuer URL and the transport failure, which an
+/// operator needs and a client does not: the response carries neither.
+pub(crate) fn idp_unavailable(cause: &str) -> ApiError {
+    tracing::warn!(
+        ev = "srv.auth.idp_unavailable",
+        err_code = crate::api::error::codes::IDP_UNAVAILABLE,
+        err_kind = "transient",
+        retryable = true,
+        cause = %cause,
+        "OIDC issuer unreachable; the bearer was neither accepted nor refused"
+    );
+    ApiError::idp_unavailable()
 }
 
 /// The context owns its own authenticator, because the verification a bearer

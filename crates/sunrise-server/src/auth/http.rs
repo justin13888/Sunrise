@@ -114,15 +114,28 @@ impl std::fmt::Debug for HttpsFetch {
 /// broken issuer from streaming the server out of memory.
 const DEFAULT_MAX_DOC_BYTES: usize = 1024 * 1024;
 
+/// How long dialling the issuer may take before the fetch fails.
+///
+/// An issuer whose address black-holes packets otherwise leaves the dial to
+/// the operating system's TCP timeout, which is minutes. The deadline on the
+/// whole refresh, response included, is the verifier's
+/// ([`super::oidc::OidcConfig::fetch_timeout`]), so it bounds every
+/// [`HttpFetch`] alike rather than only this one.
+pub const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl HttpsFetch {
     /// Build a fetcher over the webpki (Mozilla) root store.
     #[must_use]
     pub fn new() -> Self {
+        let mut http = hyper_util::client::legacy::connect::HttpConnector::new();
+        http.set_connect_timeout(Some(CONNECT_TIMEOUT));
+        // The connector sees `https://` URIs; TLS is the wrapper's job.
+        http.enforce_http(false);
         let https = hyper_rustls::HttpsConnectorBuilder::new()
             .with_webpki_roots()
             .https_only()
             .enable_http1()
-            .build();
+            .wrap_connector(http);
         let client =
             hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
                 .build(https);
