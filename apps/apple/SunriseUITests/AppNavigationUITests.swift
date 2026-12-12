@@ -100,4 +100,41 @@ final class AppNavigationUITests: SunriseUITestCase {
             "the new stream is a row in the sidebar"
         )
     }
+
+    /// The stream and context sheets say what they create or edit (#1384).
+    ///
+    /// Each sheet set a `.navigationTitle` with no container to draw it, so
+    /// the owner opened a form with no heading. The text is looked for inside
+    /// the sheet: the sidebar's own "New stream" button carries the same
+    /// words, and finding that would be green against the bug.
+    func testTheStreamAndContextSheetsShowTheirTitles() throws {
+        createVault()
+
+        activate(app.buttons["sidebar.stream.new"], named: "the sidebar's new stream button")
+        let newStream = app.sheets.firstMatch
+        XCTAssertTrue(
+            newStream.staticTexts["New stream"].appears(within: 10),
+            "the new stream sheet shows its title"
+        )
+        let name = app.textFields["stream.name"]
+        activate(name, named: "the new stream sheet's name field")
+        name.typeText("Travel")
+        activate(app.buttons["Create"], named: "the new stream sheet's Create button")
+
+        let row = app.descendants(matching: .any)["sidebar.stream.travel"].firstMatch
+        XCTAssertTrue(row.appears(within: 10), "the new stream is a row in the sidebar")
+        row.rightClick()
+        activate(app.menuItems["Edit…"], named: "the stream row's Edit… item")
+        XCTAssertTrue(
+            app.sheets.firstMatch.staticTexts["Edit stream"].appears(within: 10),
+            "the edit stream sheet shows its title"
+        )
+        activate(app.sheets.firstMatch.buttons["Cancel"], named: "the edit stream sheet's Cancel button")
+
+        activate(app.buttons["sidebar.context.new"], named: "the sidebar's new context button")
+        XCTAssertTrue(
+            app.sheets.firstMatch.staticTexts["New context"].appears(within: 10),
+            "the new context sheet shows its title"
+        )
+    }
 }

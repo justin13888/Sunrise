@@ -81,9 +81,9 @@ struct StreamEditorView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 380)
         .padding(.vertical, 8)
-        .navigationTitle(isCreating ? L10n.StreamEditor.newStream : L10n.StreamEditor.editStream)
+        .sheetTitle(isCreating ? L10n.StreamEditor.newStream : L10n.StreamEditor.editStream)
+        .macSheetFrame(width: 380)
     }
 
     private var edit: StreamEdit {
@@ -119,9 +119,9 @@ struct StreamEditorLoader: View {
                     Button(L10n.Action.close) { dismiss() }
                 }
                 .padding(24)
-                .frame(width: 320)
+                .macSheetFrame(width: 320)
             } else {
-                ProgressView().padding(40).frame(width: 320)
+                ProgressView().padding(40).macSheetFrame(width: 320)
             }
         }
         .task {
@@ -180,9 +180,9 @@ struct ContextEditorView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 380)
         .padding(.vertical, 8)
-        .navigationTitle(isCreating ? L10n.StreamEditor.newContext : L10n.StreamEditor.editContext)
+        .sheetTitle(isCreating ? L10n.StreamEditor.newContext : L10n.StreamEditor.editContext)
+        .macSheetFrame(width: 380)
     }
 
     /// Split-optional: an emptied description asks for the field to be
