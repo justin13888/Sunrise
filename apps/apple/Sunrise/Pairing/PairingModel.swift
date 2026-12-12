@@ -318,7 +318,7 @@ final class PairingModel {
                 // Rust object: only the public halves go into the request.
                 pendingHandOff = try require().requestDeviceCert(
                     sealedOffer: text,
-                    nickname: Platform.deviceName,
+                    nickname: Platform.deviceNickname,
                     platform: Platform.identifier,
                     seedS: SystemRandom.bytes(32),
                     seedD: SystemRandom.bytes(32)

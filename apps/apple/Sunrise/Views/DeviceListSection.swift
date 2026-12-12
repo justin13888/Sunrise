@@ -20,9 +20,14 @@ struct DeviceListSection: View {
 
     @State private var revoking: DeviceListModel.DeviceRow?
     @State private var withdrawing: DeviceListModel.DeviceRow?
+    /// The name field's text, seeded from the certificate and committed on
+    /// Return or when the field loses focus.
+    @State private var nameDraft = ""
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         Section(L10n.Devices.title) {
+            thisDeviceName
             ForEach(model.rows) { row in
                 deviceRow(row)
             }
@@ -149,6 +154,47 @@ struct DeviceListSection: View {
             if row.withdrawable {
                 Button(L10n.Devices.withdrawEllipsis) { withdrawing = row }
             }
+        }
+    }
+
+    /// This device's name, editable where the device can re-issue its own
+    /// certificate (#1383).
+    ///
+    /// Disabled with the reason on a device added by pairing: its certificate
+    /// was signed by the device that paired it, which is the only one that can
+    /// sign another. Committed on Return and when focus leaves the field, so
+    /// there is no Save button to miss; a blank field puts the name back.
+    @ViewBuilder
+    private var thisDeviceName: some View {
+        LabeledContent(L10n.Devices.nameLabel) {
+            TextField(L10n.Devices.nameLabel, text: $nameDraft)
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .focused($nameFocused)
+                .onSubmit(commitName)
+                .disabled(!model.canRenameThisDevice)
+                .accessibilityIdentifier("devices.thisDeviceName")
+        }
+        .onChange(of: model.thisDeviceName, initial: true) { _, name in
+            if !nameFocused { nameDraft = name }
+        }
+        .onChange(of: nameFocused) { _, focused in
+            if !focused { commitName() }
+        }
+        if !model.canRenameThisDevice, !model.thisDeviceName.isEmpty {
+            SettingsCaption(hint: L10n.Devices.renameUnavailable(device: Platform.deviceName))
+        }
+        if let error = model.renameError {
+            SettingsCaption(refusal: error)
+                .accessibilityIdentifier("devices.renameError")
+        }
+    }
+
+    private func commitName() {
+        let draft = nameDraft
+        Task {
+            await model.renameThisDevice(to: draft)
+            nameDraft = model.thisDeviceName
         }
     }
 

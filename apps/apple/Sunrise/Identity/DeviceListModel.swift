@@ -305,6 +305,12 @@ final class DeviceListModel {
     private(set) var rows: [DeviceRow] = []
     /// Whether this vault holds the account identity key.
     private(set) var holdsIdentityKey = false
+    /// This device's name, as its certificate carries it.
+    private(set) var thisDeviceName = ""
+    /// Whether this device can rename itself; a device added by pairing cannot.
+    private(set) var canRenameThisDevice = false
+    /// Why the last rename was refused, until the next one.
+    private(set) var renameError: String?
     /// The last revocation's disclosure, until the user dismisses it.
     private(set) var lastRevocation: Revocation?
     /// The last withdrawal's report, until the user dismisses it.
@@ -350,10 +356,36 @@ final class DeviceListModel {
                 )
             }
             holdsIdentityKey = await bridge.holdsIdentityKey()
+            thisDeviceName = await bridge.deviceNickname()
+            canRenameThisDevice = await bridge.canRenameDevice()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Rename this device to `name`, trimmed.
+    ///
+    /// The core re-issues this device's certificate under it and publishes it,
+    /// so other devices show it after their next sync. An unchanged or blank
+    /// name writes nothing: a blank field puts the current name back.
+    func renameThisDevice(to name: String) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canRenameThisDevice, !trimmed.isEmpty, trimmed != thisDeviceName else {
+            renameError = nil
+            return
+        }
+        guard trimmed.utf8.count <= Platform.maxNicknameBytes else {
+            renameError = L10n.Devices.renameTooLong
+            return
+        }
+        do {
+            try await bridge.renameDevice(trimmed)
+            renameError = nil
+        } catch {
+            renameError = error.localizedDescription
+        }
+        await refresh()
     }
 
     /// Follow the change feed. A device certificate applying is a write to the

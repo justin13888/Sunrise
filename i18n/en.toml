@@ -162,6 +162,16 @@ mark_relay_queued = "If the relay was told of its removal, it refuses this devic
 mark_relay_refused = "The relay refuses this device: another device removed it there too, or this {device} no longer holds the key it removed it with. If it cannot sync, pair it again as a new device."
 # Shown only on the device that holds the account identity key.
 identity_key = "This {device} holds the account identity key. Your recovery code is its only other copy: without one, losing this device destroys the key permanently, and no recovery feature added later can retrieve it."
+# The label of the field holding the name of the device the user is holding,
+# as the account's device list shows it.
+name_label = "Name"
+# Under the name field when this device cannot rename itself. {device} is the
+# platform's word for it ("Mac", "iPhone"). A device added by pairing holds no
+# key to sign a new certificate with; only the device that added it does.
+rename_unavailable = "This {device} was added by pairing. Its name is part of the certificate the device that added it signed, so it cannot be changed here."
+# Shown when a typed device name is too long to keep. 64 is a byte limit, so
+# about 64 letters in English and fewer in scripts with wider characters.
+rename_too_long = "That name is too long. Use at most 64 characters."
 # A removal this device was not allowed to make. {name} is the other device.
 gated_title = "{name} was NOT removed."
 gated_reason = "This {device} has itself been removed from the account, so the account discards its removals of other devices. {name} is still current everywhere and still receives new keys, and this removal tells the relay nothing."
@@ -1980,6 +1990,28 @@ evening = "Evening"
 [apple.settings]
 # The settings sheet's navigation title (iPhone and iPad).
 title = "Settings"
+
+[apple.storage]
+# Settings: the heading of the section about what this device keeps on disk.
+title = "Storage"
+# The row showing how much the attachment cache holds.
+cache = "Attachment cache"
+# The cache row's value. {used} and {limit} are sizes ("120 MB", "1 GB").
+usage = "{used} of {limit}"
+# The cache row's value when it holds nothing. {limit} is a size ("1 GB").
+usage_empty = "Empty · {limit} limit"
+# The picker choosing the cache's size limit.
+limit = "Limit"
+# A toggle: whether smaller attachments download unasked over cellular.
+cellular = "Download attachments on cellular"
+# Under the cellular toggle.
+cellular_hint = "Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular."
+# The button that empties the cache, and the confirming button in its dialog.
+clear = "Clear cache"
+# The confirmation dialog's title. {size} is a size ("120 MB").
+clear_title = "Clear {size} of attachments?"
+# The confirmation dialog's message.
+clear_message = "They download again when you open them. Thumbnails and files not yet uploaded from this device stay."
 
 [apple.widget]
 # The widget gallery: the widget's name, and its one-line description.

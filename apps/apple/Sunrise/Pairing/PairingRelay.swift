@@ -269,7 +269,7 @@ extension PairingModel {
                 try await sponsorRelay(session)
             } else {
                 let bundle = try await session.join(
-                    nickname: Platform.deviceName,
+                    nickname: Platform.deviceNickname,
                     platform: Platform.identifier,
                     seedS: SystemRandom.bytes(32),
                     seedD: SystemRandom.bytes(32)
