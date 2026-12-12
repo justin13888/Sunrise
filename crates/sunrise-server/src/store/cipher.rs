@@ -79,9 +79,9 @@ impl DbKey {
     /// that `openssl rand -hex 32 > key` is a valid one.
     ///
     /// # Errors
-    /// [`StoreError::KeyPermissions`] when the group or others can read the
-    /// file — it opens every byte of the database, so it is held to the same
-    /// rule as the APNs signing key — and [`StoreError::KeyFile`] when it is
+    /// [`StoreError::KeyPermissions`] when the file fails the secret-file
+    /// rule ([`crate::secret_file`]) — it opens every byte of the database, so
+    /// it is held to the same rule as the APNs signing key — and [`StoreError::KeyFile`] when it is
     /// missing, unreadable, or not 64 hex digits.
     pub fn from_file(path: &Path) -> Result<Self, StoreError> {
         let bad = |cause: String| StoreError::KeyFile {
@@ -90,15 +90,12 @@ impl DbKey {
         };
         let meta = std::fs::metadata(path).map_err(|e| bad(e.to_string()))?;
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = meta.permissions().mode() & 0o777;
-            if mode & 0o077 != 0 {
-                return Err(StoreError::KeyPermissions {
-                    path: path.to_owned(),
-                    mode,
-                });
-            }
+        if let Err(why) = crate::secret_file::check(&meta) {
+            return Err(StoreError::KeyPermissions {
+                path: path.to_owned(),
+                mode: why.mode,
+                why,
+            });
         }
         if !meta.is_file() {
             return Err(bad("not a regular file".to_owned()));

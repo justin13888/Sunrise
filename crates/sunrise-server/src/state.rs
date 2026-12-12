@@ -199,8 +199,8 @@ impl ServerState {
     }
 
     /// Wrap a [`ServerConfig`], reporting a store that will not open or a
-    /// push provider that cannot be built — an APNs key file group or others
-    /// can read, say.
+    /// push provider that cannot be built — an APNs key file others can read,
+    /// say.
     ///
     /// SQLite only: a Postgres backend is reached over the network, which
     /// [`ServerState::open`] does.

@@ -68,16 +68,19 @@ pub enum PushSetupError {
         /// The I/O failure.
         cause: String,
     },
-    /// The key file is readable by someone other than its owner.
+    /// The key file fails the secret-file rule ([`crate::secret_file`]).
     #[error(
-        "[push.apns] key_path {path} has mode {mode:o}; it signs for the whole app, so it must \
-         not be readable by group or others (chmod 600)"
+        "[push.apns] key_path {path} has mode {mode:o} ({why}); it signs for the whole app, so \
+         only its owner may read it, or its group when the server runs in that group \
+         (chmod 600)"
     )]
     KeyPermissions {
         /// The configured path.
         path: PathBuf,
         /// Its permission bits.
         mode: u32,
+        /// Which bits are wrong.
+        why: crate::secret_file::Refusal,
     },
     /// The key file is not a P-256 PKCS#8 key.
     #[error("[push.apns] key_path {path} is not an APNs .p8 key: {cause}")]
@@ -89,8 +92,9 @@ pub enum PushSetupError {
     },
 }
 
-/// Read a `.p8` key: refuse it unless only its owner can read it, then turn
-/// its PEM into the PKCS#8 DER the signer takes.
+/// Read a `.p8` key: refuse it unless it passes the secret-file rule
+/// ([`crate::secret_file`]), then turn its PEM into the PKCS#8 DER the signer
+/// takes.
 fn read_p8(path: &Path) -> Result<Vec<u8>, PushSetupError> {
     let unreadable = |e: std::io::Error| PushSetupError::KeyUnreadable {
         path: path.to_owned(),
@@ -98,15 +102,12 @@ fn read_p8(path: &Path) -> Result<Vec<u8>, PushSetupError> {
     };
     let meta = std::fs::metadata(path).map_err(unreadable)?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = meta.permissions().mode() & 0o777;
-        if mode & 0o077 != 0 {
-            return Err(PushSetupError::KeyPermissions {
-                path: path.to_owned(),
-                mode,
-            });
-        }
+    if let Err(why) = crate::secret_file::check(&meta) {
+        return Err(PushSetupError::KeyPermissions {
+            path: path.to_owned(),
+            mode: why.mode,
+            why,
+        });
     }
     #[cfg(not(unix))]
     let _ = meta;
@@ -158,7 +159,7 @@ fn clean_reason(reason: &str) -> String {
 impl ApnsProvider {
     /// Build the provider `[push.apns]` describes.
     ///
-    /// Reads the key file, refuses it when group or others can read it, and
+    /// Reads the key file, refuses it when it fails the secret-file rule, and
     /// signs one provider token so a key that cannot sign is a startup refusal
     /// rather than the first push failing.
     pub fn from_config(cfg: &ApnsConfig, clock: Arc<dyn Clock>) -> Result<Self, PushSetupError> {
