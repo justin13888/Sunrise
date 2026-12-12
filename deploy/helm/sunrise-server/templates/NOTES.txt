@@ -1,0 +1,40 @@
+Sunrise relay {{ .Chart.AppVersion }} is installed as {{ include "sunrise-server.fullname" . }} in {{ .Release.Namespace }}.
+
+Server URL (enter this in the app and the CLI):
+
+    https://{{ .Values.gateway.hostname }}
+
+Clients read the sign-in settings from the relay itself
+(GET https://{{ .Values.gateway.hostname }}/api/v1/meta), so the URL is all a
+user types. For reference, or to override them by hand:
+
+    OIDC issuer:     {{ .Values.oidc.issuer }}
+    OIDC client ID:  {{ .Values.oidc.clientId }}
+
+The client registration at the issuer (Zitadel: a Native application) needs
+PKCE, the refresh-token grant, JWT access tokens, and the redirect URI
+http://127.0.0.1/callback.
+
+Check it:
+
+    kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "sunrise-server.fullname" . }}
+    curl -fsS https://{{ .Values.gateway.hostname }}/api/v1/health
+    kubectl -n {{ .Release.Namespace }} exec deployment/{{ include "sunrise-server.fullname" . }} -- sunrise-server admin doctor
+{{- if eq .Values.storage.mode "sqlite" }}
+{{- if not .Values.storage.sqlite.encryption.enabled }}
+
+The database is NOT encrypted at rest: it holds account emails, OIDC subjects
+and push tokens. Set storage.sqlite.encryption.enabled=true and a dbKey
+(openssl rand -hex 32) before it holds real accounts, and back the key up
+apart from the cluster.
+{{- end }}
+{{- if not .Values.backup.enabled }}
+
+No backup is scheduled. Set backup.enabled=true for a nightly
+`sunrise-server admin backup`.
+{{- end }}
+{{- end }}
+
+Rate limits key on the client address the Gateway forwards, believed only from
+server.trustedProxies ({{ join ", " .Values.server.trustedProxies }}). Set it to
+your cluster's pod CIDR.

@@ -1,0 +1,55 @@
+# One replica on SQLite behind Cilium's Gateway, signing in through Zitadel:
+# the default topology. Secrets come from a Secret made beforehand, so no key
+# is ever written into a values file:
+#
+#   kubectl -n sunrise create secret generic sunrise-secrets \
+#     --from-literal=db.key="$(openssl rand -hex 32)"
+#
+#   helm install sunrise oci://ghcr.io/justin13888/charts/sunrise-server \
+#     -n sunrise -f sqlite.yaml
+#
+# Back `db.key` up apart from the cluster: it is the only way into the
+# database and every backup of it.
+
+oidc:
+  issuer: https://auth.example.com
+  clientId: "312345678901234567"
+
+gateway:
+  hostname: sunrise.example.com
+  parentRefs:
+    - name: public
+      namespace: gateway-system
+      sectionName: https
+
+storage:
+  mode: sqlite
+  sqlite:
+    persistence:
+      size: 10Gi
+    encryption:
+      enabled: true
+
+secrets:
+  existingSecret: sunrise-secrets
+
+server:
+  # The cluster's pod CIDR, which Cilium's Gateway connects from.
+  trustedProxies:
+    - 10.0.0.0/8
+
+backup:
+  enabled: true
+  keep: 14
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+
+networkPolicy:
+  cilium:
+    enabled: true
+    metricsFrom:
+      - matchLabels:
+          k8s:io.kubernetes.pod.namespace: monitoring

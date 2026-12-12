@@ -1,0 +1,224 @@
+# Values for the `sunrise-server` chart.
+#
+# Four values have no default and `helm install` refuses to render without
+# them: `oidc.issuer`, `oidc.clientId`, `gateway.hostname` and
+# `gateway.parentRefs`. Everything else is the maintainer's choice, made so
+# that the defaults are a working, single-replica relay on SQLite.
+# `values.schema.json` checks every key here and refuses a value that
+# contradicts another, so a typo or a combination the relay cannot run fails
+# at `helm template`, not in a crash-looping pod.
+#
+# The relay's own reference for every setting this renders into
+# `sunrise.toml` is docs/06-server/self-hosting.md.
+
+image:
+  repository: ghcr.io/justin13888/sunrise-server
+  # Empty installs the chart's `appVersion`.
+  tag: ""
+  # A `sha256:...` digest pins the image exactly; set, it wins over `tag`.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Sign-in. The relay is multi-tenant: every account is an OIDC subject of this
+# issuer, and clients discover both values from `GET /api/v1/meta`, so a user
+# enters only the server URL.
+oidc:
+  # The issuer URL, `https://` only (Zitadel: `https://<instance>.zitadel.cloud`
+  # or your own domain). Required.
+  issuer: ""
+  # The client id access tokens must carry in `aud`. Required.
+  clientId: ""
+  # Whether a subject the relay has not seen may create an account. Turn it
+  # off once everyone who should have one does.
+  allowSignup: true
+  # Whether every REST call must carry a device signature. `null` leaves it to
+  # the relay, which requires it whenever an issuer is configured.
+  requireDeviceSig: null
+
+# Gateway API routing. Only HTTPRoutes are rendered; there is no Ingress.
+gateway:
+  # The public hostname clients use. Required.
+  hostname: ""
+  # The Gateway listener(s) the routes attach to. Required, at least one, e.g.
+  #   - name: public
+  #     namespace: gateway-system
+  #     sectionName: https
+  parentRefs: []
+  # The request timeout for every API route but the event stream, which has
+  # none (`/api/v1/sync/events` is a server-sent event stream that stays open).
+  requestTimeout: 60s
+  # The request timeout for attachment downloads (`GET /api/v1/blobs/...`),
+  # each one whole blob of up to 100 MB in a single response. 30m lets a
+  # 100 MB download through at about 0.5 Mbps; `0s` disables it.
+  blobDownloadTimeout: 30m
+  # Refuse `GET /api/v1/health?deep=...` at the Gateway, so the readiness
+  # check (which touches the database and the blob store) is the kubelet's
+  # alone. It needs RegularExpression query matching, which Cilium supports;
+  # turn it off for a Gateway that does not.
+  refuseReadinessProbe: true
+
+# Where accounts, devices and the relay log live.
+storage:
+  # `sqlite` (default): one replica, the database and attachments on one
+  # ReadWriteOnce volume. `postgres`: a shared Postgres database plus an S3
+  # bucket for attachments, and as many replicas as `replicaCount` says.
+  mode: sqlite
+  sqlite:
+    persistence:
+      # Bind an existing claim instead of creating one. It must be
+      # ReadWriteOnce or ReadWriteMany and outlive the release.
+      existingClaim: ""
+      size: 10Gi
+      # Empty uses the cluster's default StorageClass.
+      storageClass: ""
+      # Kept on `helm uninstall`, so deleting the release never deletes the
+      # database. Remove the claim by hand once you mean it.
+      keep: true
+    # SQLCipher encryption at rest. The key comes from the Secret (`dbKey`,
+    # 64 hex characters: `openssl rand -hex 32`) and is mounted outside the
+    # data volume, so a copy of the volume never carries the key that opens
+    # it. Turning it on for an existing database is a one-way migration.
+    encryption:
+      enabled: false
+  postgres:
+    # Whether `postgresCaCert` is in the Secret: every connection is then TLS
+    # and verified against it alone. Off, connections are plaintext and a URL
+    # asking for `sslmode=require` is refused.
+    tls: false
+  # The attachment bucket, required in `postgres` mode and refused in
+  # `sqlite` mode. The key pair comes from the Secret.
+  s3:
+    # `http://` or `https://`, a host and an optional port, nothing after.
+    endpoint: ""
+    bucket: ""
+    region: ""
+    # Whether `s3CaCert` is in the Secret (a private CA, `https://` only).
+    tls: false
+
+# Every secret file the relay reads, mounted read-only at
+# /etc/sunrise/secrets with the pod's `fsGroup` as their group (mode 0440,
+# which the relay's secret-file rule accepts).
+secrets:
+  # Use this existing Secret and create none. Its keys are the file names:
+  #   db.key          storage.sqlite.encryption.enabled
+  #   postgres.url    storage.mode=postgres (one connection URL)
+  #   postgres-ca.pem storage.postgres.tls
+  #   s3.toml         storage.mode=postgres; TOML with access_key_id and
+  #                   secret_access_key
+  #   s3-ca.pem       storage.s3.tls
+  #   apns.p8         push.apns.enabled
+  existingSecret: ""
+  # Otherwise the chart creates the Secret from these. Leave them empty with
+  # `existingSecret`; setting both is refused.
+  dbKey: ""
+  postgresUrl: ""
+  postgresCaCert: ""
+  s3AccessKeyId: ""
+  s3SecretAccessKey: ""
+  s3CaCert: ""
+  apnsKey: ""
+
+server:
+  # Hops whose `X-Forwarded-For` the relay believes. Cilium's Gateway connects
+  # from an address in the pod CIDR, and Cilium's default cluster pool is
+  # 10.0.0.0/8; set this to your cluster's pod CIDR. Wrong, every user shares
+  # the Gateway's one rate-limit bucket. A `/0` is refused by the relay.
+  trustedProxies:
+    - 10.0.0.0/8
+  # Browser origins allowed to call the API. The apps need none.
+  allowedOrigins: []
+  # How long a shutdown waits for in-flight requests. The pod's
+  # `terminationGracePeriodSeconds` is derived from it (this + 15 s).
+  shutdownGraceSecs: 25
+  # `SUNRISE_LOG`, the log filter (e.g. `info`, `debug`).
+  logLevel: info
+
+# Rate limits, rendered into `[limits]` as given (self-hosting.md lists the
+# keys). Empty keeps the relay's defaults.
+limits: {}
+
+# A second listener that serves `GET /metrics` and nothing else. It is a
+# separate container port and Service that no HTTPRoute reaches.
+metrics:
+  enabled: false
+  port: 9464
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+
+# OTLP/HTTP trace export.
+tracing:
+  # The collector's traces URL, e.g. `http://otel-collector:4318/v1/traces`.
+  # Empty exports nothing.
+  endpoint: ""
+  sampleRatio: 0.1
+  deployment: ""
+
+# Wake-up pushes to the iOS app.
+push:
+  apns:
+    enabled: false
+    keyId: ""
+    teamId: ""
+    topic: net.justinchung.sunrise
+    # `production` for TestFlight and App Store builds, `sandbox` for builds
+    # run from Xcode.
+    environment: production
+
+# A nightly `sunrise-server admin backup` into a volume of its own, SQLite
+# mode only. The job runs on the server pod's node, because the data volume
+# is ReadWriteOnce.
+backup:
+  enabled: false
+  schedule: "17 3 * * *"
+  # How many backups to keep; older ones are deleted after a successful run.
+  keep: 7
+  persistence:
+    existingClaim: ""
+    size: 20Gi
+    storageClass: ""
+    keep: true
+  resources: {}
+
+# A CiliumNetworkPolicy that admits only Cilium's Gateway (and the kubelet's
+# probes) to the API port, and only `metricsFrom` to the metrics port.
+networkPolicy:
+  cilium:
+    enabled: false
+    # Endpoint selectors allowed to scrape. Nothing else reaches the metrics
+    # port, so with a ServiceMonitor this is required. For example:
+    #   - matchLabels:
+    #       k8s:io.kubernetes.pod.namespace: monitoring
+    metricsFrom: []
+
+# Only in `postgres` mode; SQLite mode always runs exactly one.
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  port: 8443
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""

@@ -1,0 +1,87 @@
+{{- if .Values.backup.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "sunrise-server.fullname" . }}-backup
+  labels:
+    {{- include "sunrise-server.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          annotations:
+            checksum/config: {{ include "sunrise-server.config" . | sha256sum }}
+          labels:
+            {{- include "sunrise-server.labels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "sunrise-server.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "sunrise-server.podSecurityContext" . | nindent 12 }}
+          # The data volume is ReadWriteOnce, which one node mounts at a time:
+          # run beside the relay's pod. `admin backup` takes a consistent copy
+          # while the relay runs (SQLite's online backup API).
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- include "sunrise-server.selectorLabels" . | nindent 22 }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: backup
+              image: {{ include "sunrise-server.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/bin/sh", "-c"]
+              # One directory per run, named for the UTC time it started; the
+              # oldest beyond `keep` are deleted only after this one succeeds.
+              args:
+                - |
+                  set -eu
+                  dest="/backup/sunrise-$(date -u +%Y%m%dT%H%M%SZ)"
+                  sunrise-server admin --config /etc/sunrise/sunrise.toml backup "$dest"
+                  ls -1d /backup/sunrise-*/ | sort | head -n -{{ int .Values.backup.keep }} | xargs -r rm -rf --
+              env:
+                - name: SUNRISE_CONFIG
+                  value: /etc/sunrise/sunrise.toml
+                - name: SUNRISE_LOG
+                  value: {{ .Values.server.logLevel | quote }}
+              securityContext:
+                {{- include "sunrise-server.containerSecurityContext" . | nindent 16 }}
+              {{- with .Values.backup.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              volumeMounts:
+                {{- include "sunrise-server.configMounts" . | nindent 16 }}
+                - name: data
+                  mountPath: /var/lib/sunrise
+                - name: backup
+                  mountPath: /backup
+          volumes:
+            {{- include "sunrise-server.configVolumes" . | nindent 12 }}
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ include "sunrise-server.dataClaim" . }}
+            - name: backup
+              persistentVolumeClaim:
+                claimName: {{ include "sunrise-server.backupClaim" . }}
+{{- end }}

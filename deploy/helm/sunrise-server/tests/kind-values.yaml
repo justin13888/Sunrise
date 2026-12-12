@@ -1,0 +1,46 @@
+# The `helm-kind` CI job's install: the SQLite default with every optional
+# part that runs without a cluster add-on turned on (encryption at rest, the
+# backup job, the metrics listener), on an image the job built and loaded
+# into kind.
+#
+# The issuer is never contacted: the relay fetches discovery on the first
+# authenticated request, and the job sends none. kind has no Gateway
+# controller, so the job installs the Gateway API CRDs for the routes to be
+# accepted and reaches the relay with a port-forward.
+
+image:
+  repository: sunrise-server
+  tag: ci
+  pullPolicy: Never
+
+oidc:
+  issuer: https://issuer.invalid
+  clientId: sunrise-ci
+
+gateway:
+  hostname: sunrise.ci.invalid
+  parentRefs:
+    - name: ci
+
+storage:
+  sqlite:
+    persistence:
+      size: 1Gi
+    encryption:
+      enabled: true
+
+secrets:
+  # A fixed key for a throwaway cluster.
+  dbKey: "0000000000000000000000000000000000000000000000000000000000000001"
+
+backup:
+  enabled: true
+  keep: 2
+  persistence:
+    size: 1Gi
+
+metrics:
+  enabled: true
+
+server:
+  logLevel: debug

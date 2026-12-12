@@ -1,0 +1,673 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "sunrise-server chart values",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["oidc", "gateway", "storage", "secrets", "server"],
+    "definitions": {
+        "nonEmpty": { "type": "string", "minLength": 1 },
+        "empty": { "type": "string", "maxLength": 0 },
+        "quantity": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|k|M|G|T|P)?$"
+        },
+        "duration": {
+            "type": "string",
+            "pattern": "^([0-9]{1,5}(h|m|s|ms)){1,4}$"
+        },
+        "persistence": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "existingClaim": { "type": "string" },
+                "size": { "$ref": "#/definitions/quantity" },
+                "storageClass": { "type": "string" },
+                "keep": { "type": "boolean" }
+            }
+        }
+    },
+    "properties": {
+        "global": { "type": "object" },
+        "image": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "repository": { "$ref": "#/definitions/nonEmpty" },
+                "tag": { "type": "string" },
+                "digest": {
+                    "type": "string",
+                    "pattern": "^(sha256:[0-9a-f]{64})?$"
+                },
+                "pullPolicy": {
+                    "enum": ["Always", "IfNotPresent", "Never"]
+                }
+            }
+        },
+        "imagePullSecrets": { "type": "array" },
+        "nameOverride": { "type": "string" },
+        "fullnameOverride": { "type": "string" },
+        "oidc": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["issuer", "clientId"],
+            "properties": {
+                "issuer": {
+                    "description": "The OIDC issuer URL. Required, https:// only.",
+                    "type": "string",
+                    "pattern": "^https://[^\\s/]+"
+                },
+                "clientId": {
+                    "description": "The client id access tokens carry in aud. Required.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "allowSignup": { "type": "boolean" },
+                "requireDeviceSig": { "type": ["boolean", "null"] }
+            }
+        },
+        "gateway": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hostname", "parentRefs"],
+            "properties": {
+                "hostname": {
+                    "description": "The public hostname. Required.",
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$"
+                },
+                "parentRefs": {
+                    "description": "The Gateway listeners the routes attach to. Required.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "required": ["name"],
+                        "properties": {
+                            "name": { "$ref": "#/definitions/nonEmpty" }
+                        }
+                    }
+                },
+                "requestTimeout": { "$ref": "#/definitions/duration" },
+                "blobDownloadTimeout": { "$ref": "#/definitions/duration" },
+                "refuseReadinessProbe": { "type": "boolean" }
+            }
+        },
+        "storage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode"],
+            "properties": {
+                "mode": { "enum": ["sqlite", "postgres"] },
+                "sqlite": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "persistence": {
+                            "$ref": "#/definitions/persistence"
+                        },
+                        "encryption": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "enabled": { "type": "boolean" }
+                            }
+                        }
+                    }
+                },
+                "postgres": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "tls": { "type": "boolean" }
+                    }
+                },
+                "s3": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "endpoint": {
+                            "type": "string",
+                            "pattern": "^(https?://[^/?#@\\s]+)?$"
+                        },
+                        "bucket": { "type": "string" },
+                        "region": { "type": "string" },
+                        "tls": { "type": "boolean" }
+                    }
+                }
+            },
+            "allOf": [
+                {
+                    "description": "SQLite mode keeps attachments on the data volume: the S3 settings and Postgres TLS are refused there.",
+                    "if": { "properties": { "mode": { "const": "sqlite" } } },
+                    "then": {
+                        "properties": {
+                            "s3": {
+                                "properties": {
+                                    "endpoint": {
+                                        "$ref": "#/definitions/empty"
+                                    },
+                                    "bucket": { "$ref": "#/definitions/empty" },
+                                    "region": { "$ref": "#/definitions/empty" },
+                                    "tls": { "const": false }
+                                }
+                            },
+                            "postgres": {
+                                "properties": { "tls": { "const": false } }
+                            }
+                        }
+                    }
+                },
+                {
+                    "description": "Postgres mode needs the S3 bucket, and has no SQLite volume to encrypt.",
+                    "if": { "properties": { "mode": { "const": "postgres" } } },
+                    "then": {
+                        "required": ["s3"],
+                        "properties": {
+                            "s3": {
+                                "required": ["endpoint", "bucket", "region"],
+                                "properties": {
+                                    "endpoint": {
+                                        "$ref": "#/definitions/nonEmpty"
+                                    },
+                                    "bucket": {
+                                        "type": "string",
+                                        "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+                                    },
+                                    "region": {
+                                        "$ref": "#/definitions/nonEmpty"
+                                    }
+                                }
+                            },
+                            "sqlite": {
+                                "properties": {
+                                    "encryption": {
+                                        "properties": {
+                                            "enabled": { "const": false }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "description": "A CA file for the bucket needs an https:// endpoint.",
+                    "if": {
+                        "properties": {
+                            "s3": {
+                                "properties": { "tls": { "const": true } },
+                                "required": ["tls"]
+                            }
+                        },
+                        "required": ["s3"]
+                    },
+                    "then": {
+                        "properties": {
+                            "s3": {
+                                "properties": {
+                                    "endpoint": {
+                                        "type": "string",
+                                        "pattern": "^https://"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "secrets": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "existingSecret": { "type": "string" },
+                "dbKey": {
+                    "type": "string",
+                    "pattern": "^\\s*([0-9a-fA-F]{64}\\s*)?$"
+                },
+                "postgresUrl": { "type": "string" },
+                "postgresCaCert": { "type": "string" },
+                "s3AccessKeyId": { "type": "string" },
+                "s3SecretAccessKey": { "type": "string" },
+                "s3CaCert": { "type": "string" },
+                "apnsKey": { "type": "string" }
+            },
+            "if": {
+                "properties": {
+                    "existingSecret": { "$ref": "#/definitions/nonEmpty" }
+                },
+                "required": ["existingSecret"]
+            },
+            "then": {
+                "description": "With existingSecret, the chart creates no Secret: every inline secret value must be empty.",
+                "properties": {
+                    "dbKey": { "$ref": "#/definitions/empty" },
+                    "postgresUrl": { "$ref": "#/definitions/empty" },
+                    "postgresCaCert": { "$ref": "#/definitions/empty" },
+                    "s3AccessKeyId": { "$ref": "#/definitions/empty" },
+                    "s3SecretAccessKey": { "$ref": "#/definitions/empty" },
+                    "s3CaCert": { "$ref": "#/definitions/empty" },
+                    "apnsKey": { "$ref": "#/definitions/empty" }
+                }
+            }
+        },
+        "server": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "trustedProxies": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "not": { "pattern": "/0$" }
+                    }
+                },
+                "allowedOrigins": {
+                    "type": "array",
+                    "items": { "type": "string", "pattern": "^https?://" }
+                },
+                "shutdownGraceSecs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 600
+                },
+                "logLevel": { "$ref": "#/definitions/nonEmpty" }
+            }
+        },
+        "limits": {
+            "type": "object",
+            "additionalProperties": {
+                "type": ["integer", "boolean"]
+            }
+        },
+        "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "enabled": { "type": "boolean" },
+                "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "not": { "const": 8443 }
+                },
+                "serviceMonitor": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "interval": { "$ref": "#/definitions/duration" },
+                        "labels": { "type": "object" }
+                    }
+                }
+            },
+            "if": {
+                "properties": {
+                    "serviceMonitor": {
+                        "properties": { "enabled": { "const": true } },
+                        "required": ["enabled"]
+                    }
+                },
+                "required": ["serviceMonitor"]
+            },
+            "then": {
+                "description": "A ServiceMonitor scrapes the metrics listener, which metrics.enabled turns on.",
+                "properties": { "enabled": { "const": true } },
+                "required": ["enabled"]
+            }
+        },
+        "tracing": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "endpoint": {
+                    "type": "string",
+                    "pattern": "^(https?://.+)?$"
+                },
+                "sampleRatio": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                "deployment": { "type": "string" }
+            }
+        },
+        "push": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "apns": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "keyId": { "type": "string" },
+                        "teamId": { "type": "string" },
+                        "topic": { "type": "string" },
+                        "environment": { "enum": ["production", "sandbox"] }
+                    },
+                    "if": {
+                        "properties": { "enabled": { "const": true } },
+                        "required": ["enabled"]
+                    },
+                    "then": {
+                        "description": "APNs needs the key's 10-character id, the 10-character team id and the bundle id.",
+                        "required": ["keyId", "teamId", "topic"],
+                        "properties": {
+                            "keyId": {
+                                "type": "string",
+                                "pattern": "^[A-Z0-9]{10}$"
+                            },
+                            "teamId": {
+                                "type": "string",
+                                "pattern": "^[A-Z0-9]{10}$"
+                            },
+                            "topic": { "$ref": "#/definitions/nonEmpty" }
+                        }
+                    }
+                }
+            }
+        },
+        "backup": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "enabled": { "type": "boolean" },
+                "schedule": { "$ref": "#/definitions/nonEmpty" },
+                "keep": { "type": "integer", "minimum": 1 },
+                "persistence": { "$ref": "#/definitions/persistence" },
+                "resources": { "type": "object" }
+            }
+        },
+        "networkPolicy": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "cilium": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "metricsFrom": {
+                            "type": "array",
+                            "items": { "type": "object" }
+                        }
+                    }
+                }
+            }
+        },
+        "replicaCount": { "type": "integer", "minimum": 1 },
+        "resources": { "type": "object" },
+        "serviceAccount": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "create": { "type": "boolean" },
+                "name": { "type": "string" },
+                "annotations": { "type": "object" }
+            }
+        },
+        "service": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                },
+                "annotations": { "type": "object" }
+            }
+        },
+        "podAnnotations": { "type": "object" },
+        "podLabels": { "type": "object" },
+        "nodeSelector": { "type": "object" },
+        "tolerations": { "type": "array" },
+        "affinity": { "type": "object" },
+        "topologySpreadConstraints": { "type": "array" },
+        "priorityClassName": { "type": "string" }
+    },
+    "allOf": [
+        {
+            "description": "SQLite mode runs exactly one replica: the relay locks its data directory, and the volume is ReadWriteOnce.",
+            "if": {
+                "properties": {
+                    "storage": {
+                        "properties": { "mode": { "const": "sqlite" } }
+                    }
+                }
+            },
+            "then": {
+                "properties": { "replicaCount": { "const": 1 } }
+            }
+        },
+        {
+            "description": "With the CiliumNetworkPolicy on, only networkPolicy.cilium.metricsFrom may reach the metrics port, so a ServiceMonitor needs its scraper listed there or it can never scrape.",
+            "if": {
+                "properties": {
+                    "metrics": {
+                        "properties": {
+                            "serviceMonitor": {
+                                "properties": { "enabled": { "const": true } },
+                                "required": ["enabled"]
+                            }
+                        },
+                        "required": ["serviceMonitor"]
+                    },
+                    "networkPolicy": {
+                        "properties": {
+                            "cilium": {
+                                "properties": { "enabled": { "const": true } },
+                                "required": ["enabled"]
+                            }
+                        },
+                        "required": ["cilium"]
+                    }
+                },
+                "required": ["metrics", "networkPolicy"]
+            },
+            "then": {
+                "properties": {
+                    "networkPolicy": {
+                        "properties": {
+                            "cilium": {
+                                "required": ["metricsFrom"],
+                                "properties": {
+                                    "metricsFrom": { "minItems": 1 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "description": "The backup job runs `admin backup`, which copies a SQLite database: Postgres is backed up with Postgres's own tools.",
+            "if": {
+                "properties": {
+                    "storage": {
+                        "properties": { "mode": { "const": "postgres" } }
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "backup": {
+                        "properties": { "enabled": { "const": false } }
+                    }
+                }
+            }
+        },
+        {
+            "description": "Without existingSecret, the chart creates the Secret, so each secret the settings need must be given here.",
+            "if": {
+                "properties": {
+                    "secrets": {
+                        "properties": {
+                            "existingSecret": { "$ref": "#/definitions/empty" }
+                        }
+                    }
+                }
+            },
+            "then": {
+                "allOf": [
+                    {
+                        "if": {
+                            "properties": {
+                                "storage": {
+                                    "properties": {
+                                        "mode": { "const": "sqlite" },
+                                        "sqlite": {
+                                            "properties": {
+                                                "encryption": {
+                                                    "properties": {
+                                                        "enabled": {
+                                                            "const": true
+                                                        }
+                                                    },
+                                                    "required": ["enabled"]
+                                                }
+                                            },
+                                            "required": ["encryption"]
+                                        }
+                                    },
+                                    "required": ["sqlite"]
+                                }
+                            }
+                        },
+                        "then": {
+                            "properties": {
+                                "secrets": {
+                                    "required": ["dbKey"],
+                                    "properties": {
+                                        "dbKey": {
+                                            "$ref": "#/definitions/nonEmpty"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "if": {
+                            "properties": {
+                                "storage": {
+                                    "properties": {
+                                        "mode": { "const": "postgres" }
+                                    }
+                                }
+                            }
+                        },
+                        "then": {
+                            "properties": {
+                                "secrets": {
+                                    "required": [
+                                        "postgresUrl",
+                                        "s3AccessKeyId",
+                                        "s3SecretAccessKey"
+                                    ],
+                                    "properties": {
+                                        "postgresUrl": {
+                                            "$ref": "#/definitions/nonEmpty"
+                                        },
+                                        "s3AccessKeyId": {
+                                            "$ref": "#/definitions/nonEmpty"
+                                        },
+                                        "s3SecretAccessKey": {
+                                            "$ref": "#/definitions/nonEmpty"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "if": {
+                            "properties": {
+                                "storage": {
+                                    "properties": {
+                                        "postgres": {
+                                            "properties": {
+                                                "tls": { "const": true }
+                                            },
+                                            "required": ["tls"]
+                                        }
+                                    },
+                                    "required": ["postgres"]
+                                }
+                            }
+                        },
+                        "then": {
+                            "properties": {
+                                "secrets": {
+                                    "properties": {
+                                        "postgresCaCert": {
+                                            "$ref": "#/definitions/nonEmpty"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "if": {
+                            "properties": {
+                                "storage": {
+                                    "properties": {
+                                        "s3": {
+                                            "properties": {
+                                                "tls": { "const": true }
+                                            },
+                                            "required": ["tls"]
+                                        }
+                                    },
+                                    "required": ["s3"]
+                                }
+                            }
+                        },
+                        "then": {
+                            "properties": {
+                                "secrets": {
+                                    "properties": {
+                                        "s3CaCert": {
+                                            "$ref": "#/definitions/nonEmpty"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "if": {
+                            "properties": {
+                                "push": {
+                                    "properties": {
+                                        "apns": {
+                                            "properties": {
+                                                "enabled": { "const": true }
+                                            },
+                                            "required": ["enabled"]
+                                        }
+                                    },
+                                    "required": ["apns"]
+                                }
+                            }
+                        },
+                        "then": {
+                            "properties": {
+                                "secrets": {
+                                    "properties": {
+                                        "apnsKey": {
+                                            "$ref": "#/definitions/nonEmpty"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

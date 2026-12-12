@@ -1,0 +1,111 @@
+{{- $fullname := include "sunrise-server.fullname" . }}
+{{- $g := .Values.gateway }}
+{{- /*
+Four routes on one hostname. A Gateway merges them and picks the most
+specific match first (an exact path before a prefix, then the longer prefix),
+so the event stream, the blob downloads and the probe guard win over `/api`
+whatever order they are attached in. Nothing outside `/api` is routed: `/metrics` is not on this
+Service at all, and the relay serves nothing else a client needs.
+*/}}
+# The sync event stream: a server-sent event response that stays open for as
+# long as the client is connected, with a keep-alive every 15 s. Any request
+# timeout would cut it, so it has none.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-events
+  labels:
+    {{- include "sunrise-server.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml $g.parentRefs | nindent 4 }}
+  hostnames:
+    - {{ $g.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /api/v1/sync/events
+      timeouts:
+        request: 0s
+      backendRefs:
+        - name: {{ $fullname }}
+          port: {{ .Values.service.port }}
+---
+# Attachment downloads: `GET /api/v1/blobs/{blob_id}` streams a whole blob of
+# up to 100 MB in one response, so the API's request timeout would cut every
+# download slower than about 13 Mbps. Uploads stay on the API route: they
+# arrive in chunks of 1 MiB, one request each.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-blobs
+  labels:
+    {{- include "sunrise-server.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml $g.parentRefs | nindent 4 }}
+  hostnames:
+    - {{ $g.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/blobs
+          method: GET
+      timeouts:
+        request: {{ $g.blobDownloadTimeout }}
+      backendRefs:
+        - name: {{ $fullname }}
+          port: {{ .Values.service.port }}
+---
+# Every other API call, under one request timeout.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-api
+  labels:
+    {{- include "sunrise-server.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml $g.parentRefs | nindent 4 }}
+  hostnames:
+    - {{ $g.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      timeouts:
+        request: {{ $g.requestTimeout }}
+      backendRefs:
+        - name: {{ $fullname }}
+          port: {{ .Values.service.port }}
+{{- if $g.refuseReadinessProbe }}
+---
+# The readiness check (`?deep=...`) touches the database and the blob store,
+# so only the kubelet, on the pod IP, may ask for it. A rule with no backend
+# forwards nothing: the Gateway answers it with an error status itself. Its own
+# route, so a Gateway that cannot match a query by expression rejects this one
+# and still serves the two above.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-probe-guard
+  labels:
+    {{- include "sunrise-server.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml $g.parentRefs | nindent 4 }}
+  hostnames:
+    - {{ $g.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /api/v1/health
+          queryParams:
+            - type: RegularExpression
+              name: deep
+              value: ".*"
+{{- end }}

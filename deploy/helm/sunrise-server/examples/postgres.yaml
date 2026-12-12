@@ -1,0 +1,50 @@
+# Several replicas over one Postgres database, with attachments in an S3
+# bucket, and APNs wake-ups for the iOS app. The Secret is made beforehand:
+#
+#   printf 'access_key_id = "%s"\nsecret_access_key = "%s"\n' "$KEY" "$SECRET" > s3.toml
+#   kubectl -n sunrise create secret generic sunrise-secrets \
+#     --from-literal=postgres.url='postgres://sunrise:...@postgres.db:5432/sunrise' \
+#     --from-file=s3.toml \
+#     --from-file=apns.p8=AuthKey_ABCDE12345.p8
+#
+#   helm install sunrise oci://ghcr.io/justin13888/charts/sunrise-server \
+#     -n sunrise -f postgres.yaml
+
+oidc:
+  issuer: https://auth.example.com
+  clientId: "312345678901234567"
+
+gateway:
+  hostname: sunrise.example.com
+  parentRefs:
+    - name: public
+      namespace: gateway-system
+      sectionName: https
+
+storage:
+  mode: postgres
+  s3:
+    endpoint: https://s3.us-east-1.amazonaws.com
+    bucket: sunrise-blobs
+    region: us-east-1
+
+secrets:
+  existingSecret: sunrise-secrets
+
+replicaCount: 3
+
+push:
+  apns:
+    enabled: true
+    keyId: ABCDE12345
+    teamId: FGHIJ67890
+    environment: production
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: sunrise-server
+        app.kubernetes.io/component: server

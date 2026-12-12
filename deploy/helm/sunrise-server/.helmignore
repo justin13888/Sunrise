@@ -1,0 +1,5 @@
+# The chart's own checks run from the repository, not from a packaged chart.
+tests/
+*.pyc
+__pycache__/
+.DS_Store
