@@ -33,7 +33,7 @@ connection counts, per-account op rates and slow-query logs have no
 implementation; error frequency is recoverable from the `err_code` field on
 rejection lines, not from a metric.
 
-The 59 `ev` names the server emits, complete:
+The 61 `ev` names the server emits, complete:
 
 <!-- Extracted from the tree; do not edit by hand. Re-run and reconcile:
      grep -rhoE 'ev = "srv\.[a-z0-9_.]+"' crates/sunrise-server/src | sort -u
@@ -49,7 +49,7 @@ The 59 `ev` names the server emits, complete:
      already on the base branch: pull requests are squash-merged, so a commit
      on the pull request's own branch is gone once it merges, and the gate
      rejects one the base does not reach.
-     Last extracted: ce310ec1 -->
+     Last extracted: d6999603 -->
 
 ```
 srv.start                        srv.req.start
@@ -57,7 +57,8 @@ srv.start.failed                 srv.req.end
 srv.start.refused                srv.store.failed
 srv.start.single_tenant          srv.auth.device_sig_rejected
 srv.start.metrics_withheld       srv.auth.step_up_required
-srv.start.device_sig_optional
+srv.start.device_sig_optional    srv.auth.idp_unavailable
+                                 srv.auth.jwks_stale
 srv.stop                         srv.relay.fanout
 srv.stop.draining                srv.relay.append_failed
 srv.stop.failed                  srv.relay.replay_failed
@@ -165,7 +166,7 @@ extracted from the source and checked by a gate, so the catalogue's
      already on the base branch: pull requests are squash-merged, so a commit
      on the pull request's own branch is gone once it merges, and the gate
      rejects one the base does not reach.
-     Last extracted: ce310ec1 -->
+     Last extracted: d6999603 -->
 
 ```
 sunrise_account_create_total

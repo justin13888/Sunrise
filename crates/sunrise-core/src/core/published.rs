@@ -16,6 +16,7 @@ pub(super) fn published(cmd: &Command, res: &CommandResult) -> Vec<DomainEvent> 
     }
     let first = match cmd {
         Command::CreateTask(_)
+        | Command::ImportTask { .. }
         | Command::CreateStream(_)
         | Command::CreateContext(_)
         | Command::CreateRoutine(_)

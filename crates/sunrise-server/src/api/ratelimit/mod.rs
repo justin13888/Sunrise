@@ -386,6 +386,10 @@ impl Interceptor<ServerState> for Admission {
         }
 
         let continued = next.run(request).await;
+        // Only a refused credential is charged. A bearer the relay could not
+        // check because the issuer did not answer is `503 IDP_UNAVAILABLE`,
+        // not a `401`, so an IdP outage costs a retrying client nothing here
+        // and does not become a `429` lockout once the issuer is back.
         if group.authenticates() && continued.status() == StatusCode::UNAUTHORIZED {
             limiter
                 .store

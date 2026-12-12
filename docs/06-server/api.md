@@ -849,7 +849,7 @@ The envelope `ApiError` actually renders carries two members and no
 
 A `429` is always `RATE_LIMITED` with a `Retry-After` header; see §Rate limits.
 
-Codes are **stable** (clients map them to translated strings). New codes can be added; clients see unknown codes as a generic error. Messages never quote a token, a key, or a subject: a JWKS transport failure and a forged signature both render as the same opaque `401`, and a storage failure — the metadata store or the blob backend not answering — renders as a retryable `503 RELAY_STORAGE_UNAVAILABLE` naming only which store, never the backend's own message (ADR-0062 §1).
+Codes are **stable** (clients map them to translated strings). New codes can be added; clients see unknown codes as a generic error. Messages never quote a token, a key, or a subject: an issuer that could not be reached to verify the bearer renders as a retryable `503 IDP_UNAVAILABLE` naming neither the issuer nor the transport failure, which the failed-auth budget does not charge (see [`auth.md`](./auth.md) §Per-request auth), and a storage failure — the metadata store or the blob backend not answering — renders as a retryable `503 RELAY_STORAGE_UNAVAILABLE` naming only which store, never the backend's own message (ADR-0062 §1).
 
 ### Quota responses — REMOVED
 
@@ -903,6 +903,9 @@ refills continuously.
 (`failed_auth_per_5min`). Past that, the address's requests to those routes are
 refused with `429` *before* the bearer verifier runs, a valid bearer included,
 until the budget refills. `probe` and `meta` verify nothing and are exempt.
+A `503 IDP_UNAVAILABLE` — the issuer could not be reached to check the bearer —
+is not a `401` and is not counted, so an IdP outage does not lock retrying
+clients out once the issuer is back.
 
 The test `every_operation_in_the_description_has_a_group` reads the generated
 OpenAPI description and fails for any operation that `route_group`

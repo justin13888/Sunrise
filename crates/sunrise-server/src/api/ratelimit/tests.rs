@@ -274,6 +274,72 @@ async fn failed_auth_is_refused_before_the_verifier_runs() {
     );
 }
 
+/// A verifier whose issuer is down for one bearer and fine for the rest.
+#[derive(Debug)]
+struct IssuerDownFor(&'static str);
+
+#[async_trait::async_trait]
+impl crate::auth::TokenVerifier for IssuerDownFor {
+    async fn verify(&self, bearer: &str) -> Result<crate::auth::Verified, crate::auth::AuthError> {
+        if bearer == self.0 {
+            return Err(crate::auth::AuthError::Transport(
+                "connect to https://idp.example timed out".to_owned(),
+            ));
+        }
+        StaticVerifier::default()
+            .with("test", Subject::new("https://idp.example", "alice"))
+            .verify(bearer)
+            .await
+    }
+}
+
+/// An issuer that cannot be reached is `503 IDP_UNAVAILABLE`, and costs the
+/// caller nothing against its failed-auth budget: a client retrying through
+/// an IdP outage is not locked out with a `429` once the issuer is back.
+#[tokio::test]
+async fn an_unreachable_issuer_is_a_503_that_charges_no_failed_auth() {
+    let clock = Arc::new(TestClock(AtomicU64::new(T0_MS)));
+    let config = ServerConfig {
+        limits: tight(),
+        ..ServerConfig::default()
+    };
+    let state = ServerState::with_clock(config, clock)
+        .with_verifier(Arc::new(IssuerDownFor("while-the-idp-is-down")));
+    let client = Client::from_state(state);
+    let a = peer("198.51.100.1");
+
+    // Twice the failed-auth budget of two.
+    for _ in 0..4 {
+        let res = client
+            .send_from(
+                a,
+                Method::GET,
+                "/api/v1/accounts/me",
+                Some("Bearer while-the-idp-is-down"),
+                None,
+                &[],
+            )
+            .await;
+        res.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(code_of(&res), codes::IDP_UNAVAILABLE);
+    }
+    let after = client
+        .send_from(
+            a,
+            Method::GET,
+            "/api/v1/accounts/me",
+            Some(BEARER),
+            None,
+            &[],
+        )
+        .await;
+    assert_ne!(
+        after.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "the outage must not have spent the address's failed-auth budget"
+    );
+}
+
 /// `enabled = false` turns every limit off.
 #[tokio::test]
 async fn disabled_limits_refuse_nothing() {

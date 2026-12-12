@@ -467,6 +467,11 @@ impl Engine {
     fn dispatch(&self, db: &mut Db, cmd: Command) -> Result<CommandResult, EngineError> {
         match cmd {
             Command::CreateTask(d) => self.create_task(db, d),
+            Command::ImportTask {
+                source,
+                external_id,
+                draft,
+            } => self.import_task(db, &source, &external_id, draft),
             Command::UpdateTask { id, patch } => self.update_task(db, id, patch),
             Command::CompleteTask(id) => self.complete_task(db, id),
             Command::DeferTask { id, to_ms } => {

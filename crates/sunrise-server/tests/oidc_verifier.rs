@@ -586,6 +586,191 @@ async fn a_rotated_signing_key_is_picked_up_after_the_cache_lapses() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Issuer outages
+// ---------------------------------------------------------------------------
+
+/// An issuer whose JWKS endpoint can be switched between answering, failing
+/// outright, and never answering, counting every JWKS request it receives.
+#[derive(Debug)]
+struct FlakyIdp {
+    inner: Arc<FakeIdp>,
+    mode: Mutex<JwksMode>,
+    jwks_requests: AtomicU64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JwksMode {
+    Up,
+    Down,
+    Hanging,
+}
+
+impl FlakyIdp {
+    fn new(inner: Arc<FakeIdp>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            mode: Mutex::new(JwksMode::Up),
+            jwks_requests: AtomicU64::new(0),
+        })
+    }
+    fn set(&self, mode: JwksMode) {
+        *self.mode.lock() = mode;
+    }
+    fn jwks_requests(&self) -> u64 {
+        self.jwks_requests.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl HttpFetch for FlakyIdp {
+    async fn get(&self, url: &str) -> Result<HttpResponse, AuthError> {
+        if url.ends_with("/jwks") {
+            self.jwks_requests.fetch_add(1, Ordering::SeqCst);
+            let mode = *self.mode.lock();
+            match mode {
+                JwksMode::Up => {}
+                JwksMode::Down => return Err(AuthError::Transport("connection refused".into())),
+                JwksMode::Hanging => {
+                    // Yield so a concurrent caller can queue behind this one,
+                    // then never answer.
+                    tokio::task::yield_now().await;
+                    std::future::pending::<()>().await;
+                }
+            }
+        }
+        self.inner.get(url).await
+    }
+}
+
+fn flaky_verifier(idp: Arc<FlakyIdp>, clock: Arc<TestClock>, timeout_ms: u64) -> OidcVerifier {
+    OidcVerifier::new(
+        OidcConfig {
+            fetch_timeout: std::time::Duration::from_millis(timeout_ms),
+            ..OidcConfig::new(ISSUER, CLIENT_ID)
+        },
+        idp,
+        clock,
+    )
+}
+
+/// A JWKS endpoint that accepts the request and never answers fails the
+/// refresh at the deadline, as a transport failure, rather than holding the
+/// request for as long as the socket stays open.
+#[tokio::test]
+async fn a_hanging_jwks_endpoint_times_out() {
+    let idp = FlakyIdp::new(FakeIdp::new(rsa_jwks("k1", KEY_A_N)));
+    idp.set(JwksMode::Hanging);
+    let v = flaky_verifier(idp, TestClock::new(T0_MS), 50);
+    let token = mint_rs256(KEY_A_DER_B64, "k1", &good_claims());
+    let err = tokio::time::timeout(std::time::Duration::from_secs(10), v.verify(&token))
+        .await
+        .expect("the verifier's own deadline must end the refresh")
+        .expect_err("no key set was ever fetched");
+    assert!(matches!(err, AuthError::Transport(_)), "{err:?}");
+}
+
+/// A refresh that fails after the cache lapses keeps verifying with the last
+/// good key set, inside the stale window and not past it.
+#[tokio::test]
+async fn a_failing_refresh_still_verifies_with_the_stale_keys() {
+    let idp = FlakyIdp::new(FakeIdp::new(rsa_jwks("k1", KEY_A_N)).with_cache_control("max-age=60"));
+    let clock = TestClock::new(T0_MS);
+    let v = flaky_verifier(idp.clone(), clock.clone(), 1_000);
+    let token = mint_rs256(
+        KEY_A_DER_B64,
+        "k1",
+        &serde_json::json!({
+            "iss": ISSUER, "sub": "user-123", "aud": CLIENT_ID,
+            "exp": T0_SECS + 4 * 3600,
+        }),
+    );
+    v.verify(&token)
+        .await
+        .expect("verifies while the issuer is up");
+
+    idp.set(JwksMode::Down);
+    clock.advance_secs(61);
+    let verified = v
+        .verify(&token)
+        .await
+        .expect("a lapsed key set must keep verifying while the issuer is down");
+    assert_eq!(verified.subject.subject, "user-123");
+    assert_eq!(idp.jwks_requests(), 2, "the lapse tried one refresh");
+
+    // Inside the backoff the issuer is not asked again.
+    for _ in 0..5 {
+        v.verify(&token)
+            .await
+            .expect("still served from the stale set");
+    }
+    assert_eq!(idp.jwks_requests(), 2, "a failed refresh backs off");
+
+    // Past the backoff it is retried, and still answered from the stale set.
+    clock.advance_secs(11);
+    v.verify(&token)
+        .await
+        .expect("still inside the stale window");
+    assert_eq!(idp.jwks_requests(), 3);
+
+    // Past the stale window the last good key set is no longer trusted.
+    clock.advance_secs(3600);
+    assert!(matches!(
+        v.verify(&token).await,
+        Err(AuthError::Transport(_))
+    ));
+
+    // And the issuer coming back ends the outage.
+    idp.set(JwksMode::Up);
+    clock.advance_secs(11);
+    v.verify(&token).await.expect("the issuer is back");
+}
+
+/// A key the stale set does not hold is not guessed at while the issuer is
+/// down: the answer is unavailable, not a forged-token refusal.
+#[tokio::test]
+async fn an_unknown_kid_during_an_outage_is_unavailable_not_invalid() {
+    let idp = FlakyIdp::new(FakeIdp::new(rsa_jwks("k1", KEY_A_N)).with_cache_control("max-age=60"));
+    let clock = TestClock::new(T0_MS);
+    let v = flaky_verifier(idp.clone(), clock.clone(), 1_000);
+    v.verify(&mint_rs256(KEY_A_DER_B64, "k1", &good_claims()))
+        .await
+        .expect("warms the cache");
+    idp.set(JwksMode::Down);
+    clock.advance_secs(61);
+    let rotated = mint_rs256(KEY_A_DER_B64, "k-new", &good_claims());
+    assert!(matches!(
+        v.verify(&rotated).await,
+        Err(AuthError::Transport(_))
+    ));
+}
+
+/// Concurrent requests that find the cache cold coalesce onto one refresh.
+#[tokio::test]
+async fn concurrent_cold_requests_share_one_refresh() {
+    let idp = FlakyIdp::new(FakeIdp::new(rsa_jwks("k1", KEY_A_N)));
+    let v = Arc::new(flaky_verifier(idp.clone(), TestClock::new(T0_MS), 1_000));
+    let token = mint_rs256(KEY_A_DER_B64, "k1", &good_claims());
+
+    // A hanging endpoint keeps the first refresh in flight while the rest
+    // queue; it then times out, and every queued request reads that outcome.
+    idp.set(JwksMode::Hanging);
+    let mut joins = Vec::new();
+    for _ in 0..8 {
+        let v = Arc::clone(&v);
+        let token = token.clone();
+        joins.push(tokio::spawn(async move { v.verify(&token).await }));
+    }
+    for j in joins {
+        assert!(matches!(j.await.unwrap(), Err(AuthError::Transport(_))));
+    }
+    assert_eq!(
+        idp.jwks_requests(),
+        1,
+        "eight requests against a cold cache must make one JWKS request"
+    );
+}
+
 /// `no-store` on the discovery document means exactly that.
 #[tokio::test]
 async fn a_no_store_issuer_is_refetched_every_time() {

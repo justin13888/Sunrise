@@ -53,6 +53,31 @@ const DEFAULT_JWKS_TTL_SECS: u64 = 300;
 /// is rate-limited rather than unconditional.
 const MIN_REFETCH_INTERVAL_SECS: u64 = 60;
 
+/// Deadline on one whole key-set refresh — the discovery document and the
+/// JWKS together — in seconds.
+///
+/// Without one, an issuer that accepts the connection and never answers holds
+/// every request waiting on the refresh for as long as the socket stays open.
+pub const DEFAULT_FETCH_TIMEOUT_SECS: u64 = 10;
+
+/// How long past its cache lifetime the last good key set keeps verifying
+/// tokens while refreshes fail, in seconds.
+///
+/// An issuer outage otherwise rejects every token the moment the cache lapses,
+/// although the keys that signed those tokens were good a minute ago. The
+/// bound is what keeps a key the issuer has since withdrawn from verifying
+/// forever behind an outage: an hour covers the one-hour access-token lifetime
+/// `docs/06-server/auth.md` assumes, so a token minted just before the issuer
+/// went down verifies until it expires.
+pub const DEFAULT_MAX_STALE_SECS: u64 = 3600;
+
+/// How long after a failed refresh the next one may start, in seconds.
+///
+/// While it runs, a request is answered from the stale key set where one
+/// covers it and refused as unavailable where none does, rather than each
+/// request starting a fetch of its own against an issuer that just failed.
+const FAILED_REFRESH_BACKOFF_SECS: u64 = 10;
+
 /// Configuration for [`OidcVerifier`].
 #[derive(Debug, Clone)]
 pub struct OidcConfig {
@@ -64,6 +89,11 @@ pub struct OidcConfig {
     pub leeway_secs: u64,
     /// JWKS cache lifetime used when the issuer sends no `Cache-Control`.
     pub default_ttl_secs: u64,
+    /// Deadline on one refresh, discovery and JWKS together.
+    pub fetch_timeout: std::time::Duration,
+    /// How long past its lifetime the last good key set is served while
+    /// refreshes fail, in seconds. See [`DEFAULT_MAX_STALE_SECS`].
+    pub max_stale_secs: u64,
 }
 
 impl OidcConfig {
@@ -75,6 +105,8 @@ impl OidcConfig {
             audience: audience.into(),
             leeway_secs: 60,
             default_ttl_secs: DEFAULT_JWKS_TTL_SECS,
+            fetch_timeout: std::time::Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
+            max_stale_secs: DEFAULT_MAX_STALE_SECS,
         }
     }
 }
@@ -91,8 +123,34 @@ struct Discovery {
 struct CachedJwks {
     keys: JwkSet,
     expires_at_ms: u64,
-    /// Last time an unknown `kid` forced a refetch, for rate limiting.
+    /// Last time a refresh started, for rate limiting the refetch an unknown
+    /// `kid` forces.
     last_forced_refetch_ms: u64,
+}
+
+/// What the verifier knows about the issuer's key set.
+#[derive(Debug, Default)]
+struct KeyCache {
+    /// The last key set a refresh fetched, kept after it lapses so a failed
+    /// refresh can fall back on it.
+    jwks: Option<CachedJwks>,
+    /// When the last refresh failed, cleared by the next one that succeeds.
+    failed_at_ms: Option<u64>,
+    /// Bumped by every refresh that ends, so a request that queued behind one
+    /// can tell that it finished and read its outcome instead of fetching
+    /// again.
+    generation: u64,
+}
+
+/// What the cache says about one `kid`, before any fetch.
+enum Lookup {
+    /// A key answers for it.
+    Found(Jwk),
+    /// The answer is a refusal, and fetching would not change it.
+    Refused(AuthError),
+    /// A refresh is needed. `generation` is the cache's at the time, so a
+    /// request that waited on someone else's refresh can see it end.
+    Fetch { generation: u64 },
 }
 
 /// Verifier that validates OIDC access tokens against the issuer's JWKS.
@@ -101,7 +159,11 @@ pub struct OidcVerifier {
     config: OidcConfig,
     http: Arc<dyn HttpFetch>,
     clock: Arc<dyn Clock>,
-    cache: Mutex<Option<CachedJwks>>,
+    cache: Mutex<KeyCache>,
+    /// Held for the length of one refresh, so concurrent requests that find
+    /// the cache cold, lapsed, or missing a `kid` coalesce onto one fetch
+    /// rather than each starting their own against the issuer.
+    refresh: tokio::sync::Mutex<()>,
     /// Where `sunrise_oidc_jwks_fetch_total` is counted. A registry of its
     /// own until [`with_metrics`](Self::with_metrics) hands it the server's.
     metrics: crate::Metrics,
@@ -115,7 +177,8 @@ impl OidcVerifier {
             config,
             http,
             clock,
-            cache: Mutex::new(None),
+            cache: Mutex::new(KeyCache::default()),
+            refresh: tokio::sync::Mutex::new(()),
             metrics: crate::Metrics::new(),
         }
     }
@@ -142,10 +205,9 @@ impl OidcVerifier {
         Some(
             Self::new(
                 OidcConfig {
-                    issuer,
-                    audience,
                     leeway_secs: cfg.token_leeway_secs,
                     default_ttl_secs: cfg.jwks_default_ttl_secs,
+                    ..OidcConfig::new(issuer, audience)
                 },
                 Arc::new(super::http::HttpsFetch::new()),
                 Arc::clone(&state.clock),
@@ -163,52 +225,167 @@ impl OidcVerifier {
         )
     }
 
-    /// Return a JWK for `kid`, fetching the JWKS if the cache is cold, stale,
+    /// Return a JWK for `kid`, fetching the JWKS if the cache is cold, lapsed,
     /// or does not know the key.
+    ///
+    /// One refresh runs at a time. A request that needs one while another is
+    /// running either answers from the lapsed key set, where that still covers
+    /// its `kid`, or waits for the running refresh and reads its outcome; it
+    /// never starts a second fetch. A refresh that fails leaves the last good
+    /// key set in place, which keeps verifying for
+    /// [`OidcConfig::max_stale_secs`] past its lifetime.
     async fn key_for(&self, kid: Option<&str>) -> Result<Jwk, AuthError> {
-        let now_ms = self.clock.now_ms();
+        let generation = match self.lookup(kid, self.clock.now_ms()) {
+            Lookup::Found(jwk) => return Ok(jwk),
+            Lookup::Refused(e) => return Err(e),
+            Lookup::Fetch { generation } => generation,
+        };
 
-        // Fast path: a live cache that already holds the key.
-        {
-            let cache = self.cache.lock();
-            if let Some(c) = cache.as_ref() {
-                if now_ms < c.expires_at_ms {
-                    if let Some(jwk) = find_key(&c.keys, kid) {
-                        return Ok(jwk.clone());
-                    }
-                    // Live cache, unknown kid: rotation, or a forged token.
-                    if now_ms.saturating_sub(c.last_forced_refetch_ms)
-                        < MIN_REFETCH_INTERVAL_SECS * 1000
-                    {
-                        return Err(AuthError::Invalid(format!(
-                            "no JWK matches kid {}",
-                            kid.unwrap_or("<none>")
-                        )));
-                    }
-                }
+        let _flight = if let Ok(flight) = self.refresh.try_lock() {
+            flight
+        } else {
+            // Somebody else's refresh is running, and may be about to run
+            // into its deadline. A lapsed key set that covers this `kid`
+            // answers now rather than after it.
+            if let Some(jwk) = self.cached_key(kid, self.clock.now_ms()) {
+                return Ok(jwk);
             }
+            self.refresh.lock().await
+        };
+        if self.cache.lock().generation != generation {
+            // The refresh this request queued behind has ended. Its outcome is
+            // the answer: fetching again is the stampede the lock prevents.
+            return self.after_refresh(kid, self.clock.now_ms());
         }
 
+        let started_ms = self.clock.now_ms();
+        if let Some(c) = self.cache.lock().jwks.as_mut() {
+            // Counted from the start, so a refresh that fails still throttles
+            // the next unknown `kid`.
+            c.last_forced_refetch_ms = started_ms;
+        }
+        let fetched = tokio::time::timeout(self.config.fetch_timeout, self.fetch_jwks())
+            .await
+            .unwrap_or_else(|_| {
+                Err(AuthError::Transport(format!(
+                    "refreshing the key set of {} took longer than {} ms",
+                    self.config.issuer,
+                    self.config.fetch_timeout.as_millis()
+                )))
+            });
         // Every fetch is counted, the throttled `kid`-miss refetch included:
         // a rising rate of those is the forged-token traffic the throttle
         // exists for.
-        let fetched = self.fetch_jwks().await;
         self.metrics.incr_with(
             "sunrise_oidc_jwks_fetch_total",
             &[("result", if fetched.is_ok() { "ok" } else { "failed" })],
         );
-        let (keys, ttl_secs) = fetched?;
-        let expires_at_ms = now_ms.saturating_add(ttl_secs.saturating_mul(1000));
-        let found = find_key(&keys, kid).cloned();
-        *self.cache.lock() = Some(CachedJwks {
-            keys,
-            expires_at_ms,
-            last_forced_refetch_ms: now_ms,
-        });
 
-        found.ok_or_else(|| {
-            AuthError::Invalid(format!("no JWK matches kid {}", kid.unwrap_or("<none>")))
-        })
+        let now_ms = self.clock.now_ms();
+        let mut cache = self.cache.lock();
+        cache.generation = cache.generation.wrapping_add(1);
+        match fetched {
+            Ok((keys, ttl_secs)) => {
+                let found = find_key(&keys, kid).cloned();
+                cache.jwks = Some(CachedJwks {
+                    keys,
+                    expires_at_ms: started_ms.saturating_add(ttl_secs.saturating_mul(1000)),
+                    last_forced_refetch_ms: started_ms,
+                });
+                cache.failed_at_ms = None;
+                found.ok_or_else(|| no_key(kid))
+            }
+            Err(e) => {
+                cache.failed_at_ms = Some(now_ms);
+                let stale = cache
+                    .jwks
+                    .as_ref()
+                    .and_then(|c| self.usable_key(c, kid, now_ms));
+                if let Some(jwk) = stale {
+                    tracing::warn!(
+                        ev = "srv.auth.jwks_stale",
+                        cause = %e,
+                        "OIDC key-set refresh failed; verifying with the last good key set"
+                    );
+                    return Ok(jwk);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// What the cache answers for `kid` at `now_ms`, before any fetch.
+    fn lookup(&self, kid: Option<&str>, now_ms: u64) -> Lookup {
+        let cache = self.cache.lock();
+        if let Some(c) = cache.jwks.as_ref() {
+            if now_ms < c.expires_at_ms {
+                if let Some(jwk) = find_key(&c.keys, kid) {
+                    return Lookup::Found(jwk.clone());
+                }
+                // Live cache, unknown kid: rotation, or a forged token.
+                if now_ms.saturating_sub(c.last_forced_refetch_ms)
+                    < MIN_REFETCH_INTERVAL_SECS * 1000
+                {
+                    return Lookup::Refused(no_key(kid));
+                }
+            }
+        }
+        // A refresh failed moments ago: answer from what is cached rather than
+        // send every request at an issuer that is not answering.
+        if cache
+            .failed_at_ms
+            .is_some_and(|at| now_ms.saturating_sub(at) < FAILED_REFRESH_BACKOFF_SECS * 1000)
+        {
+            return match cache
+                .jwks
+                .as_ref()
+                .and_then(|c| self.usable_key(c, kid, now_ms))
+            {
+                Some(jwk) => Lookup::Found(jwk),
+                None => Lookup::Refused(issuer_unavailable(kid)),
+            };
+        }
+        Lookup::Fetch {
+            generation: cache.generation,
+        }
+    }
+
+    /// The answer a request that waited on somebody else's refresh reads off
+    /// its outcome.
+    fn after_refresh(&self, kid: Option<&str>, now_ms: u64) -> Result<Jwk, AuthError> {
+        let cache = self.cache.lock();
+        if let Some(jwk) = cache
+            .jwks
+            .as_ref()
+            .and_then(|c| self.usable_key(c, kid, now_ms))
+        {
+            return Ok(jwk);
+        }
+        if cache.failed_at_ms.is_some() {
+            return Err(issuer_unavailable(kid));
+        }
+        Err(no_key(kid))
+    }
+
+    /// The cached key for `kid`, live or lapsed, if it is still usable.
+    fn cached_key(&self, kid: Option<&str>, now_ms: u64) -> Option<Jwk> {
+        self.cache
+            .lock()
+            .jwks
+            .as_ref()
+            .and_then(|c| self.usable_key(c, kid, now_ms))
+    }
+
+    /// `kid`'s key in `cached`, while the set is inside its lifetime plus the
+    /// stale window.
+    fn usable_key(&self, cached: &CachedJwks, kid: Option<&str>, now_ms: u64) -> Option<Jwk> {
+        let usable_until = cached
+            .expires_at_ms
+            .saturating_add(self.config.max_stale_secs.saturating_mul(1000));
+        if now_ms >= usable_until {
+            return None;
+        }
+        find_key(&cached.keys, kid).cloned()
     }
 
     /// Fetch discovery + JWKS. Returns the key set and the lifetime to cache it
@@ -255,6 +432,20 @@ impl OidcVerifier {
             _ => self.config.default_ttl_secs,
         }
     }
+}
+
+/// The refusal for a `kid` no key in the set answers for.
+fn no_key(kid: Option<&str>) -> AuthError {
+    AuthError::Invalid(format!("no JWK matches kid {}", kid.unwrap_or("<none>")))
+}
+
+/// The failure for a `kid` the cache cannot answer while the issuer is not
+/// answering either: the token was neither verified nor refused.
+fn issuer_unavailable(kid: Option<&str>) -> AuthError {
+    AuthError::Transport(format!(
+        "the last key-set refresh failed and no usable cached key matches kid {}",
+        kid.unwrap_or("<none>")
+    ))
 }
 
 fn expect_ok(res: &HttpResponse, what: &str) -> Result<(), AuthError> {
