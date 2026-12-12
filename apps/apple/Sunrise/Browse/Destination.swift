@@ -131,7 +131,10 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
         case .inbox: .inbox
         case let .stream(id, _): .streamTasks(stream: id)
         case let .context(id, _): .contextTasks(context: id)
-        case let .search(text): .search(text: text.trimmed, limit: TaskListKind.searchLimit)
+        case let .search(text):
+            // Typed into the search field, so the last word is still being
+            // written: "sl" finds "sleep".
+            .search(text: text.trimmed, limit: TaskListKind.searchLimit, prefix: true)
         case let .upcoming(span): .upcoming(nowMs: nowMs, spanDays: span, contexts: [])
         }
     }

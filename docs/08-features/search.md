@@ -95,8 +95,11 @@ bare      = 1*( any char except ws, '"', "(", ")" ) ;
   can be a few characters longer than what was typed, reading back as the same
   query.
 - An unknown key (`colour:red`) is text, not an error.
-- While typing, the last bare term also matches as a prefix (`pass` finds
-  `passport` by word). Saved searches and the CLI do not add the prefix.
+- While typing, the last bare term also matches as the start of a word
+  (`pass` finds `passport` by word, and `s` and `sl` find `sleep`, which no
+  trigram reaches under three characters). A hit that holds the whole word
+  ranks above one that only starts with it. Saved searches and the CLI do not
+  add the prefix.
 
 ### Operators
 
@@ -313,8 +316,8 @@ The empty state names the operators most likely to help ("Try `#stream` or
   values an operator does not take, unbalanced quotes and parentheses, and
   anything past a limit become text, with a notice.
 - **Query:** `Query::SearchGrouped { text, now_ms, prefix, per_group }` returns
-  `QueryResult::Search(SearchResults)`, and `Query::Search { text, limit }`
-  answers the Tasks group of the same query as `QueryResult::Tasks`. Every
+  `QueryResult::Search(SearchResults)`, and
+  `Query::Search { text, limit, prefix }` answers the Tasks group of the same query as `QueryResult::Tasks`. Every
   operator evaluates except `place:`, `has:place`, `is:fixed` and
   `is:flexible`, which match nothing and raise an `unsupported` notice.
   `is:late`, `is:late-hard` and `is:stale` read each task's lateness through
@@ -344,9 +347,9 @@ The empty state names the operators most likely to help ("Try `#stream` or
   `Query::Search`, with each title's ranges marked, then every other group
   from `Query::SearchGrouped` in the fixed order, titles and snippets
   highlighted, with "Show all N" appending `kind:` and lifting the limit to
-  500. Both queries run without the typing prefix, so the rows and the
-  groups answer the same query. When no task matches and another group
-  has hits, the task rows and their empty state give way to the groups.
+  500. Both queries run with the typing prefix, so the rows and the
+  groups answer the same query and `sl` finds `sleep` in both. When no
+  task matches and another group has hits, the task rows and their empty state give way to the groups.
   Activating a stream or a context opens its list; a saved view is listed
   but inert, because the Apple clients do not read the vault's saved views
   and so have no recall to hand it to; any other hit is revealed where it

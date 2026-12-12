@@ -762,6 +762,63 @@ fn the_word_being_typed_matches_as_a_prefix_only_when_asked() {
     );
 }
 
+/// The titles `Query::Search` answers, best first.
+fn task_titles(e: &Engine, db: &Db, text: &str, prefix: bool) -> Vec<String> {
+    match e
+        .query(
+            db,
+            Query::Search {
+                text: text.into(),
+                limit: 10,
+                prefix,
+            },
+        )
+        .unwrap()
+    {
+        QueryResult::Tasks(tasks) => tasks.into_iter().map(|t| t.title).collect(),
+        other => panic!("expected Tasks, got {other:?}"),
+    }
+}
+
+/// Issue #1385: a last term of one or two letters reaches no trigram, so
+/// only the typing prefix finds the word it starts.
+#[test]
+fn the_task_query_matches_a_short_last_word_as_a_prefix_while_typing() {
+    let (e, mut db) = (engine(), db());
+    new_task(&e, &mut db, "sleep");
+    for typed in ["s", "sl", "sle", "sleep"] {
+        assert_eq!(task_titles(&e, &db, typed, true), ["sleep"], "{typed:?}");
+    }
+    // Without the prefix, under three letters is a whole word or nothing.
+    assert!(task_titles(&e, &db, "sl", false).is_empty());
+    // A prefix is a word's start, not any substring of it.
+    assert!(task_titles(&e, &db, "le", true).is_empty());
+    assert!(task_titles(&e, &db, "ep", true).is_empty());
+    // Only the last term is a prefix: `sl` before another word is a word.
+    assert!(task_titles(&e, &db, "sl sleep", true).is_empty());
+}
+
+#[test]
+fn a_whole_word_ranks_above_a_word_it_only_starts() {
+    let (e, mut db) = (engine(), db());
+    // `bm25` prefers the shorter title, so only the whole-word rule puts
+    // the longer one first.
+    new_task(&e, &mut db, "sleepwalk");
+    new_task(&e, &mut db, "sleep through the long night");
+    assert_eq!(
+        task_titles(&e, &db, "sleep", true),
+        ["sleep through the long night", "sleepwalk"]
+    );
+    let r = grouped_with(&e, &db, "sleep", true, None);
+    let titles: Vec<_> = group(&r, SearchKind::Task)
+        .unwrap()
+        .hits
+        .iter()
+        .map(|h| h.title.text.as_str())
+        .collect();
+    assert_eq!(titles, ["sleep through the long night", "sleepwalk"]);
+}
+
 #[test]
 fn the_task_query_answers_tasks_with_operators() {
     let (e, mut db) = (engine(), db());
@@ -782,6 +839,7 @@ fn the_task_query_answers_tasks_with_operators() {
             Query::Search {
                 text: "#work ship".into(),
                 limit: 10,
+                prefix: false,
             },
         )
         .unwrap()
@@ -1137,6 +1195,7 @@ fn search_matches_title_and_body_excludes_deleted_and_respects_limit() {
             Query::Search {
                 text: "kangaroo".into(),
                 limit: 10,
+                prefix: false,
             },
         )
         .unwrap()
@@ -1161,6 +1220,7 @@ fn search_matches_title_and_body_excludes_deleted_and_respects_limit() {
             Query::Search {
                 text: "kangaroo".into(),
                 limit: 1,
+                prefix: false,
             },
         )
         .unwrap()
@@ -1177,6 +1237,7 @@ fn search_matches_title_and_body_excludes_deleted_and_respects_limit() {
             Query::Search {
                 text: "   ".into(),
                 limit: 10,
+                prefix: false,
             },
         )
         .unwrap()
@@ -1207,6 +1268,7 @@ fn a_sqlite_failure_in_a_filter_keeps_its_variant() {
             Query::Search {
                 text: "haystack is:blocked".into(),
                 limit: 20,
+                prefix: false,
             },
         )
         .unwrap_err();
@@ -1231,7 +1293,7 @@ proptest::proptest! {
     /// how hostile the input (quotes, colons, stars, unbalanced quotes,
     /// `NEAR`, hyphens, parentheses).
     #[test]
-    fn search_never_errors_on_hostile_input(s in ".*") {
+    fn search_never_errors_on_hostile_input(s in ".*", prefix in proptest::bool::ANY) {
         begin_case();
         let mut db = db();
         let e = engine();
@@ -1248,6 +1310,7 @@ proptest::proptest! {
             Query::Search {
                 text: s,
                 limit: 20,
+                prefix,
             },
         );
         proptest::prop_assert!(res.is_ok());

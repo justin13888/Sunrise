@@ -205,9 +205,10 @@ final class SearchModel {
         }
     }
 
-    /// Ask the core for every group. `prefix` is off so the groups answer
-    /// exactly the query the Tasks rows answer (`Query::Search` adds no
-    /// prefix); the trigram index already finds a word's start.
+    /// Ask the core for every group. `prefix` is on, as it is for the Tasks
+    /// rows' `Query::Search`, so the groups answer the same query and a last
+    /// word of one or two letters, which no trigram reaches, still finds the
+    /// words it starts.
     private func fetchReport(_ typed: String) async {
         let trimmed = typed.trimmed
         guard !trimmed.isEmpty else {
@@ -219,7 +220,7 @@ final class SearchModel {
         let query = CoreQuery.searchGrouped(
             text: trimmed,
             nowMs: now,
-            prefix: false,
+            prefix: true,
             perGroup: expandedKind == nil ? nil : Self.expandedLimit
         )
         guard case let .search(found)? = try? await bridge.query(query),

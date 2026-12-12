@@ -273,7 +273,11 @@ impl super::Engine {
             }
             ViewKind::Stream => (super::review::read_live_tasks(db.conn())?, false),
             ViewKind::Search if filter.text.trim().is_empty() => (Vec::new(), true),
-            ViewKind::Search => (tasks_of(self.query_search(db, &filter.text, 500)?), true),
+            // A saved search is a stored query, not one being typed: no prefix.
+            ViewKind::Search => (
+                tasks_of(self.query_search(db, &filter.text, 500, false)?),
+                true,
+            ),
             _ => (Vec::new(), false),
         };
         let mut tasks: Vec<Task> = base
