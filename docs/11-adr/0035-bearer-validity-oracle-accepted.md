@@ -61,7 +61,7 @@ Two routes accept a bearer with **no binding at all**, by construction, on every
 configuration including `require_device_sig = true`:
 
 - `POST /api/v1/accounts` (`crates/sunrise-server/src/api/accounts.rs:117#create`)
-- `POST /api/v1/devices` (`crates/sunrise-server/src/api/devices.rs:198#register`)
+- `POST /api/v1/devices` (`crates/sunrise-server/src/api/devices.rs:219#register`)
 
 Both take `SignedBootstrap`, and `signed_of` skips verification entirely when the
 binding is absent (`crates/sunrise-server/src/api/signed.rs:484-488#signed_of`) — *a device
