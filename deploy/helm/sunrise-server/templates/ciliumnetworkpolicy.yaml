@@ -1,0 +1,32 @@
+{{- if .Values.networkPolicy.cilium.enabled }}
+# Ingress to the relay's pods only. Egress is left open: the relay reaches the
+# OIDC issuer, and in Postgres mode the database and the bucket, and APNs.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "sunrise-server.fullname" . }}
+  labels:
+    {{- include "sunrise-server.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "sunrise-server.selectorLabels" . | nindent 6 }}
+  ingress:
+    # Cilium's Gateway (its Envoy carries the reserved `ingress` identity),
+    # and the kubelet's probes from the node itself.
+    - fromEntities:
+        - ingress
+        - host
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    {{- if and .Values.metrics.enabled .Values.networkPolicy.cilium.metricsFrom }}
+    - fromEndpoints:
+        {{- toYaml .Values.networkPolicy.cilium.metricsFrom | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.metrics.port | quote }}
+              protocol: TCP
+    {{- end }}
+{{- end }}

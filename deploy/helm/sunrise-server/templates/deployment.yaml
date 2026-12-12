@@ -1,0 +1,152 @@
+{{- $sqlite := include "sunrise-server.sqlite" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sunrise-server.fullname" . }}
+  labels:
+    {{- include "sunrise-server.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  {{- if $sqlite }}
+  # One writer per SQLite database: the relay locks its data directory, and a
+  # rolling update would start the new pod while the old one holds the lock.
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else }}
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "sunrise-server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include "sunrise-server.config" . | sha256sum }}
+        {{- if not .Values.secrets.existingSecret }}
+        checksum/secrets: {{ toJson .Values.secrets | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "sunrise-server.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "sunrise-server.serviceAccountName" . }}
+      # The relay never talks to the Kubernetes API.
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- include "sunrise-server.podSecurityContext" . | nindent 8 }}
+      # The `preStop` sleep (5 s), then the relay's drain
+      # (`shutdown_grace_secs`), then 10 s to spare.
+      terminationGracePeriodSeconds: {{ add (int .Values.server.shutdownGraceSecs) 15 }}
+      containers:
+        - name: sunrise-server
+          image: {{ include "sunrise-server.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # `--config` names the file explicitly, so nothing in the working
+          # directory (the data volume) can be read in its place.
+          args:
+            - --config
+            - /etc/sunrise/sunrise.toml
+          env:
+            # The same file for `sunrise-server healthcheck` and
+            # `kubectl exec ... sunrise-server admin`, which resolve the
+            # config without the server's arguments.
+            - name: SUNRISE_CONFIG
+              value: /etc/sunrise/sunrise.toml
+            - name: SUNRISE_LOG
+              value: {{ .Values.server.logLevel | quote }}
+          ports:
+            - name: http
+              containerPort: 8443
+              protocol: TCP
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
+          # Liveness until the first answer: migrations, and the one-way
+          # encryption of an existing database, run before the listener
+          # opens. Up to 5 minutes.
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # The store answers within 2 s and the blob store within 5 s, or
+          # the check fails on its own; 10 s covers both.
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health?deep=1
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            # Endpoints are removed while the pod is still serving, so the
+            # Gateway stops sending new requests before SIGTERM closes the
+            # listener.
+            preStop:
+              exec:
+                command: ["/bin/sleep", "5"]
+          securityContext:
+            {{- include "sunrise-server.containerSecurityContext" . | nindent 12 }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- include "sunrise-server.configMounts" . | nindent 12 }}
+            {{- if $sqlite }}
+            - name: data
+              mountPath: /var/lib/sunrise
+            {{- end }}
+      volumes:
+        {{- include "sunrise-server.configVolumes" . | nindent 8 }}
+        {{- if $sqlite }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "sunrise-server.dataClaim" . }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

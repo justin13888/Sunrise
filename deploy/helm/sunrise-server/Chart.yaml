@@ -1,0 +1,20 @@
+apiVersion: v2
+name: sunrise-server
+description: >-
+  The Sunrise sync relay on Kubernetes, behind a Gateway API HTTPRoute, with
+  OIDC sign-in. SQLite on one replica by default; Postgres and an S3 bucket
+  for several.
+type: application
+# `version` and `appVersion` follow the workspace version in the root
+# `Cargo.toml`, which a `core-v*` tag releases: the chart installs the image
+# that release pushed, `ghcr.io/justin13888/sunrise-server:<appVersion>`.
+version: 0.2.0
+appVersion: "0.2.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/justin13888/Sunrise
+sources:
+  - https://github.com/justin13888/Sunrise/tree/master/deploy/helm/sunrise-server
+keywords:
+  - sunrise
+  - sync
+  - gateway-api
