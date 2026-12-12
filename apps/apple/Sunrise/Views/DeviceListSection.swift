@@ -162,8 +162,10 @@ struct DeviceListSection: View {
     ///
     /// Disabled with the reason on a device added by pairing: its certificate
     /// was signed by the device that paired it, which is the only one that can
-    /// sign another. Committed on Return and when focus leaves the field, so
-    /// there is no Save button to miss; a blank field puts the name back.
+    /// sign another. Committed when focus leaves the field, which Return also
+    /// does, so there is no Save button to miss; a blank field puts the name
+    /// back. Focus loss is the one trigger: on iOS Return ends focus as well,
+    /// and committing from both would re-issue the certificate twice.
     @ViewBuilder
     private var thisDeviceName: some View {
         LabeledContent(L10n.Devices.nameLabel) {
@@ -171,7 +173,7 @@ struct DeviceListSection: View {
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
                 .focused($nameFocused)
-                .onSubmit(commitName)
+                .onSubmit { nameFocused = false }
                 .disabled(!model.canRenameThisDevice)
                 .accessibilityIdentifier("devices.thisDeviceName")
         }
