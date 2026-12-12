@@ -257,6 +257,7 @@ The user's `identity_pub_*` is signed-by-self; a hostile server substituting key
 | DELETE | `/api/v1/devices/by-vault-id/<vault_dev_id>` | — | 204 (the same revocation, addressed by the id the vault knows the device by; a device-signed request records the signer as the revoker) |
 | POST | `/api/v1/devices/by-vault-id/<vault_dev_id>/reinstate` | — | 204 (undoes that revocation; only the recorded revoker, device-signed — see [Reinstatement](#reinstatement-only-on-the-revokers-word)) |
 | GET | `/api/v1/devices` | — | `[DeviceMeta]` |
+| PUT | `/api/v1/devices/me/nickname` | `DeviceRenameRequest` = `{ nickname }` | 204 (renames the signing device; device-signed only — see [Renaming a device](#renaming-a-device)) |
 | POST | `/api/v1/devices/push-tokens` | `PushRegistration` = `{ device_id, platform, token }` | `200` + `{ "registered": true }` |
 
 The push-token route takes the device id **in the body**, not in the path: it is
@@ -268,7 +269,7 @@ revoked — is a `403 AUTH_DEVICE_NOT_OWNER`, so ownership and revocation are
 settled in one lookup. `platform` is the `PushPlatform` enum (`apns` / `fcm` /
 `webpush`), not a free-form `provider` string.
 
-**One of these five has no caller in this workspace.** `GET /api/v1/devices`
+**One of these routes has no caller in this workspace.** `GET /api/v1/devices`
 is expressible by the generated relay client, and `sunrise-relay-client`'s
 `bootstrap` does not issue it; nothing else reaches for it either. It is not
 dead weight. The device list is what a device-management surface reads —
@@ -409,6 +410,34 @@ A revocation withdrawn in the vault ([ADR-0056](../11-adr/0056-a-revocation-is-w
 - **Push tokens are not restored.** The revocation deleted them; the device
   registers them again on its next session.
 
+#### Renaming a device
+
+A device registers under the name its own `DeviceCert` carries, and
+`Command::RenameDevice` re-issues that cert under a new one. The account's
+device lists follow the cert by sync; `PUT /api/v1/devices/me/nickname` is how
+the relay's label follows it too
+([#1401](https://github.com/justin13888/Sunrise/issues/1401)).
+
+- **Only the signing device is renamed.** The route takes a signed body and
+  no device id: the device renamed is the one whose `header_sig_v2` verified,
+  so no request can aim it at another device. An unsigned request has no
+  device to rename and is a `403 AUTH_DEVICE_NOT_OWNER`; a revoked device
+  cannot sign at all and gets the `401` every revoked signer gets.
+- **Every active row carrying the signing key is renamed.** A device that
+  registered again is a second row, and each is this device. Revoked rows
+  keep the name they were revoked under.
+- `nickname` is held to registration's rule, 1..=64 bytes and not blank; a
+  failure is a `400 VALIDATION_INVALID` and writes nothing.
+- Idempotent: the name the relay already holds is a `204` like any other, so
+  a client sends it whenever it is unsure the relay heard.
+  `sunrise_devices_rename_total` counts accepted requests.
+
+The caller is `sunrise_relay_client::rename_device`. The Apple clients reach it
+through `SunriseCore`: `rename_device` sends the new name in the background
+once `start_sync` has named a relay, every `start_sync` sends it again so a
+rename made offline lands on the next session, and `rename_relay_device` sends
+it and waits for the answer.
+
 #### `DeviceMeta` schema
 
 ```cddl
@@ -431,10 +460,10 @@ DeviceMeta = {
 |---|---|---|---|
 | 400 | `VALIDATION_*` | Bad CBOR, wrong field type, invalid `device_pub_*`. | No. |
 | 401 | `AUTH_TOKEN_INVALID` / `AUTH_TOKEN_EXPIRED` | See Account errors. | See Account errors. |
-| 403 | `AUTH_DEVICE_NOT_OWNER` | Caller is not a paired device of the account; the `DELETE` target is the caller itself; or a push registration names a device the account does not actively own. | No. |
+| 403 | `AUTH_DEVICE_NOT_OWNER` | Caller is not a paired device of the account; the `DELETE` target is the caller itself; a rename is unsigned; or a push registration names a device the account does not actively own. | No. |
 | 401 | `AUTH_DEVICE_SIG_INVALID` | The caller **is** an active device of this account and its `header_sig_v2` binding still did not check out: an unverifiable `X-Sunrise-Device-Sig`, no `Date` header alongside it, or a `Date` outside ±300 s. Also returned, before any device lookup, when `require_device_sig` is set and the caller did not present a **complete** binding — `X-Sunrise-Device` and `X-Sunrise-Device-Sig` are read together, so either one missing takes this path, not only both — which `GET /meta`'s `device_binding_required` already advertises. | No — re-sign with a correct clock. Never refresh the bearer; it was not the problem. |
 | 401 | `AUTH_TOKEN_INVALID` | `X-Sunrise-Device` names a device that is **not** an active row on this account, or the token's own `device_id` claim disagrees with it. Deliberately the same answer a bad bearer gets: a finer code here would tell an unauthenticated caller which devices an account has. | No. |
-| 404 | `DEVICE_NOT_FOUND` | `<dev_id>` does not match any **active** device on this account — including a device already revoked. For `by-vault-id`, also a device that registered before it sent a `vault_device_id`, which is **still accepted by this relay**: the `404` is not a statement that the device is refused. For `reinstate`, no row on this account carries the vault id, revoked or not. | No. |
+| 404 | `DEVICE_NOT_FOUND` | `<dev_id>` does not match any **active** device on this account — including a device already revoked. For `by-vault-id`, also a device that registered before it sent a `vault_device_id`, which is **still accepted by this relay**: the `404` is not a statement that the device is refused. For `reinstate`, no row on this account carries the vault id, revoked or not. For a rename, the signing device was revoked between its signature verifying and the write. | No. |
 | 403 | `DEVICE_NOT_REVOKER` | A `reinstate` from a caller that is not the device recorded as the revoker: another device revoked it, the revoke was unsigned or predates the record, or the reinstatement itself is unsigned. | No — the device is readmitted only by pairing it again. |
 | 403 | `DEVICE_REVOKED_REGISTER` | A `POST /api/v1/devices` whose `device_pub_s` or `vault_device_id` a revoked device of the same account carries. Nothing was written. | No — the device comes back only when its revoker reinstates it, or by pairing again. |
 | 409 | `DEVICE_REINSTATE_PREDATES_REVOKE` | A `reinstate` from the recorded revoker whose signed `Date` is not later than the `Date` its revoke was signed under: a replayed reinstatement captured before the device was revoked again, or a genuine one signed in the revoke's own second. Nothing changed. | Yes — sign it again; a genuine request succeeds once its `Date` passes the revoke's. |
@@ -894,7 +923,7 @@ refills continuously.
 | `probe` | `GET /api/v1/health`, `GET /metrics` (loopback bind only) | none | 120 / min (`probe_per_min`) |
 | `meta` | `GET /api/v1/meta` | none | 60 / min (`meta_per_min`) |
 | `bootstrap` | `POST /api/v1/accounts`, `POST /api/v1/devices` | bearer | 10 / min (`bootstrap_per_min`) |
-| `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate`, `POST /api/v1/devices/push-tokens`, `POST /api/v1/sync/grants`, `POST /api/v1/sync/grants/claim`, `GET /api/v1/sync/grants`, `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | 60 / min (`account_per_min`) |
+| `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate`, `PUT /api/v1/devices/me/nickname`, `POST /api/v1/devices/push-tokens`, `POST /api/v1/sync/grants`, `POST /api/v1/sync/grants/claim`, `GET /api/v1/sync/grants`, `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | 60 / min (`account_per_min`) |
 | `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 600 / min (`blob_per_min`) |
 | `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events`; the pairing rendezvous's `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort`, `POST /api/v1/pairing/resolve` | bearer+sig (+session); pairing bearer only | 600 / min (`sync_per_min`) |
 

@@ -158,6 +158,13 @@ pub struct SunriseCore {
     /// so [`SunriseCore::sync_once`] can tell a session dialled for it from one
     /// that was up before the app was suspended. See [`background`].
     sync_link: background::SyncLink,
+    /// The relay and relay device id [`SunriseCore::start_sync`] last named,
+    /// so a rename can tell that relay the new name (#1401).
+    relay_target: std::sync::Mutex<Option<account::RelayTarget>>,
+    /// Held across each send of this device's name to the relay, so the
+    /// sends reach it one at a time, each reading the name once it holds the
+    /// turn: the last to run carries the latest name (#1401).
+    relay_send: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -693,6 +700,10 @@ impl SunriseCore {
     /// ignored; its `bearer` still replaces the stored credential, exactly as
     /// [`SunriseCore::set_sync_credential`] would, and the running driver
     /// presents it on its next connect.
+    ///
+    /// With a `relay_device_id`, each call also sends this device's name to
+    /// the relay in the background (#1401), so a rename the relay missed
+    /// reaches it on the next session.
     pub fn start_sync(
         &self,
         url: String,
@@ -705,11 +716,25 @@ impl SunriseCore {
         // value out of a store that answers with `""` would otherwise start a
         // driver that presents an `X-Sunrise-Device` naming no row, and the
         // relay's answer to that is indistinguishable from a bad bearer.
+        let relay_device_id = relay_device_id.filter(|id| !id.trim().is_empty());
         let signer = relay_device_id
-            .filter(|id| !id.trim().is_empty())
+            .as_deref()
             .map(|id| self.inner.device_signer(id.trim()));
         self.inner
             .start_sync(sse_factory(&url, signer, self.sync_link.clone()))?;
+        // Every call tells the relay this device's name, so a rename made
+        // while the relay could not be reached lands on the next one. The
+        // target is the first one named, as the driver's is: a later call
+        // does not restart the driver, so it does not move the target either.
+        if let Some(id) = relay_device_id {
+            if let Ok(mut target) = self.relay_target.lock() {
+                target.get_or_insert_with(|| account::RelayTarget {
+                    url: url.clone(),
+                    relay_device_id: id.trim().to_owned(),
+                });
+            }
+            self.announce_nickname();
+        }
         Ok(())
     }
 
@@ -752,6 +777,8 @@ impl SunriseCore {
             rt: Handle::current(),
             undo: sunrise_client_core::history::UndoHistory::new(),
             sync_link: background::SyncLink::new(),
+            relay_target: std::sync::Mutex::new(None),
+            relay_send: Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 }

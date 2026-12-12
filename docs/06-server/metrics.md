@@ -134,6 +134,7 @@ in the description, so it is driven without anyone adding it to the test.
 | `sunrise_devices_register_total` | counter | — | current | |
 | `sunrise_devices_revoke_total` | counter | — | current | |
 | `sunrise_devices_reinstate_total` | counter | — | current | Reinstatements that made a revoked row active again, on the signed word of the device recorded as its revoker (ADR-0056 §5). A retry that finds the row already active is not counted. |
+| `sunrise_devices_rename_total` | counter | — | current | Renames a device made of its own relay label through `PUT /api/v1/devices/me/nickname`, once per accepted request. |
 
 ### Sync and relay
 

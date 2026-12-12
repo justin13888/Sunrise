@@ -21,6 +21,7 @@ use crate::relay_log::{Appended, DurableCaps, Replay};
 mod grants;
 mod pins;
 mod reinstatement;
+mod rename;
 
 /// A backend that never answers, standing in for a shared one that lost its
 /// connection.
@@ -132,6 +133,9 @@ impl MetadataStore for Unreachable {
         _: &str,
         _: SignedBy<'_>,
     ) -> Result<Reinstatement, MetadataError> {
+        Err(down())
+    }
+    async fn rename_device(&self, _: &str, _: &str, _: &str) -> Result<usize, MetadataError> {
         Err(down())
     }
     async fn touch_device(&self, _: &str, _: u64) -> Result<(), MetadataError> {
@@ -349,6 +353,7 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     reinstatement::an_unrecorded_revoke_cannot_be_reinstated(store).await;
     reinstatement::a_reinstatement_signed_before_the_revoke_changes_nothing(store).await;
     reinstatement::a_revoked_device_cannot_register_again(store).await;
+    rename::a_rename_reaches_every_active_row_of_the_key(store).await;
     relay_log_is_ordered_and_deduplicated(store).await;
     the_size_bound_evicts_oldest_first(store).await;
     the_blob_ledger_sums_what_is_readable(store).await;
