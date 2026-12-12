@@ -56,6 +56,31 @@ struct TaskPlaceRequirementTests {
         #expect(model.edited == [atPlace([gym], .soft)], "added once, at the severity picked first")
     }
 
+    /// A task change under the editor (its own title autosave, a synced
+    /// edit) rebases a requirement that wrote nothing, and a severity picked
+    /// before any place was added survives it.
+    @Test
+    func aSeverityPickedBeforeAnyPlaceSurvivesARebase() {
+        var model = TaskPlaceRequirementModel(task: Fixture.task())
+        model.severity = .soft
+        #expect(model.edited == nil, "a severity alone writes nothing")
+        model.rebase(onto: Fixture.task())
+        #expect(model.severity == .soft, "the pick is kept across the rebase")
+        model.add(gym)
+        #expect(model.edited == [atPlace([gym], .soft)], "the first place is added at the kept pick")
+    }
+
+    /// A rebase onto a task that now names a place reads the severity from
+    /// that place's constraint, whatever was picked before.
+    @Test
+    func aRebaseOntoAPlaceTakesItsSeverity() {
+        var model = TaskPlaceRequirementModel(task: Fixture.task())
+        model.severity = .soft
+        model.rebase(onto: Fixture.task(constraints: [atPlace([gym], .hard)]))
+        #expect(model.severity == .hard)
+        #expect(model.edited == nil)
+    }
+
     @Test
     func morePlacesWidenTheOneConstraintAndSeverityRewritesIt() {
         var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym], .soft)]))
