@@ -333,6 +333,41 @@ extension View {
         }
         #endif
     }
+
+    /// Title a sheet whose controls are all inside its content.
+    ///
+    /// A bare `.navigationTitle` on a sheet's root draws nothing on either
+    /// platform: there is no navigation container to put it in. That is what
+    /// the sidebar's new and edit stream and context sheets shipped as
+    /// ([#1384](https://github.com/justin13888/Sunrise/issues/1384)), a form
+    /// with nothing saying what it creates or edits.
+    ///
+    /// **iOS** gets the container: a `NavigationStack` with an inline title,
+    /// the bar `sheetCommitBar(title:)` gives a sheet with toolbar controls,
+    /// which a UI test finds as `navigationBars[title]`.
+    ///
+    /// **macOS** gets a heading in the content instead. A Mac sheet has no
+    /// title bar, and these sheets have no toolbar items for a navigation
+    /// title to sit beside, so the heading is drawn where it is certain to be
+    /// seen, and marked as a header so VoiceOver announces it as one.
+    @ViewBuilder
+    func sheetTitle(_ title: String) -> some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 16)
+            self
+        }
+        #else
+        NavigationStack {
+            self
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        #endif
+    }
 }
 
 // MARK: - Software-keyboard input modes

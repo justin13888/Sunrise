@@ -298,4 +298,26 @@ final class SidebarAddButtonTests: SunriseUITestCase {
             )
         }
     }
+
+    /// The sheets the two add actions open carry a title bar naming them
+    /// (#1384). Each set a `.navigationTitle` with no `NavigationStack` to
+    /// draw it in, so the sheet opened with no heading at all.
+    func testTheNewStreamAndContextSheetsShowTheirTitles() throws {
+        createVault()
+        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+
+        for name in ["New stream", "New context"] {
+            activate(app.buttons["sidebar.add"], named: "Browse's Add menu")
+            activate(app.buttons[name], named: "the \(name) menu item")
+            XCTAssertTrue(
+                app.navigationBars[name].appears(within: 10),
+                "the \(name) sheet shows its title"
+            )
+            activate(app.buttons["Cancel"].firstMatch, named: "the \(name) sheet's Cancel button")
+            XCTAssertTrue(
+                waitUntil(timeout: 10) { !self.app.navigationBars[name].exists },
+                "the \(name) sheet closed"
+            )
+        }
+    }
 }
