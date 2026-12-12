@@ -104,17 +104,17 @@ the code rather than from the issue:
   tested `is_revoked` until 0028 gave the bound its own table.
   The apply path does reach that early return, and inside a single
   transaction: `apply_remote_all` opens one
-  (`crates/sunrise-core/src/engine/sync.rs:431#apply_remote_all_unchecked`), routes a
+  (`crates/sunrise-core/src/engine/sync.rs:499#apply_remote_all_unchecked`), routes a
   control op into `apply_control_op`
-  (`crates/sunrise-core/src/engine/sync.rs:476#apply_remote_all_unchecked`), and a
+  (`crates/sunrise-core/src/engine/sync.rs:570#apply_remote_all_unchecked`), and a
   published device cert carries it on into `backfill_key_envelopes`
-  (`crates/sunrise-core/src/engine/sync.rs:1402#apply_control_op`). What no
+  (`crates/sunrise-core/src/engine/sync.rs:1206#apply_control_op`). What no
   read of either table decides is whether an op **applies**; it decides which
   device is sealed key material, and that is this whole decision in one
   sentence. An earlier draft of this bullet said nothing in the apply path
   consulted the register at all, which the call chain above falsifies.
 - `apply_remote_all` says so at step b
-  (`crates/sunrise-core/src/engine/sync.rs:364-365#apply_remote_all_unchecked`): *"A
+  (`crates/sunrise-core/src/engine/sync.rs:353-354#apply_remote_all_unchecked`): *"A
   revoked device's row is found here like any other, and its op is applied like
   any other."*
 - `upsert_sync_cursor`'s doc
@@ -197,7 +197,7 @@ Revocation today is a **register plus a read bound**:
   one naming its own sender is refused at ingest
   (`crates/sunrise-core/src/engine/revocation.rs:1539#apply_device_revoke`), and
   a read-bounded sender's third-party `key_envelope` recipient claim is not
-  recorded (`crates/sunrise-core/src/engine/sync.rs:1071#apply_control_op`). That
+  recorded (`crates/sunrise-core/src/engine/sync.rs:822#apply_control_op`). That
   is [ADR-0041](./0041-peer-side-revocation-is-a-fold.md), and it reaches no
   entity write.
 

@@ -414,14 +414,30 @@ async fn joiner_bearer(vault_dir: &Path) -> Result<String, Box<dyn std::error::E
     if let Some(bearer) = stored_bearer(vault_dir, now_ms) {
         return Ok(bearer);
     }
-    let cfg = login::LoginConfig::from_env().map_err(|e| {
+    let needs_sign_in = |e: &str| {
         strings::pair::joiner_needs_sign_in(
-            &e,
+            e,
             login::ENV_ISSUER,
             login::ENV_CLIENT_ID,
             livesync::ENV_SYNC_TOKEN,
         )
+    };
+    let cfg = login::LoginConfig::from_env().map_err(|e| needs_sign_in(&e))?;
+    // Settle the issuer and client id before signing in, so a relay that
+    // cannot supply them (plain http, unreachable, no OIDC published) gets the
+    // same sentence naming what to set as when nothing names a relay at all.
+    let http = Arc::new(sunrise_auth::HttpsClient::new()) as Arc<dyn sunrise_auth::HttpClient>;
+    // `resolve` puts its catalog sentence in `Provider`; use it bare, since
+    // `LoginError`'s display would prefix it a second time.
+    let oidc = cfg.resolve(&http).await.map_err(|e| match e {
+        sunrise_auth::LoginError::Provider(why) => needs_sign_in(&why),
+        other => needs_sign_in(&other.to_string()),
     })?;
+    let cfg = login::LoginConfig {
+        issuer: Some(oidc.issuer),
+        client_id: Some(oidc.client_id),
+        relay: None,
+    };
     note(&strings::pair::signing_in());
     let mut announce = |line: &str| note(line);
     let creds = login::login(

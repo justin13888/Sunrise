@@ -16,7 +16,6 @@ struct TaskRowView: View {
     /// Whether `Space` has ticked this row into a multi-selection.
     var isTicked = false
     let complete: () async -> Void
-    let edit: () -> Void
     /// Told when a drag of this row starts. A drop target cannot read a
     /// drag's payload until the drop, so a list that previews what dropping
     /// would do (Upcoming) learns what is being dragged here.
@@ -93,7 +92,10 @@ struct TaskRowView: View {
         }
         .contentShape(.rect)
         .modifier(rowElement)
-        .onTapGesture(count: 2, perform: edit)
+        // No tap gesture of its own. A double-tap here made the enclosing
+        // list wait out every single click before selecting, and did nothing
+        // on a single tap on iOS. Opening a task is the list's: the inspector
+        // follows its selection, and a double-click is its primary action.
         // Dragged onto the calendar grid, a task is planned for the time it is
         // dropped at.
         // The payload is the id's own text — the same string the CLI accepts —

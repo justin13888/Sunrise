@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Everything the keyboard can put on screen, attached to the window once.
 ///
-/// A modifier rather than five `.sheet`s written into the shell's body: they
+/// A modifier rather than six `.sheet`s written into the shell's body: they
 /// are one feature, they all read the same selection, and a sheet that lived
 /// inside the list would be a sheet the command palette could not open — the
 /// palette is not inside the list.
@@ -21,7 +21,11 @@ struct KeyboardSurfaces: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $sheets.editing) { task in
+            // A task is edited in the inspector beside the list, or on a
+            // phone in a page pushed over it (`TaskInspector`). This sheet is
+            // the one exception: a link that names a task on a phone, which
+            // may arrive on any tab, so it is shown over whichever is up.
+            .sheet(item: $sheets.presented) { task in
                 TaskEditorView(
                     task: task,
                     bridge: list.bridge,

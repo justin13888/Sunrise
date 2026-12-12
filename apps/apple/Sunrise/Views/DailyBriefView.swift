@@ -86,9 +86,11 @@ struct DailyBriefBody: View {
                 for: task, nowMs: nowMs, timeZone: timeZone, names: names,
                 notActionableHere: notActionableHere
             ),
-            complete: { await complete(task) },
-            edit: { editing = task }
+            complete: { await complete(task) }
         )
+        // A brief's list selects nothing, so a double-click here delays no
+        // single click, as it did on the selectable task lists.
+        .onTapGesture(count: 2) { editing = task }
         .contextMenu {
             Button(L10n.Brief.complete) { Task { await complete(task) } }
                 .disabledUnlessEditable(.task)

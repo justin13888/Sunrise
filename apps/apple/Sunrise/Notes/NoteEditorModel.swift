@@ -87,6 +87,11 @@ final class NoteEditorModel {
         // one does not — there is nothing to say about it.
         if blocks.isEmpty, lock == nil {
             blocks = [NoteEditorBlock()]
+            // The empty paragraph is where to type, not an edit: measured
+            // from it, an untouched empty note is clean, and a save of the
+            // task's title does not also write a cleared body, which as an
+            // LWW unit would beat a body another device wrote meanwhile.
+            loaded = noteBlocks
         }
         focusedBlock = blocks.first?.id
     }
@@ -137,6 +142,13 @@ final class NoteEditorModel {
         } else {
             edit.setBody = encodeNoteBody(blocks: noteBlocks)
         }
+    }
+
+    /// What is on screen was just written: the dirty check now measures from
+    /// here, so an editor that saves as it goes sends each change once rather
+    /// than the whole note again with every later keystroke.
+    func markSaved() {
+        loaded = noteBlocks
     }
 
     // MARK: - Block edits

@@ -114,9 +114,12 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         capture("Renew passport")
         let row = taskRow("Renew passport")
         XCTAssertTrue(row.appears(within: 10), "the captured row is on screen")
-        row.doubleClick()
-        XCTAssertTrue(app.sheets.firstMatch.appears(within: 10), "double-clicking the row opened the editor")
-        try audit("Task editor")
+        row.click()
+        XCTAssertTrue(
+            app.textFields["taskEditor.title"].appears(within: 10),
+            "selecting the row showed it in the inspector"
+        )
+        try audit("Task inspector")
     }
 
     func testSettingsPassesTheAudit() throws {

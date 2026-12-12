@@ -44,6 +44,7 @@ struct SearchView: View {
             otherGroups
         }
         .navigationTitle(L10n.Search.title)
+        .modifier(TaskInspector(list: model.results, selection: selection, sheets: sheets, focus: focus))
         .task { focus.wrappedValue = .search }
         .task { await model.follow() }
         // A saved search recalled from the Views menu lands here with its
