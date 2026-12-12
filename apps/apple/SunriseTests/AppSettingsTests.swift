@@ -208,4 +208,34 @@ struct AppSettingsTests {
         #expect(settings.signInProblem?.isEmpty == false)
         #expect(settings.signInProblem != L10n.Account.relayHasNoSignIn)
     }
+
+    /// A restore from a recovery code on a fresh device, with only the relay
+    /// URL entered, signs in with what the relay publishes, and says why when
+    /// it cannot.
+    @Test
+    func aRestoreReadsTheSignInSettingsFromTheRelay() async throws {
+        let (defaults, directory) = try scratch()
+        defer { discard(directory) }
+
+        let settings = AppSettings(defaults: defaults, directory: directory)
+        await #expect(throws: SessionModel.RestoreSetupError.relayNotConfigured) {
+            _ = try await SessionModel.restoreSignIn(settings: settings) { _ in
+                ServerSignIn(issuer: "https://idp.example", clientId: "sunrise")
+            }
+        }
+
+        settings.relayURL = "https://relay.example"
+        let signIn = try await SessionModel.restoreSignIn(settings: settings) { _ in
+            ServerSignIn(issuer: "https://idp.example", clientId: "sunrise")
+        }
+        #expect(signIn.issuer == "https://idp.example")
+        #expect(signIn.clientID == "sunrise")
+
+        let selfHosted = SessionModel.RestoreSetupError.signInNotConfigured(L10n.Account.relayHasNoSignIn)
+        await #expect(throws: selfHosted) {
+            _ = try await SessionModel.restoreSignIn(settings: settings) { _ in
+                ServerSignIn(issuer: nil, clientId: nil)
+            }
+        }
+    }
 }

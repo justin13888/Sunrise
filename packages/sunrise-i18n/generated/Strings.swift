@@ -707,8 +707,10 @@ enum L10n {
             static var notNow: String { L10n.tr("apple.recovery.restore.not_now") }
             /// Add your relay address in Settings first. The recovery blob your code opens is stored there.
             static var relayNotConfigured: String { L10n.tr("apple.recovery.restore.relay_not_configured") }
-            /// Add your sign-in provider in Settings first. The relay releases the recovery blob only after you sign in again.
-            static var signInNotConfigured: String { L10n.tr("apple.recovery.restore.sign_in_not_configured") }
+            /// The relay releases the recovery blob only after you sign in again, and the sign-in could not start. {reason}
+            static func signInNotConfigured(reason: String) -> String {
+                L10n.tr("apple.recovery.restore.sign_in_not_configured", reason)
+            }
             /// The restore did not complete, and your existing vault could not be moved back into place. Nothing was deleted: it is at {path}.
             static func originalNotPutBack(path: String) -> String {
                 L10n.tr("apple.recovery.restore.original_not_put_back", path)

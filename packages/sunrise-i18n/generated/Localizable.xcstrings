@@ -10031,7 +10031,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add your sign-in provider in Settings first. The relay releases the recovery blob only after you sign in again."
+            "value": "The relay releases the recovery blob only after you sign in again, and the sign-in could not start. %1$@"
           }
         }
       }

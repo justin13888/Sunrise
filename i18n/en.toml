@@ -649,7 +649,9 @@ submit = "Sign in and restore"
 # Why a restore could not start or finish.
 not_now = "A vault is already open on this device."
 relay_not_configured = "Add your relay address in Settings first. The recovery blob your code opens is stored there."
-sign_in_not_configured = "Add your sign-in provider in Settings first. The relay releases the recovery blob only after you sign in again."
+# {reason} is why the relay could not supply the sign-in settings, already a
+# sentence (e.g. it could not be reached, or it publishes no sign-in).
+sign_in_not_configured = "The relay releases the recovery blob only after you sign in again, and the sign-in could not start. {reason}"
 # {path} is a file path on disk. Must keep that nothing was deleted.
 original_not_put_back = "The restore did not complete, and your existing vault could not be moved back into place. Nothing was deleted: it is at {path}."
 

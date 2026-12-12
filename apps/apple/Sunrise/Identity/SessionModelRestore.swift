@@ -37,7 +37,9 @@ extension SessionModel {
     enum RestoreSetupError: LocalizedError, Equatable {
         case notNow
         case relayNotConfigured
-        case signInNotConfigured
+        /// The relay could not supply the sign-in settings and none are
+        /// typed. The associated text is ``AppSettings/signInProblem``.
+        case signInNotConfigured(String)
         /// The restore wrote nothing, and the unreadable vault it moved aside
         /// could not be moved back. The associated path is where it is.
         case originalNotPutBack(String)
@@ -48,8 +50,8 @@ extension SessionModel {
                 L10n.Recovery.Restore.notNow
             case .relayNotConfigured:
                 L10n.Recovery.Restore.relayNotConfigured
-            case .signInNotConfigured:
-                L10n.Recovery.Restore.signInNotConfigured
+            case let .signInNotConfigured(reason):
+                L10n.Recovery.Restore.signInNotConfigured(reason: reason)
             case let .originalNotPutBack(path):
                 L10n.Recovery.Restore.originalNotPutBack(path: path)
             }
@@ -263,17 +265,34 @@ extension SessionModel {
     /// The device id claim is empty: the device the token would name does not
     /// exist until the blob has been opened.
     static func stepUpBearer(settings: AppSettings) async throws -> String {
-        let issuer = settings.oidcIssuer.trimmed
-        let clientID = settings.oidcClientID.trimmed
-        guard !issuer.isEmpty, !clientID.isEmpty else {
-            throw RestoreSetupError.signInNotConfigured
-        }
+        let (issuer, clientID) = try await restoreSignIn(settings: settings)
         let login = SunriseLogin(issuer: issuer, clientId: clientID)
         let url = try await login.beginStepUp(deviceId: "")
         guard let parsed = URL(string: url) else { throw AccountError.badAuthorizeURL(url) }
         Platform.openExternal(parsed)
         let nowMs = UInt64(Date.now.timeIntervalSince1970 * 1000)
         return try await login.complete(timeoutMs: 5 * 60 * 1000, nowMs: nowMs).accessToken
+    }
+
+    /// The issuer and client id a restore signs in with, read from the relay
+    /// the way the account screen reads them (#1378).
+    ///
+    /// A restore runs on a device that has never signed in, so with only the
+    /// relay URL entered the stored issuer and client id are empty, and the
+    /// relay's `GET /api/v1/meta` is what supplies them. A typed value still
+    /// wins, field by field. A missing relay is reported as one, because the
+    /// restore needs it for the recovery blob whatever signs in.
+    ///
+    /// `fetch` is the core's `serverSignIn(relayUrl:)`; a test passes its own.
+    static func restoreSignIn(
+        settings: AppSettings,
+        fetch: (String) async throws -> ServerSignIn = { try await serverSignIn(relayUrl: $0) }
+    ) async throws -> (issuer: String, clientID: String) {
+        guard settings.syncIsConfigured else { throw RestoreSetupError.relayNotConfigured }
+        guard await settings.discoverSignIn(fetch: fetch) else {
+            throw RestoreSetupError.signInNotConfigured(settings.signInProblem ?? "")
+        }
+        return (settings.oidcIssuer.trimmed, settings.oidcClientID.trimmed)
     }
 
     /// Rotate every Stream's key, and return how many were rotated.
