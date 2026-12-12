@@ -52,6 +52,7 @@ pub mod metrics;
 pub mod push;
 pub mod relay;
 pub mod relay_log;
+pub mod secret_file;
 pub mod state;
 pub mod store;
 pub mod sync_session;

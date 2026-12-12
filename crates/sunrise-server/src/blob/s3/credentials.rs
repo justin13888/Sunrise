@@ -37,13 +37,14 @@ impl S3Credentials {
         }
     }
 
-    /// Read `access_key_id` and `secret_access_key` from a TOML file only its
-    /// owner may read, as `[storage] postgres_url_file` is.
+    /// Read `access_key_id` and `secret_access_key` from a TOML file held to
+    /// the secret-file rule ([`crate::secret_file`]), as `[storage]
+    /// postgres_url_file` is.
     ///
     /// # Errors
     /// [`S3OpenError::CredentialsFile`] for a file that cannot be read or
     /// does not hold the two keys, [`S3OpenError::CredentialsPermissions`]
-    /// for one group or others can read.
+    /// for one that fails the secret-file rule.
     pub fn from_file(path: &Path) -> Result<Self, S3OpenError> {
         let unreadable = |cause: String| S3OpenError::CredentialsFile {
             path: path.to_owned(),
@@ -51,15 +52,12 @@ impl S3Credentials {
         };
         let meta = std::fs::metadata(path).map_err(|e| unreadable(e.to_string()))?;
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = meta.permissions().mode() & 0o777;
-            if mode & 0o077 != 0 {
-                return Err(S3OpenError::CredentialsPermissions {
-                    path: path.to_owned(),
-                    mode,
-                });
-            }
+        if let Err(why) = crate::secret_file::check(&meta) {
+            return Err(S3OpenError::CredentialsPermissions {
+                path: path.to_owned(),
+                mode: why.mode,
+                why,
+            });
         }
         #[cfg(not(unix))]
         let _ = meta;
@@ -98,10 +96,12 @@ pub enum S3OpenError {
         /// What was wrong with it.
         cause: String,
     },
-    /// The credentials file is readable by more than its owner.
+    /// The credentials file fails the secret-file rule
+    /// ([`crate::secret_file`]).
     #[error(
-        "[blobs] s3_credentials_file {} has mode {mode:o}: it holds the object store's secret \
-         key, so only its owner may read it (chmod 600)",
+        "[blobs] s3_credentials_file {} has mode {mode:o} ({why}): it holds the object store's \
+         secret key, so only its owner may read it, or its group when the server runs in that \
+         group (chmod 600)",
         path.display()
     )]
     CredentialsPermissions {
@@ -109,6 +109,8 @@ pub enum S3OpenError {
         path: PathBuf,
         /// Its permission bits.
         mode: u32,
+        /// Which bits are wrong.
+        why: crate::secret_file::Refusal,
     },
     /// `[blobs] s3_ca_file` could not be read, or holds no certificate rustls
     /// takes as a root.

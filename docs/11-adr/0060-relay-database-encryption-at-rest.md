@@ -69,10 +69,20 @@ refuses to start, with exit 78 (`EX_CONFIG`) and a typed `StoreError`, when:
 |---|---|
 | `encrypt = true` without `key_file`, or `key_file` without `encrypt = true` | `KeyConfig` |
 | The key file is missing, unreadable, or not 64 hex digits | `KeyFile` |
-| The group or others can read it (any of mode `0o077`) | `KeyPermissions` |
+| It fails the secret-file rule below | `KeyPermissions` |
 | It lies inside the data dir, compared canonically | `KeyInDataDir` |
 | The database is encrypted and encryption is off | `KeyRequired` |
 | The key does not open the database | `WrongKey` |
+
+The secret-file rule, shared by every secret file the relay reads
+(`crates/sunrise-server/src/secret_file.rs`): the key file passes when only
+its owner has any permission on it (`0o600`, `0o400`), or when, besides that,
+its group may read it and do nothing else (`0o640`, `0o440`) and that group is
+the process's effective gid or one of its supplementary groups. Others may
+have nothing, and the group never write or execute. Symlinks are followed.
+The group form is what a Kubernetes Secret volume mounted with `fsGroup`
+looks like, so the key can come from one without an initContainer to `chmod`
+it; it was owner-only until #1373.
 
 The key is never derived from anything stored in the data dir, and may not be
 stored there, so a copy of the data dir is never also a copy of its key.

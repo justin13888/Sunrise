@@ -108,10 +108,11 @@ pub enum OpenError {
         /// What was wrong with it.
         cause: String,
     },
-    /// The URL file can be read by its group or by others.
+    /// The URL file fails the secret-file rule ([`crate::secret_file`]).
     #[error(
-        "[storage] postgres_url_file {} has mode {mode:o}: it holds the database password, so \
-         only its owner may read it — chmod 600",
+        "[storage] postgres_url_file {} has mode {mode:o} ({why}): it holds the database \
+         password, so only its owner may read it, or its group when the server runs in that \
+         group — chmod 600",
         path.display()
     )]
     UrlPermissions {
@@ -119,6 +120,8 @@ pub enum OpenError {
         path: PathBuf,
         /// Its permission bits.
         mode: u32,
+        /// Which bits are wrong.
+        why: crate::secret_file::Refusal,
     },
     /// The URL asks for TLS and no CA file says whom to trust.
     #[error(
@@ -179,8 +182,8 @@ impl std::fmt::Debug for PgConnect {
 }
 
 impl PgConnect {
-    /// Read the URL from `url_file`, which only its owner may read, and the
-    /// trust roots from `ca_file`.
+    /// Read the URL from `url_file`, which is held to the secret-file rule
+    /// ([`crate::secret_file`]), and the trust roots from `ca_file`.
     ///
     /// # Errors
     /// Each [`OpenError`] about the files or the URL in them.
@@ -191,15 +194,12 @@ impl PgConnect {
         };
         let meta = std::fs::metadata(url_file).map_err(|e| unreadable(e.to_string()))?;
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = meta.permissions().mode() & 0o777;
-            if mode & 0o077 != 0 {
-                return Err(OpenError::UrlPermissions {
-                    path: url_file.to_owned(),
-                    mode,
-                });
-            }
+        if let Err(why) = crate::secret_file::check(&meta) {
+            return Err(OpenError::UrlPermissions {
+                path: url_file.to_owned(),
+                mode: why.mode,
+                why,
+            });
         }
         #[cfg(not(unix))]
         let _ = meta;
