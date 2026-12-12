@@ -1190,9 +1190,14 @@ impl Engine {
                 // next -- but swallowing the error would leave the gap open
                 // with nothing said, which is the failure mode this arm's own
                 // comment above warns about. So it is logged and the cert
-                // stands. Nothing retries it: `publish_device_cert` is guarded
-                // once per vault, so a replica applies a given device's cert
-                // once and this runs once. What does recover the device is the
+                // stands. Nothing schedules a retry: `publish_device_cert` is
+                // guarded once per vault, but a device that renames itself
+                // (`RenameDevice`) publishes a fresh cert that every replica
+                // applies, so this runs again for each rename. That rerun is
+                // harmless because the backfill is idempotent -- it skips every
+                // `(stream, epoch)` already sealed to the device -- and it
+                // closes whatever gap the earlier run left, but no replica can
+                // count on a rename arriving. What does recover the device is the
                 // next rotation of the affected stream -- `emit_key_envelopes`
                 // seals a fresh epoch to every unrevoked device -- so it regains
                 // access to new content and not to the epoch it missed. Another

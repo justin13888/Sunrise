@@ -108,7 +108,7 @@ the code rather than from the issue:
   control op into `apply_control_op`
   (`crates/sunrise-core/src/engine/sync.rs:476#apply_remote_all_unchecked`), and a
   published device cert carries it on into `backfill_key_envelopes`
-  (`crates/sunrise-core/src/engine/sync.rs:1397#apply_control_op`). What no
+  (`crates/sunrise-core/src/engine/sync.rs:1402#apply_control_op`). What no
   read of either table decides is whether an op **applies**; it decides which
   device is sealed key material, and that is this whole decision in one
   sentence. An earlier draft of this bullet said nothing in the apply path
