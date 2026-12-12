@@ -549,3 +549,73 @@ fn invalid_state_transition_rejected() {
     );
     invalid(res, "expected Task, got Stream");
 }
+
+/// `ImportTask` creates at the id `(source, external_id)` derives, and a
+/// second import of the same pair is refused rather than duplicated: the
+/// update is the caller's, as an ordinary `UpdateTask`.
+#[test]
+fn import_task_creates_at_the_derived_id_once() {
+    let mut db = db();
+    let e = engine();
+    let import = |title: &str| Command::ImportTask {
+        source: "todoist".into(),
+        external_id: "42".into(),
+        draft: TaskDraft {
+            title: title.into(),
+            ..Default::default()
+        },
+    };
+    let r = e.apply(&mut db, import("Water the #plants")).unwrap();
+    let id = sunrise_domain::imported_task_id("todoist", "42");
+    assert_eq!(r.entity, id);
+    assert_eq!(read_task_t(&e, &db, id).title, "Water the #plants");
+
+    invalid(
+        e.apply(&mut db, import("again")),
+        "already exists; update it instead",
+    );
+    assert_eq!(read_task_t(&e, &db, id).title, "Water the #plants");
+
+    // Deleted, it is still there: a re-import does not resurrect it.
+    e.apply(&mut db, Command::DeleteTask(id)).unwrap();
+    invalid(
+        e.apply(&mut db, import("again")),
+        "already exists; update it instead",
+    );
+
+    // The same id under another source is another task.
+    let other = e
+        .apply(
+            &mut db,
+            Command::ImportTask {
+                source: "things".into(),
+                external_id: "42".into(),
+                draft: TaskDraft {
+                    title: "Other".into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    assert_ne!(other.entity, id);
+}
+
+#[test]
+fn import_task_needs_an_external_id() {
+    let mut db = db();
+    let e = engine();
+    invalid(
+        e.apply(
+            &mut db,
+            Command::ImportTask {
+                source: "todoist".into(),
+                external_id: "  ".into(),
+                draft: TaskDraft {
+                    title: "t".into(),
+                    ..Default::default()
+                },
+            },
+        ),
+        "needs an external id",
+    );
+}

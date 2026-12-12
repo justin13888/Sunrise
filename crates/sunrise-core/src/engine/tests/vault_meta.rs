@@ -210,6 +210,17 @@ fn no_command_accepts_the_vault_meta_stream_as_an_ordinary_target() {
                 ..Default::default()
             })
         }),
+        ("ImportTask.draft.stream_id", |_e, _db| {
+            Command::ImportTask {
+                source: "todoist".into(),
+                external_id: "1".into(),
+                draft: TaskDraft {
+                    title: "t".into(),
+                    stream_id: Some(meta_ref()),
+                    ..Default::default()
+                },
+            }
+        }),
         ("UpdateTask.patch.stream_id", |e, db| Command::UpdateTask {
             id: new_task(e, db, "t"),
             patch: TaskPatch {

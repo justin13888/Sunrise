@@ -22,6 +22,29 @@ pub enum Command {
     /// Create a Task in a Stream, or in no stream when `stream_id` is `None`
     /// (ADR-0046 §1).
     CreateTask(TaskDraft),
+    /// Create the Task one external row maps onto, keyed by `(source,
+    /// external_id)` instead of by a freshly minted id: the create half of
+    /// `sunrise import tasks` (`docs/07-clients/importing.md`).
+    ///
+    /// The id is derived by [`sunrise_domain::imported_task_id`], so a second
+    /// import of the same row names the Task the first one made, and two
+    /// devices importing the same file converge on one Task per row. The
+    /// caller names the pair, never the id, for the reason
+    /// [`Command::ImportBlock`] gives: a create that took an arbitrary id
+    /// could be pointed at any Task.
+    ///
+    /// Create only. A task already at the derived id, deleted or not, is
+    /// refused with `Invalid`; a re-import writes what changed as an ordinary
+    /// [`Command::UpdateTask`], so its edits merge per field like any other.
+    /// Otherwise it is [`Command::CreateTask`] at that id.
+    ImportTask {
+        /// Import source label, e.g. the app the file came from.
+        source: String,
+        /// The row's identifier in that source.
+        external_id: String,
+        /// The Task to create.
+        draft: TaskDraft,
+    },
     /// Mutate an existing Task.
     UpdateTask {
         /// Target task.
