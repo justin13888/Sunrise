@@ -73,6 +73,16 @@ pub(super) fn set_durability(conn: &Connection, file_backed: bool) -> rusqlite::
     }
 }
 
+/// Keep SQLite's temporary tables and indices in memory.
+///
+/// By default SQLite spills them — the sorter behind a large `ORDER BY`, a
+/// `VACUUM`'s copy — to files in the system temp dir, which a container with a
+/// read-only root filesystem does not have. In memory they need no writable
+/// `/tmp`. The relay's statements are small, so what they hold there is too.
+pub(super) fn set_temp_store(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("PRAGMA temp_store = MEMORY;")
+}
+
 /// What the startup integrity check found.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum QuickCheck {
@@ -188,6 +198,8 @@ mod tests {
             rusqlite::types::Value::Integer(1234)
         );
         assert_eq!(pragma("foreign_keys"), rusqlite::types::Value::Integer(1));
+        // 2 is MEMORY: no temp file, so a read-only root filesystem serves.
+        assert_eq!(pragma("temp_store"), rusqlite::types::Value::Integer(2));
     }
 
     /// The default timeout is non-zero: zero would turn every moment a backup

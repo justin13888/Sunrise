@@ -109,8 +109,8 @@ pub struct ServerState {
     /// The private directory [`ServerState::blobs`] started under when the
     /// config resolves no blob root (an in-memory store with none named).
     /// Held so it outlives every clone of the state, and removed with the
-    /// last one. Never read: holding it is the whole job.
-    _blob_scratch: Option<Arc<tempfile::TempDir>>,
+    /// last one. Read only by [`ServerState::blobs_kind`]; holding it is the job.
+    blob_scratch: Option<Arc<tempfile::TempDir>>,
 }
 
 /// Why [`ServerState::try_new`] could not build a state.
@@ -138,6 +138,48 @@ pub enum StartError {
     /// A Postgres backend asked of a constructor that cannot connect to one.
     #[error("[storage] backend = \"postgres\" is opened by ServerState::open")]
     NeedsOpen,
+}
+
+/// Which kind of refusal a [`StartError`] is, which decides how the binary
+/// exits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartFailure {
+    /// The config asks for something the server will not or cannot do as
+    /// written: a key file with the wrong mode, a database a newer release
+    /// migrated, a key that does not open it. Starting again with the same
+    /// config refuses again, so the binary exits 78 (`EX_CONFIG`).
+    Config,
+    /// The config is fine and the storage it names did not open: Postgres
+    /// unreachable, the SQLite file unreadable or its disk failing. A later
+    /// start can succeed, so the binary exits 69 (`EX_UNAVAILABLE`).
+    Storage,
+}
+
+impl StartError {
+    /// Whether this is the config's fault or the storage's.
+    #[must_use]
+    pub const fn failure(&self) -> StartFailure {
+        use crate::store::postgres::OpenError;
+        match self {
+            Self::Store(e) => match e {
+                StoreError::SchemaTooNew { .. }
+                | StoreError::BusyTimeoutTooLong { .. }
+                | StoreError::KeyFile { .. }
+                | StoreError::KeyPermissions { .. }
+                | StoreError::KeyInDataDir { .. }
+                | StoreError::KeyConfig(_)
+                | StoreError::KeyRequired { .. }
+                | StoreError::WrongKey { .. } => StartFailure::Config,
+                _ => StartFailure::Storage,
+            },
+            Self::Postgres(OpenError::Db(_)) | Self::BlobRoot(_) => StartFailure::Storage,
+            Self::Postgres(_)
+            | Self::Push(_)
+            | Self::Backend(_)
+            | Self::Blobs(_)
+            | Self::NeedsOpen => StartFailure::Config,
+        }
+    }
 }
 
 impl ServerState {
@@ -288,7 +330,7 @@ impl ServerState {
             push,
             pairing: Arc::new(crate::api::pairing::MemoryRendezvous::new()),
             telemetry: sunrise_telemetry::Telemetry::disabled(),
-            _blob_scratch: blob_scratch,
+            blob_scratch,
         })
     }
 
@@ -338,6 +380,33 @@ impl ServerState {
     #[must_use]
     pub fn is_single_tenant(&self) -> bool {
         self.token_verifier.is_single_tenant()
+    }
+
+    /// The metadata store the config chose, as the startup line names it:
+    /// `sqlite` for a database file, `memory` for SQLite with no `data_dir`
+    /// (everything is lost when the process exits), or `postgres`.
+    #[must_use]
+    pub fn storage_kind(&self) -> &'static str {
+        match (self.config.backend.kind, &self.config.sqlite_path) {
+            (StorageBackend::Postgres, _) => "postgres",
+            (StorageBackend::Sqlite, Some(_)) => "sqlite",
+            (StorageBackend::Sqlite, None) => "memory",
+        }
+    }
+
+    /// Where attachment ciphertext lives, as the startup line names it:
+    /// `filesystem` for a configured or derived blob root, `temporary` for the
+    /// private directory an unconfigured one gets (removed when the process
+    /// exits), or `s3`.
+    #[must_use]
+    pub fn blobs_kind(&self) -> &'static str {
+        match self.config.blobs.backend {
+            crate::config::BlobBackendKind::S3 => "s3",
+            crate::config::BlobBackendKind::Filesystem if self.blob_scratch.is_some() => {
+                "temporary"
+            }
+            crate::config::BlobBackendKind::Filesystem => "filesystem",
+        }
     }
 
     /// Replace the relay's retained-ring bounds.
@@ -552,6 +621,72 @@ mod tests {
         assert_eq!(
             on_disk.blobs.location(),
             dir.path().join("blobs").display().to_string()
+        );
+    }
+
+    /// The startup line's `storage` and `blobs`: memory and a temporary blob
+    /// tree with no `data_dir`, a SQLite file and a blob tree beside it with
+    /// one.
+    #[test]
+    fn the_backends_are_named_as_the_config_resolved_them() {
+        let memory = ServerState::new(ServerConfig::default());
+        assert_eq!(
+            (memory.storage_kind(), memory.blobs_kind()),
+            ("memory", "temporary")
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let on_disk = ServerState::new(ServerConfig {
+            sqlite_path: Some(dir.path().join("sunrise.db")),
+            ..ServerConfig::default()
+        });
+        assert_eq!(
+            (on_disk.storage_kind(), on_disk.blobs_kind()),
+            ("sqlite", "filesystem")
+        );
+    }
+
+    /// A refusal the same config would repeat is a config failure; storage
+    /// that did not open is not.
+    #[test]
+    fn a_store_that_did_not_open_is_not_a_config_failure() {
+        use crate::store::postgres::OpenError;
+
+        let dir = tempfile::tempdir().unwrap();
+        // A directory where the database file should be: SQLite cannot open it.
+        let unopenable = ServerState::try_new(ServerConfig {
+            sqlite_path: Some(dir.path().to_owned()),
+            ..ServerConfig::default()
+        })
+        .unwrap_err();
+        assert_eq!(
+            unopenable.failure(),
+            StartFailure::Storage,
+            "{unopenable:?}"
+        );
+        assert_eq!(
+            StartError::Postgres(OpenError::Db("connection refused".into())).failure(),
+            StartFailure::Storage
+        );
+
+        let too_long = ServerState::try_new(ServerConfig {
+            sqlite_path: Some(dir.path().join("sunrise.db")),
+            sqlite_busy_timeout_ms: u64::MAX,
+            ..ServerConfig::default()
+        })
+        .unwrap_err();
+        assert_eq!(too_long.failure(), StartFailure::Config);
+        assert_eq!(StartError::NeedsOpen.failure(), StartFailure::Config);
+        assert_eq!(
+            StartError::Postgres(OpenError::TlsWithoutCa).failure(),
+            StartFailure::Config
+        );
+        assert_eq!(
+            StartError::Store(StoreError::WrongKey {
+                path: dir.path().join("sunrise.db")
+            })
+            .failure(),
+            StartFailure::Config
         );
     }
 }
