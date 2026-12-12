@@ -108,6 +108,72 @@ async fn an_unverifiable_refresh_is_refused_but_keeps_the_session() {
     );
 }
 
+/// A verifier that answers `good` and cannot reach its issuer for anything
+/// else.
+#[derive(Debug)]
+struct IssuerDownForReplacements(StaticVerifier);
+
+#[async_trait::async_trait]
+impl crate::auth::TokenVerifier for IssuerDownForReplacements {
+    async fn verify(&self, bearer: &str) -> Result<crate::auth::Verified, crate::auth::AuthError> {
+        if bearer == "good" {
+            return self.0.verify(bearer).await;
+        }
+        Err(crate::auth::AuthError::Transport(
+            "connect to https://idp.example timed out".to_owned(),
+        ))
+    }
+}
+
+/// A replacement bearer the verifier cannot check because the issuer is
+/// unreachable refused nothing: the refresh is a retryable
+/// `503 IDP_UNAVAILABLE`, not a `401`, and the session keeps the credential
+/// and deadline it already had.
+#[tokio::test]
+async fn a_refresh_while_the_issuer_is_unreachable_is_a_503_and_keeps_the_session() {
+    let clock = TestClock::at(T0_MS);
+    let verifier = IssuerDownForReplacements(StaticVerifier::default().with_expiring(
+        "good",
+        Subject::new(ISSUER, "alice"),
+        T0_MS + 60_000,
+    ));
+    let state =
+        ServerState::with_clock(ServerConfig::default(), clock).with_verifier(Arc::new(verifier));
+    let client = Client::from_state(state);
+    let id = session_as(&client, "Bearer good").await;
+
+    let res = client
+        .send_with(
+            Method::POST,
+            "/api/v1/sync/session/refresh",
+            Some("Bearer good"),
+            Some(&serde_json::json!({ "token": "replacement" })),
+            &[("x-sunrise-session", &id)],
+        )
+        .await;
+    res.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        res.json()["code"],
+        serde_json::json!(codes::IDP_UNAVAILABLE)
+    );
+
+    let session = client
+        .sessions
+        .get(&id, T0_MS)
+        .await
+        .unwrap()
+        .expect("an unreachable issuer must not end the session");
+    assert_eq!(
+        session.deadline_ms,
+        Some(T0_MS + 60_000),
+        "the session keeps the deadline of the credential it already had"
+    );
+    assert_eq!(
+        subscribe_as(&client, "Bearer good", &id, None).await,
+        StatusCode::NO_CONTENT
+    );
+}
+
 /// Was `a_refresh_naming_another_principal_ends_the_session`.
 ///
 /// The channel namespace was fixed at establishment and is never
