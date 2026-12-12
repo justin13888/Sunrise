@@ -69,8 +69,12 @@ struct UpcomingLayoutTests {
 /// composes them, and rescheduling through the planner (#351).
 @MainActor
 struct UpcomingModelTests {
+    /// Over a defaults suite of its own: the Unplanned fold is a device
+    /// default, and one left folded on the simulator (by a UI test of the
+    /// same app, say) would hide the Unplanned rows these tests read.
     private func model(_ vault: borrowing TestVault) async -> TaskListModel {
-        let model = TaskListModel(bridge: vault.bridge, kind: .upcomingDefault)
+        let defaults = UserDefaults(suiteName: "sunrise-tests-\(UUID().uuidString)") ?? .standard
+        let model = TaskListModel(bridge: vault.bridge, kind: .upcomingDefault, defaults: defaults)
         await model.refresh()
         return model
     }
