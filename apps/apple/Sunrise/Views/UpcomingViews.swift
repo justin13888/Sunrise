@@ -3,16 +3,16 @@ import SwiftUI
 /// Upcoming's sections, drawn by the shared task rows.
 ///
 /// Every heading and every row of a section is a drop target for that
-/// section: a day takes a task as a reschedule onto it, the no-date lane as
-/// clearing its plan. While a drag hovers one, the core's plan for dropping
-/// there is previewed and its consequence shown on the heading; the drop
-/// commits it (``UpcomingPlanner``).
+/// section: a day takes a task as a reschedule onto it, the Unplanned section
+/// as clearing its plan. While a drag hovers one, the core's plan for
+/// dropping there is previewed and its consequence shown on the heading; the
+/// drop commits it (``UpcomingPlanner``).
 extension TaskRows {
     @ViewBuilder
     func upcomingSection(_ section: UpcomingSection) -> some View {
         let planner = model.upcomingPlanner
         Section {
-            if section.isEmpty, section.date != nil {
+            if section.isEmpty {
                 Text(L10n.Upcoming.nothingPlanned)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -32,16 +32,10 @@ extension TaskRows {
                     )
                     .upcomingIdentity("\(section.id)/\(item.id)")
             }
-            if section.more > 0 {
-                Text(L10n.Upcoming.more(count: section.more))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .upcomingCell()
-            }
         } header: {
             UpcomingSectionHeader(
-                title: heading(of: section),
-                total: section.rows.count + section.more,
+                title: model.upcomingHeading(section.date),
+                total: section.rows.count,
                 summary: planner.target == section.target ? planner.summary : nil,
                 identifier: "upcoming-\(section.id)"
             )
@@ -52,13 +46,101 @@ extension TaskRows {
         }
     }
 
-    private func heading(of section: UpcomingSection) -> String {
-        switch section.kind {
-        case let .day(date, _):
-            model.upcomingHeading(date)
-        case let .noDate(stream, noStream):
-            "\(L10n.Upcoming.noDate) · "
-                + (noStream ? L10n.Upcoming.noStream : model.names.stream(stream) ?? L10n.Upcoming.noStream)
+    /// The Unplanned section pinned above Today's and Upcoming's rows
+    /// (#1386): open tasks with no plan and no deadline, newest first, the
+    /// first few and then "Show all". Its heading folds it, and the fold is
+    /// kept on this device. In Upcoming it is also where a task is dropped
+    /// to clear its plan, as the per-stream no-date lane it replaced was.
+    @ViewBuilder
+    var unplannedSection: some View {
+        if model.showsUnplanned {
+            let upcoming = model.kind.isUpcoming
+            Section {
+                if !model.unplannedFolded {
+                    ForEach(model.unplannedTasks, id: \.id) { task in
+                        row(task, day: upcoming ? .noDate : nil)
+                            .accessibilityIdentifier("unplanned-row")
+                            .unplannedCell(
+                                upcoming: upcoming,
+                                highlighted: selection.cursor == task.id
+                                    || selection.explicit.contains(task.id),
+                                identity: "unplanned/\(task.id)"
+                            )
+                    }
+                    unplannedMore(upcoming: upcoming)
+                }
+            } header: {
+                unplannedHeader(upcoming: upcoming)
+            }
+        }
+    }
+
+    /// "Show all N tasks" under the first few, or "Show fewer" once all of
+    /// them are listed.
+    @ViewBuilder
+    private func unplannedMore(upcoming: Bool) -> some View {
+        if model.unplannedHidden > 0 {
+            Button(L10n.Unplanned.showAll(count: model.unplannedTotal)) {
+                Task { await model.showAllUnplanned(true) }
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("unplanned-show-all")
+            .unplannedCell(upcoming: upcoming)
+        } else if model.unplannedShowsAll, model.unplannedTotal > Int(TaskListModel.unplannedPreview) {
+            Button(L10n.Unplanned.showFewer) {
+                Task { await model.showAllUnplanned(false) }
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("unplanned-show-fewer")
+            .unplannedCell(upcoming: upcoming)
+        }
+    }
+
+    /// The section's heading: a button that folds it, with the count; in
+    /// Upcoming, a drop target that clears a task's plan, showing what the
+    /// drop would do while a drag hovers it.
+    @ViewBuilder
+    private func unplannedHeader(upcoming: Bool) -> some View {
+        let planner = model.upcomingPlanner
+        let folded = model.unplannedFolded
+        let heading = HStack(spacing: 6) {
+            Button {
+                model.unplannedFolded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.caption2)
+                        .accessibilityHidden(true)
+                    Text(L10n.Unplanned.title)
+                    Text("\(model.unplannedTotal)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(folded ? L10n.Unplanned.collapsed : L10n.Unplanned.expanded)
+            .accessibilityHint(L10n.Unplanned.toggleHint)
+            .accessibilityIdentifier("unplanned-header")
+            Spacer(minLength: 8)
+            if upcoming, planner.target == .noDate, let summary = planner.summary {
+                Text(summary)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(.tint.opacity(0.15), in: Capsule())
+                    .accessibilityIdentifier("upcoming-plan-summary")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if upcoming {
+            heading
+                .upcomingHeading()
+                .dropDestination(for: String.self) { items, _ in
+                    dropUpcoming(items, on: .noDate)
+                } isTargeted: { hoverUpcoming(.noDate, $0) }
+        } else {
+            heading
         }
     }
 
@@ -154,6 +236,20 @@ extension View {
         #else
         self
         #endif
+    }
+
+    /// A line of the Unplanned section: an Upcoming cell where it is drawn in
+    /// Upcoming's stack, keyed by `identity` there as a day's rows are
+    /// (``upcomingIdentity(_:)``), and a plain `List` row in Today.
+    @ViewBuilder
+    func unplannedCell(upcoming: Bool, highlighted: Bool = false, identity: String? = nil) -> some View {
+        if upcoming, let identity {
+            upcomingCell(highlighted: highlighted).upcomingIdentity(identity)
+        } else if upcoming {
+            upcomingCell(highlighted: highlighted)
+        } else {
+            self
+        }
     }
 
     /// An Upcoming section's heading: on iOS a band the rows scroll under,

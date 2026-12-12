@@ -1721,19 +1721,11 @@ enum L10n {
         static var due: String { L10n.tr("apple.upcoming.due") }
         /// Target
         static var target: String { L10n.tr("apple.upcoming.target") }
-        /// No date
-        static var noDate: String { L10n.tr("apple.upcoming.no_date") }
-        /// No stream
-        static var noStream: String { L10n.tr("apple.upcoming.no_stream") }
-        /// {count, plural, one {# more} other {# more}}
-        static func more(count: Int) -> String {
-            L10n.tr("apple.upcoming.more", count)
-        }
         /// Nothing coming up in the next {span} days, and nothing undated.
         static func empty(span: String) -> String {
             L10n.tr("apple.upcoming.empty", span)
         }
-        /// Nothing scheduled in the next {span} days. Your undated tasks are below.
+        /// Nothing scheduled in the next {span} days. Only unplanned tasks are waiting.
         static func onlyUndated(span: String) -> String {
             L10n.tr("apple.upcoming.only_undated", span)
         }
@@ -1755,6 +1747,25 @@ enum L10n {
         }
         /// Not moved: that day breaks a rule the task cannot break.
         static var notePlanRefused: String { L10n.tr("apple.upcoming.note_plan_refused") }
+    }
+
+    enum Unplanned {
+        /// Unplanned
+        static var title: String { L10n.tr("apple.unplanned.title") }
+        /// {count, plural, one {Show all # task} other {Show all # tasks}}
+        static func showAll(count: Int) -> String {
+            L10n.tr("apple.unplanned.show_all", count)
+        }
+        /// Show fewer
+        static var showFewer: String { L10n.tr("apple.unplanned.show_fewer") }
+        /// Expanded
+        static var expanded: String { L10n.tr("apple.unplanned.expanded") }
+        /// Collapsed
+        static var collapsed: String { L10n.tr("apple.unplanned.collapsed") }
+        /// Shows or hides the unplanned tasks.
+        static var toggleHint: String { L10n.tr("apple.unplanned.toggle_hint") }
+        /// Every open task has a date or a deadline.
+        static var empty: String { L10n.tr("apple.unplanned.empty") }
     }
 
     enum Tasks {

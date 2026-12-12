@@ -24,6 +24,9 @@ struct BrowseSidebar: View {
             Section {
                 ForEach(Destination.fixed) { destination in
                     Label(destination.title, systemImage: destination.symbol)
+                        // Unplanned carries its count, as a stream row
+                        // carries its open tasks; zero draws nothing.
+                        .badge(destination == .list(.unplanned) ? model.unplannedCount : 0)
                         .tag(destination)
                         .accessibilityIdentifier("sidebar.\(destination.title.lowercased())")
                         .selectableOnTouch(destination, selection: $selection)

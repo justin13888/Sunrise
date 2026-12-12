@@ -14,6 +14,9 @@ import Foundation
 final class BrowseModel {
     private(set) var streams: [StreamListRow] = []
     private(set) var contexts: [ContextListRow] = []
+    /// How many open tasks have no plan and no deadline: the count beside
+    /// the sidebar's Unplanned row (`Query::Unplanned`, #1386).
+    private(set) var unplannedCount = 0
     private(set) var errorMessage: String?
     /// Set when the last write could not be recorded for undo. Not an error —
     /// the write happened — so it is worded as a note, not a failure.
@@ -68,6 +71,10 @@ final class BrowseModel {
             }
             if case let .contexts(rows) = try await bridge.query(.contexts) {
                 contexts = rows
+            }
+            // The count alone: a limit of zero lists no task.
+            if case let .unplanned(report) = try await bridge.query(.unplanned(limit: 0, contexts: [])) {
+                unplannedCount = Int(report.total)
             }
             errorMessage = nil
         } catch {

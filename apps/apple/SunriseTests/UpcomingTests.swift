@@ -94,7 +94,7 @@ struct UpcomingModelTests {
 
     /// The day a task is drawn under, or `nil` when it is not on a day.
     private func day(of title: String, in model: TaskListModel) -> CivilDate? {
-        model.upcoming.first { $0.date != nil && $0.rows.contains { $0.task.title == title } }?.date
+        model.upcoming.first { $0.rows.contains { $0.task.title == title } }?.date
     }
 
     private func id(of title: String, in model: TaskListModel) throws -> EntityRef {
@@ -102,7 +102,7 @@ struct UpcomingModelTests {
     }
 
     @Test
-    func theDaysComeFromTheCoreAndAnUndatedTaskIsInTheNoDateLane() async throws {
+    func theDaysComeFromTheCoreAndAnUndatedTaskIsUnplannedAndListedOnce() async throws {
         let vault = try await TestVault()
         let model = await model(vault)
         #expect(model.showsNothing)
@@ -113,12 +113,13 @@ struct UpcomingModelTests {
         _ = try await vault.bridge.submit(.createTask(draft: task("Someday", on: nil)))
         await model.refresh()
 
-        #expect(model.upcoming.filter { $0.date != nil }.count == 7)
+        #expect(model.upcoming.count == 7, "only days: the no-date lane is the Unplanned section now")
         #expect(model.upcoming.first?.date == model.upcomingToday)
         #expect(day(of: "Report", in: model) == tomorrow)
-        let lane = try #require(model.upcoming.first { $0.date == nil })
-        #expect(lane.rows.map(\.task.title) == ["Someday"])
-        #expect(lane.rows.first?.mark == .undated)
+        #expect(model.showsUnplanned)
+        #expect(model.unplannedTasks.map(\.title) == ["Someday"])
+        #expect(model.tasks.filter { $0.title == "Someday" }.count == 1, "listed once")
+        #expect(model.tasks.first?.title == "Someday", "the Unplanned rows come first")
         #expect(!model.showsNothing)
         #expect(model.upcomingNotice == nil, "a day holds something")
         await vault.bridge.shutdown()
@@ -194,9 +195,10 @@ struct UpcomingModelTests {
         await vault.bridge.shutdown()
     }
 
-    /// Into the no-date lane: the plan is cleared, and the task is undated.
+    /// Into the Unplanned section: the plan is cleared, and the task is
+    /// unplanned.
     @Test
-    func aTaskDroppedInTheNoDateLaneLosesItsPlan() async throws {
+    func aTaskDroppedInTheUnplannedSectionLosesItsPlan() async throws {
         let vault = try await TestVault()
         let model = await model(vault)
         let tomorrow = UpcomingLayout.adding(1, to: model.upcomingToday)
@@ -206,8 +208,7 @@ struct UpcomingModelTests {
         await model.reschedule([try id(of: "Report", in: model)], to: .noDate)
 
         #expect(day(of: "Report", in: model) == nil)
-        let lane = try #require(model.upcoming.first { $0.date == nil })
-        #expect(lane.rows.map(\.task.title) == ["Report"])
+        #expect(model.unplannedTasks.map(\.title) == ["Report"])
         await vault.bridge.shutdown()
     }
 
@@ -263,7 +264,7 @@ struct UpcomingModelTests {
 
         await model.setUpcomingSpan(14)
         #expect(model.upcomingSpan == 14)
-        #expect(model.upcoming.filter { $0.date != nil }.count == 14)
+        #expect(model.upcoming.count == 14)
 
         let again = await self.model(vault)
         #expect(again.upcomingSpan == 14)

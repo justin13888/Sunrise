@@ -79,7 +79,7 @@ struct TaskRows: View {
     /// can see, and `X` would then complete a task that is not on screen.
     private var visible: [TaskItem] {
         guard model.kind.isToday else { return model.tasks }
-        return model.groups
+        return model.unplannedVisible + model.groups
             .filter { !foldedSections.contains($0.section.rank) }
             .flatMap(\.tasks)
     }
@@ -175,6 +175,7 @@ struct TaskRows: View {
         #if os(iOS)
         if model.kind.isUpcoming {
             UpcomingStack {
+                unplannedSection
                 ForEach(model.upcoming) { upcomingSection($0) }
             }
         } else {
@@ -188,10 +189,12 @@ struct TaskRows: View {
     private var rowList: some View {
         List(selection: selectionBinding) {
             if model.kind.isToday {
+                unplannedSection
                 ForEach(model.groups) { group in
                     section(group)
                 }
             } else if model.kind.isUpcoming {
+                unplannedSection
                 ForEach(model.upcoming) { upcomingSection($0) }
             } else {
                 ForEach(model.tasks, id: \.id) { row($0) }

@@ -30,6 +30,10 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     /// own chips changes the preference rather than the selection, and the
     /// sidebar stays on its row.
     case upcoming(span: UInt32?)
+    /// Every open task with no planned date and no deadline, newest first
+    /// (`Query::Unplanned`, #1386): the whole of the section Today and
+    /// Upcoming pin above their rows, and the sidebar row that counts it.
+    case unplanned
 
     var id: Self { self }
 
@@ -55,6 +59,11 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
         return false
     }
 
+    /// Whether the Unplanned section is pinned above this list's rows: Today
+    /// and Upcoming, the two lists that show only dated tasks, so an undated
+    /// one is on screen wherever someone plans.
+    var pinsUnplanned: Bool { isToday || isUpcoming }
+
     var title: String {
         switch self {
         case let .today(contexts):
@@ -64,6 +73,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
         case let .context(_, name): "@\(name)"
         case .search: L10n.Browse.search
         case .upcoming: L10n.Upcoming.title
+        case .unplanned: L10n.Unplanned.title
         }
     }
 
@@ -75,6 +85,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
         case .context: "at"
         case .search: "magnifyingglass"
         case .upcoming: "calendar.day.timeline.left"
+        case .unplanned: "calendar.badge.exclamationmark"
         }
     }
 
@@ -93,6 +104,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
                 : L10n.Browse.emptySearch(text: text.trimmed)
         case let .upcoming(span):
             L10n.Upcoming.empty(span: String(span ?? TaskListKind.upcomingSpans[0]))
+        case .unplanned: L10n.Unplanned.empty
         }
     }
 
@@ -102,7 +114,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     /// typed can fill: a context, a filtered Today, or Upcoming refuses capture.
     var emptyHint: String {
         switch self {
-        case .today, .inbox, .stream:
+        case .today, .inbox, .stream, .unplanned:
             acceptsCapture ? Keymap.pressHint(.quickCapture, L10n.Browse.hintCapture(keys:)) : ""
         case .context, .upcoming:
             ""
@@ -136,6 +148,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
             // written: "sl" finds "sleep".
             .search(text: text.trimmed, limit: TaskListKind.searchLimit, prefix: true)
         case let .upcoming(span): .upcoming(nowMs: nowMs, spanDays: span, contexts: [])
+        case .unplanned: .unplanned(limit: nil, contexts: [])
         }
     }
 
@@ -164,7 +177,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     var acceptsCapture: Bool {
         switch self {
         case let .today(contexts): contexts.isEmpty
-        case .inbox, .stream: true
+        case .inbox, .stream, .unplanned: true
         case .context, .search, .upcoming: false
         }
     }
@@ -207,7 +220,7 @@ enum Destination: Equatable, Hashable, Identifiable {
     /// ``DeepLink`` — and putting them in the sidebar rather than behind an
     /// alert means someone who never allows notifications still has them.
     static let fixed: [Destination] = [
-        .morning, .list(.todayAll), .list(.upcomingDefault), .list(.inbox), .search,
+        .morning, .list(.todayAll), .list(.upcomingDefault), .list(.unplanned), .list(.inbox), .search,
         .calendar, .focus, .routines, .review, .evening
     ]
 
@@ -250,7 +263,7 @@ extension Destination {
         switch kind {
         case let .today(contexts): return contexts.compactMap { names.contexts[$0] }
         case let .context(_, name): return [name]
-        case .inbox, .stream, .search, .upcoming: return []
+        case .inbox, .stream, .search, .upcoming, .unplanned: return []
         }
     }
 }
