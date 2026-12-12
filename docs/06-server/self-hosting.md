@@ -106,9 +106,12 @@ team_id     = "DEF123GHIJ"                # 10-character Apple Developer Team ID
 topic       = "net.justinchung.sunrise"           # the app's bundle id, sent as `apns-topic`
 environment = "production"                # "sandbox" for development builds' tokens
 
-[observability]                           # optional; absent = no tracing at all
-endpoint     = "http://127.0.0.1:4318/v1/traces"   # required; the collector's OTLP/HTTP
-                                          # traces URL, used verbatim; http:// or https://
+[observability]                           # optional; absent = no tracing, no metrics listener
+endpoint     = "http://127.0.0.1:4318/v1/traces"   # optional; the collector's OTLP/HTTP
+                                          # traces URL, used verbatim; http:// or https://;
+                                          # unset = no tracing
+metrics_listen = "0.0.0.0:9464"           # optional; a second listener serving only
+                                          # GET /metrics; never the `listen` address
 sample_ratio = 0.01                       # default 0.01; 0.0 to 1.0, and also the cap on
                                           # what a client's traceparent can ask for
 service_name = "sunrise-server"           # default "sunrise-server"; `service.name`
@@ -119,14 +122,25 @@ deployment   = "production"               # optional; `deployment.environment.na
 streams and push deliveries to a collector over OTLP/HTTP (protobuf bodies),
 redacted by construction: no span carries an id, a token, a path or a body
 ([`observability.md`](./observability.md) §Tracing lists what each span holds).
-Written at all, the table turns export on, and `endpoint` is the one key it
-needs. `sample_ratio` defaults to the 1% production figure; a staging relay that
+`endpoint` turns export on; written without it, the table exports nothing and
+must name `metrics_listen` instead. `sample_ratio` defaults to the 1% production figure; a staging relay that
 wants every trace sets `1.0`. A client's `traceparent` joins its trace to the
 relay's and can lower that ratio, never raise it. Plain `http://` suits a
 collector on the same host; send to one elsewhere over `https://`. The
 exporter also honours the standard `OTEL_EXPORTER_OTLP_TRACES_HEADERS` for a
 collector that wants an authorization header, and the `OTEL_BSP_*` batch
-settings. Without the table no exporter is built and no span is recorded.
+settings. Without `endpoint` no exporter is built and no span is recorded.
+
+`metrics_listen` opens a second listener that serves `GET /metrics` and nothing
+else, for a relay whose `listen` is not loopback and so withholds `/metrics`
+(see "Operator surfaces"): a Kubernetes pod bound to `0.0.0.0`, scraped by
+Prometheus on the pod IP. It reads the same registry as the main listener, has
+no authentication, rate limit or CORS policy, and is bound before the relay
+serves, so a port already taken stops the start (exit 1, `srv.start.failed`
+naming the address). Keep it off every routed path: expose it as its own
+container port, route only the main port through the Service or Gateway, and
+let a network policy admit the scraper alone. The metrics listener stops when
+the main listener has drained.
 
 `[push.apns]` turns on content-less wake-ups for iOS devices that have no event
 stream open (see [`push-notifications.md`](./push-notifications.md)). Written at
@@ -168,6 +182,8 @@ The server exits 78 rather than starting, when:
 | `[push.apns] key_path` is refused by the [secret-file rule](#secret-files), missing, or not a P-256 `.p8` key | It signs pushes for the whole app; a key that cannot sign would fail every push instead of the start |
 | `[push.apns] key_id` or `team_id` is not 10 uppercase letters and digits, or `topic` is empty | APNs would refuse every provider token or push |
 | `[observability] endpoint` is not an `http://` or `https://` URL with a host, `sample_ratio` is outside `0.0`–`1.0`, or `service_name` is empty | The exporter could not send, or would sample a fraction that is not one |
+| `[observability]` sets neither `endpoint` nor `metrics_listen` | The table would turn nothing on |
+| `[observability] metrics_listen` is the `listen` address (the same text, or the same port where the hosts match or either is `0.0.0.0` / `[::]`) | Two listeners cannot hold one socket, and `/metrics` on the main listener is what the separate one exists to avoid |
 
 Unknown keys and unknown tables are **rejected**, not ignored. Writing a
 `[tls]` block and having it silently dropped would serve plaintext while the
@@ -559,7 +575,7 @@ and pass; CI's `s3` job runs them on every push to `master`.
 | `/api/v1/health` (every listener) | Liveness, and readiness with `?deep=1` | yes — see "Stopping, health and readiness" |
 | `sunrise-server admin <cmd>` (a shell on the host) | Doctor, stats, manual GC, account and device actions, backup | yes — see "Admin CLI" |
 | `/api/v1/admin/*` | The same over HTTP | **no — nothing under `/api/v1/admin/` is routed**; the CLI is the admin surface |
-| Prometheus `/metrics` | Aggregate metrics (no per-account labels with PII) | yes, at the router root — **mounted only on a loopback bind** |
+| Prometheus `/metrics` | Aggregate metrics (no per-account labels with PII) | yes, at the router root — **mounted only on a loopback bind**, and on the `[observability] metrics_listen` listener when one is set |
 | Logs (stderr) | Structured NDJSON; never contains content; never contains push tokens | yes (`sunrise_log::init_stderr`) |
 
 **`/metrics` and any admin surface MUST be reachable on loopback only, or behind
@@ -572,6 +588,15 @@ symbols rather than the constructor alone — the check is in
 the shipped proxy configurations binds loopback, so it *does* mount `/metrics`;
 the proxy answers `404` for it, and scraping happens on the host (see "Reverse
 proxy").
+
+A relay that cannot bind loopback, such as a Kubernetes pod, sets
+`[observability] metrics_listen` (see "Config") instead. The main
+listener withholds `/metrics` exactly as above; the dedicated listener
+(`api::metrics_router`, served by `serve_metrics_until`) mounts that one route
+and nothing else, so the scrape port answers `404` for the API and the API port
+answers `404` for `/metrics`. On Kubernetes, declare it as its own named
+container port that no HTTPRoute reaches, and let only the scraper's network
+policy admit traffic to it.
 
 Logs go to **stderr**, not stdout: `main.rs` installs `sunrise_log::init_stderr()`
 as its first statement, tuned by `SUNRISE_LOG` and `SUNRISE_LOG_FORMAT`.
