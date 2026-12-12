@@ -2493,6 +2493,13 @@ USAGE:
     sunrise ical export [today|day|week] [path]
                                  write .ics to stdout, or to a path
 
+  importing tasks
+    sunrise import tasks <path|-> [--format jsonl|csv] [--source <name>]
+        [--create-missing] [--dry-run]
+                                 create or update one task per row; a re-run
+                                 updates instead of duplicating (see
+                                 docs/07-clients/importing.md)
+
   devices and identity
     sunrise pair join [--email <address>] [--yes | --confirm-sas <digits>]
                                  (on the device being added) pair over the
@@ -2856,6 +2863,57 @@ ambiguous = "\"{text}\" matches {candidates}"
 unreadable_date = "could not read the date \"{text}\""
 priority_out_of_range = "priority \"{text}\" is not 1-5"
 unreadable_duration = "could not read the duration \"{text}\""
+
+[cli.import]
+# `sunrise import tasks` (docs/07-clients/importing.md). Field and column
+# names ({field}, {column}) are the schema's, typed as written.
+usage = "usage: import tasks <path|-> [--format jsonl|csv] [--source <name>] [--create-missing] [--dry-run]"
+# {path} is the file named on the line.
+unknown_format = "cannot tell the format of {path}; add --format jsonl or --format csv"
+# {format} is what was typed after --format.
+not_a_format = "unknown format `{format}`; use jsonl or csv"
+empty_source = "--source needs a name"
+# {path} is the file, {error} the system's reason.
+unreadable_file = "could not read {path}: {error}"
+# The reasons a row is refused, one per refused row in the report. {detail}
+# is the parser's own message.
+unreadable_line = "not a JSON object: {detail}"
+not_an_object = "a row must be a JSON object"
+missing_field = "`{field}` is required"
+# {expected} is a schema type: string, number, boolean, or list of strings.
+wrong_type = "`{field}` must be a {expected}"
+unknown_field = "`{field}` is not a field of the import schema"
+bad_priority = "priority \"{text}\" is not 1-5"
+bad_estimate = "estimate \"{text}\" is not a duration such as 30, 45m or 1h30m"
+bad_time = "`{field}` \"{text}\" is not a date (2026-05-01) or an RFC 3339 time"
+bad_done = "done \"{text}\" is not true or false"
+bad_title = "the title is empty or too long"
+# {line} is the earlier row's line number.
+duplicate = "the same external_id as line {line, number}"
+unknown_stream = "no stream is called \"{text}\" (add --create-missing to create it)"
+unknown_context = "no context is called \"{text}\" (add --create-missing to create it)"
+# {text} is a name --create-missing cannot give a new stream or context.
+bad_name = "\"{text}\" cannot name a new stream or context"
+# {text} is a name more than one live stream or context answers to.
+ambiguous = "more than one stream or context is called \"{text}\""
+# {id} is the task's id.
+deleted = "task {id} was deleted in this vault; `sunrise restore {id}` brings it back"
+# A CSV file's structure, reported against its first line.
+csv_no_header = "the file has no header row"
+csv_unterminated = "a quoted cell is never closed"
+csv_missing_column = "the header has no `{column}` column"
+csv_unknown_column = "`{column}` is not a column of the import schema"
+csv_short_row = "the row has more cells than the header"
+# A write the vault refused after every row had passed. {detail} is why.
+write_refused = "refused by the vault: {detail}"
+# stderr, after the rows.
+summary = "{created, number} created, {updated, number} updated, {unchanged, number} unchanged, {refused, number} refused"
+dry_run = "dry run: nothing was written"
+# The command's error when any row is refused: nothing is written then.
+refused = "{count, plural, one {# row was refused, so nothing was imported} other {# rows were refused, so nothing was imported}}"
+# stderr, one per stream or context --create-missing makes.
+created_stream = "created stream \"{text}\""
+created_context = "created context \"{text}\""
 
 [cli.search]
 needs_query = "search needs a query"

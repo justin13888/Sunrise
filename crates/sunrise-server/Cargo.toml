@@ -106,10 +106,11 @@ tempfile = "3"
 # The relay database key is wiped when its holder drops (ADR-0060).
 zeroize = { workspace = true }
 
-# `statvfs` for the readiness probe's free-space check (`blob/fs.rs`). Unix
+# `statvfs` for the readiness probe's free-space check (`blob/fs.rs`), and
+# the process's groups for the secret-file rule (`secret_file.rs`). Unix
 # only: elsewhere the backend reports no reading and the check passes.
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true }
+rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
 ciborium = { workspace = true }

@@ -43,6 +43,9 @@ pub static ALLOWED: &[&str] = &[
     // already correlate; what it never appears beside is the per-blob key,
     // which lives sealed inside an op envelope and is not loggable at all.
     "blob_h",
+    // The relay's blob backend on its startup line: `filesystem`,
+    // `temporary` or `s3`. A closed set of literals, like `storage`.
+    "blobs",
     "block_h",
     "cause",
     // A client address truncated to its `/24` (IPv4) or `/48` (IPv6), the
@@ -153,6 +156,10 @@ pub static ALLOWED: &[&str] = &[
     // both are carved out of the `_id` rule by `NOT_ENTITY_IDS`.
     "span_id",
     "status",
+    // The relay's metadata store on its startup line: `sqlite`, `memory` or
+    // `postgres`. Never a path or a URL, which would name the host's layout
+    // or carry a password.
+    "storage",
     "storage_v",
     "stream_h",
     "subject_h",

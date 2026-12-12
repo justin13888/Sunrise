@@ -194,6 +194,9 @@ pub enum CoreQuery {
         text: String,
         /// Row cap.
         limit: u32,
+        /// Also match the last bare word as a prefix, for a field the user
+        /// is still typing in; a stored or scripted query leaves it off.
+        prefix: bool,
     },
     /// How many ops this device holds parked, by reason: ops it keeps but
     /// cannot apply yet, most often because a newer device wrote them.
@@ -352,7 +355,15 @@ impl CoreQuery {
             Self::TaskAttachments { task } => Query::TaskAttachments(task),
             Self::DayBlocks { day_ms } => Query::DayBlocks { day_ms },
             Self::WeekBlocks { week_ms } => Query::WeekBlocks { week_ms },
-            Self::Search { text, limit } => Query::Search { text, limit },
+            Self::Search {
+                text,
+                limit,
+                prefix,
+            } => Query::Search {
+                text,
+                limit,
+                prefix,
+            },
             Self::ParkedOpsSummary => Query::ParkedOpsSummary,
             Self::Preferences => Query::Preferences,
             Self::Upcoming {

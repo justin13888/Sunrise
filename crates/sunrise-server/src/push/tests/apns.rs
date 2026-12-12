@@ -282,7 +282,7 @@ fn a_key_file_others_can_read_is_refused_at_startup() {
     assert!(ApnsProvider::from_config(&apns_config(private.clone()), clock.clone()).is_ok());
 
     // The whole startup path refuses it too, which is what `main` maps to 78.
-    key_file(&dir, TEST_P8, 0o640);
+    key_file(&dir, TEST_P8, 0o660);
     let config = ServerConfig {
         push: crate::config::PushConfig {
             apns: Some(apns_config(private)),

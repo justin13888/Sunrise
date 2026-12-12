@@ -60,8 +60,10 @@ token_leeway_secs  = 60                   # clock-skew allowance on exp/nbf
 jwks_ttl_secs      = 300                  # cache TTL for a JWKS with no cache headers
 
 [storage]
-data_dir = "/var/lib/sunrise"             # expands to <dir>/sunrise.db and <dir>/blobs
-                                          # unset = ephemeral in-memory (tests only)
+data_dir = "/var/lib/sunrise"             # expands to <dir>/sunrise.db and <dir>/blobs, and
+                                          # holds <dir>/sunrise.lock while a relay runs
+                                          # unset = ephemeral in-memory (tests only; warned
+                                          # at startup as srv.start.in_memory)
 busy_timeout_ms = 5000                    # default 5000; how long SQLite waits on another
                                           # process's lock before failing; 0 fails at once
 gc_grace_days = 30                        # default 30; a tombstoned blob is kept at least this
@@ -131,8 +133,8 @@ stream open (see [`push-notifications.md`](./push-notifications.md)). Written at
 all, it is written whole: every key is required, `environment` has no default
 because a development build's tokens only work against the sandbox gateway,
 and `[push.fcm]` or any other provider table is rejected as unknown. The key
-file must be readable by its owner alone — `chmod 600` (or `400`) and owned by
-the user the relay runs as. Leave it out of backups of the data dir; it is
+file is held to the [secret-file rule](#secret-files): `chmod 600` (or `400`)
+and owned by the user the relay runs as. Leave it out of backups of the data dir; it is
 config, and a leaked copy signs pushes for the app. Without `[push]`, the
 server logs `srv.push.disabled` once at startup and sends nothing.
 
@@ -157,19 +159,85 @@ The server exits 78 rather than starting, when:
 | `busy_timeout_ms` above 2147483647 | SQLite holds the timeout in a 32-bit signed integer of milliseconds (about 24 days) |
 | `pending_upload_ttl_hours = 0` or `maintenance_interval_secs = 0` | The first would sweep uploads still in flight; the second would run the maintenance pass in a busy loop. The two grace periods may be `0`. |
 | `encrypt = true` without `key_file`, or `key_file` without `encrypt = true` | Either the database would not be encrypted while the operator believes it is, or there is no key to encrypt it with |
-| `key_file` is missing, not 64 hex digits, readable by group or others, or inside `data_dir` | It opens the whole database; inside the data dir, every copy of the data dir would carry it |
+| `key_file` is missing, not 64 hex digits, refused by the [secret-file rule](#secret-files), or inside `data_dir` | It opens the whole database; inside the data dir, every copy of the data dir would carry it |
 | `sunrise.db` is encrypted and `encrypt` is off, or `key_file` holds a different key | The relay cannot read it; the log names which (see "Encryption at rest") |
 | `sunrise.db` is at a schema version newer than this binary's | A newer release migrated it; writing to it could corrupt what that release relies on (see "Upgrade") |
 | `backend = "postgres"` without `postgres_url_file`, without `data_dir`, or beside `encrypt = true`; a `postgres_*` key beside `backend = "sqlite"` | The relay would have no database to reach, blobs in a private temp dir on each node, or an encryption switch that encrypts nothing; a Postgres key on SQLite reads nothing |
-| `postgres_url_file` is missing, readable by group or others, or not a Postgres URL; the URL asks for `sslmode=require` with no `postgres_ca_file`; the CA file holds no PEM certificate | It holds the database password; TLS with nothing to verify the server against would be TLS in name only |
-| The Postgres database cannot be reached, or is at a schema version newer than this binary's | As for `sunrise.db`: nothing is written to a database a newer release migrated |
-| `[push.apns] key_path` is readable by group or others, missing, or not a P-256 `.p8` key | It signs pushes for the whole app; a key that cannot sign would fail every push instead of the start |
+| `postgres_url_file` is missing, refused by the [secret-file rule](#secret-files), or not a Postgres URL; the URL asks for `sslmode=require` with no `postgres_ca_file`; the CA file holds no PEM certificate | It holds the database password; TLS with nothing to verify the server against would be TLS in name only |
+| The Postgres database is at a schema version newer than this binary's | As for `sunrise.db`: nothing is written to a database a newer release migrated |
+| `[push.apns] key_path` is refused by the [secret-file rule](#secret-files), missing, or not a P-256 `.p8` key | It signs pushes for the whole app; a key that cannot sign would fail every push instead of the start |
 | `[push.apns] key_id` or `team_id` is not 10 uppercase letters and digits, or `topic` is empty | APNs would refuse every provider token or push |
 | `[observability] endpoint` is not an `http://` or `https://` URL with a host, `sample_ratio` is outside `0.0`–`1.0`, or `service_name` is empty | The exporter could not send, or would sample a fraction that is not one |
 
 Unknown keys and unknown tables are **rejected**, not ignored. Writing a
 `[tls]` block and having it silently dropped would serve plaintext while the
 operator believed otherwise, so the parser names the offending key instead.
+
+### Secret files
+
+`key_file`, `postgres_url_file`, `s3_credentials_file` and `[push.apns]
+key_path` hold secrets, and the relay refuses any of them whose permissions
+fail one rule. A file passes when:
+
+- only its owner has any permission on it (`600` or `400`), or
+- besides that, its group may read it and do nothing else (`640` or `440`), and
+  that group is the relay process's effective group or one of its
+  supplementary groups.
+
+Anything for others, any group write or execute bit, and group read under a
+group the relay is not in are refused, and the error names which bits are
+wrong. Symlinks are followed, so the file judged is the one a link names.
+
+The second form is a Kubernetes Secret volume mounted with `fsGroup` and
+`defaultMode: 0400` (or `0440`): the kubelet gives each file the pod's
+`fsGroup` as its group and makes it group-readable (`0440`), and the
+container's process holds that group as a supplementary group, so no
+initContainer has to `chmod` it. The volume's default mode, `0644`, is refused:
+others could read the file.
+
+### Storage that does not open
+
+A config the server accepts can still name storage it cannot open. That exits
+69 (`EX_UNAVAILABLE`), not 78, and logs `srv.start.store_unavailable` with the
+reason in `cause`: the fix is the database or the volume, not the config, and a
+later start can succeed, so a supervisor may restart it with a backoff.
+
+| `err_code` | Condition |
+|---|---|
+| `STORE_LOCKED` | Another relay holds `<data_dir>/sunrise.lock` (or an `admin rekey` is running): see "One relay per data dir" |
+| `STORE_UNAVAILABLE` | The Postgres database cannot be reached or refused the migration; `data_dir` does not exist or cannot be written; `sunrise.db` cannot be opened or read |
+
+Every other exit before serving is 78 (the table above) or 1 (the listener could
+not bind, logged as `srv.start.failed`).
+
+### What the startup line says
+
+`srv.start` names the backends the config resolved to: `storage` is `sqlite`,
+`memory` or `postgres`, and `blobs` is `filesystem`, `temporary` or `s3`. With
+no `data_dir` the store is `memory` and, unless `[blobs]` names an object
+store, the blobs `temporary`: everything is lost when the process exits, and the
+server says so once at startup as `srv.start.in_memory` at `warn`.
+
+### One relay per data dir
+
+A relay on SQLite takes an exclusive lock on `<data_dir>/sunrise.lock` before it
+opens `sunrise.db`, and holds it until it exits. A second relay on the same data
+dir is refused with `STORE_LOCKED`: the live fan-out is per process, so two
+relays on one file would each accept writes the other's streams never hear
+about. On Kubernetes this is what stops two pods that mounted one
+`ReadWriteOnce` volume on the same node. The lock is the operating system's
+(`flock`), so it goes with the process however that ends and a crash leaves
+nothing stale. The file itself stays; deleting it does not release a lock. A
+relay on Postgres takes no lock: its nodes share the database by design.
+
+The `admin` commands run beside a relay and do not take the lock, as "Admin
+CLI" explains, except `rekey`, which needs the database to itself: it is
+refused while a relay holds the lock, and a relay cannot start while it runs.
+
+### A read-only root filesystem
+
+SQLite keeps its temporary tables and sorts in memory (`temp_store = MEMORY`),
+so the relay writes only under `data_dir` and needs no writable `/tmp`.
 
 ## Reverse proxy
 
@@ -339,8 +407,8 @@ clients ──► load balancer ──► node 1 ─┐
 ```
 
 **The connection.** `postgres_url_file` holds one Postgres URL or `key=value`
-connection string, password included, so the relay refuses it unless only its
-owner can read it (`chmod 600`); a config file or the environment is readable
+connection string, password included, so the relay refuses it unless it passes
+the [secret-file rule](#secret-files) (`chmod 600`); a config file or the environment is readable
 by more than the process. With `postgres_ca_file` every connection is TLS and
 the server's certificate must chain to the PEM roots in that file, and to
 nothing else: no public CA is trusted by default, because a database
@@ -453,8 +521,9 @@ s3_credentials_file = "/etc/sunrise/s3.toml"
 ```
 
 `s3_credentials_file` is TOML holding `access_key_id` and `secret_access_key`,
-and the relay refuses it unless only its owner can read it (`chmod 600`), for
-the reason `postgres_url_file` is. The key pair needs `GetObject`,
+and the relay refuses it unless it passes the
+[secret-file rule](#secret-files) (`chmod 600`), for the reason
+`postgres_url_file` is. The key pair needs `GetObject`,
 `PutObject`, `DeleteObject` and `ListBucket` on the bucket, nothing else. The
 relay writes under `blobs/` and its readiness probe under `probes/`; give it a
 bucket of its own. Over `https://` the store's certificate is verified
@@ -523,12 +592,13 @@ sunrise-server admin [-c <path>] [--json] <command>
 | `account delete <id> --immediately` | Erase it now: rows, relay log and blob trees |
 | `device revoke <device_id>` | Revoke a device row, as `DELETE /api/v1/devices/<id>` does |
 | `backup <dest_dir>` | Write `<dest_dir>/sunrise.db` through SQLite's online backup API (one consistent instant, under the database's own key, while the relay keeps writing) and copy `blobs/` beside it, manifests last |
-| `rekey <new_key_file>` | Re-encrypt the database under the key in `new_key_file`, with the relay stopped (see "Encryption at rest") |
+| `rekey <new_key_file>` | Re-encrypt the database under the key in `new_key_file`, with the relay stopped (see "Encryption at rest"); refused while a relay holds `sunrise.lock` |
 
 `--json` prints one JSON document; without it the same fields print as indented
 `key: value` lines. Output names account and device ids and never an email or an
-OIDC subject. Exit status: 0 done, 1 the command failed, 2 a usage error, 78 a
-config that does not resolve or names no `[storage] data_dir`.
+OIDC subject. Exit status: 0 done, 1 the command failed, 2 a usage error, 69
+storage that did not open (as for the server, "Storage that does not open"), 78
+a config that does not resolve or names no `[storage] data_dir`.
 
 **It works on the data dir directly, not through the server.** It resolves the
 config as the server does (`-c`, `$SUNRISE_CONFIG`, then the implicit paths)
@@ -536,7 +606,9 @@ and opens `sunrise.db` itself. No admin listener exists to expose, authenticate
 or forget about, and the surface is reachable only by someone with a shell on
 the host and read access to the data dir. It is safe beside a running relay:
 the database is in WAL mode, every write is one short transaction, and each
-process waits out the other's lock for `busy_timeout_ms`. The one thing a CLI
+process waits out the other's lock for `busy_timeout_ms`. That is why these
+commands do not take `sunrise.lock`, which keeps out a second relay rather than
+an operator; `rekey` alone takes it. The one thing a CLI
 erasure cannot reach is the running server's memory. That is the retained ring
 of the erased account's channels and its open streams. No client can address
 either again, and both go at the server's next restart.

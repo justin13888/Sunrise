@@ -635,6 +635,7 @@ async fn open_builds_the_search_indexes_and_a_language_change_reindexes_them() {
                 Query::Search {
                     text: q.into(),
                     limit: 10,
+                    prefix: false,
                 },
             )
             .unwrap()

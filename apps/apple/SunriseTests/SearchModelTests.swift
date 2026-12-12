@@ -23,6 +23,25 @@ struct SearchModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// The word being typed matches as the start of a word: one or two
+    /// letters reach no trigram, so without the prefix "sl" found nothing
+    /// (#1385).
+    @Test
+    func aShortWordBeingTypedFindsTheWordsItStarts() async throws {
+        let vault = try await TestVault()
+        try await seed(vault, ["sleep", "Book the ferry"])
+        let model = SearchModel(bridge: vault.bridge, debounce: .milliseconds(1))
+
+        for typed in ["s", "sl", "sle"] {
+            model.text = typed
+            try await settled(model)
+            #expect(model.results.tasks.map(\.title) == ["sleep"], "\(typed)")
+            let tasks = model.report?.groups.first { $0.kind == .task }
+            #expect(tasks?.hits.map(\.title.text) == ["sleep"], "\(typed)")
+        }
+        await vault.bridge.shutdown()
+    }
+
     /// An empty field is not a query. `Query::Search` over an empty string is
     /// a scan whose answer nobody asked for.
     @Test

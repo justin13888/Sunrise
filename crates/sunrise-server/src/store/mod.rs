@@ -54,6 +54,7 @@ mod devices;
 mod error;
 mod key_bundles;
 mod lifecycle;
+pub mod lock;
 mod metadata;
 mod migrations;
 pub mod postgres;
@@ -81,6 +82,7 @@ pub use devices::{Device, NewDevice, Reinstatement, SignedBy};
 pub use error::{busy_total, StoreError};
 pub use key_bundles::{KeyBundlePinned, PinnedKeyBundle};
 pub use lifecycle::{AccountSummary, DeclaredCursor, NewTombstone, StoreStats};
+pub use lock::{DataDirLock, LockError};
 pub use metadata::{MetadataError, MetadataStore};
 pub use pragmas::DEFAULT_BUSY_TIMEOUT;
 pub use recovery::{
@@ -209,6 +211,7 @@ impl Store {
         }
         migrations::refuse_newer(&conn)?;
         pragmas::set_durability(&conn, path.is_some())?;
+        pragmas::set_temp_store(&conn)?;
         // The `ON DELETE CASCADE` each tenant declares is inert unless foreign
         // keys are on, and a revoked device leaving its push tokens behind
         // would keep waking a device its owner believes is gone.

@@ -1,4 +1,5 @@
-//! Stable identities for entities imported from an external calendar.
+//! Stable identities for entities imported from an external calendar or
+//! task list.
 //!
 //! `docs/09-integrations/icalendar.md` §Import states the dedup rule: a
 //! re-import "dedups by `(import_source_id, uid)`", where the same UID from
@@ -96,6 +97,31 @@ pub fn imported_block_id(source: &str, uid: &str) -> EntityRef {
     EntityRef::new(EntityKind::Block, bytes)
 }
 
+/// Domain separator for [`imported_task_id`]. Versioned for the same reason
+/// as [`DERIVE_LABEL`]: a new rule re-points every task already imported.
+const TASK_DERIVE_LABEL: &[u8] = b"sunrise.import_task.v1";
+
+/// The Task id that the external task `external_id`, seen from `source`, maps
+/// onto: what `sunrise import tasks` writes, so a re-import of the same file
+/// updates the tasks the first one made instead of duplicating them.
+///
+/// The same rule as [`imported_block_id`] under its own label, so a calendar
+/// item and a task sharing an identifier never derive related bytes, and
+/// with no round-trip form: Sunrise exports no task list that is imported
+/// back. Deterministic, so two devices importing the same file converge.
+#[must_use]
+pub fn imported_task_id(source: &str, external_id: &str) -> EntityRef {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(TASK_DERIVE_LABEL);
+    hasher.update(&(source.len() as u64).to_be_bytes());
+    hasher.update(source.as_bytes());
+    hasher.update(external_id.as_bytes());
+    let hash = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hash.as_bytes()[..16]);
+    EntityRef::new(EntityKind::Task, bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +187,25 @@ mod tests {
         assert_eq!(
             uid_to_block(&format!("{}@sunrise.invalid", task.to_str())),
             None
+        );
+    }
+
+    #[test]
+    fn a_task_id_is_a_task_and_keyed_on_both_halves() {
+        let a = imported_task_id("todoist", "42");
+        assert_eq!(a.kind(), EntityKind::Task);
+        assert_eq!(a, imported_task_id("todoist", "42"));
+        assert_ne!(a, imported_task_id("things", "42"));
+        assert_ne!(a, imported_task_id("todoist", "43"));
+        assert_ne!(imported_task_id("a", "bc"), imported_task_id("ab", "c"));
+    }
+
+    /// A task and a block imported under the same pair are unrelated ids.
+    #[test]
+    fn a_task_and_a_block_from_one_pair_do_not_share_bytes() {
+        assert_ne!(
+            imported_task_id("ics", "ev1@example.com").bytes(),
+            imported_block_id("ics", "ev1@example.com").bytes()
         );
     }
 }

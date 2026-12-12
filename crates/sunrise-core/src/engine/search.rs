@@ -19,8 +19,10 @@
 //! through the UTC-as-civil storage index (`docs/10-cross-cutting/time.md`).
 //!
 //! Hits are grouped by kind in the fixed order, and within a group ranked:
-//! by how many terms the word index matched, then its `bm25`, then the
-//! trigram index's `bm25`, so word hits come before trigram-only ones; a
+//! by how many terms the word index matched, then how many of those it
+//! matched as whole words rather than only as the typed prefix of one, then
+//! its `bm25`, then the trigram index's `bm25`, so word hits come before
+//! trigram-only ones and `sleep` before `sleepwalk` while `sleep` is typed; a
 //! query with no text lists the newest first. Highlights are computed here.
 //!
 //! # Keeping the indexes built
@@ -320,9 +322,10 @@ impl Engine {
         db: &Db,
         text: &str,
         limit: u32,
+        prefix: bool,
     ) -> Result<QueryResult, EngineError> {
         let parsed = search::parse(text);
-        let ids = Run::new(self, db, &parsed, self.clock.now_ms(), false)?
+        let ids = Run::new(self, db, &parsed, self.clock.now_ms(), prefix)?
             .ranked(Some(SearchKind::Task))?;
         let mut tasks = Vec::new();
         for (_, hit) in ids.into_iter().take(limit as usize) {
@@ -411,6 +414,9 @@ struct Candidate {
     /// Positive text atoms the word index matched it for, and their summed
     /// `bm25` (lower is better).
     word_hits: u32,
+    /// Of `word_hits`, the atoms it matched as a whole word rather than only
+    /// as a prefix of one.
+    whole_hits: u32,
     score: f64,
     /// The summed `bm25` of the trigram index, which orders the hits only
     /// it found.
@@ -470,6 +476,10 @@ struct Atom {
     ranked: bool,
     /// Docs the word index matched, with their `bm25`.
     words: HashMap<i64, f64>,
+    /// For a ranked prefix atom, the docs of `words` the word index also
+    /// matched for the whole word, which rank above the prefix-only ones.
+    /// `None` for any other atom, whose every word hit is a whole word.
+    whole: Option<HashSet<i64>>,
     /// Docs the trigram index matched, with its `bm25`; a title scan's hits
     /// have none.
     tri: HashMap<i64, f64>,
@@ -691,6 +701,7 @@ impl<'a> Run<'a> {
                 let words = b
                     .word_hits
                     .cmp(&a.word_hits)
+                    .then_with(|| b.whole_hits.cmp(&a.whole_hits))
                     .then_with(|| a.score.total_cmp(&b.score))
                     .then_with(|| a.tri_score.total_cmp(&b.tri_score));
                 let order = if has_text {
@@ -717,6 +728,7 @@ impl<'a> Run<'a> {
                     doc,
                     id: blob16(&id),
                     word_hits: 0,
+                    whole_hits: 0,
                     score: 0.0,
                     tri_score: 0.0,
                     created_ms: 0,
@@ -724,6 +736,9 @@ impl<'a> Run<'a> {
                 for atom in self.atoms.iter().filter(|a| a.ranked) {
                     if let Some(s) = atom.words.get(&doc) {
                         c.word_hits += 1;
+                        if atom.whole.as_ref().is_none_or(|w| w.contains(&doc)) {
+                            c.whole_hits += 1;
+                        }
                         c.score += s;
                     }
                     c.tri_score += atom.tri.get(&doc).copied().unwrap_or(0.0);
@@ -1186,6 +1201,7 @@ impl Compiler<'_> {
             prefix,
             ranked: !self.negated,
             words: HashMap::new(),
+            whole: None,
             tri: HashMap::new(),
             all: HashSet::new(),
         });
@@ -1315,6 +1331,12 @@ fn match_atom(conn: &Connection, atom: &mut Atom) -> rusqlite::Result<()> {
                 let (doc, score) = r?;
                 atom.words.insert(doc, score);
                 atom.all.insert(doc);
+            }
+            if atom.prefix && !atom.words.is_empty() {
+                let mut stmt =
+                    conn.prepare("SELECT rowid FROM search_words WHERE search_words MATCH ?1")?;
+                let rows = stmt.query_map([format!("\"{text}\"")], |r| r.get::<_, i64>(0))?;
+                atom.whole = Some(rows.collect::<rusqlite::Result<_>>()?);
             }
         } else {
             let mut stmt =

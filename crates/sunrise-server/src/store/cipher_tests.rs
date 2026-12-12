@@ -258,7 +258,7 @@ fn the_migration_is_refused_while_another_process_holds_the_plaintext_file() {
 }
 
 #[test]
-fn a_key_file_is_64_hex_digits_readable_by_its_owner_alone() {
+fn a_key_file_is_64_hex_digits_held_to_the_secret_file_rule() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.key");
     let write = |text: &str, mode: u32| {
@@ -304,11 +304,25 @@ fn a_key_file_is_64_hex_digits_readable_by_its_owner_alone() {
             DbKey::from_file(&path),
             Err(StoreError::KeyPermissions { mode: 0o644, .. })
         ));
+        // Group write is refused whatever the group; group read alone is
+        // judged in `secret_file`'s own tests.
+        write(&"ab".repeat(32), 0o660);
+        let refused = DbKey::from_file(&path);
+        assert!(
+            matches!(
+                &refused,
+                Err(StoreError::KeyPermissions { mode: 0o660, .. })
+            ),
+            "{refused:?}"
+        );
+        let shown = refused.err().unwrap().to_string();
+        assert!(shown.contains("its group can write it"), "{shown}");
+        // Group read under the process's own group is a Kubernetes Secret
+        // volume with `fsGroup`, and is accepted.
         write(&"ab".repeat(32), 0o640);
-        assert!(matches!(
-            DbKey::from_file(&path),
-            Err(StoreError::KeyPermissions { mode: 0o640, .. })
-        ));
+        let egid = rustix::process::getegid().as_raw();
+        std::os::unix::fs::chown(&path, None, Some(egid)).unwrap();
+        assert!(DbKey::from_file(&path).is_ok());
     }
     assert!(!format!("{:?}", DbKey::from_bytes([0xab; 32])).contains("ab"));
 }

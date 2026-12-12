@@ -80,10 +80,10 @@ pub enum StoreError {
         /// What was wrong with it.
         cause: String,
     },
-    /// The key file can be read by its group or by others.
+    /// The key file fails the secret-file rule ([`crate::secret_file`]).
     #[error(
-        "[storage] key_file {} has mode {mode:o}: it opens the whole database, so only its \
-         owner may read it — chmod 600",
+        "[storage] key_file {} has mode {mode:o} ({why}): it opens the whole database, so only \
+         its owner may read it, or its group when the server runs in that group — chmod 600",
         path.display()
     )]
     KeyPermissions {
@@ -91,6 +91,8 @@ pub enum StoreError {
         path: PathBuf,
         /// Its permission bits.
         mode: u32,
+        /// Which bits are wrong.
+        why: crate::secret_file::Refusal,
     },
     /// The key file lies inside the data dir, so every backup of the data dir
     /// would carry the key beside the ciphertext it opens.

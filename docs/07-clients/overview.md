@@ -157,7 +157,14 @@ hex) and `relay_device` (the relay's id for it, `null` if registration
 failed). A pairing that does not pair prints no outcome event and exits
 non-zero with the reason on stderr.
 
-Write commands, `export` (which has its own `json` format), `export all`
+Two writes print a document too. `capture` prints `{id, title}`: the new
+task's id and its title as the capture grammar left it. `import tasks` prints
+its report, `{schema, source, dry_run, applied, created_streams,
+created_contexts, created, updated, unchanged, refused}`, each of the last four
+an array of `{line, external_id, id}`, with `changed` on an updated row and
+`reason` on a refused one ([`importing.md`](./importing.md#the-report)).
+
+Other write commands, `export` (which has its own `json` format), `export all`
 (whose `manifest.json` is its document, [`../04-storage/export-format.md`](../04-storage/export-format.md))
 and the account commands print as they always have.
 
@@ -460,6 +467,7 @@ real relay in-process. That is a standing requirement, not a transitional one.
 - [`shared-ui-system.md`](./shared-ui-system.md) — design tokens and components shared cross-platform.
 - [`interaction-patterns.md`](./interaction-patterns.md) — common gestures and keyboard idioms.
 - [`releasing.md`](./releasing.md) — operator runbook for the signed, notarized macOS `.dmg`.
+- [`importing.md`](./importing.md) — `sunrise import tasks`: bulk-importing tasks from another app, idempotently.
 
 ## What clients share
 

@@ -467,6 +467,11 @@ impl Engine {
     fn dispatch(&self, db: &mut Db, cmd: Command) -> Result<CommandResult, EngineError> {
         match cmd {
             Command::CreateTask(d) => self.create_task(db, d),
+            Command::ImportTask {
+                source,
+                external_id,
+                draft,
+            } => self.import_task(db, &source, &external_id, draft),
             Command::UpdateTask { id, patch } => self.update_task(db, id, patch),
             Command::CompleteTask(id) => self.complete_task(db, id),
             Command::DeferTask { id, to_ms } => {
@@ -654,7 +659,11 @@ impl Engine {
             } => self.query_reminder_intents(db, now_ms, horizon_ms, &settings),
             Query::DayBlocks { day_ms } => self.query_day_blocks(db, day_ms),
             Query::WeekBlocks { week_ms } => self.query_week_blocks(db, week_ms),
-            Query::Search { text, limit } => self.query_search(db, &text, limit),
+            Query::Search {
+                text,
+                limit,
+                prefix,
+            } => self.query_search(db, &text, limit, prefix),
             Query::SearchGrouped {
                 text,
                 now_ms,

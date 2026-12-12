@@ -89,6 +89,13 @@ pub mod codes {
     /// metadata store behind it, the session store, or the blob backend
     /// (ADR-0062 §1). Retryable.
     pub const RELAY_STORAGE_UNAVAILABLE: &str = "RELAY_STORAGE_UNAVAILABLE";
+    /// The bearer could not be verified because the OIDC issuer's discovery
+    /// document or key set could not be fetched, and no usable cached key
+    /// answers for it: the issuer is down, slow past the fetch deadline, or
+    /// serving something that is not a key set. Retryable, and a statement
+    /// about the relay's dependency rather than the caller's credential, so it
+    /// is a `503` that charges nothing against the caller's failed-auth budget.
+    pub const IDP_UNAVAILABLE: &str = "IDP_UNAVAILABLE";
     /// No live pairing session under that `pair_id` for this account: it was
     /// never opened, expired, was aborted, overflowed its per-role buffer, or
     /// belongs to another account. Not retryable; the pairing starts again
@@ -410,6 +417,21 @@ impl ApiError {
         Self::Unavailable {
             code: codes::RELAY_STORAGE_UNAVAILABLE,
             message: message.into(),
+        }
+    }
+
+    /// `503 IDP_UNAVAILABLE`: the issuer's metadata could not be fetched, so
+    /// the bearer could be neither accepted nor refused.
+    ///
+    /// Not a `401`. A `401` tells the client to refresh a credential that was
+    /// never the problem, and the rate limiter charges every `401` against the
+    /// caller's address, so an issuer outage would otherwise turn into a
+    /// `429` lockout of every client that kept retrying.
+    #[must_use]
+    pub fn idp_unavailable() -> Self {
+        Self::Unavailable {
+            code: codes::IDP_UNAVAILABLE,
+            message: "the OIDC issuer could not be reached to verify the bearer".to_owned(),
         }
     }
 
