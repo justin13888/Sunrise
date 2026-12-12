@@ -598,3 +598,7 @@ mod tests;
 #[cfg(test)]
 #[path = "devices_reinstate_tests.rs"]
 mod reinstate_tests;
+
+#[cfg(test)]
+#[path = "devices_rename_tests.rs"]
+mod rename_tests;
