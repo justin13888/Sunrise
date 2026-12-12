@@ -79,18 +79,10 @@ struct AccountView: View {
             }
 
             Section(L10n.Account.sectionAccount) {
-                TextField(
-                    L10n.Account.oidcIssuer,
-                    text: $settings.oidcIssuer,
-                    prompt: Text(verbatim: "https://issuer.example")
-                )
-                .textInput(.url)
-                SettingsCaption(refusal: settings.oidcIssuerRefusal)
-                TextField(L10n.Account.clientId, text: $settings.oidcClientID)
-                    .textInput(.opaque)
                 LabeledContent(L10n.Account.thisDevice, value: String(deviceID.prefix(16)))
                     .monospaced()
                 accountRow
+                SignInOverrideRows(settings: settings)
             }
 
             #if os(macOS)
@@ -371,7 +363,7 @@ struct AccountView: View {
     private var accountRow: some View {
         switch account.state {
         case .signedOut:
-            Button(L10n.SignIn.signIn) { Task { await signIn() } }
+            Button(L10n.SignIn.signIn) { Task { await discoverThenSignIn() } }
                 .disabled(!settings.canSignIn)
         case .awaitingBrowser:
             HStack(spacing: 8) {
@@ -390,7 +382,7 @@ struct AccountView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
-                Button(L10n.Action.tryAgain) { Task { await signIn() } }
+                Button(L10n.Action.tryAgain) { Task { await discoverThenSignIn() } }
                     .disabled(!settings.canSignIn)
             }
         }
@@ -412,6 +404,13 @@ struct AccountView: View {
         if account.offersBareSignOut {
             Button(L10n.SignIn.signOut) { account.signOut() }
         }
+    }
+
+    /// Fill the sign-in settings from the relay, then sign in; a relay that
+    /// cannot supply them leaves ``AppSettings/signInProblem`` on screen.
+    private func discoverThenSignIn() async {
+        guard await settings.discoverSignIn() else { return }
+        await signIn()
     }
 
     private func expiry(_ ms: UInt64) -> String {

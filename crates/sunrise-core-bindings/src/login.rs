@@ -196,6 +196,46 @@ impl SunriseLogin {
     }
 }
 
+/// What a relay publishes about the identity provider it trusts, from its
+/// unauthenticated `GET /api/v1/meta`.
+///
+/// Both `None` on a relay that runs without sign-in (self-host mode). An
+/// explicit issuer or client id the user set wins over its published
+/// counterpart, field by field (`sunrise_auth::resolve_sign_in`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ServerSignIn {
+    /// The issuer the relay verifies bearers against.
+    pub issuer: Option<String>,
+    /// The client id the relay requires bearers to be audienced to.
+    pub client_id: Option<String>,
+}
+
+impl From<sunrise_auth::ServerSignIn> for ServerSignIn {
+    fn from(s: sunrise_auth::ServerSignIn) -> Self {
+        Self {
+            issuer: s.issuer,
+            client_id: s.client_id,
+        }
+    }
+}
+
+/// Read the sign-in settings the relay at `relay_url` publishes, so a user
+/// enters only the relay's address.
+///
+/// # Errors
+/// [`BindingError::Login`] when `relay_url` is not a relay origin
+/// (`sunrise_client_core::relay_url`), is not `https://`, or its meta could
+/// not be fetched or read.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn server_sign_in(relay_url: String) -> Result<ServerSignIn, BindingError> {
+    let origin = sunrise_client_core::relay_url::parse_relay_url(&relay_url)
+        .map_err(|issue| BindingError::Login(issue.to_string()))?;
+    let http = Arc::new(sunrise_auth::HttpsClient::new()) as Arc<dyn sunrise_auth::HttpClient>;
+    Ok(sunrise_auth::fetch_server_sign_in(&http, origin.as_str())
+        .await?
+        .into())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::BindingError;
@@ -230,6 +270,25 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             "login: issuer declined: refresh: invalid_grant"
+        );
+    }
+
+    /// Both refusals happen before any request: what is not a relay origin
+    /// is refused by the one relay URL rule, and a loopback relay that is one
+    /// is refused for plaintext, so neither needs a network to test.
+    #[tokio::test]
+    async fn server_sign_in_refuses_a_non_origin_and_plaintext() {
+        let err = super::server_sign_in("https://relay.example/path".into())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, BindingError::Login(_)), "{err:?}");
+
+        let err = super::server_sign_in("http://127.0.0.1:8443".into())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, BindingError::Login(m) if m.contains("https://")),
+            "{err:?}"
         );
     }
 }

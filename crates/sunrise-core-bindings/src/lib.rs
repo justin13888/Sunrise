@@ -113,7 +113,7 @@ pub use command::CoreCommand;
 pub use dto::{CapturePreview, CommandOutcome, TaskItem};
 pub use error::{feature_refusal, BindingError, FeatureRefusal};
 pub use ical::{IcalImportReport, IcalImportedBlock, IcalNotice};
-pub use login::{LoginCredentials, SunriseLogin};
+pub use login::{server_sign_in, LoginCredentials, ServerSignIn, SunriseLogin};
 pub use notes::{
     decode_note_body, encode_note_body, note_body_limits, note_body_markdown, NoteBlock,
     NoteBodyLimits, NoteChecklistItem, NoteDocument, NoteFidelity, NoteHeadingLevel, NoteInline,

@@ -199,6 +199,18 @@ enum L10n {
         static var oidcIssuer: String { L10n.tr("apple.account.oidc_issuer") }
         /// Client ID
         static var clientId: String { L10n.tr("apple.account.client_id") }
+        /// Advanced
+        static var advanced: String { L10n.tr("apple.account.advanced") }
+        /// Read from the relay when you sign in. Anything typed here is used instead.
+        static var oidcOverrideHint: String { L10n.tr("apple.account.oidc_override_hint") }
+        /// Enter the relay URL above to sign in.
+        static var needsRelay: String { L10n.tr("apple.account.needs_relay") }
+        /// This relay does not ask for sign-in. To use another provider, enter its issuer and client ID under Advanced.
+        static var relayHasNoSignIn: String { L10n.tr("apple.account.relay_has_no_sign_in") }
+        /// Could not read the relay's sign-in settings: {reason}
+        static func relayUnreachable(reason: String) -> String {
+            L10n.tr("apple.account.relay_unreachable", reason)
+        }
         /// This device
         static var thisDevice: String { L10n.tr("apple.account.this_device") }
         /// Not saved, so the address saved before is still in use: {reason}
@@ -695,8 +707,10 @@ enum L10n {
             static var notNow: String { L10n.tr("apple.recovery.restore.not_now") }
             /// Add your relay address in Settings first. The recovery blob your code opens is stored there.
             static var relayNotConfigured: String { L10n.tr("apple.recovery.restore.relay_not_configured") }
-            /// Add your sign-in provider in Settings first. The relay releases the recovery blob only after you sign in again.
-            static var signInNotConfigured: String { L10n.tr("apple.recovery.restore.sign_in_not_configured") }
+            /// The relay releases the recovery blob only after you sign in again, and the sign-in could not start. {reason}
+            static func signInNotConfigured(reason: String) -> String {
+                L10n.tr("apple.recovery.restore.sign_in_not_configured", reason)
+            }
             /// The restore did not complete, and your existing vault could not be moved back into place. Nothing was deleted: it is at {path}.
             static func originalNotPutBack(path: String) -> String {
                 L10n.tr("apple.recovery.restore.original_not_put_back", path)
