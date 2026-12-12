@@ -51,7 +51,7 @@ struct UpcomingLayoutTests {
         #expect(Destination.fixed.contains(.list(.upcomingDefault)))
         #expect(
             !TaskListKind.upcomingDefault.acceptsCapture,
-            "a line dated past the span, or undated past the lane's cap, would be written and not drawn"
+            "a line dated past the span would be written and drawn on no day"
         )
         #expect(TaskListKind.upcomingDefault.emptyHint.isEmpty)
         #expect(!TaskListKind.upcomingDefault.acceptsReordering)

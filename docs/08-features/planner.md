@@ -41,7 +41,7 @@ and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client 
 >   (`UndoJournal`, beside `CoreBridge`), not in `sunrise-client-core`, and a
 >   planner commit has no redo.
 > - Task → day in Upcoming sends `BulkDefer { to: day, place: false }`, and
->   a task dropped into its no-date lane sends `Unschedule { keep: Nothing }`,
+>   a task dropped onto its pinned Unplanned section sends `Unschedule { keep: Nothing }`,
 >   previewed while the drag hovers and committed on drop by the Apple
 >   client's `UpcomingPlanner` (`planning-views.md` §Upcoming). Triage Defer
 >   and "Plan my day" send no intent yet.

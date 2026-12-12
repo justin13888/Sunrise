@@ -170,10 +170,8 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     /// Today does accept capture, because ``TaskListModel/create(_:)`` gives
     /// the line the date that list selects on.
     ///
-    /// Upcoming refuses it for the same reason. A line dated past the span is
-    /// written and drawn on no day, and an undated one past the core's
-    /// per-stream cap on the no-date lane (`NO_DATE_LANE_CAP`) is only a
-    /// higher "N more". ⌘N there opens the capture panel instead.
+    /// Upcoming refuses it for the same reason: a line dated past the span is
+    /// written and drawn on no day. ⌘N there opens the capture panel instead.
     var acceptsCapture: Bool {
         switch self {
         case let .today(contexts): contexts.isEmpty

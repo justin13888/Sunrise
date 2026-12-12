@@ -413,6 +413,11 @@ pub enum Query {
     /// descending), with the total beside the first `limit`.
     ///
     /// Today and Upcoming pin it above their rows; the sidebar counts it.
+    ///
+    /// Not the search filter `is:unplanned`, which means no `planned_at`
+    /// only and so also matches a task with a deadline; this lane applies
+    /// the date rule of `is:unplanned -has:deadline`
+    /// (`docs/08-features/planning-views.md` §Unplanned).
     Unplanned {
         /// How many tasks to return; `None` returns them all. The total
         /// counts every one either way.
