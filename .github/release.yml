@@ -1,6 +1,8 @@
 # Grouping for GitHub's auto-generated release notes, which `release.yml`
-# appends beneath the Conventional-Commit changelog that
-# `.github/scripts/changelog.sh` renders.
+# fetches from the `generate-notes` endpoint and appends beneath the
+# Conventional-Commit changelog that `.github/scripts/changelog.sh` renders.
+# `.github/scripts/release-notes.py` leaves this list out whole when the body
+# would not fit under GitHub's size limit (#1412).
 #
 # The two are complementary, not redundant: the changelog above covers every
 # commit including direct pushes to a branch, while this section covers merged

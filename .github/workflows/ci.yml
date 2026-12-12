@@ -1707,6 +1707,22 @@ jobs:
       - name: Appcast rules
         run: python3 .github/scripts/test_appcast.py
 
+  release-notes-contract:
+    name: Release notes contract
+    runs-on: ubuntu-latest
+    # One Python script over Markdown it synthesises in a temp directory, and
+    # a read of `release.yml`: no toolchain, no network past the checkout.
+    # Seconds of work.
+    timeout-minutes: 5
+    # No `if:`, like the other gate contracts, so it runs on pull requests. A
+    # release body over GitHub's limit is found otherwise only by a tag's
+    # `release` job, after the image and chart are published (#1412). Why: the
+    # docstring of `test_release_notes.py`.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Release body fits under the size limit
+        run: python3 .github/scripts/test_release_notes.py
+
   log-redaction:
     name: Log redaction gate
     runs-on: ubuntu-latest
