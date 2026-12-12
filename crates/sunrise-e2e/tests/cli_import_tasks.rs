@@ -131,6 +131,22 @@ async fn a_file_imported_twice_makes_each_task_once() {
     assert!(ids(&other, "created")
         .iter()
         .all(|id| !created.contains(id)));
+
+    // A task deleted since is refused, not brought back, and the file's
+    // other rows are not written either.
+    let old_chore = &created[2];
+    a.ok(&["drop", old_chore]).await;
+    std::fs::write(&file, rows("Pay rent again")).unwrap();
+    let after_drop = a.run(&["--json", "import", "tasks", path]).await;
+    assert!(
+        !after_drop.status.success(),
+        "a deleted task refuses the file"
+    );
+    let report: Value = serde_json::from_slice(&after_drop.stdout).unwrap();
+    assert_eq!(report["applied"], false);
+    assert_eq!(ids(&report, "refused"), vec![old_chore.clone()]);
+    assert_eq!(report["refused"][0]["line"], 3);
+    assert_eq!(a.task(pay).await["title"], "Pay rent", "nothing written");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
