@@ -98,4 +98,12 @@ struct TaskPlaceRequirementModel {
         guard edited != nil else { return }
         state = placeRequirementNew(constraints: state.constraints)
     }
+
+    /// The task's constraints changed under the editor: take them, unless
+    /// the user changed the list and it has not been written yet, when the
+    /// list as edited stays and the next save writes it whole.
+    mutating func rebase(onto task: TaskItem) {
+        guard edited == nil else { return }
+        state = placeRequirementNew(constraints: task.schedulingConstraints)
+    }
 }

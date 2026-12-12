@@ -113,6 +113,9 @@ struct TaskEditorView: View {
             }
         }
         .onAppear(perform: load)
+        // The task changed under the editor (an undo, a synced edit): the
+        // form follows it, keeping only what the user has typed and not saved.
+        .onChange(of: task) { old, new in draft?.rebase(from: old, onto: new) }
         // The editor going away is a selection that moved on or a panel that
         // closed: what was typed is kept, not dropped.
         .onDisappear(perform: save)
@@ -338,7 +341,8 @@ extension TaskEditorView {
         )
     }
 
-    /// Seed the form, once.
+    /// Seed the form, once. A later change to the task rebases it rather
+    /// than seeding it again (`TaskEditorDraft.rebase`).
     private func load() {
         guard draft == nil else { return }
         draft = TaskEditorDraft(task: task)
@@ -416,13 +420,26 @@ struct TaskEditorDraft {
         return edit
     }
 
-    /// The edit was written: the note and the places measure their next
-    /// change from here. The details need nothing, because the seam diffs
-    /// them against the task as it now is.
+    /// The edit was written: the details, the note and the places measure
+    /// their next change from here.
     @MainActor
     mutating func markSaved() {
+        fields.markSaved()
         note.markSaved()
         places.markSaved()
+    }
+
+    /// The task changed under the editor, from `old` to `task`: an undo of
+    /// one of its saves, or an edit synced from another device. What the user
+    /// changed and has not saved stays as typed; everything else shows the
+    /// task as it now is, so the next save does not write the old values back.
+    @MainActor
+    mutating func rebase(from old: TaskItem, onto task: TaskItem) {
+        fields = fields.rebased(onto: task)
+        places.rebase(onto: task)
+        if old.body != task.body, !note.isDirty {
+            note.load(body: task.body)
+        }
     }
 }
 
@@ -453,6 +470,19 @@ struct TaskEditorFields {
     private let seed: TaskEditorForm
     /// The IANA zone the seam reads and writes the deadline in.
     private let zone: String
+    /// The fields as they were seeded or last saved, so a rebase can tell
+    /// what the user changed from what they left alone.
+    private var base: Values
+
+    /// The fields the form shows, as one comparable value.
+    private struct Values {
+        var title: String
+        var priority: Int
+        var energy: Energy?
+        var estimateMinutes: Int
+        var hasDue: Bool
+        var due: Date
+    }
 
     init(task: TaskItem, zone: String = TimeZone.current.identifier) {
         self.zone = zone
@@ -473,6 +503,47 @@ struct TaskEditorFields {
         estimateMinutes = Int((seed.estimatedDurationS ?? 0) / 60)
         hasDue = seed.dueAt != nil
         due = seed.dueAt.map { Date(timeIntervalSince1970: Double($0.ms) / 1000) } ?? Date()
+        base = Values(
+            title: title,
+            priority: priority,
+            energy: energy,
+            estimateMinutes: estimateMinutes,
+            hasDue: hasDue,
+            due: due
+        )
+    }
+
+    /// What is on screen was just written: a rebase measures the user's
+    /// changes from here, so an undo of this save is taken rather than
+    /// written over.
+    mutating func markSaved() {
+        base = Values(
+            title: title,
+            priority: priority,
+            energy: energy,
+            estimateMinutes: estimateMinutes,
+            hasDue: hasDue,
+            due: due
+        )
+    }
+
+    /// These fields over `task` as it now is: what the user changed since
+    /// the seed or the last save is kept, and what they left alone takes the
+    /// task's value.
+    ///
+    /// The task under an open editor changes without the editor: an undo of
+    /// one of its saves, or an edit synced from another device. A form still
+    /// on the old values would show them, and its next save would diff them
+    /// against the new task and write them back.
+    func rebased(onto task: TaskItem) -> TaskEditorFields {
+        var next = TaskEditorFields(task: task, zone: zone)
+        if title != base.title { next.title = title }
+        if priority != base.priority { next.priority = priority }
+        if energy != base.energy { next.energy = energy }
+        if estimateMinutes != base.estimateMinutes { next.estimateMinutes = estimateMinutes }
+        if hasDue != base.hasDue { next.hasDue = hasDue }
+        if due != base.due { next.due = due }
+        return next
     }
 
     /// The edit these fields make to `task`: only what changed. The body is
