@@ -8,6 +8,10 @@
 //! # Shape
 //!
 //! ```text
+//!   fetch_server_sign_in()     GET {relay}/api/v1/meta, only when the issuer
+//!        │          or client id is not set explicitly; resolve_sign_in()
+//!        │          lets each explicit value win over the published one
+//!        ▼
 //!   discover()      GET {issuer}/.well-known/openid-configuration
 //!        │          … checked: https, and the document must claim the
 //!        │            issuer that was configured
@@ -64,7 +68,11 @@ pub mod login;
 pub mod store;
 
 pub use credentials::{Credentials, RENEW_AT_FRACTION};
-pub use discovery::{discover, discovery_url, ProviderMetadata};
+pub use discovery::{
+    discover, discovery_url, fetch_server_sign_in, needs_server_sign_in, resolve_sign_in,
+    server_meta_url, MissingSetting, OidcSettings, ProviderMetadata, ServerSignIn,
+    SERVER_META_PATH,
+};
 pub use error::LoginError;
 pub use http::{HttpClient, HttpsClient};
 pub use login::{
