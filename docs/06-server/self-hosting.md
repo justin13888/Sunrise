@@ -60,8 +60,10 @@ token_leeway_secs  = 60                   # clock-skew allowance on exp/nbf
 jwks_ttl_secs      = 300                  # cache TTL for a JWKS with no cache headers
 
 [storage]
-data_dir = "/var/lib/sunrise"             # expands to <dir>/sunrise.db and <dir>/blobs
-                                          # unset = ephemeral in-memory (tests only)
+data_dir = "/var/lib/sunrise"             # expands to <dir>/sunrise.db and <dir>/blobs, and
+                                          # holds <dir>/sunrise.lock while a relay runs
+                                          # unset = ephemeral in-memory (tests only; warned
+                                          # at startup as srv.start.in_memory)
 busy_timeout_ms = 5000                    # default 5000; how long SQLite waits on another
                                           # process's lock before failing; 0 fails at once
 gc_grace_days = 30                        # default 30; a tombstoned blob is kept at least this
@@ -162,7 +164,7 @@ The server exits 78 rather than starting, when:
 | `sunrise.db` is at a schema version newer than this binary's | A newer release migrated it; writing to it could corrupt what that release relies on (see "Upgrade") |
 | `backend = "postgres"` without `postgres_url_file`, without `data_dir`, or beside `encrypt = true`; a `postgres_*` key beside `backend = "sqlite"` | The relay would have no database to reach, blobs in a private temp dir on each node, or an encryption switch that encrypts nothing; a Postgres key on SQLite reads nothing |
 | `postgres_url_file` is missing, readable by group or others, or not a Postgres URL; the URL asks for `sslmode=require` with no `postgres_ca_file`; the CA file holds no PEM certificate | It holds the database password; TLS with nothing to verify the server against would be TLS in name only |
-| The Postgres database cannot be reached, or is at a schema version newer than this binary's | As for `sunrise.db`: nothing is written to a database a newer release migrated |
+| The Postgres database is at a schema version newer than this binary's | As for `sunrise.db`: nothing is written to a database a newer release migrated |
 | `[push.apns] key_path` is readable by group or others, missing, or not a P-256 `.p8` key | It signs pushes for the whole app; a key that cannot sign would fail every push instead of the start |
 | `[push.apns] key_id` or `team_id` is not 10 uppercase letters and digits, or `topic` is empty | APNs would refuse every provider token or push |
 | `[observability] endpoint` is not an `http://` or `https://` URL with a host, `sample_ratio` is outside `0.0`–`1.0`, or `service_name` is empty | The exporter could not send, or would sample a fraction that is not one |
@@ -170,6 +172,50 @@ The server exits 78 rather than starting, when:
 Unknown keys and unknown tables are **rejected**, not ignored. Writing a
 `[tls]` block and having it silently dropped would serve plaintext while the
 operator believed otherwise, so the parser names the offending key instead.
+
+### Storage that does not open
+
+A config the server accepts can still name storage it cannot open. That exits
+69 (`EX_UNAVAILABLE`), not 78, and logs `srv.start.store_unavailable` with the
+reason in `cause`: the fix is the database or the volume, not the config, and a
+later start can succeed, so a supervisor may restart it with a backoff.
+
+| `err_code` | Condition |
+|---|---|
+| `STORE_LOCKED` | Another relay holds `<data_dir>/sunrise.lock` (or an `admin rekey` is running): see "One relay per data dir" |
+| `STORE_UNAVAILABLE` | The Postgres database cannot be reached or refused the migration; `data_dir` does not exist or cannot be written; `sunrise.db` cannot be opened or read |
+
+Every other exit before serving is 78 (the table above) or 1 (the listener could
+not bind, logged as `srv.start.failed`).
+
+### What the startup line says
+
+`srv.start` names the backends the config resolved to: `storage` is `sqlite`,
+`memory` or `postgres`, and `blobs` is `filesystem`, `temporary` or `s3`. With
+no `data_dir` the store is `memory` and, unless `[blobs]` names an object
+store, the blobs `temporary`: everything is lost when the process exits, and the
+server says so once at startup as `srv.start.in_memory` at `warn`.
+
+### One relay per data dir
+
+A relay on SQLite takes an exclusive lock on `<data_dir>/sunrise.lock` before it
+opens `sunrise.db`, and holds it until it exits. A second relay on the same data
+dir is refused with `STORE_LOCKED`: the live fan-out is per process, so two
+relays on one file would each accept writes the other's streams never hear
+about. On Kubernetes this is what stops two pods that mounted one
+`ReadWriteOnce` volume on the same node. The lock is the operating system's
+(`flock`), so it goes with the process however that ends and a crash leaves
+nothing stale. The file itself stays; deleting it does not release a lock. A
+relay on Postgres takes no lock: its nodes share the database by design.
+
+The `admin` commands run beside a relay and do not take the lock, as "Admin
+CLI" explains, except `rekey`, which needs the database to itself: it is
+refused while a relay holds the lock, and a relay cannot start while it runs.
+
+### A read-only root filesystem
+
+SQLite keeps its temporary tables and sorts in memory (`temp_store = MEMORY`),
+so the relay writes only under `data_dir` and needs no writable `/tmp`.
 
 ## Reverse proxy
 
@@ -523,12 +569,13 @@ sunrise-server admin [-c <path>] [--json] <command>
 | `account delete <id> --immediately` | Erase it now: rows, relay log and blob trees |
 | `device revoke <device_id>` | Revoke a device row, as `DELETE /api/v1/devices/<id>` does |
 | `backup <dest_dir>` | Write `<dest_dir>/sunrise.db` through SQLite's online backup API (one consistent instant, under the database's own key, while the relay keeps writing) and copy `blobs/` beside it, manifests last |
-| `rekey <new_key_file>` | Re-encrypt the database under the key in `new_key_file`, with the relay stopped (see "Encryption at rest") |
+| `rekey <new_key_file>` | Re-encrypt the database under the key in `new_key_file`, with the relay stopped (see "Encryption at rest"); refused while a relay holds `sunrise.lock` |
 
 `--json` prints one JSON document; without it the same fields print as indented
 `key: value` lines. Output names account and device ids and never an email or an
-OIDC subject. Exit status: 0 done, 1 the command failed, 2 a usage error, 78 a
-config that does not resolve or names no `[storage] data_dir`.
+OIDC subject. Exit status: 0 done, 1 the command failed, 2 a usage error, 69
+storage that did not open (as for the server, "Storage that does not open"), 78
+a config that does not resolve or names no `[storage] data_dir`.
 
 **It works on the data dir directly, not through the server.** It resolves the
 config as the server does (`-c`, `$SUNRISE_CONFIG`, then the implicit paths)
@@ -536,7 +583,9 @@ and opens `sunrise.db` itself. No admin listener exists to expose, authenticate
 or forget about, and the surface is reachable only by someone with a shell on
 the host and read access to the data dir. It is safe beside a running relay:
 the database is in WAL mode, every write is one short transaction, and each
-process waits out the other's lock for `busy_timeout_ms`. The one thing a CLI
+process waits out the other's lock for `busy_timeout_ms`. That is why these
+commands do not take `sunrise.lock`, which keeps out a second relay rather than
+an operator; `rekey` alone takes it. The one thing a CLI
 erasure cannot reach is the running server's memory. That is the retained ring
 of the erased account's channels and its open streams. No client can address
 either again, and both go at the server's next restart.

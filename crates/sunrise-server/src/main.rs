@@ -17,19 +17,29 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use sunrise_cbor::version::{CRYPTO_SUITE_V, DOC_SCHEMA_V, WIRE_PROTO_V};
 use sunrise_log::ProtoVersions;
-use sunrise_server::{state::ServerState, OidcVerifier};
+use sunrise_server::state::{ServerState, StartFailure};
+use sunrise_server::store::{DataDirLock, LockError};
+use sunrise_server::OidcVerifier;
 
 /// `EX_CONFIG` from `sysexits.h`: the server was asked to run a configuration
 /// it cannot honour. Distinct from a crash so a supervisor does not restart
 /// into the same refusal forever.
 const EX_CONFIG: u8 = 78;
 
+/// `EX_UNAVAILABLE` from `sysexits.h`: the config is fine, and the storage it
+/// names did not open — Postgres unreachable, the SQLite file unreadable, or
+/// its data dir locked by another relay. Kept apart from [`EX_CONFIG`] so an
+/// operator reads "fix the database or the volume", not "fix the config", and
+/// a supervisor may restart it with a backoff: a later start can succeed.
+const EX_UNAVAILABLE: u8 = 69;
+
 /// Anything else that stops the server before or during serving.
 const EX_FAILURE: u8 = 1;
 
 /// Returns an [`ExitCode`] rather than a `Result` so the config refusals can
-/// exit 78. A `Result`-returning `main` reports every error as 1, which would
-/// tell a supervisor to restart into the same refusal forever.
+/// exit 78 and the storage failures 69. A `Result`-returning `main` reports
+/// every error as 1, which would tell a supervisor to restart into the same
+/// refusal forever.
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -212,6 +222,69 @@ fn shutdown_signals(
     })
 }
 
+/// Lock the data dir and open the storage `cfg` names. `Err(code)` has already
+/// been logged: 69 for storage that did not open, 78 for a config refusal.
+///
+/// The lock comes first and is returned for the caller to hold while it
+/// serves: one serving relay per SQLite data dir, because the live fan-out is
+/// per process and a second relay on the same file would serve writes the
+/// first one's streams never hear about. `store::lock` says why only SQLite is
+/// locked.
+///
+/// `ServerState::open` installs the self-host `NullVerifier`, which maps every
+/// caller to one synthetic account; `run` swaps in the OIDC verifier when the
+/// config names an issuer, the only difference between self-host and managed
+/// at this layer.
+async fn open_storage(
+    cfg: sunrise_server::config::ServerConfig,
+) -> Result<(ServerState, Option<DataDirLock>), u8> {
+    let unavailable = |err_code: &'static str, cause: &dyn std::fmt::Display| {
+        tracing::error!(
+            ev = "srv.start.store_unavailable",
+            err_code,
+            err_kind = "transient",
+            retryable = true,
+            cause = %cause,
+            "cannot open the storage; refusing to start"
+        );
+        EX_UNAVAILABLE
+    };
+    let lock = DataDirLock::for_config(&cfg).map_err(|e| match e {
+        LockError::Held { .. } => unavailable("STORE_LOCKED", &e),
+        LockError::Io { .. } => unavailable("STORE_UNAVAILABLE", &e),
+    })?;
+    match ServerState::open(cfg).await {
+        Ok(state) => {
+            // A relay that forgets everything on exit is right for a test and
+            // wrong for anything else, and nothing about it shows until the
+            // first restart.
+            if state.storage_kind() == "memory" {
+                tracing::warn!(
+                    ev = "srv.start.in_memory",
+                    storage = state.storage_kind(),
+                    blobs = state.blobs_kind(),
+                    "no [storage] data_dir is configured: accounts, devices and the relay log \
+                     are in memory and are lost when the process exits (with blobs = \
+                     temporary, so are attachments); set data_dir to keep them"
+                );
+            }
+            Ok((state, lock))
+        }
+        Err(e) if e.failure() == StartFailure::Storage => Err(unavailable("STORE_UNAVAILABLE", &e)),
+        Err(e) => {
+            tracing::error!(
+                ev = "srv.start.refused",
+                err_code = "CONFIG_INVALID",
+                err_kind = "permanent",
+                retryable = false,
+                cause = %e,
+                "refusing to start"
+            );
+            Err(EX_CONFIG)
+        }
+    }
+}
+
 /// The real entrypoint. `Err(code)` has already been logged.
 async fn run(args: Vec<String>) -> Result<(), u8> {
     // First statement in the process: everything below this line can log, and
@@ -245,25 +318,8 @@ async fn run(args: Vec<String>) -> Result<(), u8> {
         }
     };
     let bind = cfg.bind.clone();
-
-    // `ServerState::open` installs the self-host `NullVerifier`, which maps
-    // every caller to one synthetic account. When the config names an OIDC
-    // issuer, the real JWKS-backed verifier replaces it here — that swap is
-    // the only difference between self-host and managed at this layer.
-    let mut state = match ServerState::open(cfg).await {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::error!(
-                ev = "srv.start.refused",
-                err_code = "CONFIG_INVALID",
-                err_kind = "permanent",
-                retryable = false,
-                cause = %e,
-                "refusing to start"
-            );
-            return Err(EX_CONFIG);
-        }
-    };
+    // Held until `run` returns.
+    let (mut state, _data_dir_lock) = open_storage(cfg).await?;
     if let Some(oidc) = OidcVerifier::from_server_state(&state) {
         state = state.with_verifier(Arc::new(oidc));
     }
@@ -293,6 +349,8 @@ async fn run(args: Vec<String>) -> Result<(), u8> {
         ev = "srv.start",
         bind = %bind,
         mode = if single_tenant { "single_tenant" } else { "multi_tenant" },
+        storage = state.storage_kind(),
+        blobs = state.blobs_kind(),
         app_v = env!("CARGO_PKG_VERSION"),
         wire_v = u64::from(proto.wire),
         doc_v = u64::from(proto.doc),

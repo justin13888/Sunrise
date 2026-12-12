@@ -253,3 +253,33 @@ fn a_config_with_no_data_dir_is_refused() {
     assert_eq!(out.status.code(), Some(78));
     assert!(String::from_utf8_lossy(&out.stderr).contains("data_dir"));
 }
+
+/// A store that does not open is not a config error: `admin` against a data
+/// dir that does not exist exits 69 (`EX_UNAVAILABLE`), as the relay does.
+#[test]
+fn a_data_dir_that_does_not_exist_exits_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("sunrise.toml");
+    let missing = dir.path().join("not-mounted");
+    std::fs::write(
+        &config,
+        format!(
+            "[storage]\ndata_dir = {:?}\n",
+            missing.display().to_string()
+        ),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_sunrise-server"))
+        .args(["admin", "-c"])
+        .arg(&config)
+        .arg("stats")
+        .env_remove("SUNRISE_CONFIG")
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(69),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

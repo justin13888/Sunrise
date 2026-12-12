@@ -18,8 +18,8 @@
 //! Output is a JSON document with `--json` and indented `key: value` lines
 //! without it; both carry the same fields. Account ids appear, emails and OIDC
 //! subjects never do. Exit status: 0 done, 1 the command failed (a `doctor`
-//! check included), 2 a usage error, 78 a config that does not resolve or names
-//! no data dir.
+//! check included), 2 a usage error, 69 storage the config names that did not
+//! open, 78 a config that does not resolve or names no data dir.
 
 use std::io::Write;
 use std::path::Path;
@@ -27,13 +27,15 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::maintenance;
-use crate::state::ServerState;
+use crate::state::{ServerState, StartFailure};
 use crate::store::{MetadataError, Store};
 
 /// Usage error.
 const EX_USAGE: u8 = 2;
 /// `EX_CONFIG`, as the serving binary uses it.
 const EX_CONFIG: u8 = 78;
+/// `EX_UNAVAILABLE`, as the serving binary uses it: the storage did not open.
+const EX_UNAVAILABLE: u8 = 69;
 /// Anything else.
 const EX_FAILURE: u8 = 1;
 
@@ -107,9 +109,13 @@ async fn open(config_args: &[String]) -> Result<ServerState, (u8, String)> {
                 .to_owned(),
         ));
     }
-    ServerState::open(cfg)
-        .await
-        .map_err(|e| (EX_CONFIG, e.to_string()))
+    ServerState::open(cfg).await.map_err(|e| {
+        let code = match e.failure() {
+            StartFailure::Config => EX_CONFIG,
+            StartFailure::Storage => EX_UNAVAILABLE,
+        };
+        (code, e.to_string())
+    })
 }
 
 async fn dispatch(state: &ServerState, words: &[&str]) -> Outcome {
@@ -424,7 +430,11 @@ fn rekey(state: &ServerState, new_key_file: &Path) -> Outcome {
         .sqlite_key()
         .map_err(failure)?
         .ok_or_else(|| (EX_FAILURE, "no key was read".to_owned()))?;
-    sqlite(state, "rekey")?.rekey(&new).map_err(failure)?;
+    let store = sqlite(state, "rekey")?;
+    // The serving relay's lock: refused while a relay runs on this data dir,
+    // and held through the rekey so none starts on it half way.
+    let _lock = crate::store::DataDirLock::for_config(&state.config).map_err(failure)?;
+    store.rekey(&new).map_err(failure)?;
     Ok(json!({
         "rekeyed": true,
         "key_file": new_key_file.display().to_string(),
