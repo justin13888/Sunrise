@@ -27,14 +27,36 @@ final class AppSettings {
 
     /// OIDC issuer. Empty is normal for a self-host relay, which accepts an
     /// unauthenticated upgrade; every other deployment answers `401`.
+    ///
+    /// Filled from the relay's `GET /api/v1/meta` by ``discoverSignIn(fetch:)``
+    /// unless the user typed one: a typed value is an override, and a value
+    /// the relay supplied is read again at every sign-in.
     var oidcIssuer: String {
-        didSet { setBootstrap(Key.oidcIssuer, to: oidcIssuer) }
+        didSet {
+            setBootstrap(Key.oidcIssuer, to: oidcIssuer)
+            markTyped(Key.issuerFromServer, unless: applyingPublished)
+        }
     }
 
-    /// OIDC client id.
+    /// OIDC client id. Filled from the relay the way ``oidcIssuer`` is.
     var oidcClientID: String {
-        didSet { setBootstrap(Key.oidcClientID, to: oidcClientID) }
+        didSet {
+            setBootstrap(Key.oidcClientID, to: oidcClientID)
+            markTyped(Key.clientIDFromServer, unless: applyingPublished)
+        }
     }
+
+    /// Why the last ``discoverSignIn(fetch:)`` could not supply the sign-in
+    /// settings, worded for the account screen; `nil` once one has.
+    private(set) var signInProblem: String?
+
+    /// Set while ``discoverSignIn(fetch:)`` writes what the relay published,
+    /// so the writes are not taken for the user's own.
+    private var applyingPublished = false
+
+    /// Kept here, not by the core: whether a stored value came from the relay
+    /// says how to treat it, not what it is, and it is no preference.
+    private let defaults: UserDefaults
 
     /// The address this account is registered under.
     ///
@@ -79,6 +101,7 @@ final class AppSettings {
     /// `defaults` is read only for the values an earlier build kept there.
     init(defaults: UserDefaults = .standard, directory: URL = AppSettings.standardDirectory) {
         self.directory = directory
+        self.defaults = defaults
         let path = directory.path(percentEncoded: false)
         let refused = Self.moveLegacyValues(from: defaults, into: path)
 
@@ -99,9 +122,87 @@ final class AppSettings {
         refusals = refused
     }
 
-    /// Whether a login can even be attempted.
+    /// Whether a login can even be attempted: a relay to read the sign-in
+    /// settings from, or both typed in.
     var canSignIn: Bool {
-        !oidcIssuer.trimmed.isEmpty && !oidcClientID.trimmed.isEmpty
+        syncIsConfigured || (!oidcIssuer.trimmed.isEmpty && !oidcClientID.trimmed.isEmpty)
+    }
+
+    /// Whether the issuer or the client id is one the user typed, so the
+    /// Advanced disclosure opens on it rather than hiding an override.
+    var hasSignInOverride: Bool {
+        (!oidcIssuer.trimmed.isEmpty && !defaults.bool(forKey: Key.issuerFromServer))
+            || (!oidcClientID.trimmed.isEmpty && !defaults.bool(forKey: Key.clientIDFromServer))
+    }
+
+    /// Fill the issuer and client id the user has not typed from what the
+    /// relay publishes, and say whether a sign-in can go ahead.
+    ///
+    /// A typed value wins, field by field, and the relay is not asked at all
+    /// when both are typed. A value an earlier call took from the relay is
+    /// replaced by what it publishes now, so a relay that moves to another
+    /// provider is followed. On `false`, ``signInProblem`` says why.
+    ///
+    /// `fetch` is the core's `serverSignIn(relayUrl:)`; a test passes its own.
+    func discoverSignIn(
+        fetch: (String) async throws -> ServerSignIn = { try await serverSignIn(relayUrl: $0) }
+    ) async -> Bool {
+        let typedIssuer = typed(oidcIssuer, fromServer: Key.issuerFromServer)
+        let typedClientID = typed(oidcClientID, fromServer: Key.clientIDFromServer)
+        if typedIssuer != nil, typedClientID != nil {
+            signInProblem = nil
+            return true
+        }
+        guard syncIsConfigured else {
+            signInProblem = L10n.Account.needsRelay
+            return false
+        }
+        let published: ServerSignIn
+        do {
+            published = try await fetch(relayURL.trimmed)
+        } catch {
+            signInProblem = L10n.Account.relayUnreachable(reason: Self.reason(of: error))
+            return false
+        }
+        let issuer = typedIssuer ?? published.issuer?.trimmed ?? ""
+        let clientID = typedClientID ?? published.clientId?.trimmed ?? ""
+        applyingPublished = true
+        if typedIssuer == nil {
+            oidcIssuer = issuer
+            defaults.set(true, forKey: Key.issuerFromServer)
+        }
+        if typedClientID == nil {
+            oidcClientID = clientID
+            defaults.set(true, forKey: Key.clientIDFromServer)
+        }
+        applyingPublished = false
+        guard !issuer.isEmpty, !clientID.isEmpty else {
+            signInProblem = L10n.Account.relayHasNoSignIn
+            return false
+        }
+        signInProblem = nil
+        return true
+    }
+
+    /// The core's own words for a failed fetch, without the generated
+    /// description's variant name around them.
+    private static func reason(of error: any Error) -> String {
+        switch error as? BindingError {
+        case let .Login(message)?: message
+        default: error.localizedDescription
+        }
+    }
+
+    /// `value` when the user typed it, or `nil` when it is empty or the relay
+    /// supplied it and it should be read again.
+    private func typed(_ value: String, fromServer key: String) -> String? {
+        let trimmed = value.trimmed
+        return trimmed.isEmpty || defaults.bool(forKey: key) ? nil : trimmed
+    }
+
+    /// Forget that a key's value came from the relay: the user has typed it.
+    private func markTyped(_ key: String, unless applying: Bool) {
+        if !applying { defaults.removeObject(forKey: key) }
     }
 
     /// Whether sync should be started at all.
@@ -167,6 +268,10 @@ final class AppSettings {
             oidcClientID: "auth.oidcClientID"
         ]
         static let legacyAccountEmail = "account.email"
+        /// `UserDefaults` flags: the stored issuer or client id came from the
+        /// relay's meta, not from the user, and is read again at sign-in.
+        static let issuerFromServer = "auth.oidcIssuerFromServer"
+        static let clientIDFromServer = "auth.oidcClientIDFromServer"
     }
 }
 

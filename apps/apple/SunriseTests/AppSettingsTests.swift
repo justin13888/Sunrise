@@ -119,4 +119,93 @@ struct AppSettingsTests {
         #expect(settings.oidcIssuerRefusal == nil, "blank is a value: it removes the key")
         #expect(AppSettings(defaults: defaults, directory: directory).relayURL == "wss://relay.example/v2")
     }
+
+    /// With only the relay URL entered, the issuer and client id come from
+    /// what the relay publishes, are stored for every other reader, and are
+    /// read again at the next sign-in so a relay that changes them is followed.
+    @Test
+    func theRelayFillsTheSignInSettingsAndIsReadAgain() async throws {
+        let (defaults, directory) = try scratch()
+        defer { discard(directory) }
+
+        let settings = AppSettings(defaults: defaults, directory: directory)
+        settings.relayURL = "https://relay.example"
+        #expect(settings.canSignIn, "a relay is enough to try")
+        var asked: [String] = []
+        let ok = await settings.discoverSignIn { url in
+            asked.append(url)
+            return ServerSignIn(issuer: "https://idp.example", clientId: "sunrise")
+        }
+        #expect(ok)
+        #expect(asked == ["https://relay.example"])
+        #expect(settings.signInProblem == nil)
+        #expect(!settings.hasSignInOverride, "nothing was typed")
+        let stored = AppSettings(defaults: defaults, directory: directory)
+        #expect(stored.oidcIssuer == "https://idp.example")
+        #expect(stored.oidcClientID == "sunrise")
+
+        _ = await settings.discoverSignIn { _ in
+            ServerSignIn(issuer: "https://idp2.example", clientId: "sunrise2")
+        }
+        #expect(settings.oidcIssuer == "https://idp2.example")
+        #expect(settings.oidcClientID == "sunrise2")
+    }
+
+    /// A typed value is an override: it wins field by field, and with both
+    /// typed the relay is not asked at all.
+    @Test
+    func aTypedValueOverridesTheRelay() async throws {
+        let (defaults, directory) = try scratch()
+        defer { discard(directory) }
+
+        let settings = AppSettings(defaults: defaults, directory: directory)
+        settings.relayURL = "https://relay.example"
+        settings.oidcClientID = "mine"
+        #expect(settings.hasSignInOverride)
+        let ok = await settings.discoverSignIn { _ in
+            ServerSignIn(issuer: "https://idp.example", clientId: "published")
+        }
+        #expect(ok)
+        #expect(settings.oidcIssuer == "https://idp.example")
+        #expect(settings.oidcClientID == "mine")
+
+        settings.oidcIssuer = "https://typed.example"
+        var asked = false
+        #expect(await settings.discoverSignIn { _ in
+            asked = true
+            return ServerSignIn(issuer: nil, clientId: nil)
+        })
+        #expect(!asked, "both typed: the relay is not asked")
+        #expect(settings.oidcIssuer == "https://typed.example")
+    }
+
+    /// Each way discovery can come up empty says why, and none of them signs in.
+    @Test
+    func aRelayWithNoSignInOrNoRelayIsReported() async throws {
+        let (defaults, directory) = try scratch()
+        defer { discard(directory) }
+
+        let settings = AppSettings(defaults: defaults, directory: directory)
+        #expect(!settings.canSignIn)
+        let nothing = ServerSignIn(issuer: nil, clientId: nil)
+        var asked = false
+        let noRelay = await settings.discoverSignIn { _ in
+            asked = true
+            return nothing
+        }
+        #expect(!noRelay)
+        #expect(!asked, "no relay to ask")
+        #expect(settings.signInProblem == L10n.Account.needsRelay)
+
+        settings.relayURL = "https://relay.example"
+        let selfHosted = await settings.discoverSignIn { _ in nothing }
+        #expect(!selfHosted)
+        #expect(settings.signInProblem == L10n.Account.relayHasNoSignIn)
+
+        struct Down: Error {}
+        let unreachable = await settings.discoverSignIn { _ in throw Down() }
+        #expect(!unreachable)
+        #expect(settings.signInProblem?.isEmpty == false)
+        #expect(settings.signInProblem != L10n.Account.relayHasNoSignIn)
+    }
 }
