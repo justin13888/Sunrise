@@ -11,6 +11,9 @@ enum PaneFocus: Hashable, Sendable {
     case capture
     case rows
     case search
+    /// The task inspector's title field, which `Return`, `⌘↓` or a
+    /// double-click moves the keyboard into; `Esc` hands it back to `rows`.
+    case inspector
 }
 
 extension View {
@@ -106,8 +109,11 @@ enum CommandMenus {
     static let printing: [AppAction] = [.printView, .exportPDF]
     /// The app menu: capture from anywhere, and the two daily briefs.
     static let app: [AppAction] = [.quickCaptureGlobal, .morningSummary, .endOfDay]
-    /// View: the three fixed lists, both searches, and the palette.
-    static let go: [AppAction] = [.today, .inbox, .upcoming, .searchInView, .searchGlobal, .commandPalette]
+    /// View: the three fixed lists, both searches, the palette, and the task
+    /// inspector.
+    static let go: [AppAction] = [
+        .today, .inbox, .upcoming, .searchInView, .searchGlobal, .commandPalette, .toggleInspector
+    ]
     /// Help: the cheat sheet, on ⌘/ because `?` cannot be a menu key.
     static let help: [AppAction] = [.cheatSheet]
     /// Undo and Redo. On the Mac they are ``UndoMenu``'s two toolbar buttons,

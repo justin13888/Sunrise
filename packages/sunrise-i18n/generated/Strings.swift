@@ -1861,6 +1861,14 @@ enum L10n {
         static func placeRemove(place: String) -> String {
             L10n.tr("apple.task_editor.place_remove", place)
         }
+        /// Task Inspector
+        static var inspector: String { L10n.tr("apple.task_editor.inspector") }
+        /// No Task Selected
+        static var inspectorEmptyTitle: String { L10n.tr("apple.task_editor.inspector_empty_title") }
+        /// Select a task to see its details here.
+        static var inspectorEmpty: String { L10n.tr("apple.task_editor.inspector_empty") }
+        /// Task
+        static var pageTitle: String { L10n.tr("apple.task_editor.page_title") }
     }
 
     enum TaskRow {
@@ -2477,6 +2485,8 @@ enum L10n {
             static var openDetail: String { L10n.tr("apple.keyboard.command.open_detail") }
             /// Close
             static var closeDetail: String { L10n.tr("apple.keyboard.command.close_detail") }
+            /// Show or Hide Inspector
+            static var toggleInspector: String { L10n.tr("apple.keyboard.command.toggle_inspector") }
             /// Toggle Selection
             static var toggleSelection: String { L10n.tr("apple.keyboard.command.toggle_selection") }
             /// Extend Selection Up

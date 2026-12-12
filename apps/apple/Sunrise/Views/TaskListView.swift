@@ -33,6 +33,7 @@ struct TaskListView: View {
             )
         }
         .navigationTitle(model.kind.title)
+        .modifier(TaskInspector(list: model, selection: selection, sheets: sheets, focus: focus))
         .task(id: model.kind) { await model.refresh() }
         .task { await model.follow() }
     }
@@ -55,8 +56,23 @@ struct TaskRows: View {
     /// Which row a drag is over, for the drop-target treatment.
     @State private var targeted: EntityRef?
     @State private var foldedSections: Set<Int> = [TodaySection.overdue.rank]
+    /// The task a phone tapped, pushed onto the stack this list is in.
+    @State private var pushed: TaskItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editGate) private var editGate
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    /// Whether a row opens a page of its own rather than the inspector: a
+    /// phone, or an iPad squeezed to compact width.
+    private var pushesDetail: Bool {
+        #if os(iOS)
+        sizeClass == .compact
+        #else
+        false
+        #endif
+    }
 
     /// The rows the keyboard can reach: what is drawn, folded sections
     /// excluded. A cursor inside a collapsed section would be a cursor nobody
@@ -104,6 +120,10 @@ struct TaskRows: View {
             selection.reconcile(with: ids)
             vim.reset()
         }
+        #if os(iOS)
+        // Here, outside the lazy `List`, where a destination is honoured.
+        .navigationDestination(item: $pushed) { TaskDetailPage(pushed: $0, list: model) }
+        #endif
     }
 
     private var list: some View {
@@ -189,6 +209,18 @@ struct TaskRows: View {
                     #endif
             }
         }
+        #if os(macOS)
+        // A double-click on a row moves the keyboard into the inspector. Here
+        // rather than as a row's own double-tap gesture, which made every
+        // single click wait to learn whether a second was coming. No menu: each
+        // row carries its own (`rowMenu`).
+        .contextMenu(forSelectionType: EntityRef.self) { _ in
+            EmptyView()
+        } primaryAction: { ids in
+            guard let id = ids.first, let task = model.rows(for: [id]).first else { return }
+            sheets.openDetail(task)
+        }
+        #endif
     }
 
     /// The list's own selection, expressed over the model.
@@ -200,8 +232,31 @@ struct TaskRows: View {
     private var selectionBinding: Binding<Set<EntityRef>> {
         Binding(
             get: { Set(selection.targets) },
-            set: { selection.adopt($0) }
+            set: {
+                selection.adopt($0)
+                sheets.followSelection()
+            }
         )
+    }
+
+    /// A tap on a row on iOS, where the `List` selects nothing outside edit
+    /// mode: it picks the row, and on a phone pushes its page. Single taps
+    /// only — nothing here waits to see whether a second is coming.
+    private func tapped(_ task: TaskItem) {
+        selection.focus(task.id)
+        sheets.followSelection()
+        if pushesDetail { pushed = task }
+    }
+
+    /// Show Details: the inspector with the keyboard in it, or a phone's page.
+    private func showDetails(_ task: TaskItem) {
+        if pushesDetail {
+            pushed = task
+            return
+        }
+        selection.focus(task.id)
+        sheets.followSelection()
+        sheets.openDetail(task)
     }
 
     @ViewBuilder
@@ -242,7 +297,6 @@ struct TaskRows: View {
             isCursor: selection.cursor == task.id,
             isTicked: selection.explicit.contains(task.id),
             complete: { await model.complete(task) },
-            edit: { sheets.editing = task },
             onDrag: day == nil ? nil : { model.upcomingPlanner.beginDrag([task.id]) },
             actions: TaskRowActions(
                 // Read as `disabledUnlessEditable` reads it: no gate is an
@@ -255,6 +309,9 @@ struct TaskRows: View {
             )
         )
         .tag(task.id)
+        #if os(iOS)
+        .onTapGesture { tapped(task) }
+        #endif
         // **Task → Task (reorder).** Dropping a row onto another puts it
         // immediately above that one; a whole ⇧-selected run moves together
         // and keeps its internal order.
@@ -309,7 +366,7 @@ struct TaskRows: View {
     /// the menu teaches the keymap rather than merely duplicating it.
     ///
     /// "Edit…" stays open while the vault locks tasks on this build: the editor
-    /// shows the task and disables its own writes. Every other item writes.
+    /// shows the task and holds its own writes. Every other item writes.
     @ViewBuilder
     private func rowMenu(_ task: TaskItem) -> some View {
         Group {
@@ -320,7 +377,7 @@ struct TaskRows: View {
             }
         }
         .disabledUnlessEditable(.task)
-        Button(labelled(L10n.Tasks.editEllipsis, .openDetail)) { sheets.editing = task }
+        Button(labelled(L10n.Tasks.editEllipsis, .openDetail)) { showDetails(task) }
         Divider()
         Group {
             Button(labelled(L10n.Tasks.deferTomorrow, .deferTask)) { perform(.deferTomorrow, on: task) }

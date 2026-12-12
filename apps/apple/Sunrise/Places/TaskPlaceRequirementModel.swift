@@ -89,4 +89,21 @@ struct TaskPlaceRequirementModel {
     func apply(to edit: inout TaskEdit) {
         if let edited { edit.schedulingConstraints = edited }
     }
+
+    /// The list as edited was just written: start measuring changes from it,
+    /// so a later save that changes no place writes no constraint list.
+    /// Nothing to do when nothing was written, which also keeps a severity
+    /// picked before any place was added.
+    mutating func markSaved() {
+        guard edited != nil else { return }
+        state = placeRequirementNew(constraints: state.constraints)
+    }
+
+    /// The task's constraints changed under the editor: take them, unless
+    /// the user changed the list and it has not been written yet, when the
+    /// list as edited stays and the next save writes it whole.
+    mutating func rebase(onto task: TaskItem) {
+        guard edited == nil else { return }
+        state = placeRequirementNew(constraints: task.schedulingConstraints)
+    }
 }

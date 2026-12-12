@@ -243,6 +243,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Views/ReviewView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/RoutineEditorView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/RoutinesView.swift": PRESENTATION,
+    "apps/apple/Sunrise/Views/TaskEditorDraft.swift": SEAM,
     "apps/apple/Sunrise/Views/TaskEditorView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/TaskListView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/TaskRowView.swift": PRESENTATION,

@@ -46,6 +46,9 @@ struct NoteEditorModelTests {
         #expect(model.blocks[0].kind == .paragraph)
         #expect(!model.isReadOnly)
         #expect(model.isEmpty)
+        // The paragraph to type into is not an edit: saving the task's title
+        // must not also write a cleared body (#1382).
+        #expect(!model.isDirty)
     }
 
     @Test

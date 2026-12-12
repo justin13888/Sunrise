@@ -44,7 +44,15 @@ struct ListCommandTests {
         }
         let selection = ListSelection()
         selection.reconcile(with: list.ordered.map(\.id))
-        return Fixture(list: list, selection: selection, sheets: RowSheets())
+        return Fixture(list: list, selection: selection, sheets: RowSheets(defaults: scratchDefaults()))
+    }
+
+    /// A defaults domain of the test's own, so the inspector's remembered
+    /// state is neither read from nor written to the developer's.
+    private func scratchDefaults() -> UserDefaults {
+        let name = "ListCommandTests.\(UUID().uuidString)"
+        UserDefaults.standard.removePersistentDomain(forName: name)
+        return UserDefaults(suiteName: name) ?? .standard
     }
 
     /// Nothing under the cursor means the press was not ours, so it can fall
@@ -127,7 +135,112 @@ struct ListCommandTests {
                 escapes: ListEscapes()
             )
         )
-        #expect(scene.sheets.editing?.id == expected)
+        #expect(scene.sheets.detailRequest?.task == expected)
+        await vault.bridge.shutdown()
+    }
+
+    /// `Return` with the inspector shut opens it: the keyboard has to have
+    /// somewhere to go.
+    @Test
+    func returnOpensAClosedInspector() async throws {
+        let vault = try await TestVault()
+        let scene = await fixture(vault.bridge)
+        scene.sheets.showsInspector = false
+        scene.selection.move(.down)
+
+        _ = ListCommand.perform(
+            .openDetail,
+            list: scene.list,
+            selection: scene.selection,
+            sheets: scene.sheets,
+            escapes: ListEscapes()
+        )
+        #expect(scene.sheets.showsInspector)
+        await vault.bridge.shutdown()
+    }
+
+    /// The inspector shows the row under the cursor, and follows it.
+    @Test
+    func theInspectorFollowsTheCursor() async throws {
+        let vault = try await TestVault()
+        let scene = await fixture(vault.bridge)
+        #expect(scene.sheets.subject(in: scene.list, cursor: scene.selection.cursor) == nil)
+
+        for action in [AppAction.moveDown, .moveDown] {
+            _ = ListCommand.perform(
+                action,
+                list: scene.list,
+                selection: scene.selection,
+                sheets: scene.sheets,
+                escapes: ListEscapes()
+            )
+        }
+        let cursor = try #require(scene.selection.cursor)
+        #expect(scene.sheets.subject(in: scene.list, cursor: cursor)?.id == cursor)
+        #expect(cursor == scene.list.ordered[1].id)
+        await vault.bridge.shutdown()
+    }
+
+    /// A link's task stays in the inspector until the user picks a row, and
+    /// a key that moves the cursor is picking one.
+    @Test
+    func aRevealedTaskStaysUntilTheCursorMoves() async throws {
+        let vault = try await TestVault()
+        let scene = await fixture(vault.bridge)
+        let revealed = scene.list.ordered[2]
+        scene.selection.move(.down)
+
+        scene.sheets.reveal(revealed, selection: scene.selection)
+        #expect(scene.selection.cursor == revealed.id, "its row is the cursor")
+        #expect(scene.sheets.subject(in: scene.list, cursor: scene.selection.cursor)?.id == revealed.id)
+        #expect(scene.sheets.detailRequest?.task == revealed.id)
+        #expect(scene.sheets.presented == nil)
+
+        _ = ListCommand.perform(
+            .moveDown,
+            list: scene.list,
+            selection: scene.selection,
+            sheets: scene.sheets,
+            escapes: ListEscapes()
+        )
+        let cursor = scene.selection.cursor
+        #expect(scene.sheets.subject(in: scene.list, cursor: cursor)?.id == cursor)
+        #expect(scene.sheets.detailRequest == nil, "a request for the old row is void")
+        await vault.bridge.shutdown()
+    }
+
+    /// A request is answered once, and only the request it was is cleared.
+    @Test
+    func aDetailRequestIsTakenOnce() async throws {
+        let vault = try await TestVault()
+        let scene = await fixture(vault.bridge)
+        let task = scene.list.ordered[0]
+
+        scene.sheets.openDetail(task)
+        let first = try #require(scene.sheets.detailRequest)
+        scene.sheets.openDetail(task)
+        let second = try #require(scene.sheets.detailRequest)
+        #expect(first != second, "asking twice asks twice")
+
+        scene.sheets.detailRequestTaken(first)
+        #expect(scene.sheets.detailRequest == second, "a stale answer clears nothing")
+        scene.sheets.detailRequestTaken(second)
+        #expect(scene.sheets.detailRequest == nil)
+        await vault.bridge.shutdown()
+    }
+
+    /// A phone has no inspector: a link's task is presented over the tabs,
+    /// and nothing is pinned for a panel that is not there.
+    @Test
+    func aRevealWithNoInspectorPresentsTheTask() async throws {
+        let vault = try await TestVault()
+        let scene = await fixture(vault.bridge)
+        let task = scene.list.ordered[1]
+
+        scene.sheets.reveal(task, selection: scene.selection, beside: false)
+        #expect(scene.sheets.presented?.id == task.id)
+        #expect(scene.sheets.detailRequest == nil)
+        #expect(scene.sheets.subject(in: scene.list, cursor: scene.selection.cursor) == nil)
         await vault.bridge.shutdown()
     }
 
@@ -282,6 +395,39 @@ struct ListCommandTests {
 
         #expect(today.ordered.map(\.id) == today.groups.flatMap(\.tasks).map(\.id))
         await vault.bridge.shutdown()
+    }
+}
+
+/// The inspector's open state and width outlive the window.
+@MainActor
+struct InspectorPreferenceTests {
+    @Test
+    func theInspectorRemembersWhetherItIsOpenAndHowWide() throws {
+        let name = "InspectorPreferenceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { UserDefaults.standard.removePersistentDomain(forName: name) }
+
+        let first = RowSheets(defaults: defaults)
+        #expect(first.showsInspector, "open until someone closes it")
+        #expect(first.inspectorWidth == RowSheets.defaultInspectorWidth)
+
+        first.toggleInspector()
+        first.inspectorWidth = 412
+        let second = RowSheets(defaults: defaults)
+        #expect(!second.showsInspector)
+        #expect(second.inspectorWidth == 412)
+    }
+
+    /// `docs/08-features/keyboard.md`'s inspector rows: ⌘⌥I shows or hides
+    /// it from anywhere, and ⌘↓ on a row moves the keyboard into it as
+    /// Return does.
+    @Test
+    func theInspectorKeysAreTheOnesTheSpecStates() {
+        #expect(
+            Keymap.action(for: KeyChord("i", [.command, .option]), scope: .application) == .toggleInspector
+        )
+        #expect(Keymap.action(for: KeyChord(.downArrow, [.command]), scope: .list) == .openDetail)
+        #expect(CommandMenus.go.contains(.toggleInspector), "the View menu carries it")
     }
 }
 

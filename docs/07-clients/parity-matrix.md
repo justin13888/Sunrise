@@ -195,7 +195,7 @@ around it is recorded in the cells below and in
 | Menu bar | met | `MenuBarExtra` with real Today / Inbox / sync data off the change feed |
 | Lock screen / home screen widget (Notification Centre) | unmet | Built but never observed. `SunriseWidgets` is embedded under `Contents/PlugIns` and draws the snapshot `WidgetPublisher` writes from `Query::Today`, as on iOS. A Mac loads only a sandboxed widget whose App Group it has granted, and no build this repository makes has the team that grant is keyed to (`DEVELOPMENT_TEAM: ""`; `mise run macos-app` builds with `CODE_SIGNING_ALLOWED=NO`). So no one has watched the widget appear in the gallery. Measuring it on a Developer ID build is [#1116](https://github.com/justin13888/Sunrise/issues/1116) |
 | OS automation (App Intents) | met | eight intents (capture, complete, defer, today, inbox, stream summary, start and end focus) + `AppShortcutsProvider` + `TaskEntity` and `StreamEntity` queries; `IntentVault` counted lease |
-| Mouse | met | standard AppKit/SwiftUI controls, plus double-click-to-open and context menus |
+| Mouse | met | standard AppKit/SwiftUI controls; a click selects a task and the task inspector beside the list follows it, a double-click moves the keyboard into the inspector, and context menus |
 | First-run pairing | met | `OnboardingView` "Pair with that device", and the same route out of `LockedView` |
 
 **iCal import / export** on macOS is `SunriseCore::import_ical` /
@@ -281,7 +281,7 @@ actually reach on a phone.
 
 | Capability | Verdict | Reached from |
 |---|---|---|
-| Read/write tasks | met | Today tab (`iOS/VaultTabs.swift:69-71`) → the shared `TaskListView` (`:149-166`); the row menu's **Edit…** (`TaskListView.swift:217`) opens the Mac's own `TaskEditorView`; swipe actions for Delete and Tomorrow (`:199-203`) |
+| Read/write tasks | met | Today tab (`iOS/VaultTabs.swift:69-71`) → the shared `TaskListView` (`:149-166`); tapping a row pushes the Mac's own `TaskEditorView` as a page on iPhone, and shows it in the task inspector beside the list on iPad (`Views/TaskInspector.swift`); swipe actions for Delete and Tomorrow (`:199-203`) |
 | Streams, contexts, routines | met | Browse tab → `BrowseSidebar`: the toolbar's **Add** menu, which is where iOS puts what the Mac draws as a bottom bar (`:100-113`) → `StreamEditorView` / `ContextEditorView` (`:122-135`), and per-row Edit / Pause / Archive / Delete on a stream (`:268-285`) and on a context (`:311-318`). More → Routines → `RoutinesView`'s **New routine** (`:44`) |
 | Upcoming | met *(no context filter)* | Browse → **Upcoming** (`iOS/TabRoute.swift` pushes it onto Browse) → the shared `TaskListView`, the Mac's screen: the days, the no-date lane and the span chips, drawn in a `ScrollView` stack (`UpcomingStack`) rather than the Mac's `List`. That is because an iOS `List` offers a drag that one of its own rows started to no drop target inside it ([#1234](https://github.com/justin13888/Sunrise/issues/1234)). A task long-pressed and dragged onto a day or the no-date lane is previewed on that heading while it hovers and committed on drop as one undo step, through the Mac's `UpcomingPlanner`. `SunriseiOSUITests/UpcomingUITests` reaches Upcoming from Browse, drags a task from tomorrow onto a later day, finds it there, and undoes it back in one step. The hover preview is not observable from XCUITest, so `UpcomingTests` asserts it against a real vault. The rows carry no swipe actions, which only a `List` row has; Defer and Delete are in each row's context menu. Same narrowness as the Mac's row: no context filter |
 | Today / Inbox / Stream views | met | Today is a tab root (`VaultTabs.swift:69-71`); the Inbox, a stream and a context push onto Browse instead, so the list they came from stays behind them (`iOS/TabRoute.swift:97-98`) |
@@ -311,7 +311,7 @@ actually reach on a phone.
 is unbuilt: `apps/apple` contains no `WatchConnectivity` and `project.yml`
 declares no watch extension target. *Mouse* is met by inheritance rather than
 by intent — an iPad with a pointer gets the shared controls, the row's
-double-click-to-open (`TaskRowView.swift:69`) and the context menus, none of
+tap-to-select with the task inspector following the selection (`Views/TaskInspector.swift`) and the context menus, none of
 which were written for a pointer. *Print / PDF export* is **met** on iOS: a
 **Print…** button on Today and every pushed task list, and ⌘P, hand the shared
 document to `UIPrintInteractionController` (`iOS/PrintController.swift`). The

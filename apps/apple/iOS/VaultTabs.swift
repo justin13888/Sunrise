@@ -314,14 +314,13 @@ struct VaultTabs: View {
         }
     }
 
-    /// Show the entity a link named, not merely the screen it lives on: a
-    /// task opens its editor, the one surface that shows it whether or not
-    /// the list underneath holds it. A block needs none, because
-    /// ``VaultModels/reveal(_:)`` has already moved the grid onto its day.
+    /// Show the entity a link named, not merely the screen it lives on: a task
+    /// in the inspector, or over the tabs on a phone (``RowSheets/reveal(_:selection:beside:)``).
+    /// A block needs neither: ``VaultModels/reveal(_:)`` has moved the grid onto its day.
     private func reveal(_ entity: EntityRef) {
         Task {
             guard case let .task(item)? = await models.reveal(entity) else { return }
-            sheets.editing = item
+            sheets.reveal(item, selection: rows, beside: sizeClass != .compact)
         }
     }
 
@@ -342,6 +341,7 @@ struct VaultTabs: View {
     }
 
     @FocusState private var pane: PaneFocus?
+    @Environment(\.horizontalSizeClass) private var sizeClass
 }
 
 // The rest of the shell: how it routes, what its toolbars offer, and the
@@ -380,6 +380,7 @@ extension VaultTabs {
             tab = .search
             pane = .search
         case .importCalendar: importingIcal = true
+        case .toggleInspector: sheets.toggleInspector()
         default: return false
         }
         return true

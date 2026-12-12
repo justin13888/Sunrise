@@ -14,19 +14,115 @@ struct TaskBatch: Identifiable {
     }
 }
 
-/// The sheets a row action is waiting on.
+/// A request to put the keyboard in the task inspector: `Return`, `⌘↓`, a
+/// double-click, a context menu's Show Details.
+///
+/// Identified by its own token, so asking twice for the same task asks twice.
+struct DetailRequest: Identifiable, Equatable {
+    let id = UUID()
+    /// The task the request is about. The editor showing another task leaves
+    /// it alone.
+    let task: EntityRef
+}
+
+/// The sheets a row action is waiting on, and the task inspector beside the
+/// list.
 ///
 /// Owned by the window rather than by the list, because the command palette can
 /// ask for "Schedule…" too — and a second copy of that sheet living inside the
-/// list would mean the palette opened nothing.
+/// list would mean the palette opened nothing. The inspector is here for the
+/// same reason: ⌘⌥I is a menu item, and the menu is not inside the list.
 @MainActor
 @Observable
 final class RowSheets {
-    var editing: TaskItem?
     var scheduling: TaskBatch?
     var moving: TaskBatch?
 
-    init() {}
+    /// Whether the inspector is open beside the list (macOS, and an iPad at
+    /// regular width). Kept across launches: someone who closed it wants the
+    /// room, and someone who opened it wants it back.
+    var showsInspector: Bool {
+        didSet { defaults.set(showsInspector, forKey: Self.showsInspectorKey) }
+    }
+
+    /// The inspector's width, as the user last dragged it.
+    var inspectorWidth: Double {
+        didSet { defaults.set(inspectorWidth, forKey: Self.inspectorWidthKey) }
+    }
+
+    /// A task a link named, shown in the inspector until the user picks a
+    /// row: the task need not be in the list on screen.
+    private(set) var pinned: TaskItem?
+
+    /// The last unanswered request to move focus into the inspector.
+    private(set) var detailRequest: DetailRequest?
+
+    /// A task a link opened on a phone, which has no inspector: shown over
+    /// whichever tab is up, since a push onto another tab's stack would be a
+    /// page nobody sees.
+    var presented: TaskItem?
+
+    static let showsInspectorKey = "inspector.shown"
+    static let inspectorWidthKey = "inspector.width"
+    /// What the inspector opens at before anyone has dragged it.
+    static let defaultInspectorWidth = 340.0
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        showsInspector = defaults.object(forKey: Self.showsInspectorKey) as? Bool ?? true
+        let width = defaults.double(forKey: Self.inspectorWidthKey)
+        inspectorWidth = width > 0 ? width : Self.defaultInspectorWidth
+    }
+
+    /// ⌘⌥I and the toolbar button.
+    func toggleInspector() {
+        showsInspector.toggle()
+    }
+
+    /// Open the inspector on `task` and ask for the keyboard to follow.
+    func openDetail(_ task: TaskItem) {
+        showsInspector = true
+        detailRequest = DetailRequest(task: task.id)
+    }
+
+    /// A link named `task`. `beside` says whether there is an inspector to
+    /// show it in: there, it is pinned whether or not the list holds it, and
+    /// its row (when it has one) becomes the cursor. A phone has none, and
+    /// the link may land on any tab, so it is presented over whichever is up.
+    func reveal(_ task: TaskItem, selection: ListSelection, beside: Bool = true) {
+        guard beside else {
+            presented = task
+            return
+        }
+        selection.focus(task.id)
+        pinned = task
+        openDetail(task)
+    }
+
+    /// The user picked a row, by click or by key: the inspector follows the
+    /// selection again, and a request for the old row is void.
+    func followSelection() {
+        pinned = nil
+        detailRequest = nil
+    }
+
+    /// The editor took the keyboard; the request is answered.
+    func detailRequestTaken(_ request: DetailRequest) {
+        if detailRequest == request { detailRequest = nil }
+    }
+
+    /// What the inspector shows: a pinned task, else the row under the
+    /// cursor. The list's copy wins over the pin's, because the list follows
+    /// the change feed and the pin is what the link read once.
+    func subject(in list: TaskListModel, cursor: EntityRef?) -> TaskItem? {
+        if let pinned {
+            return list.rows(for: [pinned.id]).first ?? pinned
+        }
+        guard let cursor else { return nil }
+        return list.rows(for: [cursor]).first
+    }
 }
 
 /// The requests a list cannot grant itself.
@@ -64,7 +160,11 @@ enum ListCommand {
         sheets: RowSheets,
         escapes: ListEscapes
     ) -> Bool {
-        if moveCursor(action, selection: selection) { return true }
+        if moveCursor(action, selection: selection) {
+            // Esc keeps the row it is on, so the inspector keeps what it shows.
+            if action != .closeDetail { sheets.followSelection() }
+            return true
+        }
         let targets = list.rows(for: selection.targets)
         if openSheet(action, targets: targets, sheets: sheets) { return true }
         if write(action, list: list, targets: targets, escapes: escapes) { return true }
@@ -96,7 +196,9 @@ enum ListCommand {
     ) -> Bool {
         guard let batch = TaskBatch(targets) else { return false }
         switch action {
-        case .openDetail: sheets.editing = batch.tasks.first
+        // The cursor's row, which is the one the inspector already shows:
+        // this moves the keyboard into it, opening it first if it was shut.
+        case .openDetail: sheets.openDetail(batch.tasks[0])
         case .schedule: sheets.scheduling = batch
         case .moveToStream: sheets.moving = batch
         default: return false

@@ -231,15 +231,16 @@ struct VaultWindow: View {
             }
         }
         // …and which *thing* on that screen. Taken separately because it is a
-        // read: the sidebar moves now, and the entity's own editor opens when
-        // the vault has answered. A block needs no second surface — by then
-        // `reveal` has moved the grid onto its day, which is where it is.
+        // read: the sidebar moves now, and the task shows in the inspector
+        // when the vault has answered, whether or not the list holds it. A
+        // block needs no second surface — by then `reveal` has moved the grid
+        // onto its day, which is where it is.
         .onChange(of: surfaces.pendingReveal) { _, entity in
             guard let entity else { return }
             surfaces.revealTaken()
             Task {
                 guard case let .task(item)? = await models.reveal(entity) else { return }
-                sheets.editing = item
+                sheets.reveal(item, selection: rows)
             }
         }
         // Settings that change what the OS is holding: a new quiet window, a
@@ -467,6 +468,8 @@ extension VaultWindow {
         // From the palette; the menu items reach these as deep links.
         case .morningSummary: selection = .morning
         case .endOfDay: selection = .evening
+        // ⌘⌥I: the panel beside the list, which stays on the same screen.
+        case .toggleInspector: sheets.toggleInspector()
         default: return false
         }
         return true

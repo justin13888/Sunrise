@@ -115,8 +115,9 @@ Defaults follow platform conventions.
 | Move to Stream | `M` | same | same |
 | Focus mode | `F` | same | same |
 | Up/Down in list | `↑/↓` or `j/k` | same | same |
-| Open detail | `Enter` or `→` | same | same |
+| Open detail | `Enter`, `→` or `Cmd+↓` | same | same |
 | Close detail | `Esc` or `←` | same | same |
+| Show or hide the task inspector | `Cmd+Opt+I` | — | — |
 | Multi-select toggle | `Space` | same | same |
 | Multi-select range | `Shift+↑/↓` | same | same |
 | Undo | `Cmd+Z` | `Ctrl+Z` | `Ctrl+Z` |
