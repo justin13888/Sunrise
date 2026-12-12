@@ -133,6 +133,17 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "sunrise-server.dataClaim" . }}
+        {{- if .Values.backup.enabled }}
+        # Declared here, mounted by no container: the relay's pod is the
+        # backup claim's first consumer. Under a `WaitForFirstConsumer`
+        # StorageClass (kind, and most cloud defaults) the claim otherwise
+        # stays Pending until the first nightly run, and `helm install
+        # --wait` fails on it; this also binds it in the relay's zone, where
+        # the backup job is pinned.
+        - name: backup
+          persistentVolumeClaim:
+            claimName: {{ include "sunrise-server.backupClaim" . }}
+        {{- end }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

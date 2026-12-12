@@ -316,6 +316,20 @@ def rendered_properties(c: Checks) -> None:
         ],
         ["RollingUpdate"],
     )
+    # The relay's pod consumes the backup claim, so a WaitForFirstConsumer
+    # StorageClass binds it at install and `helm install --wait` returns.
+    c.expect(
+        "backup: the relay's pod binds the backup claim, mounted by no container",
+        deployment,
+        ["- name: backup\n          persistentVolumeClaim:\n            claimName: t-sunrise-server-backup"],
+        ["mountPath: /backup"],
+    )
+    c.expect(
+        "no backup: the relay's pod names no backup claim",
+        c.render(REQUIRED, "deployment.yaml"),
+        [],
+        ["t-sunrise-server-backup"],
+    )
     c.expect(
         "pod: uid 10001, fsGroup, read-only root, no capabilities, /tmp",
         deployment,
