@@ -282,6 +282,15 @@ targets:
         # separate products, each with its own binary.
         PRODUCT_MODULE_NAME: Sunrise
         GENERATE_INFOPLIST_FILE: YES
+        # The name under the icon is "Sunrise" on both apps; the App Store
+        # listing is "Sunrise Productivity", which is App Store Connect's, not
+        # the bundle's.
+        INFOPLIST_KEY_CFBundleDisplayName: Sunrise
+        # `Sunrise/Assets.xcassets`, written by `tools/app-icon/generate.sh`
+        # (#1381) and compiled into both apps through the `Sunrise` source
+        # path. The accent colour is the design tokens' `accent`.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         # No App Sandbox (ADR-0031). The hardened runtime is a different
@@ -507,6 +516,10 @@ targets:
         # imports.
         PRODUCT_MODULE_NAME: Sunrise
         GENERATE_INFOPLIST_FILE: YES
+        # The same display name and catalog as the macOS target.
+        INFOPLIST_KEY_CFBundleDisplayName: Sunrise
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         # Portrait plus both landscapes on iPad, portrait-first on iPhone. The
         # calendar grid and the split shell are the two screens that earn
