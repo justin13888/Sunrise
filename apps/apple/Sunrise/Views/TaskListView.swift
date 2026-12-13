@@ -253,9 +253,10 @@ struct TaskRows: View {
     /// A tap on a row on iOS, where the `List` selects nothing outside edit
     /// mode: it picks the row, and on a phone pushes its page. Single taps
     /// only — nothing here waits to see whether a second is coming. Also a
-    /// click on Upcoming's grid, which is not a `List` either.
+    /// click on Upcoming's grid, which is not a `List` either, so Command and
+    /// Shift are read here as a `List` reads them.
     func tapped(_ task: TaskItem) {
-        selection.focus(task.id)
+        selection.click(task.id, .current)
         sheets.followSelection()
         if pushesDetail { pushed = task }
     }

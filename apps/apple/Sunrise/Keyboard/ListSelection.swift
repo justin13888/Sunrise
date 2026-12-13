@@ -12,6 +12,17 @@ enum SelectionEdge: Hashable, Sendable {
     case last
 }
 
+/// What a click on a row means, by the modifier held: what a `List` reads
+/// from a click, for rows drawn outside one.
+enum SelectionClick: Hashable, Sendable {
+    /// Just this row.
+    case plain
+    /// Command: add the row to the selection, or take it out.
+    case toggle
+    /// Shift: the rows from the anchor to this one.
+    case range
+}
+
 /// The keyboard's place in a list of tasks.
 ///
 /// Three pieces of state, and keeping them apart is the whole design:
@@ -164,6 +175,38 @@ final class ListSelection {
         cursor = id
         explicit = []
         anchor = id
+    }
+
+    /// A click on a row drawn outside a `List`, read as a `List` reads it: a
+    /// plain click focuses the row, Command ticks or unticks it and keeps the
+    /// rest, and Shift selects the range from the anchor to it.
+    ///
+    /// The first Command-click keeps the row the cursor was on, which drew
+    /// as selected, so it adds to that selection rather than replacing it.
+    func click(_ id: EntityRef, _ kind: SelectionClick) {
+        guard ids.contains(id) else { return }
+        switch kind {
+        case .plain:
+            focus(id)
+        case .toggle:
+            if explicit.isEmpty, let cursor, cursor != id { explicit.insert(cursor) }
+            if explicit.contains(id) {
+                explicit.remove(id)
+            } else {
+                explicit.insert(id)
+            }
+            cursor = id
+            anchor = id
+        case .range:
+            let anchorID = anchor ?? cursor ?? id
+            guard let start = ids.firstIndex(of: anchorID), let end = ids.firstIndex(of: id) else {
+                focus(id)
+                return
+            }
+            anchor = anchorID
+            cursor = id
+            explicit = Set(ids[min(start, end)...max(start, end)])
+        }
     }
 
     /// Adopt a selection made by the list itself — a click, a shift-click, a

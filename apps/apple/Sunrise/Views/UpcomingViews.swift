@@ -300,6 +300,20 @@ extension View {
     }
 }
 
+extension SelectionClick {
+    /// What the click being handled means, by the modifier held with it:
+    /// Command and Shift on a Mac, as a `List` reads them. A tap on iOS is
+    /// always plain.
+    @MainActor static var current: SelectionClick {
+        #if os(macOS)
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) { return .toggle }
+        if flags.contains(.shift) { return .range }
+        #endif
+        return .plain
+    }
+}
+
 /// A click that selects, where no `List` selects for it: the rows of
 /// Upcoming's Unplanned section, drawn above the grid on a Mac.
 struct SelectOnClick: ViewModifier {
