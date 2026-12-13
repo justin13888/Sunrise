@@ -78,10 +78,12 @@ sunrise-crypto-test-vectors = { path = "../crates/sunrise-crypto-test-vectors" }
 # IANA zone resolve identically here and in the shipped binaries.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 
-# `OidcVerifier::verify` is `async` behind `async_trait`. A single-threaded
-# block-on is all the `oauth_state` target needs; spinning up a tokio runtime
-# per iteration would dominate the measurement.
-futures-executor = { version = "0.3", default-features = false, features = ["std"] }
+# `OidcVerifier::verify` is `async` behind `async_trait`, and its key-set
+# refresh runs under `tokio::time::timeout` (#1371), which panics outside a
+# Tokio runtime that has a time driver (#1419). So the `oauth_state` target
+# runs on one current-thread runtime with time enabled, built once and reused,
+# because building a runtime for every input would dominate the measurement.
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
 async-trait = { version = "0.1", default-features = false }
 
 # Fuzz targets are `bin`s. `test` and `bench` are off on every one: they have

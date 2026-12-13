@@ -2035,7 +2035,6 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "ciborium",
- "futures-executor",
  "jiff",
  "libfuzzer-sys",
  "sunrise-cbor",
@@ -2049,6 +2048,7 @@ dependencies = [
  "sunrise-server",
  "sunrise-storage",
  "sunrise-wire-protocol",
+ "tokio",
 ]
 
 [[package]]
