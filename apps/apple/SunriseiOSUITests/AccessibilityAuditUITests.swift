@@ -118,6 +118,8 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         createVault()
         capture("Write report ^tomorrow", listedHere: false)
         dismissKeyboard()
+        // One grid's findings do not hide the next grid's.
+        continueAfterFailure = true
         // ⌘3 is Upcoming, as on the Mac.
         app.typeKey("3", modifierFlags: .command)
         let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]
