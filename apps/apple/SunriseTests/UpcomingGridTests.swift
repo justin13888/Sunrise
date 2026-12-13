@@ -205,7 +205,8 @@ struct UpcomingGridTests {
     /// under the 4th's planner day. The week grid's columns are civil days,
     /// so that task and block are drawn in the 5th's hours, not dropped from
     /// the 4th's; a block listed under both days is drawn once a column; and
-    /// a task past the last column's midnight goes in its day's strip.
+    /// a task or block past the last column's midnight goes in its day's
+    /// strip.
     @Test
     func theWeekGridDrawsAPlannerDaysSmallHoursInTheNextColumn() {
         let early = task("early", at: at(30))
@@ -213,6 +214,7 @@ struct UpcomingGridTests {
         let late = task("late", at: at(50))
         let night = block("night", at(30), at(30, 30))
         let straddle = block("straddle", at(30, 30), at(31, 30))
+        let dawn = block("dawn", at(49), at(49, 30))
         let fourth = UpcomingSection(
             date: "2026-03-04",
             startMs: at(7),
@@ -222,7 +224,7 @@ struct UpcomingGridTests {
         let fifth = UpcomingSection(
             date: "2026-03-05",
             startMs: at(31),
-            blocks: [straddle],
+            blocks: [dawn, straddle],
             rows: [UpcomingRow(task: late, mark: .planned)]
         )
         let days = [fourth, fifth]
@@ -236,6 +238,12 @@ struct UpcomingGridTests {
         #expect(columns[1].blocks.map(\.block.id) == ["blk_night", "blk_straddle"], "each block once")
         #expect(columns[0].unreached.isEmpty)
         #expect(columns[1].unreached.map(\.id) == ["tsk_late"], "past the grid's hours, kept in the strip")
+        #expect(columns[0].unreachedBlocks.isEmpty)
+        #expect(
+            columns[1].unreachedBlocks.map(\.block.id) == ["blk_dawn"],
+            "a block past the grid's hours is kept in its day's strip"
+        )
+        #expect(columns[1].unreachedCount == 2, "the strip is sized for both")
         let hours = columns[1]
         let drawn = BlockLayout.placeEvents(hours.events, fromMs: hours.fromMs, toMs: hours.toMs)
         #expect(drawn.map(\.task.id) == ["tsk_early"], "the column's clamp keeps it")

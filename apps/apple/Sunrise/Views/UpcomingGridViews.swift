@@ -138,7 +138,7 @@ private struct UpcomingWeekGrid: View {
     var body: some View {
         let plans = days.map { UpcomingLayout.plan(of: $0, timeZone: timeZone) }
         let columns = UpcomingLayout.weekColumns(of: days, plans: plans, timeZone: timeZone)
-        let lines = max(1, zip(plans, columns).map { $0.allDay.count + $1.unreached.count }.max() ?? 0)
+        let lines = max(1, zip(plans, columns).map { $0.allDay.count + $1.unreachedCount }.max() ?? 0)
         let stripHeight = CGFloat(lines) * (max(stripLine, UpcomingTaskChip.minHeight) + 2) + 4
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .trailing, spacing: 0) {
@@ -179,6 +179,13 @@ private struct UpcomingWeekGrid: View {
                         date: day.date,
                         chips: chips
                     )
+                }
+                ForEach(hours.unreachedBlocks, id: \.gridKey) { row in
+                    UpcomingBlockEvent(row: row, timeZone: timeZone, span: UpcomingClock.span(
+                        fromMs: timeValueMs(value: row.block.startsAt, tz: timeZone),
+                        toMs: timeValueMs(value: row.block.endsAt, tz: timeZone),
+                        timeZone: timeZone
+                    ))
                 }
                 ForEach(hours.unreached) { event in
                     UpcomingTaskChip(
