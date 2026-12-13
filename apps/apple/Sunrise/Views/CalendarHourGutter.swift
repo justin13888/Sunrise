@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// The rule at each hour of a day column, as tall as the grid's hour. Shared
+/// by the calendar's day columns and Upcoming's week grid, so the two grids
+/// rule their hours alike.
+struct HourLines: View {
+    @Environment(\.calendarMetrics) private var metrics
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<24, id: \.self) { _ in
+                Divider()
+                Spacer(minLength: 0).frame(height: metrics.hourHeight - 1)
+            }
+        }
+        // Rules, not content: the gutter's labels say which hour each is.
+        .accessibilityHidden(true)
+    }
+}
+
 /// Times down the left-hand side.
 struct HourGutter: View {
     let timeZone: String
