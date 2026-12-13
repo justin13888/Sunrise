@@ -37,7 +37,7 @@
 
 #![no_main]
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
 use libfuzzer_sys::fuzz_target;
@@ -46,6 +46,18 @@ use sunrise_server::{AuthError, Clock, OidcConfig, OidcVerifier, TokenVerifier};
 
 const ISSUER: &str = "https://issuer.example";
 const AUDIENCE: &str = "sunrise-fuzz";
+
+/// The runtime every input runs on. The verifier bounds its key-set refresh
+/// with `tokio::time::timeout`, which needs a Tokio runtime that has a time
+/// driver and panics without one (#1419), so a plain executor cannot drive
+/// it. The runtime is built once rather than for every input, because building
+/// it would cost more than the verification under test.
+static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a current-thread Tokio runtime with a time driver builds")
+});
 
 /// A clock that does not move. Wall time would make a crash irreproducible:
 /// the same token is expired on one run and live on the next, and the artifact
@@ -103,7 +115,7 @@ fuzz_target!(|data: &[u8]| {
         Arc::new(FrozenClock),
     );
 
-    let outcome = futures_executor::block_on(verifier.verify(bearer));
+    let outcome = RUNTIME.block_on(verifier.verify(bearer));
     assert!(
         outcome.is_err(),
         "the verifier accepted a token no key in this corpus could have signed: {outcome:?}"

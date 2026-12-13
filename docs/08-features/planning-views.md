@@ -38,6 +38,9 @@ Composition, in order:
    ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)). Folded by default,
    with a count badge, and a link to **Needs decision**.
 
+Above them, the pinned **Unplanned** section (§Unplanned) lists the open
+tasks that carry no date at all.
+
 Today is **computed**, not edited directly. Pulling a task into Today sets its
 `planned_at` to today, and capture into Today's own bar gives an otherwise
 undated line `planned_at = today` so the row appears where it was typed
@@ -106,13 +109,18 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
 > On macOS and iOS, `TaskListKind.upcoming(span:)`
 > (`apps/apple/Sunrise/Browse/Destination.swift`) is a sidebar entry, a
 > Browse entry on the phone, and ⌘3. `TaskListView` draws the report's days
-> and no-date groups in the order they arrive (`UpcomingLayout`, in
+> in the order they arrive (`UpcomingLayout`, in
 > `apps/apple/Sunrise/Tasks/UpcomingPlanner.swift`), with every day kept so
 > it can be dropped on, a deadline row badged Due or Target, and the 7 / 14 /
-> 30 chips writing `views.upcoming.span_days` for this device. A task dragged
-> onto a day's heading or row sends `BulkDefer { to: day, place: false }`,
-> and into the no-date lane `Unschedule { keep: Nothing }`, to `plan_preview`
-> while it hovers; the heading shows the plan's summary, and the drop commits
+> 30 chips writing `views.upcoming.span_days` for this device. The Apple app
+> does not draw the report's per-stream no-date lane: the pinned Unplanned
+> section (§Unplanned) takes its place above the days, so an undated task is
+> listed once. A task with no plan whose only deadline falls past the span is
+> not unplanned, so Upcoming lists it nowhere; Today lists it once that
+> deadline arrives. A task dragged onto a day's heading or row sends
+> `BulkDefer { to: day, place: false }`, and onto the Unplanned heading or
+> its rows `Unschedule { keep: Nothing }`, to `plan_preview` while it
+> hovers; the heading shows the plan's summary, and the drop commits
 > that diff as one undo step (`UpcomingPlanner`). A hover cannot read a
 > drag's payload, so the row records what it lends when the drag starts. On
 > the phone that drag is unverified: no drop target inside the list receives
@@ -122,11 +130,52 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
 > today), Return commits and Esc cancels. A drop whose diff went stale is
 > previewed once more and committed if it moves the same tasks the same way;
 > a changed plan waits for Move or Cancel, and a refused one says so and
-> writes nothing. Upcoming has no capture bar: a line dated past the span, or
-> undated past the no-date lane's cap, would be written and not drawn, so ⌘N
-> opens the capture panel. "Save this view…" saves it as an `upcoming` saved
-> view (§Saved views). Not built on Apple: the context filter (the client
-> sends none).
+> writes nothing. Upcoming has no capture bar: a line dated past the span
+> would be written and drawn on no day, so ⌘N opens the capture panel.
+> "Save this view…" saves it as an `upcoming` saved view (§Saved views). Not
+> built on Apple: the context filter (the client sends none).
+
+## Unplanned
+
+Open tasks with no `planned_at`, no `target_at` and no `hard_due_at`: the
+tasks no dated view lists, so they never slip
+([#1386](https://github.com/justin13888/Sunrise/issues/1386)).
+
+- **Membership:** open (todo or in progress), not archived, not deleted, and
+  carrying no date of any kind, whatever its Stream and whether or not it was
+  triaged.
+- **Order:** newest first, by `created_at` then id, both descending.
+- **Pinned section:** Today and Upcoming pin a collapsible **Unplanned**
+  section above their rows: the newest five, then "Show all N tasks", which
+  lists the rest in place, and "Show fewer" after it. Its heading carries the
+  count and folds the section. Nothing is drawn while no task is unplanned.
+- **Sidebar:** an **Unplanned** row after Upcoming, badged with the count,
+  opens the whole list. Capture there writes an undated line, which lands in
+  it.
+- **Not the `is:unplanned` search filter.** That operator
+  ([`search.md`](./search.md) §Operators) means no `planned_at` only, so it
+  also matches a task with a deadline and no plan. The search
+  `is:unplanned -has:deadline` applies the lane's date rule. The two keep
+  their own meanings: the filter answers "what has no plan", and the lane
+  "what no dated view lists".
+
+> **Today's build** has it as `Query::Unplanned { limit, contexts }`
+> (`crates/sunrise-core/src/engine/query.rs#query_unplanned`), returning the
+> total beside the first `limit` tasks (`None` is all, `Some(0)` the count
+> alone). `contexts` is the OR-filter Today applies. The seam carries it as
+> `CoreQuery.unplanned` / `UnplannedReport`.
+>
+> On macOS and iOS, `TaskListModel` reads the section with every refresh of
+> Today or Upcoming (`apps/apple/Sunrise/Tasks/UnplannedLane.swift`); a Today
+> filtered by contexts passes them, Upcoming passes none, and the Focus filter
+> does not narrow it. The fold is one device-local default for both lists
+> (`views.unplanned.folded`), and a folded section's rows leave the keyboard
+> order too. In Upcoming the heading and its rows are the drop target that
+> clears a task's plan, with the plan's summary while a drag hovers. The
+> sidebar row is `TaskListKind.unplanned`, pushed on Browse on the phone; it
+> is not reorderable, and it cannot be saved as a view yet
+> ([#1416](https://github.com/justin13888/Sunrise/issues/1416)). The CLI has no
+> command for it.
 
 ## Needs decision (triage)
 

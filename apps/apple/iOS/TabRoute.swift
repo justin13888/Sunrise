@@ -96,7 +96,7 @@ struct TabRoute: Equatable, Sendable {
                 } else {
                     TabRoute(tab: .today, path: [destination])
                 }
-            case .inbox, .stream, .context, .upcoming:
+            case .inbox, .stream, .context, .upcoming, .unplanned:
                 TabRoute(tab: .browse, path: [destination])
             case .search:
                 TabRoute(tab: .search)

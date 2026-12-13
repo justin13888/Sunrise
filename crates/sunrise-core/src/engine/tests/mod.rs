@@ -162,6 +162,9 @@ mod lateness;
 /// The triage queue and its four actions (ADR-0047, #335).
 mod triage;
 
+/// The Unplanned lane: membership, order, total and context filter (#1386).
+mod unplanned;
+
 /// A routine's series: edit scopes and the split, template propagation,
 /// catch-up over occurrences generated earlier, and the hard-constraint flag
 /// (#331).

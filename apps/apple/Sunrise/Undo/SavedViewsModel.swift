@@ -175,6 +175,9 @@ extension Destination {
             case .stream, .context: .stream
             case .search: .search
             case .upcoming: .upcoming
+            // The saved-view store has no Unplanned view to name: it mirrors
+            // the shared crate's `View`, which this build does not extend.
+            case .unplanned: nil
             }
         case .search: .search
         case .calendar: .calendar

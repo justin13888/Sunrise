@@ -109,7 +109,7 @@ bare      = 1*( any char except ws, '"', "(", ")" ) ;
 | `context:` / `@` | tasks carrying that context | `@errands milk` |
 | `state:` | task state: `todo`, `in_progress`, `done`, `cancelled`, or `open` (= `todo` or `in_progress`) | `state:done retro` |
 | `kind:` | restrict to kinds: `task`, `note`, `stream`, `block`, `context`, `attachment`, `place`, `view`, `event`, `person` | `kind:note,task budget` |
-| `is:` | `late` (soft or hard), `late-hard`, `stale`, `blocked`, `recurring`, `unplanned` (no `planned_at`), `inbox` (no stream and untriaged), `fixed`, `flexible` (blocks) | `is:late #work` |
+| `is:` | `late` (soft or hard), `late-hard`, `stale`, `blocked`, `recurring`, `unplanned` (no `planned_at`, deadlines allowed; the Unplanned lane in [`planning-views.md`](./planning-views.md) §Unplanned applies the date rule of `is:unplanned -has:deadline`), `inbox` (no stream and untriaged), `fixed`, `flexible` (blocks) | `is:late #work` |
 | `has:` | `attachment`, `note`, `estimate`, `deadline`, `place`, `dependency` | `has:attachment invoice` |
 | `priority:` / `!` | priority 1–5, the capture syntax's scale; comparators allowed | `!1`, `priority<=2` |
 | `planned` | `planned_at` | `planned:today`, `planned<tomorrow` |

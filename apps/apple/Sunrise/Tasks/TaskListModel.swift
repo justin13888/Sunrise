@@ -21,9 +21,19 @@ final class TaskListModel {
     private(set) var kind: TaskListKind
     private(set) var tasks: [TaskItem] = []
     private(set) var groups: [TodayGroup] = []
-    /// Upcoming's days and no-date groups, as the core composed them. Empty
-    /// for every other list.
+    /// Upcoming's days, as the core composed them. Empty for other lists.
     private(set) var upcoming: [UpcomingSection] = []
+    /// The Unplanned section Today and Upcoming pin (``UnplannedLane``).
+    private(set) var unplanned = UnplannedLane()
+    /// Whether the Unplanned section is folded to its heading. One answer for
+    /// Today and Upcoming, kept on this device.
+    var unplannedFolded: Bool {
+        didSet {
+            guard unplannedFolded != oldValue else { return }
+            defaults.set(unplannedFolded, forKey: Self.unplannedFoldedKey)
+            if kind.isUpcoming { tasks = UpcomingLayout.tasks(in: upcoming, after: unplannedVisible) }
+        }
+    }
     /// The span the core answered Upcoming with: the one asked for, or the
     /// device's preference.
     private(set) var upcomingSpan: UInt32 = TaskListKind.upcomingSpans[0]
@@ -57,17 +67,22 @@ final class TaskListModel {
 
     /// Rescheduling in Upcoming, planned by the core. Idle in every other list.
     let upcomingPlanner: UpcomingPlanner
+    /// Where the Unplanned section's fold is kept.
+    private let defaults: UserDefaults
 
     init(
         bridge: CoreBridge,
         kind: TaskListKind = .todayAll,
         orderImport: ListOrderImport = ListOrderImport(),
-        focusFilter: FocusFilterStore = .shared
+        focusFilter: FocusFilterStore = .shared,
+        defaults: UserDefaults = .standard
     ) {
         self.bridge = bridge
         self.kind = kind
         self.orderImport = orderImport
         self.focusFilter = focusFilter
+        self.defaults = defaults
+        unplannedFolded = defaults.bool(forKey: Self.unplannedFoldedKey)
         upcomingPlanner = UpcomingPlanner(bridge: bridge)
         upcomingPlanner.afterWrite = { [weak self] in await self?.refresh() }
     }
@@ -80,6 +95,7 @@ final class TaskListModel {
     }
 
     func show(_ kind: TaskListKind) async {
+        if kind != self.kind { unplanned = UnplannedLane() }
         self.kind = kind
         await refresh()
     }
@@ -96,10 +112,12 @@ final class TaskListModel {
             tasks = []
             groups = []
             upcoming = []
+            unplanned = UnplannedLane(showsAll: unplanned.showsAll)
             errorMessage = nil
             return
         }
         do {
+            unplanned = try await UnplannedLane.read(for: kind, showingAll: unplanned.showsAll, from: bridge)
             var result = try await bridge.query(kind.query(nowMs: nowMs))
             if case let .tasks(queried) = result, await importStoredOrder(into: queried) {
                 result = try await bridge.query(kind.query(nowMs: nowMs))
@@ -109,6 +127,7 @@ final class TaskListModel {
                 return
             }
             upcoming = []
+            if case let .unplanned(report) = result { result = .tasks(tasks: report.tasks) }
             guard case let .tasks(queried) = result else {
                 tasks = []
                 groups = []
@@ -128,15 +147,21 @@ final class TaskListModel {
     }
 
     /// Upcoming, as the core composed it. The rows the keyboard walks are its
-    /// tasks in screen order, each once; the Focus filter does not narrow it,
-    /// as it narrows only Today.
+    /// tasks in screen order, each once, the Unplanned rows on screen first;
+    /// the Focus filter does not narrow it, as it narrows only Today.
     private func adopt(_ report: UpcomingReport) {
         upcoming = UpcomingLayout.sections(of: report)
         upcomingSpan = report.spanDays
         upcomingToday = report.today
-        tasks = UpcomingLayout.tasks(in: upcoming)
+        tasks = UpcomingLayout.tasks(in: upcoming, after: unplannedVisible)
         groups = []
         errorMessage = nil
+    }
+
+    /// "Show all" (or "Show fewer"): list every unplanned task in place.
+    func showAllUnplanned(_ all: Bool) async {
+        unplanned.showsAll = all
+        await refresh()
     }
 
     /// Upcoming's chips: show `span` days. The span is the device's
@@ -232,11 +257,11 @@ final class TaskListModel {
 
     /// The rows in the order they are drawn.
     ///
-    /// Today is sectioned, so its screen order is the sections' order and not
-    /// `tasks`'s. The keyboard moves down the screen rather than down the query,
-    /// which means the cursor has to walk this and not that.
+    /// Today is sectioned, so its screen order is the Unplanned rows and then
+    /// the sections' order, and not `tasks`'s. The keyboard moves down the
+    /// screen rather than down the query, so the cursor walks this.
     var ordered: [TaskItem] {
-        kind.isToday ? groups.flatMap(\.tasks) : tasks
+        kind.isToday ? unplannedVisible + groups.flatMap(\.tasks) : tasks
     }
 
     /// Resolve ids the selection is holding back into rows.
