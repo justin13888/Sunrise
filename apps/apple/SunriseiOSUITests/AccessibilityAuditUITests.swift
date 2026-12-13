@@ -106,6 +106,32 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         try audit("Focus")
     }
 
+    /// Upcoming's week, two-week and month grids (#1387), each audited with a
+    /// task's chip on it. An iPad only: a phone draws the agenda, which
+    /// ``testTodayPassesTheAudit()``'s rows already cover, and `ios-app`
+    /// runs an iPhone, where this skips.
+    func testOnAnIPadUpcomingsGridsPassTheAudit() throws {
+        try XCTSkipUnless(
+            UIDevice.current.userInterfaceIdiom == .pad,
+            "the grids are a regular-width layout; a phone keeps the agenda"
+        )
+        createVault()
+        capture("Write report ^tomorrow", listedHere: false)
+        dismissKeyboard()
+        // ⌘3 is Upcoming, as on the Mac.
+        app.typeKey("3", modifierFlags: .command)
+        let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]
+        let spans = ["7 days", "14 days", "30 days"]
+        for (grid, span) in zip(grids, spans) {
+            activate(app.buttons[span], named: "the \(span) chip")
+            XCTAssertTrue(
+                app.descendants(matching: .any)[grid].appears(within: 10),
+                "the \(span) chip draws \(grid)"
+            )
+            try audit("Upcoming, \(span)")
+        }
+    }
+
     // MARK: - Helpers
 
     /// Select a tab and wait until it is the selection, so the audit reads
