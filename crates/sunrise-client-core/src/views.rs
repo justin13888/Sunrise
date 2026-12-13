@@ -55,6 +55,8 @@ pub enum View {
     /// Upcoming: the next 7, 14 or 30 days, day by day, then the undated
     /// tasks by stream. The span is device-local and not part of the view.
     Upcoming,
+    /// Unplanned: the open tasks with no plan and no deadline, newest first.
+    Unplanned,
     /// Focus mode: one task, one session.
     Focus,
     /// Routines: recurring templates, with full CRUD.
@@ -434,6 +436,7 @@ const fn view_name(v: View) -> &'static str {
         View::Search => "search",
         View::Calendar => "calendar",
         View::Upcoming => "upcoming",
+        View::Unplanned => "unplanned",
         View::Focus => "focus",
         View::Routines => "routines",
         View::Review => "review",
@@ -452,6 +455,7 @@ fn parse_view_name(s: &str) -> Option<View> {
         "search" => View::Search,
         "calendar" | "blocks" => View::Calendar,
         "upcoming" => View::Upcoming,
+        "unplanned" => View::Unplanned,
         "focus" => View::Focus,
         "routines" | "routine" => View::Routines,
         "review" | "stats" => View::Review,
@@ -534,6 +538,7 @@ mod tests {
             View::Search,
             View::Calendar,
             View::Upcoming,
+            View::Unplanned,
             View::Focus,
             View::Routines,
             View::Review,
@@ -549,6 +554,7 @@ mod tests {
                 | View::Search
                 | View::Calendar
                 | View::Upcoming
+                | View::Unplanned
                 | View::Focus
                 | View::Routines
                 | View::Review

@@ -24,6 +24,7 @@ pub const fn view_kind(v: View) -> ViewKind {
         View::Search => ViewKind::Search,
         View::Calendar => ViewKind::Calendar,
         View::Upcoming => ViewKind::Upcoming,
+        View::Unplanned => ViewKind::Unplanned,
         View::Focus => ViewKind::Focus,
         View::Routines => ViewKind::Routines,
         View::Review => ViewKind::Review,
@@ -43,6 +44,7 @@ pub fn primary_view(k: &ViewKind) -> Option<View> {
         ViewKind::Search => View::Search,
         ViewKind::Calendar => View::Calendar,
         ViewKind::Upcoming => View::Upcoming,
+        ViewKind::Unplanned => View::Unplanned,
         ViewKind::Focus => View::Focus,
         ViewKind::Routines => View::Routines,
         ViewKind::Review => View::Review,
@@ -256,6 +258,7 @@ mod tests {
             View::Search,
             View::Calendar,
             View::Upcoming,
+            View::Unplanned,
             View::Focus,
             View::Routines,
             View::Review,
@@ -267,6 +270,7 @@ mod tests {
         assert_eq!(primary_view(&ViewKind::from_raw("map")), None);
         assert_eq!(parse_view_kind("eod"), Some(ViewKind::Evening));
         assert_eq!(parse_view_kind("upcoming"), Some(ViewKind::Upcoming));
+        assert_eq!(parse_view_kind("unplanned"), Some(ViewKind::Unplanned));
         assert_eq!(parse_view_kind("nope"), None);
     }
 
