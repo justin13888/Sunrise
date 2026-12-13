@@ -1,0 +1,70 @@
+# vibe-check configuration, mirroring the existing CI side by side (trial of
+# v0.2.0-rc.1). Every key is documented by `vibe-check schema`.
+version = 1
+
+# Not checked by the existing CI: `baseline-driver` only builds inside a
+# pinned baseline checkout (build-baseline.sh), and `uniffi-bindgen` is a
+# quarantined build tool outside every workspace CI lints.
+ignore-paths = ["crates/sunrise-e2e/baseline-driver", "tools/uniffi-bindgen"]
+
+[rust]
+fmt = true
+clippy = true
+# ci.yml runs `cargo test --workspace --all-targets` (plus `--doc`), not nextest.
+test = "cargo"
+# clippy, test and rustdoc run without `--all-features` in rust-checks.
+features = "default"
+docs = true
+# cargo-deny-action `check` covers bans, licenses, sources and advisories.
+deny = true
+advisories = true
+msrv = false
+semver = false
+powerset = false
+unused-deps = false
+
+# The root workspace and the separate `fuzz/` workspace, which the Rust job
+# also formats, lints and documents.
+[[rust.scope]]
+path = "."
+[[rust.scope]]
+path = "fuzz"
+
+# The fuzz workspace has no cargo-deny configuration of its own and ci.yml's
+# cargo-deny job never reads it (libfuzzer-sys's license fails the root
+# policy). Baselined so only a new finding there blocks.
+[baseline]
+"rust.deny@fuzz" = true
+
+[js]
+package-manager = "bun"
+check = "biome"
+# The root package has no tsconfig.json: ci.yml runs `bun run typecheck`,
+# which is `tsc --noEmit` in each workspace package. vibe-check runs tsc at a
+# scope root only, and scoping each package would also demand a `test` script
+# none of them has, so the typecheck is a gap in this trial.
+typecheck = "none"
+test = "script"
+
+[repo]
+# None of these run in the existing CI; off so the trial mirrors it.
+commits = "none"
+actions = []
+shell = []
+toml = "none"
+typos = false
+deps = "none"
+
+# Committed generated files, as ci.yml's openapi-current, tokens-current and
+# i18n-current jobs check them.
+[[repo.freshness]]
+name = "openapi"
+command = ["cargo", "run", "-q", "-p", "sunrise-server", "--bin", "openapi", "--", "schemas/generated/openapi.v1.json"]
+
+[[repo.freshness]]
+name = "tokens"
+command = ["bun", "run", "packages/sunrise-ui-tokens/build.ts"]
+
+[[repo.freshness]]
+name = "i18n"
+command = ["bun", "run", "packages/sunrise-i18n/build.ts"]
