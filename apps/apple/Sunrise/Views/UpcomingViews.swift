@@ -1,16 +1,21 @@
 import SwiftUI
 
-/// Upcoming's sections, drawn by the shared task rows.
+/// Upcoming's sections, drawn by the shared task rows: the phone's agenda.
 ///
 /// Every heading and every row of a section is a drop target for that
 /// section: a day takes a task as a reschedule onto it, the Unplanned section
 /// as clearing its plan. While a drag hovers one, the core's plan for
 /// dropping there is previewed and its consequence shown on the heading; the
 /// drop commits it (``UpcomingPlanner``).
+///
+/// A row is marked as the grids mark their chips (``UpcomingMark``): a
+/// time-blocked task by a clock and its time, a deadline by its glyph and
+/// word.
 extension TaskRows {
     @ViewBuilder
     func upcomingSection(_ section: UpcomingSection) -> some View {
         let planner = model.upcomingPlanner
+        let events = UpcomingLayout.plan(of: section, timeZone: model.timeZone).events
         Section {
             if section.isEmpty {
                 Text(L10n.Upcoming.nothingPlanned)
@@ -23,8 +28,9 @@ extension TaskRows {
                     .upcomingCell()
             }
             ForEach(section.rows) { item in
+                let event = item.mark == .planned ? events.first { $0.id == item.id } : nil
                 row(item.task, day: section.target)
-                    .upcomingBadge(item.badge)
+                    .upcomingMark(UpcomingMark(row: item, time: event.map(timeSpan)))
                     .accessibilityIdentifier("upcoming-row-\(section.id)")
                     .upcomingCell(
                         highlighted: selection.cursor == item.task.id
@@ -205,19 +211,20 @@ extension TaskRows {
     }
 }
 
-/// Upcoming's days on iOS: the sections stacked in a scroll view, each
-/// heading pinned while its rows scroll under it.
+/// Upcoming's days in a scroll view: the phone's agenda, each heading pinned
+/// while its rows scroll under it, and the grids with the Unplanned section
+/// above them on a Mac and an iPad.
 ///
 /// Not a `List`, because on iOS a `List` refuses every drop inside itself of
-/// a drag one of its own rows started (see `TaskRows.container`). What the
-/// `List` drew for free is drawn by ``upcomingCell(highlighted:)``,
-/// ``upcomingHeading()`` and ``upcomingBadge(_:)`` instead. A row here has no
-/// swipe actions, which only a `List` row has: Defer and Delete are both in
-/// its context menu.
+/// a drag one of its own rows started (see `TaskRows.container`), and a grid
+/// is not rows. What the `List` drew for free is drawn by
+/// ``upcomingCell(highlighted:)``, ``upcomingHeading()`` and
+/// ``upcomingMark(_:)`` instead. A row here has no swipe actions, which only a
+/// `List` row has: Defer and Delete are both in its context menu.
 ///
-/// Focusable for keys only (`.edit`), so an iPad's keyboard still reaches the
-/// rows' bindings and Upcoming's planning keys, and a tap on a phone does
-/// what it did.
+/// Focusable for keys only (`.edit`), so a keyboard still reaches the rows'
+/// bindings and Upcoming's planning keys, and a tap on a phone does what it
+/// did.
 struct UpcomingStack<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -233,20 +240,15 @@ struct UpcomingStack<Content: View>: View {
 }
 
 extension View {
-    /// One line of an Upcoming section: what a `List` cell gives it on the
-    /// Mac, drawn by hand in iOS's ``UpcomingStack``. `highlighted` is the
-    /// keyboard's cursor or a ticked row, which a `List` highlights itself
-    /// and `docs/10-cross-cutting/accessibility.md` requires to be visible.
-    @ViewBuilder
+    /// One line of an Upcoming section: what a `List` cell gives a row,
+    /// drawn by hand in ``UpcomingStack``. `highlighted` is the keyboard's
+    /// cursor or a ticked row, which a `List` highlights itself and
+    /// `docs/10-cross-cutting/accessibility.md` requires to be visible.
     func upcomingCell(highlighted: Bool = false) -> some View {
-        #if os(iOS)
         padding(.horizontal, 16)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(highlighted ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.clear))
-        #else
-        self
-        #endif
     }
 
     /// A line of the Unplanned section: an Upcoming cell where it is drawn in
@@ -263,52 +265,67 @@ extension View {
         }
     }
 
-    /// An Upcoming section's heading: on iOS a band the rows scroll under,
-    /// and a header to VoiceOver, both of which a `List` section header is.
-    @ViewBuilder
+    /// An Upcoming section's heading: a band the rows scroll under, and a
+    /// header to VoiceOver, both of which a `List` section header is.
     func upcomingHeading() -> some View {
-        #if os(iOS)
         font(.subheadline.weight(.semibold))
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(.bar)
             .accessibilityAddTraits(.isHeader)
-        #else
-        self
-        #endif
     }
 
-    /// A row's identity in iOS's ``UpcomingStack``: its section's and its
-    /// task's together. A lazy stack keys a row by its task alone, so a task
-    /// dropped on another day keeps the view it had under the old one, and
-    /// that view is not drawn again: it shows the old day's "tomorrow" under
-    /// the new day's heading. A `List` draws it afresh, so the Mac needs none.
-    @ViewBuilder
+    /// A row's identity in ``UpcomingStack``: its section's and its task's
+    /// together. A lazy stack keys a row by its task alone, so a task dropped
+    /// on another day keeps the view it had under the old one, and that view
+    /// is not drawn again: it shows the old day's "tomorrow" under the new
+    /// day's heading.
     func upcomingIdentity(_ identity: String) -> some View {
-        #if os(iOS)
         id(identity)
-        #else
-        self
-        #endif
     }
 
-    /// The deadline a row is listed under, beside it. A `List` row's
-    /// `badge` on the Mac; outside a `List` a badge draws nothing, so on iOS
-    /// it is the text itself.
-    @ViewBuilder
-    func upcomingBadge(_ badge: String?) -> some View {
-        #if os(iOS)
+    /// A row's mark beside it, glyph and word (``UpcomingMark``). Outside a
+    /// `List` a `badge` draws nothing, so it is drawn here.
+    func upcomingMark(_ mark: UpcomingMark?) -> some View {
         HStack(spacing: 8) {
             self
-            if let badge {
-                Text(badge)
+            if let mark {
+                Label(mark.label, systemImage: mark.symbol)
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .labelStyle(.titleAndIcon)
+                    .fixedSize()
             }
         }
-        #else
-        self.badge(badge.map { Text($0) })
+    }
+}
+
+extension SelectionClick {
+    /// What the click being handled means, by the modifier held with it:
+    /// Command and Shift on a Mac, as a `List` reads them. A tap on iOS is
+    /// always plain.
+    @MainActor static var current: SelectionClick {
+        #if os(macOS)
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) { return .toggle }
+        if flags.contains(.shift) { return .range }
         #endif
+        return .plain
+    }
+}
+
+/// A click that selects, where no `List` selects for it: the rows of
+/// Upcoming's Unplanned section, drawn above the grid on a Mac.
+struct SelectOnClick: ViewModifier {
+    let enabled: Bool
+    let select: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onTapGesture(perform: select)
+        } else {
+            content
+        }
     }
 }
 
@@ -447,7 +464,14 @@ struct UpcomingBlockLine: View {
     private var span: String {
         let start = timeValueMs(value: row.block.startsAt, tz: timeZone)
         let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
-        return "\(PrintStamp.time(msSinceEpoch: start, timeZone: timeZone))–"
-            + PrintStamp.time(msSinceEpoch: end, timeZone: timeZone)
+        return UpcomingClock.span(fromMs: start, toMs: end, timeZone: timeZone)
+    }
+}
+
+/// A span of time as Upcoming writes it: "9:00–10:00".
+enum UpcomingClock {
+    static func span(fromMs: Int64, toMs: Int64, timeZone: String) -> String {
+        "\(PrintStamp.time(msSinceEpoch: fromMs, timeZone: timeZone))–"
+            + PrintStamp.time(msSinceEpoch: toMs, timeZone: timeZone)
     }
 }

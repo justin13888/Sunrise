@@ -1314,6 +1314,12 @@ nothing_planned = "Nothing planned"
 due = "Due"
 # Beside a task listed on its soft deadline's (its target's) day.
 target = "Target"
+# The week grid's strip above the hours, holding the tasks that have a day
+# but no time on it; also the label beside that strip.
+all_day = "All day"
+# The last line of a day in the month grid when it holds more items than fit;
+# it opens the rest of the day.
+more = "{count, plural, one {+# more} other {+# more}}"
 # The empty view: nothing in the next {span} days and nothing undated.
 empty = "Nothing coming up in the next {span} days, and nothing undated."
 # In the view's header when no day in the span holds anything but some tasks

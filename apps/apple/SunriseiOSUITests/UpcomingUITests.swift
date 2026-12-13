@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Browse reaches Upcoming on the phone, Upcoming draws a captured task under
@@ -78,6 +79,55 @@ final class UpcomingUITests: SunriseUITestCase {
         XCTAssertTrue(
             app.descendants(matching: .any)["upcoming-day-\(later)"].appears(within: 10),
             "an empty day three days on still has its heading"
+        )
+        // A phone keeps the agenda at every span; the grids are a Mac's and
+        // an iPad's (#1387).
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertFalse(
+                app.descendants(matching: .any)["upcoming-grid-week"].exists,
+                "a phone draws the agenda, not the week grid"
+            )
+        }
+    }
+
+    /// On an iPad the span chips switch between the week time-grid, the
+    /// two-week grid and the month grid, today is set apart, and a task's
+    /// chip, clicked, is selected (#1387). An iPad only: `ios-app` runs an
+    /// iPhone, where these skip, as `PadKeyboardUITests` do.
+    func testOnAnIPadTheSpanChipsSwitchBetweenTheGrids() throws {
+        try XCTSkipUnless(
+            UIDevice.current.userInterfaceIdiom == .pad,
+            "the grids are a regular-width layout; a phone keeps the agenda"
+        )
+        createVault()
+        capture("Write report ^tomorrow", listedHere: false)
+        dismissKeyboard()
+        // ⌘3 is Upcoming, as on the Mac.
+        app.typeKey("3", modifierFlags: .command)
+
+        let tomorrow = civilDate(daysFromToday: 1)
+        let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]
+        let spans = ["7 days", "14 days", "30 days"]
+        for (grid, span) in zip(grids, spans) {
+            activate(app.buttons[span], named: "the \(span) chip")
+            XCTAssertTrue(
+                app.descendants(matching: .any)[grid].appears(within: 10),
+                "the \(span) chip draws \(grid)"
+            )
+            XCTAssertTrue(
+                chip("Write report", on: tomorrow).appears(within: 10),
+                "the task is a chip on tomorrow in \(grid)"
+            )
+            let today = app.descendants(matching: .any)["upcoming-day-\(civilDate(daysFromToday: 0))"]
+            XCTAssertTrue(today.appears(within: 10), "today has its heading in \(grid)")
+            XCTAssertEqual(today.label, "Today", "and is named Today, not only coloured")
+        }
+
+        let report = chip("Write report", on: tomorrow)
+        activate(report, named: "the task's chip")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { report.isSelected },
+            "a click on a chip selects its task"
         )
     }
 
@@ -166,6 +216,15 @@ final class UpcomingUITests: SunriseUITestCase {
         app.staticTexts
             .matching(identifier: "upcoming-row-day-\(date)")
             .matching(NSPredicate(format: "label == %@", title))
+            .firstMatch
+    }
+
+    /// The chip of the task titled `title` on `date` in a grid. Its spoken
+    /// label is the title, then its mark when it has one.
+    private func chip(_ title: String, on date: String) -> XCUIElement {
+        app.buttons
+            .matching(identifier: "upcoming-chip-day-\(date)")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", title))
             .firstMatch
     }
 

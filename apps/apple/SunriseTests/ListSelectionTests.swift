@@ -300,4 +300,30 @@ struct ListSelectionTests {
         #expect(model.targets == ["a1", "b2", "c3"])
         #expect(model.cursor == "a1")
     }
+
+    /// Clicks on rows outside a `List` (Upcoming's grid on a Mac) select as a
+    /// `List` does: Command adds to what the cursor drew as selected and
+    /// takes a row out again, Shift selects from the anchor, and a plain
+    /// click is that row alone.
+    @Test
+    func commandAndShiftClicksBuildASelection() {
+        let model = selection(["a1", "b2", "c3", "d4"])
+        model.click("a1", .plain)
+        model.click("c3", .toggle)
+        #expect(model.targets == ["a1", "c3"], "the first Command-click keeps the cursor's row")
+        #expect(model.cursor == "c3")
+        model.click("a1", .toggle)
+        #expect(model.targets == ["c3"])
+
+        model.click("b2", .plain)
+        model.click("d4", .range)
+        #expect(model.targets == ["b2", "c3", "d4"])
+        model.click("a1", .range)
+        #expect(model.targets == ["a1", "b2"], "a range grows from the anchor, not the last click")
+
+        model.click("c3", .plain)
+        #expect(model.targets == ["c3"])
+        model.click("nope", .toggle)
+        #expect(model.targets == ["c3"])
+    }
 }

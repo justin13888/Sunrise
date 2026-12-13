@@ -340,16 +340,7 @@ private struct DayColumn: View {
         .modifier(DayColumnName(name: day("EEEE d MMMM"), insideDragAndDrop: false))
     }
 
-    private var hourLines: some View {
-        VStack(spacing: 0) {
-            ForEach(0..<24, id: \.self) { _ in
-                Divider()
-                Spacer(minLength: 0).frame(height: metrics.hourHeight - 1)
-            }
-        }
-        // Rules, not content: the gutter's labels say which hour each is.
-        .accessibilityHidden(true)
-    }
+    private var hourLines: some View { HourLines() }
 
     /// The overlap regions, shaded. `docs/02-domain/time-blocks.md` §Conflicts
     /// asks for exactly this and for the Resolve menu on top of it.

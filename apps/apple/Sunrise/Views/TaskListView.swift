@@ -170,19 +170,30 @@ struct TaskRows: View {
     /// targets outside it, so it is the pairing that fails. Upcoming's one
     /// gesture is a drag from a row to another section, so on iOS it is drawn
     /// where that drag lands (#1234).
+    ///
+    /// On a Mac, and an iPad at regular width, Upcoming is a grid instead: a
+    /// week of hours, two weeks of days, or a month, by its span (#1387,
+    /// ``upcomingGrid``). A phone, or an iPad squeezed to compact width, keeps
+    /// the agenda, a section per day.
     @ViewBuilder
     private var container: some View {
         #if os(iOS)
-        if model.kind.isUpcoming {
+        if model.kind.isUpcoming, pushesDetail {
             UpcomingStack {
                 unplannedSection
                 ForEach(model.upcoming) { upcomingSection($0) }
             }
+        } else if model.kind.isUpcoming {
+            upcomingGrid
         } else {
             rowList
         }
         #else
-        rowList
+        if model.kind.isUpcoming {
+            upcomingGrid
+        } else {
+            rowList
+        }
         #endif
     }
 
@@ -193,9 +204,6 @@ struct TaskRows: View {
                 ForEach(model.groups) { group in
                     section(group)
                 }
-            } else if model.kind.isUpcoming {
-                unplannedSection
-                ForEach(model.upcoming) { upcomingSection($0) }
             } else {
                 ForEach(model.tasks, id: \.id) { row($0) }
                     #if os(iOS)
@@ -244,9 +252,11 @@ struct TaskRows: View {
 
     /// A tap on a row on iOS, where the `List` selects nothing outside edit
     /// mode: it picks the row, and on a phone pushes its page. Single taps
-    /// only — nothing here waits to see whether a second is coming.
-    private func tapped(_ task: TaskItem) {
-        selection.focus(task.id)
+    /// only — nothing here waits to see whether a second is coming. Also a
+    /// click on Upcoming's grid, which is not a `List` either, so Command and
+    /// Shift are read here as a `List` reads them.
+    func tapped(_ task: TaskItem) {
+        selection.click(task.id, .current)
         sheets.followSelection()
         if pushesDetail { pushed = task }
     }
@@ -318,6 +328,10 @@ struct TaskRows: View {
         .tag(task.id)
         #if os(iOS)
         .onTapGesture { tapped(task) }
+        #else
+        // Upcoming's rows (its Unplanned section) are drawn above the grid,
+        // outside a `List`, so a click there selects the row itself.
+        .modifier(SelectOnClick(enabled: day != nil) { tapped(task) })
         #endif
         // **Task → Task (reorder).** Dropping a row onto another puts it
         // immediately above that one; a whole ⇧-selected run moves together
@@ -375,7 +389,7 @@ struct TaskRows: View {
     /// "Edit…" stays open while the vault locks tasks on this build: the editor
     /// shows the task and holds its own writes. Every other item writes.
     @ViewBuilder
-    private func rowMenu(_ task: TaskItem) -> some View {
+    func rowMenu(_ task: TaskItem) -> some View {
         Group {
             if task.state == .done || task.state == .cancelled {
                 Button(L10n.Tasks.reopen) { perform(.reopen, on: task) }

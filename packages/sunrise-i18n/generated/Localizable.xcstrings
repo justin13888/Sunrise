@@ -15141,6 +15141,17 @@
         }
       }
     },
+    "apple.upcoming.all_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All day"
+          }
+        }
+      }
+    },
     "apple.upcoming.due": {
       "extractionState": "manual",
       "localizations": {
@@ -15159,6 +15170,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nothing coming up in the next %1$@ days, and nothing undated."
+          }
+        }
+      }
+    },
+    "apple.upcoming.more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "+%arg more"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "+%arg more"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

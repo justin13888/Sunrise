@@ -1,0 +1,161 @@
+import SwiftUI
+
+/// A day's heading on the grids: its date, and Today set apart by a filled
+/// badge and by its name, which VoiceOver reads.
+struct UpcomingDayHeading: View {
+    let date: CivilDate
+    let today: CivilDate
+    let template: String
+
+    var body: some View {
+        let isToday = date == today
+        Text(UpcomingLayout.format(date, template: template))
+            .font(.caption.weight(isToday ? .bold : .regular))
+            .monospacedDigit()
+            .foregroundStyle(isToday ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(isToday ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear), in: Capsule())
+            .accessibilityLabel(UpcomingLayout.heading(for: date, today: today))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("upcoming-day-\(date)")
+    }
+}
+
+/// A day of the grids as a drop target: a task dropped anywhere on it is
+/// rescheduled onto it, as one dropped on the agenda's day heading is.
+struct UpcomingDayDrop: ViewModifier {
+    let target: UpcomingTarget
+    let drops: UpcomingDropActions
+
+    func body(content: Content) -> some View {
+        content
+            .dropDestination(for: String.self) { items, _ in
+                drops.drop(items, target)
+            } isTargeted: { drops.hover(target, $0) }
+            .dropHighlight(isActive: drops.target == target)
+    }
+}
+
+/// A block on the grids, at its time: drawn as the calendar draws a block, a
+/// fixed one solid and a flexible one dashed. Not something to act on here:
+/// the calendar is where blocks are edited.
+struct UpcomingBlockEvent: View {
+    let row: BlockGridRow
+    let timeZone: String
+    /// The time, written beside the title where the block is a line of a
+    /// day cell rather than placed at its time.
+    var span: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Image(systemName: row.isFixed ? "pin.fill" : "rectangle.inset.filled")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            if let span {
+                Text(span)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Text(row.title ?? L10n.Calendar.untitledBlock)
+                .font(.caption)
+                .lineLimit(span == nil ? 2 : 1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, maxHeight: span == nil ? .infinity : nil, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 4)
+                .fill(Color.accentColor.opacity(row.isFixed ? 0.3 : 0.14))
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: row.isFixed ? [] : [4, 2]))
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("upcoming-block")
+    }
+}
+
+/// A task on the grids: a click selects it and the inspector opens on it, a
+/// drag carries it to another day, and its menu is the row's.
+///
+/// A time-blocked task is drawn as an event, in the block colour with a
+/// clock; any other is a task chip, a circle on a plain fill as a row draws
+/// it. Due and Target are marked by glyph and word (``UpcomingMark``), never
+/// by colour alone.
+struct UpcomingTaskChip: View {
+    let task: TaskItem
+    let mark: UpcomingMark?
+    let date: CivilDate
+    let chips: UpcomingChipActions
+    var isEvent = false
+    /// Whether the mark's word is drawn; an event placed at its time on the
+    /// week grid says its time by where it is, and VoiceOver reads it still.
+    var showsLabel = true
+
+    /// What the grid scrolls to when the keyboard's cursor reaches `task`.
+    static func scrollID(_ task: EntityRef) -> String { "upcoming-chip/\(task)" }
+
+    /// How tall a chip is at least: a touch target on iOS (44 points, the
+    /// size the accessibility audit holds a control to), a line on the Mac.
+    #if os(iOS)
+    static let minHeight: CGFloat = 44
+    /// Lines a title may take before it truncates: on iOS, as many as it
+    /// needs, so a title grown by Dynamic Type wraps rather than clips.
+    private static let titleLines: Int? = nil
+    #else
+    static let minHeight: CGFloat = 0
+    private static let titleLines: Int? = 1
+    #endif
+
+    var body: some View {
+        let selected = chips.isSelected(task.id)
+        Button {
+            chips.select(task)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Image(systemName: mark?.symbol ?? "circle")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(task.title)
+                    .font(.caption.weight(isEvent ? .medium : .regular))
+                    .lineLimit(isEvent && !showsLabel ? 2 : Self.titleLines)
+                    .fixedSize(
+                        horizontal: false,
+                        vertical: !(isEvent && !showsLabel) && Self.titleLines == nil
+                    )
+                Spacer(minLength: 0)
+                if showsLabel, let mark {
+                    Text(mark.label)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .frame(
+                maxWidth: .infinity,
+                // An event placed at its time is as tall as its time.
+                minHeight: isEvent && !showsLabel ? nil : Self.minHeight,
+                maxHeight: isEvent && !showsLabel ? .infinity : nil,
+                alignment: .topLeading
+            )
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(isEvent ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12))
+                    .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 2)
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .draggable(chips.lend(task.id))
+        .contextMenu { chips.menu(task) }
+        .accessibilityLabel(mark.map { "\(task.title), \($0.label)" } ?? task.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("upcoming-chip-day-\(date)")
+        .id(Self.scrollID(task.id))
+    }
+}

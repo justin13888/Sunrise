@@ -223,6 +223,9 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Tasks/ThumbnailRenderer.swift": PLATFORM,
     "apps/apple/Sunrise/Tasks/TriageModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/UnplannedLane.swift": SEAM,
+    # The grids' layout (#1387) extends `UpcomingLayout`, split out of
+    # UpcomingPlanner.swift by `file_length`; it stays beside it.
+    "apps/apple/Sunrise/Tasks/UpcomingGrid.swift": SEAM,
     "apps/apple/Sunrise/Tasks/UpcomingPlanner.swift": SEAM,
     "apps/apple/Sunrise/Undo/SavedViewsModel.swift": SEAM,
     "apps/apple/Sunrise/Undo/UndoModel.swift": SEAM,
@@ -248,6 +251,10 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Views/TaskEditorView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/TaskListView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/TaskRowView.swift": PRESENTATION,
+    # The closures a grid chip borrows from the rows, and Upcoming's
+    # "9:00–10:00" wording.
+    "apps/apple/Sunrise/Views/UpcomingGridViews.swift": PRESENTATION,
+    "apps/apple/Sunrise/Views/UpcomingViews.swift": PRESENTATION,
     "apps/apple/Widgets/Extension/CaptureWidget.swift": PLATFORM,
     "apps/apple/Widgets/Extension/NextUpProvider.swift": PLATFORM,
     "apps/apple/Widgets/Extension/NextUpWidget.swift": PLATFORM,

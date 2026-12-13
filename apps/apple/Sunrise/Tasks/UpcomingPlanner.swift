@@ -40,15 +40,6 @@ struct UpcomingRow: Equatable, Identifiable {
     let mark: Mark
 
     var id: EntityRef { task.id }
-
-    /// The badge beside a row listed on a deadline's day: which deadline.
-    var badge: String? {
-        switch mark {
-        case .due: L10n.Upcoming.due
-        case .target: L10n.Upcoming.target
-        case .planned: nil
-        }
-    }
 }
 
 /// Where a task dropped in Upcoming goes: onto a day, or into the Unplanned
@@ -116,13 +107,16 @@ enum UpcomingLayout {
         return formatter.string(from: day)
     }
 
-    private static let utc: Calendar = {
+    /// The Gregorian calendar in UTC, where a civil date is a day with no
+    /// DST. Shared with the grids' arithmetic (`UpcomingGrid.swift`).
+    static let utc: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
         return calendar
     }()
 
-    private static func utcDate(_ date: CivilDate) -> Date? {
+    /// Noon of a civil date in UTC.
+    static func utcDate(_ date: CivilDate) -> Date? {
         let parts = date.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
         return utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
