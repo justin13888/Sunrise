@@ -461,6 +461,52 @@ fn a_today_view_and_an_inbox_view_start_from_their_screens() {
     assert_eq!(titles(&run(&p.ea, &p.dba, twice)), ["loose", "planned"]);
 }
 
+/// An Unplanned view (#1416) starts from `Query::Unplanned`, every open task
+/// with no plan and no deadline, and the filter narrows it as it does the
+/// Inbox.
+#[test]
+fn an_unplanned_view_lists_the_unplanned_tasks_and_filters_them() {
+    let mut p = pair();
+    let home = context(&p.ea, &mut p.dba, "home");
+    tagged(&p.ea, &mut p.dba, "loose", vec![]);
+    tagged(&p.ea, &mut p.dba, "chores", vec![home]);
+    p.ea.apply(
+        &mut p.dba,
+        Command::CreateTask(TaskDraft {
+            title: "planned".into(),
+            planned_at: Some(SunriseTime::instant(crate::engine::ids::ms_to_ts(
+                i64::try_from(T0).unwrap() + 3_600_000,
+            ))),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    let all = save(
+        &p.ea,
+        &mut p.dba,
+        SavedViewDraft {
+            sort: ViewSort::Title,
+            ..draft("u", ViewKind::Unplanned, ViewFilter::default())
+        },
+    );
+    let all = run(&p.ea, &p.dba, all);
+    assert_eq!(titles(&all), ["chores", "loose"]);
+    assert!(all.complete, "a kind this build knows");
+    let at_home = save(
+        &p.ea,
+        &mut p.dba,
+        draft(
+            "uh",
+            ViewKind::Unplanned,
+            ViewFilter {
+                contexts: vec![home],
+                ..ViewFilter::default()
+            },
+        ),
+    );
+    assert_eq!(titles(&run(&p.ea, &p.dba, at_home)), ["chores"]);
+}
+
 /// A filter part a newer build added survives this build's edit of another
 /// field, and the view says it is incomplete.
 #[test]

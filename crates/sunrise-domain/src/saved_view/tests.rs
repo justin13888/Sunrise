@@ -464,6 +464,10 @@ fn the_view_and_sort_spellings_are_lossless() {
     assert_eq!(ViewKind::from_raw("upcoming"), ViewKind::Upcoming);
     assert_eq!(ViewKind::Upcoming.as_str(), "upcoming");
     assert!(!ViewKind::Upcoming.lists_tasks());
+    // Unplanned (#1416) is a list, as the Inbox is: the filter narrows it.
+    assert_eq!(ViewKind::from_raw("unplanned"), ViewKind::Unplanned);
+    assert_eq!(ViewKind::Unplanned.as_str(), "unplanned");
+    assert!(ViewKind::Unplanned.lists_tasks());
     for s in ViewSort::KNOWN {
         assert_eq!(ViewSort::from_raw(s.as_str()), *s);
     }
