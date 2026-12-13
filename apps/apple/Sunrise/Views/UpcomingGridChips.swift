@@ -100,12 +100,12 @@ struct UpcomingTaskChip: View {
     /// size the accessibility audit holds a control to), a line on the Mac.
     #if os(iOS)
     static let minHeight: CGFloat = 44
-    /// Lines a title may take before it truncates: two on iOS, whose chips
-    /// are a touch target tall and so have the room.
-    private static let titleLines = 2
+    /// Lines a title may take before it truncates: on iOS, as many as it
+    /// needs, so a title grown by Dynamic Type wraps rather than clips.
+    private static let titleLines: Int? = nil
     #else
     static let minHeight: CGFloat = 0
-    private static let titleLines = 1
+    private static let titleLines: Int? = 1
     #endif
 
     var body: some View {
@@ -121,6 +121,10 @@ struct UpcomingTaskChip: View {
                 Text(task.title)
                     .font(.caption.weight(isEvent ? .medium : .regular))
                     .lineLimit(isEvent && !showsLabel ? 2 : Self.titleLines)
+                    .fixedSize(
+                        horizontal: false,
+                        vertical: !(isEvent && !showsLabel) && Self.titleLines == nil
+                    )
                 Spacer(minLength: 0)
                 if showsLabel, let mark {
                     Text(mark.label)
