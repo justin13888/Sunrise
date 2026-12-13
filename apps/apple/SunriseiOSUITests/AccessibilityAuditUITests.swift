@@ -38,6 +38,17 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         try audit("Today")
     }
 
+    /// Today with a task row on screen (#1417): the row every list draws,
+    /// with its Complete button and its facet chips, which an empty Today
+    /// never puts in front of the auditor.
+    func testTodayWithATaskPassesTheAudit() throws {
+        createVault()
+        XCTAssertTrue(app.textFields["capture.field"].appears(within: 10), "Today has its capture bar")
+        capture("Water the plants")
+        dismissKeyboard()
+        try audit("Today with a task")
+    }
+
     /// Today at the largest accessibility text size (`accessibility5`), so
     /// text that clips or breaks only once it has grown shows up here rather
     /// than on a user's phone.
