@@ -38,6 +38,17 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         try audit("Today")
     }
 
+    /// Today with a task row on screen (#1417): the row every list draws,
+    /// with its Complete button and its facet chips, which an empty Today
+    /// never puts in front of the auditor.
+    func testTodayWithATaskPassesTheAudit() throws {
+        createVault()
+        XCTAssertTrue(app.textFields["capture.field"].appears(within: 10), "Today has its capture bar")
+        capture("Water the plants")
+        dismissKeyboard()
+        try audit("Today with a task")
+    }
+
     /// Today with its Unplanned section pinned above the rows (#1386): an
     /// undated task captured into the Inbox, since Today dates what is typed
     /// into its own bar.
@@ -51,16 +62,12 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         capture("Someday")
         dismissKeyboard()
         activate(app.tabBars.buttons["Today"], named: "the Today tab")
-        let header = app.buttons["unplanned-header"].firstMatch
-        XCTAssertTrue(header.appears(within: 10), "Today pins the Unplanned section")
-        // Folded to its heading, which is what this section adds. Its rows
-        // are the task rows every list draws, and their own findings are
-        // #1417's.
-        activate(header, named: "the Unplanned heading, to fold it")
         XCTAssertTrue(
-            waitUntil(timeout: 10) { !self.app.staticTexts["Someday"].exists },
-            "folded, the section hides its rows"
+            app.buttons["unplanned-header"].firstMatch.appears(within: 10),
+            "Today pins the Unplanned section"
         )
+        // Unfolded, so the auditor reads the section's heading and its row.
+        XCTAssertTrue(app.staticTexts["Someday"].appears(within: 10), "the section shows its row")
         try audit("Today with Unplanned")
     }
 

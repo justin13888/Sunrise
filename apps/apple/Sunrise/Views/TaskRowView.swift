@@ -60,6 +60,8 @@ struct TaskRowView: View {
             )
             .disabled(facets.isDone)
             .disabledUnlessEditable(.task)
+            // The circle alone is 17 pt; a finger needs 44 on iOS (#1417).
+            .modifier(MinimumTouchTarget())
 
             if isTicked {
                 Image(systemName: "checkmark")
@@ -75,17 +77,24 @@ struct TaskRowView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(priority <= 2 ? .orange : .secondary)
                             .accessibilityLabel(L10n.TaskRow.priority(priority: Int(priority)))
+                            .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
                     Text(title)
                         .strikethrough(facets.isDone)
                         .foregroundStyle(facets.isDone ? .secondary : .primary)
+                        .modifier(TaskRowText(
+                            value: Self.spokenValue(facets, isTicked: isTicked),
+                            isSelected: isTicked || isCursor
+                        ))
                     if facets.isBlocked {
                         Image(systemName: "pause.circle")
                             .foregroundStyle(.secondary)
                             .help(L10n.TaskRow.waiting)
+                            .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
                 }
                 facetLine
+                    .accessibilityHidden(TaskRowText.speaksTheRow)
             }
 
             Spacer(minLength: 0)
@@ -131,7 +140,9 @@ struct TaskRowView: View {
                 ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
                     Text(chip.text)
                         .font(.caption)
-                        .foregroundStyle(chip.isLate ? .orange : .secondary)
+                        // The palette's muted, not `.secondary`, which falls
+                        // under 4.5:1 at caption size on a light surface.
+                        .foregroundStyle(chip.isLate ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted))
                 }
             }
         }
@@ -236,9 +247,10 @@ struct TaskRowActions {
 /// title still finds the row. Its completion button is folded into it, and
 /// completing is the row's Complete action instead.
 ///
-/// Elsewhere, and for a row with no actions, the parts stay separate. In
-/// every case the enclosing `List` draws the cursor's highlight but does not
-/// say so out loud, and a multi-selection made with `Space` has to reach
+/// On the Mac, a row with no actions keeps its parts separate; on iOS its
+/// title speaks the row (``TaskRowText``) beside the button. In every case
+/// the enclosing `List` draws the cursor's highlight but does not say so
+/// out loud, and a multi-selection made with `Space` has to reach
 /// VoiceOver as a selection rather than as an unexplained tick.
 private struct TaskRowElement: ViewModifier {
     let title: String
@@ -263,16 +275,53 @@ private struct TaskRowElement: ViewModifier {
                     }
                 }
         } else {
-            separate(content)
+            content
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                .accessibilityValue(isTicked ? L10n.TaskRow.selected : "")
         }
         #else
-        separate(content)
+        // The row's text says its own selection (``TaskRowText``); a value
+        // set here would reach that element too and overwrite its chips.
+        content
         #endif
     }
+}
 
-    private func separate(_ content: Content) -> some View {
+/// How a row's text reaches accessibility on iOS: its title is the one
+/// element, read by its own text, with the row's state and chips as its
+/// value in the core's order (``TaskRowView/spokenValue(_:isTicked:)``),
+/// beside the Complete button. The priority, the waiting mark and the chips,
+/// which that value already speaks, are hidden (``speaksTheRow``).
+///
+/// Drawn as elements of their own inside a tappable row, the chips were
+/// targets too small to touch: `#Inbox` is about 38 by 14 points, and the
+/// system's audit fails it (#1417). VoiceOver now stops on the task once
+/// rather than on its title and then each chip.
+///
+/// The title rather than a container folding the parts: on iOS 26 a
+/// container with `children: .ignore` still exposes the title's text inside
+/// it, so a query for the title matched two elements and neither was
+/// hittable. The Mac draws the parts as they are: a row given actions is
+/// already one element there (``TaskRowElement``).
+private struct TaskRowText: ViewModifier {
+    let value: String
+    let isSelected: Bool
+
+    /// Whether the title's element speaks the whole row, and the parts it
+    /// speaks are hidden.
+    #if os(iOS)
+    static let speaksTheRow = true
+    #else
+    static let speaksTheRow = false
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
         content
+            .accessibilityValue(value)
             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-            .accessibilityValue(isTicked ? L10n.TaskRow.selected : "")
+        #else
+        content
+        #endif
     }
 }
