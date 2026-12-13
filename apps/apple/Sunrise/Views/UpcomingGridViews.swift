@@ -138,7 +138,7 @@ private struct UpcomingWeekGrid: View {
     var body: some View {
         let plans = days.map { UpcomingLayout.plan(of: $0, timeZone: timeZone) }
         let lines = max(1, plans.map(\.allDay.count).max() ?? 0)
-        let stripHeight = CGFloat(lines) * (stripLine + 2) + 4
+        let stripHeight = CGFloat(lines) * (max(stripLine, UpcomingTaskChip.minHeight) + 2) + 4
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .trailing, spacing: 0) {
                 Color.clear.frame(height: CalendarMetrics.headerHeight)

@@ -96,6 +96,18 @@ struct UpcomingTaskChip: View {
     /// What the grid scrolls to when the keyboard's cursor reaches `task`.
     static func scrollID(_ task: EntityRef) -> String { "upcoming-chip/\(task)" }
 
+    /// How tall a chip is at least: a touch target on iOS (44 points, the
+    /// size the accessibility audit holds a control to), a line on the Mac.
+    #if os(iOS)
+    static let minHeight: CGFloat = 44
+    /// Lines a title may take before it truncates: two on iOS, whose chips
+    /// are a touch target tall and so have the room.
+    private static let titleLines = 2
+    #else
+    static let minHeight: CGFloat = 0
+    private static let titleLines = 1
+    #endif
+
     var body: some View {
         let selected = chips.isSelected(task.id)
         Button {
@@ -108,7 +120,7 @@ struct UpcomingTaskChip: View {
                     .accessibilityHidden(true)
                 Text(task.title)
                     .font(.caption.weight(isEvent ? .medium : .regular))
-                    .lineLimit(isEvent && !showsLabel ? 2 : 1)
+                    .lineLimit(isEvent && !showsLabel ? 2 : Self.titleLines)
                 Spacer(minLength: 0)
                 if showsLabel, let mark {
                     Text(mark.label)
@@ -122,6 +134,8 @@ struct UpcomingTaskChip: View {
             .padding(.vertical, 2)
             .frame(
                 maxWidth: .infinity,
+                // An event placed at its time is as tall as its time.
+                minHeight: isEvent && !showsLabel ? nil : Self.minHeight,
                 maxHeight: isEvent && !showsLabel ? .infinity : nil,
                 alignment: .topLeading
             )
