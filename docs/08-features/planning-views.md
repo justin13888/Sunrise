@@ -73,8 +73,12 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
   whose days show a few items and "+N more". A time-blocked task (bound to a
   block that day, or planned for a time) is drawn as an event at its time;
   every other task on a day is a chip in the all-day strip, a deadline marked
-  Due or Target by glyph and word. Today is set apart by name as well as
-  colour. A phone keeps the agenda, a section per day, its rows marked the
+  Due or Target by glyph and word. The week grid's hours are civil days, as
+  the calendar's are, so a block or timed task the day schedule lists under
+  the previous planner day (after midnight, before wake) is drawn in the
+  column of the day its time falls on; one past the grid's last midnight is
+  a chip, with its time, in its own day's strip. Today is set apart by name
+  as well as colour. A phone keeps the agenda, a section per day, its rows marked the
   same way ([#1387](https://github.com/justin13888/Sunrise/issues/1387)).
 - **Query:** `Query::Upcoming { now, zone, span_days, contexts }` returns one
   entry per planner day from today, each holding:
