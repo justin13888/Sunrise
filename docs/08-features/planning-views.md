@@ -67,6 +67,15 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
 
 - **Span:** 7, 14 or 30 days, chosen from a chip group in the view header. The
   span is a device-local preference (`views.upcoming.span_days`, default 7).
+- **Layout:** on a desktop or a tablet at regular width the span picks a grid:
+  7 days a week time-grid (the calendar's hours, with an all-day strip above
+  them), 14 days a two-week grid of days without hours, 30 days a month grid
+  whose days show a few items and "+N more". A time-blocked task (bound to a
+  block that day, or planned for a time) is drawn as an event at its time;
+  every other task on a day is a chip in the all-day strip, a deadline marked
+  Due or Target by glyph and word. Today is set apart by name as well as
+  colour. A phone keeps the agenda, a section per day, its rows marked the
+  same way ([#1387](https://github.com/justin13888/Sunrise/issues/1387)).
 - **Query:** `Query::Upcoming { now, zone, span_days, contexts }` returns one
   entry per planner day from today, each holding:
   - blocks and external events, in time order;
@@ -111,8 +120,16 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
 > Browse entry on the phone, and ⌘3. `TaskListView` draws the report's days
 > in the order they arrive (`UpcomingLayout`, in
 > `apps/apple/Sunrise/Tasks/UpcomingPlanner.swift`), with every day kept so
-> it can be dropped on, a deadline row badged Due or Target, and the 7 / 14 /
-> 30 chips writing `views.upcoming.span_days` for this device. The Apple app
+> it can be dropped on, a deadline row marked Due or Target, and the 7 / 14 /
+> 30 chips writing `views.upcoming.span_days` for this device. On the Mac and
+> an iPad at regular width the days are the grids of §Layout
+> (`UpcomingGrid.swift`, `UpcomingGridViews.swift`): a chip clicked selects
+> its task and the inspector follows, ↑/↓ walk the tasks day by day as the
+> agenda's rows, a chip drags to another day like a row, and a whole day is
+> its drop target. A timed task with no estimate is drawn for 30 minutes,
+> the default of `planner.default_task_duration_s`. Blocks are drawn, not
+> edited: the calendar edits them. The phone, and an iPad at compact width,
+> keep the agenda, a time-blocked row marked by its time. The Apple app
 > does not draw the report's per-stream no-date lane: the pinned Unplanned
 > section (§Unplanned) takes its place above the days, so an undated task is
 > listed once. A task with no plan whose only deadline falls past the span is
