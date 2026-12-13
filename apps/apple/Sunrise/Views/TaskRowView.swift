@@ -248,8 +248,9 @@ struct TaskRowActions {
 /// completing is the row's Complete action instead.
 ///
 /// On the Mac, a row with no actions keeps its parts separate; on iOS its
-/// text is one element (``TaskRowText``) beside the button. In every case the enclosing `List` draws the cursor's highlight but does not
-/// say so out loud, and a multi-selection made with `Space` has to reach
+/// title speaks the row (``TaskRowText``) beside the button. In every case
+/// the enclosing `List` draws the cursor's highlight but does not say so
+/// out loud, and a multi-selection made with `Space` has to reach
 /// VoiceOver as a selection rather than as an unexplained tick.
 private struct TaskRowElement: ViewModifier {
     let title: String
