@@ -29,4 +29,8 @@ jobs:
       # before vibe-check's parallel checks would race rustup to do it.
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      # vibe-check provisions check tools but not the bun toolchain, which
+      # this repository does not pin in mise.toml; ci.yml's Bun jobs install
+      # it the same way.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: getkono/vibe-check@decf322ee2615905e007f62b74ebf421f0c61968 # v0.2.0-rc.1
