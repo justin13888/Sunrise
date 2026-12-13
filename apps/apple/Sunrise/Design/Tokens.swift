@@ -138,7 +138,9 @@ struct ThemedColor: ShapeStyle {
 /// `.secondary` is the label colour at 60% opacity, which measures about
 /// 3.5:1 on a white surface; the accessibility audit fails it, and
 /// `docs/10-cross-cutting/accessibility.md` asks for 4.5:1. The palette's
-/// muted holds AA on both schemes' surfaces (ADR-0030).
+/// muted holds AA on both schemes' surfaces (ADR-0030). SwiftLint's
+/// `secondary_foreground` rule (`apps/apple/.swiftlint.yml`) refuses
+/// `.foregroundStyle(.secondary)` in the app, so it stays that way.
 extension ShapeStyle where Self == ThemedColor {
     static var muted: ThemedColor {
         ThemedColor(

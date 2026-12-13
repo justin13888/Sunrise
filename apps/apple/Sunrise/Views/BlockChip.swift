@@ -38,13 +38,13 @@ struct BlockChip: View {
                 if placed.row.isFixed {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .accessibilityHidden(true)
                 }
                 if placed.row.recurs {
                     Image(systemName: "repeat")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .accessibilityHidden(true)
                 }
                 Text(placed.row.title ?? L10n.Calendar.untitledBlock)
@@ -56,7 +56,7 @@ struct BlockChip: View {
             if !placed.row.taskTitles.isEmpty {
                 Text(placed.row.taskTitles.joined(separator: ", "))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -211,7 +211,7 @@ struct BlockChip: View {
         #if os(macOS)
         Image(systemName: "link")
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.muted)
             .padding(.horizontal, 2)
             .contentShape(.rect)
             .draggable(gripPayload())

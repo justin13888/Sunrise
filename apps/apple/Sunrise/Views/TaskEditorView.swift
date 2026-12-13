@@ -256,7 +256,7 @@ struct TaskEditorView: View {
                 if places.isHardElsewhere {
                     Label(L10n.TaskEditor.placeHardElsewhere, systemImage: "info.circle")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .accessibilityIdentifier("taskEditor.place.hardElsewhere")
                 }
             }
@@ -266,7 +266,7 @@ struct TaskEditorView: View {
                         row.name ?? L10n.TaskEditor.placeDeleted,
                         systemImage: row.deleted ? "mappin.slash" : "mappin.and.ellipse"
                     )
-                    .foregroundStyle(row.deleted ? .secondary : .primary)
+                    .foregroundStyle(row.deleted ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
                     Spacer()
                     Button(
                         L10n.TaskEditor.placeRemove(place: row.name ?? L10n.TaskEditor.placeDeleted),

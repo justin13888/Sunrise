@@ -43,7 +43,7 @@ struct PlaceEditorSheet: View {
                             VStack(alignment: .leading) {
                                 Text(result.name ?? result.address ?? "")
                                 if let address = result.address, result.name != nil {
-                                    Text(address).font(.caption).foregroundStyle(.secondary)
+                                    Text(address).font(.caption).foregroundStyle(.muted)
                                 }
                             }
                         }
@@ -56,13 +56,13 @@ struct PlaceEditorSheet: View {
                         .disabled(locating)
                     }
                     if noLocation {
-                        Text(L10n.Places.noLocation).font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.Places.noLocation).font(.caption).foregroundStyle(.muted)
                     }
                 }
                 Section {
                     map
                         .frame(minHeight: 240)
-                    Text(L10n.Places.mapHint).font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.Places.mapHint).font(.caption).foregroundStyle(.muted)
                     VStack(alignment: .leading) {
                         Text(L10n.Places.radius(metres: String(editor.radiusM)))
                         Slider(value: radius, in: radiusBounds, step: 10)
@@ -70,7 +70,7 @@ struct PlaceEditorSheet: View {
                 }
                 Section {
                     TextField(L10n.Places.label, text: $editor.addressLabel)
-                    Text(L10n.Places.labelCaption).font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.Places.labelCaption).font(.caption).foregroundStyle(.muted)
                 }
             }
             .formStyle(.grouped)

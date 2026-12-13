@@ -20,13 +20,15 @@ struct MenuBarView: View {
 
             HStack(spacing: 6) {
                 Image(systemName: model.sync.symbol)
-                    .foregroundStyle(model.sync.tone == .alert ? .orange : .secondary)
+                    .foregroundStyle(
+                        model.sync.tone == .alert ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted)
+                    )
                 Text(model.sync.label)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             if let detail = model.sync.detail {
-                Text(detail).font(.caption2).foregroundStyle(.secondary)
+                Text(detail).font(.caption2).foregroundStyle(.muted)
             }
             if let error = model.errorMessage {
                 Text(error).font(.caption2).foregroundStyle(.orange)
@@ -37,7 +39,7 @@ struct MenuBarView: View {
             Button(L10n.Menu.quickCapture, action: openCapture)
                 .keyboardShortcut(for: .quickCaptureGlobal)
             if !hotkey.isActive {
-                Text(hotkey.explanation).font(.caption2).foregroundStyle(.secondary)
+                Text(hotkey.explanation).font(.caption2).foregroundStyle(.muted)
             }
             Button(L10n.Menu.openApp, action: openMain)
             Button(L10n.Menu.quitApp) { NSApplication.shared.terminate(nil) }

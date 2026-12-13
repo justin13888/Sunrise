@@ -24,7 +24,7 @@ struct VaultOpenFailureView: View {
                     .multilineTextAlignment(.center)
                 Text(model.message)
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .textSelection(.enabled)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("vaultOpen.message")
@@ -87,13 +87,13 @@ struct VaultOpenFailureView: View {
                     if remedy == .sendDiagnostics, model.diagnosticsCopied {
                         Text(L10n.VaultOpen.diagnosticsCopied)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                     }
                 }
                 if let caption = caption(remedy) {
                     Text(caption)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

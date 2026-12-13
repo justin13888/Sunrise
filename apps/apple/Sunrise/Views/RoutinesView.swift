@@ -117,27 +117,31 @@ struct RoutineRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(routine.template.title)
-                        .foregroundStyle(routine.paused || routine.archived ? .secondary : .primary)
+                        .foregroundStyle(
+                            routine.paused || routine.archived
+                                ? AnyShapeStyle(.muted)
+                                : AnyShapeStyle(.primary)
+                        )
                     if routine.paused {
                         Image(systemName: "pause.circle")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                             .help(L10n.Routines.pausedHelp)
                     }
                 }
                 HStack(spacing: 8) {
-                    Text(cadence).font(.caption).foregroundStyle(.secondary)
+                    Text(cadence).font(.caption).foregroundStyle(.muted)
                     if let streamName {
-                        Text("#\(streamName)").font(.caption).foregroundStyle(.secondary)
+                        Text("#\(streamName)").font(.caption).foregroundStyle(.muted)
                     }
                     if let next {
                         Text(L10n.Routines.next(day: next.text))
                             .font(.caption)
-                            .foregroundStyle(next.isPast ? .orange : .secondary)
+                            .foregroundStyle(next.isPast ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted))
                     }
                     if routine.streakCounter > 0 {
                         Text(L10n.Routines.streak(count: Int(routine.streakCounter)))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                             .monospacedDigit()
                     }
                 }

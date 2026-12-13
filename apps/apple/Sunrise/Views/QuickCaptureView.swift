@@ -43,7 +43,7 @@ struct QuickCaptureView: View {
             if let preview = model.preview, !preview.draft.title.trimmed.isEmpty {
                 Text(summary(preview))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             ForEach(Array(model.issues.enumerated()), id: \.offset) { _, issue in
                 Label(issue.explanation, systemImage: "info.circle")

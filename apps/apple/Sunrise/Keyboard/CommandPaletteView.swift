@@ -25,7 +25,7 @@ struct CommandPaletteView: View {
     private var field: some View {
         HStack(spacing: 8) {
             Image(systemName: "command")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             TextField(L10n.Palette.field, text: $model.query, prompt: Text(L10n.Palette.prompt))
                 .textFieldStyle(.plain)
                 .font(.title3)
@@ -95,7 +95,7 @@ struct CommandPaletteView: View {
                 if !entry.shortcut.isEmpty {
                     Text(entry.shortcut)
                         .font(.callout.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 }
             }
             .padding(.horizontal, 8)
@@ -157,14 +157,14 @@ struct CheatSheetView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(section.title)
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.muted)
                             ForEach(section.rows) { row in
                                 HStack(alignment: .firstTextBaseline) {
                                     Text(row.title)
                                     Spacer(minLength: 20)
                                     Text(row.keys)
                                         .font(.callout.monospaced())
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(.muted)
                                 }
                                 .accessibilityElement(children: .combine)
                             }
@@ -178,7 +178,7 @@ struct CheatSheetView: View {
                 Toggle(L10n.Keyboard.vimToggle, isOn: $preferences.vimMode)
                 Text(L10n.Keyboard.vimNote(device: Platform.deviceName))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             .padding(16)
         }

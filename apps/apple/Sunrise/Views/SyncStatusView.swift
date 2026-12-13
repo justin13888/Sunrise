@@ -44,7 +44,7 @@ struct SyncWarningBanner: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(presentation.label).font(.headline)
                     if let detail = presentation.detail {
-                        Text(detail).font(.callout).foregroundStyle(.secondary)
+                        Text(detail).font(.callout).foregroundStyle(.muted)
                     }
                 }
                 Spacer(minLength: 0)

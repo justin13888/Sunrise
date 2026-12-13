@@ -46,7 +46,7 @@ struct DailyBriefBody: View {
                         if section.tasks.isEmpty {
                             Text(section.emptyMessage)
                                 .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.muted)
                         } else {
                             ForEach(section.tasks, id: \.id) { row($0) }
                         }
@@ -72,7 +72,7 @@ struct DailyBriefBody: View {
                 .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(headline).font(.headline)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(subtitle).font(.caption).foregroundStyle(.muted)
             }
             Spacer(minLength: 0)
         }

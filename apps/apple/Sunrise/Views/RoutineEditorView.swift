@@ -81,7 +81,7 @@ struct RoutineEditorView: View {
                 if let summary = recurrence.summary {
                     Label(summary, systemImage: "checkmark.circle")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 } else if let problem = recurrence.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .font(.caption)

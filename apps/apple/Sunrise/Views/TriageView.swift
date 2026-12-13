@@ -49,7 +49,7 @@ struct TriageView: View {
                 .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.Triage.headline(count: model.rows.count)).font(.headline)
-                Text(L10n.Triage.subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.Triage.subtitle).font(.caption).foregroundStyle(.muted)
             }
             Spacer(minLength: 0)
         }
@@ -81,7 +81,7 @@ struct TriageView: View {
             HStack {
                 Text(L10n.Triage.selection(count: model.selection.count))
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                 Spacer(minLength: 0)
                 Button(L10n.Triage.selectAll) { model.selectAll() }
                     .disabled(model.selection.count == model.rows.count)

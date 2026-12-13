@@ -145,17 +145,17 @@ struct PlanRowView: View {
                 Text(row.task.title)
                 HStack(spacing: 8) {
                     if let streamName {
-                        Text("#\(streamName)").font(.caption).foregroundStyle(.secondary)
+                        Text("#\(streamName)").font(.caption).foregroundStyle(.muted)
                     }
                     // The whole sentence comes from `plan_reason`: leverage,
                     // energy fit and the session that would open, worded once
                     // in the domain so this app and `sunrise-cli` explain the
                     // same ranking the same way.
-                    Text(row.reason).font(.caption).foregroundStyle(.secondary)
+                    Text(row.reason).font(.caption).foregroundStyle(.muted)
                     if row.priorSessions > 0 {
                         Text(L10n.Focus.priorSessions(count: Int(row.priorSessions)))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                             .monospacedDigit()
                     }
                 }
@@ -197,7 +197,7 @@ struct RunningSessionView: View {
                         .font(.headline)
                     Text(remainingLine)
                         .font(.caption)
-                        .foregroundStyle(progress.overran ? .orange : .secondary)
+                        .foregroundStyle(progress.overran ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted))
                 }
                 Spacer()
                 // Done ends the session and completes its task.
@@ -209,7 +209,7 @@ struct RunningSessionView: View {
             }
 
             HStack(spacing: 8) {
-                Text(L10n.Focus.interruptedBy).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.Focus.interruptedBy).font(.caption).foregroundStyle(.muted)
                 ForEach(Self.reasons, id: \.self) { reason in
                     Button(interruptionLabel(reason: reason)) {
                         Task { await interrupt(reason) }
@@ -221,7 +221,7 @@ struct RunningSessionView: View {
                 if !session.interruptions.isEmpty {
                     Text(L10n.Focus.interruptionsLogged(count: session.interruptions.count))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .monospacedDigit()
                 }
             }

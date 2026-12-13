@@ -43,7 +43,7 @@ struct HereNowView: View {
             Section(L10n.Places.hereNowHeader) {
                 if model.hereNow.isEmpty {
                     Text(L10n.Places.hereNowEmpty)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 } else {
                     ForEach(model.hereNow, id: \.id) { task in
                         Text(task.title)
@@ -54,7 +54,7 @@ struct HereNowView: View {
             Section(L10n.Places.placesHeader) {
                 if model.places.isEmpty {
                     Text(L10n.Places.placesEmpty)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 }
                 ForEach(model.places, id: \.id) { place in
                     placeRow(place)
@@ -97,7 +97,7 @@ struct HereNowView: View {
                 Text(place.name)
                 Text(caption(for: place))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -134,7 +134,7 @@ private struct MonitoringRow: View {
                 .accessibilityIdentifier("places.optIn")
                 Text(L10n.Places.optInCaption)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         case .awaitingPermission:
             Label(L10n.Places.awaiting, systemImage: "hourglass")

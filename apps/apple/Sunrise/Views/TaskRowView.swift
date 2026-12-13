@@ -46,7 +46,7 @@ struct TaskRowView: View {
                 Task { await complete() }
             } label: {
                 Image(systemName: facets.isDone ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(facets.isDone ? .green : .secondary)
+                    .foregroundStyle(facets.isDone ? AnyShapeStyle(.green) : AnyShapeStyle(.muted))
             }
             .buttonStyle(.plain)
             // Completing a task: the circle becomes a check once the core has
@@ -75,20 +75,20 @@ struct TaskRowView: View {
                     if let priority = facets.priority {
                         Text("!\(priority)")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(priority <= 2 ? .orange : .secondary)
+                            .foregroundStyle(priority <= 2 ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted))
                             .accessibilityLabel(L10n.TaskRow.priority(priority: Int(priority)))
                             .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
                     Text(title)
                         .strikethrough(facets.isDone)
-                        .foregroundStyle(facets.isDone ? .secondary : .primary)
+                        .foregroundStyle(facets.isDone ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
                         .modifier(TaskRowText(
                             value: Self.spokenValue(facets, isTicked: isTicked),
                             isSelected: isTicked || isCursor
                         ))
                     if facets.isBlocked {
                         Image(systemName: "pause.circle")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                             .help(L10n.TaskRow.waiting)
                             .accessibilityHidden(TaskRowText.speaksTheRow)
                     }

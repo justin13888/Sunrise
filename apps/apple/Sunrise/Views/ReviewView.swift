@@ -198,7 +198,7 @@ struct DailyReviewBody: View {
     private func section(_ title: (Int) -> String, _ tasks: [TaskItem]) -> some View {
         Section(title(tasks.count)) {
             if tasks.isEmpty {
-                Text(L10n.Review.nothing).foregroundStyle(.secondary)
+                Text(L10n.Review.nothing).foregroundStyle(.muted)
             } else {
                 ForEach(tasks, id: \.id) { Text($0.title) }
             }
@@ -215,7 +215,7 @@ struct TrendsBody: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(L10n.Review.weeks).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.Review.weeks).font(.caption).foregroundStyle(.muted)
                 Picker(L10n.Review.weeks, selection: $weeks) {
                     ForEach([4, 8, 12, 26] as [UInt32], id: \.self) { Text("\($0)").tag($0) }
                 }
@@ -262,7 +262,7 @@ struct WeekBars: View {
                         .frame(width: 14, height: height(week.completed))
                     Text("\(week.completed)")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .monospacedDigit()
                 }
                 .accessibilityLabel(L10n.Review.completedCount(count: Int(week.completed)))
@@ -305,7 +305,7 @@ struct SnapshotHistoryBody: View {
                         ].joined(separator: " · ")
                     )
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     if let note = snapshot.note {
                         Text(note).font(.caption).italic()
                     }
@@ -338,7 +338,7 @@ struct SnapshotNoteSheet: View {
             Text(L10n.Review.snapshotSheetTitle).font(.headline)
             Text(L10n.Review.snapshotSheetBody)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             TextField(L10n.Review.snapshotNote, text: $note, axis: .vertical)
                 .lineLimit(2...5)
             HStack {

@@ -124,18 +124,18 @@ struct CaptureBar: View {
             Text(draft.title.isEmpty ? "—" : draft.title)
                 .font(.caption.weight(.medium))
             if let priority = draft.priority {
-                Text("!\(priority)").font(.caption).foregroundStyle(.secondary)
+                Text("!\(priority)").font(.caption).foregroundStyle(.muted)
             }
             if let seconds = draft.estimatedDurationS {
-                Text(shortDuration(secs: seconds)).font(.caption).foregroundStyle(.secondary)
+                Text(shortDuration(secs: seconds)).font(.caption).foregroundStyle(.muted)
             }
             if let energy = draft.energy {
-                Text(energyLabel(energy: energy)).font(.caption).foregroundStyle(.secondary)
+                Text(energyLabel(energy: energy)).font(.caption).foregroundStyle(.muted)
             }
             if draft.streamId != nil || !draft.contexts.isEmpty {
                 Text(L10n.Capture.tags(count: draft.contexts.count + (draft.streamId == nil ? 0 : 1)))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         }
         .padding(.leading, 4)

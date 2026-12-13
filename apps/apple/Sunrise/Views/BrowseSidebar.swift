@@ -246,9 +246,9 @@ struct BrowseSidebar: View {
         Label {
             HStack {
                 Text(row.name)
-                    .foregroundStyle(row.archived ? .secondary : .primary)
+                    .foregroundStyle(row.archived ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
                 if row.paused {
-                    Image(systemName: "pause.circle").foregroundStyle(.secondary)
+                    Image(systemName: "pause.circle").foregroundStyle(.muted)
                 }
                 Spacer()
                 if row.openTaskCount > 0 {
@@ -307,7 +307,7 @@ struct BrowseSidebar: View {
     private func contextRow(_ row: ContextListRow) -> some View {
         HStack {
             Text("@\(row.name)")
-                .foregroundStyle(row.archived ? .secondary : .primary)
+                .foregroundStyle(row.archived ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
             Spacer()
             if row.taskCount > 0 {
                 Text("\(row.taskCount)")
