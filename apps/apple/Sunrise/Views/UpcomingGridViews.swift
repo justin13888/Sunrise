@@ -260,18 +260,23 @@ private struct UpcomingDayGrid: View {
         let names = UpcomingLayout.weekdaySymbols(
             firstWeekday: calendar.firstWeekday, symbols: calendar.shortWeekdaySymbols
         )
+        let spoken = UpcomingLayout.weekdaySymbols(
+            firstWeekday: calendar.firstWeekday, symbols: calendar.weekdaySymbols
+        )
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(names.indices, id: \.self) { index in
+                    // A column's title, read by its whole name. Hidden, the
+                    // auditor reports drawn text the accessibility API omits.
                     Text(names[index])
                         .font(.caption)
                         .foregroundStyle(.muted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
+                        .accessibilityLabel(spoken[index])
+                        .accessibilityAddTraits(.isHeader)
                 }
             }
-            // The days name themselves; the column titles are for the eye.
-            .accessibilityHidden(true)
             ForEach(weeks.indices, id: \.self) { week in
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(0..<weeks[week].count, id: \.self) { place in
