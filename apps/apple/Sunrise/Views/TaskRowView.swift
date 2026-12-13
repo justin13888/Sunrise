@@ -77,27 +77,27 @@ struct TaskRowView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(priority <= 2 ? .orange : .secondary)
                             .accessibilityLabel(L10n.TaskRow.priority(priority: Int(priority)))
+                            .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
                     Text(title)
                         .strikethrough(facets.isDone)
                         .foregroundStyle(facets.isDone ? .secondary : .primary)
+                        .modifier(TaskRowText(
+                            value: Self.spokenValue(facets, isTicked: isTicked),
+                            isSelected: isTicked || isCursor
+                        ))
                     if facets.isBlocked {
                         Image(systemName: "pause.circle")
                             .foregroundStyle(.secondary)
                             .help(L10n.TaskRow.waiting)
+                            .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
                 }
                 facetLine
+                    .accessibilityHidden(TaskRowText.speaksTheRow)
             }
-            // The full width the row has left, rather than a spacer after
-            // it, so that on iOS the one element below spans the row and a
-            // short title is still a target a finger can hit.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(TaskRowText(
-                title: facets.title,
-                value: Self.spokenValue(facets, isTicked: isTicked),
-                isSelected: isTicked || isCursor
-            ))
+
+            Spacer(minLength: 0)
         }
         .contentShape(.rect)
         .modifier(rowElement)
@@ -286,29 +286,39 @@ private struct TaskRowElement: ViewModifier {
     }
 }
 
-/// How a row's text reaches accessibility on iOS: one element, its title as
-/// the label and its state and chips as the value, in the core's order
-/// (``TaskRowView/spokenValue(_:isTicked:)``), beside the Complete button.
+/// How a row's text reaches accessibility on iOS: its title is the one
+/// element, read by its own text, with the row's state and chips as its
+/// value in the core's order (``TaskRowView/spokenValue(_:isTicked:)``),
+/// beside the Complete button. The priority, the waiting mark and the chips,
+/// which that value already speaks, are hidden (``speaksTheRow``).
 ///
-/// The parts drawn separately were each an element of their own inside a
-/// tappable row, and a chip such as `#Inbox` is about 38 by 14 points: the
-/// system's audit fails it as a hit area too small to touch (#1417). One
-/// element spans the row, and VoiceOver stops on the task once rather than
-/// on its title and then each chip. It keeps the static-text role, so a
-/// query for the title still finds it. The Mac draws the parts as they are:
-/// a row given actions is already one element there (``TaskRowElement``).
+/// Drawn as elements of their own inside a tappable row, the chips were
+/// targets too small to touch: `#Inbox` is about 38 by 14 points, and the
+/// system's audit fails it (#1417). VoiceOver now stops on the task once
+/// rather than on its title and then each chip.
+///
+/// The title rather than a container folding the parts: on iOS 26 a
+/// container with `children: .ignore` still exposes the title's text inside
+/// it, so a query for the title matched two elements and neither was
+/// hittable. The Mac draws the parts as they are: a row given actions is
+/// already one element there (``TaskRowElement``).
 private struct TaskRowText: ViewModifier {
-    let title: String
     let value: String
     let isSelected: Bool
+
+    /// Whether the title's element speaks the whole row, and the parts it
+    /// speaks are hidden.
+    #if os(iOS)
+    static let speaksTheRow = true
+    #else
+    static let speaksTheRow = false
+    #endif
 
     func body(content: Content) -> some View {
         #if os(iOS)
         content
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
             .accessibilityValue(value)
-            .accessibilityAddTraits(isSelected ? [.isStaticText, .isSelected] : [.isStaticText])
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         #else
         content
         #endif
