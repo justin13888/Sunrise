@@ -60,6 +60,8 @@ struct TaskRowView: View {
             )
             .disabled(facets.isDone)
             .disabledUnlessEditable(.task)
+            // The circle alone is 17 pt; a finger needs 44 on iOS (#1417).
+            .modifier(MinimumTouchTarget())
 
             if isTicked {
                 Image(systemName: "checkmark")
@@ -87,8 +89,15 @@ struct TaskRowView: View {
                 }
                 facetLine
             }
-
-            Spacer(minLength: 0)
+            // The full width the row has left, rather than a spacer after
+            // it, so that on iOS the one element below spans the row and a
+            // short title is still a target a finger can hit.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(TaskRowText(
+                title: facets.title,
+                value: Self.spokenValue(facets, isTicked: isTicked),
+                isSelected: isTicked || isCursor
+            ))
         }
         .contentShape(.rect)
         .modifier(rowElement)
@@ -131,7 +140,9 @@ struct TaskRowView: View {
                 ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
                     Text(chip.text)
                         .font(.caption)
-                        .foregroundStyle(chip.isLate ? .orange : .secondary)
+                        // The palette's muted, not `.secondary`, which falls
+                        // under 4.5:1 at caption size on a light surface.
+                        .foregroundStyle(chip.isLate ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted))
                 }
             }
         }
@@ -236,8 +247,8 @@ struct TaskRowActions {
 /// title still finds the row. Its completion button is folded into it, and
 /// completing is the row's Complete action instead.
 ///
-/// Elsewhere, and for a row with no actions, the parts stay separate. In
-/// every case the enclosing `List` draws the cursor's highlight but does not
+/// On the Mac, a row with no actions keeps its parts separate; on iOS its
+/// text is one element (``TaskRowText``) beside the button. In every case the enclosing `List` draws the cursor's highlight but does not
 /// say so out loud, and a multi-selection made with `Space` has to reach
 /// VoiceOver as a selection rather than as an unexplained tick.
 private struct TaskRowElement: ViewModifier {
@@ -263,16 +274,43 @@ private struct TaskRowElement: ViewModifier {
                     }
                 }
         } else {
-            separate(content)
+            content
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                .accessibilityValue(isTicked ? L10n.TaskRow.selected : "")
         }
         #else
-        separate(content)
+        // The row's text says its own selection (``TaskRowText``); a value
+        // set here would reach that element too and overwrite its chips.
+        content
         #endif
     }
+}
 
-    private func separate(_ content: Content) -> some View {
+/// How a row's text reaches accessibility on iOS: one element, its title as
+/// the label and its state and chips as the value, in the core's order
+/// (``TaskRowView/spokenValue(_:isTicked:)``), beside the Complete button.
+///
+/// The parts drawn separately were each an element of their own inside a
+/// tappable row, and a chip such as `#Inbox` is about 38 by 14 points: the
+/// system's audit fails it as a hit area too small to touch (#1417). One
+/// element spans the row, and VoiceOver stops on the task once rather than
+/// on its title and then each chip. It keeps the static-text role, so a
+/// query for the title still finds it. The Mac draws the parts as they are:
+/// a row given actions is already one element there (``TaskRowElement``).
+private struct TaskRowText: ViewModifier {
+    let title: String
+    let value: String
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
         content
-            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-            .accessibilityValue(isTicked ? L10n.TaskRow.selected : "")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(value)
+            .accessibilityAddTraits(isSelected ? [.isStaticText, .isSelected] : [.isStaticText])
+        #else
+        content
+        #endif
     }
 }
