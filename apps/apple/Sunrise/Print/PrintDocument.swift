@@ -152,7 +152,7 @@ extension PrintDocument {
     static func taskList(_ model: TaskListModel) -> PrintDocument {
         if model.kind.isUpcoming { return upcoming(model) }
         let sections: [PrintSection] = model.kind.isToday
-            ? model.groups.map { group in
+            ? [unplanned(model)] + model.groups.map { group in
                 PrintSection(
                     heading: L10n.Print.sectionCount(
                         heading: group.section.heading,
@@ -172,25 +172,34 @@ extension PrintDocument {
         )
     }
 
-    /// Upcoming, a section per day that holds a task and per stream with
-    /// undated ones, headed as the screen heads them. Blocks are the
-    /// calendar's to print.
+    /// Upcoming, the Unplanned section and then a section per day that holds
+    /// a task, headed as the screen heads them. Blocks are the calendar's to
+    /// print.
     private static func upcoming(_ model: TaskListModel) -> PrintDocument {
-        let sections = model.upcoming.map { section in
-            let heading = switch section.kind {
-            case let .day(date, _): model.upcomingHeading(date)
-            case let .noDate(stream, noStream):
-                noStream ? L10n.Upcoming.noStream : model.names.stream(stream) ?? L10n.Upcoming.noStream
-            }
-            return PrintSection(
-                heading: L10n.Print.sectionCount(heading: heading, count: section.rows.count + section.more),
+        let days = model.upcoming.map { section in
+            PrintSection(
+                heading: L10n.Print.sectionCount(
+                    heading: model.upcomingHeading(section.date),
+                    count: section.rows.count
+                ),
                 rows: section.rows.map { row(model.facets(for: $0.task)) }
             )
         }
+        let sections = [unplanned(model)] + days
         return PrintDocument(
             title: model.kind.title,
             subtitle: PrintStamp.date(msSinceEpoch: model.nowMs, timeZone: model.timeZone),
             sections: sections.filter { !$0.rows.isEmpty }
+        )
+    }
+
+    /// The Unplanned section as the screen shows it: its rows on screen,
+    /// headed by the whole count. No rows while it is folded, so it is left
+    /// out as an empty section is.
+    private static func unplanned(_ model: TaskListModel) -> PrintSection {
+        PrintSection(
+            heading: L10n.Print.sectionCount(heading: L10n.Unplanned.title, count: model.unplannedTotal),
+            rows: model.unplannedVisible.map { row(model.facets(for: $0)) }
         )
     }
 

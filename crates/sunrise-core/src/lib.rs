@@ -137,7 +137,7 @@ pub use keychain::{IdentitySigningKey, KeySource, Keychain, KeychainError, Succe
 pub use queries::{
     ActionableTask, ContextRow, DeviceRow, FocusPlanRow, FocusSessionRow, ParkedOpCount,
     PlannerDay, Query, QueryResult, SavedViewResult, SearchGroup, SearchHit, SearchNotice,
-    SearchResults, StreamRow, TaskLateness, TodayRow, TriageRow,
+    SearchResults, StreamRow, TaskLateness, TodayRow, TriageRow, Unplanned,
 };
 pub use relay_intents::RelayReinstatement;
 /// What [`CoreError::Db`] carries, and the copies of a vault kept beside it

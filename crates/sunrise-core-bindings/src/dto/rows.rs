@@ -294,6 +294,27 @@ impl From<&sunrise_core::ParkedOpCount> for ParkedReasonCount {
     }
 }
 
+/// The Unplanned lane (#1386): open tasks with no plan and no deadline,
+/// newest first, and how many there are in all.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct UnplannedReport {
+    /// How many tasks the lane holds; `total` minus the rows here is what
+    /// "Show all" adds.
+    pub total: u32,
+    /// The newest of them, at most the limit asked for.
+    pub tasks: Vec<super::TaskItem>,
+}
+
+impl From<&sunrise_core::Unplanned> for UnplannedReport {
+    fn from(u: &sunrise_core::Unplanned) -> Self {
+        let sunrise_core::Unplanned { total, tasks } = u;
+        Self {
+            total: *total,
+            tasks: tasks.iter().map(super::TaskItem::from).collect(),
+        }
+    }
+}
+
 /// What a command did.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CommandOutcome {

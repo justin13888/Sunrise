@@ -32,7 +32,12 @@ class SunriseUITestCase: XCTestCase {
             // window at the next launch, beside the new one. The queries
             // below then match the covered copy in the back window, which
             // exists but is never hittable, and every test after it fails.
-            "-ApplePersistenceIgnoreState", "YES"
+            "-ApplePersistenceIgnoreState", "YES",
+            // The Unplanned section open. Its fold is a device default, and
+            // the simulator keeps the app's defaults from one test to the
+            // next, so a test that folded it would hide its rows from the
+            // next; the argument domain is read before the app's own.
+            "-views.unplanned.folded", "NO"
         ] + Self.extraLaunchArguments
         launchInFront()
     }
