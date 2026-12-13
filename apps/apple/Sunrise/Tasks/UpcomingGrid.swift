@@ -103,6 +103,22 @@ struct UpcomingDayPlan: Equatable {
     let allDay: [UpcomingRow]
 }
 
+/// One day of the week grid: its civil day's hours and what is drawn in them
+/// (``UpcomingLayout/weekColumns(of:plans:timeZone:)``).
+struct UpcomingWeekColumn: Equatable {
+    /// The column's midnight and the next, epoch ms.
+    let fromMs: Int64
+    let toMs: Int64
+    /// Blocks overlapping the column's hours, whichever day lists them.
+    let blocks: [BlockGridRow]
+    /// Time-blocked tasks overlapping the column's hours, whichever day
+    /// lists them.
+    let events: [UpcomingEvent]
+    /// This day's time-blocked tasks that no column's hours reach: drawn in
+    /// its all-day strip with their time.
+    let unreached: [UpcomingEvent]
+}
+
 /// The grids' arithmetic over the report (#1387): pure, so each layout is
 /// tested without a vault or a window.
 extension UpcomingLayout {
@@ -230,6 +246,52 @@ extension UpcomingLayout {
             from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)
         ) else { return nil }
         return Int64((calendar.startOfDay(for: noon).timeIntervalSince1970 * 1000).rounded())
+    }
+
+    /// The week grid's columns, one per section, each its civil day from
+    /// midnight to midnight as the calendar draws a day.
+    ///
+    /// The report lists blocks and tasks under planner days, and a day
+    /// schedule gives the hours after midnight to the day before until wake,
+    /// so a planner day and the column of its date need not cover the same
+    /// hours. Each column draws what overlaps its hours, whichever day lists
+    /// it. A section's time-blocked task that no column's hours reach (after
+    /// the last midnight, before the next wake) goes in its own day's all-day
+    /// strip, with its time, so the grid still shows it.
+    static func weekColumns(
+        of sections: [UpcomingSection],
+        plans: [UpcomingDayPlan],
+        timeZone: String
+    ) -> [UpcomingWeekColumn] {
+        let windows = sections.map { section in
+            let from = midnightMs(of: section.date, timeZone: timeZone) ?? section.startMs
+            let to = midnightMs(of: adding(1, to: section.date), timeZone: timeZone) ?? from + 86_400_000
+            return GridSpan(startMs: from, endMs: to)
+        }
+        func overlaps(_ start: Int64, _ end: Int64, _ window: GridSpan) -> Bool {
+            end > window.startMs && start < window.endMs
+        }
+        var seenBlocks = Set<String>()
+        let blocks = sections.flatMap(\.blocks).filter { seenBlocks.insert($0.gridKey).inserted }
+        var seenEvents = Set<EntityRef>()
+        let events = plans.flatMap(\.events).filter { seenEvents.insert($0.id).inserted }
+        return zip(sections.indices, windows).map { index, window in
+            UpcomingWeekColumn(
+                fromMs: window.startMs,
+                toMs: window.endMs,
+                blocks: blocks.filter { row in
+                    let start = timeValueMs(value: row.block.startsAt, tz: timeZone)
+                    let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
+                    return overlaps(start, end, window)
+                },
+                events: events.filter { overlaps($0.startMs, $0.endMs, window) },
+                unreached: index < plans.count
+                    ? plans[index].events.filter { event in
+                        !windows.contains { overlaps(event.startMs, event.endMs, $0) }
+                    }
+                    : []
+            )
+        }
     }
 
     /// A date written as a grid draws it: `template` in the date's own day,

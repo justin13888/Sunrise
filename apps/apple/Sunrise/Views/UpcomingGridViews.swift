@@ -137,7 +137,8 @@ private struct UpcomingWeekGrid: View {
 
     var body: some View {
         let plans = days.map { UpcomingLayout.plan(of: $0, timeZone: timeZone) }
-        let lines = max(1, plans.map(\.allDay.count).max() ?? 0)
+        let columns = UpcomingLayout.weekColumns(of: days, plans: plans, timeZone: timeZone)
+        let lines = max(1, zip(plans, columns).map { $0.allDay.count + $1.unreached.count }.max() ?? 0)
         let stripHeight = CGFloat(lines) * (max(stripLine, UpcomingTaskChip.minHeight) + 2) + 4
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .trailing, spacing: 0) {
@@ -152,7 +153,7 @@ private struct UpcomingWeekGrid: View {
                 HourGutter(timeZone: timeZone, topInset: 0)
             }
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                column(day, plan: plans[index], stripHeight: stripHeight)
+                column(day, plan: plans[index], hours: columns[index], stripHeight: stripHeight)
             }
         }
         .environment(\.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight))
@@ -160,7 +161,12 @@ private struct UpcomingWeekGrid: View {
         .accessibilityIdentifier("upcoming-grid-week")
     }
 
-    private func column(_ day: UpcomingSection, plan: UpcomingDayPlan, stripHeight: CGFloat) -> some View {
+    private func column(
+        _ day: UpcomingSection,
+        plan: UpcomingDayPlan,
+        hours: UpcomingWeekColumn,
+        stripHeight: CGFloat
+    ) -> some View {
         let isToday = day.date == today
         return VStack(spacing: 0) {
             UpcomingDayHeading(date: day.date, today: today, template: "EEEd")
@@ -174,11 +180,22 @@ private struct UpcomingWeekGrid: View {
                         chips: chips
                     )
                 }
+                ForEach(hours.unreached) { event in
+                    UpcomingTaskChip(
+                        task: event.task,
+                        mark: .time(
+                            UpcomingClock.span(fromMs: event.startMs, toMs: event.endMs, timeZone: timeZone)
+                        ),
+                        date: day.date,
+                        chips: chips,
+                        isEvent: true
+                    )
+                }
             }
             .padding(2)
             .frame(maxWidth: .infinity, minHeight: stripHeight, maxHeight: stripHeight, alignment: .top)
             .background(.quaternary.opacity(0.3))
-            UpcomingEventColumn(day: day, events: plan.events, timeZone: timeZone, chips: chips)
+            UpcomingEventColumn(day: day, hours: hours, timeZone: timeZone, chips: chips)
         }
         .frame(maxWidth: .infinity)
         .background(isToday ? AnyShapeStyle(.tint.opacity(0.06)) : AnyShapeStyle(.clear))
@@ -190,21 +207,19 @@ private struct UpcomingWeekGrid: View {
     }
 }
 
-/// The hours of one day of the week grid: its blocks and its time-blocked
-/// tasks, at their times.
+/// The hours of one day of the week grid: the blocks and time-blocked tasks
+/// in them, at their times, whichever planner day lists them.
 private struct UpcomingEventColumn: View {
     let day: UpcomingSection
-    let events: [UpcomingEvent]
+    let hours: UpcomingWeekColumn
     let timeZone: String
     let chips: UpcomingChipActions
     @Environment(\.calendarMetrics) private var metrics
 
     var body: some View {
-        let from = UpcomingLayout.midnightMs(of: day.date, timeZone: timeZone) ?? day.startMs
-        let next = UpcomingLayout.adding(1, to: day.date)
-        let to = UpcomingLayout.midnightMs(of: next, timeZone: timeZone) ?? from + 86_400_000
-        let blocks = BlockLayout.place(rows: day.blocks, fromMs: from, toMs: to, timeZone: timeZone)
-        let placed = BlockLayout.placeEvents(events, fromMs: from, toMs: to)
+        let (from, to) = (hours.fromMs, hours.toMs)
+        let blocks = BlockLayout.place(rows: hours.blocks, fromMs: from, toMs: to, timeZone: timeZone)
+        let placed = BlockLayout.placeEvents(hours.events, fromMs: from, toMs: to)
         GeometryReader { proxy in
             let track = TaskTrack(width: proxy.size.width, shown: !placed.isEmpty)
             ZStack(alignment: .topLeading) {

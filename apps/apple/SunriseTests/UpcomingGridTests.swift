@@ -201,6 +201,46 @@ struct UpcomingGridTests {
         #expect(placed.last?.endMs == Self.dayStart + 86_400_000)
     }
 
+    /// With a day schedule waking at 07:00, the report lists 06:00 on the 5th
+    /// under the 4th's planner day. The week grid's columns are civil days,
+    /// so that task and block are drawn in the 5th's hours, not dropped from
+    /// the 4th's; a block listed under both days is drawn once a column; and
+    /// a task past the last column's midnight goes in its day's strip.
+    @Test
+    func theWeekGridDrawsAPlannerDaysSmallHoursInTheNextColumn() {
+        let early = task("early", at: at(30))
+        let evening = task("evening", at: at(20))
+        let late = task("late", at: at(50))
+        let night = block("night", at(30), at(30, 30))
+        let straddle = block("straddle", at(30, 30), at(31, 30))
+        let fourth = UpcomingSection(
+            date: "2026-03-04",
+            startMs: at(7),
+            blocks: [night, straddle],
+            rows: [UpcomingRow(task: evening, mark: .planned), UpcomingRow(task: early, mark: .planned)]
+        )
+        let fifth = UpcomingSection(
+            date: "2026-03-05",
+            startMs: at(31),
+            blocks: [straddle],
+            rows: [UpcomingRow(task: late, mark: .planned)]
+        )
+        let days = [fourth, fifth]
+        let plans = days.map { UpcomingLayout.plan(of: $0, timeZone: Self.tz) }
+        let columns = UpcomingLayout.weekColumns(of: days, plans: plans, timeZone: Self.tz)
+        #expect(columns.map(\.fromMs) == [at(0), at(24)], "civil midnights, not wake")
+        #expect(columns.map(\.toMs) == [at(24), at(48)])
+        #expect(columns[0].events.map(\.id) == ["tsk_evening"])
+        #expect(columns[0].blocks.isEmpty)
+        #expect(columns[1].events.map(\.id) == ["tsk_early"], "06:00 on the 5th is in the 5th's hours")
+        #expect(columns[1].blocks.map(\.block.id) == ["blk_night", "blk_straddle"], "each block once")
+        #expect(columns[0].unreached.isEmpty)
+        #expect(columns[1].unreached.map(\.id) == ["tsk_late"], "past the grid's hours, kept in the strip")
+        let hours = columns[1]
+        let drawn = BlockLayout.placeEvents(hours.events, fromMs: hours.fromMs, toMs: hours.toMs)
+        #expect(drawn.map(\.task.id) == ["tsk_early"], "the column's clamp keeps it")
+    }
+
     /// Due and Target are marked by a glyph and a word, and a time-blocked
     /// task by its time; a task merely planned for the day has no mark.
     @Test
