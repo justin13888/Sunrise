@@ -349,13 +349,8 @@ struct SavedViewsModelTests {
         let (model, cleanup) = scratchStore()
         defer { cleanup() }
 
-        // Unplanned (#1386) has no word in the store's vocabulary yet, so its
-        // Save View item is disabled; #1416 adds one and drops this exemption.
-        let unsaveable: Destination = .list(.unplanned)
-        #expect(unsaveable.primary == nil)
-        let saveable = Destination.fixed.filter { $0 != unsaveable }
-        #expect(saveable.allSatisfy { $0.primary != nil })
-        for destination in saveable {
+        #expect(Destination.fixed.allSatisfy { $0.primary != nil })
+        for destination in Destination.fixed {
             await model.save(
                 name: "v-\(destination.title)",
                 destination: destination,
@@ -365,8 +360,30 @@ struct SavedViewsModelTests {
         }
         await model.load()
 
-        #expect(model.views.count == saveable.count)
+        #expect(model.views.count == Destination.fixed.count)
         #expect(model.warnings.isEmpty)
+        #expect(model.errorMessage == nil)
+    }
+
+    /// Unplanned (#1416) saves as the `.unplanned` view and recalls as the
+    /// sidebar's whole list.
+    @Test
+    func unplannedSavesAndRecallsAsTheSidebarsList() async throws {
+        let (model, cleanup) = scratchStore()
+        defer { cleanup() }
+
+        await model.save(
+            name: "someday",
+            destination: .list(.unplanned),
+            query: "ignored",
+            contexts: []
+        )
+        await model.load()
+
+        let view = try #require(model.views.first)
+        #expect(view.view == .unplanned)
+        #expect(view.query.isEmpty, "Unplanned carries no search text")
+        #expect(model.recall(view, contexts: NameBook()) == .list(.unplanned))
         #expect(model.errorMessage == nil)
     }
 

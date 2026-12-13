@@ -292,9 +292,13 @@ struct TaskRows: View {
                         .font(.caption2)
                     Text(group.section.heading)
                     Text("\(group.tasks.count)")
-                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
+                // The palette's muted, heading and count alike. iOS draws a
+                // section header in its secondary label colour, under 4.5:1
+                // on a light surface, and `.secondary` on the count dimmed
+                // it further, which the audit failed outright (#1417).
+                .foregroundStyle(.muted)
             }
             .buttonStyle(.plain)
         }

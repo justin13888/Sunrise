@@ -190,9 +190,10 @@ tasks no dated view lists, so they never slip
 > order too. In Upcoming the heading and its rows are the drop target that
 > clears a task's plan, with the plan's summary while a drag hovers. The
 > sidebar row is `TaskListKind.unplanned`, pushed on Browse on the phone; it
-> is not reorderable, and it cannot be saved as a view yet
-> ([#1416](https://github.com/justin13888/Sunrise/issues/1416)). The CLI has no
-> command for it.
+> is not reorderable. "Save this view…" saves it as an `unplanned` saved view
+> (§Saved views, [#1416](https://github.com/justin13888/Sunrise/issues/1416)),
+> which recalls the whole list. The CLI has no command for it beyond
+> `sunrise views apply` on such a view.
 
 ## Needs decision (triage)
 
@@ -262,7 +263,7 @@ another on a second both survive. The shipped shape
 pub struct SavedView {
     pub id: EntityRef,
     pub name: String,                  // tracked; not unique
-    pub view: ViewKind,                // tracked; lossless (today, inbox, stream, search, calendar, upcoming, focus, routines, review, morning, evening)
+    pub view: ViewKind,                // tracked; lossless (today, inbox, stream, search, calendar, upcoming, unplanned, focus, routines, review, morning, evening)
     pub filter: ViewFilter,            // tracked; one register for the whole filter
     pub sort: ViewSort,                // quiet; default, manual (#340), created, updated, title, priority, due, scheduled
     pub sort_order: Option<String>,    // quiet; position in the saved-views list
@@ -285,7 +286,8 @@ pub struct ViewFilter {                // every part optional, ANDed; values ins
 
 The **result** is recomputed on each device by the core
 (`Query::SavedView`, `crates/sunrise-core/src/engine/saved_view.rs#evaluate_saved_view`);
-it is never stored. The view's base list is Today, the Inbox view, the named
+it is never stored. The view's base list is Today, the Inbox view, the
+Unplanned list (§Unplanned), the named
 Streams and, with `no_stream`, the tasks of no stream (every task when none),
 or the search for a Search view; the filter
 then narrows it in the reader's zone, and the sort orders it. A view of a
@@ -293,7 +295,10 @@ screen with no list (calendar, upcoming, focus, routines, review, the briefs)
 returns no tasks, and the client opens that screen. An Upcoming view saves no
 span: the span is the device-local `views.upcoming.span_days`, so it opens
 over each device's own (`upcoming`, added at `DOC_SCHEMA_V` 29 ([#1229](https://github.com/justin13888/Sunrise/issues/1229)),
-is a view an older build keeps as unknown and reports incomplete). The result names any context the
+is a view an older build keeps as unknown and reports incomplete). `unplanned`
+was added at `DOC_SCHEMA_V` 36 ([#1416](https://github.com/justin13888/Sunrise/issues/1416))
+on the same terms: an older build keeps it as unknown, lists no tasks for it
+and reports it incomplete. The result names any context the
 filter holds that no longer exists, and says when a filter part or view kind
 from a newer build could not be applied (`complete: false`): it then shows
 more than that build would, never silently less. A filter part this build

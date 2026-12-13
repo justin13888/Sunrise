@@ -101,7 +101,7 @@ final class SavedViewsModel {
     ///
     /// Split out from ``recall(_:contexts:)`` rather than inlined, and the
     /// views a filter cannot narrow are mapped by ``PrimaryView/unfiltered``:
-    /// the store names eleven views, and a function that branched eleven ways
+    /// the store names twelve views, and a function that branched that many ways
     /// was over the complexity the linter allows. Both switches stay
     /// exhaustive, so a view added upstream still fails the build here.
     private func destination(
@@ -112,7 +112,8 @@ final class SavedViewsModel {
         switch view {
         case .today: .list(.today(contexts: resolved))
         case .stream: browse(contexts: resolved, book: book)
-        case .inbox, .search, .calendar, .upcoming, .focus, .routines, .review, .morning, .evening:
+        case .inbox, .search, .calendar, .upcoming, .unplanned, .focus, .routines, .review, .morning,
+             .evening:
             view.unfiltered
         }
     }
@@ -175,9 +176,7 @@ extension Destination {
             case .stream, .context: .stream
             case .search: .search
             case .upcoming: .upcoming
-            // The saved-view store has no Unplanned view to name: it mirrors
-            // the shared crate's `View`, which this build does not extend.
-            case .unplanned: nil
+            case .unplanned: .unplanned
             }
         case .search: .search
         case .calendar: .calendar
@@ -199,6 +198,7 @@ extension PrimaryView {
     ///
     /// Upcoming's span is device-local and not saved, so a recalled Upcoming
     /// opens over this device's own span, as the sidebar entry does (#1229).
+    /// Unplanned opens the sidebar's whole list, as the Inbox does (#1416).
     var unfiltered: Destination {
         switch self {
         case .today, .stream: .list(.todayAll)
@@ -206,6 +206,7 @@ extension PrimaryView {
         case .search: .search
         case .calendar: .calendar
         case .upcoming: .list(.upcomingDefault)
+        case .unplanned: .list(.unplanned)
         case .focus: .focus
         case .routines: .routines
         case .review: .review

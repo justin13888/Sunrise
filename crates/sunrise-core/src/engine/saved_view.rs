@@ -253,11 +253,14 @@ impl super::Engine {
         let filter = &view.filter;
         let tasks_of = |r: QueryResult| match r {
             QueryResult::Tasks(t) | QueryResult::StreamTasks(t) => t,
+            QueryResult::Unplanned(u) => u.tasks,
             _ => Vec::new(),
         };
         let (base, text_applied): (Vec<Task>, bool) = match &view.view {
             ViewKind::Today => (tasks_of(self.query_today(db, now_ms, &[])?), false),
             ViewKind::Inbox => (tasks_of(self.query_inbox(db)?), false),
+            // Every unplanned task: the filter narrows it, as it does the Inbox.
+            ViewKind::Unplanned => (tasks_of(Self::query_unplanned(db, None, &[])?), false),
             ViewKind::Stream if !filter.streams.is_empty() || filter.no_stream => {
                 let mut all = Vec::new();
                 for s in &filter.streams {

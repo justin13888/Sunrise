@@ -344,7 +344,10 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// the structural `core.read_bound`, names it, and the op is emitted only into
 /// a vault that requires it. A v34 build parks it and keeps the bound it had.
 /// Every v1..v34 payload shape is unchanged, so the floor does not move.
-pub const DOC_SCHEMA_V: u16 = 35;
+///
+/// `36` adds `unplanned` to `ViewKind` (#1416), unknown to v35, which keeps
+/// such a view verbatim and evaluates it to no tasks: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 36;
 
 mod fingerprint;
 #[cfg(test)]

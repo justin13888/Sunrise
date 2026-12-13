@@ -9,13 +9,14 @@
 use proptest::prelude::*;
 use sunrise_client_core::views::{SaveError, SavedView, SavedViewStore, View};
 
-const VIEWS: [View; 11] = [
+const VIEWS: [View; 12] = [
     View::Today,
     View::Inbox,
     View::Stream,
     View::Search,
     View::Calendar,
     View::Upcoming,
+    View::Unplanned,
     View::Focus,
     View::Routines,
     View::Review,

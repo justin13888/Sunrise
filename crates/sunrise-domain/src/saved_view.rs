@@ -75,6 +75,8 @@ pub enum ViewKind {
     /// Upcoming: the next days, day by day, then the undated tasks (#351).
     /// Its span is device-local and is not part of the view.
     Upcoming,
+    /// Unplanned: the open tasks with no plan and no deadline (#1386).
+    Unplanned,
     /// Focus mode.
     Focus,
     /// Routines.
@@ -96,6 +98,7 @@ crate::unknown::lossy_enum!(ViewKind, {
     Search => "search",
     Calendar => "calendar",
     Upcoming => "upcoming",
+    Unplanned => "unplanned",
     Focus => "focus",
     Routines => "routines",
     Review => "review",
@@ -110,7 +113,7 @@ impl ViewKind {
     pub const fn lists_tasks(&self) -> bool {
         matches!(
             self,
-            Self::Today | Self::Inbox | Self::Stream | Self::Search
+            Self::Today | Self::Inbox | Self::Stream | Self::Search | Self::Unplanned
         )
     }
 }

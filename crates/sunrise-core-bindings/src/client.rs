@@ -170,6 +170,8 @@ pub enum PrimaryView {
     /// Upcoming: the next days, day by day, then the undated tasks. The span
     /// is device-local and not part of the view.
     Upcoming,
+    /// Unplanned: the open tasks with no plan and no deadline, newest first.
+    Unplanned,
     /// Focus mode: one task, one session.
     Focus,
     /// Routines: recurring templates, with full CRUD.
@@ -191,6 +193,7 @@ impl From<View> for PrimaryView {
             View::Search => Self::Search,
             View::Calendar => Self::Calendar,
             View::Upcoming => Self::Upcoming,
+            View::Unplanned => Self::Unplanned,
             View::Focus => Self::Focus,
             View::Routines => Self::Routines,
             View::Review => Self::Review,
@@ -209,6 +212,7 @@ impl From<PrimaryView> for View {
             PrimaryView::Search => Self::Search,
             PrimaryView::Calendar => Self::Calendar,
             PrimaryView::Upcoming => Self::Upcoming,
+            PrimaryView::Unplanned => Self::Unplanned,
             PrimaryView::Focus => Self::Focus,
             PrimaryView::Routines => Self::Routines,
             PrimaryView::Review => Self::Review,
