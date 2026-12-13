@@ -1721,6 +1721,12 @@ enum L10n {
         static var due: String { L10n.tr("apple.upcoming.due") }
         /// Target
         static var target: String { L10n.tr("apple.upcoming.target") }
+        /// All day
+        static var allDay: String { L10n.tr("apple.upcoming.all_day") }
+        /// {count, plural, one {+# more} other {+# more}}
+        static func more(count: Int) -> String {
+            L10n.tr("apple.upcoming.more", count)
+        }
         /// Nothing coming up in the next {span} days, and nothing undated.
         static func empty(span: String) -> String {
             L10n.tr("apple.upcoming.empty", span)

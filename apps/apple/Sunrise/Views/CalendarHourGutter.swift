@@ -3,11 +3,14 @@ import SwiftUI
 /// Times down the left-hand side.
 struct HourGutter: View {
     let timeZone: String
+    /// The space above the first hour: the day columns' headings on the
+    /// calendar; nothing where the caller draws its own (Upcoming's week).
+    var topInset = CalendarMetrics.headerHeight
     @Environment(\.calendarMetrics) private var metrics
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
-            Color.clear.frame(height: CalendarMetrics.headerHeight)
+            Color.clear.frame(height: topInset)
             ForEach(0..<24, id: \.self) { hour in
                 Text(label(hour))
                     .font(.caption)

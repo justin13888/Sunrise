@@ -152,6 +152,18 @@ enum BlockLayout {
         }
     }
 
+    /// Place Upcoming's time-blocked tasks on a column covering
+    /// `[fromMs, toMs)`, packed into lanes among themselves as the calendar's
+    /// timed tasks are. Each already carries its span
+    /// (``UpcomingLayout/eventSpan(of:blocks:timeZone:)``): a bound block's,
+    /// or the planner's slot for its time.
+    static func placeEvents(_ events: [UpcomingEvent], fromMs: Int64, toMs: Int64) -> [PlacedTask] {
+        let resolved = events.map { Resolved(item: $0.task, key: $0.id, start: $0.startMs, end: $0.endMs) }
+        return pack(clamp(resolved, fromMs: fromMs, toMs: toMs)) { item, lane, count in
+            PlacedTask(task: item.item, startMs: item.start, endMs: item.end, lane: lane, laneCount: count)
+        }
+    }
+
     /// The longest a task is drawn: seven days, the cap the planner puts on
     /// a task's slot (`crates/sunrise-domain/src/planner/world.rs`), so the
     /// grid draws the span a planned move works with. The grid reads tasks
