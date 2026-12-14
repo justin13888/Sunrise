@@ -43,25 +43,36 @@ struct UpcomingDayDrop: ViewModifier {
 struct UpcomingBlockEvent: View {
     let row: BlockGridRow
     let timeZone: String
-    /// The time, written beside the title where the block is a line of a
+    /// The time, written under the title where the block is a line of a
     /// day cell rather than placed at its time.
     var span: String?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Image(systemName: row.isFixed ? "pin.fill" : "rectangle.inset.filled")
-                .font(.caption2)
-                .foregroundStyle(.muted)
-                .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                // In the label colour, as the text beside it: muted on the
+                // accent fill it read 4.17:1 (#1429), and the auditor holds
+                // the block, one combined element, to text's 4.5:1.
+                Image(systemName: row.isFixed ? "pin.fill" : "rectangle.inset.filled")
+                    .font(.caption2)
+                    .accessibilityHidden(true)
+                Text(row.title ?? L10n.Calendar.untitledBlock)
+                    .font(.caption)
+                    .lineLimit(span == nil ? 2 : 1)
+                Spacer(minLength: 0)
+            }
+            // On a line of its own under the title, and in the label colour
+            // (#1429). Beside the title in a day cell as narrow as a
+            // month's, it broke a character at a time ("04: / 00 / –") and
+            // cut the title to "S…"; muted on the block's accent fill, it
+            // fell under 4.5:1. It shrinks a little before it truncates, so
+            // "04:00–05:00" fits a narrow cell whole.
             if let span {
                 Text(span)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
-            Text(row.title ?? L10n.Calendar.untitledBlock)
-                .font(.caption)
-                .lineLimit(span == nil ? 2 : 1)
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
