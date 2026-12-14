@@ -52,15 +52,35 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// Today with its Unplanned section pinned above the rows (#1386): an
     /// undated task captured into the Inbox, since Today dates what is typed
     /// into its own bar.
+    ///
+    /// Captured through Calendar's capture sheet, which files an undated line
+    /// into the Inbox, rather than through the Inbox in Browse. A tab once
+    /// opened stays loaded behind the others, and with Browse loaded the
+    /// auditor's Dynamic Type check on Today is timing-dependent: on a slow
+    /// runner it reads every line of text on Today, the capture bar
+    /// included, as "partially unsupported", although each one grows at
+    /// every step in the run's screen recording (CI runs 49209884148,
+    /// 49240258809 and 49247268315). Reproduced locally with the simulator
+    /// held to loaded efficiency cores: Today with a task fails the same way
+    /// after a visit to Browse, and passes after a visit to Calendar.
     func testTodayWithUnplannedTasksPassesTheAudit() throws {
         createVault()
-        open("Browse")
-        activate(
-            app.cells.containing(.staticText, identifier: "sidebar.inbox").firstMatch,
-            named: "the Inbox row in Browse"
+        open("Calendar")
+        activate(app.buttons["capture"], named: "Calendar's Capture button")
+        let field = app.textFields["quick-capture.field"]
+        activate(field, named: "the capture sheet's field")
+        field.typeText("Someday")
+        let add = app.buttons["quick-capture.add"]
+        XCTAssertTrue(waitUntil(timeout: 10) { add.isEnabled }, "the capture preview enables Add")
+        activate(add, named: "the capture sheet's Add button")
+        // The sheet clears its field once it has taken the line, which
+        // disables Add again.
+        XCTAssertTrue(waitUntil(timeout: 10) { !add.isEnabled }, "the sheet took the line")
+        activate(app.buttons["quick-capture.cancel"], named: "the capture sheet's Cancel button")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { tabButton("Today").isHittable },
+            "dismissing the sheet freed the tab bar"
         )
-        capture("Someday")
-        dismissKeyboard()
         open("Today")
         XCTAssertTrue(
             app.buttons["unplanned-header"].firstMatch.appears(within: 10),
@@ -103,6 +123,12 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         createVault()
         open("Browse")
         XCTAssertTrue(app.navigationBars["Browse"].appears(within: 10), "Browse is on screen")
+        // The sidebar's rows read from the vault, so the audit waits for
+        // them rather than starting on a list still filling in under it.
+        XCTAssertTrue(
+            app.cells.containing(.staticText, identifier: "sidebar.inbox").firstMatch.appears(within: 10),
+            "Browse lists the Inbox"
+        )
         acceptsUnplacedClip = true
         try audit("Browse")
     }
@@ -180,13 +206,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             ? Self.titledTabs.filter { tabButton($0).exists }.count
             : 0
         floatingTabSelection = UIDevice.current.userInterfaceIdiom == .pad ? 1 : 0
-        var issues: [String] = []
-        try app.performAccessibilityAudit(for: .all) { issue in
-            if !self.acceptsIssue(issue) {
-                issues.append(Self.describe(issue))
-            }
-            return true
-        }
+        let issues = try auditScreen()
         if !issues.isEmpty {
             XCTFail(
                 "\(screen) has \(issues.count) accessibility issue(s):\n"
@@ -196,6 +216,47 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             )
         }
     }
+
+    /// One full run of the auditor: the issues it found that
+    /// ``acceptsIssue(_:)`` does not accept.
+    ///
+    /// A run the auditor gives up on as out of time is run once more, from
+    /// the start. "Audit failed to complete in time" (code -56) is the
+    /// auditor's verdict on its own run, not a finding about the screen, and
+    /// the caller cannot set its limit. CI run 49247268315 threw it on Browse
+    /// after about 18 s of auditing; the passing run before it took 17 s on
+    /// the same kind of runner. A run cut short has reported only part of
+    /// the screen, so what it found is dropped and the iPad counters it spent
+    /// are restored before the second run. A second timeout fails the test,
+    /// as one did before.
+    private func auditScreen() throws -> [String] {
+        let titles = floatingTabTitles
+        let selection = floatingTabSelection
+        do {
+            return try runAuditor()
+        } catch let error as NSError
+            where error.domain == Self.auditErrorDomain && error.code == Self.auditTimedOut {
+            floatingTabTitles = titles
+            floatingTabSelection = selection
+            return try runAuditor()
+        }
+    }
+
+    private func runAuditor() throws -> [String] {
+        var issues: [String] = []
+        try app.performAccessibilityAudit(for: .all) { issue in
+            if !self.acceptsIssue(issue) {
+                issues.append(Self.describe(issue))
+            }
+            return true
+        }
+        return issues
+    }
+
+    /// The error XCTest throws when the auditor runs out of time: "Audit
+    /// failed to complete in time".
+    private static let auditErrorDomain = "com.apple.xcode.xctest.accessibilityAudit"
+    private static let auditTimedOut = -56
 
     /// Whether a clip the auditor reports with no element is accepted: set by
     /// the Browse audit alone (``acceptsIssue(_:)`` says why).
