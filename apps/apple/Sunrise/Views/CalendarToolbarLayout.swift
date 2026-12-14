@@ -3,9 +3,11 @@ import SwiftUI
 /// The calendar toolbar's two arrangements, over the same four subviews in
 /// this order: the span picker, the stepper, the date and the snap picker.
 ///
-/// **Wide**, when everything fits on one line at its natural width: the span
-/// picker at 140 points, the stepper, the date whole on one line, and the snap
-/// picker at 130 points against the trailing edge.
+/// **Wide**, when the controls fit on one line with room for the date's
+/// longest word: the span picker at 140 points, the stepper, the date, and
+/// the snap picker at 130 points (more, once larger text needs it) against
+/// the trailing edge. The date is on one line where there is room for it, and
+/// wraps at its words where there is not.
 ///
 /// **Stacked** otherwise: the span picker beside the snap picker, then the
 /// stepper with the date beside it, or below it once `dateBelowStepper` (the
@@ -63,34 +65,63 @@ struct CalendarToolbarLayout: Layout {
         }
     }
 
-    /// The wide row's width: the two pickers at their fixed widths, the
-    /// stepper and the date at their natural widths, and a gap between each.
-    private func wideWidth(_ parts: Parts) -> CGFloat {
-        Self.spanWidth + Self.snapWidth
+    /// The snap picker's width in the wide row: 130 points, or more once
+    /// larger text needs it, so its value is never cut off.
+    private func snapWidth(_ parts: Parts) -> CGFloat {
+        max(Self.snapWidth, parts.snap.sizeThatFits(.unspecified).width)
+    }
+
+    /// The wide row's width less the date's: the two pickers, the stepper,
+    /// and a gap between each.
+    private func wideControlsWidth(_ parts: Parts) -> CGFloat {
+        Self.spanWidth + snapWidth(parts)
             + parts.stepper.sizeThatFits(.unspecified).width
-            + parts.date.sizeThatFits(.unspecified).width
             + 4 * Self.gap
     }
 
-    /// An unbounded proposal asks for the ideal size, which is the wide row.
+    /// Whether the wide row fits `width`: the controls, and the date in half
+    /// its one-line width, since the date wraps in the wide row too. Half is
+    /// two lines, and wider than the date's longest word ("December") at
+    /// every text size, so the date is never offered less than a word.
+    ///
+    /// Two lines rather than one, so the answer hardly moves as the text
+    /// grows: a regular-width iPad takes the wide row at every text size and
+    /// a phone the stacked one, and the auditor, which steps the text size up
+    /// while it watches, never sees the views move from one arrangement to the
+    /// other mid-audit.
+    private func fitsWide(_ parts: Parts, width: CGFloat) -> Bool {
+        let twoLineDate = parts.date.sizeThatFits(.unspecified).width / 2
+        return wideControlsWidth(parts) + twoLineDate <= width
+    }
+
+    /// An unbounded proposal asks for the ideal size: the wide row with the
+    /// date on one line.
     private func arrange(_ parts: Parts, width: CGFloat?) -> Arrangement {
-        guard let width else { return wide(parts, width: wideWidth(parts)) }
-        return wideWidth(parts) <= width ? wide(parts, width: width) : stacked(parts, width: width)
+        guard let width else {
+            let ideal = wideControlsWidth(parts) + parts.date.sizeThatFits(.unspecified).width
+            return wide(parts, width: ideal)
+        }
+        return fitsWide(parts, width: width) ? wide(parts, width: width) : stacked(parts, width: width)
     }
 
     private func wide(_ parts: Parts, width: CGFloat) -> Arrangement {
         let span = parts.span.sizeThatFits(ProposedViewSize(width: Self.spanWidth, height: nil))
         let stepper = parts.stepper.sizeThatFits(.unspecified)
-        let date = parts.date.sizeThatFits(.unspecified)
-        let snap = parts.snap.sizeThatFits(ProposedViewSize(width: Self.snapWidth, height: nil))
+        let snapWidth = snapWidth(parts)
+        let snap = parts.snap.sizeThatFits(ProposedViewSize(width: snapWidth, height: nil))
+        // The date on one line where there is room, and wrapped at its words
+        // in what the controls leave where there is not.
+        let room = max(width - wideControlsWidth(parts), 0)
+        let dateWidth = min(parts.date.sizeThatFits(.unspecified).width, room)
+        let date = parts.date.sizeThatFits(ProposedViewSize(width: dateWidth, height: nil))
         let height = max(span.height, stepper.height, date.height, snap.height)
         func centred(_ x: CGFloat, _ width: CGFloat, _ size: CGSize) -> CGRect {
             CGRect(x: x, y: (height - size.height) / 2, width: width, height: size.height)
         }
         let spanFrame = centred(0, Self.spanWidth, span)
         let stepperFrame = centred(spanFrame.maxX + Self.gap, stepper.width, stepper)
-        let dateFrame = centred(stepperFrame.maxX + Self.gap, date.width, date)
-        let snapFrame = centred(width - Self.snapWidth, Self.snapWidth, snap)
+        let dateFrame = centred(stepperFrame.maxX + Self.gap, dateWidth, date)
+        let snapFrame = centred(width - snapWidth, snapWidth, snap)
         return Arrangement(
             size: CGSize(width: width, height: height),
             frames: [spanFrame, stepperFrame, dateFrame, snapFrame]

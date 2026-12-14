@@ -63,15 +63,16 @@ struct CalendarView: View {
     /// The question really is "does this row fit", and the answer depends on
     /// the date being drawn as much as on the device, so it is asked of the
     /// controls' own widths rather than of a size class. A Mac window and an
-    /// iPad take the wide row at the default text size; an iPhone takes the
-    /// stacked one, and so does an iPad once the text has grown enough.
+    /// iPad take the wide row, with the date wrapping once the text has grown;
+    /// an iPhone takes the stacked one.
     ///
     /// One layout that places the same four views either way, rather than a
-    /// `ViewThatFits` of two rows: there, crossing the line swapped one row's
-    /// date and Today button for the other row's, and the accessibility audit,
-    /// growing the text on an iPad, lost the views it was measuring and read
-    /// them as text that stopped following Dynamic Type (#1438). Here the
-    /// views stay the same views as the text grows (see `FocusStatsStrip`).
+    /// `ViewThatFits` of a wide row whose date never wrapped and a stacked
+    /// one: on an iPad the wide row stopped fitting as the accessibility audit
+    /// grew the text, the stacked row's date and Today button replaced the
+    /// wide row's, and the audit read the views it lost as text that stopped
+    /// following Dynamic Type (#1438). `CalendarToolbarLayout` says why its
+    /// choice no longer moves as the text grows.
     private var toolbar: some View {
         CalendarToolbarLayout(dateBelowStepper: dynamicTypeSize.isAccessibilitySize) {
             spanPicker
