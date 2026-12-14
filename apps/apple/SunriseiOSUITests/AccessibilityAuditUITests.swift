@@ -256,9 +256,13 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // 4.27:1 on Browse, where the grouped grey behind the glass
             // darkens the pill to #e9e9ed, and 4.41:1 on Calendar's white,
             // which the auditor passes. Every other line of text on Browse
-            // measures 4.54:1 or more. Whether the accent should darken for
-            // the pill is #1441. One per audit, on an iPad, and only this
-            // issue type.
+            // measures 4.54:1 or more. The title keeps the palette's accent
+            // (#1441): a darker tint for the pill would be a colour outside
+            // the palette, which the palette gate (ADR-0030) cannot check,
+            // or a new palette token on every platform for one system-drawn
+            // surface. The accent clears 4.5:1 on every surface the app
+            // draws itself. One per audit, on an iPad, and only this issue
+            // type.
             guard issue.auditType == .contrast, floatingTabSelection > 0 else { return false }
             floatingTabSelection -= 1
             return true
