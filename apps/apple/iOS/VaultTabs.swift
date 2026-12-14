@@ -67,7 +67,7 @@ struct VaultTabs: View {
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab(AppTab.today.title, systemImage: AppTab.today.symbol, value: AppTab.today) {
-                NavigationStack(path: $todayPath) { todayRoot }
+                NavigationStack(path: $todayPath) { todayRoot }.tint(ThemedColor.accent)
             }
             // Capture belongs on these two for the same reason it is on Today
             // and Browse, and `openCapture` has always assumed it was there:
@@ -80,9 +80,10 @@ struct VaultTabs: View {
                         .navigationTitle(L10n.Tabs.calendar)
                         .toolbar { captureButton }
                 }
+                .tint(ThemedColor.accent)
             }
             Tab(AppTab.browse.title, systemImage: AppTab.browse.symbol, value: AppTab.browse) {
-                NavigationStack(path: $browsePath) { browseRoot }
+                NavigationStack(path: $browsePath) { browseRoot }.tint(ThemedColor.accent)
             }
             Tab(AppTab.focus.title, systemImage: AppTab.focus.symbol, value: AppTab.focus) {
                 NavigationStack {
@@ -90,15 +91,20 @@ struct VaultTabs: View {
                         .navigationTitle(L10n.Tabs.focus)
                         .toolbar { captureButton }
                 }
+                .tint(ThemedColor.accent)
             }
             // The search tab counts toward the bar's capacity even though the
             // system positions it, so there are four tabs above and not five.
             // See ``AppTab``.
             Tab(value: AppTab.search, role: .search) {
-                NavigationStack { searchRoot }
+                NavigationStack { searchRoot }.tint(ThemedColor.accent)
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        // The bar's tint, which an iPad draws its selected tab title in on the
+        // system's selection pill, where the accent fails 4.5:1 (#1442). Each
+        // tab's content above puts the accent back, so only the bar darkens.
+        .tint(ThemedColor.accentStrong)
     }
 
     /// The row sheets, the palette and the cheat sheet — the Mac's modifier, so
@@ -473,18 +479,8 @@ extension VaultTabs {
 
     /// Whether the screen on show has an inline capture bar.
     private var listAcceptsCapture: Bool {
-        switch tab {
-        case .today:
-            todayPath.isEmpty ? TaskListKind.todayAll.acceptsCapture : pushedListAcceptsCapture(todayPath)
-        case .browse:
-            pushedListAcceptsCapture(browsePath)
-        case .calendar, .focus, .search:
-            false
-        }
-    }
-
-    private func pushedListAcceptsCapture(_ path: [Destination]) -> Bool {
-        guard case let .list(kind)? = path.last else { return false }
+        let showing = TabRoute.showing(tab: tab, todayPath: todayPath, browsePath: browsePath)
+        guard case let .list(kind)? = showing else { return false }
         return kind.acceptsCapture
     }
 

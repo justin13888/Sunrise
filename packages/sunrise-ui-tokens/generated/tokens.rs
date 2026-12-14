@@ -93,6 +93,8 @@ pub const SURFACE_LIGHT_MUTED: [u8; 3] = [0x6e, 0x6e, 0x73];
 pub const SURFACE_LIGHT_ACCENT: [u8; 3] = [0x25, 0x63, 0xeb];
 /// Light-theme `accent_text`, as sRGB `#ffffff`.
 pub const SURFACE_LIGHT_ACCENT_TEXT: [u8; 3] = [0xff, 0xff, 0xff];
+/// Light-theme `accent_strong`, as sRGB `#1d4ed8`.
+pub const SURFACE_LIGHT_ACCENT_STRONG: [u8; 3] = [0x1d, 0x4e, 0xd8];
 /// Light-theme `border`, as sRGB `#e5e5e7`.
 pub const SURFACE_LIGHT_BORDER: [u8; 3] = [0xe5, 0xe5, 0xe7];
 /// Light-theme `danger`, as sRGB `#dc2626`.
@@ -114,6 +116,8 @@ pub const SURFACE_DARK_MUTED: [u8; 3] = [0x9c, 0xa3, 0xaf];
 pub const SURFACE_DARK_ACCENT: [u8; 3] = [0x60, 0xa5, 0xfa];
 /// Dark-theme `accent_text`, as sRGB `#0f0f10`.
 pub const SURFACE_DARK_ACCENT_TEXT: [u8; 3] = [0x0f, 0x0f, 0x10];
+/// Dark-theme `accent_strong`, as sRGB `#93c5fd`.
+pub const SURFACE_DARK_ACCENT_STRONG: [u8; 3] = [0x93, 0xc5, 0xfd];
 /// Dark-theme `border`, as sRGB `#27272a`.
 pub const SURFACE_DARK_BORDER: [u8; 3] = [0x27, 0x27, 0x2a];
 /// Dark-theme `danger`, as sRGB `#f87171`.

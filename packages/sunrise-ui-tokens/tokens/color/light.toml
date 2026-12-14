@@ -29,6 +29,12 @@ fg = "#1a1a1a"
 muted = "#6e6e73"
 accent = "#2563eb"
 accent_text = "#ffffff"
+# The accent where it is drawn on a grey fill rather than on `bg`: an iPad's
+# selected floating tab title, on the system's selection pill. The accent's
+# 700 step, because the 600 `accent` reads 4.27:1 on that pill (#e9e9ed) and
+# this reads 5.53:1. Its rule in `src/contrast.ts` measures it on `border`,
+# a darker grey than either pill.
+accent_strong = "#1d4ed8"
 border = "#e5e5e7"
 danger = "#dc2626"
 warning = "#b45309"

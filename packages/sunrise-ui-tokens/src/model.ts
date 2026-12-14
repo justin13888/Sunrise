@@ -55,6 +55,7 @@ export const SURFACE_KEYS = [
     "muted",
     "accent",
     "accent_text",
+    "accent_strong",
     "border",
     "danger",
     "warning",

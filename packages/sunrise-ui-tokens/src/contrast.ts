@@ -54,6 +54,15 @@ export interface ContrastRule {
  * status text: a state this product colours also carries a glyph or a label
  * (`accessibility.md` forbids colour as the only signal), and that label is
  * drawn in the status colour.
+ *
+ * `accent_strong` is measured on `border` rather than on `bg` because it is
+ * drawn on a grey fill the system paints, not on the palette's background:
+ * an iPad's selected floating tab title, on the bar's selection pill (#1442).
+ * That pill is not a palette colour, so `border` stands in for it, and in
+ * light it is the darker grey of the two — `#e5e5e7` against the pill's
+ * `#e9e9ed` on Browse and `#ededed` on Calendar — so a token that clears 4.5
+ * on `border` clears it on the pill too. The accent itself does not: 4.10:1
+ * on `border`, 4.27:1 on Browse's pill.
  */
 export const SURFACE_CONTRAST_RULES: readonly ContrastRule[] = [
     { foreground: "fg", background: "bg", min: AAA_TEXT, role: "body text" },
@@ -74,6 +83,12 @@ export const SURFACE_CONTRAST_RULES: readonly ContrastRule[] = [
         background: "accent",
         min: AA_TEXT,
         role: "text on an accent fill",
+    },
+    {
+        foreground: "accent_strong",
+        background: "border",
+        min: AA_TEXT,
+        role: "the accent on a grey fill",
     },
     {
         foreground: "danger",

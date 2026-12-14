@@ -100,6 +100,7 @@ enum SunriseTokens {
             static let muted = RGB(red: 110 / 255, green: 110 / 255, blue: 115 / 255)  // #6e6e73
             static let accent = RGB(red: 37 / 255, green: 99 / 255, blue: 235 / 255)  // #2563eb
             static let accentText = RGB(red: 255 / 255, green: 255 / 255, blue: 255 / 255)  // #ffffff
+            static let accentStrong = RGB(red: 29 / 255, green: 78 / 255, blue: 216 / 255)  // #1d4ed8
             static let border = RGB(red: 229 / 255, green: 229 / 255, blue: 231 / 255)  // #e5e5e7
             static let danger = RGB(red: 220 / 255, green: 38 / 255, blue: 38 / 255)  // #dc2626
             static let warning = RGB(red: 180 / 255, green: 83 / 255, blue: 9 / 255)  // #b45309
@@ -113,6 +114,7 @@ enum SunriseTokens {
             static let muted = RGB(red: 156 / 255, green: 163 / 255, blue: 175 / 255)  // #9ca3af
             static let accent = RGB(red: 96 / 255, green: 165 / 255, blue: 250 / 255)  // #60a5fa
             static let accentText = RGB(red: 15 / 255, green: 15 / 255, blue: 16 / 255)  // #0f0f10
+            static let accentStrong = RGB(red: 147 / 255, green: 197 / 255, blue: 253 / 255)  // #93c5fd
             static let border = RGB(red: 39 / 255, green: 39 / 255, blue: 42 / 255)  // #27272a
             static let danger = RGB(red: 248 / 255, green: 113 / 255, blue: 113 / 255)  // #f87171
             static let warning = RGB(red: 251 / 255, green: 191 / 255, blue: 36 / 255)  // #fbbf24

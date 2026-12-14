@@ -12,6 +12,10 @@ fg = "#fafafa"
 muted = "#9ca3af"
 accent = "#60a5fa"
 accent_text = "#0f0f10"
+# The accent's 300 step: one step further from `bg` than `accent`, as light's
+# 700 is, so a grey fill behind it costs less contrast than it would the
+# accent.
+accent_strong = "#93c5fd"
 border = "#27272a"
 danger = "#f87171"
 warning = "#fbbf24"
