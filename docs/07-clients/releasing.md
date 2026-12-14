@@ -61,6 +61,14 @@ each `apps/*/package.json` and `packages/*/package.json` `version`, and
 if a copy was missed, and names it; `verify` checks the tag against the root
 `package.json` and `MARKETING_VERSION` again before anything is built.
 
+A tag's notes are the changelog since the train's previous tag, the
+artifacts and their checksums. To open them with words of your own — what a
+prerelease is for, what to try, how to report a problem — commit
+`.github/release-notes/<tag>.md` (for example
+`.github/release-notes/app-v0.1.0-alpha.1.md`) before pushing the tag. The
+`release` job puts it above the changelog, which is the part cut first when
+the notes run long.
+
 A bare `vX.Y.Z` tag triggers nothing. `v0.1.0-rc.1`, cut before the split, is
 read as an app release by the update feed and as the predecessor of each
 train's first release notes.
