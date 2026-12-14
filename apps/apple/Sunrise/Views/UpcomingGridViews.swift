@@ -431,11 +431,16 @@ private struct UpcomingCellView: View {
                 mark: .time(UpcomingClock.span(fromMs: event.startMs, toMs: event.endMs, timeZone: timeZone)),
                 date: date,
                 chips: chips,
-                isEvent: true
+                isEvent: true,
+                wrapsMark: true
             )
         case let .task(row):
             UpcomingTaskChip(
-                task: row.task, mark: UpcomingMark(row: row, time: nil), date: date, chips: chips
+                task: row.task,
+                mark: UpcomingMark(row: row, time: nil),
+                date: date,
+                chips: chips,
+                wrapsMark: true
             )
         }
     }
