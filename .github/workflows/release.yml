@@ -85,6 +85,12 @@ jobs:
   # ---------------------------------------------------------------------
   verify:
     name: Verify tag
+    # The `release` environment (#1434): it holds SPARKLE_ED_PRIVATE_KEY,
+    # which is never a repository secret, only refs matching `app-v*`,
+    # `core-v*` or `master` may deploy to it, and it waits for the owner's
+    # approval. Whoever holds that key can ship code to every installed Mac
+    # (ADR-0038), so only a release tag the owner pushed and approved reads it.
+    environment: release
     runs-on: ubuntu-latest
     # A shallow checkout, a `sed` over Cargo.toml and project.yml, a `jq` over
     # package.json, a string comparison and eight emptiness checks. Seconds of
@@ -254,7 +260,7 @@ jobs:
             fail=1
           fi
           if [ -n "$missing_feed" ]; then
-            echo "::error title=macOS update feed signing is not configured::Missing repository secret(s):${missing_feed}. Every installed copy of the Mac app reads the appcast this workflow publishes, and an unsigned or absent feed means either no update is ever offered or one is offered that nobody can verify. Nothing is built or pushed. Generate the key pair with Sparkle's generate_keys, put the private half in SPARKLE_ED_PRIVATE_KEY and the public half in apps/apple/project.yml's SUPublicEDKey, as described in docs/07-clients/releasing.md, then delete and re-push the tag."
+            echo "::error title=macOS update feed signing is not configured::Missing secret(s) in the release environment:${missing_feed}. Every installed copy of the Mac app reads the appcast this workflow publishes, and an unsigned or absent feed means either no update is ever offered or one is offered that nobody can verify. Nothing is built or pushed. Generate the key pair with Sparkle's generate_keys, put the private half in SPARKLE_ED_PRIVATE_KEY and the public half in apps/apple/project.yml's SUPublicEDKey, as described in docs/07-clients/releasing.md, then delete and re-push the tag."
             fail=1
           fi
           [ "$fail" -eq 0 ] || exit 1
@@ -712,6 +718,12 @@ jobs:
     if: (github.event_name == 'push' && needs.verify.outputs.train == 'app') || inputs.unsigned_macos_dmg
     # Same pin and same reason as `ci.yml`'s `macos-app`: project.yml sets
     # `deploymentTarget.macOS: "26.0"`, which no earlier image can build.
+    # The `release` environment (#1434): it holds SPARKLE_ED_PRIVATE_KEY,
+    # which is never a repository secret, only refs matching `app-v*`,
+    # `core-v*` or `master` may deploy to it, and it waits for the owner's
+    # approval. Whoever holds that key can ship code to every installed Mac
+    # (ADR-0038), so only a release tag the owner pushed and approved reads it.
+    environment: release
     runs-on: macos-26
     # The longest job here, and three of its costs are not compilation.
     # `ci.yml`'s `macos-app` — the same three-slice release xcframework plus a
@@ -1653,6 +1665,12 @@ jobs:
     # It is the cheapest macOS job here by a wide margin -- a checkout, a
     # tarball, a few small downloads and one signature -- so 15 is generous
     # for the network and leaves no room for a hang at 10x billing.
+    # The `release` environment (#1434): it holds SPARKLE_ED_PRIVATE_KEY,
+    # which is never a repository secret, only refs matching `app-v*`,
+    # `core-v*` or `master` may deploy to it, and it waits for the owner's
+    # approval. Whoever holds that key can ship code to every installed Mac
+    # (ADR-0038), so only a release tag the owner pushed and approved reads it.
+    environment: release
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
