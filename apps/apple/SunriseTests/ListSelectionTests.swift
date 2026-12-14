@@ -315,6 +315,35 @@ struct ListSelectionTests {
         model.click("a1", .toggle)
         #expect(model.targets == ["c3"])
 
+        // Command-clicking a row out never leaves the cursor, or the
+        // highlight, on it.
+        model.click("b2", .toggle)
+        model.click("d4", .toggle)
+        #expect(model.targets == ["b2", "c3", "d4"])
+        model.click("d4", .toggle)
+        #expect(model.targets == ["b2", "c3"])
+        #expect(model.cursor == "c3", "the cursor goes to the nearest row still ticked")
+        #expect(!model.isSelected("d4"), "a Command-click-deselected row draws as unselected")
+        model.click("b2", .toggle)
+        #expect(model.cursor == "c3", "a cursor still on a ticked row stays")
+        #expect(!model.isSelected("b2"))
+        model.click("c3", .toggle)
+        #expect(model.targets.isEmpty, "unticking the last row leaves nothing to act on")
+        #expect(model.cursor == nil)
+        #expect(!model.isSelected("c3"))
+        #expect(model.anchor == "c3")
+
+        // Two ticked rows the same distance from the unticked cursor row:
+        // the cursor takes the earlier one.
+        model.click("a1", .plain)
+        model.click("c3", .toggle)
+        model.click("b2", .toggle)
+        #expect(model.targets == ["a1", "b2", "c3"])
+        #expect(model.cursor == "b2")
+        model.click("b2", .toggle)
+        #expect(model.targets == ["a1", "c3"])
+        #expect(model.cursor == "a1", "on a tie the cursor goes to the earlier ticked row")
+
         model.click("b2", .plain)
         model.click("d4", .range)
         #expect(model.targets == ["b2", "c3", "d4"])

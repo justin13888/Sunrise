@@ -27,8 +27,11 @@ enum SelectionClick: Hashable, Sendable {
 ///
 /// Three pieces of state, and keeping them apart is the whole design:
 ///
-/// - the **cursor** is the one row the keyboard is on. It always exists while
-///   the list is non-empty, because every row-scoped key needs a subject.
+/// - the **cursor** is the one row the keyboard is on, the subject every
+///   row-scoped key needs. It is `nil` when the list is empty, in a list
+///   drawn before the keyboard or a click has landed on a row (the first
+///   arrow key starts from the near end), and once a Command-click takes the
+///   last tick off, so nothing draws as selected and nothing is targeted.
 /// - the **explicit** set is what `Space` has ticked. Empty is the normal case,
 ///   and it is *not* the same as "nothing is selected" — see ``targets``.
 /// - the **anchor** is where a `Shift+↑/↓` range grows from. Reset by every
@@ -183,6 +186,12 @@ final class ListSelection {
     ///
     /// The first Command-click keeps the row the cursor was on, which drew
     /// as selected, so it adds to that selection rather than replacing it.
+    ///
+    /// A Command-click that takes a row out never leaves the cursor on it:
+    /// ``targets`` falls back to the cursor, so a cursor left there would
+    /// draw the row as selected and act on it next. The cursor stays on a
+    /// row still ticked, or on none once the last tick goes, as a `List`
+    /// with nothing selected acts on nothing.
     func click(_ id: EntityRef, _ kind: SelectionClick) {
         guard ids.contains(id) else { return }
         switch kind {
@@ -190,13 +199,15 @@ final class ListSelection {
             focus(id)
         case .toggle:
             if explicit.isEmpty, let cursor, cursor != id { explicit.insert(cursor) }
-            if explicit.contains(id) {
-                explicit.remove(id)
-            } else {
-                explicit.insert(id)
-            }
-            cursor = id
             anchor = id
+            guard explicit.contains(id) else {
+                explicit.insert(id)
+                cursor = id
+                return
+            }
+            explicit.remove(id)
+            if let cursor, explicit.contains(cursor) { return }
+            cursor = nearestTicked(to: id)
         case .range:
             let anchorID = anchor ?? cursor ?? id
             guard let start = ids.firstIndex(of: anchorID), let end = ids.firstIndex(of: id) else {
@@ -231,6 +242,16 @@ final class ListSelection {
     func clearSelection() {
         explicit = []
         anchor = cursor
+    }
+
+    /// The ticked row closest to `id` in list order, the earlier one on a
+    /// tie, or `nil` when nothing is ticked.
+    private func nearestTicked(to id: EntityRef) -> EntityRef? {
+        guard let origin = ids.firstIndex(of: id) else { return ids.first(where: explicit.contains) }
+        return ids.indices
+            .filter { explicit.contains(ids[$0]) }
+            .min { abs($0 - origin) < abs($1 - origin) }
+            .map { ids[$0] }
     }
 
     private func index(after direction: SelectionMove) -> Int? {
