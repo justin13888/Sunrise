@@ -1458,7 +1458,20 @@ jobs:
           else
             more_url="https://github.com/${GITHUB_REPOSITORY}/commits/${TAG}"
           fi
+          # A hand-written preface for one tag, when the tag has one:
+          # `.github/release-notes/<tag>.md`, committed before the tag is
+          # pushed. It says what a release is for and what to try, which no
+          # commit list can. It goes at the top of the changes part because
+          # `release-notes.py` cuts that part from the end, so a long range
+          # costs changelog items, never the preface.
+          preface=".github/release-notes/${TAG}.md"
           {
+            if [ -f "$preface" ]; then
+              cat "$preface"
+              echo
+              echo '## Changes'
+              echo
+            fi
             if [ -n "$prev" ]; then
               echo "Changes since [\`${prev}\`](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${prev})."
             else
