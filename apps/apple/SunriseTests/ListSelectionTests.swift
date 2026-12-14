@@ -333,6 +333,17 @@ struct ListSelectionTests {
         #expect(!model.isSelected("c3"))
         #expect(model.anchor == "c3")
 
+        // Two ticked rows the same distance from the unticked cursor row:
+        // the cursor takes the earlier one.
+        model.click("a1", .plain)
+        model.click("c3", .toggle)
+        model.click("b2", .toggle)
+        #expect(model.targets == ["a1", "b2", "c3"])
+        #expect(model.cursor == "b2")
+        model.click("b2", .toggle)
+        #expect(model.targets == ["a1", "c3"])
+        #expect(model.cursor == "a1", "on a tie the cursor goes to the earlier ticked row")
+
         model.click("b2", .plain)
         model.click("d4", .range)
         #expect(model.targets == ["b2", "c3", "d4"])

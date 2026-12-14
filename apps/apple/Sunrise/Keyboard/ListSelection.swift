@@ -27,8 +27,11 @@ enum SelectionClick: Hashable, Sendable {
 ///
 /// Three pieces of state, and keeping them apart is the whole design:
 ///
-/// - the **cursor** is the one row the keyboard is on. It always exists while
-///   the list is non-empty, because every row-scoped key needs a subject.
+/// - the **cursor** is the one row the keyboard is on, the subject every
+///   row-scoped key needs. It is `nil` when the list is empty, in a list
+///   drawn before the keyboard or a click has landed on a row (the first
+///   arrow key starts from the near end), and once a Command-click takes the
+///   last tick off, so nothing draws as selected and nothing is targeted.
 /// - the **explicit** set is what `Space` has ticked. Empty is the normal case,
 ///   and it is *not* the same as "nothing is selected" — see ``targets``.
 /// - the **anchor** is where a `Shift+↑/↓` range grows from. Reset by every
