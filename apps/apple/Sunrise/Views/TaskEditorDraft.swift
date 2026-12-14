@@ -49,7 +49,9 @@ struct TaskEditorDraft {
         fields = fields.rebased(onto: task)
         places.rebase(onto: task)
         if old.body != task.body, !note.isDirty {
-            note.load(body: task.body)
+            // `follow`, not `load`: the editor's own save returns here too,
+            // and reloading it would drop the caret (#1410).
+            note.follow(body: task.body)
         }
     }
 }

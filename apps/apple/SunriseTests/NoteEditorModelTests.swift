@@ -427,6 +427,71 @@ struct NoteEditorEditingTests {
         #expect(model.noteBlocks == [.paragraph(inline: plain("untouched"))])
     }
 
+    // MARK: - Following the task
+
+    /// The editor's own autosave coming back keeps every block, so the caret
+    /// bound to a block's id stays where it was (#1410).
+    @Test
+    func theEditorsOwnSaveComingBackKeepsTheBlocks() {
+        let model = NoteEditorModel(body: body([.paragraph(inline: plain("one"))]))
+        _ = model.insertBlock(after: model.blocks[0].id)
+        model.blocks[1].text = AttributedString("two")
+        let ids = model.blocks.map(\.id)
+        let focused = model.focusedBlock
+        let edit = saved(model)
+        model.markSaved()
+
+        model.follow(body: edit.setBody)
+
+        #expect(model.blocks.map(\.id) == ids)
+        #expect(model.focusedBlock == focused)
+        #expect(!model.isDirty)
+    }
+
+    /// Clearing the note saves an empty body; that coming back keeps the
+    /// empty block the user is typing in.
+    @Test
+    func aClearedNoteComingBackKeepsItsBlock() {
+        let model = NoteEditorModel(body: body([.paragraph(inline: plain("gone"))]))
+        model.blocks[0].text = AttributedString()
+        let id = model.blocks[0].id
+        #expect(saved(model).clearBody)
+        model.markSaved()
+
+        model.follow(body: nil)
+
+        #expect(model.blocks.map(\.id) == [id])
+        #expect(!model.isDirty)
+    }
+
+    /// A body written elsewhere is loaded, and measured from.
+    @Test
+    func aDifferentBodyIsLoaded() {
+        let model = NoteEditorModel(body: body([.paragraph(inline: plain("mine"))]))
+        let theirs: [NoteBlock] = [.paragraph(inline: plain("theirs"))]
+
+        model.follow(body: body(theirs))
+
+        #expect(model.noteBlocks == theirs)
+        #expect(!model.isDirty)
+    }
+
+    /// A body this build cannot read is loaded, and locks the editor, even
+    /// when nothing on screen changed before it.
+    @Test
+    func anUnreadableBodyIsLoadedAndLocks() {
+        let mine: [NoteBlock] = [.paragraph(inline: plain("mine"))]
+        let model = NoteEditorModel(body: body(mine))
+        // The same paragraph, followed by a block kind this build has no
+        // name for.
+        var bytes = body(mine)
+        bytes.append(contentsOf: [0xFF])
+
+        model.follow(body: bytes)
+
+        #expect(model.isReadOnly)
+    }
+
     // MARK: - Export
 
     @Test
