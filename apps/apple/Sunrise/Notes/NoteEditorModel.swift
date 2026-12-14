@@ -96,6 +96,27 @@ final class NoteEditorModel {
         focusedBlock = blocks.first?.id
     }
 
+    /// Show `body`, which the task now holds, keeping the blocks on screen
+    /// when they already say the same thing.
+    ///
+    /// The editor's own autosave comes back as a changed task. Reloading it
+    /// would give every block a new id, and the caret, bound to a block's
+    /// id, would be lost mid-note (#1410). So a body that decodes to what is
+    /// on screen only moves the dirty check's baseline; anything else is a
+    /// real change, made elsewhere, and is loaded.
+    func follow(body: NoteBody?) {
+        let document = decodeNoteBody(body: body ?? NoteBody())
+        let shown = noteBlocks
+        // An empty body is what an all-empty note saves as (`clearBody`), so
+        // empty blocks on screen already show it.
+        let same = document.blocks == shown || (document.blocks.isEmpty && isEmpty)
+        guard !isReadOnly, document.fidelity != .lossy, same else {
+            load(body: body)
+            return
+        }
+        loaded = shown
+    }
+
     // MARK: - State
 
     var isReadOnly: Bool { lock != nil }
