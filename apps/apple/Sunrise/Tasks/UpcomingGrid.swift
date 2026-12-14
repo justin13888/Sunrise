@@ -117,6 +117,13 @@ struct UpcomingWeekColumn: Equatable {
     /// This day's time-blocked tasks that no column's hours reach: drawn in
     /// its all-day strip with their time.
     let unreached: [UpcomingEvent]
+    /// This day's blocks that no column's hours reach: drawn in its all-day
+    /// strip with their time, each once, under the first day listing it.
+    let unreachedBlocks: [BlockGridRow]
+
+    /// How many lines its all-day strip takes besides the day's own all-day
+    /// tasks.
+    var unreachedCount: Int { unreached.count + unreachedBlocks.count }
 }
 
 /// The grids' arithmetic over the report (#1387): pure, so each layout is
@@ -255,9 +262,9 @@ extension UpcomingLayout {
     /// schedule gives the hours after midnight to the day before until wake,
     /// so a planner day and the column of its date need not cover the same
     /// hours. Each column draws what overlaps its hours, whichever day lists
-    /// it. A section's time-blocked task that no column's hours reach (after
-    /// the last midnight, before the next wake) goes in its own day's all-day
-    /// strip, with its time, so the grid still shows it.
+    /// it. A section's block or time-blocked task that no column's hours
+    /// reach (after the last midnight, before the next wake) goes in its own
+    /// day's all-day strip, with its time, so the grid still shows it.
     static func weekColumns(
         of sections: [UpcomingSection],
         plans: [UpcomingDayPlan],
@@ -271,25 +278,41 @@ extension UpcomingLayout {
         func overlaps(_ start: Int64, _ end: Int64, _ window: GridSpan) -> Bool {
             end > window.startMs && start < window.endMs
         }
+        func span(of row: BlockGridRow) -> GridSpan {
+            GridSpan(
+                startMs: timeValueMs(value: row.block.startsAt, tz: timeZone),
+                endMs: timeValueMs(value: row.block.endsAt, tz: timeZone)
+            )
+        }
+        func reached(_ span: GridSpan) -> Bool {
+            windows.contains { overlaps(span.startMs, span.endMs, $0) }
+        }
         var seenBlocks = Set<String>()
         let blocks = sections.flatMap(\.blocks).filter { seenBlocks.insert($0.gridKey).inserted }
         var seenEvents = Set<EntityRef>()
         let events = plans.flatMap(\.events).filter { seenEvents.insert($0.id).inserted }
+        var strippedBlocks = Set<String>()
         return zip(sections.indices, windows).map { index, window in
             UpcomingWeekColumn(
                 fromMs: window.startMs,
                 toMs: window.endMs,
                 blocks: blocks.filter { row in
-                    let start = timeValueMs(value: row.block.startsAt, tz: timeZone)
-                    let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
-                    return overlaps(start, end, window)
+                    let hours = span(of: row)
+                    return overlaps(hours.startMs, hours.endMs, window)
                 },
                 events: events.filter { overlaps($0.startMs, $0.endMs, window) },
                 unreached: index < plans.count
-                    ? plans[index].events.filter { event in
-                        !windows.contains { overlaps(event.startMs, event.endMs, $0) }
+                    ? plans[index].events.filter { !reached(GridSpan(startMs: $0.startMs, endMs: $0.endMs)) }
+                    : [],
+                unreachedBlocks: sections[index].blocks
+                    .filter { !reached(span(of: $0)) }
+                    .enumerated()
+                    .sorted { lhs, rhs in
+                        let (left, right) = (span(of: lhs.element).startMs, span(of: rhs.element).startMs)
+                        return left == right ? lhs.offset < rhs.offset : left < right
                     }
-                    : []
+                    .map(\.element)
+                    .filter { strippedBlocks.insert($0.gridKey).inserted }
             )
         }
     }
