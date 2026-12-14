@@ -65,7 +65,7 @@ struct SearchView: View {
     private var field: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             TextField(
                 L10n.Search.field,
                 text: $model.text,
@@ -86,7 +86,7 @@ struct SearchView: View {
                 Button(L10n.Search.clear, systemImage: "xmark.circle.fill") { model.clear() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             if model.isSearching {
                 ProgressView().controlSize(.small)
@@ -94,7 +94,7 @@ struct SearchView: View {
             Button(L10n.Search.save, systemImage: "bookmark") { saving = true }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .keyboardShortcut(Keymap.saveSearch)
                 .help(Keymap.help(L10n.Search.save, chord: Keymap.saveSearch))
                 .disabled(!model.canSave)
@@ -123,7 +123,7 @@ struct SearchView: View {
                                 .font(.callout.monospaced())
                             Text(SearchModel.describe(completion))
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.muted)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             if index == 0 {
@@ -159,7 +159,7 @@ struct SearchView: View {
             HStack {
                 Text(matchSummary)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                 Spacer()
             }
             .padding(.horizontal, 14)
@@ -241,7 +241,7 @@ private struct SearchGroupSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(SearchModel.title(of: group))
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .accessibilityAddTraits(.isHeader)
             ForEach(group.hits, id: \.entity) { hit in
                 if let opening = SearchModel.opening(hit, in: group.kind) {
@@ -269,7 +269,7 @@ private struct SearchGroupSection: View {
             if let snippet = hit.snippet {
                 Text(snippet.attributed)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .lineLimit(2)
             }
         }

@@ -77,7 +77,7 @@ struct ReadOnlyBanner: View {
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.Sync.readOnlyTitle).font(.headline)
-                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                    Text(detail).font(.callout).foregroundStyle(.muted)
                 }
                 Spacer(minLength: 0)
             }

@@ -59,7 +59,7 @@ struct SaveViewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.SavedViews.sheetTitle).font(.headline)
-            Text(summary).font(.caption).foregroundStyle(.secondary)
+            Text(summary).font(.caption).foregroundStyle(.muted)
             TextField(L10n.SavedViews.name, text: $name, prompt: Text(L10n.SavedViews.namePrompt))
                 // The name `sunrise` recalls this view by on the command
                 // line, so a capitalised first letter is a different view.
@@ -67,7 +67,7 @@ struct SaveViewSheet: View {
                 .onSubmit(commit)
             Text(L10n.SavedViews.footnote)
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.muted)
             HStack {
                 Spacer()
                 Button(L10n.Action.cancel) { dismiss() }

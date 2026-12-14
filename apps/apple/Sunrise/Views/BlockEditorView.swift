@@ -257,7 +257,7 @@ struct TimeKindPicker: View {
         }
         Text(kind.explanation)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.muted)
     }
 }
 
@@ -298,7 +298,7 @@ struct AdjustBlocksView: View {
                 .font(.headline)
             Text(shared)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             HStack(alignment: .top, spacing: 16) {
                 ForEach([conflict.a, conflict.b], id: \.self) { id in
                     if let row = model.row(id, in: conflict) {

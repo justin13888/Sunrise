@@ -24,7 +24,7 @@ struct VaultOpenFailureView: View {
                     .multilineTextAlignment(.center)
                 Text(model.message)
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .textSelection(.enabled)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("vaultOpen.message")
@@ -77,6 +77,8 @@ struct VaultOpenFailureView: View {
                 HStack(spacing: 8) {
                     Button(title(remedy)) { Task { await model.perform(remedy) } }
                         .accentProminentButton()
+                        // A button's fill, not text: WCAG 1.4.11's 3:1 applies.
+                        // swiftlint:disable:next secondary_foreground
                         .tint(remedy == model.remedies.first ? .accentColor : .secondary)
                         .controlSize(.large)
                         .disabled(model.running != nil)
@@ -87,13 +89,13 @@ struct VaultOpenFailureView: View {
                     if remedy == .sendDiagnostics, model.diagnosticsCopied {
                         Text(L10n.VaultOpen.diagnosticsCopied)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                     }
                 }
                 if let caption = caption(remedy) {
                     Text(caption)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

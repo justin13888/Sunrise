@@ -23,7 +23,7 @@ struct ActivityTimelineView: View {
                 List(model.rows, id: \.opId) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: symbol(for: row.detail))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                             .frame(width: 16)
                         VStack(alignment: .leading, spacing: 1) {
                             // The domain's phrasing, so this reads the same as
@@ -31,7 +31,7 @@ struct ActivityTimelineView: View {
                             Text(row.phrase)
                             Text(caption(for: row))
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.muted)
                         }
                         Spacer(minLength: 0)
                     }

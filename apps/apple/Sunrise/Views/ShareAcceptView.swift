@@ -57,13 +57,13 @@ struct ShareAcceptView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L10n.Sharing.offered(name: offer.name)).font(.title3)
             VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.Sharing.fromLabel).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.Sharing.fromLabel).font(.caption).foregroundStyle(.muted)
                 Text(verbatim: offer.granterIdentityId)
                     .monospaced()
                     .textSelection(.enabled)
                     .accessibilityIdentifier("share.granter")
             }
-            Text(L10n.Sharing.checkHint).font(.callout).foregroundStyle(.secondary)
+            Text(L10n.Sharing.checkHint).font(.callout).foregroundStyle(.muted)
             if let ending = ShareAcceptModel.ending(offer) {
                 Text(ending).font(.callout)
             }

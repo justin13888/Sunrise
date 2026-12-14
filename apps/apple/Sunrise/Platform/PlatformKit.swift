@@ -255,7 +255,9 @@ struct ChecklistToggleStyle: ToggleStyle {
         } label: {
             Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
                 .imageScale(.large)
-                .foregroundStyle(configuration.isOn ? Color.accentColor : Color.secondary)
+                .foregroundStyle(
+                    configuration.isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.muted)
+                )
         }
         .buttonStyle(.plain)
         // The label is hidden at the call site, so the tick carries the name.

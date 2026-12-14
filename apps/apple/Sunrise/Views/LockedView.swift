@@ -32,7 +32,7 @@ struct LockedView: View {
                 .font(.title.weight(.semibold))
             Text(reason.summary)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
 
@@ -72,7 +72,7 @@ struct LockedView: View {
             if reason == .keyMissingForExistingVault {
                 Text(L10n.Locked.keyMissingCaption(device: Platform.deviceName))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
             }

@@ -24,10 +24,10 @@ struct DayScheduleSections: View {
             }
             Text(L10n.DaySchedule.caption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             Text(L10n.DaySchedule.sleepCaption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
         }
         Section(L10n.DaySchedule.monthDays) {
             ForEach(model.schedule.monthDay, id: \.day) { entry in
@@ -45,7 +45,7 @@ struct DayScheduleSections: View {
             addMonthDayMenu
             Text(L10n.DaySchedule.monthDaysCaption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
         }
     }
 
@@ -233,7 +233,7 @@ struct DateHoursSheet: View {
                 Picker(L10n.DaySchedule.sleep, selection: $sleep) { choices(including: sleep) }
                 Text(L10n.DaySchedule.sleepCaption)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         }
         .formStyle(.grouped)

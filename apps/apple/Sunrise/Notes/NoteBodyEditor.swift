@@ -25,7 +25,7 @@ struct NoteBodyEditor: View {
                 Divider()
                 Label(warning, systemImage: "exclamationmark.circle")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -103,7 +103,7 @@ private struct NoteLockBanner: View {
     var body: some View {
         Label(message, systemImage: "lock")
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -152,7 +152,7 @@ private struct NoteBlockRow: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .frame(width: 22)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.muted)
         .help(block.kind.title)
     }
 
@@ -260,7 +260,7 @@ private struct NoteBlockRow: View {
                 Button(L10n.Notes.addRow, systemImage: "plus") { model.addRow(to: block.id) }
                     .buttonStyle(.borderless)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         }
     }
@@ -310,9 +310,9 @@ private struct NoteRowLine: View {
         case .numbered:
             Text("\(ordinal).")
                 .font(.body.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
         default:
-            Text("•").foregroundStyle(.secondary)
+            Text("•").foregroundStyle(.muted)
         }
     }
 

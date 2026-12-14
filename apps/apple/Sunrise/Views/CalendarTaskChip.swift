@@ -31,7 +31,7 @@ struct TaskChip: View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Image(systemName: "circle")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .accessibilityHidden(true)
             Text(placed.task.title)
                 .font(.caption.weight(.medium))

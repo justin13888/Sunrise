@@ -51,12 +51,12 @@ struct UpcomingBlockEvent: View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Image(systemName: row.isFixed ? "pin.fill" : "rectangle.inset.filled")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .accessibilityHidden(true)
             if let span {
                 Text(span)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             Text(row.title ?? L10n.Calendar.untitledBlock)
                 .font(.caption)
@@ -116,7 +116,7 @@ struct UpcomingTaskChip: View {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Image(systemName: mark?.symbol ?? "circle")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .accessibilityHidden(true)
                 Text(task.title)
                     .font(.caption.weight(isEvent ? .medium : .regular))
@@ -129,7 +129,7 @@ struct UpcomingTaskChip: View {
                 if showsLabel, let mark {
                     Text(mark.label)
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .lineLimit(1)
                         .fixedSize()
                 }

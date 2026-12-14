@@ -173,7 +173,7 @@ struct ExportEverythingSheet: View {
                     Text(L10n.Mac.exportEverythingRunning).font(.headline)
                 }
                 Text(L10n.Mac.exportEverythingRunningDetail)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             case let .finished(folder, summary):
                 Text(L10n.Mac.exportEverythingFinished).font(.headline)
                 ForEach(Self.lines(for: summary, folder: folder), id: \.self) { line in
@@ -183,7 +183,7 @@ struct ExportEverythingSheet: View {
             case let .failed(message):
                 Text(L10n.Mac.exportEverythingFailed).font(.headline)
                 Text(message)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("export-everything.error")
             case nil:

@@ -69,3 +69,29 @@ function_parameter_count:
 
 nesting:
   type_level: 3
+
+custom_rules:
+  # The system's `.secondary` is the label colour at 60%, about 3.5:1 on a
+  # light surface, under the 4.5:1 `docs/10-cross-cutting/accessibility.md`
+  # asks text for. The palette's `.muted` (`Sunrise/Design/Tokens.swift`)
+  # holds AA in both schemes (#1357). The widget and share extensions do not
+  # compile the palette, and draw on surfaces the system tints, so they are
+  # left out.
+  #
+  # Two patterns. The first is `secondary` anywhere in a `foregroundStyle(`
+  # call, across lines and through calls nested two deep, as `.secondary`,
+  # `Color.secondary` or a ternary's branch. The second is the implicit member
+  # `.secondary` anywhere else, which is how it reaches a foreground through a
+  # variable, a computed property or `.foregroundColor(`. A fill or stroke
+  # names `Color.secondary`, which the second does not match; a button tint
+  # that keeps `.secondary` says so with `swiftlint:disable:next`.
+  secondary_foreground:
+    name: "Secondary foreground"
+    regex: '(?:foregroundStyle\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\bsecondary\b|(?<![\w)\]])\.secondary\b)'
+    excluded: '/apps/apple/(Widgets|Share)/'
+    # The match must start on code, so a comment that names `.secondary`,
+    # as this one does, is not a violation.
+    match_kinds:
+      - identifier
+    message: "Draw secondary text in the palette's .muted, not the system's .secondary, which is under 4.5:1 in light mode"
+    severity: error

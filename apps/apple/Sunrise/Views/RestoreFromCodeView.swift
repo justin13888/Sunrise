@@ -74,7 +74,7 @@ struct RestoreFromCodeView: View {
                     .font(.callout)
                 Text(message)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -84,7 +84,7 @@ struct RestoreFromCodeView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.Recovery.Restore.entryInstruction)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .fixedSize(horizontal: false, vertical: true)
             TextField("abandon ability able …", text: $model.text, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
@@ -97,12 +97,12 @@ struct RestoreFromCodeView: View {
                 #endif
             Text(wordStatus)
                 .font(.caption)
-                .foregroundStyle(wordStatusIsProblem ? Color.red : Color.secondary)
+                .foregroundStyle(wordStatusIsProblem ? AnyShapeStyle(Color.red) : AnyShapeStyle(.muted))
                 .accessibilityIdentifier("restore.status")
             if case let .failed(failure) = model.phase {
                 Label(failure.message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("restore.error")
             }
@@ -141,12 +141,12 @@ struct RestoreFromCodeView: View {
                 if let count = model.rotatedStreams {
                     Text(L10n.Recovery.Restore.rotated(count: count))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 }
                 if let problem = model.rotationProblem {
                     Text(problem)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 }
             }
         }

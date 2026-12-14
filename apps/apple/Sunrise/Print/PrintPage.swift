@@ -23,14 +23,14 @@ struct PrintPageView: View {
                     .font(.system(size: 20, weight: .semibold))
                 Text(document.subtitle)
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             Divider()
             ForEach(document.sections) { section in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(section.heading)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                     ForEach(section.rows) { row in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             if !row.leading.isEmpty {
@@ -43,7 +43,7 @@ struct PrintPageView: View {
                             if !row.detail.isEmpty {
                                 Text(row.detail)
                                     .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.muted)
                             }
                         }
                     }
@@ -52,7 +52,7 @@ struct PrintPageView: View {
             if document.sections.isEmpty {
                 Text(L10n.Print.empty)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
             Spacer(minLength: 0)
         }

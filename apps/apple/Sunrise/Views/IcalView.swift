@@ -45,7 +45,7 @@ struct IcalReportView: View {
                 systemImage: summary.hasNotices ? "exclamationmark.triangle" : "checkmark.circle"
             )
             .font(.callout)
-            .foregroundStyle(summary.hasNotices ? .orange : .secondary)
+            .foregroundStyle(summary.hasNotices ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -59,7 +59,7 @@ struct IcalReportView: View {
             ForEach(Array(group.lines.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -77,7 +77,7 @@ struct IcalReportView: View {
                 HStack(spacing: 8) {
                     Text(block.isNew ? L10n.Ical.blockNew : L10n.Ical.blockUpdated)
                         .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                         .frame(width: 56, alignment: .leading)
                     Text(block.title)
                         .font(.callout)

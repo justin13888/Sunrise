@@ -20,7 +20,7 @@ extension TaskRows {
             if section.isEmpty {
                 Text(L10n.Upcoming.nothingPlanned)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .upcomingCell()
             }
             ForEach(section.blocks, id: \.gridKey) { block in
@@ -292,7 +292,7 @@ extension View {
             if let mark {
                 Label(mark.label, systemImage: mark.symbol)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .labelStyle(.titleAndIcon)
                     .fixedSize()
             }
@@ -364,7 +364,7 @@ struct UpcomingHeader: View {
             if let notice = model.upcomingNotice {
                 Text(notice)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 6)
@@ -420,7 +420,7 @@ struct UpcomingSectionHeader: View {
                 .accessibilityIdentifier(identifier)
             if total != 0 {
                 Text("\(total)")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .monospacedDigit()
             }
             Spacer(minLength: 8)
@@ -450,11 +450,11 @@ struct UpcomingBlockLine: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "rectangle.inset.filled")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .accessibilityHidden(true)
             Text(span)
                 .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             Text(row.title ?? L10n.Calendar.untitledBlock)
                 .font(.callout)
         }

@@ -89,7 +89,7 @@ struct AttachmentsView: View {
                     Text(row.item.filename)
                     Text(subtitle(for: row, transfer))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 }
                 Spacer()
                 transferControls(for: row, transfer)
@@ -191,7 +191,7 @@ struct AttachmentsView: View {
                     } else {
                         Text(L10n.Attachments.cannotPreview(filename: row.item.filename))
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -214,7 +214,7 @@ struct AttachmentsView: View {
                 .accessibilityHidden(true)
         } else {
             Image(systemName: symbol(for: row, transfer))
-                .foregroundStyle(transfer == .here ? .primary : .secondary)
+                .foregroundStyle(transfer == .here ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
                 .frame(width: 32, height: 32)
         }
     }

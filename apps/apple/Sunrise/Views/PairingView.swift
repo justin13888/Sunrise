@@ -71,7 +71,7 @@ struct PairingView: View {
             if let progress = model.progress {
                 Text(L10n.Pairing.progress(step: progress.leg, total: progress.of))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .accessibilityIdentifier("pairing.progress")
             }
             // The seam's own view of where the handshake is, rather than this
@@ -227,7 +227,7 @@ struct PairingView: View {
             if !model.accountTag.isEmpty {
                 LabeledContent(L10n.Pairing.accountTag, value: model.accountTag)
                     .monospaced()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         }
     }
@@ -237,7 +237,7 @@ struct PairingView: View {
             Text(handOff.title).font(.title3.weight(.semibold))
             Text(handOff.instruction)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
 
             if handOff.drawsCode {
                 if let code = QRCode.image(for: handOff.text) {
@@ -265,7 +265,7 @@ struct PairingView: View {
                     VStack(spacing: 4) {
                         Text(L10n.Pairing.typedCodeLabel)
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.muted)
                         Text(SASConfirmation.grouped(typedCode))
                             .font(.system(size: 34, weight: .semibold, design: .monospaced))
                             .tracking(3)
@@ -283,7 +283,7 @@ struct PairingView: View {
                     LabeledContent(L10n.Pairing.accountTag, value: model.accountTag)
                         .monospaced()
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.muted)
                 }
             }
 
@@ -296,7 +296,7 @@ struct PairingView: View {
             Text(prompt.title).font(.title3.weight(.semibold))
             Text(prompt.instruction)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
             // Camera or paste, as `docs/07-clients/parity-matrix.md` says, and
             // only on the code leg: the code is the one message small enough
             // to be a symbol. The paste field stays under the button because
@@ -364,7 +364,7 @@ struct PairingView: View {
             Text(title).font(.title3.weight(.semibold))
             Text(detail)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
         }
     }
 
@@ -409,7 +409,7 @@ private struct SASConfirmation: View {
 
             Text(L10n.Pairing.sasInstruction)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
 
             Text(
                 isNewDevice
@@ -417,7 +417,7 @@ private struct SASConfirmation: View {
                     : L10n.Pairing.sasSponsoring(device: Platform.deviceName)
             )
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.muted)
 
             HStack(spacing: 12) {
                 // No `.defaultAction`: a return keypress must not be able to

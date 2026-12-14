@@ -52,18 +52,18 @@ struct RecoveryCodeView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(RecoveryCodeModel.warning)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 wordGrid
                 Text(L10n.Recovery.shownOnce)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
             }
         case .verify, .mismatch:
             VStack(alignment: .leading, spacing: 14) {
                 Text(L10n.Recovery.verifyInstruction)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField("abandon ability able …", text: $typed, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
@@ -87,7 +87,7 @@ struct RecoveryCodeView: View {
         case .notThisDevice:
             Text(L10n.Recovery.notThisDevice(device: Platform.deviceName))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.muted)
                 .fixedSize(horizontal: false, vertical: true)
         case let .failed(message):
             VStack(alignment: .leading, spacing: 8) {
@@ -95,11 +95,11 @@ struct RecoveryCodeView: View {
                     .font(.callout.weight(.medium))
                 Text(message)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(L10n.Recovery.failedCaption)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
