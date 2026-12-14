@@ -77,6 +77,8 @@ struct VaultOpenFailureView: View {
                 HStack(spacing: 8) {
                     Button(title(remedy)) { Task { await model.perform(remedy) } }
                         .accentProminentButton()
+                        // A button's fill, not text: WCAG 1.4.11's 3:1 applies.
+                        // swiftlint:disable:next secondary_foreground
                         .tint(remedy == model.remedies.first ? .accentColor : .secondary)
                         .controlSize(.large)
                         .disabled(model.running != nil)

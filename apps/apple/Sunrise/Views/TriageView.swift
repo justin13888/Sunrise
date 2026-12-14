@@ -250,11 +250,14 @@ struct TriageRow: View {
         }
     }
 
-    private var tint: Color {
+    /// Colours the whole lateness line, its caption text as well as the
+    /// glyph, so the quiet case is the palette's muted rather than the
+    /// system's `.secondary`, which is under 4.5:1 in light.
+    private var tint: AnyShapeStyle {
         switch row.lateness.state {
-        case .lateHard: .red
-        case .lateSoft: .orange
-        case .stale, .onTrack: .secondary
+        case .lateHard: AnyShapeStyle(.red)
+        case .lateSoft: AnyShapeStyle(.orange)
+        case .stale, .onTrack: AnyShapeStyle(.muted)
         }
     }
 }

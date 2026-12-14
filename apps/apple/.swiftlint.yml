@@ -77,9 +77,17 @@ custom_rules:
   # holds AA in both schemes (#1357). The widget and share extensions do not
   # compile the palette, and draw on surfaces the system tints, so they are
   # left out.
+  #
+  # Two patterns. The first is `secondary` anywhere in a `foregroundStyle(`
+  # call, across lines and through calls nested two deep, as `.secondary`,
+  # `Color.secondary` or a ternary's branch. The second is the implicit member
+  # `.secondary` anywhere else, which is how it reaches a foreground through a
+  # variable, a computed property or `.foregroundColor(`. A fill or stroke
+  # names `Color.secondary`, which the second does not match; a button tint
+  # that keeps `.secondary` says so with `swiftlint:disable:next`.
   secondary_foreground:
     name: "Secondary foreground"
-    regex: 'foregroundStyle\([^)\n]*\.secondary\b'
+    regex: '(?:foregroundStyle\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\bsecondary\b|(?<![\w)\]])\.secondary\b)'
     excluded: '/apps/apple/(Widgets|Share)/'
     # The match must start on code, so a comment that names `.secondary`,
     # as this one does, is not a violation.
