@@ -81,10 +81,13 @@ struct TaskInspector: ViewModifier {
                 // holds as it goes away.
                 .id(task.id)
             } else {
-                ContentUnavailableView(
-                    L10n.TaskEditor.inspectorEmptyTitle,
+                // `EmptyStateView` rather than `ContentUnavailableView`, whose
+                // description is the system's grey: at the largest text
+                // sizes the iPad audit measured it under 4.5:1 here (#1438).
+                EmptyStateView(
+                    title: L10n.TaskEditor.inspectorEmptyTitle,
                     systemImage: AppAction.toggleInspector.symbol,
-                    description: Text(L10n.TaskEditor.inspectorEmpty)
+                    description: L10n.TaskEditor.inspectorEmpty
                 )
             }
         }
