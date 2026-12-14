@@ -54,14 +54,14 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// into its own bar.
     func testTodayWithUnplannedTasksPassesTheAudit() throws {
         createVault()
-        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        open("Browse")
         activate(
             app.cells.containing(.staticText, identifier: "sidebar.inbox").firstMatch,
             named: "the Inbox row in Browse"
         )
         capture("Someday")
         dismissKeyboard()
-        activate(app.tabBars.buttons["Today"], named: "the Today tab")
+        open("Today")
         XCTAssertTrue(
             app.buttons["unplanned-header"].firstMatch.appears(within: 10),
             "Today pins the Unplanned section"
@@ -146,7 +146,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// Select a tab and wait until it is the selection, so the audit reads
     /// the screen the tab opens rather than the one it replaced.
     private func open(_ tab: String, file: StaticString = #filePath, line: UInt = #line) {
-        let button = app.tabBars.buttons[tab]
+        let button = tabButton(tab)
         activate(button, named: "the \(tab) tab", file: file, line: line)
         XCTAssertTrue(
             waitUntil(timeout: 10) { button.isSelected },
@@ -154,6 +154,18 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             file: file,
             line: line
         )
+    }
+
+    /// The button that selects `tab`, wherever the layout draws it.
+    ///
+    /// A phone's `.sidebarAdaptable` tab view is a tab bar. An iPad's is
+    /// UIKit's floating tab bar across the top of the window, which the
+    /// accessibility tree does not expose as a tab bar at all: each tab is a
+    /// plain button named by its title, ahead of the screen's own buttons in
+    /// the tree, so the first button with that name is the tab.
+    private func tabButton(_ tab: String) -> XCUIElement {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return app.tabBars.buttons[tab] }
+        return app.buttons.matching(NSPredicate(format: "label == %@", tab)).firstMatch
     }
 
     /// Run the full audit over the screen and fail once, listing every issue
@@ -164,6 +176,9 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     private func audit(_ screen: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let bar = app.tabBars.firstMatch
         tabBarTop = bar.exists ? bar.frame.minY : nil
+        floatingTabTitles = UIDevice.current.userInterfaceIdiom == .pad
+            ? Self.titledTabs.filter { tabButton($0).exists }.count
+            : 0
         var issues: [String] = []
         try app.performAccessibilityAudit(for: .all) { issue in
             if !self.acceptsIssue(issue) {
@@ -185,6 +200,15 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// the Browse audit alone (``acceptsIssue(_:)`` says why).
     private var acceptsUnplacedClip = false
 
+    /// How many of the iPad floating tab bar's titles ``acceptsIssue(_:)``
+    /// has still to accept in the running audit: one per titled tab on
+    /// screen, read before the audit runs, and zero on a phone.
+    private var floatingTabTitles = 0
+
+    /// The tabs drawn with a title. Search is the fifth, drawn as its symbol
+    /// alone, so it has no title for the auditor to measure.
+    private static let titledTabs = ["Today", "Calendar", "Browse", "Focus"]
+
     /// Where the screen's tab bar starts, read before the audit runs.
     private var tabBarTop: CGFloat?
 
@@ -204,7 +228,20 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // the text the cell it was measuring leaves the list altogether,
             // so it reports a clip on an element it can no longer name. Only
             // Browse sets this, and only a clip.
-            return acceptsUnplacedClip && issue.auditType == .textClipped
+            if acceptsUnplacedClip && issue.auditType == .textClipped { return true }
+            // Not a defect the app can fix: on an iPad, the titles of the
+            // floating tab bar across the top of the window (#1425). UIKit
+            // sets them in text styles that do scale, then caps the bar
+            // itself at the XXL text size (`maximumContentSizeCategory`),
+            // so above that the auditor sees them stop growing. The app sets
+            // neither, and the bar is the `.sidebarAdaptable` tab view's own;
+            // defaulting an iPad to the sidebar instead swaps these four for
+            // findings on the system's sidebar cells. The auditor names no
+            // element for them. One per titled tab the bar draws, read before
+            // the audit, and only this issue type.
+            guard issue.auditType == .dynamicType, floatingTabTitles > 0 else { return false }
+            floatingTabTitles -= 1
+            return true
         }
         switch issue.auditType {
         case .contrast:
