@@ -415,12 +415,15 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         // Not a defect: Focus's figures. Measured from the rendered
         // pixels on #1353's run, every figure's number reads 10:1 and its
         // label 5.85:1, and the auditor fails two of the three that are
-        // drawn identically.
+        // drawn identically. In light (#1357), each label reads 5.07:1,
+        // the palette's muted #6e6e73 on #ffffff.
         if element.identifier == "focus.stat" { return true }
         // Not a defect: a Settings caption, in the palette's muted colour.
         // Measured from the rendered pixels on #1353's run, it reads
         // 5.4:1 on the sheet's grouped background, and the auditor fails
-        // two of the captions drawn identically and passes the rest.
+        // two of the captions drawn identically and passes the rest. In
+        // light (#1357), each reads 4.73:1, muted #6e6e73 on the grouped
+        // background's #f7f7f7.
         if element.identifier == "settings.caption" { return true }
         // Not a defect: the calendar's first hour label, "12am", in light
         // mode. Measured from the rendered pixels on the first light run,
