@@ -70,7 +70,7 @@ extension TaskRows {
         let (selection, planner, focus) = (selection, model.upcomingPlanner, focus)
         return UpcomingChipActions(
             cursor: { selection.cursor },
-            isSelected: { selection.cursor == $0 || selection.explicit.contains($0) },
+            isSelected: { selection.isSelected($0) },
             select: { task in
                 tapped(task)
                 // The keys go where the click was, as a `List` takes them.
