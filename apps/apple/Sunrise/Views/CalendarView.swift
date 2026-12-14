@@ -60,57 +60,31 @@ struct CalendarView: View {
     /// off the trailing edge and the date between the chevrons was squeezed
     /// into a column of single characters.
     ///
-    /// `ViewThatFits` rather than a size class or a width test, because the
-    /// question really is "does this row fit", and the answer depends on the
-    /// date being drawn as much as on the device. A Mac window and an iPad
-    /// take the wide row; an iPhone takes the stacked one.
+    /// The question really is "does this row fit", and the answer depends on
+    /// the date being drawn as much as on the device, so it is asked of the
+    /// controls' own widths rather than of a size class. A Mac window and an
+    /// iPad take the wide row at the default text size; an iPhone takes the
+    /// stacked one, and so does an iPad once the text has grown enough.
+    ///
+    /// One layout that places the same four views either way, rather than a
+    /// `ViewThatFits` of two rows: there, crossing the line swapped one row's
+    /// date and Today button for the other row's, and the accessibility audit,
+    /// growing the text on an iPad, lost the views it was measuring and read
+    /// them as text that stopped following Dynamic Type (#1438). Here the
+    /// views stay the same views as the text grows (see `FocusStatsStrip`).
     private var toolbar: some View {
-        ViewThatFits(in: .horizontal) {
-            wideToolbar
-            stackedToolbar
+        CalendarToolbarLayout(dateBelowStepper: dynamicTypeSize.isAccessibilitySize) {
+            spanPicker
+            HStack(spacing: 12) { stepper }.fixedSize()
+            Text(rangeTitle)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            snapPicker
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .accessibilityIdentifier("calendar-toolbar")
-    }
-
-    private var wideToolbar: some View {
-        HStack(spacing: 12) {
-            spanPicker.frame(width: 140)
-            stepper
-            dateLabel
-            Spacer()
-            snapPicker.frame(width: 130)
-        }
-    }
-
-    /// The stepper and the date share a row, and at the accessibility text
-    /// sizes the date takes a line of its own below the stepper. The date
-    /// wraps at its words rather than being cut or shrunk: the stepper keeps
-    /// its width, so the date is never offered less than a word, which is
-    /// what once wrapped it into a column of single characters.
-    ///
-    /// `AnyLayout` rather than a third `ViewThatFits` candidate, so the date
-    /// stays the same view as the text grows (see `FocusStatsStrip`).
-    private var stackedToolbar: some View {
-        let dateRow = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                spanPicker
-                snapPicker
-                    .labelsHidden()
-                    .fixedSize()
-            }
-            dateRow {
-                HStack(spacing: 12) { stepper }.fixedSize()
-                Text(rangeTitle)
-                    .font(.headline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
     }
 
     private var spanPicker: some View {
@@ -141,12 +115,6 @@ struct CalendarView: View {
         Button { Task { await model.step(offset) } } label: {
             Label(title, systemImage: symbol).labelStyle(.iconOnly).modifier(MinimumTouchTarget())
         }
-    }
-
-    /// The date in the wide row, whole, on one line: a row too narrow for it
-    /// does not fit, and `toolbar` takes the stacked one.
-    private var dateLabel: some View {
-        Text(rangeTitle).font(.headline).fixedSize()
     }
 
     private var rangeTitle: String {
