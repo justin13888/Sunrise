@@ -237,6 +237,9 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Views/BlockChip.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/BlockEditorView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/BrowseSidebar.swift": PRESENTATION,
+    # The calendar toolbar's SwiftUI `Layout` (#1438), split out of
+    # CalendarView.swift by `file_length`: where its four controls sit.
+    "apps/apple/Sunrise/Views/CalendarToolbarLayout.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/CalendarView.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/DeviceListSection.swift": PRESENTATION,
     "apps/apple/Sunrise/Views/KeyboardTips.swift": PRESENTATION,
