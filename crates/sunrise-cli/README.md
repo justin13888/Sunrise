@@ -2,6 +2,19 @@
 
 The `sunrise` command-line client: capture, triage, focus, review, export and sync from a shell, a cron job or over SSH. It drives a real encrypted vault, with no GUI and no daemon.
 
+## Dev and release builds
+
+A debug build (`cargo run`, `cargo test`) keeps its data apart from a release build, so trying
+something out never touches the vault a release `sunrise` is used with:
+
+| | Release (`--release`) | Debug |
+|---|---|---|
+| Vault | `~/.sunrise/vault` | `~/.sunrise-dev/vault` |
+| Keystore | `${XDG_DATA_HOME:-~/.local/share}/sunrise/keys` | `…/sunrise-dev/keys` |
+| Saved views | `${XDG_CONFIG_HOME:-~/.config}/sunrise/views.toml` | `…/sunrise-dev/views.toml` |
+
+`SUNRISE_VAULT` and `SUNRISE_KEYSTORE` override both.
+
 ## Try it
 
 ```bash
