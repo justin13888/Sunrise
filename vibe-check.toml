@@ -1,0 +1,394 @@
+# vibe-check configuration, mirroring the existing CI side by side (trial of
+# v0.2.0). Every key is documented by `vibe-check schema`.
+version = 1
+
+# Not checked by the existing CI: `baseline-driver` only builds inside a
+# pinned baseline checkout (build-baseline.sh), and `uniffi-bindgen` is a
+# quarantined build tool outside every workspace CI lints.
+ignore-paths = ["crates/sunrise-e2e/baseline-driver", "tools/uniffi-bindgen"]
+
+[rust]
+fmt = true
+clippy = true
+# ci.yml runs `cargo test --workspace --all-targets` (plus `--doc`), not nextest.
+test = "cargo"
+# clippy, test and rustdoc run without `--all-features` in rust-checks.
+features = "default"
+# ci.yml documents private items (`--document-private-items`), which the
+# builtin rust.docs does not; repo.command.rust-doc and rust-doc-fuzz below run
+# rust-checks' two `cargo doc` steps verbatim instead.
+docs = false
+# cargo-deny-action `check` covers bans, licenses, sources and advisories.
+deny = true
+advisories = true
+msrv = false
+semver = false
+powerset = false
+unused-deps = false
+
+# The root workspace and the separate `fuzz/` workspace, which the Rust job
+# also formats, lints and documents.
+[[rust.scope]]
+path = "."
+[[rust.scope]]
+path = "fuzz"
+
+# The fuzz workspace has no cargo-deny configuration of its own and ci.yml's
+# cargo-deny job never reads it (libfuzzer-sys's license fails the root
+# policy). Baselined so only a new finding there blocks.
+[baseline]
+"rust.deny@fuzz" = true
+
+[js]
+package-manager = "bun"
+check = "biome"
+# The root package has no tsconfig.json: ci.yml runs `bun run typecheck`,
+# which is `tsc --noEmit` in each workspace package. vibe-check runs tsc at a
+# scope root only, and a [[js.scope]] per package would have to list every
+# package.json in the repository, so repo.command.typecheck below runs ci.yml's
+# command instead.
+typecheck = "none"
+# ci.yml's bun-test runs `test:coverage` (vitest with the 80% thresholds), not
+# the bare `test` script; repo.command.coverage below runs it instead.
+test = "none"
+
+[repo]
+# None of these run in the existing CI; off so the trial mirrors it.
+commits = "none"
+actions = []
+shell = []
+toml = "none"
+typos = false
+deps = "none"
+
+# Committed generated files, as ci.yml's openapi-current, tokens-current and
+# i18n-current jobs check them.
+[[repo.freshness]]
+name = "openapi"
+command = ["cargo", "run", "-q", "-p", "sunrise-server", "--bin", "openapi", "--", "schemas/generated/openapi.v1.json"]
+
+[[repo.freshness]]
+name = "tokens"
+command = ["bun", "run", "packages/sunrise-ui-tokens/build.ts"]
+
+[[repo.freshness]]
+name = "i18n"
+command = ["bun", "run", "packages/sunrise-i18n/build.ts"]
+
+# Variables the job sets for the checks below, with ci.yml's values. None is
+# in vibe-check's inherited allowlist, so each is named here.
+[env]
+pass = [
+  # postgres and s3 jobs: with these set, rust.test runs `store::postgres` and
+  # `blob::s3` against the trial job's service containers instead of skipping.
+  "SUNRISE_TEST_POSTGRES_URL",
+  "SUNRISE_TEST_S3_ENDPOINT",
+  # cross-version job: the baseline driver the workflow builds, and the case count.
+  "SUNRISE_BASELINE_DRIVER",
+  "SUNRISE_CROSS_VERSION_CASES",
+  # web-build job.
+  "SUNRISE_WEB_DEFAULT_SERVER_URL",
+  # wasm-core job.
+  "CC_wasm32_unknown_unknown",
+  # bun-typecheck job.
+  "NODE_OPTIONS",
+]
+
+# --- The repository's own gates, one [[repo.command]] per ci.yml step. ---
+#
+# Each runs ci.yml's command as it is written there. Commands are never run
+# through a shell, so `bash -c` is used only where ci.yml's step relies on one
+# (a glob, `&&`, several lines). `group = "cargo"` serialises a command with
+# the cargo checks, which share `target/`. The workflow chooses which of these
+# run on each event, mirroring ci.yml's `if:`s (vibe-check-trial.yml).
+
+# rust job (rust-checks action): the toolchain floats on stable and stays
+# above the floor (ADR-0077).
+[[repo.command]]
+name = "rust-toolchain"
+command = ["bash", "-c", '''
+set -euo pipefail
+channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+rust_version=$(sed -n 's/^rust-version *= *"\(.*\)"$/\1/p' Cargo.toml)
+docker_version=$(sed -n 's/^ARG RUST_VERSION=\([^ #"]*\)$/\1/p' Dockerfile)
+actual=$(rustc --version | cut -d' ' -f2)
+echo "rust-toolchain.toml channel   : ${channel:-<none>}"
+echo "Cargo.toml rust-version       : ${rust_version:-<none>}"
+echo "Dockerfile ARG RUST_VERSION   : ${docker_version:-<none>}"
+echo "rustc in the checkout         : ${actual:-<none>}"
+for pair in "rust-toolchain.toml:$channel" "Cargo.toml:$rust_version" "Dockerfile:$docker_version" "rustc:$actual"; do
+  if [ -z "${pair#*:}" ]; then
+    echo "toolchain: could not read the toolchain value from ${pair%%:*}" >&2
+    exit 1
+  fi
+done
+if [ "$channel" != "stable" ] || [ "$docker_version" != "1" ]; then
+  echo "toolchain: rust-toolchain.toml=${channel}, Dockerfile ARG RUST_VERSION=${docker_version}; ADR-0077 requires stable and 1, which both float on the latest release" >&2
+  exit 1
+fi
+lowest=$(printf '%s\n%s\n' "$rust_version" "$actual" | sort -V | head -n1)
+if [ "$lowest" != "$rust_version" ]; then
+  echo "toolchain: rustc ${actual} in the checkout is below rust-version ${rust_version}; the rust-toolchain.toml override did not take effect" >&2
+  exit 1
+fi
+''']
+
+# rust job: `cargo doc` and `cargo doc (fuzz)`, private items included.
+[[repo.command]]
+name = "rust-doc"
+command = ["bash", "-c", "RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --document-private-items"]
+group = "cargo"
+
+[[repo.command]]
+name = "rust-doc-fuzz"
+command = ["bash", "-c", "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --document-private-items --manifest-path fuzz/Cargo.toml"]
+group = "cargo"
+
+# rust job: `cargo test --workspace --all-targets`. The builtin rust.test runs
+# `cargo test --workspace`; this adds the two target kinds `--all-targets`
+# adds over it.
+[[repo.command]]
+name = "rust-test-extra-targets"
+command = ["cargo", "test", "--workspace", "--benches", "--examples"]
+group = "cargo"
+
+# wasm-core job.
+[[repo.command]]
+name = "wasm-core"
+command = ["cargo", "clippy", "-p", "sunrise-core-wasm", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"]
+group = "cargo"
+
+# cross-version job; the workflow builds the baseline driver first.
+[[repo.command]]
+name = "cross-version"
+command = ["cargo", "test", "-p", "sunrise-e2e", "--test", "cross_version_convergence", "--", "--ignored"]
+group = "cargo"
+
+# sync-latency job (schedule and dispatch only).
+[[repo.command]]
+name = "sync-latency"
+command = ["cargo", "test", "--release", "-p", "sunrise-e2e", "--test", "sync_latency", "--", "--ignored", "--nocapture"]
+group = "cargo"
+
+# bun-typecheck job.
+[[repo.command]]
+name = "typecheck"
+command = ["bun", "run", "typecheck"]
+
+# bun-test job.
+[[repo.command]]
+name = "coverage"
+command = ["bun", "run", "test:coverage"]
+
+# web-build job: the build, then the build default reaches the bundle.
+[[repo.command]]
+name = "web-build"
+command = ["bash", "-c", "bun run --filter @sunrise/web build && grep -rqF 'https://relay.invalid' apps/web/dist/assets"]
+
+# docs-site job.
+[[repo.command]]
+name = "docs-site"
+command = ["bun", "run", "--filter", "@sunrise/docs", "build"]
+
+# i18n-plurals job, one per matrix locale.
+[[repo.command]]
+name = "plurals-en"
+command = ["bun", "run", "packages/sunrise-i18n/plurals.ts", "en"]
+
+[[repo.command]]
+name = "plurals-pl"
+command = ["bun", "run", "packages/sunrise-i18n/plurals.ts", "pl"]
+
+[[repo.command]]
+name = "plurals-ar"
+command = ["bun", "run", "packages/sunrise-i18n/plurals.ts", "ar"]
+
+# tokens-current job: the half that repo.freshness.tokens does not cover,
+# that the generated tokens.rs still compiles and is formatted.
+[[repo.command]]
+name = "tokens-rs"
+command = ["bash", "-c", '''
+set -euo pipefail
+meta="$(mktemp -d)"
+trap 'rm -rf "$meta"' EXIT
+rustc --edition 2021 --crate-type rlib --emit=metadata \
+  --out-dir "$meta" packages/sunrise-ui-tokens/generated/tokens.rs
+rustfmt --check --edition 2021 packages/sunrise-ui-tokens/generated/tokens.rs
+''']
+
+# determinism job: ambient RNG, then filesystem access outside vault_dir.
+[[repo.command]]
+name = "determinism-rng"
+command = ["bash", "-c", '''
+.github/scripts/grep-gate.sh \
+  "determinism" \
+  '\brand::(thread_rng|random|rng)[[:space:]]*(::<[^>]*>)?[[:space:]]*\(|(^|[^.[:alnum:]_])thread_rng[[:space:]]*\(' \
+  crates/*/src crates/*/tests crates/*/benches
+''']
+
+[[repo.command]]
+name = "core-filesystem"
+command = ["python3", ".github/scripts/core-filesystem-gate.py"]
+
+# log-redaction job.
+[[repo.command]]
+name = "log-redaction"
+command = ["bash", "-c", '''
+.github/scripts/grep-gate.sh \
+  "log-redaction" \
+  '\bplain[a-z_]*\.expose[[:space:]]*\(' \
+  crates/sunrise-log/src \
+  crates/sunrise-server/src \
+  crates/sunrise-cli/src \
+  crates/sunrise-storage/src \
+  crates/sunrise-core/src \
+  crates/sunrise-sync/src \
+  crates/sunrise-client-core/src \
+  crates/sunrise-core-bindings/src \
+  crates/sunrise-http-sig/src \
+  crates/sunrise-relay-client/src \
+  crates/sunrise-telemetry/src \
+  crates/*/src/telemetry crates/*/src/logging crates/*/src/observability
+''']
+
+# The single-script gate jobs, named after the job.
+[[repo.command]]
+name = "file-size"
+command = ["python3", ".github/scripts/file-size-gate.py"]
+
+[[repo.command]]
+name = "constant-time"
+command = [".github/scripts/constant-time-gate.sh"]
+
+[[repo.command]]
+name = "kynos-waiver"
+command = [".github/scripts/kynos-waiver-gate.py"]
+group = "cargo"
+
+[[repo.command]]
+name = "orphan-crates"
+command = [".github/scripts/orphan-crate-gate.py"]
+group = "cargo"
+
+[[repo.command]]
+name = "swift-logic"
+command = [".github/scripts/swift-logic-gate.py"]
+
+[[repo.command]]
+name = "publish-gate"
+command = [".github/scripts/publish-gate.py"]
+
+[[repo.command]]
+name = "proptest-persistence"
+command = [".github/scripts/proptest-persistence-gate.py"]
+
+[[repo.command]]
+name = "observability-catalog"
+command = [".github/scripts/observability-catalog-gate.py"]
+
+[[repo.command]]
+name = "doc-comments"
+command = [".github/scripts/doc-comment-gate.py"]
+
+[[repo.command]]
+name = "docs-links"
+command = [".github/scripts/docs-link-gate.py"]
+
+[[repo.command]]
+name = "citations"
+command = [".github/scripts/citation-gate.py"]
+
+[[repo.command]]
+name = "apply-refusal"
+command = [".github/scripts/apply-refusal-gate.py"]
+
+[[repo.command]]
+name = "workflow-hardening"
+command = [".github/scripts/workflow-hardening-gate.py"]
+
+[[repo.command]]
+name = "mutants-flags-gate"
+command = ["python3", ".github/scripts/mutants-flags-gate.py"]
+
+# The *-contract jobs: each gate script's exit-code contract.
+[[repo.command]]
+name = "contract-mutants-gate"
+command = ["python3", ".github/scripts/test_mutants_gate.py"]
+
+[[repo.command]]
+name = "contract-mutants-flags-gate"
+command = ["python3", ".github/scripts/test_mutants_flags_gate.py"]
+
+[[repo.command]]
+name = "contract-core-filesystem-gate"
+command = ["python3", ".github/scripts/test_core_filesystem_gate.py"]
+
+[[repo.command]]
+name = "contract-file-size-gate"
+command = ["python3", ".github/scripts/test_file_size_gate.py"]
+
+[[repo.command]]
+name = "contract-appcast"
+command = ["python3", ".github/scripts/test_appcast.py"]
+
+[[repo.command]]
+name = "contract-release-notes"
+command = ["python3", ".github/scripts/test_release_notes.py"]
+
+[[repo.command]]
+name = "contract-constant-time-gate"
+command = ["python3", ".github/scripts/test_constant_time_gate.py"]
+
+[[repo.command]]
+name = "contract-kynos-waiver-gate"
+command = ["python3", ".github/scripts/test_kynos_waiver_gate.py"]
+group = "cargo"
+
+[[repo.command]]
+name = "contract-orphan-crate-gate"
+command = ["python3", ".github/scripts/test_orphan_crate_gate.py"]
+group = "cargo"
+
+[[repo.command]]
+name = "contract-swift-logic-gate"
+command = ["python3", ".github/scripts/test_swift_logic_gate.py"]
+
+[[repo.command]]
+name = "contract-publish-gate"
+command = ["python3", ".github/scripts/test_publish_gate.py"]
+
+[[repo.command]]
+name = "contract-citation-gate"
+command = ["python3", ".github/scripts/test_citation_gate.py"]
+
+[[repo.command]]
+name = "contract-doc-comment-gate"
+command = ["python3", ".github/scripts/test_doc_comment_gate.py"]
+
+[[repo.command]]
+name = "contract-docs-link-gate"
+command = ["python3", ".github/scripts/test_docs_link_gate.py"]
+
+[[repo.command]]
+name = "contract-observability-catalog-gate"
+command = ["python3", ".github/scripts/test_observability_catalog_gate.py"]
+
+[[repo.command]]
+name = "contract-proptest-persistence-gate"
+command = ["python3", ".github/scripts/test_proptest_persistence_gate.py"]
+
+[[repo.command]]
+name = "contract-apply-refusal-gate"
+command = ["python3", ".github/scripts/test_apply_refusal_gate.py"]
+
+[[repo.command]]
+name = "contract-workflow-hardening-gate"
+command = ["python3", ".github/scripts/test_workflow_hardening_gate.py"]
+
+[[repo.command]]
+name = "contract-reverses-gate"
+command = ["python3", ".github/scripts/test_reverses_gate.py"]
+
+[[repo.command]]
+name = "contract-grep-gate"
+command = ["python3", ".github/scripts/test_grep_gate.py"]

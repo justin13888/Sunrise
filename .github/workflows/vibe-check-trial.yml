@@ -1,0 +1,164 @@
+# Side-by-side trial of vibe-check v0.2.0, tracked by the issue "Replace
+# existing CI with vibe-check". Not a required check: it runs beside ci.yml and
+# changes nothing about what gates a merge.
+#
+# It runs what ci.yml runs on the same event, so the two compare like for
+# like: on a pull request, the checks ci.yml's pull-request jobs run; on a push
+# to master, everything ci.yml runs after the merge; on the schedule and on
+# dispatch, everything, sync latency included. The `Select` step below holds
+# that split, and vibe-check.toml says which ci.yml job each check mirrors.
+name: vibe-check trial
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  vibe-check:
+    name: vibe-check (trial)
+    runs-on: ubuntu-latest
+    # The master tier serialises every cargo command on one runner, where
+    # ci.yml spreads them over a dozen jobs.
+    timeout-minutes: 180
+    # ci.yml's postgres and s3 jobs' services. With their URLs passed through
+    # (vibe-check.toml [env]), rust.test runs those backends' tests.
+    services:
+      postgres:
+        image: postgres:18.6
+        env:
+          POSTGRES_PASSWORD: sunrise
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+      minio:
+        image: alpine/minio:RELEASE.2025-10-15T17-29-55Z@sha256:cf23643a6cf9ce159c57643ceb88279e431262282428c9e0bf3a7ef1a97e84b4
+        ports:
+          - 9000:9000
+        options: --user root
+    # ci.yml's values for the jobs these checks mirror.
+    env:
+      SUNRISE_TEST_POSTGRES_URL: postgres://postgres:sunrise@127.0.0.1:5432/postgres
+      SUNRISE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      SUNRISE_CROSS_VERSION_CASES: "64"
+      SUNRISE_WEB_DEFAULT_SERVER_URL: https://relay.invalid
+      CC_wasm32_unknown_unknown: clang
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Install the rust-toolchain.toml toolchain and its components once,
+      # before vibe-check's parallel checks would race rustup to do it, and
+      # the wasm target repo.command.wasm-core lints for.
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      # vibe-check provisions check tools but not the bun toolchain, which
+      # this repository does not pin in mise.toml; ci.yml's Bun jobs install
+      # it the same way, and the pinned Node vitest needs.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+      - uses: ./.github/actions/pinned-node
+      # A [[repo.command]] does not wait for js.install, so the bun commands
+      # need node_modules before the checks start.
+      - run: bun install --frozen-lockfile
+      - name: Wait for MinIO to answer
+        if: github.event_name != 'pull_request'
+        run: curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:9000/minio/health/live
+      # ci.yml's cross-version job, at its one matrix entry (ADR-0042 floor).
+      - name: Build the cross-version baseline driver
+        if: github.event_name != 'pull_request'
+        env:
+          BASELINE_REF: d9566ade714bf49714ea1b034625a5b6a1792984
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin "$BASELINE_REF"
+          driver=$(crates/sunrise-e2e/baseline-driver/build-baseline.sh "$BASELINE_REF" | tail -n1)
+          echo "SUNRISE_BASELINE_DRIVER=$driver" >> "$GITHUB_ENV"
+      # `--skip` is refused under CI, so each tier is a `--check` list.
+      - name: Select the checks ci.yml runs on this event
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # ci.yml's pull-request jobs: rust (fmt, clippy, toolchain),
+          # rust-deny, bun-lint, bun-typecheck, i18n-current, i18n-plurals,
+          # docs-site, and every script gate and contract.
+          pr=(
+            rust.fmt rust.clippy rust.deny rust.advisories
+            js.install js.biome
+            repo.freshness.i18n
+            repo.command.rust-toolchain
+            repo.command.typecheck
+            repo.command.docs-site
+            repo.command.plurals-en repo.command.plurals-pl repo.command.plurals-ar
+            repo.command.determinism-rng repo.command.core-filesystem
+            repo.command.log-redaction repo.command.file-size
+            repo.command.constant-time repo.command.kynos-waiver
+            repo.command.orphan-crates repo.command.swift-logic
+            repo.command.publish-gate repo.command.proptest-persistence
+            repo.command.observability-catalog repo.command.doc-comments
+            repo.command.docs-links repo.command.citations
+            repo.command.apply-refusal repo.command.workflow-hardening
+            repo.command.mutants-flags-gate
+            repo.command.contract-mutants-gate
+            repo.command.contract-mutants-flags-gate
+            repo.command.contract-core-filesystem-gate
+            repo.command.contract-file-size-gate
+            repo.command.contract-appcast
+            repo.command.contract-release-notes
+            repo.command.contract-constant-time-gate
+            repo.command.contract-kynos-waiver-gate
+            repo.command.contract-orphan-crate-gate
+            repo.command.contract-swift-logic-gate
+            repo.command.contract-publish-gate
+            repo.command.contract-citation-gate
+            repo.command.contract-doc-comment-gate
+            repo.command.contract-docs-link-gate
+            repo.command.contract-observability-catalog-gate
+            repo.command.contract-proptest-persistence-gate
+            repo.command.contract-apply-refusal-gate
+            repo.command.contract-workflow-hardening-gate
+            repo.command.contract-reverses-gate
+            repo.command.contract-grep-gate
+          )
+          # What ci.yml adds after the merge: rust's tests and docs,
+          # storage-fixtures, postgres, s3, wasm-core, cross-version,
+          # bun-test, web-build, openapi-current and tokens-current.
+          master=(
+            rust.test
+            repo.command.rust-doc repo.command.rust-doc-fuzz
+            repo.command.rust-test-extra-targets
+            repo.command.wasm-core repo.command.cross-version
+            repo.command.coverage repo.command.web-build
+            repo.freshness.openapi repo.freshness.tokens repo.command.tokens-rs
+          )
+          case "$EVENT" in
+            pull_request) ids=("${pr[@]}") ;;
+            push) ids=("${pr[@]}" "${master[@]}") ;;
+            # Everything, sync latency included, as ci.yml's schedule runs.
+            *) ids=() ;;
+          esac
+          args=""
+          for id in ${ids[@]+"${ids[@]}"}; do args+="--check $id "; done
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
+        with:
+          args: ${{ steps.select.outputs.args }}
