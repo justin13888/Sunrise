@@ -3119,6 +3119,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sunrise-build-stamp"
+version = "0.2.0"
+
+[[package]]
 name = "sunrise-cbor"
 version = "0.2.0"
 dependencies = [
@@ -3143,6 +3147,7 @@ dependencies = [
  "proptest",
  "serde_json",
  "sunrise-auth",
+ "sunrise-build-stamp",
  "sunrise-cbor",
  "sunrise-client-core",
  "sunrise-core",
@@ -3241,6 +3246,7 @@ dependencies = [
  "jiff",
  "proptest",
  "sunrise-auth",
+ "sunrise-build-stamp",
  "sunrise-cbor",
  "sunrise-client-core",
  "sunrise-core",

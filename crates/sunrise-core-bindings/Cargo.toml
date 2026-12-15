@@ -23,7 +23,7 @@ workspace = true
 # `cargo-metadata`, and this crate has no use for it. That feature exists so the
 # UDL/build-script path can resolve a crate name out of `cargo metadata`; the
 # bindings here are generated in `--library` mode from the compiled dylib, with
-# no `.udl` file and no `build.rs`, so nothing would ever call it. Turning it
+# no `.udl` file and no UniFFI build script, so nothing would ever call it. Turning it
 # off keeps `cargo_metadata`, `cargo-platform` and their tree out of the seam
 # crate's build.
 #
@@ -55,6 +55,10 @@ sunrise-pairing = { workspace = true }
 sunrise-relay-client = { workspace = true }
 zeroize = { workspace = true }
 sunrise-sync = { workspace = true, features = ["sse"] }
+
+# `build.rs` stamps `core_build_info()` with the commit (`src/build_info.rs`).
+[build-dependencies]
+sunrise-build-stamp = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
