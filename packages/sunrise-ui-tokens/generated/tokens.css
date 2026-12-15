@@ -47,6 +47,7 @@
     --sunrise-color-muted: #6e6e73;
     --sunrise-color-accent: #2563eb;
     --sunrise-color-accent-text: #ffffff;
+    --sunrise-color-accent-strong: #1d4ed8;
     --sunrise-color-border: #e5e5e7;
     --sunrise-color-danger: #dc2626;
     --sunrise-color-warning: #b45309;
@@ -70,6 +71,7 @@
         --sunrise-color-muted: #9ca3af;
         --sunrise-color-accent: #60a5fa;
         --sunrise-color-accent-text: #0f0f10;
+        --sunrise-color-accent-strong: #93c5fd;
         --sunrise-color-border: #27272a;
         --sunrise-color-danger: #f87171;
         --sunrise-color-warning: #fbbf24;

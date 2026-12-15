@@ -205,7 +205,6 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         floatingTabTitles = UIDevice.current.userInterfaceIdiom == .pad
             ? Self.titledTabs.filter { tabButton($0).exists }.count
             : 0
-        floatingTabSelection = UIDevice.current.userInterfaceIdiom == .pad ? 1 : 0
         let issues = try auditScreen()
         if !issues.isEmpty {
             XCTFail(
@@ -226,18 +225,16 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// the caller cannot set its limit. CI run 49247268315 threw it on Browse
     /// after about 18 s of auditing; the passing run before it took 17 s on
     /// the same kind of runner. A run cut short has reported only part of
-    /// the screen, so what it found is dropped and the iPad counters it spent
-    /// are restored before the second run. A second timeout fails the test,
+    /// the screen, so what it found is dropped and the iPad counter it spent
+    /// is restored before the second run. A second timeout fails the test,
     /// as one did before.
     private func auditScreen() throws -> [String] {
         let titles = floatingTabTitles
-        let selection = floatingTabSelection
         do {
             return try runAuditor()
         } catch let error as NSError
             where error.domain == Self.auditErrorDomain && error.code == Self.auditTimedOut {
             floatingTabTitles = titles
-            floatingTabSelection = selection
             return try runAuditor()
         }
     }
@@ -266,11 +263,6 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// has still to accept in the running audit: one per titled tab on
     /// screen, read before the audit runs, and zero on a phone.
     private var floatingTabTitles = 0
-
-    /// Whether ``acceptsIssue(_:)`` has still to accept the iPad floating tab
-    /// bar's selected title in the running audit: one on an iPad, zero on a
-    /// phone.
-    private var floatingTabSelection = 0
 
     /// The tabs drawn with a title. Search is the fifth, drawn as its symbol
     /// alone, so it has no title for the auditor to measure.
@@ -310,23 +302,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
                 floatingTabTitles -= 1
                 return true
             }
-            // On an iPad, the selected title of the same floating tab bar,
-            // which the auditor again names no element for (#1438). It is
-            // the app's accent on the bar's selection pill, and both are the
-            // system's drawing: measured from the rendered pixels, it reads
-            // 4.27:1 on Browse, where the grouped grey behind the glass
-            // darkens the pill to #e9e9ed, and 4.41:1 on Calendar's white,
-            // which the auditor passes. Every other line of text on Browse
-            // measures 4.54:1 or more. The title keeps the palette's accent
-            // (#1441): a darker tint for the pill would be a colour outside
-            // the palette, which the palette gate (ADR-0030) cannot check,
-            // or a new palette token on every platform for one system-drawn
-            // surface. The accent clears 4.5:1 on every surface the app
-            // draws itself. One per audit, on an iPad, and only this issue
-            // type.
-            guard issue.auditType == .contrast, floatingTabSelection > 0 else { return false }
-            floatingTabSelection -= 1
-            return true
+            return false
         }
         switch issue.auditType {
         case .contrast:

@@ -44,9 +44,8 @@ struct SunriseiOSApp: App {
                 // The palette's accent rather than the system blue, which
                 // measures under 4.5:1 against white as the text of a link or
                 // a bordered button (`docs/10-cross-cutting/accessibility.md`).
-                // It also colours the selected title of an iPad's floating tab
-                // bar, on the system's selection pill, where it measures
-                // 4.27:1; that is kept, and the doc says why (#1441).
+                // The tab view sets its own, darker tint for the selected title
+                // of an iPad's floating tab bar (`VaultTabs`, #1442).
                 // The Mac keeps the accent colour its user chose.
                 .tint(ThemedColor.accent)
         }

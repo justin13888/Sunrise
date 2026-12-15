@@ -158,6 +158,17 @@ extension ShapeStyle where Self == ThemedColor {
         )
     }
 
+    /// The accent where the system draws it on a grey fill rather than on
+    /// the background: the tint of the iOS tab view, whose selected title
+    /// sits on an iPad's floating selection pill. The ``accent`` reads
+    /// 4.27:1 there; this holds AA in both schemes (#1442).
+    static var accentStrong: ThemedColor {
+        ThemedColor(
+            light: Color(SunriseTokens.Surface.Light.accentStrong),
+            dark: Color(SunriseTokens.Surface.Dark.accentStrong)
+        )
+    }
+
     /// A good state, said in colour: synced. The system green is under 3:1 on
     /// a light surface; the palette's holds AA in both schemes.
     static var success: ThemedColor {

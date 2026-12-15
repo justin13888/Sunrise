@@ -70,31 +70,33 @@ pipeline's own change deliberately — see
 ```toml
 # tokens/color/light.toml
 [surface]
-bg          = "#fbfbfa"
-fg          = "#1a1a1a"
-muted       = "#6e6e73"
-accent      = "#2563eb"
-accent_text = "#ffffff"
-border      = "#e5e5e7"
-danger      = "#dc2626"
-warning     = "#b45309"
-success     = "#047857"
-info        = "#0e7490"
+bg            = "#fbfbfa"
+fg            = "#1a1a1a"
+muted         = "#6e6e73"
+accent        = "#2563eb"
+accent_text   = "#ffffff"
+accent_strong = "#1d4ed8"
+border        = "#e5e5e7"
+danger        = "#dc2626"
+warning       = "#b45309"
+success       = "#047857"
+info          = "#0e7490"
 ```
 
 ```toml
 # tokens/color/dark.toml — symmetrical, with brightness inversions
 [surface]
-bg          = "#0f0f10"
-fg          = "#fafafa"
-muted       = "#9ca3af"
-accent      = "#60a5fa"
-accent_text = "#0f0f10"
-border      = "#27272a"
-danger      = "#f87171"
-warning     = "#fbbf24"
-success     = "#34d399"
-info        = "#22d3ee"
+bg            = "#0f0f10"
+fg            = "#fafafa"
+muted         = "#9ca3af"
+accent        = "#60a5fa"
+accent_text   = "#0f0f10"
+accent_strong = "#93c5fd"
+border        = "#27272a"
+danger        = "#f87171"
+warning       = "#fbbf24"
+success       = "#34d399"
+info          = "#22d3ee"
 ```
 
 Contrast is **enforced, not asserted**: the rule table in
@@ -103,9 +105,11 @@ on the other and the ratio it owes, the loader runs it inside `parseTheme`, and
 a palette below threshold is a file `mise run tokens` refuses to compile rather
 than a colour that ships. Body text on background clears AAA (7:1); muted text,
 the accent, all four status colours and `accent_text`-on-`accent` clear AA
-(4.5:1); so do all eight stream tints. The table is exhaustive — every
-`[surface]` key is measured or listed as exempt with a reason, and a key that
-is neither fails the build — which is how
+(4.5:1); so do all eight stream tints, and `accent_strong`, the accent where
+the system draws it on a grey fill (an iPad's selected floating tab title,
+#1442), clears AA on `border`, a darker grey than that fill. The table is
+exhaustive — every `[surface]` key is measured or listed as exempt with a
+reason, and a key that is neither fails the build — which is how
 [`../10-cross-cutting/accessibility.md`](../10-cross-cutting/accessibility.md)
 §Color and contrast stops being a wish for the *whole* palette rather than for
 three pairs somebody remembered. `border` is the one exemption: at 1.21:1 light
