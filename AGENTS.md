@@ -13,6 +13,12 @@ The README's [Development](README.md#development) section is the reference; `mis
 
 CI does not run the Apple jobs on pull requests. Before merging a change that reaches what the Apple apps are built from (the path list is in [`apps/apple/README.md`](apps/apple/README.md#before-merging)), run `mise run apple-app` on a Mac at the pull request's head. It is the same task CI runs after the merge.
 
+## Dev builds only
+
+The owner dogfoods the release app on this machine, so its data is real. Agents build and run **dev builds only**: the Debug "Sunrise Dev" apps (`mise run macos-run`, `ios-run`, `macos-app`, …) and debug `cargo` builds of the CLI, which keep their data apart from the release ones ([Dev and release builds](README.md#dev-and-release-builds)).
+
+- Never run `mise run macos-install-release` (it refuses under an agent session anyway), never open or script `/Applications/Sunrise.app`, and never touch `~/Library/Application Support/Sunrise`, `~/.sunrise` or the Keychain items under `net.justinchung.sunrise.*` without `.dev`.
+- A `--release` build of `sunrise` uses the real `~/.sunrise/vault`. Run one only with `SUNRISE_VAULT` and `SUNRISE_KEYSTORE` pointed at a scratch directory.
 
 ## Conventions
 

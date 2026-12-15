@@ -47,6 +47,17 @@ Run `mise install` first. The JS tests need the pinned Node, and under Bun alone
 
 To try the core from a shell, see the [`sunrise` CLI](crates/sunrise-cli/README.md).
 
+### Dev and release builds
+
+Every development build is kept apart from the release build, so you can use a release day to day on the same machine you develop on:
+
+| | Dev (what every task and `cargo run` builds) | Release (what you use) |
+|---|---|---|
+| macOS / iOS | `mise run macos-run` / `ios-run` → **Sunrise Dev**, its own app with its own data, Keychain items and App Group | A [GitHub release](https://github.com/justin13888/Sunrise/releases), or `SUNRISE_RELEASE_INSTALL=1 mise run macos-install-release` to build your checkout with the Developer ID identity |
+| CLI | `cargo run -p sunrise-cli` → `~/.sunrise-dev/vault` | A `--release` build or a release binary → `~/.sunrise/vault` |
+
+A dev build cannot update itself into the release app, and it cannot open the release app's data unless you point it there yourself.
+
 ### Hooks and CI
 
 Git hooks are managed by [hk](https://hk.jdx.dev) in `hk.pkl`, which only calls mise tasks. Pre-commit fixes and lints what is staged. Pre-push runs the lint and typecheck gates over the whole tree but no tests. Run the tests a change reaches with `mise run test-changed` and `mise run rust-test-changed`, or everything with `mise run pre-push`.

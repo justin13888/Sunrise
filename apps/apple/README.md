@@ -25,6 +25,11 @@ mise run macos-run            # build the macOS app and open it
 mise run ios-run              # build the iOS app and launch it on the simulator
 ```
 
+Every task builds the Debug configuration, **Sunrise Dev** (`net.justinchung.sunrise.dev`), which has
+its own data, Keychain items and App Group and never updates itself. It can run next to the release
+app without touching its data. The release app comes from a GitHub release, or from
+`SUNRISE_RELEASE_INSTALL=1 mise run macos-install-release` (owner only).
+
 `mise run macos-open` generates the Xcode project and opens it. Every Apple task, and what each one
 does *not* do, is listed in [`docs/07-clients/mobile-ios.md`](../../docs/07-clients/mobile-ios.md#the-apple-tasks).
 The macOS build and UI tests are covered in [`docs/07-clients/desktop.md`](../../docs/07-clients/desktop.md#build).
