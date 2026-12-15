@@ -1,5 +1,5 @@
 # vibe-check configuration, mirroring the existing CI side by side (trial of
-# v0.2.0-rc.1). Every key is documented by `vibe-check schema`.
+# v0.2.0). Every key is documented by `vibe-check schema`.
 version = 1
 
 # Not checked by the existing CI: `baseline-driver` only builds inside a

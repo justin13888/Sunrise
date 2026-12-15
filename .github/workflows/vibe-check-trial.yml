@@ -1,4 +1,4 @@
-# Side-by-side trial of vibe-check v0.2.0-rc.3, tracked by the issue
+# Side-by-side trial of vibe-check v0.2.0, tracked by the issue
 # "Replace existing CI with vibe-check". Not a required check: it runs beside
 # ci.yml and changes nothing about what gates a merge.
 name: vibe-check trial
@@ -33,4 +33,4 @@ jobs:
       # this repository does not pin in mise.toml; ci.yml's Bun jobs install
       # it the same way.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
-      - uses: getkono/vibe-check@40403e38b4d810c90c491ac21a7865d6d673ecba # v0.2.0-rc.3
+      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
