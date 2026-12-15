@@ -12,9 +12,7 @@ name: vibe-check trial
 on:
   pull_request:
   push:
-    # TEMPORARY: `ci/vibe-check-trial` runs the master tier on the trial's own
-    # branch, since dispatch needs this file on master. Removed before merge.
-    branches: [master, ci/vibe-check-trial]
+    branches: [master]
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
