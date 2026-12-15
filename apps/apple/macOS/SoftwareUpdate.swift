@@ -18,7 +18,7 @@ enum SoftwareUpdateChannel {
     /// Read by ``UpdaterChannelDelegate`` rather than passed to it, because
     /// Sparkle asks for the allowed channels at the moment it checks — so the
     /// toggle takes effect on the next check with nothing to wire up.
-    static let includeBetaKey = "net.justinchung.sunrise.updates.includeBeta"
+    static let includeBetaKey = AppIdentity.current.scoped("updates.includeBeta")
 }
 
 /// Sparkle's answer to "which channels is this installation subscribed to?".
@@ -58,8 +58,13 @@ enum SoftwareUpdate {
     /// than having none — so the controller is not created, no check is ever
     /// scheduled, and ``SoftwareUpdateMenuItems`` says so where a user can read
     /// it.
+    ///
+    /// Also `nil` on every Debug build, whatever its Info.plist carries. Debug
+    /// is the separate "Sunrise Dev" app (`SUNRISE_IDENTITY_PREFIX` in
+    /// `project.yml`), and the feed serves the Release app: an updater here
+    /// could only ever replace a Sunrise Dev build with Sunrise.
     static let controller: SPUStandardUpdaterController? = {
-        guard hasPublicKey else { return nil }
+        guard canUpdate else { return nil }
         return SPUStandardUpdaterController(
             startingUpdater: true,
             updaterDelegate: channelDelegate,
@@ -74,13 +79,27 @@ enum SoftwareUpdate {
     /// all, and `docs/10-cross-cutting/accessibility.md` forbids a state
     /// carried by appearance alone.
     static var unavailable: String? {
-        hasPublicKey ? nil : L10n.Update.unavailable
+        #if DEBUG
+        L10n.Update.unavailableDev
+        #else
+        canUpdate ? nil : L10n.Update.unavailable
+        #endif
     }
 
     /// Retained here because Sparkle holds its delegate weakly; a local would
     /// be deallocated before the first check and the beta channel would
     /// silently stop being offered.
     private static let channelDelegate = UpdaterChannelDelegate()
+
+    /// Whether this build may start an updater at all: never on Debug, and
+    /// on Release only with a public key to verify an update against.
+    private static var canUpdate: Bool {
+        #if DEBUG
+        false
+        #else
+        hasPublicKey
+        #endif
+    }
 
     private static var hasPublicKey: Bool {
         let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String

@@ -15460,6 +15460,17 @@
         }
       }
     },
+    "apple.update.unavailable_dev": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise Dev is a development build and never updates itself. Rebuild it from source instead."
+          }
+        }
+      }
+    },
     "apple.vault_open.backup_failed": {
       "extractionState": "manual",
       "localizations": {

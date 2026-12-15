@@ -110,8 +110,54 @@ settings:
     # that profile, where the `group.` form would need it registered there.
     # With no team configured (every local and CI build) the prefix is
     # empty and the Mac group is plain `net.justinchung.sunrise`.
-    "SUNRISE_APP_GROUP[sdk=iphone*]": group.net.justinchung.sunrise
-    "SUNRISE_APP_GROUP[sdk=macosx*]": $(TeamIdentifierPrefix)net.justinchung.sunrise
+    #
+    # Both are built from `SUNRISE_IDENTITY_PREFIX` below, so a Debug build's
+    # group is `group.net.justinchung.sunrise.dev` or
+    # `$(TeamIdentifierPrefix)net.justinchung.sunrise.dev`, and it never opens
+    # the Release app's container.
+    "SUNRISE_APP_GROUP[sdk=iphone*]": group.$(SUNRISE_IDENTITY_PREFIX)
+    "SUNRISE_APP_GROUP[sdk=macosx*]": $(TeamIdentifierPrefix)$(SUNRISE_IDENTITY_PREFIX)
+  # **Debug is a different app from Release, "Sunrise Dev".** Debug is the
+  # configuration `macos-run`, `ios-run`, Xcode's Run and the test tasks
+  # build, and it must never reach the data of a Release app installed on the
+  # same machine. So each configuration has its own identity, and everything that
+  # names the app's data is derived from it:
+  #
+  # - `SUNRISE_IDENTITY_PREFIX` is the app's bundle identifier, the stem of
+  #   its extensions' identifiers and of the App Group above, and — through
+  #   the `SunriseIdentityPrefix` Info.plist key and `AppIdentity` in
+  #   `Sunrise/Identity/AppIdentity.swift` — the stem of every Keychain
+  #   service and of the app's own `UserDefaults` keys.
+  # - `SUNRISE_DATA_DIRECTORY` is the folder under Application Support that
+  #   holds the vaults and the settings files, read the same way through
+  #   `SunriseDataDirectory`.
+  # - `SUNRISE_CONFIG_DIRECTORY` is the folder under `~/.config` (or
+  #   `$XDG_CONFIG_HOME`) holding the saved views, through
+  #   `SunriseConfigDirectory`. `sunrise-dev` is the debug CLI's, so a Debug
+  #   app and a debug CLI share theirs, and neither touches the release pair's.
+  # - `SUNRISE_DISPLAY_NAME` is `CFBundleDisplayName`, what the Home Screen,
+  #   Finder and the widget gallery call the app. `CFBundleName` stays
+  #   `$(PRODUCT_NAME)`: Xcode writes it from `PRODUCT_NAME` whatever the
+  #   plist says.
+  #
+  # `PRODUCT_NAME` stays `Sunrise` on both, so the bundle is `Sunrise.app` at
+  # the path the `mise.toml` tasks open.
+  #
+  # **Release resolves to exactly the identity it always had**: the
+  # `net.justinchung.sunrise` identifiers, the same group, the `Sunrise`
+  # folder. `release.yml` checks the signed app's identifier and keychain
+  # group literally, and its provisioning profile is for that App ID alone.
+  configs:
+    Debug:
+      SUNRISE_IDENTITY_PREFIX: net.justinchung.sunrise.dev
+      SUNRISE_DATA_DIRECTORY: Sunrise Dev
+      SUNRISE_CONFIG_DIRECTORY: sunrise-dev
+      SUNRISE_DISPLAY_NAME: Sunrise Dev
+    Release:
+      SUNRISE_IDENTITY_PREFIX: net.justinchung.sunrise
+      SUNRISE_DATA_DIRECTORY: Sunrise
+      SUNRISE_CONFIG_DIRECTORY: sunrise
+      SUNRISE_DISPLAY_NAME: Sunrise
 
 # Builds `out/SunriseCore.xcframework` + `out/swift/sunrise_core_bindings.swift`,
 # but only when there is something to build.
@@ -272,7 +318,9 @@ targets:
       - target: SunriseWidgets
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise
+        # `net.justinchung.sunrise`, or `.dev` on Debug; see
+        # `SUNRISE_IDENTITY_PREFIX` at the top of this file.
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUNRISE_IDENTITY_PREFIX)
         PRODUCT_NAME: Sunrise
         # Pinned rather than derived from the target name, and it is what makes
         # one test bundle serve both apps. Xcode would otherwise name the
@@ -282,10 +330,10 @@ targets:
         # separate products, each with its own binary.
         PRODUCT_MODULE_NAME: Sunrise
         GENERATE_INFOPLIST_FILE: YES
-        # The name under the icon is "Sunrise" on both apps; the App Store
-        # listing is "Sunrise Productivity", which is App Store Connect's, not
-        # the bundle's.
-        INFOPLIST_KEY_CFBundleDisplayName: Sunrise
+        # The name under the icon is "Sunrise" on both apps ("Sunrise Dev" on
+        # Debug); the App Store listing is "Sunrise Productivity", which is App
+        # Store Connect's, not the bundle's.
+        INFOPLIST_KEY_CFBundleDisplayName: $(SUNRISE_DISPLAY_NAME)
         # `Sunrise/Assets.xcassets`, written by `tools/app-icon/generate.sh`
         # (#1381) and compiled into both apps through the `Sunrise` source
         # path. No global accent colour here: the Mac keeps the accent colour
@@ -347,12 +395,13 @@ targets:
       # entitlement would kill the last two for everyone without an Apple
       # team.
       #
-      # The price is that Debug and Release address **different keychains** on
-      # a Mac that has run both against one vault: a signed Release moves the
-      # three items into the data-protection keychain, and a Debug build, whose
-      # probe answers `.login`, then finds nothing and shows the lost-vault
-      # screen. desktop.md §Debug and Release keep separate keychains says what
-      # a developer does about it.
+      # So Debug and Release also address **different keychains**: Release the
+      # data-protection keychain, Debug the login keychain. They no longer
+      # share a vault to disagree over — Debug is the separate "Sunrise Dev"
+      # app, with its own data directory and its own Keychain services (see
+      # `SUNRISE_IDENTITY_PREFIX` at the top of this file) — and desktop.md
+      # §Debug is a separate app, Sunrise Dev says what that means for a
+      # developer.
       #
       # Release's own team-less consumer is unaffected: `release.yml`'s dry run
       # archives `CODE_SIGNING_ALLOWED=NO`, which embeds no entitlements. A
@@ -401,7 +450,7 @@ targets:
         # `Viewer` rather than `Editor`: this app displays what the URL names,
         # it does not claim ownership of a document format.
         CFBundleURLTypes:
-          - CFBundleURLName: net.justinchung.sunrise
+          - CFBundleURLName: $(SUNRISE_IDENTITY_PREFIX)
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes: [sunrise]
         # XcodeGen writes literal defaults for these two; deferring to the
@@ -411,6 +460,12 @@ targets:
         # Where `WidgetSnapshotStore.appGroup()` writes. See
         # `SUNRISE_APP_GROUP` at the top of this file.
         SunriseAppGroup: $(SUNRISE_APP_GROUP)
+        # Which app this is, for `AppIdentity`: the stem of its Keychain
+        # services and `UserDefaults` keys, and its folder under Application
+        # Support. See `SUNRISE_IDENTITY_PREFIX` at the top of this file.
+        SunriseIdentityPrefix: $(SUNRISE_IDENTITY_PREFIX)
+        SunriseDataDirectory: $(SUNRISE_DATA_DIRECTORY)
+        SunriseConfigDirectory: $(SUNRISE_CONFIG_DIRECTORY)
         # --- Sparkle (ADR-0038) ------------------------------------------
         #
         # The feed the app asks "is there a newer build?". It is the
@@ -420,6 +475,12 @@ targets:
         # the current stable release whenever it publishes a prerelease. The
         # feed itself carries both channels; this URL is only how it is
         # reached.
+        #
+        # Debug carries the same feed and key and never uses them:
+        # `SoftwareUpdate.controller` is `nil` under `#if DEBUG`, so a Sunrise
+        # Dev build can never replace itself with the Release app the feed
+        # serves. Keeping the keys config-independent keeps them literal here,
+        # where `releasing.md` and ADR-0038 send a reader to find them.
         SUFeedURL: https://github.com/justin13888/Sunrise/releases/latest/download/appcast.xml
         # **Empty on purpose, and the app checks it.** The EdDSA key pair does
         # not exist yet — only the repository owner can create it, with
@@ -513,7 +574,7 @@ targets:
       - target: SunriseShare
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUNRISE_IDENTITY_PREFIX)
         PRODUCT_NAME: Sunrise
         # See the macOS target: pinned so `SunriseTests/` needs no conditional
         # imports.
@@ -522,7 +583,7 @@ targets:
         # The same display name and catalog as the macOS target. Only iOS
         # sets the global accent colour, the design tokens' `accent`, which
         # matches the `.tint(ThemedColor.accent)` `SunriseiOSApp` applies.
-        INFOPLIST_KEY_CFBundleDisplayName: Sunrise
+        INFOPLIST_KEY_CFBundleDisplayName: $(SUNRISE_DISPLAY_NAME)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -568,12 +629,16 @@ targets:
         # notification bodies and the widget's tap target are `sunrise://`
         # links, so without this a tapped reminder opens nothing.
         CFBundleURLTypes:
-          - CFBundleURLName: net.justinchung.sunrise
+          - CFBundleURLName: $(SUNRISE_IDENTITY_PREFIX)
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes: [sunrise]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SunriseAppGroup: $(SUNRISE_APP_GROUP)
+        # See the macOS target.
+        SunriseIdentityPrefix: $(SUNRISE_IDENTITY_PREFIX)
+        SunriseDataDirectory: $(SUNRISE_DATA_DIRECTORY)
+        SunriseConfigDirectory: $(SUNRISE_CONFIG_DIRECTORY)
         # Background sync (`docs/07-clients/mobile-ios.md` §Background sync,
         # §Push handling): `fetch` for the app refresh task, `processing` for
         # the maintenance window, `remote-notification` for the silent push
@@ -582,7 +647,9 @@ targets:
         UIBackgroundModes: [fetch, processing, remote-notification]
         # Every `BGTaskScheduler` identifier the app submits. A request for
         # one missing here throws; these are `BackgroundSync.refreshTaskID`
-        # and `BackgroundSync.maintenanceTaskID`.
+        # and `BackgroundSync.maintenanceTaskID`. Literal on both
+        # configurations: the system scopes them to the app that lists them,
+        # so Sunrise Dev's never reach Sunrise's.
         BGTaskSchedulerPermittedIdentifiers:
           - net.justinchung.sunrise.refresh
           - net.justinchung.sunrise.maintenance
@@ -655,10 +722,10 @@ targets:
       base:
         # Under the app's own identifier, which the system requires of an
         # embedded extension.
-        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUNRISE_IDENTITY_PREFIX).widgets
         PRODUCT_NAME: SunriseWidgets
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Sunrise
+        INFOPLIST_KEY_CFBundleDisplayName: $(SUNRISE_DISPLAY_NAME)
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         SKIP_INSTALL: YES
     info:
@@ -701,10 +768,10 @@ targets:
       - sdk: ActivityKit.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUNRISE_IDENTITY_PREFIX).widgets
         PRODUCT_NAME: SunriseWidgets
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Sunrise
+        INFOPLIST_KEY_CFBundleDisplayName: $(SUNRISE_DISPLAY_NAME)
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
     info:
@@ -741,10 +808,10 @@ targets:
       - sdk: UniformTypeIdentifiers.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: net.justinchung.sunrise.share
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUNRISE_IDENTITY_PREFIX).share
         PRODUCT_NAME: SunriseShare
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Sunrise
+        INFOPLIST_KEY_CFBundleDisplayName: $(SUNRISE_DISPLAY_NAME)
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
     info:
@@ -795,6 +862,13 @@ targets:
         # the shipped `Sunrise` target keeps the base `YES`, so a release is
         # signed as before. This bundle is never shipped.
         ENABLE_HARDENED_RUNTIME: NO
+    # The identifier of the app under test, which differs by configuration
+    # (`SUNRISE_IDENTITY_PREFIX` at the top of this file), so a test that
+    # looks the running app up by identifier follows the build it drives.
+    info:
+      path: Generated/Info-UITests.plist
+      properties:
+        SunriseAppUnderTest: $(SUNRISE_IDENTITY_PREFIX)
 
   SunriseTests:
     type: bundle.unit-test

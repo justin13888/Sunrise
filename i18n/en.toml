@@ -2386,6 +2386,8 @@ include_beta = "Include Beta Updates"
 include_beta_help = "Offer release candidates and betas as well as stable releases."
 # Why both update items are greyed out: their tooltip and VoiceOver hint.
 unavailable = "This build carries no update-signing public key, so it cannot verify an update. Download a release from the project's Releases page instead."
+# The same, on a development build (Sunrise Dev), which never updates itself.
+unavailable_dev = "Sunrise Dev is a development build and never updates itself. Rebuild it from source instead."
 
 [apple.action]
 # Buttons and menu items that mean the same thing on every screen. A screen

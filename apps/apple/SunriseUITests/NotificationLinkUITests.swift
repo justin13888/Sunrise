@@ -22,8 +22,9 @@ final class NotificationLinkUITests: SunriseUITestCase {
     /// which delivers it to that instance, as a tap does.
     private func open(_ link: String) throws {
         let url = try XCTUnwrap(URL(string: link))
+        let identifier = try XCTUnwrap(Self.bundleIdentifier, "the test bundle names the app under test")
         let running = try XCTUnwrap(
-            NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleIdentifier)
+            NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
                 .max { ($0.launchDate ?? .distantPast) < ($1.launchDate ?? .distantPast) },
             "the app is running to take the link"
         )
@@ -36,8 +37,12 @@ final class NotificationLinkUITests: SunriseUITestCase {
         wait(for: [opened], timeout: 10)
     }
 
-    /// The app under test, as `project.yml` names it.
-    private static let bundleIdentifier = "net.justinchung.sunrise"
+    /// The app under test, as `project.yml` names it for this configuration:
+    /// `net.justinchung.sunrise.dev` on Debug, which is what the UI tests run.
+    private static var bundleIdentifier: String? {
+        Bundle(for: NotificationLinkUITests.self)
+            .object(forInfoDictionaryKey: "SunriseAppUnderTest") as? String
+    }
 
     func testTheMorningBriefLinkOpensTheMorningBrief() throws {
         createVault()

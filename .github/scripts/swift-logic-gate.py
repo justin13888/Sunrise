@@ -128,6 +128,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Identity/AccountModelFirstLook.swift": PLATFORM,
     "apps/apple/Sunrise/Identity/AccountModelRenewalTick.swift": moving("account_session::AccountSession::renewal_due"),
     "apps/apple/Sunrise/Identity/AccountModelSignOutDisclosure.swift": moving("account_session::SignOutResidue"),
+    "apps/apple/Sunrise/Identity/AppIdentity.swift": PLATFORM,
     "apps/apple/Sunrise/Identity/AppSettings.swift": PLATFORM,
     "apps/apple/Sunrise/Identity/CredentialStore.swift": PLATFORM,
     "apps/apple/Sunrise/Identity/DeviceListModel.swift": SEAM,

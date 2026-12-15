@@ -30,7 +30,7 @@ final class SavedViewsModel {
 
     private let store: SavedViews
 
-    init(store: SavedViews = SavedViews.atDefaultPath()) {
+    init(store: SavedViews = SavedViews.atDefaultPathFor(appDir: AppIdentity.current.configDirectory)) {
         self.store = store
     }
 

@@ -3401,6 +3401,8 @@ enum L10n {
         static var includeBetaHelp: String { L10n.tr("apple.update.include_beta_help") }
         /// This build carries no update-signing public key, so it cannot verify an update. Download a release from the project's Releases page instead.
         static var unavailable: String { L10n.tr("apple.update.unavailable") }
+        /// Sunrise Dev is a development build and never updates itself. Rebuild it from source instead.
+        static var unavailableDev: String { L10n.tr("apple.update.unavailable_dev") }
     }
 
     enum Action {
