@@ -1386,10 +1386,14 @@ description = "Build the macOS app and launch it. The 'is it actually working' c
 depends = ["apple-xcframework"]
 dir = "apps/apple"
 shell = "bash -c"
-# An optional scratch vault. With no argument the app opens the real vault in
-# the standard location, which is what a demo should do; with one it opens a
-# throwaway directory and an in-memory key store instead, so a run can be
-# repeated from first-run without touching the developer's data or Keychain.
+# This is the Debug build, which is the separate "Sunrise Dev" app: its own
+# bundle id, Application Support folder, Keychain items and App Group, so it
+# can never open the vault the release app is used with (desktop.md §Run).
+#
+# An optional scratch vault. With no argument the app opens the Sunrise Dev
+# vault in its standard location; with one it opens a throwaway directory and
+# an in-memory key store instead, so a run can be repeated from first-run
+# without touching even the dev data or Keychain.
 usage = 'arg "<vault>" default=""'
 run = """
 set -euo pipefail
@@ -1454,6 +1458,129 @@ xcrun simctl launch "$ios_sim" "$bundle_id"
 echo
 echo "To start again from first run:  xcrun simctl uninstall '$ios_sim' $bundle_id"
 """
+
+# --- Installing the release app locally ---
+#
+# The one task that builds the *Release* identity, `net.justinchung.sunrise`,
+# the app that owns real data. It exists so the owner can dogfood a build of
+# their own checkout; the normal source of the release app is a GitHub release.
+# Everything else in this file builds Debug ("Sunrise Dev").
+#
+# It is opt-in twice over: it refuses unless `SUNRISE_RELEASE_INSTALL=1` is set,
+# and it refuses whenever `CI` or `CLAUDECODE` is set, so an agent or a CI job
+# cannot run it by accident, whatever it was told. AGENTS.md forbids agents to
+# run it at all.
+#
+# It signs the way `release.yml` does: an archive with the Developer ID
+# identity, then an export that embeds the provisioning profile the Release
+# entitlements need (`keychain-access-groups` is restricted, and an app without
+# the profile is killed at launch). It does not notarize. A locally built app
+# carries no quarantine attribute, so Gatekeeper does not ask for notarization.
+#
+# `SUNRISE_MACOS_PROFILE` names the Developer ID provisioning profile file for
+# `net.justinchung.sunrise`. It is copied to where Xcode looks for profiles.
+# The build and archive go under `~/Library/Caches` rather than `out/`, because
+# an app run from a removable volume raises a TCC prompt. They are deleted
+# afterwards.
+#
+# `CURRENT_PROJECT_VERSION` stays at project.yml's `1`, below every published
+# build number (release.yml uses the run number). So Sparkle always offers the
+# next GitHub release over a local build and never the other way round.
+[tasks.macos-install-release]
+description = "Build the Release app with the Developer ID identity and install it to /Applications. Owner only; opt-in"
+dir = "apps/apple"
+shell = "bash -c"
+run = '''
+set -euo pipefail
+die() { echo "macos-install-release: $*" >&2; exit 1; }
+if [ -n "${CI:-}" ] || [ -n "${CLAUDECODE:-}" ]; then
+  die "refusing to run under CI or an agent session. This builds the app that owns real data."
+fi
+[ "${SUNRISE_RELEASE_INSTALL:-}" = 1 ] \
+  || die "set SUNRISE_RELEASE_INSTALL=1 to build and install the Release app to /Applications."
+
+identity_line="$(security find-identity -v -p codesigning | grep 'Developer ID Application' | head -n1 || true)"
+[ -n "$identity_line" ] || die "no Developer ID Application identity in the keychain (docs/07-clients/releasing.md)."
+team="${MACOS_TEAM_ID:-$(sed -E 's/.*\(([A-Z0-9]{10})\)".*/\1/' <<<"$identity_line")}"
+
+profile_src="${SUNRISE_MACOS_PROFILE:-}"
+[ -n "$profile_src" ] && [ -f "$profile_src" ] \
+  || die "set SUNRISE_MACOS_PROFILE to the Developer ID .provisionprofile for net.justinchung.sunrise."
+plist="$(security cms -D -i "$profile_src")"
+profile_name="$(plutil -extract Name raw - <<<"$plist")"
+profile_uuid="$(plutil -extract UUID raw - <<<"$plist")"
+profile_app="$(plutil -extract Entitlements.com\\.apple\\.application-identifier raw - <<<"$plist")"
+[ "$profile_app" = "$team.net.justinchung.sunrise" ] \
+  || die "$profile_src is for $profile_app, not $team.net.justinchung.sunrise."
+profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+mkdir -p "$profiles"
+cp "$profile_src" "$profiles/$profile_uuid.provisionprofile"
+
+# Not a `depends`: a dependency would build before the refusals above run.
+(cd ../.. && mise run apple-xcframework)
+
+work="$HOME/Library/Caches/sunrise-install-release"
+rm -rf "$work"
+mkdir -p "$work"
+trap 'rm -rf "$work"' EXIT
+
+xcodegen generate --quiet
+# `ARCHS=arm64` and the per-target profile reference: release.yml's archive
+# step says why both are needed.
+xcodebuild archive \
+  -project Sunrise.xcodeproj -scheme Sunrise -configuration Release \
+  -destination 'generic/platform=macOS' \
+  -derivedDataPath "$work/dd" \
+  -archivePath "$work/Sunrise.xcarchive" \
+  -quiet \
+  ARCHS=arm64 \
+  CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY="Developer ID Application" \
+  DEVELOPMENT_TEAM="$team" \
+  PROVISIONING_PROFILE_SPECIFIER='$(SUNRISE_PROFILE_$(TARGET_NAME))' \
+  SUNRISE_PROFILE_Sunrise="$profile_name"
+
+cat > "$work/ExportOptions.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key><string>developer-id</string>
+  <key>destination</key><string>export</string>
+  <key>teamID</key><string>$team</string>
+  <key>signingStyle</key><string>manual</string>
+  <key>signingCertificate</key><string>Developer ID Application</string>
+  <key>provisioningProfiles</key>
+  <dict>
+    <key>net.justinchung.sunrise</key><string>$profile_name</string>
+  </dict>
+</dict>
+</plist>
+PLIST
+xcodebuild -exportArchive -quiet \
+  -archivePath "$work/Sunrise.xcarchive" \
+  -exportOptionsPlist "$work/ExportOptions.plist" \
+  -exportPath "$work/export"
+
+app="$work/export/Sunrise.app"
+codesign --verify --deep --strict "$app"
+[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = net.justinchung.sunrise ] \
+  || die "the exported app is not net.justinchung.sunrise; not installing it."
+codesign -d --entitlements :- "$app" 2>/dev/null | grep -q "$team.net.justinchung.sunrise" \
+  || die "the exported app does not carry its keychain access group; not installing it."
+
+dest=/Applications/Sunrise.app
+# By path, not by process name: Sunrise Dev's executable is also `Sunrise`.
+if pgrep -fq "^$dest/Contents/MacOS/"; then
+  die "$dest is running. Quit it, then run this again."
+fi
+if [ -d "$dest" ]; then
+  echo "replacing $dest ($(plutil -extract CFBundleShortVersionString raw "$dest/Contents/Info.plist" 2>/dev/null || echo unknown))"
+  rm -rf "$dest"
+fi
+ditto "$app" "$dest"
+echo "installed $dest ($(plutil -extract CFBundleShortVersionString raw "$dest/Contents/Info.plist"), built from $(git rev-parse --short HEAD))"
+'''
 
 [tasks.apple-shots]
 description = "Walk every screen on both apps and write one PNG per screen to out/shots"
