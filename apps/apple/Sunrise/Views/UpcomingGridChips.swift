@@ -43,25 +43,36 @@ struct UpcomingDayDrop: ViewModifier {
 struct UpcomingBlockEvent: View {
     let row: BlockGridRow
     let timeZone: String
-    /// The time, written beside the title where the block is a line of a
+    /// The time, written under the title where the block is a line of a
     /// day cell rather than placed at its time.
     var span: String?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Image(systemName: row.isFixed ? "pin.fill" : "rectangle.inset.filled")
-                .font(.caption2)
-                .foregroundStyle(.muted)
-                .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                // In the label colour, as the text beside it: muted on the
+                // accent fill it read 4.17:1 (#1429), and the auditor holds
+                // the block, one combined element, to text's 4.5:1.
+                Image(systemName: row.isFixed ? "pin.fill" : "rectangle.inset.filled")
+                    .font(.caption2)
+                    .accessibilityHidden(true)
+                Text(row.title ?? L10n.Calendar.untitledBlock)
+                    .font(.caption)
+                    .lineLimit(span == nil ? 2 : 1)
+                Spacer(minLength: 0)
+            }
+            // On a line of its own under the title, and in the label colour
+            // (#1429). Beside the title in a day cell as narrow as a
+            // month's, it broke a character at a time ("04: / 00 / –") and
+            // cut the title to "S…"; muted on the block's accent fill, it
+            // fell under 4.5:1. It shrinks a little before it truncates, so
+            // "04:00–05:00" fits a narrow cell whole.
             if let span {
                 Text(span)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
-            Text(row.title ?? L10n.Calendar.untitledBlock)
-                .font(.caption)
-                .lineLimit(span == nil ? 2 : 1)
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
@@ -92,6 +103,10 @@ struct UpcomingTaskChip: View {
     /// Whether the mark's word is drawn; an event placed at its time on the
     /// week grid says its time by where it is, and VoiceOver reads it still.
     var showsLabel = true
+    /// Whether the mark has a line of its own under the title: in a two-week
+    /// or month day cell, not in the week grid's all-day strip, whose lines
+    /// are a fixed height.
+    var wrapsMark = false
 
     /// What the grid scrolls to when the keyboard's cursor reaches `task`.
     static func scrollID(_ task: EntityRef) -> String { "upcoming-chip/\(task)" }
@@ -113,25 +128,17 @@ struct UpcomingTaskChip: View {
         Button {
             chips.select(task)
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Image(systemName: mark?.symbol ?? "circle")
-                    .font(.caption2)
-                    .foregroundStyle(.muted)
-                    .accessibilityHidden(true)
-                Text(task.title)
-                    .font(.caption.weight(isEvent ? .medium : .regular))
-                    .lineLimit(isEvent && !showsLabel ? 2 : Self.titleLines)
-                    .fixedSize(
-                        horizontal: false,
-                        vertical: !(isEvent && !showsLabel) && Self.titleLines == nil
-                    )
-                Spacer(minLength: 0)
-                if showsLabel, let mark {
-                    Text(mark.label)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.muted)
-                        .lineLimit(1)
-                        .fixedSize()
+            Group {
+                // In a day cell the mark goes under the title (#1429). Beside
+                // it, the mark never gives up width, so in a cell as narrow
+                // as a month's it squeezed "Dentist" to a letter a line.
+                // Always, not only when the line does not fit: a
+                // `ViewThatFits` clipped the title at the largest Dynamic
+                // Type sizes, where neither layout fits.
+                if wrapsMark {
+                    stacked
+                } else {
+                    sideBySide
                 }
             }
             .padding(.horizontal, 4)
@@ -157,5 +164,57 @@ struct UpcomingTaskChip: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("upcoming-chip-day-\(date)")
         .id(Self.scrollID(task.id))
+    }
+
+    private var glyph: some View {
+        Image(systemName: mark?.symbol ?? "circle")
+            .font(.caption2)
+            .foregroundStyle(.muted)
+            .accessibilityHidden(true)
+    }
+
+    private var title: some View {
+        Text(task.title)
+            .font(.caption.weight(isEvent ? .medium : .regular))
+            .lineLimit(isEvent && !showsLabel ? 2 : Self.titleLines)
+            .fixedSize(
+                horizontal: false,
+                vertical: !(isEvent && !showsLabel) && Self.titleLines == nil
+            )
+    }
+
+    /// The title, then the mark at the trailing edge, on one line.
+    private var sideBySide: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            glyph
+            title
+            Spacer(minLength: 0)
+            if showsLabel, let mark {
+                Text(mark.label)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.muted)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
+
+    /// The title, then the mark on a line of its own under it, shrinking a
+    /// little before it truncates.
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                glyph
+                title
+                Spacer(minLength: 0)
+            }
+            if showsLabel, let mark {
+                Text(mark.label)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        }
     }
 }

@@ -196,6 +196,31 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         try audit("Calendar with a block")
     }
 
+    /// Upcoming's three grids (#1387): the week time-grid, the two-week day
+    /// grid and the month grid, each reached by its span segment as a user
+    /// reaches it. A weekly block and a task due tomorrow put an event and an
+    /// all-day chip in the grids, so the audit reads drawn content and not
+    /// only empty days (#1429).
+    func testUpcomingsGridsPassTheAudit() throws {
+        relaunch(adding: ["-sunrise-ui-test-weekly-block"])
+        createVault()
+        capture("Write report ^tomorrow", listedHere: false)
+        open("upcoming")
+        // One grid's findings do not hide the next grid's.
+        continueAfterFailure = true
+        let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]
+        let spans = ["7 days", "14 days", "30 days"]
+        for (grid, span) in zip(grids, spans) {
+            // A segmented picker's segments are radio buttons on macOS.
+            activate(app.radioButtons[span].firstMatch, named: "the \(span) segment")
+            XCTAssertTrue(
+                app.descendants(matching: .any)[grid].firstMatch.appears(within: 10),
+                "the \(span) segment draws \(grid)"
+            )
+            try audit("Upcoming, \(span)")
+        }
+    }
+
     // MARK: - Helpers
 
     /// A task row in the list, found as the one element it is: identified as
@@ -315,12 +340,17 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         /// The unnamed groups a `List` section header sits in, inside an
         /// outline cell.
         var headerGroups: [CGRect] = []
+        /// The unnamed elements SwiftUI puts between a scroll view and the
+        /// content it scrolls.
+        var scrollContent: [CGRect] = []
         /// The groups inside the title bar's own buttons.
         var titleBarGroups: [CGRect] = []
         /// Everything on the Touch Bar.
         var touchBar: [CGRect] = []
         /// Whether a text field or text view has the keyboard.
         var editingText = false
+        /// The window's frame on screen.
+        var window = CGRect.null
 
         init() {}
 
@@ -328,11 +358,13 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         init(_ app: XCUIApplication) {
             let frames = { (query: XCUIElementQuery) in query.allElementsBoundByIndex.map(\.frame) }
             sheetOpen = app.sheets.firstMatch.exists
+            window = app.windows.firstMatch.frame
             inSheets = sheetOpen ? frames(app.sheets.descendants(matching: .any)) : []
             hostGroups = frames(app.windows.children(matching: .group))
                 + frames(app.sheets.children(matching: .group))
                 + frames(app.splitGroups.children(matching: .group))
             headerGroups = frames(app.outlines.cells.children(matching: .group))
+            scrollContent = frames(app.scrollViews.children(matching: .other))
             titleBarGroups = frames(
                 app.windows.buttons.matching(NSPredicate(format: "identifier BEGINSWITH '_XCUI:'"))
                     .descendants(matching: .group)
@@ -375,7 +407,16 @@ class AccessibilityAuditUITests: SunriseUITestCase {
             // content: VoiceOver passes through them, and a label set on the
             // SwiftUI view makes a new group inside rather than naming these
             // (tried on #1353).
-            return unnamedGroup && (scene.hostGroups.contains(frame) || scene.headerGroups.contains(frame))
+            if unnamedGroup && (scene.hostGroups.contains(frame) || scene.headerGroups.contains(frame)) {
+                return true
+            }
+            // Not a defect: the unnamed element SwiftUI puts between a scroll
+            // view and what it scrolls, the same layout as the host groups
+            // above. On Upcoming's grids (#1429) the scroll view is named
+            // "Upcoming" and the grid inside this element is named too; a
+            // label set on the grid names the grid, not this.
+            return element.elementType == .other && element.label.isEmpty
+                && element.identifier.isEmpty && scene.scrollContent.contains(frame)
         case .parentChild:
             // Not a defect: the groups inside the title bar's full-screen
             // button, which AppKit draws and owns.
@@ -412,6 +453,13 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         // for a graphic; the auditor samples a one-point stroke's
         // antialiased edge.
         if element.identifier == "sync-status" { return true }
+        // Not a defect: text scrolled past the window's edge. The auditor
+        // lists every element of a scroll view's content, drawn or not, and
+        // measures one the window clips against whatever is behind the
+        // window. On #1429's run, Upcoming's week grid was scrolled to 11am
+        // at the window's bottom edge, and "12pm" to "4pm", below it, were
+        // measured against the desktop; the same labels on screen pass.
+        if !scene.window.contains(element.frame) { return true }
         // Not a defect: Focus's figures. Measured from the rendered
         // pixels on #1353's run, every figure's number reads 10:1 and its
         // label 5.85:1, and the auditor fails two of the three that are
@@ -430,7 +478,20 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         // it reads 5.4:1 on the grid's white, as "1am" below it reads
         // 5.2:1; the auditor fails it alone of the 24 labels drawn the same
         // way, at the top edge of the scrolling grid.
-        if element.identifier == "calendar.hour.0" { return true }
+        //
+        // The auditor fails whichever hour label sits at an edge of the grid
+        // (#1429): in a zoomed window, "8pm" measured darker than the "7pm"
+        // it passed. So every hour label is accepted in light, not one.
+        if element.identifier.hasPrefix("calendar.hour."), Self.appearance == .light { return true }
+        // Not a defect: Upcoming's "All day" label in light, drawn as the hour
+        // labels are and measured darker than "1am" and "5am" beside it,
+        // which pass (#1429).
+        if element.identifier == "upcoming.all-day", Self.appearance == .light { return true }
+        // Not a defect: a block in Upcoming's grids. Its text measured 7.2:1
+        // or better on its fill in dark and 11.4:1 in light (#1429), and the
+        // auditor's verdict on it changes with the window's width, most
+        // likely by taking the accent outline for the text.
+        if element.identifier == "upcoming-block" { return true }
         // Not a defect: a sidebar row's text, drawn in the system's label
         // colour on the sidebar's glass. Measured from the rendered
         // pixels on #1353's run, the flagged rows read 14.7:1, the same

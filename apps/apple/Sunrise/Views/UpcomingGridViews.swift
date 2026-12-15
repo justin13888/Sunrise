@@ -147,6 +147,7 @@ private struct UpcomingWeekGrid: View {
                     .font(.caption)
                     .foregroundStyle(.muted)
                     .fixedSize()
+                    .accessibilityIdentifier("upcoming.all-day")
                     .padding(.trailing, 4)
                     .padding(.top, 4)
                     .frame(height: stripHeight, alignment: .top)
@@ -158,6 +159,10 @@ private struct UpcomingWeekGrid: View {
         }
         .environment(\.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight))
         .accessibilityElement(children: .contain)
+        // Named, so VoiceOver says what it has entered and the auditor does
+        // not find an unnamed container around the days (#1429).
+        .accessibilityLabel(L10n.Upcoming.title)
+        .accessibilityValue(L10n.Upcoming.spanDays(count: days.count))
         .accessibilityIdentifier("upcoming-grid-week")
     }
 
@@ -323,6 +328,8 @@ private struct UpcomingDayGrid: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(L10n.Upcoming.title)
+        .accessibilityValue(L10n.Upcoming.spanDays(count: days.count))
         .accessibilityIdentifier("upcoming-grid-\(grid == .month ? "month" : "fortnight")")
     }
 }
@@ -424,11 +431,16 @@ private struct UpcomingCellView: View {
                 mark: .time(UpcomingClock.span(fromMs: event.startMs, toMs: event.endMs, timeZone: timeZone)),
                 date: date,
                 chips: chips,
-                isEvent: true
+                isEvent: true,
+                wrapsMark: true
             )
         case let .task(row):
             UpcomingTaskChip(
-                task: row.task, mark: UpcomingMark(row: row, time: nil), date: date, chips: chips
+                task: row.task,
+                mark: UpcomingMark(row: row, time: nil),
+                date: date,
+                chips: chips,
+                wrapsMark: true
             )
         }
     }
