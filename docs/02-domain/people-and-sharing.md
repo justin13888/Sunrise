@@ -20,8 +20,8 @@ A Person represents either a Sunrise identity (someone the user shares with) or 
 > roadmap ([`../roadmap.md`](../roadmap.md)) as [#133](https://github.com/justin13888/Sunrise/issues/133), which is why the rows below have no
 > implementation to describe; `Person` and `persons` are kept for it rather
 > than deleted. Everything below the field list is the sharing model as
-> designed, not as shipped — see also
-> [`../implementation/overview.md`](../implementation/overview.md).
+> designed, not as shipped — see also the
+> [parity matrix's status audit](../07-clients/parity-matrix.md#status-audit).
 
 Shared types are defined in
 [`overview.md` §Common CDDL types](./overview.md#common-cddl-types).

@@ -17,8 +17,9 @@ A dedicated mode that takes one task and removes everything else.
 > has no command path today, and the **per-Stream** pomodoro override, which
 > would need a new field on `Stream`. The 25/5/15-after-4 defaults are
 > `sunrise_domain::focus` constants and are configurable per *session* through
-> `SessionLength`. `docs/implementation/overview.md` is the authority on what is
-> live.
+> `SessionLength`. The parity matrix's
+> [status audit](../07-clients/parity-matrix.md#status-audit) is the authority
+> on what is live.
 
 ## Entering focus
 

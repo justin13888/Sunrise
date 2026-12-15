@@ -414,7 +414,8 @@ is tested, and has not been released.
   the parity matrix, `07-clients/{overview,shared-ui-system,interaction-patterns,mobile-ios}.md`,
   `08-features/{keyboard,inbox-and-capture}.md`,
   `01-architecture/{overview,shared-core}.md`, `02-domain/notes.md`,
-  `implementation/overview.md` and the README. No code changes.
+  the implementation overview (since folded into the parity matrix) and the
+  README. No code changes.
 
 ## What would force revisiting this
 

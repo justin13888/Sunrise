@@ -8,7 +8,7 @@ This tree fully covers the design from first principles; every design decision i
 
 ## How to read
 
-Read top-down, 00 → 11, then `implementation/`. Each numbered section builds on the prior ones. The section list may grow as the design expands.
+Read top-down, 00 → 11. Each numbered section builds on the prior ones. The section list may grow as the design expands.
 
 | # | Section | What it covers |
 |---|---|---|
@@ -24,7 +24,6 @@ Read top-down, 00 → 11, then `implementation/`. Each numbered section builds o
 | 09 | [`09-integrations/`](./09-integrations) | External: calendar goals and design, Google Calendar, Microsoft Graph, CalDAV, iCalendar import/export. |
 | 10 | [`10-cross-cutting/`](./10-cross-cutting) | A11y, i18n, telemetry, logging, versioning, testing, perf. |
 | 11 | [`11-adr/`](./11-adr) | Architecture Decision Records — *why*, not *what*. |
-| — | [`implementation/`](./implementation) | Living tracker of the build against this design. |
 | — | [`roadmap.md`](./roadmap.md) | The ranked order of all open work (phases P0–P6), mirrored on the project board. |
 
 [`03-crypto/`](./03-crypto) is the cryptographic design of record: algorithms, parameters, wire formats, key lifecycles, and protocol fixtures are byte-exact. Any change to an `accepted` doc requires a superseding ADR in [`11-adr/`](./11-adr), and wire-format changes additionally require a version bump per [`10-cross-cutting/protocol-versioning.md`](./10-cross-cutting/protocol-versioning.md).
