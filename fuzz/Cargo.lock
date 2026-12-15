@@ -2026,7 +2026,6 @@ name = "sunrise-error"
 version = "0.2.0"
 dependencies = [
  "serde",
- "thiserror 1.0.69",
 ]
 
 [[package]]

@@ -56,7 +56,7 @@ superseding decision named in the **Governing decision** column.
 | Generated relay client's runtime | `reqwest` | 0.12.28 | [ADR-0021](../11-adr/0021-kynos-openapi-server.md) | Declared by `sunrise-relay-client` only, and only because the client `spargen` generates from `schemas/generated/openapi.v1.json` is written against these exact crates. `default-features = false` + `rustls-tls-webpki-roots`, so its TLS is the `rustls` above rather than a second implementation. It is the one place a second HTTP client stack exists. It serves the bootstrap path and, through `sunrise-sync`'s `sse` feature, `SseTransport`'s account and blob routes (issue #774); the sync session itself — the event stream and the `/sync` operations — stays on `hyper`. It carries `tower` and `tower-http` into the lock transitively; neither is declared in `[workspace.dependencies]` any more. |
 | RRULE parsing | *none (hand-written)* | — | [recurrence-engine.md](../08-features/recurrence-engine.md), [routines-and-recurrence.md](../02-domain/routines-and-recurrence.md) | Hand-written parser at `crates/sunrise-domain/src/rrule.rs`. See Reconciliations §c. |
 
-Supporting utility crates (`serde`, `thiserror`, `anyhow`, `hyper-util`,
+Supporting utility crates (`serde`, `thiserror`, `hyper-util`,
 `http-body-util`, `bytes`, `subtle`, `zeroize`, `rand`, `parking_lot`, etc.)
 follow their declared caret ranges in `Cargo.toml` and are not individually
 pinned here;
