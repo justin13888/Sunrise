@@ -1,7 +1,5 @@
 # Sunrise
 
-**Languages:** English · [Translating Sunrise](#translating-sunrise)
-
 Sunrise is an open-source daily routine app that helps you focus on what matters. It aims to be accessible, available on all major desktop and mobile platforms, open source, and built with performant technologies.
 
 > **Status:** Sunrise is close to its first alpha since the rewrite. Current focus: the Apple apps and UX refinement.
@@ -63,25 +61,9 @@ Pull requests run only the fast checks in CI. The full test suites, including th
 
 A release is cut by pushing a version tag; [`docs/07-clients/releasing.md`](docs/07-clients/releasing.md#two-version-trains) describes the process.
 
-## Translating Sunrise
+## Translations
 
-Every user-visible string lives in one catalog, [`i18n/en.toml`](i18n/en.toml),
-as ICU MessageFormat with CLDR plural rules; the Apple apps, the web client, the
-CLI and the docs site read it through generated bindings
-([`docs/10-cross-cutting/i18n.md`](docs/10-cross-cutting/i18n.md),
-[ADR-0054](docs/11-adr/0054-string-catalog-pipeline.md)). English is the only
-language shipped, and community translations are accepted once a surface is
-stable.
-
-- **The apps and the CLI:** copy the keys you are translating from
-  `i18n/en.toml` into `i18n/<locale>.toml` (`pl.toml`, `pt-BR.toml`), then run
-  `mise run i18n` and `mise run i18n-plurals <locale>`. A key you leave out
-  falls back to English. The check fails a plural that is missing one of your
-  language's CLDR categories.
-- **The docs site:** a translated page lives at `docs/<locale>/…`, mirroring the
-  English path.
-- **This README:** a translation is `README.<locale>.md` beside it, linked from
-  the **Languages** line at the top.
+Sunrise is English-only for now. The translation infrastructure is being built first, ahead of any other language: [#1450](https://github.com/justin13888/Sunrise/issues/1450) tracks it.
 
 ## License
 

@@ -12,6 +12,8 @@ mise run i18n-plurals <loc>   # plural coverage under en, pl and ar (or the loca
 
 ## Adding a translation
 
+No other language is accepted until the infrastructure in [#1450](https://github.com/justin13888/Sunrise/issues/1450) is done. When it is:
+
 Copy the keys you are translating from `i18n/en.toml` into `i18n/<locale>.toml` (`pl.toml`,
 `pt-BR.toml`), then run `mise run i18n` and `mise run i18n-plurals <locale>`. A key you leave out
 falls back to English. The plural check fails if a plural is missing one of the language's CLDR categories.
