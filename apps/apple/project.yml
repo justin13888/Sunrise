@@ -428,11 +428,12 @@ targets:
         # secret and belongs here, in the committed bundle, so that what a
         # build trusts is reviewable rather than injected at signing time.
         #
-        # Until it is filled in, `SoftwareUpdate.controller` returns nil, no
-        # updater is started and the Check for Updates item says why. That is
-        # the fail-closed direction: a Sparkle configured with no public key
-        # would be an updater that cannot verify what it downloads.
-        SUPublicEDKey: ""
+        # Empty, `SoftwareUpdate.controller` returns nil, no updater is
+        # started and the Check for Updates item says why. That is the
+        # fail-closed direction: a Sparkle configured with no public key would
+        # be an updater that cannot verify what it downloads. Its private half
+        # is the `release` environment's SPARKLE_ED_PRIVATE_KEY (#1434).
+        SUPublicEDKey: "HC8/cdTflP3jjdYicA4Zj1HVyuJmxjOuy/ZPalR3EXw="
         # Check in the background; ask before installing. The second half is
         # narrower than Sparkle's automatic mode on purpose — replacing the
         # binary of an app that holds a user's encrypted vault without telling

@@ -291,11 +291,13 @@ with one and not the other fails — deliberately, in both directions.
    bundle — and it belongs in the tree so that what a build trusts is
    reviewable from a checkout rather than injected by CI. Commit it.
 
-4. Export the private key and put it in `SPARKLE_ED_PRIVATE_KEY`:
+4. Export the private key and put it in the `release` environment's
+   `SPARKLE_ED_PRIVATE_KEY`, never in a repository secret:
 
    ```
-   /tmp/sparkle/bin/generate_keys -x sparkle-private.key
-   cat sparkle-private.key | pbcopy
+   ( umask 077 && /tmp/sparkle/bin/generate_keys -x sparkle-private.key )
+   gh secret set SPARKLE_ED_PRIVATE_KEY --repo justin13888/Sunrise --env release < sparkle-private.key
+   rm -P sparkle-private.key
    ```
 
    The file holds one base64 line. Delete it afterwards; the copy in your
@@ -303,10 +305,30 @@ with one and not the other fails — deliberately, in both directions.
 
 **Do not lose it, and do not put it on the machine that hosts the downloads.**
 Sparkle's own guidance is the second half of that sentence, and here the
-"machine that hosts the downloads" is GitHub — which is why the key lives in a
-repository secret read by two jobs and nowhere else, and why it is written to a
-`umask 077` file for the width of one `sign_update` call and deleted
-immediately.
+"machine that hosts the downloads" is GitHub — which is why the key lives in
+the `release` environment, read by two jobs and nowhere else, and why it is
+written to a `umask 077` file for the width of one `sign_update` call and
+deleted immediately.
+
+**What guards it (#1434).** Whoever holds this key can ship code to every
+installed Mac (ADR-0038), so three things stand between the key and a workflow
+run:
+
+- **It is an environment secret, not a repository secret.** Only the jobs that
+  declare `environment: release` (`verify`, `macos-app` and `appcast`) can read
+  it. A workflow pushed on some other branch cannot.
+- **The environment deploys only from `app-v*` and `core-v*` tags and from
+  `master`** (`master` for a manual dry run from the Actions tab).
+- **It waits for the owner's approval.** Each of the three jobs pauses in
+  *Review deployments* until the owner approves it, so a release needs up to
+  three approvals: `verify` at the start, `macos-app` right after it, and
+  `appcast` at the end.
+
+The **Release tags** ruleset lets only a repository admin create, move or
+delete an `app-v*`, `core-v*` or `v*` tag. That covers `GITHUB_TOKEN`, a bot,
+and any collaborator with write access. The Apple signing secrets are still
+repository secrets; moving them into the environment as well would put the
+Developer ID certificate behind the same gate.
 
 #### Rotating it
 
@@ -315,7 +337,7 @@ Developer ID certificate vouches for the change:
 
 1. `generate_keys` a new pair on a clean keychain (or another Mac).
 2. Put the new public key in `project.yml`'s `SUPublicEDKey` and commit.
-3. Replace `SPARKLE_ED_PRIVATE_KEY` with the new private key.
+3. Replace the `release` environment's `SPARKLE_ED_PRIVATE_KEY` with the new private key.
 4. Tag a release.
 
 Installed copies accept the new key because the `.dmg` carrying it is Developer
