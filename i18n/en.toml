@@ -2733,6 +2733,12 @@ USAGE:
     sunrise backups [restore <file>]
                                  the copies of this vault kept beside it, or
                                  put one back in its place
+    sunrise snapshot create|list|verify <id>|restore <id>
+                                 take a snapshot of this vault now, list its
+                                 snapshots, check one, or put one back
+    sunrise --snapshot <id> <command>
+                                 run a read-only command (today, show,
+                                 export all, …) against a snapshot
     sunrise help                 show this message
 
 CAPTURE SYNTAX:
@@ -3514,6 +3520,32 @@ pre_migration = "taken before an upgrade from storage version {version}"
 restored = "restored {copy}; the vault it replaced was moved to {aside}"
 # As `restored`, when there was no vault file to replace.
 restored_alone = "restored {copy}"
+
+[cli.snapshot]
+usage = "usage: snapshot create|list|verify <id>|restore <id>"
+# stderr, when `sunrise snapshot list` has nothing to list.
+none = "this vault has no snapshots yet"
+# stdout, after `sunrise snapshot create`. {id} is the new snapshot's id.
+created = "took snapshot {id}"
+# stdout, after `sunrise snapshot verify` passed. {sha256} is the file's
+# SHA-256, which `shasum -a 256` prints too.
+verified = "{id} is sound: its pages check out and its SHA-256 matches its sidecar ({sha256})"
+# The first line of a failed `sunrise snapshot verify`, before one line per
+# problem found.
+failed = "{id} failed verification:"
+# stdout, after `sunrise snapshot restore`. {aside} is where the vault it
+# replaced was moved, which is kept.
+restored = "restored snapshot {id}; the vault it replaced was moved to {aside}"
+# As `restored`, when there was no vault file to replace.
+restored_alone = "restored snapshot {id}"
+# `sunrise --snapshot <id> <command>` for a command that would write, sync or
+# touch files beside the vault. {command} is the subcommand typed.
+refused = "{command} cannot run against a snapshot, which is read-only; run it without --snapshot"
+# A `--snapshot` with no id after it.
+flag_needs_id = "--snapshot needs a snapshot id (see `sunrise snapshot list`)"
+# stderr, first line of a command run against a snapshot. {id} is the
+# snapshot.
+viewing = "reading snapshot {id}, read-only"
 
 [cli.open]
 # stderr, under `error: …` when the vault would not open, before one line per

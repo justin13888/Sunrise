@@ -1,4 +1,5 @@
-//! The flags every subcommand takes: `--json` and `--tz <IANA>`.
+//! The flags every subcommand takes: `--json`, `--tz <IANA>` and
+//! `--snapshot <id>`.
 //!
 //! They are recognised anywhere on the line, before or after the subcommand
 //! (`sunrise --json today` and `sunrise today --json` are the same), so a
@@ -15,12 +16,15 @@ pub struct Global {
     pub json: bool,
     /// `--tz <IANA>` or `--tz=<IANA>`: the reader's zone for this command.
     pub tz: Option<String>,
+    /// `--snapshot <id>` or `--snapshot=<id>`: run the command against that
+    /// snapshot of the vault, read-only.
+    pub snapshot: Option<String>,
 }
 
 /// Split `args` into the global flags and everything else, in order.
 ///
 /// # Errors
-/// A `--tz` with no zone after it.
+/// A `--tz` with no zone after it, or a `--snapshot` with no id.
 pub fn split(args: &[String]) -> Result<(Global, Vec<String>), String> {
     let mut global = Global::default();
     let mut rest = Vec::with_capacity(args.len());
@@ -36,10 +40,19 @@ pub fn split(args: &[String]) -> Result<(Global, Vec<String>), String> {
                 let zone = it.next().ok_or_else(strings::tz::flag_needs_zone)?;
                 global.tz = Some(zone.clone());
             }
-            other => match other.strip_prefix("--tz=") {
-                Some(zone) => global.tz = Some(zone.to_owned()),
-                None => rest.push(a.clone()),
-            },
+            "--snapshot" => {
+                let id = it.next().ok_or_else(strings::snapshot::flag_needs_id)?;
+                global.snapshot = Some(id.clone());
+            }
+            other => {
+                if let Some(zone) = other.strip_prefix("--tz=") {
+                    global.tz = Some(zone.to_owned());
+                } else if let Some(id) = other.strip_prefix("--snapshot=") {
+                    global.snapshot = Some(id.to_owned());
+                } else {
+                    rest.push(a.clone());
+                }
+            }
         }
     }
     Ok((global, rest))
@@ -71,6 +84,16 @@ mod tests {
         let (g, rest) = split(&v(&["capture", "--", "--json", "is", "a", "title"])).unwrap();
         assert!(!g.json);
         assert_eq!(rest, v(&["capture", "--json", "is", "a", "title"]));
+    }
+
+    #[test]
+    fn a_snapshot_flag_names_the_snapshot() {
+        let (g, rest) = split(&v(&["--snapshot", "20261215T103000Z-v61-daily", "today"])).unwrap();
+        assert_eq!(g.snapshot.as_deref(), Some("20261215T103000Z-v61-daily"));
+        assert_eq!(rest, v(&["today"]));
+        let (g, _) = split(&v(&["today", "--snapshot=x"])).unwrap();
+        assert_eq!(g.snapshot.as_deref(), Some("x"));
+        assert!(split(&v(&["today", "--snapshot"])).is_err());
     }
 
     #[test]

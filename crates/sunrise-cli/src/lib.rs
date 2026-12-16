@@ -21,7 +21,8 @@
 //! subcommand takes; [`zone`], which zone the reader is in and who said so;
 //! [`json`], the `--json` shapes; [`import`], what `sunrise import tasks`
 //! reads from a file and would change in the vault; [`watch`], the
-//! `sync --watch` loop; and [`stamp`], the commit the binary was built from.
+//! `sync --watch` loop; [`stamp`], the commit the binary was built from; and
+//! [`snapshots`], `sunrise snapshot` and the `--snapshot` view.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -43,6 +44,7 @@ pub mod pair_relay;
 pub mod prefs_text;
 pub mod recover;
 pub mod share;
+pub mod snapshots;
 pub mod stamp;
 pub mod undo_file;
 pub mod vault;
