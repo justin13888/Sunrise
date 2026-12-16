@@ -2730,6 +2730,8 @@ enum L10n {
         static var exportCalendar: String { L10n.tr("apple.commands.export_calendar") }
         /// Export Everything…
         static var exportEverything: String { L10n.tr("apple.commands.export_everything") }
+        /// Export Diagnostics…
+        static var exportDiagnostics: String { L10n.tr("apple.commands.export_diagnostics") }
     }
 
     enum Mac {
@@ -2890,6 +2892,18 @@ enum L10n {
         static var copy: String { L10n.tr("apple.about.copy") }
         /// Copied
         static var copied: String { L10n.tr("apple.about.copied") }
+        /// Export diagnostics…
+        static var exportDiagnostics: String { L10n.tr("apple.about.export_diagnostics") }
+        /// Sunrise Diagnostics {date}
+        static func diagnosticsFile(date: String) -> String {
+            L10n.tr("apple.about.diagnostics_file", date)
+        }
+        /// Choose where to save the diagnostics. They hold the app’s logs and build details, and nothing you wrote.
+        static var diagnosticsMessage: String { L10n.tr("apple.about.diagnostics_message") }
+        /// Export
+        static var diagnosticsPrompt: String { L10n.tr("apple.about.diagnostics_prompt") }
+        /// The diagnostics could not be exported
+        static var diagnosticsFailed: String { L10n.tr("apple.about.diagnostics_failed") }
     }
 
     enum Widget {

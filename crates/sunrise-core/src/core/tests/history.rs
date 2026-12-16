@@ -5,9 +5,7 @@ use super::*;
 
 /// The migrations a vault holds a record of, as `(storage_v, at, commit)`.
 fn history(core: &Core) -> Vec<(u32, u64, String)> {
-    core.db
-        .lock()
-        .migration_history()
+    core.migration_history()
         .unwrap()
         .into_iter()
         .map(|r| (r.storage_v, r.applied_at_ms, r.commit))

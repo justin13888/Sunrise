@@ -56,6 +56,61 @@
         }
       }
     },
+    "apple.about.diagnostics_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The diagnostics could not be exported"
+          }
+        }
+      }
+    },
+    "apple.about.diagnostics_file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise Diagnostics %1$@"
+          }
+        }
+      }
+    },
+    "apple.about.diagnostics_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose where to save the diagnostics. They hold the app’s logs and build details, and nothing you wrote."
+          }
+        }
+      }
+    },
+    "apple.about.diagnostics_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export"
+          }
+        }
+      }
+    },
+    "apple.about.export_diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export diagnostics…"
+          }
+        }
+      }
+    },
     "apple.about.storage": {
       "extractionState": "manual",
       "localizations": {
@@ -3517,6 +3572,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Export Calendar"
+          }
+        }
+      }
+    },
+    "apple.commands.export_diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Diagnostics…"
           }
         }
       }

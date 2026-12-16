@@ -134,7 +134,7 @@ struct AccountView: View {
                 ParkedOpsSection(bridge: bridge)
             }
 
-            AboutSection()
+            AboutSection(bridge: session?.bridge)
         }
         .formStyle(.grouped)
         .macSheetFrame(width: 520)

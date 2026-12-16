@@ -196,7 +196,7 @@ struct GoMenuItems: View {
     }
 }
 
-/// Help → Keyboard Shortcuts.
+/// Help → Keyboard Shortcuts, and Export Diagnostics….
 struct HelpMenuItems: View {
     let surfaces: AppSurfaces
 
@@ -205,5 +205,7 @@ struct HelpMenuItems: View {
         ForEach(CommandMenus.help, id: \.self) { action in
             CommandMenuItem(surfaces: surfaces, action: action)
         }
+        Divider()
+        ExportDiagnosticsMenuItem(surfaces: surfaces)
     }
 }

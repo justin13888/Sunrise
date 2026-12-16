@@ -690,6 +690,18 @@ impl Core {
         Ok(self.engine.export_records(&db)?)
     }
 
+    /// The vault's migration history, oldest first: which build ran each
+    /// migration and when (`Db::migration_history`). For diagnostics; it
+    /// holds versions, times and commits, never content.
+    ///
+    /// # Errors
+    ///
+    /// [`CoreError::Closed`] after close, and a storage read error.
+    pub fn migration_history(&self) -> Result<Vec<crate::MigrationRecord>, CoreError> {
+        self.ensure_open()?;
+        Ok(self.db.lock().migration_history()?)
+    }
+
     /// Run a read query.
     pub async fn query(&self, q: Query) -> Result<QueryResult, CoreError> {
         self.ensure_open()?;
