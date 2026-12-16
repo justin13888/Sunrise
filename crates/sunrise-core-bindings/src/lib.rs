@@ -103,6 +103,7 @@ pub mod task_row;
 pub mod types;
 pub mod upcoming;
 pub mod vault_repair;
+pub mod vault_snapshots;
 pub mod vocab;
 
 pub use background::{SyncCancel, SyncOnceOutcome};

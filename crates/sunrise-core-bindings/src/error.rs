@@ -245,6 +245,10 @@ pub enum BindingError {
     /// Something else has the vault open (`STORAGE_VAULT_LOCKED`).
     #[error("core: {0}")]
     VaultBusy(String),
+    /// A write was asked of a snapshot opened read-only
+    /// ([`crate::SunriseCore::open_snapshot`]). Nothing was changed.
+    #[error("core: {0}")]
+    ReadOnlySnapshot(String),
     /// `PLAN_STALE`: an input the previewed diff was solved from changed
     /// before the commit. Nothing was written; preview again.
     #[error("PLAN_STALE: the plan's inputs changed since it was previewed")]
@@ -291,6 +295,7 @@ impl From<CoreError> for BindingError {
                 feature,
                 devices: devices.iter().map(hex16).collect(),
             },
+            e @ CoreError::ReadOnlySnapshot { .. } => Self::ReadOnlySnapshot(e.to_string()),
             other => Self::Core(other.to_string()),
         }
     }
