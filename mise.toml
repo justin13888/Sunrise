@@ -951,8 +951,18 @@ bindgen_target_dir=$(cargo metadata --format-version 1 --no-deps \\
 #    Serially, on purpose. A release build of the C dependencies for three
 #    triples is the largest thing this repo does to the disk, and three of
 #    them at once is how it fills.
+#
+#    Line tables, not the release profile's none, and kept in the objects
+#    (`split-debuginfo = off`): the archive is linked into the app by Xcode,
+#    so its DWARF is what the app's dSYM is made from, and without it a Rust
+#    frame in a release crash report symbolicates to a function at best and
+#    never to a line. `panic = "abort"` and `strip` are unchanged; `strip`
+#    acts when a binary is linked, which a static library is not. The cost is
+#    a larger `.a`, not a slower app: line tables are not loaded at run time.
 export MACOSX_DEPLOYMENT_TARGET="$macos_target"
 export IPHONEOS_DEPLOYMENT_TARGET="$ios_target"
+export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=off
 for t in $macos_slices $ios_slices $ios_sim_slices; do
   cargo build -p "$ffi_crate" --release --target "$t"
 done
@@ -968,7 +978,10 @@ done
 #    cargo-platform pin down — ADR-0026 raised the toolchain past that — but
 #    the tool still lives outside the workspace; see its manifest for why.)
 first=$(echo $macos_slices | awk '{print $1}')
-cargo build --locked --release --manifest-path tools/uniffi-bindgen/Cargo.toml
+# The generator is a tool, not part of the app: it keeps the plain release
+# profile.
+env -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO \\
+  cargo build --locked --release --manifest-path tools/uniffi-bindgen/Cargo.toml
 "$bindgen_target_dir/release/uniffi-bindgen" generate \\
   --library "$target_dir/$first/release/lib$ffi_lib.dylib" \\
   --language swift --out-dir out/swift
@@ -1501,6 +1514,11 @@ echo "To start again from first run:  xcrun simctl uninstall '$ios_sim' $bundle_
 # older than the installed build. Each install appends a line to
 # `~/Library/Logs/Sunrise/installs.log`: when, the commit, the build number and
 # the version, so the build the owner was running on a given day can be found.
+#
+# The archive is kept, in `~/Library/Developer/Xcode/Archives/<date>/`, where
+# Xcode's Organizer lists it and Spotlight indexes the dSYM inside it by UUID,
+# so a crash report from the installed build symbolicates, Rust frames
+# included (`apple-xcframework` builds the core with line tables).
 [tasks.macos-install-release]
 description = "Build the Release app with the Developer ID identity and install it to /Applications. Owner only; opt-in"
 dir = "apps/apple"
@@ -1609,7 +1627,13 @@ logs="$HOME/Library/Logs/Sunrise"
 mkdir -p "$logs"
 printf '%s\tcommit=%s\tbuild=%s\tversion=%s\t%s\n' \
   "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$commit" "$build" "$version" "$dest" >> "$logs/installs.log"
+archives="$HOME/Library/Developer/Xcode/Archives/$(date +%Y-%m-%d)"
+mkdir -p "$archives"
+kept="$archives/Sunrise $version ($build) $commit.xcarchive"
+rm -rf "$kept"
+ditto "$work/Sunrise.xcarchive" "$kept"
 echo "installed $dest ($version, build $build, commit $commit); recorded in $logs/installs.log"
+echo "kept the archive and its dSYM at $kept"
 '''
 
 [tasks.apple-shots]
