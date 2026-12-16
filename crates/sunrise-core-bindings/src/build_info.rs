@@ -80,9 +80,115 @@ pub fn core_build_info() -> CoreBuildInfo {
     }
 }
 
+/// The lines a bug report opens with: the app's version and build number, the
+/// core it embeds, the commit, and the protocol surfaces. What Settings ›
+/// About copies, and the head of the diagnostics a failed vault open copies.
+///
+/// `app_commit` is the commit the app's own code was built from (its
+/// `SunriseCommit` Info.plist key). It is named on a line of its own only when
+/// it is known and differs from the core's, which is what a stale
+/// xcframework looks like. Plain and untranslated, for whoever reads the
+/// report.
+#[uniffi::export]
+#[must_use]
+pub fn build_report(app_version: String, app_build: String, app_commit: String) -> String {
+    report_lines(&app_version, &app_build, &app_commit, &core_build_info())
+}
+
+/// [`build_report`] for any core.
+fn report_lines(
+    app_version: &str,
+    app_build: &str,
+    app_commit: &str,
+    info: &CoreBuildInfo,
+) -> String {
+    let dirty = if info.dirty { " (dirty)" } else { "" };
+    let mut lines = vec![
+        format!(
+            "Sunrise {app_version} ({app_build}), core {}",
+            info.core_version
+        ),
+        format!("Commit {}{dirty}", info.commit),
+    ];
+    let core_describe = if info.dirty {
+        format!("{}-dirty", info.commit)
+    } else {
+        info.commit.clone()
+    };
+    let app_commit = app_commit.trim();
+    if !app_commit.is_empty() && app_commit != "unknown" && app_commit != core_describe {
+        lines.push(format!("App commit {app_commit}"));
+    }
+    lines.push(format!(
+        "Storage v{}, doc schema v{}, wire v{}, envelope v{}, crypto suite v{}",
+        info.storage_v,
+        info.doc_schema_v,
+        info.wire_proto_v,
+        info.envelope_format_v,
+        info.crypto_suite_v
+    ));
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn info(dirty: bool) -> CoreBuildInfo {
+        CoreBuildInfo {
+            core_version: "0.2.0".into(),
+            wire_proto_v: 1,
+            envelope_format_v: 2,
+            doc_schema_v: 3,
+            crypto_suite_v: 4,
+            storage_v: 61,
+            commit: "abc".into(),
+            dirty,
+        }
+    }
+
+    #[test]
+    fn the_report_names_the_build_the_commit_and_the_surfaces() {
+        assert_eq!(
+            report_lines("0.1.0", "2090", "abc", &info(false)),
+            "Sunrise 0.1.0 (2090), core 0.2.0\n\
+             Commit abc\n\
+             Storage v61, doc schema v3, wire v1, envelope v2, crypto suite v4"
+        );
+        assert_eq!(
+            report_lines("0.1.0", "2090", "abc-dirty", &info(true)),
+            "Sunrise 0.1.0 (2090), core 0.2.0\n\
+             Commit abc (dirty)\n\
+             Storage v61, doc schema v3, wire v1, envelope v2, crypto suite v4"
+        );
+    }
+
+    /// The app's commit gets a line only when it says something the core's
+    /// does not.
+    #[test]
+    fn an_app_commit_is_named_only_when_it_differs() {
+        for same in ["", "unknown", "abc", " abc "] {
+            assert!(
+                !report_lines("0.1.0", "1", same, &info(false)).contains("App commit"),
+                "{same:?}"
+            );
+        }
+        let stale = report_lines("0.1.0", "1", "def", &info(false));
+        assert!(stale.contains("\nApp commit def\n"), "{stale}");
+        // A dirty core describes itself with the suffix the app's key carries.
+        assert!(!report_lines("0.1.0", "1", "abc-dirty", &info(true)).contains("App commit"));
+        assert!(report_lines("0.1.0", "1", "abc", &info(true)).contains("App commit abc"));
+    }
+
+    #[test]
+    fn this_build_reports_its_own_stamp() {
+        let report = build_report("9.9.9".into(), "7".into(), String::new());
+        assert!(report.starts_with("Sunrise 9.9.9 (7), core "), "{report}");
+        assert!(
+            report.contains(&format!("Commit {BUILD_COMMIT}")),
+            "{report}"
+        );
+    }
 
     /// Each field is the constant it names, read from where the protocol
     /// defines it, so a bump there reaches the app without an edit here.

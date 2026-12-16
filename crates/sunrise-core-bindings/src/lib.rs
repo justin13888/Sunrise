@@ -104,7 +104,7 @@ pub mod vault_repair;
 pub mod vocab;
 
 pub use background::{SyncCancel, SyncOnceOutcome};
-pub use build_info::{core_build_info, CoreBuildInfo};
+pub use build_info::{build_report, core_build_info, CoreBuildInfo};
 pub use changes::{ChangeEvent, ChangeListener, Subscription};
 pub use client::{
     PrimaryView, SavedView, SavedViewFile, SavedViews, UndoRefusal, UndoState, UndoableOutcome,
