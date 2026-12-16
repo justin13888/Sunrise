@@ -26,6 +26,11 @@ pub static ALLOWED: &[&str] = &[
     "action_kind",
     "aead_alg",
     // --- versions / build identity ---
+    // The app's build number and commit as its Info.plist states them
+    // (`CFBundleVersion`, `SunriseCommit`), on `app.start`. Build metadata
+    // the app was compiled with, never anything a user wrote.
+    "app_build",
+    "app_commit",
     "app_v",
     "attachment_h",
     // --- counters, sizes, latencies ---

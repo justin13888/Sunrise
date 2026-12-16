@@ -260,6 +260,10 @@ pub enum BindingError {
     /// core's words.
     #[error("plan: {0}")]
     PlanRefused(String),
+    /// [`crate::logging::init_logging`] could not open the log file. The app
+    /// runs on without a log.
+    #[error("logging: {0}")]
+    Logging(String),
 }
 
 impl From<sunrise_integrations::IntegrationError> for BindingError {

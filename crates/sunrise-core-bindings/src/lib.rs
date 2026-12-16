@@ -75,6 +75,7 @@ pub mod ical;
 pub mod keyboard;
 pub mod lateness;
 pub mod links;
+pub mod logging;
 pub mod note_editing;
 pub mod notes;
 pub mod notifications;
