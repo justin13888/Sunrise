@@ -531,6 +531,27 @@ impl Db {
             .ok_or_else(|| DbError::NoSuchSnapshot { id: id.to_owned() })
     }
 
+    /// Put the snapshot `id` in the place of the vault file `vault`, and
+    /// return where the vault it replaces was moved, if there was one.
+    ///
+    /// The vault and its `-wal` are moved aside to `<vault>.replaced-<n>`, as
+    /// [`Self::restore_backup`] moves them; the snapshot is copied into
+    /// place, not moved, so it is still a snapshot afterwards; and the
+    /// attachment chunks it kept are linked back into `blobs/` where they are
+    /// missing. Nothing is deleted. The next open migrates the restored vault
+    /// if it is behind.
+    ///
+    /// The caller holds the vault's lock and has no connection open on it.
+    ///
+    /// # Errors
+    /// [`DbError::NoSuchSnapshot`] for an id that is not listed;
+    /// [`DbError::Restore`] when a move or the copy fails, and what was moved
+    /// keeps the name it was moved to.
+    pub fn restore_snapshot(vault: &Path, id: &str) -> Result<Option<PathBuf>, DbError> {
+        let snap = Self::find_snapshot(vault, id)?;
+        Self::restore_backup(vault, &snap.path)
+    }
+
     /// Open the database at `path` read-only, keyed by `vault_root`: what a
     /// snapshot is opened with.
     ///
@@ -582,7 +603,13 @@ impl Db {
         Self::apply_sqlcipher_key(&conn, vault_root)?;
         Self::apply_pragmas(&conn)?;
         // No file to copy beside: the temporary one is the copy.
-        Self::ensure_schema(&mut conn, None, false, MigrationStamp::UNKNOWN)?;
+        Self::ensure_schema(
+            &mut conn,
+            None,
+            false,
+            MigrationStamp::UNKNOWN,
+            crate::db::PreMigrationCopy::Beside,
+        )?;
         conn.execute_batch("PRAGMA query_only = 1;")?;
         tracing::info!(
             ev = "db.snapshot.migrated_copy",

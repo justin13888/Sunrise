@@ -31,6 +31,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use schema::PreMigrationCopy;
 use schema::Schema;
 pub use schema::{MigrationRecord, MigrationStamp};
 
@@ -247,6 +248,30 @@ impl Db {
         vault_root: &VaultRootKey,
         stamp: MigrationStamp<'_>,
     ) -> Result<Self, DbError> {
+        Self::open_with(path, vault_root, stamp, PreMigrationCopy::Beside)
+    }
+
+    /// Open the account's vault: [`Self::open_stamped`], except that the copy
+    /// taken before a migration is a [`crate::SnapshotKind::PreMigration`]
+    /// snapshot in `<vault dir>/snapshots/` rather than a file beside the
+    /// vault, and no open deletes it (`docs/04-storage/snapshots.md`).
+    ///
+    /// For `vault.db`, which `sunrise-core` opens. A shared replica, which the
+    /// relay can rebuild, keeps [`Self::open`]'s copy beside it.
+    pub fn open_vault(
+        path: &Path,
+        vault_root: &VaultRootKey,
+        stamp: MigrationStamp<'_>,
+    ) -> Result<Self, DbError> {
+        Self::open_with(path, vault_root, stamp, PreMigrationCopy::Snapshot)
+    }
+
+    fn open_with(
+        path: &Path,
+        vault_root: &VaultRootKey,
+        stamp: MigrationStamp<'_>,
+        copy: PreMigrationCopy,
+    ) -> Result<Self, DbError> {
         let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -256,7 +281,7 @@ impl Db {
         Self::apply_sqlcipher_key(&conn, vault_root)?;
         Self::apply_pragmas(&conn)?;
         Self::quick_check(&conn, true)?;
-        let schema = Self::ensure_schema(&mut conn, Some(path), false, stamp)?;
+        let schema = Self::ensure_schema(&mut conn, Some(path), false, stamp, copy)?;
         Self::ensure_incremental_auto_vacuum(&conn)?;
         Ok(Self {
             conn,
@@ -325,7 +350,13 @@ impl Db {
         Self::apply_sqlcipher_key(&conn, vault_root)?;
         Self::apply_pragmas(&conn)?;
         Self::quick_check(&conn, false)?;
-        Self::ensure_schema(&mut conn, None, false, MigrationStamp::UNKNOWN)?;
+        Self::ensure_schema(
+            &mut conn,
+            None,
+            false,
+            MigrationStamp::UNKNOWN,
+            PreMigrationCopy::Beside,
+        )?;
         Ok(Self {
             conn,
             temp_copy: None,

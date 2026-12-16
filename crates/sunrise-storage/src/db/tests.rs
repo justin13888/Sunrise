@@ -601,7 +601,14 @@ fn refuses_a_pre_baseline_vault() {
     )
     .unwrap();
 
-    let err = Db::ensure_schema(&mut conn, None, false, MigrationStamp::UNKNOWN).unwrap_err();
+    let err = Db::ensure_schema(
+        &mut conn,
+        None,
+        false,
+        MigrationStamp::UNKNOWN,
+        super::PreMigrationCopy::Beside,
+    )
+    .unwrap_err();
     assert!(
         matches!(
             err,
@@ -634,7 +641,13 @@ fn refuses_every_pre_baseline_version() {
         .unwrap();
         assert!(
             matches!(
-                Db::ensure_schema(&mut conn, None, false, MigrationStamp::UNKNOWN),
+                Db::ensure_schema(
+                    &mut conn,
+                    None,
+                    false,
+                    MigrationStamp::UNKNOWN,
+                    super::PreMigrationCopy::Beside
+                ),
                 Err(DbError::StorageVPreBaseline { .. })
             ),
             "storage_v = {db_v} must be refused"
@@ -645,7 +658,14 @@ fn refuses_every_pre_baseline_version() {
 fn rejects_db_from_newer_binary() {
     let mut conn = Connection::open_in_memory().unwrap();
     Db::apply_pragmas(&conn).unwrap();
-    Db::ensure_schema(&mut conn, None, false, MigrationStamp::UNKNOWN).unwrap();
+    Db::ensure_schema(
+        &mut conn,
+        None,
+        false,
+        MigrationStamp::UNKNOWN,
+        super::PreMigrationCopy::Beside,
+    )
+    .unwrap();
     // Stamp a version strictly newer than this binary supports.
     let too_new = u32::from(STORAGE_V) + 1;
     conn.execute(
@@ -653,7 +673,14 @@ fn rejects_db_from_newer_binary() {
         rusqlite::params![too_new],
     )
     .unwrap();
-    let err = Db::ensure_schema(&mut conn, None, false, MigrationStamp::UNKNOWN).unwrap_err();
+    let err = Db::ensure_schema(
+        &mut conn,
+        None,
+        false,
+        MigrationStamp::UNKNOWN,
+        super::PreMigrationCopy::Beside,
+    )
+    .unwrap_err();
     assert!(matches!(err, DbError::StorageVTooNew { .. }));
 }
 

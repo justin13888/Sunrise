@@ -211,8 +211,8 @@ impl Core {
             now_ms: cfg.clock.now_ms(),
         };
         let mut db = match mode {
-            OpenMode::Ordinary => Db::open_stamped(&db_path, &vault_root, stamp)?,
-            OpenMode::Repair => Db::open_for_repair_stamped(&db_path, &vault_root, stamp)?,
+            OpenMode::Ordinary => Db::open_vault(&db_path, &vault_root, stamp)?,
+            OpenMode::Repair => Db::open_vault_for_repair(&db_path, &vault_root, stamp)?,
         };
         let (changes_tx, _) = broadcast::channel(256);
         let (sync_tx, _) = broadcast::channel(64);

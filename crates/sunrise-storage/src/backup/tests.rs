@@ -517,3 +517,113 @@ fn a_fresh_vault_is_not_backed_up() {
         .collect();
     assert!(names.is_empty(), "unexpected copies: {names:?}");
 }
+
+// --- the account vault's pre-migration snapshot ------------------------
+
+fn stamp_at(now_ms: u64) -> MigrationStamp<'static> {
+    MigrationStamp {
+        commit: "abc1234",
+        now_ms,
+    }
+}
+
+/// The account vault's open copies it as a pre-migration snapshot, which the
+/// next open, the one that finds it current, keeps; nothing is left beside
+/// the vault.
+#[test]
+fn a_pre_migration_snapshot_survives_the_next_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = vault_one_behind(dir.path());
+    let db = Db::open_vault(&path, &key(), stamp_at(1_000)).unwrap();
+    assert_eq!(stamp(&db), u32::from(STORAGE_V));
+    drop(db);
+    assert!(!Db::backup_path(&path, previous_v()).exists());
+
+    drop(Db::open_vault(&path, &key(), stamp_at(2_000)).unwrap());
+    drop(Db::open_vault(&path, &key(), stamp_at(3_000)).unwrap());
+    let snaps = Db::list_snapshots(&path);
+    assert_eq!(snaps.len(), 1, "{snaps:?}");
+    let snap = &snaps[0];
+    assert_eq!(snap.meta.kind, crate::SnapshotKind::PreMigration);
+    assert_eq!(snap.meta.storage_v, previous_v());
+    assert_eq!(snap.meta.build_commit, "abc1234");
+    assert!(snap
+        .id
+        .ends_with(&format!("-v{}-pre-migration", previous_v())));
+    assert!(Db::verify_snapshot(&snap.path, &key()).unwrap().is_ok());
+
+    // Offered as a copy to restore when the vault will not open.
+    assert_eq!(
+        Db::backups(&path),
+        [VaultBackup {
+            path: snap.path.clone(),
+            kind: BackupKind::PreMigration {
+                from_v: previous_v()
+            },
+        }]
+    );
+    // Restoring it copies it: the snapshot is still there afterwards.
+    let aside = Db::restore_backup(&path, &snap.path).unwrap().unwrap();
+    assert!(snap.path.exists());
+    assert!(aside.exists());
+    assert_eq!(stream_names(&path), ["Kept in the copy"]);
+    let raw = Db::open_unmigrated(&path, &key()).unwrap();
+    assert_eq!(stamp(&raw), previous_v());
+}
+
+/// A snapshot that cannot be written stops the migration, as a copy beside
+/// the vault does.
+#[test]
+fn an_account_vault_whose_snapshot_cannot_be_written_is_not_migrated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = vault_one_behind(dir.path());
+    // A file where the directory goes.
+    fs::write(dir.path().join("snapshots"), b"x").unwrap();
+    let err = Db::open_vault(&path, &key(), stamp_at(1_000)).unwrap_err();
+    assert!(
+        matches!(err, DbError::Backup { from_v, .. } if from_v == previous_v()),
+        "{err:?}"
+    );
+    let raw = Db::open_unmigrated(&path, &key()).unwrap();
+    assert_eq!(stamp(&raw), previous_v());
+}
+
+/// An account vault's clean open deletes a pre-rebuild copy, as any open
+/// does, and keeps a pre-migration copy an older build left beside it.
+#[test]
+fn an_account_vaults_clean_open_keeps_pre_migration_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = vault_with_stream(dir.path(), "x");
+    let legacy = Db::backup_path(&path, 40);
+    fs::write(&legacy, b"x").unwrap();
+    fs::write(Db::rebuild_backup_path(&path), b"x").unwrap();
+    drop(Db::open_vault(&path, &key(), stamp_at(1)).unwrap());
+    assert!(legacy.exists());
+    assert!(!Db::rebuild_backup_path(&path).exists());
+}
+
+/// `restore_snapshot` puts a daily snapshot back and its chunks with it.
+#[test]
+fn restoring_a_snapshot_by_id_copies_it_and_its_chunks_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = vault_with_stream(dir.path(), "In the snapshot");
+    let db = Db::open_vault(&path, &key(), stamp_at(1)).unwrap();
+    let store = crate::BlobStore::new(dir.path()).unwrap();
+    store.put_chunk(&[9; 16], 0, b"kept").unwrap();
+    let snap = db
+        .create_snapshot(crate::SnapshotKind::Manual, stamp_at(5_000))
+        .unwrap();
+    add_stream(&db, 2, "After");
+    drop(db);
+    store.delete_all(&[9; 16]).unwrap();
+
+    let aside = Db::restore_snapshot(&path, &snap.id).unwrap();
+    assert_eq!(aside, Some(dir.path().join("vault.db.replaced-1")));
+    assert!(snap.path.exists(), "a snapshot stays a snapshot");
+    assert_eq!(stream_names(&path), ["In the snapshot"]);
+    assert_eq!(store.get_chunk(&[9; 16], 0).unwrap().unwrap(), b"kept");
+    assert!(matches!(
+        Db::restore_snapshot(&path, "nope"),
+        Err(DbError::NoSuchSnapshot { .. })
+    ));
+}

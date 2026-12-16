@@ -11,7 +11,10 @@
 //!   copies the file as it is, so its copy may carry a `-wal` beside it.
 //!
 //! Both are kept until the next ordinary open that finds the vault current,
-//! the open that proves the changed vault usable, and deleted then.
+//! the open that proves the changed vault usable, and deleted then. The
+//! account's vault, opened with [`Db::open_vault`], takes its pre-migration
+//! copy as a snapshot in `snapshots/` instead ([`crate::snapshot`]), which no
+//! open deletes; [`Db::backups`] lists those too.
 //!
 //! [`Db::open_for_repair`] opens a vault the integrity check refused, and
 //! [`Db::restore_backup`] puts a copy back in the vault's place. Neither
@@ -25,7 +28,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 use sunrise_crypto::keys::VaultRootKey;
 
-use crate::db::{Db, DbError, MigrationStamp};
+use crate::db::{Db, DbError, MigrationStamp, PreMigrationCopy};
+use crate::snapshot::{self, SnapshotKind};
 
 /// The suffix of the copy taken before a rebuild or a repair.
 const PRE_REBUILD: &str = ".pre-rebuild.bak";
@@ -109,6 +113,17 @@ fn is_backup_file(vault_name: &str, name: &str) -> bool {
     let name = name.strip_suffix(".tmp").unwrap_or(name);
     let name = name.strip_suffix(WAL).unwrap_or(name);
     kind_of(vault_name, name).is_some()
+}
+
+/// Whether `name` is a pre-migration copy beside `vault_name`, or its
+/// leftovers.
+fn is_pre_migration_copy(vault_name: &str, name: &str) -> bool {
+    let name = name.strip_suffix(".tmp").unwrap_or(name);
+    let name = name.strip_suffix(WAL).unwrap_or(name);
+    matches!(
+        kind_of(vault_name, name),
+        Some(BackupKind::PreMigration { .. })
+    )
 }
 
 /// Flush the file at `path` to disk.
@@ -198,6 +213,40 @@ impl Db {
         Ok(())
     }
 
+    /// Take the account vault's pre-migration copy as a
+    /// [`SnapshotKind::PreMigration`] snapshot, and return its file: the
+    /// [`Self::back_up`] of [`Self::open_vault`]. A failure is
+    /// [`DbError::Backup`], and nothing is migrated.
+    pub(crate) fn back_up_as_snapshot(
+        conn: &Connection,
+        vault: &Path,
+        from_v: u32,
+        stamp: MigrationStamp<'_>,
+    ) -> Result<PathBuf, DbError> {
+        match Self::snapshot_conn(conn, vault, SnapshotKind::PreMigration, stamp) {
+            Ok(snap) => {
+                tracing::info!(
+                    ev = "db.backup.ok",
+                    from_v = u64::from(from_v),
+                    "backed up the vault before migrating it"
+                );
+                Ok(snap.path)
+            }
+            Err(source) => {
+                tracing::error!(
+                    ev = "db.backup.failed",
+                    from_v = u64::from(from_v),
+                    err_code = %sunrise_error::ErrorCode::StorageBackupFailed,
+                    err_kind = "user",
+                    retryable = false,
+                    cause = %source,
+                    "could not back up the vault; it was not migrated"
+                );
+                Err(DbError::Backup { from_v, source })
+            }
+        }
+    }
+
     /// Write `conn`'s database to `target` with `VACUUM INTO`, durably: under
     /// a temporary name, fsynced, renamed over any older file of that name,
     /// and the directory fsynced. See [`Self::back_up`].
@@ -226,13 +275,14 @@ impl Db {
         })
     }
 
-    /// Delete every pre-migration and pre-rebuild copy beside `vault`, and
-    /// any half-written one a crash left ([`is_backup_file`]).
+    /// Delete every pre-rebuild copy beside `vault`, every pre-migration one
+    /// when `pre_migration`, and any half-written one a crash left
+    /// ([`is_backup_file`]).
     ///
     /// Called only on an open that found the vault current. Best-effort: a
     /// copy that cannot be deleted costs disk, never the open, and the next
-    /// open tries again.
-    pub(crate) fn remove_backups(vault: &Path) {
+    /// open tries again. Never touches `snapshots/`.
+    pub(crate) fn remove_backups(vault: &Path, pre_migration: bool) {
         let Some(file_name) = vault.file_name().and_then(|n| n.to_str()) else {
             return;
         };
@@ -242,7 +292,9 @@ impl Db {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            if is_backup_file(file_name, name) {
+            if is_backup_file(file_name, name)
+                && (pre_migration || !is_pre_migration_copy(file_name, name))
+            {
                 if let Err(e) = fs::remove_file(entry.path()) {
                     tracing::warn!(
                         ev = "db.backup.remove_failed",
@@ -294,9 +346,10 @@ impl Db {
         Ok(Some(backup))
     }
 
-    /// Every copy of the vault at `vault` beside it: a pre-rebuild copy
-    /// first, the newest state, then the pre-migration ones from the latest
-    /// version down. A half-written copy is not listed.
+    /// Every copy of the vault at `vault` beside it, and every pre-migration
+    /// snapshot in its `snapshots/`: a pre-rebuild copy first, the newest
+    /// state, then the pre-migration ones from the latest version down. A
+    /// half-written copy is not listed.
     #[must_use]
     pub fn backups(vault: &Path) -> Vec<VaultBackup> {
         let Some(vault_name) = vault.file_name().and_then(|n| n.to_str()) else {
@@ -316,6 +369,17 @@ impl Db {
                 })
             })
             .collect();
+        found.extend(
+            Self::list_snapshots(vault)
+                .into_iter()
+                .filter(|s| s.meta.kind == SnapshotKind::PreMigration)
+                .map(|s| VaultBackup {
+                    path: s.path,
+                    kind: BackupKind::PreMigration {
+                        from_v: s.meta.storage_v,
+                    },
+                }),
+        );
         found.sort_by_key(|b| match b.kind {
             BackupKind::PreRebuild => (0, 0),
             BackupKind::PreMigration { from_v } => (1, u32::MAX - from_v),
@@ -326,12 +390,15 @@ impl Db {
     /// Put the copy `backup` back in the place of the vault at `vault`, and
     /// return where the vault it replaces was moved, if there was one.
     ///
-    /// Only a copy [`Self::backups`] lists is restored. The vault and its
-    /// `-wal` are moved aside first, to `<vault>.replaced-<n>` for the first
-    /// `n` not taken, because the log of the damaged file must not be read as
-    /// the restored one's; its `-shm`, an index of that log, is deleted. Then
-    /// the copy, and a `-wal` beside it, are renamed into place. Nothing is
-    /// deleted that holds data: a restore can be undone by hand.
+    /// Only a copy [`Self::backups`] lists, or a snapshot
+    /// [`Self::list_snapshots`] lists, is restored. The vault and its `-wal`
+    /// are moved aside first, to `<vault>.replaced-<n>` for the first `n` not
+    /// taken, because the log of the damaged file must not be read as the
+    /// restored one's; its `-shm`, an index of that log, is deleted. Then a
+    /// copy beside the vault, and a `-wal` beside it, are renamed into place;
+    /// a snapshot is copied, so it stays one, and its attachment chunks are
+    /// linked back into `blobs/`. Nothing is deleted that holds data: a
+    /// restore can be undone by hand.
     ///
     /// The caller holds the vault's lock and has no connection open on it.
     ///
@@ -344,37 +411,60 @@ impl Db {
             backup: backup.to_path_buf(),
             source,
         };
-        if !Self::backups(vault).iter().any(|b| b.path == backup) {
+        let is_snapshot = parent_of(backup) == snapshot::snapshots_dir(vault).as_path()
+            && Self::list_snapshots(vault).iter().any(|s| s.path == backup);
+        if !is_snapshot && !Self::backups(vault).iter().any(|b| b.path == backup) {
             return Err(fail(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "not a copy of this vault beside it",
             )));
         }
-        let replaced = if vault.exists() {
-            let aside = (1..=u32::MAX)
-                .map(|n| sibling(vault, &format!(".replaced-{n}")))
-                .find(|p| !p.exists() && !sibling(p, WAL).exists())
-                .ok_or_else(|| fail(std::io::Error::other("no free name to move the vault to")))?;
-            let wal = sibling(vault, WAL);
-            if wal.exists() {
-                fs::rename(&wal, sibling(&aside, WAL)).map_err(fail)?;
-            }
-            fs::rename(vault, &aside).map_err(fail)?;
-            Some(aside)
+        let replaced = Self::move_vault_aside(vault).map_err(fail)?;
+        if is_snapshot {
+            // A snapshot stays a snapshot: it is copied into place, never
+            // moved, and the chunks it kept go back into `blobs/`.
+            copy_durably(backup, vault).map_err(fail)?;
+            snapshot::link_chunks(
+                &backup.with_extension("blobs"),
+                &parent_of(vault).join("blobs"),
+            )
+            .map_err(fail)?;
         } else {
-            None
-        };
-        remove_if_present(&sibling(vault, "-shm")).map_err(fail)?;
-        let backup_wal = sibling(backup, WAL);
-        if backup_wal.exists() {
-            fs::rename(&backup_wal, sibling(vault, WAL)).map_err(fail)?;
+            let backup_wal = sibling(backup, WAL);
+            if backup_wal.exists() {
+                fs::rename(&backup_wal, sibling(vault, WAL)).map_err(fail)?;
+            }
+            fs::rename(backup, vault).map_err(fail)?;
         }
-        fs::rename(backup, vault).map_err(fail)?;
         sync_parent(vault).map_err(fail)?;
         tracing::info!(
             ev = "db.backup.restored",
             "put a copy of the vault back in its place"
         );
+        Ok(replaced)
+    }
+
+    /// Move the vault file `vault` and its `-wal` aside, to
+    /// `<vault>.replaced-<n>` for the first `n` not taken, delete its `-shm`,
+    /// and return where it went: what a restore does first, so the log of
+    /// the file it replaces is never read as the restored one's. `None` when
+    /// there was no vault.
+    pub(crate) fn move_vault_aside(vault: &Path) -> std::io::Result<Option<PathBuf>> {
+        let replaced = if vault.exists() {
+            let aside = (1..=u32::MAX)
+                .map(|n| sibling(vault, &format!(".replaced-{n}")))
+                .find(|p| !p.exists() && !sibling(p, WAL).exists())
+                .ok_or_else(|| std::io::Error::other("no free name to move the vault to"))?;
+            let wal = sibling(vault, WAL);
+            if wal.exists() {
+                fs::rename(&wal, sibling(&aside, WAL))?;
+            }
+            fs::rename(vault, &aside)?;
+            Some(aside)
+        } else {
+            None
+        };
+        remove_if_present(&sibling(vault, "-shm"))?;
         Ok(replaced)
     }
 
@@ -440,6 +530,26 @@ impl Db {
         vault_root: &VaultRootKey,
         stamp: MigrationStamp<'_>,
     ) -> Result<Self, DbError> {
+        Self::open_for_repair_with(path, vault_root, stamp, PreMigrationCopy::Beside)
+    }
+
+    /// [`Self::open_for_repair_stamped`] for the account's vault: a migration
+    /// it runs is copied as a pre-migration snapshot, as
+    /// [`Self::open_vault`]'s is.
+    pub fn open_vault_for_repair(
+        path: &Path,
+        vault_root: &VaultRootKey,
+        stamp: MigrationStamp<'_>,
+    ) -> Result<Self, DbError> {
+        Self::open_for_repair_with(path, vault_root, stamp, PreMigrationCopy::Snapshot)
+    }
+
+    fn open_for_repair_with(
+        path: &Path,
+        vault_root: &VaultRootKey,
+        stamp: MigrationStamp<'_>,
+        pre_migration: PreMigrationCopy,
+    ) -> Result<Self, DbError> {
         let backup = Self::rebuild_backup_path(path);
         let wal = sibling(path, WAL);
         let backup_wal = sibling(&backup, WAL);
@@ -477,7 +587,7 @@ impl Db {
             }
             Err(e) => return Err(e.into()),
         }
-        Self::ensure_schema(&mut conn, Some(path), true, stamp)?;
+        Self::ensure_schema(&mut conn, Some(path), true, stamp, pre_migration)?;
         Self::ensure_incremental_auto_vacuum(&conn)?;
         tracing::info!(
             ev = "db.repair.opened",
