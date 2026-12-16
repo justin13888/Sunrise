@@ -329,3 +329,64 @@ fn a_vault_in_memory_has_no_snapshots() {
         Err(DbError::Snapshot { .. })
     ));
 }
+
+/// Pruning deletes what retention drops, with its sidecar and chunks, and
+/// leftovers with no sidecar; it keeps manual snapshots and touches nothing
+/// outside `snapshots/`.
+#[test]
+fn pruning_deletes_only_inside_snapshots() {
+    use retention::{RetentionPolicy, DAY_MS};
+    let dir = tempfile::tempdir().unwrap();
+    let (path, db) = vault(dir.path());
+    crate::BlobStore::new(dir.path())
+        .unwrap()
+        .put_chunk(&[1; 16], 0, b"c")
+        .unwrap();
+    let mut daily = Vec::new();
+    for day in 0..10u64 {
+        daily.push(
+            db.create_snapshot(SnapshotKind::Daily, stamp_at(NOW_MS + day * DAY_MS))
+                .unwrap(),
+        );
+    }
+    let manual = db
+        .create_snapshot(SnapshotKind::Manual, stamp_at(NOW_MS - 400 * DAY_MS))
+        .unwrap();
+    let snaps = dir.path().join("snapshots");
+    fs::write(snaps.join("half.db.tmp"), b"x").unwrap();
+    fs::write(snaps.join("orphan.db"), b"x").unwrap();
+    fs::create_dir(snaps.join("orphan.blobs")).unwrap();
+    fs::write(dir.path().join("keep.db.tmp"), b"x").unwrap();
+
+    let gone = Db::prune_snapshots(
+        &path,
+        NOW_MS + 9 * DAY_MS,
+        &RetentionPolicy {
+            daily: 3,
+            weekly: 0,
+            monthly: 0,
+            pre_migration_ms: DAY_MS,
+        },
+    );
+    assert_eq!(gone.len(), 7, "{gone:?}");
+    let left: Vec<String> = Db::list_snapshots(&path)
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(
+        left,
+        [
+            daily[9].id.clone(),
+            daily[8].id.clone(),
+            daily[7].id.clone(),
+            manual.id.clone()
+        ]
+    );
+    assert!(!daily[0].path.exists() && !daily[0].blobs_dir().exists());
+    assert!(daily[9].blobs_dir().exists());
+    for leftover in ["half.db.tmp", "orphan.db", "orphan.blobs"] {
+        assert!(!snaps.join(leftover).exists(), "{leftover}");
+    }
+    assert!(dir.path().join("keep.db.tmp").exists());
+    assert!(path.exists());
+}

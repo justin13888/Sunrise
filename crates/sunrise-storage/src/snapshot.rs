@@ -20,6 +20,8 @@
 //! a snapshot with nothing from Sunrise. It is a digest for a person, not the
 //! protocol: protocol hashing stays BLAKE3 (ADR-0004).
 
+pub mod retention;
+
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -531,6 +533,77 @@ impl Db {
             .ok_or_else(|| DbError::NoSuchSnapshot { id: id.to_owned() })
     }
 
+    /// Delete the snapshots of the vault file `vault` that `policy` does not
+    /// keep at `now_ms` ([`retention::to_prune`]), and whatever a crash left
+    /// half-written in `snapshots/`: a `.tmp`, or a file or chunk directory
+    /// with no sidecar. Returns the ids of the snapshots deleted.
+    ///
+    /// Only `snapshots/` is touched. Best-effort: what cannot be deleted is
+    /// logged and tried again next time. The caller holds the vault's lock,
+    /// so no snapshot is being written meanwhile.
+    pub fn prune_snapshots(
+        vault: &Path,
+        now_ms: u64,
+        policy: &retention::RetentionPolicy,
+    ) -> Vec<String> {
+        let dir = snapshots_dir(vault);
+        let listed = Self::list_snapshots(vault);
+        let candidates: Vec<retention::Candidate<'_>> = listed
+            .iter()
+            .map(|s| retention::Candidate {
+                id: &s.id,
+                kind: s.meta.kind,
+                created_at_ms: s.meta.created_at_ms,
+            })
+            .collect();
+        let gone: Vec<String> = retention::to_prune(&candidates, now_ms, policy)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let remove = |path: &Path| {
+            let r = if path.is_dir() {
+                fs::remove_dir_all(path)
+            } else {
+                remove_if_present(path)
+            };
+            if let Err(e) = r {
+                tracing::warn!(
+                    ev = "db.snapshot.prune_failed",
+                    cause = %e,
+                    "could not delete a pruned snapshot; the next prune retries"
+                );
+            }
+        };
+        for snap in listed.iter().filter(|s| gone.contains(&s.id)) {
+            // The sidecar first: without it the rest is a leftover, which the
+            // next prune clears if this one is cut short.
+            remove(&snap.sidecar_path());
+            remove(&snap.path);
+            remove(&snap.blobs_dir());
+        }
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let orphan = name.ends_with(".tmp")
+                    || ((name.ends_with(".db") || name.ends_with(".blobs"))
+                        && !path.with_extension("json").exists());
+                if orphan {
+                    remove(&path);
+                }
+            }
+        }
+        if !gone.is_empty() {
+            tracing::info!(
+                ev = "db.snapshot.pruned",
+                n_dropped = gone.len() as u64,
+                "pruned snapshots retention no longer keeps"
+            );
+        }
+        gone
+    }
+
     /// Put the snapshot `id` in the place of the vault file `vault`, and
     /// return where the vault it replaces was moved, if there was one.
     ///
@@ -669,7 +742,6 @@ impl Db {
         } else {
             tracing::warn!(
                 ev = "db.snapshot.verify_failed",
-                n_problems = problems.len() as u64,
                 "a snapshot failed verification"
             );
         }
