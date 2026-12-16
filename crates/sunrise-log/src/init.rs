@@ -301,6 +301,15 @@ pub fn build_subscriber_with(
     cfg: LogConfig,
     redaction: RedactionLayer,
 ) -> Result<Dispatch, LogError> {
+    assemble(cfg, redaction).map(|(dispatch, _)| dispatch)
+}
+
+/// [`build_subscriber_with`], also handing back the file the subscriber
+/// writes, for the panic hook to flush.
+fn assemble(
+    cfg: LogConfig,
+    redaction: RedactionLayer,
+) -> Result<(Dispatch, Option<RollingFile>), LogError> {
     let LogConfig {
         target,
         filter,
@@ -320,35 +329,46 @@ pub fn build_subscriber_with(
 
     let base = Registry::default().with(filter).with(redaction);
 
+    let mut file = None;
     let sink = match target {
         LogTarget::Stderr => fmt_layer(format, std::io::stderr),
         LogTarget::Capture(cap) => fmt_layer(format, cap),
         LogTarget::File(path) => {
-            let file =
+            let opened =
                 RollingFile::open(&path).map_err(|source| LogError::LogFile { path, source })?;
-            fmt_layer(format, file)
+            file = Some(opened.clone());
+            fmt_layer(format, opened)
         }
     };
 
-    Ok(Dispatch::new(base.with(sink)))
+    Ok((Dispatch::new(base.with(sink)), file))
 }
 
-/// Build and install the process-global subscriber.
+/// Build and install the process-global subscriber, and the panic hook.
+///
+/// `build` names the build in the `core.panic` record the hook writes
+/// (`crate::panic`): the commit the binary was stamped with and its `-dirty`
+/// flag. It is passed in rather than stamped here, because a stamp in this
+/// crate would rebuild every crate that logs on every commit. The hook is
+/// installed only once the subscriber is, so a failed `init` leaves the
+/// process's hooks as they were.
 ///
 /// # Errors
 /// [`LogError::LogFile`] if the log file cannot be opened;
 /// [`LogError::AlreadyInitialized`] on a second call.
-pub fn init(cfg: LogConfig) -> Result<(), LogError> {
-    let dispatch = build_subscriber(cfg)?;
-    tracing::dispatcher::set_global_default(dispatch).map_err(|_| LogError::AlreadyInitialized)
+pub fn init(cfg: LogConfig, build: &str) -> Result<(), LogError> {
+    let (dispatch, file) = assemble(cfg, RedactionLayer::new())?;
+    tracing::dispatcher::set_global_default(dispatch).map_err(|_| LogError::AlreadyInitialized)?;
+    crate::panic::install(build, file);
+    Ok(())
 }
 
 /// Install a stderr logger configured from the environment.
 ///
 /// # Errors
 /// [`LogError::AlreadyInitialized`] on a second call.
-pub fn init_stderr() -> Result<(), LogError> {
-    init(LogConfig::from_env(LogTarget::Stderr))
+pub fn init_stderr(build: &str) -> Result<(), LogError> {
+    init(LogConfig::from_env(LogTarget::Stderr), build)
 }
 
 /// Install a file logger for `binary`, returning the path in use.
@@ -362,9 +382,9 @@ pub fn init_stderr() -> Result<(), LogError> {
 /// # Errors
 /// [`LogError::LogFile`] if the path cannot be opened;
 /// [`LogError::AlreadyInitialized`] on a second call.
-pub fn init_file(binary: &str) -> Result<PathBuf, LogError> {
+pub fn init_file(binary: &str, build: &str) -> Result<PathBuf, LogError> {
     let path = default_log_path(binary);
-    init_file_at(&path)?;
+    init_file_at(&path, build)?;
     Ok(path)
 }
 
@@ -373,8 +393,11 @@ pub fn init_file(binary: &str) -> Result<PathBuf, LogError> {
 /// # Errors
 /// [`LogError::LogFile`] if the path cannot be opened;
 /// [`LogError::AlreadyInitialized`] on a second call.
-pub fn init_file_at(path: &Path) -> Result<(), LogError> {
-    init(LogConfig::from_env(LogTarget::File(path.to_path_buf())))
+pub fn init_file_at(path: &Path, build: &str) -> Result<(), LogError> {
+    init(
+        LogConfig::from_env(LogTarget::File(path.to_path_buf())),
+        build,
+    )
 }
 
 #[cfg(test)]

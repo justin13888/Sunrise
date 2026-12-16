@@ -169,6 +169,7 @@ never be user-authored content. Broad shapes:
 | `client_net` | IPv4 `/24` or IPv6 `/48` prefix | A client address truncated to the finest prefix §6.2 permits. Written only by the relay's rate-limit refusal, `srv.ratelimit.rejected`. |
 | `err_code`, `err_kind`, `retryable`, `cause` | error envelope | §5 |
 | `trace_id`, `span_id` | W3C trace and span ids, lowercase hex | The OpenTelemetry trace a record was written in (§4). Ids, not entities: carved out of the `_id` rule by name. |
+| `build`, `loc` | commit string, `file:line:column` | The build a binary passed to `sunrise_log::init`, and where a panic happened; written by the panic hook (`core.panic`, §10). |
 | `ev`, `message` | envelope | §3 |
 
 ### How this is enforced

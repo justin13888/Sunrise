@@ -78,6 +78,20 @@ impl RollingFile {
     }
 }
 
+impl RollingFile {
+    /// Flush the file if no other thread is writing to it, and do nothing if
+    /// one is.
+    ///
+    /// For the panic hook (`crate::panic`), which must not wait on a lock
+    /// before the process aborts. The file is unbuffered, so a skipped flush
+    /// loses nothing a completed write put there.
+    pub(crate) fn try_flush(&self) {
+        if let Some(mut state) = self.inner.try_lock() {
+            let _ = state.file.flush();
+        }
+    }
+}
+
 fn open_append(path: &Path) -> io::Result<File> {
     OpenOptions::new().create(true).append(true).open(path)
 }

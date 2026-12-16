@@ -47,6 +47,10 @@ pub static ALLOWED: &[&str] = &[
     // `temporary` or `s3`. A closed set of literals, like `storage`.
     "blobs",
     "block_h",
+    // A build's commit and `-dirty` flag, as the binary passed it to
+    // `sunrise_log::init`; written by the panic hook (`core.panic`). A hash
+    // of the source tree, which no user wrote.
+    "build",
     "cause",
     // A client address truncated to its `/24` (IPv4) or `/48` (IPv6), the
     // finest §6.2 of logging.md permits. Written only by the relay's
@@ -98,6 +102,9 @@ pub static ALLOWED: &[&str] = &[
     // `epoch` an incoming envelope names so a refusal says which two numbers
     // disagreed. A locally minted `u32` counter; nothing authored reaches it.
     "live_epoch",
+    // `file:line:column` of a panic, from the compiler's `Location`; written
+    // by the panic hook (`core.panic`). A source path, never data.
+    "loc",
     // `message` is tracing's name for the format-string body. It is
     // allowlisted because every event has one; keeping it free of plaintext
     // is the job of the `.expose()` CI gate, not of this list.

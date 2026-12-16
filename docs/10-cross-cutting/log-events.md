@@ -193,6 +193,12 @@ See [`logging.md`](./logging.md) for the record schema and grammar, and
 | `ui.pair.relay_sponsored` | info | `sunrise pair add` certified a joining device over the relay; `result`. |
 | `ui.pair.relay_stopped` | info | A relay pairing ended without pairing; `result` is `mismatch` (the user declined the digits), `failed`, `no_relay` (the relay did not answer or would not open a session) or `cancelled` (Ctrl-C). |
 
+### `core` — process-wide (`sunrise-log`)
+
+| Event | Level | Meaning |
+|---|---|---|
+| `core.panic` | error | The process panicked. Written by the hook `sunrise_log::init` installs, before the previous hook prints the panic and, in a release build (`panic = "abort"`), the process aborts; the log file is flushed after it. `loc` (`file:line:column`), `build` (the commit and `-dirty` flag the binary passed to `init`) and `cause` (the panic message, cut at 400 characters). The last record of a crashed CLI, relay or Apple app. |
+
 ---
 
 ## Reserved

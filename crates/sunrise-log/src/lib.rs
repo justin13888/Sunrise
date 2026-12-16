@@ -25,6 +25,7 @@
 //! deliberately leaves to the application: [`init()`] assembles the stack,
 //! [`writer`] provides a size-capped file sink and an in-memory test sink,
 //! [`test_util`] lets other crates' tests assert which events fired,
+//! [`panic`] logs a panic before the process aborts,
 //! [`time`] stamps records RFC 3339 in UTC, and [`event`] validates the
 //! hierarchical `ev` names catalogued in
 //! `docs/10-cross-cutting/log-events.md`.
@@ -44,11 +45,11 @@
 //!
 //! ```no_run
 //! // A server logs NDJSON to stderr.
-//! sunrise_log::init_stderr().expect("logger");
+//! sunrise_log::init_stderr("0123abc-dirty").expect("logger");
 //!
 //! // A full-screen terminal app logs to a file — stderr would corrupt the
 //! // alternate screen.
-//! let path = sunrise_log::init_file("sunrise-cli").expect("logger");
+//! let path = sunrise_log::init_file("sunrise-cli", "0123abc").expect("logger");
 //! ```
 
 #![forbid(unsafe_code)]
@@ -57,6 +58,7 @@
 pub mod event;
 pub mod field;
 pub mod init;
+pub mod panic;
 pub mod plain;
 pub mod proto;
 pub mod redact;
