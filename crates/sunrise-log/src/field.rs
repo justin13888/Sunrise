@@ -74,6 +74,9 @@ pub static ALLOWED: &[&str] = &[
     // [`templatize_path`] is the fallback for any future caller that only has
     // a concrete path.
     "endpoint",
+    // Short hash of the entity a merge conflict is on (`core.merge.conflict`),
+    // whatever its kind, which `kind` names. Same form as `task_h`.
+    "entity_h",
     "epoch",
     // --- error envelope (logging.md §5) ---
     "err_code",
@@ -86,6 +89,10 @@ pub static ALLOWED: &[&str] = &[
     // own arrival stamp for an op batch. Both are the server's clock talking
     // about itself; neither is derived from anything a user typed.
     "expires_at_ms",
+    // A registry field name (`title`, `state`, `due`) on `core.merge.conflict`,
+    // or `unknown` for one this build does not declare. A schema name, never
+    // the field's value.
+    "field",
     "first_seen_ms",
     "from_v",
     // --- account-identity hashes on the transition chain ---

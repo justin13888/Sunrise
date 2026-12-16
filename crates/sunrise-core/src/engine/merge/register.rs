@@ -60,8 +60,33 @@ use super::{OpRef, Stamp, GENERATED};
 use crate::engine::ids::blob16;
 use ciborium::value::Value;
 use rusqlite::{params, Transaction};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_id::registry::{Conflict, EntitySpec, TERMINAL_STATES};
+
+thread_local! {
+    /// How many [`Refolding`] guards are live on this thread.
+    static REFOLDING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// While it lives, the fold on this thread logs no `core.merge.conflict`.
+/// See [`refolding`].
+#[must_use = "conflicts are kept out of the log only while the guard lives"]
+pub(in crate::engine) struct Refolding(());
+
+impl Drop for Refolding {
+    fn drop(&mut self) {
+        REFOLDING.with(|c| c.set(c.get() - 1));
+    }
+}
+
+/// Keep `core.merge.conflict` out of the log for a projection rebuild, which
+/// folds every write again and so meets every conflict the vault already
+/// held: logging them would date old conflicts to the rebuild.
+pub(in crate::engine) fn refolding() -> Refolding {
+    REFOLDING.with(|c| c.set(c.get() + 1));
+    Refolding(())
+}
 
 /// One write a register keeps: a member of its antichain.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -332,11 +357,48 @@ impl Registers {
                     op.seq
                 ])?;
             }
+            let mut conflicted = false;
             for new in losers.iter().filter(|m| !held.losers.contains(m)) {
                 self.write_loser(tx, field, new)?;
+                conflicted |=
+                    self.floor != Some(new.at) && won.is_some_and(|w| w.value != new.value);
+            }
+            if let (true, Some(w)) = (conflicted, won) {
+                self.log_conflict(field, w, held);
             }
         }
         Ok(())
+    }
+
+    /// Log `core.merge.conflict` for a register that gained a concurrent
+    /// write holding another value than the winner's: the write a user will
+    /// see as "my edit vanished".
+    ///
+    /// Names the entity by its short hash, the field by its registry name
+    /// (`unknown` for one this build does not declare, whose name came from
+    /// another device), and which side won: `incoming` when the winner is a
+    /// write this fold added, `held` when it is the one the register already
+    /// had. Never a value. A floor write (a full-state op's, D4) is not a
+    /// conflict the query reports, so it is not logged as one either, and a
+    /// projection rebuild logs nothing ([`refolding`]).
+    fn log_conflict(&self, field: &str, won: &Member, held: &Held) {
+        if REFOLDING.with(Cell::get) > 0 {
+            return;
+        }
+        let field = if registered_field(self.spec, field).is_some() {
+            field
+        } else {
+            "unknown"
+        };
+        let incoming = held.winner.as_ref() != Some(won) && !held.losers.contains(won);
+        tracing::info!(
+            ev = "core.merge.conflict",
+            kind = self.spec.tag,
+            entity_h = %crate::bytes::hex_short(&self.id),
+            field,
+            result = if incoming { "incoming" } else { "held" },
+            "a concurrent write lost a field"
+        );
     }
 
     fn write_winner(&self, tx: &Transaction<'_>, field: &str, w: &Member) -> rusqlite::Result<()> {

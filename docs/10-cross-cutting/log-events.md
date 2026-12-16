@@ -193,10 +193,11 @@ See [`logging.md`](./logging.md) for the record schema and grammar, and
 | `ui.pair.relay_sponsored` | info | `sunrise pair add` certified a joining device over the relay; `result`. |
 | `ui.pair.relay_stopped` | info | A relay pairing ended without pairing; `result` is `mismatch` (the user declined the digits), `failed`, `no_relay` (the relay did not answer or would not open a session) or `cancelled` (Ctrl-C). |
 
-### `core` — process-wide (`sunrise-log`)
+### `core` — process-wide (`sunrise-log`) and the merge fold (`sunrise-core`)
 
 | Event | Level | Meaning |
 |---|---|---|
+| `core.merge.conflict` | info | A register gained a concurrent write that holds another value than the one that won it, the write a user later reports as "my edit vanished" (ADR-0065 §4). `kind` (the entity's registry tag), `entity_h`, `field` (the registry field name, or `unknown` for one this build does not declare) and `result`: `incoming` when the write this fold added won, `held` when the register's existing write did. Never a value. Emitted by `sunrise-core`'s register fold, on every replica that folds the pair, so each side logs its own view; a floor write of a full-state op is not a reported conflict and is not logged. |
 | `core.panic` | error | The process panicked. Written by the hook `sunrise_log::init` installs, before the previous hook prints the panic and, in a release build (`panic = "abort"`), the process aborts; the log file is flushed after it. `loc` (`file:line:column`), `build` (the commit and `-dirty` flag the binary passed to `init`) and `cause` (the panic message, cut at 400 characters). The last record of a crashed CLI, relay or Apple app. |
 
 ### `app` — the Apple apps (`sunrise-core-bindings`)

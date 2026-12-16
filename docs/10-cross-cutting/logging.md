@@ -158,7 +158,7 @@ never be user-authored content. Broad shapes:
 
 | Key shape | Form | Origin |
 |---|---|---|
-| `stream_h`, `task_h`, `block_h`, `routine_h`, `note_h`, `attachment_h`, `person_h`, `account_h`, `device_h` | first 4 bytes of `BLAKE3(id)`, 8 lowercase hex | Truncated hash of a **high-entropy, machine-minted** id. See §6.1 for why the spec'd salt is omitted. |
+| `stream_h`, `task_h`, `block_h`, `routine_h`, `note_h`, `attachment_h`, `person_h`, `account_h`, `device_h`, `entity_h` | first 4 bytes of `BLAKE3(id)`, 8 lowercase hex | Truncated hash of a **high-entropy, machine-minted** id. See §6.1 for why the spec'd salt is omitted. |
 | `epoch`, `seq`, `attempt` | small integer | key-rotation epoch, op sequence, retry count |
 | `op_kind`, `kind`, `result`, `mode`, `tier`, `provider`, `action_kind`, `view`, `aead_alg`, `sig_alg`, `storage`, `blobs` | enum string | structural, not content |
 | `n_ops`, `n_chunks`, `n_bytes`, `n_devices`, `n_docs`, `n_streams`, `n_imported`, `n_exported`, `n_retained`, `n_dropped`, `n_total`, `n_versions` | counters | |
@@ -169,6 +169,7 @@ never be user-authored content. Broad shapes:
 | `client_net` | IPv4 `/24` or IPv6 `/48` prefix | A client address truncated to the finest prefix §6.2 permits. Written only by the relay's rate-limit refusal, `srv.ratelimit.rejected`. |
 | `err_code`, `err_kind`, `retryable`, `cause` | error envelope | §5 |
 | `trace_id`, `span_id` | W3C trace and span ids, lowercase hex | The OpenTelemetry trace a record was written in (§4). Ids, not entities: carved out of the `_id` rule by name. |
+| `field` | registry field name | A field of an entity's schema (`title`, `state`), on `core.merge.conflict`; `unknown` for one this build does not declare. The name, never the value. |
 | `build`, `loc` | commit string, `file:line:column` | The build a binary passed to `sunrise_log::init`, and where a panic happened; written by the panic hook (`core.panic`, §10). |
 | `ev`, `message` | envelope | §3 |
 

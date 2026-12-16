@@ -118,7 +118,7 @@ pub(super) use prune::{prune_versions, Passage};
 pub(super) use versions::Node;
 // The search indexes' rows are the row writers'; `engine::search` builds them
 // from the rows when the layout changes.
-pub(super) use register::{class_of, kept_registers, Member};
+pub(super) use register::{class_of, kept_registers, refolding, Member};
 pub(super) use rows::index_all_rows as index_search_rows;
 #[cfg(test)]
 pub(super) use rows::reindex_tasks_of;
