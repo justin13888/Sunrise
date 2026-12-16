@@ -31,7 +31,7 @@ use crate::db::{Db, DbError, MigrationStamp};
 const PRE_REBUILD: &str = ".pre-rebuild.bak";
 
 /// SQLite's write-ahead log beside a database file: `<file>-wal`.
-const WAL: &str = "-wal";
+pub(crate) const WAL: &str = "-wal";
 
 /// What a copy beside the vault was taken before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,14 +57,14 @@ pub struct VaultBackup {
 }
 
 /// `path` with `suffix` appended to its file name.
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().map(OsString::from).unwrap_or_default();
     name.push(suffix);
     path.with_file_name(name)
 }
 
 /// The directory `path` is in, `.` for a bare file name.
-fn parent_of(path: &Path) -> &Path {
+pub(crate) fn parent_of(path: &Path) -> &Path {
     match path.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
@@ -77,7 +77,7 @@ fn parent_of(path: &Path) -> &Path {
 // Off Unix the body has nothing fallible left, but the Unix build needs the
 // `Result`.
 #[cfg_attr(not(unix), allow(clippy::unnecessary_wraps))]
-fn sync_parent(path: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_parent(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     fs::File::open(parent_of(path))?.sync_all()?;
     #[cfg(not(unix))]
@@ -116,13 +116,13 @@ fn is_backup_file(vault_name: &str, name: &str) -> bool {
 /// Opened for writing, not with [`fs::File::open`]: on Windows `sync_all` is
 /// `FlushFileBuffers`, which refuses a read-only handle with "Access is
 /// denied" (os error 5).
-fn sync_file(path: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_file(path: &Path) -> std::io::Result<()> {
     fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
 /// Copy `from` to `to` durably: under a temporary name, fsynced, then
 /// renamed into place.
-fn copy_durably(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_durably(from: &Path, to: &Path) -> std::io::Result<()> {
     let tmp = sibling(to, ".tmp");
     let copy = || -> std::io::Result<()> {
         fs::copy(from, &tmp)?;
@@ -135,7 +135,7 @@ fn copy_durably(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Remove `path`, which may not exist.
-fn remove_if_present(path: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_if_present(path: &Path) -> std::io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -485,6 +485,7 @@ impl Db {
         );
         Ok(Self {
             conn,
+            temp_copy: None,
             path: Some(path.to_path_buf()),
             taken_backup: Some(backup),
             created: false,

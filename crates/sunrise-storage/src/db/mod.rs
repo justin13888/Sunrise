@@ -143,6 +143,18 @@ pub enum DbError {
         /// Why.
         source: std::io::Error,
     },
+    /// A snapshot could not be taken, read or put back.
+    #[error("vault snapshot: {source}")]
+    Snapshot {
+        /// Why.
+        source: std::io::Error,
+    },
+    /// No snapshot of the vault has this id.
+    #[error("no snapshot named {id}")]
+    NoSuchSnapshot {
+        /// The id asked for.
+        id: String,
+    },
     /// SQLCipher never finished initialising in this process, so no
     /// database can be keyed.
     ///
@@ -168,7 +180,9 @@ impl DbError {
                 ErrorCode::StorageVTooOld
             }
             Self::IntegrityCheckFailed { .. } => ErrorCode::StorageIntegrityCheckFailed,
-            Self::Backup { .. } | Self::RebuildBackup { .. } => ErrorCode::StorageBackupFailed,
+            Self::Backup { .. } | Self::RebuildBackup { .. } | Self::Snapshot { .. } => {
+                ErrorCode::StorageBackupFailed
+            }
             Self::Migration { .. } => ErrorCode::StorageMigrationFailed,
             _ => ErrorCode::FatalInternal,
         }
@@ -178,6 +192,12 @@ impl DbError {
 /// Open / managed SQLCipher connection.
 pub struct Db {
     pub(crate) conn: Connection,
+    /// The migrated temporary copy [`Self::open_read_only`] opened in place
+    /// of an older snapshot, deleted when this handle drops. After `conn`, so
+    /// the connection is closed first.
+    // Held only to be dropped: its `Drop` deletes the copy.
+    #[allow(dead_code)]
+    pub(crate) temp_copy: Option<crate::snapshot::TempCopy>,
     /// The file behind `conn`, or `None` for an in-memory vault.
     pub(crate) path: Option<PathBuf>,
     /// The copy of the vault this open took before it changed anything: the
@@ -240,6 +260,7 @@ impl Db {
         Self::ensure_incremental_auto_vacuum(&conn)?;
         Ok(Self {
             conn,
+            temp_copy: None,
             path: Some(path.to_path_buf()),
             created: matches!(schema, Schema::Created),
             taken_backup: schema.taken_backup(),
@@ -307,6 +328,7 @@ impl Db {
         Self::ensure_schema(&mut conn, None, false, MigrationStamp::UNKNOWN)?;
         Ok(Self {
             conn,
+            temp_copy: None,
             path: None,
             taken_backup: None,
             created: true,
@@ -339,6 +361,7 @@ impl Db {
         )?;
         Ok(Self {
             conn,
+            temp_copy: None,
             path: None,
             taken_backup: None,
             created: true,
@@ -364,6 +387,7 @@ impl Db {
         Self::apply_pragmas(&conn)?;
         Ok(Self {
             conn,
+            temp_copy: None,
             path: Some(path.to_path_buf()),
             taken_backup: None,
             created: false,
