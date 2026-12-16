@@ -271,6 +271,18 @@ impl Keychain {
     ) -> Result<Db, sunrise_storage::DbError> {
         Db::open(path, &self.vault_root)
     }
+
+    /// Check the vault snapshot at `path` under this vault's key
+    /// ([`Db::verify_snapshot`]); the key never leaves the keychain.
+    ///
+    /// # Errors
+    /// As [`Db::verify_snapshot`].
+    pub(crate) fn verify_snapshot_db(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<sunrise_storage::SnapshotVerification, sunrise_storage::DbError> {
+        Db::verify_snapshot(path, &self.vault_root)
+    }
 }
 
 /// A time for an `INTEGER` column: SQLite's integers are signed.

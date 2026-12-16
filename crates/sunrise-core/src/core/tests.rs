@@ -1756,6 +1756,10 @@ mod planner;
 #[cfg(test)]
 mod rename;
 
+/// Vault snapshots: daily, manual, verified, viewed and restored.
+#[cfg(test)]
+mod snapshots;
+
 /// Sharing a Stream with another account, and opening what it sent.
 #[cfg(test)]
 mod share;

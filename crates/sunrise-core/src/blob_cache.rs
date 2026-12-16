@@ -5,7 +5,7 @@
 //! # The cache
 //!
 //! The sealed chunks of every blob this device holds live in its
-//! [`BlobStore`]. Until this module nothing bounded them: a fetched blob was
+//! [`sunrise_storage::BlobStore`]. Until this module nothing bounded them: a fetched blob was
 //! kept forever. `blob_cache` (migration 0038) is the index the bound is
 //! enforced over: one row per blob, its sealed size, the time it was last
 //! opened, whether it is a thumbnail, and whether it has been evicted.
@@ -50,7 +50,6 @@ use parking_lot::Mutex;
 use sunrise_crypto::blob_chunk::{CHUNK_PLAINTEXT_LEN, SEALED_CHUNK_LEN};
 use sunrise_domain::{pref_spec, Attachment, DeviceClass, PrefValue};
 use sunrise_id::EntityRef;
-use sunrise_storage::BlobStore;
 
 use crate::attach::AttachError;
 use crate::core::{Core, CoreError};
@@ -352,6 +351,7 @@ impl Core {
     /// Storage or blob store failures.
     pub fn clear_attachment_cache(&self) -> Result<u64, AttachError> {
         self.ensure_open()?;
+        self.ensure_writable()?;
         Ok(self.evict_down_to(0)?)
     }
 
@@ -366,6 +366,7 @@ impl Core {
     /// Storage or blob store failures.
     pub fn enforce_attachment_cache(&self) -> Result<u64, AttachError> {
         self.ensure_open()?;
+        self.ensure_writable()?;
         self.index_untracked_blobs()?;
         let limit = self.cache_limit_bytes();
         Ok(self.evict_down_to(limit)?)
@@ -440,7 +441,7 @@ impl Core {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
-        let store = BlobStore::new(self.vault_dir())?;
+        let store = self.blob_store()?;
         let db = self.db();
         for raw in ids {
             let mut id = [0u8; 16];
@@ -539,7 +540,7 @@ fn evict(
     if used <= limit {
         return Ok(0);
     }
-    let store = BlobStore::new(core.vault_dir())?;
+    let store = core.blob_store()?;
     let now_ms = i64::try_from(core.now_ms()).unwrap_or(i64::MAX);
     let mut freed = 0u64;
     for (blob_id, n) in evictable(conn, core.cache_signals())? {

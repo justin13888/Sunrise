@@ -412,6 +412,9 @@ impl Core {
         key: ShareKey,
     ) -> Result<&'a mut Db, CoreError> {
         if let std::collections::hash_map::Entry::Vacant(slot) = replicas.entry(key) {
+            // A snapshot holds no replica, and opening one would write
+            // beside the live vault.
+            self.ensure_writable()?;
             let path = self.replica_path(key);
             Db::create_parent_dir(&path)
                 .map_err(|e| EngineError::Invalid(format!("the shared replica's folder: {e}")))?;

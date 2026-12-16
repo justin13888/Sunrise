@@ -67,6 +67,13 @@ pub enum CoreError {
     /// Closed Core handed a request.
     #[error("core is closed")]
     Closed,
+    /// A write was asked of a read-only view of a snapshot
+    /// ([`Core::open_snapshot`]). Nothing was changed.
+    #[error("snapshot {id} is open read-only; it cannot be changed")]
+    ReadOnlySnapshot {
+        /// The snapshot's id.
+        id: String,
+    },
     /// [`Core::on_time_zone_changed`] was handed a zone name the bundled
     /// tzdb does not resolve. The reader's zone is left as it was
     /// (`docs/11-adr/0066-times-survive-travel.md` §3).
@@ -95,7 +102,14 @@ impl CoreError {
 pub struct Core {
     cfg: CoreConfig,
     db: Mutex<Db>,
-    _vault_lock: VaultLock,
+    /// `None` only on a snapshot's read-only view, which locks nothing.
+    _vault_lock: Option<VaultLock>,
+    /// The snapshot this core is a read-only view of
+    /// ([`Core::open_snapshot`]); `None` for the vault itself.
+    read_only: Option<sunrise_storage::Snapshot>,
+    /// When the newest daily snapshot was taken, read from `snapshots/` on
+    /// first use, so the sync driver's tick does not list the directory.
+    last_daily_snapshot_ms: Mutex<Option<u64>>,
     engine: Engine,
     changes_tx: broadcast::Sender<DomainEvent>,
     sync_tx: broadcast::Sender<SyncStatus>,
@@ -376,7 +390,9 @@ impl Core {
         let core = Self {
             cfg,
             db: Mutex::new(db),
-            _vault_lock: lock,
+            _vault_lock: Some(lock),
+            read_only: None,
+            last_daily_snapshot_ms: Mutex::new(None),
             engine,
             changes_tx,
             sync_tx,
@@ -408,6 +424,9 @@ impl Core {
                 "the attachment cache could not be brought under its limit at launch"
             );
         }
+        // The daily snapshot, if one is due (`docs/04-storage/snapshots.md`).
+        // Last, so it holds what this open wrote. It cannot fail the open.
+        core.snapshot_if_due();
         Ok((core, repaired))
     }
 
@@ -486,6 +505,7 @@ impl Core {
     /// `DomainEvent` on `changes()`.
     pub async fn submit(&self, cmd: Command) -> Result<CommandResult, CoreError> {
         self.ensure_open()?;
+        self.ensure_writable()?;
         let res = {
             let mut db = self.db.lock();
             self.engine.apply(&mut db, cmd.clone())?
@@ -546,6 +566,7 @@ impl Core {
         envelope_bytes: &[u8],
     ) -> Result<Vec<DomainEvent>, CoreError> {
         self.ensure_open()?;
+        self.ensure_writable()?;
         let (events, pending) = {
             let mut db = self.db.lock();
             let events = self.engine.apply_remote_all(&mut db, envelope_bytes)?;
@@ -833,6 +854,7 @@ impl Core {
     /// [`Core::sync_credential`] for that attempt; `sunrise_sync::SseTransport`
     /// is the production one, an in-process loopback is used in tests.
     pub fn start_sync(self: &Arc<Self>, factory: TransportFactory) -> Result<(), CoreError> {
+        self.ensure_writable()?;
         let mut guard = self.sync_handle.lock();
         if guard.is_some() {
             return Ok(());
@@ -908,6 +930,7 @@ impl Core {
     /// generates nothing new is free and ticks may safely overlap a sync
     /// application doing the same work.
     pub fn start_routine_timer(self: &Arc<Self>, interval: Duration) -> Result<(), CoreError> {
+        self.ensure_writable()?;
         let mut guard = self.routine_handle.lock();
         if guard.is_some() {
             return Ok(());
@@ -1535,6 +1558,8 @@ impl Core {
     /// [`COMPACT_EVERY_MS`]. A failure is logged and retried on the next
     /// day's tick; nothing it would have folded is lost by waiting.
     pub(crate) fn sync_compact_if_due(&self) {
+        // The daily snapshot first, so it predates whatever this folds away.
+        self.snapshot_if_due();
         let now_ms = self.cfg.clock.now_ms();
         {
             let mut last = self.last_compaction_ms.lock();
@@ -1574,6 +1599,7 @@ impl Core {
     /// [`CoreError::Closed`] after close; storage failures.
     pub fn compact_op_log(&self) -> Result<crate::engine::CompactionReport, CoreError> {
         self.ensure_open()?;
+        self.ensure_writable()?;
         let policy = *self.compaction_policy.lock();
         let mut db = self.db.lock();
         Ok(self.engine.compact_op_log(&mut db, &policy)?)
@@ -1597,6 +1623,7 @@ impl Core {
     /// storage failures. On any error the projection is left as it was.
     pub fn rebuild_projection(&self) -> Result<crate::engine::RebuildReport, CoreError> {
         self.ensure_open()?;
+        self.ensure_writable()?;
         let mut db = self.db.lock();
         db.back_up_for_rebuild()?;
         Ok(self.engine.rebuild_projection(&mut db)?)
@@ -1619,6 +1646,7 @@ impl Core {
     pub async fn reindex_search(&self) -> Result<crate::engine::SearchReindex, CoreError> {
         loop {
             self.ensure_open()?;
+            self.ensure_writable()?;
             let step = {
                 let mut db = self.db.lock();
                 self.engine.reindex_search_step(&mut db)?
@@ -1723,6 +1751,7 @@ mod share_records;
 mod shared_read;
 mod shared_replica;
 mod snapshot;
+mod vault_snapshot;
 
 pub use share::ReceivedShare;
 pub use shared_read::{SharedPending, SharedRead, SharedStreamReader};

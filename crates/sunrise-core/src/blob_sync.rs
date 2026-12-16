@@ -414,7 +414,7 @@ impl Core {
         blob_id: &[u8; 16],
         chunk_count: u32,
     ) -> Result<Option<Vec<Vec<u8>>>, CoreError> {
-        let store = BlobStore::new(self.vault_dir()).map_err(CoreError::from)?;
+        let store = self.blob_store().map_err(CoreError::from)?;
         let mut out = Vec::with_capacity(chunk_count as usize);
         for idx in 0..chunk_count {
             match store.get_chunk(blob_id, idx).map_err(CoreError::from)? {
@@ -441,7 +441,7 @@ impl Core {
             let db = self.db();
             fetch_candidates(db.conn(), policy)?
         };
-        let store = BlobStore::new(self.vault_dir()).map_err(CoreError::from)?;
+        let store = self.blob_store().map_err(CoreError::from)?;
         missing_from(&store, candidates, MAX_FETCHES_PER_DRAIN)
     }
 
@@ -481,7 +481,7 @@ impl Core {
     /// # Errors
     /// Blob store failures.
     pub(crate) fn store_fetched(&self, blob: &BlobRef, body: &[u8]) -> Result<bool, CoreError> {
-        let store = BlobStore::new(self.vault_dir()).map_err(CoreError::from)?;
+        let store = self.blob_store().map_err(CoreError::from)?;
         if !store_checked(&store, blob, body)? {
             return Ok(false);
         }

@@ -76,6 +76,16 @@ impl BlobStore {
         Ok(Self { root })
     }
 
+    /// A blob store rooted at `root` itself, laid out as `blobs/` is, and
+    /// created by nothing: how a read-only view reads the chunks a vault
+    /// snapshot kept in its own directory.
+    #[must_use]
+    pub fn at(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+        }
+    }
+
     fn chunk_path(&self, blob_id: &[u8; 16], chunk_idx: u32) -> PathBuf {
         let name = hex(blob_id);
         let prefix = &name[..2];
