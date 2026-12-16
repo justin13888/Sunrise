@@ -2867,6 +2867,31 @@ enum L10n {
         static var clearMessage: String { L10n.tr("apple.storage.clear_message") }
     }
 
+    enum About {
+        /// About
+        static var title: String { L10n.tr("apple.about.title") }
+        /// Version
+        static var version: String { L10n.tr("apple.about.version") }
+        /// Build
+        static var build: String { L10n.tr("apple.about.build") }
+        /// Commit
+        static var commit: String { L10n.tr("apple.about.commit") }
+        /// {commit} (uncommitted changes)
+        static func commitDirty(commit: String) -> String {
+            L10n.tr("apple.about.commit_dirty", commit)
+        }
+        /// Vault format
+        static var storage: String { L10n.tr("apple.about.storage") }
+        /// v{version}
+        static func storageValue(version: String) -> String {
+            L10n.tr("apple.about.storage_value", version)
+        }
+        /// Copy build info
+        static var copy: String { L10n.tr("apple.about.copy") }
+        /// Copied
+        static var copied: String { L10n.tr("apple.about.copied") }
+    }
+
     enum Widget {
         /// Next Up
         static var displayName: String { L10n.tr("apple.widget.display_name") }

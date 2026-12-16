@@ -148,10 +148,15 @@ final class VaultRepairModel {
     /// offered. Plain and untranslated, for whoever reads the report; it
     /// holds no task, key or token.
     var diagnostics: String {
-        let core = coreBuildInfo()
+        // The build lines Settings › About copies, from the core, so the two
+        // cannot drift. The version is the one this model was opened with.
+        let build = buildReport(
+            appVersion: appVersion,
+            appBuild: AboutSection.bundleString("CFBundleVersion"),
+            appCommit: AboutSection.bundleString("SunriseCommit")
+        )
         var lines = [
-            "Sunrise \(appVersion), core \(core.coreVersion) (storage v\(core.storageV), "
-                + "doc schema v\(core.docSchemaV), wire v\(core.wireProtoV))",
+            build,
             "OS: \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "Open failure: \(problem)",
             "Error: \(message)",

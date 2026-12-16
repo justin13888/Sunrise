@@ -1398,13 +1398,17 @@ usage = 'arg "<vault>" default=""'
 run = """
 set -euo pipefail
 xcodegen generate --quiet
+# The build number and `SunriseCommit`: project.yml's `SUNRISE_COMMIT` says why.
+stamp="$(../../tools/apple-build-stamp.sh)"
+# shellcheck disable=SC2086 # one setting per word
 xcodebuild build \\
   -project Sunrise.xcodeproj \\
   -scheme Sunrise \\
   -destination 'platform=macOS,arch=arm64' \\
   -derivedDataPath ../../out/dd \\
   -quiet \\
-  CODE_SIGNING_ALLOWED=NO
+  CODE_SIGNING_ALLOWED=NO \\
+  $stamp
 app="../../out/dd/Build/Products/Debug/Sunrise.app"
 # `open`, never `"$app/Contents/MacOS/Sunrise"`. Executing the binary directly
 # starts the process without registering it with the window server as a
@@ -1433,14 +1437,17 @@ set -euo pipefail
 xcodegen generate --quiet
 # Signed ad-hoc, like `ios-app` and for the same reason: iOS gates the Keychain
 # on an application-identifier entitlement that only a signed binary carries,
-# and the vault stores its root there.
+# and the vault stores its root there. The stamp is as in `macos-run`.
+stamp="$(../../tools/apple-build-stamp.sh)"
+# shellcheck disable=SC2086 # one setting per word
 xcodebuild build \\
   -project Sunrise.xcodeproj \\
   -scheme SunriseiOS \\
   -destination "platform=iOS Simulator,name=$ios_sim" \\
   -derivedDataPath ../../out/dd \\
   -quiet \\
-  CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=-
+  CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \\
+  $stamp
 app="../../out/dd/Build/Products/Debug-iphonesimulator/Sunrise.app"
 # The bundle id comes from the app that was just built. `project.yml` owns
 # `PRODUCT_BUNDLE_IDENTIFIER`; a literal here is a second source of truth that

@@ -66,7 +66,17 @@ settings:
     # denies it the writes it needs under `target/` and `out/`.
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     MARKETING_VERSION: "0.1.0"
+    # The build number is the commit count, `git rev-list --count HEAD`, and
+    # `SUNRISE_COMMIT` the commit, `-dirty` appended when tracked files
+    # differ. XcodeGen cannot run git, so `tools/apple-build-stamp.sh` works
+    # them out and the tasks that build an app someone runs pass them on the
+    # `xcodebuild` line: `macos-run`, `ios-run`, `macos-install-release` and
+    # both archives in `release.yml`. A commit count only grows along a
+    # branch, so Sparkle, which compares `CFBundleVersion`, never offers a
+    # build older than the one installed. These literals are what an Xcode
+    # Run or a test task builds with.
     CURRENT_PROJECT_VERSION: "1"
+    SUNRISE_COMMIT: unknown
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_IDENTITY: "-"
@@ -457,6 +467,10 @@ targets:
         # build settings keeps one version number in this file.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The commit the app's own code was built from, for Settings › About
+        # and a bug report (`build_report` names it when it differs from the
+        # core's). See `SUNRISE_COMMIT` at the top of this file.
+        SunriseCommit: $(SUNRISE_COMMIT)
         # Where `WidgetSnapshotStore.appGroup()` writes. See
         # `SUNRISE_APP_GROUP` at the top of this file.
         SunriseAppGroup: $(SUNRISE_APP_GROUP)
@@ -634,6 +648,7 @@ targets:
             CFBundleURLSchemes: [sunrise]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        SunriseCommit: $(SUNRISE_COMMIT)
         SunriseAppGroup: $(SUNRISE_APP_GROUP)
         # See the macOS target.
         SunriseIdentityPrefix: $(SUNRISE_IDENTITY_PREFIX)

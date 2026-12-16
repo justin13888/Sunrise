@@ -121,6 +121,19 @@ mise run macos-open           # open the generated project in Xcode
 None of these four launches the app; `macos-app` builds and *tests*, and
 `macos-open` stops at Xcode. See [Run](#run) above.
 
+**Which build is this.** Every build names the commit it came from. The core
+embeds it at compile time (`crates/sunrise-build-stamp`, read through
+`core_build_info()`), and the bundle carries it as the `SunriseCommit`
+Info.plist key, `-dirty` appended when tracked files differed. The build
+number, `CFBundleVersion`, is the commit count (`git rev-list --count HEAD`).
+`tools/apple-build-stamp.sh` works out both, and `macos-run`, `ios-run`,
+`macos-install-release` and the two archives in `release.yml` pass them to
+`xcodebuild`. A build from Xcode's Run button or a test task keeps
+`project.yml`'s defaults, build `1` and commit `unknown`, though its core
+still names its commit. Settings › About shows the version, build, commit and
+vault format, and **Copy build info** copies `build_report()`, the same lines a
+failed open's diagnostics start with.
+
 `project.yml` (XcodeGen) is committed; the generated `.xcodeproj` is not.
 `out/` and `build/` are gitignored — the Swift bindings are generated from the
 Rust source on every build, so committing them would let the two drift.
@@ -820,6 +833,11 @@ verify what it downloads is worse than none.
 A Debug build, Sunrise Dev, never starts the updater either, whatever its
 bundle carries: the feed serves the Release app, and an update would replace
 Sunrise Dev with it. Its two menu items are disabled the same way.
+
+Sparkle offers an update when the feed's `sparkle:version` is greater than the
+running copy's `CFBundleVersion`. Both are commit counts (§Build), so a release
+and a locally installed `macos-install-release` build are numbered on one
+scale, and the feed never offers a build older than the one installed.
 
 ## Windows
 

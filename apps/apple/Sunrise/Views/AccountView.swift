@@ -133,6 +133,8 @@ struct AccountView: View {
                 SharedStreamsSection(bridge: bridge) { session?.shareRelayTarget() }
                 ParkedOpsSection(bridge: bridge)
             }
+
+            AboutSection()
         }
         .formStyle(.grouped)
         .macSheetFrame(width: 520)
