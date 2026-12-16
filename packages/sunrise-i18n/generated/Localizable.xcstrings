@@ -13270,6 +13270,226 @@
         }
       }
     },
+    "apple.snapshots.damaged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy is damaged: %1$@"
+          }
+        }
+      }
+    },
+    "apple.snapshots.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise keeps an encrypted copy of this vault every day: the last 7 days, 4 weeks and 6 months, every copy taken before an upgrade for 90 days, and every one you take here. Each can be checked, and opened read-only."
+          }
+        }
+      }
+    },
+    "apple.snapshots.kind_daily": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily"
+          }
+        }
+      }
+    },
+    "apple.snapshots.kind_manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taken by you"
+          }
+        }
+      }
+    },
+    "apple.snapshots.kind_pre_migration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before an upgrade"
+          }
+        }
+      }
+    },
+    "apple.snapshots.last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last snapshot"
+          }
+        }
+      }
+    },
+    "apple.snapshots.list": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snapshots (%1$@)"
+          }
+        }
+      }
+    },
+    "apple.snapshots.never": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None yet"
+          }
+        }
+      }
+    },
+    "apple.snapshots.no_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tasks"
+          }
+        }
+      }
+    },
+    "apple.snapshots.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open read-only…"
+          }
+        }
+      }
+    },
+    "apple.snapshots.opening": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening the snapshot…"
+          }
+        }
+      }
+    },
+    "apple.snapshots.read_only_banner": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only: a copy of your vault. Nothing here can be changed."
+          }
+        }
+      }
+    },
+    "apple.snapshots.row_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "apple.snapshots.snapshot_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snapshot now"
+          }
+        }
+      }
+    },
+    "apple.snapshots.sound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verified: this copy is intact."
+          }
+        }
+      }
+    },
+    "apple.snapshots.taking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taking a snapshot…"
+          }
+        }
+      }
+    },
+    "apple.snapshots.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data"
+          }
+        }
+      }
+    },
+    "apple.snapshots.verify": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify"
+          }
+        }
+      }
+    },
+    "apple.snapshots.verifying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
+          }
+        }
+      }
+    },
+    "apple.snapshots.window_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snapshot of %1$@"
+          }
+        }
+      }
+    },
     "apple.storage.cache": {
       "extractionState": "manual",
       "localizations": {

@@ -50,6 +50,8 @@ struct AccountView: View {
     /// the reason `storage` is: with no open vault there is no catalog policy
     /// to show, and the section is left out.
     var reminders: ReminderScheduler?
+    /// Settings → Data (`DataSection.swift`); `nil` leaves the section out.
+    var snapshots: SnapshotSettings?
 
     @State private var pairing: PairingModel?
     @State private var newVaultName = ""
@@ -62,9 +64,7 @@ struct AccountView: View {
                 DeviceListSection(model: devices)
             }
             vaultSection
-            if let storage {
-                StorageSection(model: storage)
-            }
+            dataSections
 
             Section(L10n.Account.sectionSync) {
                 TextField(
