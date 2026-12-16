@@ -12,10 +12,27 @@
 //! reported beside the core version rather than left for a reader to look up
 //! from it. A client MUST NOT branch on any field here; it is for display and
 //! for diagnostics.
+//!
+//! Neither number names a commit either, and a dogfooded build sits between
+//! two releases. So `build.rs` stamps the crate with the commit it was built
+//! from (`crates/sunrise-build-stamp`), and [`CoreBuildInfo::commit`] and
+//! [`CoreBuildInfo::dirty`] carry it.
 
 use sunrise_cbor::version::{
     CRYPTO_SUITE_V, DOC_SCHEMA_V, ENVELOPE_FORMAT_V, STORAGE_V, WIRE_PROTO_V,
 };
+
+/// The commit this library was built from: the full hash, or `unknown` for a
+/// build with no git checkout and no `SUNRISE_BUILD_COMMIT`.
+pub const BUILD_COMMIT: &str = env!("SUNRISE_GIT_SHA");
+
+/// Tracked files differed from [`BUILD_COMMIT`] when it was built.
+pub const BUILD_DIRTY: bool = matches!(env!("SUNRISE_GIT_DIRTY").as_bytes(), b"true");
+
+/// [`BUILD_COMMIT`], with `-dirty` when [`BUILD_DIRTY`]: the one string a
+/// vault's migration history (`CoreConfig::build_commit`) and a log line
+/// record for this build.
+pub const BUILD_DESCRIBE: &str = env!("SUNRISE_GIT_DESCRIBE");
 
 /// The core train version this build embeds, and the protocol surface
 /// versions it speaks.
@@ -34,6 +51,13 @@ pub struct CoreBuildInfo {
     pub crypto_suite_v: u16,
     /// `STORAGE_V`: the local vault's on-disk schema.
     pub storage_v: u16,
+    /// The commit the core was built from, [`BUILD_COMMIT`]: a full hash, or
+    /// `unknown`.
+    pub commit: String,
+    /// Tracked files differed from `commit` when it was built,
+    /// [`BUILD_DIRTY`]. A dirty build is not reproducible from the commit
+    /// alone.
+    pub dirty: bool,
 }
 
 /// The core version and protocol surfaces this build embeds.
@@ -51,6 +75,8 @@ pub fn core_build_info() -> CoreBuildInfo {
         doc_schema_v: DOC_SCHEMA_V,
         crypto_suite_v: CRYPTO_SUITE_V,
         storage_v: STORAGE_V,
+        commit: BUILD_COMMIT.to_owned(),
+        dirty: BUILD_DIRTY,
     }
 }
 
@@ -68,6 +94,22 @@ mod tests {
         assert_eq!(info.doc_schema_v, DOC_SCHEMA_V);
         assert_eq!(info.crypto_suite_v, CRYPTO_SUITE_V);
         assert_eq!(info.storage_v, STORAGE_V);
+        assert_eq!(info.commit, BUILD_COMMIT);
+        assert_eq!(info.dirty, BUILD_DIRTY);
+    }
+
+    /// The describe string is the commit and the flag, so the two never
+    /// disagree between the About box and a vault's migration history.
+    #[test]
+    fn the_describe_string_is_the_commit_and_the_flag() {
+        let info = core_build_info();
+        assert!(!info.commit.is_empty());
+        let expected = if info.dirty {
+            format!("{}-dirty", info.commit)
+        } else {
+            info.commit.clone()
+        };
+        assert_eq!(BUILD_DESCRIBE, expected);
     }
 
     /// The core version is the workspace's, read out of the root manifest
