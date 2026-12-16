@@ -77,6 +77,15 @@ struct AppIdentity: Equatable, Sendable {
         URL.applicationSupportDirectory.appending(path: dataDirectory)
     }
 
+    /// `~/Library/Logs/<dataDirectory>`, which holds the core's log
+    /// (`init_logging`): `Sunrise` or `Sunrise Dev`, beside the Release app's
+    /// `installs.log`. The Mac app is not sandboxed (ADR-0031), so on macOS
+    /// that is the user's own `~/Library/Logs`, where Console.app lists it; on
+    /// iOS it is the `Library/Logs` of the app's container.
+    var logDirectory: URL {
+        URL.libraryDirectory.appending(path: "Logs").appending(path: dataDirectory)
+    }
+
     /// Reverse-DNS: non-empty, and nothing a Keychain service or defaults key
     /// would not carry.
     private static func isUsablePrefix(_ prefix: String) -> Bool {

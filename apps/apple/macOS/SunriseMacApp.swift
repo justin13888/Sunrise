@@ -18,17 +18,21 @@ struct SunriseApp: App {
     /// as it runs and a second `Core::open` on the same directory is refused —
     /// so a menu bar item with a vault of its own would not merely be
     /// wasteful, it would fail to start.
-    @State private var session = SessionModel.standard()
+    @State private var session: SessionModel
     /// Publishing into the App Group container, which is what the
     /// Notification Centre widget reads. `project.yml` names the group.
-    @State private var surfaces = AppSurfaces(widgets: .appGroup())
+    @State private var surfaces: AppSurfaces
     /// File → Export Everything…'s state, here for the same reason as
     /// `surfaces`: the menu item exists with every window closed.
     @State private var exporter = ExportEverythingModel()
 
-    /// Starts the updater, and that is the whole reason this initialiser
-    /// exists.
+    /// Starts the log, then builds the session, then starts the updater.
     ///
+    /// The log comes first so that everything after it, the session included,
+    /// can write to it; that is why `session` and `surfaces` are built here
+    /// rather than in their declarations, which would run before this body.
+    ///
+    /// The updater:
     /// ``SoftwareUpdate/controller`` is a lazy `static let`, so nothing exists
     /// until something reads it — and the only other reader is a menu item's
     /// action closure, which runs when a user clicks. Left at that,
@@ -41,6 +45,9 @@ struct SunriseApp: App {
     /// still does nothing: the property evaluates to `nil` and no updater is
     /// created. See ADR-0038.
     init() {
+        AppLogging.start()
+        _session = State(initialValue: SessionModel.standard())
+        _surfaces = State(initialValue: AppSurfaces(widgets: .appGroup()))
         _ = SoftwareUpdate.controller
     }
 
