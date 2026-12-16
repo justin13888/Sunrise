@@ -89,6 +89,19 @@ by the runner anyway, and a chain of five would stamp four versions no vault
 ever rested at. (The column is `storage_v`; there has never been a
 `db_schema_version` column in this schema.)
 
+In the same transaction the runner appends one row per migration in the batch
+to `schema_history` (migration 0061): the migration's id, the opener's clock in
+milliseconds, and the commit of the build that ran it. Storage has neither a
+clock nor a build stamp of its own, so the opener passes a `MigrationStamp` to
+`Db::open_stamped` or `Db::open_for_repair_stamped`. `Core::open` passes
+`CoreConfig::build_commit`, which the CLI and the UniFFI seam stamp at build
+time (`crates/sunrise-build-stamp`), and its injected clock, which also goes
+into `schema_meta.applied_at_ms`. `Db::open` and `Db::open_memory` record
+`unknown` at 0. `Db::migration_history` reads the rows back, oldest first. The
+batch that adds the table records itself and every migration before it in the
+batch, so a vault created from then on holds its whole history from the
+baseline, and an older one holds it from the upgrade that added the table.
+
 Migrations run in a single transaction; failure rolls back; the app refuses to launch on migration failure and surfaces a clear error with a "send diagnostics" path.
 
 ### Failure recovery

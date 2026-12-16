@@ -327,7 +327,8 @@ async fn recover_account_reporting(
     let relay = sunrise_relay_client::RelayRecovery::new(&relay_url, &step_up_bearer)
         .map_err(|e| BindingError::RecoveryRefused(e.to_string()))?;
 
-    let mut cfg = CoreConfig::production(dir.clone(), app_version.clone());
+    let mut cfg = CoreConfig::production(dir.clone(), app_version.clone())
+        .with_build_commit(crate::build_info::BUILD_DESCRIBE);
     cfg.sync = Some(sunrise_core::SyncConfig::new(relay_url.clone()));
     // The vault this recovery creates names its device as the relay is told
     // to, so the device list and the relay's label agree from the start.
@@ -364,7 +365,8 @@ async fn recover_account_reporting(
     // the device registered by now, so a failure here is still one whose
     // root the caller must keep.
     let core = Core::open(
-        CoreConfig::production(dir, app_version),
+        CoreConfig::production(dir, app_version)
+            .with_build_commit(crate::build_info::BUILD_DESCRIBE),
         Unlock::DevicePaired {
             root: VaultRootKey::from_bytes(root),
             paired: None,

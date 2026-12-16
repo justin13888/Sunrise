@@ -25,7 +25,7 @@ use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
-use sunrise_storage::{Db, DbError};
+use sunrise_storage::{Db, DbError, MigrationStamp};
 use sunrise_wire_protocol::{CursorEntry, SubscribeEntry};
 use thiserror::Error;
 use tokio::sync::broadcast;
@@ -206,9 +206,13 @@ impl Core {
         let (vault_root, identity_seed) = unlock.into_parts();
         let restored_from_code = matches!(identity_seed, IdentitySeed::Recovered(_));
         let db_path = cfg.vault_dir.join("vault.db");
+        let stamp = MigrationStamp {
+            commit: &cfg.build_commit,
+            now_ms: cfg.clock.now_ms(),
+        };
         let mut db = match mode {
-            OpenMode::Ordinary => Db::open(&db_path, &vault_root)?,
-            OpenMode::Repair => Db::open_for_repair(&db_path, &vault_root)?,
+            OpenMode::Ordinary => Db::open_stamped(&db_path, &vault_root, stamp)?,
+            OpenMode::Repair => Db::open_for_repair_stamped(&db_path, &vault_root, stamp)?,
         };
         let (changes_tx, _) = broadcast::channel(256);
         let (sync_tx, _) = broadcast::channel(64);

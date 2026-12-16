@@ -61,7 +61,8 @@ pub fn explain(vault_dir: &Path, err: &CoreError, repair_tried: bool) -> String 
 /// # Errors
 /// The failed repair, worded by [`explain`].
 pub async fn repair(vault_dir: &Path, app: &str, root: [u8; 32]) -> Result<String, String> {
-    let cfg = CoreConfig::production(vault_dir.to_path_buf(), app.to_owned());
+    let cfg = CoreConfig::production(vault_dir.to_path_buf(), app.to_owned())
+        .with_build_commit(crate::stamp::DESCRIBE);
     let (core, report) = Core::open_repairing(
         cfg,
         Unlock::DevicePaired {
@@ -105,7 +106,8 @@ pub fn backups(vault_dir: &Path, app: &str, rest: &[String]) -> Result<Vec<Strin
             })
             .collect()),
         [verb, file] if verb == "restore" => {
-            let cfg = CoreConfig::production(vault_dir.to_path_buf(), app.to_owned());
+            let cfg = CoreConfig::production(vault_dir.to_path_buf(), app.to_owned())
+                .with_build_commit(crate::stamp::DESCRIBE);
             let copy = Path::new(file);
             // A bare file name is the one `sunrise backups` printed the
             // directory of; resolve it there rather than in the cwd.

@@ -37,7 +37,7 @@ pub mod sync_local;
 mod vault_fixtures;
 
 pub use backup::{BackupKind, VaultBackup};
-pub use db::{Db, DbError};
+pub use db::{Db, DbError, MigrationRecord, MigrationStamp};
 pub use migrations::{current_storage_v, MIGRATIONS};
 pub use oplog::{OpLog, OpLogError, ParkReason, ParkedCount, ParkedEnvelope, Parking, PARKED_KIND};
 /// The vault's blob store. It lives in `sunrise-private-file` so the relay,

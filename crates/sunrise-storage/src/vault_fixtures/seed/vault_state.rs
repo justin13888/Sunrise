@@ -230,4 +230,17 @@ pub(super) const ROWS: &[SeedRow] = &[
             ("undefer", I(1)),
         ],
     },
+    // One migration a build recorded running (0061). Every later migration
+    // appends to the history; none may rewrite this row.
+    SeedRow {
+        table: "schema_history",
+        values: &[
+            ("storage_v", I(61)),
+            ("applied_at_ms", I(HLC_MS + 63)),
+            (
+                "build_commit",
+                T(b"0123456789abcdef0123456789abcdef01234567-dirty"),
+            ),
+        ],
+    },
 ];

@@ -1740,6 +1740,10 @@ async fn the_first_report_of_the_clocks_zone_under_another_name_is_no_change() {
 #[cfg(test)]
 mod closed;
 
+/// The build and the clock an open hands storage for its migration history.
+#[cfg(test)]
+mod history;
+
 /// Presence at a Place, which reaches no storage at all.
 #[cfg(test)]
 mod place;

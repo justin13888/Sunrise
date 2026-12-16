@@ -243,6 +243,7 @@ impl SunriseCore {
         let cfg = CoreConfig {
             device_nickname,
             ..CoreConfig::production(PathBuf::from(vault_dir), app_version)
+                .with_build_commit(crate::build_info::BUILD_DESCRIBE)
         };
         let core = Core::open(
             cfg,

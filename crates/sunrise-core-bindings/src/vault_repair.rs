@@ -160,6 +160,7 @@ pub fn set_vault_aside(vault_dir: String) -> Result<String, BindingError> {
 /// only its directory and the clock the vault lock records.
 fn files_cfg(vault_dir: String) -> CoreConfig {
     CoreConfig::production(PathBuf::from(vault_dir), String::new())
+        .with_build_commit(crate::build_info::BUILD_DESCRIBE)
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -183,7 +184,8 @@ impl SunriseCore {
         app_version: String,
     ) -> Result<Arc<Self>, BindingError> {
         let root = vault_root_bytes(&vault_root)?;
-        let cfg = CoreConfig::production(PathBuf::from(vault_dir), app_version);
+        let cfg = CoreConfig::production(PathBuf::from(vault_dir), app_version)
+            .with_build_commit(crate::build_info::BUILD_DESCRIBE);
         let (core, _report) = Core::open_repairing(
             cfg,
             Unlock::DevicePaired {

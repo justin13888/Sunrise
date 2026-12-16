@@ -378,6 +378,13 @@ pub struct CoreConfig {
     /// `keychain::DEFAULT_DEVICE_NICKNAME`. An existing vault keeps its name,
     /// which `Command::RenameDevice` changes.
     pub device_nickname: Option<String>,
+    /// The commit the running build came from, `-dirty` appended when it was:
+    /// what a migration this open runs records in the vault's
+    /// `schema_history`, beside the clock's time. The shipping binaries stamp
+    /// it at build time (`crates/sunrise-build-stamp`) and set it with
+    /// [`Self::with_build_commit`]; the constructors leave it `unknown`, which
+    /// is what a test or a benchmark records.
+    pub build_commit: String,
 }
 
 impl std::fmt::Debug for CoreConfig {
@@ -385,11 +392,23 @@ impl std::fmt::Debug for CoreConfig {
         f.debug_struct("CoreConfig")
             .field("vault_dir", &self.vault_dir)
             .field("app", &self.app)
+            .field("build_commit", &self.build_commit)
             .finish_non_exhaustive()
     }
 }
 
+/// [`CoreConfig::build_commit`] for a build that was not told its commit.
+const UNKNOWN_BUILD_COMMIT: &str = "unknown";
+
 impl CoreConfig {
+    /// Name the commit this build came from, for the vault's migration
+    /// history ([`Self::build_commit`]).
+    #[must_use]
+    pub fn with_build_commit(mut self, commit: impl Into<String>) -> Self {
+        self.build_commit = commit.into();
+        self
+    }
+
     /// Construct with the production clock + RNG.
     #[must_use]
     pub fn production(vault_dir: PathBuf, app: impl Into<String>) -> Self {
@@ -402,6 +421,7 @@ impl CoreConfig {
             app: app.into(),
             sync: None,
             device_nickname: None,
+            build_commit: UNKNOWN_BUILD_COMMIT.to_owned(),
         }
     }
 
@@ -423,6 +443,7 @@ impl CoreConfig {
             app: app.into(),
             sync: None,
             device_nickname: None,
+            build_commit: UNKNOWN_BUILD_COMMIT.to_owned(),
         }
     }
 }
