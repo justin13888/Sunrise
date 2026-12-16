@@ -155,7 +155,7 @@ async fn run(
             return Ok(());
         }
         "--version" | "-V" => {
-            println!("sunrise {}", env!("CARGO_PKG_VERSION"));
+            print!("{}", sunrise_cli::stamp::version_text());
             return Ok(());
         }
         // Answered without opening anything. It is the subcommand a user
