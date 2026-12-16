@@ -1490,9 +1490,17 @@ echo "To start again from first run:  xcrun simctl uninstall '$ios_sim' $bundle_
 # an app run from a removable volume raises a TCC prompt. They are deleted
 # afterwards.
 #
-# `CURRENT_PROJECT_VERSION` stays at project.yml's `1`, below every published
-# build number (release.yml uses the run number). So Sparkle always offers the
-# next GitHub release over a local build and never the other way round.
+# It builds only a clean tree: a tracked file that differs from HEAD makes it
+# refuse, because a build whose commit does not describe it cannot be traced
+# from a bug report. `SUNRISE_ALLOW_DIRTY=1` overrides that, and the build is
+# then stamped `-dirty`. Untracked files do not count.
+#
+# The build number and `SunriseCommit` come from `tools/apple-build-stamp.sh`,
+# as for `release.yml`'s archive, so a local build and a GitHub release are
+# numbered on one scale (the commit count) and Sparkle never offers a release
+# older than the installed build. Each install appends a line to
+# `~/Library/Logs/Sunrise/installs.log`: when, the commit, the build number and
+# the version, so the build the owner was running on a given day can be found.
 [tasks.macos-install-release]
 description = "Build the Release app with the Developer ID identity and install it to /Applications. Owner only; opt-in"
 dir = "apps/apple"
@@ -1505,6 +1513,12 @@ if [ -n "${CI:-}" ] || [ -n "${CLAUDECODE:-}" ]; then
 fi
 [ "${SUNRISE_RELEASE_INSTALL:-}" = 1 ] \
   || die "set SUNRISE_RELEASE_INSTALL=1 to build and install the Release app to /Applications."
+if [ -n "$(git --no-optional-locks status --porcelain --untracked-files=no)" ] \
+  && [ "${SUNRISE_ALLOW_DIRTY:-}" != 1 ]; then
+  git status --short --untracked-files=no >&2
+  die "the working tree has uncommitted changes, so the commit would not describe this build. Commit or stash them, or set SUNRISE_ALLOW_DIRTY=1 to install a -dirty build."
+fi
+stamp="$(../../tools/apple-build-stamp.sh)"
 
 identity_line="$(security find-identity -v -p codesigning | grep 'Developer ID Application' | head -n1 || true)"
 [ -n "$identity_line" ] || die "no Developer ID Application identity in the keychain (docs/07-clients/releasing.md)."
@@ -1545,7 +1559,8 @@ xcodebuild archive \
   CODE_SIGN_IDENTITY="Developer ID Application" \
   DEVELOPMENT_TEAM="$team" \
   PROVISIONING_PROFILE_SPECIFIER='$(SUNRISE_PROFILE_$(TARGET_NAME))' \
-  SUNRISE_PROFILE_Sunrise="$profile_name"
+  SUNRISE_PROFILE_Sunrise="$profile_name" \
+  $stamp
 
 cat > "$work/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1586,7 +1601,15 @@ if [ -d "$dest" ]; then
   rm -rf "$dest"
 fi
 ditto "$app" "$dest"
-echo "installed $dest ($(plutil -extract CFBundleShortVersionString raw "$dest/Contents/Info.plist"), built from $(git rev-parse --short HEAD))"
+plist="$dest/Contents/Info.plist"
+version="$(plutil -extract CFBundleShortVersionString raw "$plist")"
+build="$(plutil -extract CFBundleVersion raw "$plist")"
+commit="$(plutil -extract SunriseCommit raw "$plist")"
+logs="$HOME/Library/Logs/Sunrise"
+mkdir -p "$logs"
+printf '%s\tcommit=%s\tbuild=%s\tversion=%s\t%s\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$commit" "$build" "$version" "$dest" >> "$logs/installs.log"
+echo "installed $dest ($version, build $build, commit $commit); recorded in $logs/installs.log"
 '''
 
 [tasks.apple-shots]

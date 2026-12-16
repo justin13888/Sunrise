@@ -58,6 +58,8 @@ Every development build is kept apart from the release build, so you can use a r
 
 A dev build cannot update itself into the release app, and it cannot open the release app's data unless you point it there yourself.
 
+Every build names the commit it came from: `sunrise --version` prints it with the vault format, and the apps show it in Settings › About. `macos-install-release` refuses a checkout with uncommitted changes (`SUNRISE_ALLOW_DIRTY=1` overrides) and logs each install to `~/Library/Logs/Sunrise/installs.log`.
+
 ### Hooks and CI
 
 Git hooks are managed by [hk](https://hk.jdx.dev) in `hk.pkl`, which only calls mise tasks. Pre-commit fixes and lints what is staged. Pre-push runs the lint and typecheck gates over the whole tree but no tests. Run the tests a change reaches with `mise run test-changed` and `mise run rust-test-changed`, or everything with `mise run pre-push`.

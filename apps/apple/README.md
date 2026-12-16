@@ -28,7 +28,13 @@ mise run ios-run              # build the iOS app and launch it on the simulator
 Every task builds the Debug configuration, **Sunrise Dev** (`net.justinchung.sunrise.dev`), which has
 its own data, Keychain items and App Group and never updates itself. It can run next to the release
 app without touching its data. The release app comes from a GitHub release, or from
-`SUNRISE_RELEASE_INSTALL=1 mise run macos-install-release` (owner only).
+`SUNRISE_RELEASE_INSTALL=1 mise run macos-install-release` (owner only), which refuses a tree with
+uncommitted changes unless `SUNRISE_ALLOW_DIRTY=1` is set, and appends the commit and time of each
+install to `~/Library/Logs/Sunrise/installs.log`.
+
+`macos-run`, `ios-run` and `macos-install-release` number the build by commit count and record the
+commit in the bundle (`tools/apple-build-stamp.sh`); Settings › About shows both and copies them for a
+bug report.
 
 `mise run macos-open` generates the Xcode project and opens it. Every Apple task, and what each one
 does *not* do, is listed in [`docs/07-clients/mobile-ios.md`](../../docs/07-clients/mobile-ios.md#the-apple-tasks).
