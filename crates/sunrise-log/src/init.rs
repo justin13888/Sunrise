@@ -26,7 +26,7 @@ use tracing_subscriber::{EnvFilter, Layer, Registry};
 
 use crate::redact::RedactionLayer;
 use crate::time::Rfc3339Millis;
-use crate::writer::{Capture, RollingFile};
+use crate::writer::{Capture, RollingFile, DEFAULT_KEEP, DEFAULT_MAX_BYTES};
 
 /// Env var: per-target filter directives, `tracing-subscriber` syntax.
 pub const ENV_LOG: &str = "SUNRISE_LOG";
@@ -95,9 +95,16 @@ impl LogFormat {
 pub enum LogTarget {
     /// Standard error. Servers and CLIs.
     Stderr,
-    /// A size-capped NDJSON file. Full-screen terminal apps, whose display
-    /// stderr would corrupt.
-    File(PathBuf),
+    /// A size-capped NDJSON file. Command-line and full-screen terminal apps,
+    /// whose output stderr would corrupt, and the Apple apps, which have no
+    /// stderr anyone reads.
+    File {
+        /// The live file; rolled generations sit beside it as `<path>.1`, …
+        path: PathBuf,
+        /// Rolled generations kept: [`crate::writer::DEFAULT_KEEP`] for the
+        /// CLI, [`crate::writer::APP_KEEP`] for an app.
+        keep: usize,
+    },
     /// An in-memory buffer. Tests.
     Capture(Capture),
 }
@@ -333,9 +340,9 @@ fn assemble(
     let sink = match target {
         LogTarget::Stderr => fmt_layer(format, std::io::stderr),
         LogTarget::Capture(cap) => fmt_layer(format, cap),
-        LogTarget::File(path) => {
-            let opened =
-                RollingFile::open(&path).map_err(|source| LogError::LogFile { path, source })?;
+        LogTarget::File { path, keep } => {
+            let opened = RollingFile::with_limits(&path, DEFAULT_MAX_BYTES, keep)
+                .map_err(|source| LogError::LogFile { path, source })?;
             file = Some(opened.clone());
             fmt_layer(format, opened)
         }
@@ -395,7 +402,10 @@ pub fn init_file(binary: &str, build: &str) -> Result<PathBuf, LogError> {
 /// [`LogError::AlreadyInitialized`] on a second call.
 pub fn init_file_at(path: &Path, build: &str) -> Result<(), LogError> {
     init(
-        LogConfig::from_env(LogTarget::File(path.to_path_buf())),
+        LogConfig::from_env(LogTarget::File {
+            path: path.to_path_buf(),
+            keep: DEFAULT_KEEP,
+        }),
         build,
     )
 }
@@ -459,7 +469,10 @@ mod tests {
     fn file_target_reports_an_unopenable_path() {
         let cfg = LogConfig {
             // A path whose parent is an existing *file* cannot be created.
-            target: LogTarget::File(PathBuf::from("/dev/null/nope/x.ndjson")),
+            target: LogTarget::File {
+                path: PathBuf::from("/dev/null/nope/x.ndjson"),
+                keep: DEFAULT_KEEP,
+            },
             filter: DEFAULT_FILTER.to_string(),
             format: LogFormat::Ndjson,
         };

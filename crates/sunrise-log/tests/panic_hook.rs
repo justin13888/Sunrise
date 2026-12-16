@@ -17,7 +17,10 @@ fn a_panic_on_another_thread_writes_core_panic_to_the_file() {
     let path: PathBuf = dir.join("app.ndjson");
     sunrise_log::init(
         LogConfig {
-            target: LogTarget::File(path.clone()),
+            target: LogTarget::File {
+                path: path.clone(),
+                keep: sunrise_log::writer::DEFAULT_KEEP,
+            },
             filter: "info".to_owned(),
             format: LogFormat::Ndjson,
         },

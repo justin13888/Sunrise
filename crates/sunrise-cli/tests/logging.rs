@@ -18,7 +18,10 @@ fn temp_log(tag: &str) -> PathBuf {
 
 fn file_subscriber(path: &std::path::Path) -> tracing::Dispatch {
     build_subscriber(LogConfig {
-        target: LogTarget::File(path.to_path_buf()),
+        target: LogTarget::File {
+            path: path.to_path_buf(),
+            keep: sunrise_log::writer::DEFAULT_KEEP,
+        },
         filter: "debug".to_string(),
         format: LogFormat::Ndjson,
     })
