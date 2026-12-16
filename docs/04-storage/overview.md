@@ -17,7 +17,11 @@ $VAULT/
 ├── vault.db                        # SQLite (SQLCipher): ops + materialized state + FTS index
 ├── core.lock                       # single-writer lock
 ├── core.lock.owner                 # pid//owner of the held lock
-├── vault.db.pre-v<N>.bak …         # upgrade and rebuild backups, and .replaced-<n> (see migrations.md)
+├── vault.db.pre-rebuild.bak        # the copy a rebuild or repair runs under, and .replaced-<n> (see migrations.md)
+├── snapshots/                      # encrypted, verifiable copies of the vault (see snapshots.md)
+│   ├── 20261215T103000Z-v61-daily.db
+│   ├── 20261215T103000Z-v61-daily.json   # sidecar: kind, time, storage_v, size, SHA-256, …
+│   └── 20261215T103000Z-v61-daily.blobs/ # hard links to the chunks it needs
 └── blobs/
     └── 0a/0a3f…/<chunk_idx>.bin    # ciphertext chunks, keyed by 16-byte blob_id
 ```
@@ -39,10 +43,9 @@ The op envelope is encrypted (per [`../03-crypto/data-encryption-format.md`](../
 
 | Platform | Vault root |
 |---|---|
-| macOS | `~/Library/Application Support/Sunrise/<account>/` |
-| Linux | `${XDG_DATA_HOME:-~/.local/share}/sunrise/<account>/` |
-| Windows | `%LOCALAPPDATA%\Sunrise\<account>\` |
-| iOS | App container `Library/Sunrise/` (excluded from iCloud, included in iOS device backup if user opts in) |
+| macOS | `~/Library/Application Support/Sunrise/vault` for the first vault, `~/Library/Application Support/Sunrise/vaults/<uuid>` for each one added after it. A Debug build uses `Sunrise Dev/` in place of `Sunrise/`, so it never opens the release app's vault (`apps/apple/Sunrise/Identity/VaultLocation.swift`). |
+| iOS | The same paths under the app container's `Library/Application Support/` |
+| Linux, Windows *(no desktop app yet)* | Only the CLI, below |
 | Android *(not built, [ADR-0027](../11-adr/0027-v1-self-host-first.md))* | `Context.filesDir/sunrise/<account>/` (private) |
 | Web *([ADR-0055](../11-adr/0055-web-wasm-core.md))* | OPFS: `vault.db` in plaintext SQLite, with the vault root stored beside it; no sync and no attachments yet |
 | CLI | `$SUNRISE_VAULT`, default `~/.sunrise/vault` (`~/.sunrise-dev/vault` for a debug build) |
@@ -58,6 +61,7 @@ A single device may host multiple accounts (work + personal). Each account is a 
 | [`local-database.md`](./local-database.md) | SQLite schema for materialized state |
 | [`op-log.md`](./op-log.md) | Op log table layout and access patterns |
 | [`blob-store.md`](./blob-store.md) | Encrypted blob layout |
+| [`snapshots.md`](./snapshots.md) | Daily, manual and pre-migration snapshots: retention, verifying, read-only opening, restoring |
 | [`compaction.md`](./compaction.md) | When and how the op log shrinks |
 | [`migrations.md`](./migrations.md) | Migration framework |
 | [`export-format.md`](./export-format.md) | Vault export format |

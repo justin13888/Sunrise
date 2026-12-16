@@ -107,8 +107,10 @@ Migrations run in a single transaction; failure rolls back; the app refuses to l
 ### Failure recovery
 
 - Failure mid-migration leaves the previous schema intact (migrations run in a single transaction; ROLLBACK on error).
-- Before the batch starts, the vault has been copied to `<vault>.pre-v<from>.bak`
-  (§Migration rigor rule 2), and that copy stays until the next successful open.
+- Before the batch starts, the vault has been copied (§Migration rigor rule 2):
+  the account vault as a `pre-migration` snapshot in `snapshots/`, kept for 90
+  days ([`snapshots.md`](./snapshots.md)); a shared replica to
+  `<vault>.pre-v<from>.bak`, kept until the next successful open.
 - The app refuses to launch with `STORAGE_MIGRATION_FAILED { from_v, to_v, error_code }`. Diagnostic-bundle export is allowed; vault data access is not.
 - Recovery options surfaced in UI:
   1. **Retry** — re-run the migration; useful for transient I/O errors.
@@ -204,20 +206,25 @@ version when it is missing.
   the disk is full, the open fails with a typed error and the vault is left
   untouched at its old version. Migrating without the copy is the one failure
   that cannot be undone.
-- The copy is kept until the **next** successful open at the new version, and
-  removed then. That second open is the first one to prove the migrated vault
-  is usable.
+- The copy is kept at least until the **next** successful open at the new
+  version, the first one to prove the migrated vault usable. The account
+  vault's copy is a `pre-migration` snapshot, which no open deletes: retention
+  keeps it for 90 days ([`snapshots.md`](./snapshots.md)).
 - §Failure recovery's "Restore from backup" option restores this copy. The user
   does not need an external backup.
 
 *Today:* built. `Db::open` copies the vault with `VACUUM INTO`, which writes
-the copy under the connection's own SQLCipher key, to `Db::backup_path`. The
-copy is written under a temporary name, fsynced and renamed into place, and
-the directory is fsynced. A copy that cannot be written fails the open with
-`DbError::Backup`, on the wire `STORAGE_BACKUP_FAILED` (id 305). The next open
-at the current version deletes every `<vault>.pre-v<N>.bak` and
-`<vault>.pre-rebuild.bak` beside the vault (rule 4 adds the second). An
-in-memory vault is not copied.
+the copy under the connection's own SQLCipher key. `Db::open_vault`, the
+account vault's open, writes it as a `pre-migration` snapshot
+(`<vault>/snapshots/<time>-v<from>-pre-migration.db` and its sidecar);
+`Db::open`, a shared replica's, writes `Db::backup_path`. Either is written
+under a temporary name, fsynced and renamed into place, and the directory is
+fsynced. A copy that cannot be written fails the open with `DbError::Backup`,
+on the wire `STORAGE_BACKUP_FAILED` (id 305). The next open at the current
+version deletes `<vault>.pre-rebuild.bak` (rule 4), and a replica's
+`<vault>.pre-v<N>.bak`; it never touches `snapshots/`, and leaves a
+`.pre-v<N>.bak` an older build left beside the account vault. An in-memory
+vault is not copied.
 
 The restore is `Core::restore_vault_backup`
 (`crates/sunrise-core/src/core/repair.rs`), over UniFFI
@@ -226,7 +233,8 @@ The restore is `Core::restore_vault_backup`
 newest first. It takes the vault's lock, so nothing restores a vault that is
 open. It moves the vault and its `-wal` aside to `<vault>.replaced-<n>`,
 deletes the `-shm`, and renames the copy into place: nothing that holds data is
-deleted. The next open migrates a restored pre-migration copy again, under a
+deleted; a snapshot is copied into place rather than moved, so it is still
+there afterwards. The next open migrates a restored pre-migration copy again, under a
 fresh copy of its own. The Apple app offers the newest copy on a failed open
 where the table does, and opens the vault again once it is back.
 
@@ -600,7 +608,8 @@ and `migrations.rs` assert:
 - migration ids strictly ascend, and `current_storage_v()` equals the
   `STORAGE_V` constant, so the list and the constant cannot drift apart;
 - an upgrading open leaves an encrypted copy at the old version, the next open
-  deletes it, and a copy that cannot be written stops the migration;
+  deletes a replica's and keeps the account vault's snapshot, and a copy that
+  cannot be written stops the migration;
 - a damaged page or a row that breaks its schema fails the open with
   `IntegrityCheckFailed`.
 
