@@ -76,11 +76,18 @@ mise run ios-run     # build, boot the simulator, install, launch
 `mise run ios-app` builds and *tests*; `mise run ios-open` hands the project to
 Xcode. Neither launches anything — `ios-run` is the one that does.
 
+Every one of them builds the Debug configuration, which is **Sunrise Dev**: a
+separate app from the Sunrise a release installs, with the bundle identifier
+`net.justinchung.sunrise.dev`, the App Group `group.net.justinchung.sunrise.dev`,
+and Keychain services and a data directory of its own, so it never reads the
+real app's vault. [`desktop.md`](./desktop.md#debug-is-a-separate-app-sunrise-dev)
+§Debug is a separate app, Sunrise Dev has the whole list.
+
 The simulator is `iPhone 17 Pro` by default, set as `ios_sim` in `mise.toml` so
 CI and a laptop stay on one device. To start over from first run:
 
 ```
-xcrun simctl uninstall 'iPhone 17 Pro' net.justinchung.sunrise
+xcrun simctl uninstall 'iPhone 17 Pro' net.justinchung.sunrise.dev
 ```
 
 The build is signed ad-hoc (`CODE_SIGN_IDENTITY=-`), and it has to be: iOS gates
@@ -105,6 +112,10 @@ tasks put an app on screen.
 | `mise run apple-app` | `macos-app` then `ios-app`, sequentially | no |
 | `mise run macos-open` / `ios-open` | generate the project and open Xcode | no — Xcode's ⌘R does |
 | `mise run macos-uitest` | the XCUITest target, which `macos-app` does not run | it drives one |
+
+Every app these tasks build is the Debug configuration, so the app either
+`-run` task opens is Sunrise Dev (§Run it), with its own vault, never the real
+one.
 
 The first run of either `-run` task takes a minute or two, because
 `apple-xcframework` runs first; later runs take seconds. `macos-app` and
@@ -542,7 +553,9 @@ re-plan schedules.
 **The token.** The app calls `registerForRemoteNotifications()` at launch;
 a silent push needs no permission prompt. `project.yml` gives the target the
 `aps-environment` entitlement, `development` in Debug and `production` in
-Release, which must match the relay's `[push.apns]` gateway. The token goes
+Release, which must match the relay's `[push.apns]` gateway. The relay's APNs
+topic is the bundle identifier, so a relay that pushes to a Debug build names
+`net.justinchung.sunrise.dev`. The token goes
 to the relay as lowercase hex through `SunriseCore::register_push_token`,
 which calls `sunrise_relay_client::register_push_token`: a
 `POST /api/v1/devices/push-tokens` signed with the ADR-0022 device binding

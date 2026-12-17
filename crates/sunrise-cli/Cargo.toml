@@ -59,6 +59,10 @@ sunrise-sync = { workspace = true, features = ["sse"] }
 # The `--json` output (`src/json.rs`).
 serde_json = { workspace = true, features = ["std"] }
 
+# `build.rs` stamps `sunrise --version` with the commit (`src/stamp.rs`).
+[build-dependencies]
+sunrise-build-stamp = { workspace = true }
+
 [dev-dependencies]
 proptest = { workspace = true }
 # `tests/recover_command.rs` and every test that bootstraps an account seal a

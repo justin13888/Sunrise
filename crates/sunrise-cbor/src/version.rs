@@ -730,7 +730,13 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// starts empty, and two columns on `device_read_bounds`, `from_claim` and
 /// `claim_sent`, both 0 on every existing row. No row is otherwise rewritten
 /// and no projection moves.
-pub const STORAGE_V: u16 = 60;
+///
+/// `61` is migration `0061_schema_history.sql`: `schema_history`, one row per
+/// migration a vault runs, with the opener's clock and the commit of the build
+/// that ran it. The batch that adds it records itself and every migration
+/// before it in the batch; no row is otherwise rewritten and no projection
+/// moves.
+pub const STORAGE_V: u16 = 61;
 
 #[cfg(test)]
 mod tests;

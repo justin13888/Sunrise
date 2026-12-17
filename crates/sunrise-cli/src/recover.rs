@@ -210,7 +210,8 @@ pub async fn rejoin_account(
     let relay = relay(base_url, bearer)?;
     let root = vault::resolve(vault_dir, &SystemRng)?;
 
-    let mut cfg = CoreConfig::production(vault_dir.to_path_buf(), app.to_owned());
+    let mut cfg = CoreConfig::production(vault_dir.to_path_buf(), app.to_owned())
+        .with_build_commit(crate::stamp::DESCRIBE);
     cfg.sync = Some(sunrise_core::SyncConfig::new(base_url.to_owned()));
 
     // Shared by the two callbacks: the progress callback records whether the

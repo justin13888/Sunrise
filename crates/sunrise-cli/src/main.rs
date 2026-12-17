@@ -106,13 +106,7 @@ async fn main() -> std::process::ExitCode {
 }
 
 fn vault_dir() -> std::path::PathBuf {
-    if let Ok(p) = std::env::var("SUNRISE_VAULT") {
-        return std::path::PathBuf::from(p);
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    std::path::PathBuf::from(home)
-        .join(".sunrise")
-        .join("vault")
+    vault::vault_dir()
 }
 
 /// `vaults` — every vault this machine holds a key for, marking the open one.
@@ -161,7 +155,7 @@ async fn run(
             return Ok(());
         }
         "--version" | "-V" => {
-            println!("sunrise {}", env!("CARGO_PKG_VERSION"));
+            print!("{}", sunrise_cli::stamp::version_text());
             return Ok(());
         }
         // Answered without opening anything. It is the subcommand a user

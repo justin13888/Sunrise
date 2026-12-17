@@ -388,14 +388,17 @@ struct WidgetPublisherTests {
         let group = try #require(
             Bundle.main.object(forInfoDictionaryKey: WidgetSnapshotStore.groupInfoKey) as? String
         )
+        // The group follows the app's identity, so the Debug host this suite
+        // runs in names Sunrise Dev's group and never the Release app's.
+        let prefix = AppIdentity.current.prefix
         #if os(iOS)
-        #expect(group == "group.net.justinchung.sunrise")
+        #expect(group == "group.\(prefix)")
         // iOS hands a container only to a process the group was granted to,
         // so this is the entitlement being in force, not merely declared.
         // (macOS returns a path whether or not it was.)
         #expect(WidgetSnapshotStore.appGroup() != nil)
         #else
-        #expect(group.hasSuffix("net.justinchung.sunrise"))
+        #expect(group.hasSuffix(prefix))
         #endif
     }
 

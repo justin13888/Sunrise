@@ -272,6 +272,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "device_read_bound_claims",
         sql: include_str!("../migrations/0060_device_read_bound_claims.sql"),
     },
+    Migration {
+        id: 61,
+        name: "schema_history",
+        sql: include_str!("../migrations/0061_schema_history.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

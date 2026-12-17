@@ -79,7 +79,9 @@ async fn import_once(ctx: &Ctx<'_>) -> CmdResult {
     if marker.exists() {
         return Ok(());
     }
-    let store = SavedViewStore::at(sunrise_client_core::views::config_path());
+    let store = SavedViewStore::at(sunrise_client_core::views::config_path_for(
+        sunrise_cli::vault::APP_DIR,
+    ));
     let (file, warnings) = store.load();
     for w in warnings {
         eprintln!("{}", strings::general::note(&w));

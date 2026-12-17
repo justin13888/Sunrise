@@ -45,7 +45,7 @@ The op envelope is encrypted (per [`../03-crypto/data-encryption-format.md`](../
 | iOS | App container `Library/Sunrise/` (excluded from iCloud, included in iOS device backup if user opts in) |
 | Android *(not built, [ADR-0027](../11-adr/0027-v1-self-host-first.md))* | `Context.filesDir/sunrise/<account>/` (private) |
 | Web *([ADR-0055](../11-adr/0055-web-wasm-core.md))* | OPFS: `vault.db` in plaintext SQLite, with the vault root stored beside it; no sync and no attachments yet |
-| CLI | `$SUNRISE_VAULT`, default `~/.sunrise/vault` |
+| CLI | `$SUNRISE_VAULT`, default `~/.sunrise/vault` (`~/.sunrise-dev/vault` for a debug build) |
 
 ## Multi-account
 

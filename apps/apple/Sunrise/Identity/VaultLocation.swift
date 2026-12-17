@@ -8,7 +8,9 @@ import Foundation
 struct VaultLocation: Sendable {
     let directory: URL
 
-    /// `~/Library/Application Support/Sunrise/vault`.
+    /// `~/Library/Application Support/Sunrise/vault`, or `Sunrise Dev/vault`
+    /// on Debug: ``AppIdentity`` names the folder, so a Debug build never
+    /// opens the Release app's vault.
     ///
     /// Not `~/.sunrise` — the CLI's default — on purpose. Two clients sharing
     /// one directory would race for the vault lock, and the app has no way to
@@ -36,7 +38,7 @@ struct VaultLocation: Sendable {
             appropriateFor: nil,
             create: true
         )
-        let root = support.appending(path: "Sunrise")
+        let root = support.appending(path: AppIdentity.current.dataDirectory)
         guard id != VaultRegistry.firstVaultID else {
             return VaultLocation(directory: root.appending(path: "vault"))
         }

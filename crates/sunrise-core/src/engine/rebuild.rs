@@ -189,6 +189,8 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("chain_divergence", Source),
         // Keys, identity and devices, and the control-op folds over them.
         ("schema_meta", Source),
+        // Which build ran each migration: a record nothing in the log derives.
+        ("schema_history", Source),
         ("local_identity", Source),
         ("identity", Source),
         ("identity_transitions", Source),

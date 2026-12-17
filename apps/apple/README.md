@@ -1,0 +1,49 @@
+# Sunrise for Apple platforms
+
+The native SwiftUI apps for macOS and iOS/iPadOS, built on the Rust core through the UniFFI seam
+([`sunrise-core-bindings`](../../crates/sunrise-core-bindings/README.md)). `Sunrise/` compiles into
+both apps. `macOS/` and `iOS/` hold only what does not cross platforms: the menu bar, the global
+hotkey and the capture panel on one side, and the tab shell on the other. `Widgets/` and `Share/` are
+the widget and share extensions.
+
+## Prerequisites
+
+Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), SwiftLint at the version `mise.toml`'s
+`[tools]` pins (`mise install` fetches it, and `apple-preflight` refuses any other), and the Rust
+targets for the iOS slices of the xcframework:
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+```
+
+## Running
+
+Only the `-run` tasks put an app on screen:
+
+```bash
+mise run macos-run            # build the macOS app and open it
+mise run ios-run              # build the iOS app and launch it on the simulator
+```
+
+Every task builds the Debug configuration, **Sunrise Dev** (`net.justinchung.sunrise.dev`), which has
+its own data, Keychain items and App Group and never updates itself. It can run next to the release
+app without touching its data. The release app comes from a GitHub release, or from
+`SUNRISE_RELEASE_INSTALL=1 mise run macos-install-release` (owner only), which refuses a tree with
+uncommitted changes unless `SUNRISE_ALLOW_DIRTY=1` is set, and appends the commit and time of each
+install to `~/Library/Logs/Sunrise/installs.log`.
+
+`macos-run`, `ios-run` and `macos-install-release` number the build by commit count and record the
+commit in the bundle (`tools/apple-build-stamp.sh`); Settings › About shows both and copies them for a
+bug report.
+
+`mise run macos-open` generates the Xcode project and opens it. Every Apple task, and what each one
+does *not* do, is listed in [`docs/07-clients/mobile-ios.md`](../../docs/07-clients/mobile-ios.md#the-apple-tasks).
+The macOS build and UI tests are covered in [`docs/07-clients/desktop.md`](../../docs/07-clients/desktop.md#build).
+
+## Before merging
+
+CI runs the Apple jobs on a push to `master`, nightly and on `gh workflow run ci.yml --ref <branch>`,
+but **not on a pull request**. Before merging a change that touches anything the apps are built from,
+run `mise run apple-app` on a Mac at the pull request's head. That covers `crates/`, `tools/`, `schemas/`,
+any `Cargo.toml`/`Cargo.lock`, a `.rs` file, `rust-toolchain*`, `.cargo/`, `apps/apple/`, `mise.toml`, the
+generated `tokens.swift`, `Strings.swift` or `Localizable.xcstrings`, and the CI workflow and actions.

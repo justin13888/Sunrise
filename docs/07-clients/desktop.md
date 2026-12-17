@@ -86,11 +86,15 @@ something neither client needs.
 ### Run
 
 ```
-mise run macos-run                      # build and open the app
+mise run macos-run                      # build and open Sunrise Dev
 mise run macos-run /tmp/sunrise-demo    # …against a throwaway vault and key store
 ```
 
-This is the only task that puts the app on screen. Everything under
+This is the only task that puts the app on screen. It builds the Debug
+configuration, which is **Sunrise Dev**, a separate app from the Sunrise a
+release installs (§Debug is a separate app, Sunrise Dev): with no argument it
+opens Sunrise Dev's own vault, under `Application Support/Sunrise Dev`, and
+never the real one. Everything under
 [Build](#build) either tests or hands the project to Xcode.
 
 Launch the product with `open`, never by executing
@@ -102,7 +106,7 @@ The optional argument is a scratch vault directory. It forwards
 `-sunrise-ui-test-vault` — the `#if DEBUG` hook in
 `Sunrise/Identity/UITestHarness.swift` that the UI tests already use — which
 redirects both the vault and the key store, so a demo or a walk through first-run
-touches neither the developer's data nor their Keychain. The key store is
+touches neither Sunrise Dev's vault nor the Keychain. The key store is
 in-memory and dies with the process, so every scratch run is a first run.
 
 ### Build
@@ -117,6 +121,19 @@ mise run macos-open           # open the generated project in Xcode
 None of these four launches the app; `macos-app` builds and *tests*, and
 `macos-open` stops at Xcode. See [Run](#run) above.
 
+**Which build is this.** Every build names the commit it came from. The core
+embeds it at compile time (`crates/sunrise-build-stamp`, read through
+`core_build_info()`), and the bundle carries it as the `SunriseCommit`
+Info.plist key, `-dirty` appended when tracked files differed. The build
+number, `CFBundleVersion`, is the commit count (`git rev-list --count HEAD`).
+`tools/apple-build-stamp.sh` works out both, and `macos-run`, `ios-run`,
+`macos-install-release` and the two archives in `release.yml` pass them to
+`xcodebuild`. A build from Xcode's Run button or a test task keeps
+`project.yml`'s defaults, build `1` and commit `unknown`, though its core
+still names its commit. Settings › About shows the version, build, commit and
+vault format, and **Copy build info** copies `build_report()`, the same lines a
+failed open's diagnostics start with.
+
 `project.yml` (XcodeGen) is committed; the generated `.xcodeproj` is not.
 `out/` and `build/` are gitignored — the Swift bindings are generated from the
 Rust source on every build, so committing them would let the two drift.
@@ -129,7 +146,7 @@ because a macOS job queues for up to two hours behind the account's
 five-runner cap; there it is skipped, and a skipped job still reports a
 passing check. The evidence before merge is the same command run locally —
 `mise run apple-app` on a Mac, for any change that touches something the app
-is built from (see the README's Apple section for that list). The framework it links is built
+is built from (see [`apps/apple/README.md`](../../apps/apple/README.md#before-merging) for that list). The framework it links is built
 upstream, once per run, by the `apple-xcframework` job. Plus a 04:00 UTC
 nightly on `master` alone, since GitHub fires a `schedule` only on the
 repository's default branch, which is `master`. Any other ref builds on demand
@@ -425,23 +442,50 @@ signs. The app needs no `com.apple.security.cs.*` exception for it: it loads a
 statically linked xcframework and no plug-ins, and neither `RegisterEventHotKey`
 nor `AXIsProcessTrusted` is restricted by the runtime.
 
-#### Debug and Release keep separate keychains
+#### Debug is a separate app, Sunrise Dev
 
-The Release-only entitlement has a price, and it falls on developers rather
-than users. On one Mac, against one vault, a signed Release build probes
-`.dataProtection` and moves the three items there on their first `load`; a
-Debug build of the same bundle identifier probes `.login`, cannot read the
-data-protection keychain at all, and so finds none of them. What it shows is
-the lost-vault screen for a vault that is intact, which is the failure this
-page warns about everywhere else, reproduced on purpose.
+The Release-only entitlement means the two configurations address different
+keychains: a signed Release build probes `.dataProtection` and keeps the three
+items there, and a Debug build probes `.login` and cannot read the
+data-protection keychain at all. When both were one app against one vault, a
+Debug build found none of the Release build's items and showed the lost-vault
+screen for a vault that was intact.
 
-Nothing is lost, and nothing should be done from that screen. In particular,
-**do not recover or re-pair from it**: the root is still in the data-protection
-keychain, and the next signed Release build reads it. The remedies are to point
-the Debug build at a scratch vault (`mise run macos-run <dir>`, which also uses
-an in-memory key store) or to keep one Mac's real vault on one configuration.
-The reverse direction is harmless: a Release build that finds an item only in
-the login keychain migrates it.
+They are no longer one app. The Debug configuration is **Sunrise Dev**, and
+`apps/apple/project.yml` derives everything that names the app's data from its
+`SUNRISE_IDENTITY_PREFIX`, `SUNRISE_DATA_DIRECTORY` and
+`SUNRISE_CONFIG_DIRECTORY` settings, which reach Swift through
+`Sunrise/Identity/AppIdentity.swift`:
+
+| | Release (Sunrise) | Debug (Sunrise Dev) |
+| --- | --- | --- |
+| Bundle identifier | `net.justinchung.sunrise` | `net.justinchung.sunrise.dev` |
+| Widgets, share extension | `….widgets`, `….share` under that | the same, under `.dev` |
+| App Group | `$(TeamIdentifierPrefix)net.justinchung.sunrise` (iOS: `group.…`) | the same, ending `.dev` |
+| Data directory | `Application Support/Sunrise` | `Application Support/Sunrise Dev` |
+| Keychain services | `net.justinchung.sunrise.vault-root` and the rest | `net.justinchung.sunrise.dev.vault-root` and the rest |
+| Saved views | `~/.config/sunrise/views.toml` | `~/.config/sunrise-dev/views.toml` |
+| Updater | Sparkle, when the build has a key | never started |
+
+So a developer can use a Release build as their real app on the same Mac that
+runs Debug builds, and a Debug build cannot open, migrate, or overwrite the
+Release app's vault, key, settings, or widget container. Sunrise Dev's own
+vault is a separate vault: it starts at first run, and pairing it to the real
+one makes it another device of that account like any other.
+
+Debug never starts the updater (`SoftwareUpdate.controller` is `nil` under
+`#if DEBUG`), because the feed serves the Release app, and an update would
+replace a Sunrise Dev build with Sunrise. §Update channel has the rest.
+
+**Data from earlier Debug runs now belongs to Release.** Before the split, a
+Debug build kept its vault in `Application Support/Sunrise` and its root under
+the `net.justinchung.sunrise.*` login-keychain services, which are exactly
+the Release app's. A Release build that starts on that Mac finds the vault and
+migrates the items from the login keychain into the data-protection keychain,
+as it would for any earlier install. Sunrise Dev does not see any of it. A
+developer who wants a Debug-only vault for testing should not copy the old one
+across; start fresh, or use a scratch vault (`mise run macos-run <dir>`, which
+also uses an in-memory key store).
 
 The alternative — the entitlement on Debug as well, with every contributor
 signing with a team — was rejected because it makes an Apple Developer Program
@@ -785,6 +829,15 @@ does not exist yet, so `SUPublicEDKey` is empty in the committed project file.
 Until it is filled in, the app starts no updater at all and both menu items are
 disabled with the reason attached — fail-closed, because an updater that cannot
 verify what it downloads is worse than none.
+
+A Debug build, Sunrise Dev, never starts the updater either, whatever its
+bundle carries: the feed serves the Release app, and an update would replace
+Sunrise Dev with it. Its two menu items are disabled the same way.
+
+Sparkle offers an update when the feed's `sparkle:version` is greater than the
+running copy's `CFBundleVersion`. Both are commit counts (§Build), so a release
+and a locally installed `macos-install-release` build are numbered on one
+scale, and the feed never offers a build older than the one installed.
 
 ## Windows
 

@@ -2867,6 +2867,31 @@ enum L10n {
         static var clearMessage: String { L10n.tr("apple.storage.clear_message") }
     }
 
+    enum About {
+        /// About
+        static var title: String { L10n.tr("apple.about.title") }
+        /// Version
+        static var version: String { L10n.tr("apple.about.version") }
+        /// Build
+        static var build: String { L10n.tr("apple.about.build") }
+        /// Commit
+        static var commit: String { L10n.tr("apple.about.commit") }
+        /// {commit} (uncommitted changes)
+        static func commitDirty(commit: String) -> String {
+            L10n.tr("apple.about.commit_dirty", commit)
+        }
+        /// Vault format
+        static var storage: String { L10n.tr("apple.about.storage") }
+        /// v{version}
+        static func storageValue(version: String) -> String {
+            L10n.tr("apple.about.storage_value", version)
+        }
+        /// Copy build info
+        static var copy: String { L10n.tr("apple.about.copy") }
+        /// Copied
+        static var copied: String { L10n.tr("apple.about.copied") }
+    }
+
     enum Widget {
         /// Next Up
         static var displayName: String { L10n.tr("apple.widget.display_name") }
@@ -3401,6 +3426,8 @@ enum L10n {
         static var includeBetaHelp: String { L10n.tr("apple.update.include_beta_help") }
         /// This build carries no update-signing public key, so it cannot verify an update. Download a release from the project's Releases page instead.
         static var unavailable: String { L10n.tr("apple.update.unavailable") }
+        /// Sunrise Dev is a development build and never updates itself. Rebuild it from source instead.
+        static var unavailableDev: String { L10n.tr("apple.update.unavailable_dev") }
     }
 
     enum Action {

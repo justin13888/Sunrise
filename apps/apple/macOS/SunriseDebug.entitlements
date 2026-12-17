@@ -13,7 +13,8 @@
   `main`. A Debug build therefore sends wind-down as active, and Settings
   shows time-sensitive delivery as not available. The group is not
   restricted, so an ad-hoc build that carries it still launches.
-  `$(SUNRISE_APP_GROUP)` is spelled in project.yml.
+  `$(SUNRISE_APP_GROUP)` is spelled in project.yml, and on Debug it is
+  Sunrise Dev's group, ending `.dev`, never the Release app's.
 
   Release also writes out `com.apple.security.device.camera` and
   `com.apple.security.personal-information.location`; Debug is granted both

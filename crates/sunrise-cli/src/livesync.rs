@@ -396,7 +396,8 @@ pub async fn open_with_plan(
     plan: &SyncPlan,
     paired: Option<Box<sunrise_pairing::PairingPayload>>,
 ) -> Result<(Arc<Core>, Vec<String>), CoreError> {
-    let mut cfg = CoreConfig::production(vault_dir, app.to_string());
+    let mut cfg = CoreConfig::production(vault_dir, app.to_string())
+        .with_build_commit(crate::stamp::DESCRIBE);
     // Seed the config's sync URL for parity with the driver's dialing target;
     // the driver itself takes the already-built factory from `apply_plan`.
     cfg.sync.clone_from(&plan.sync);
