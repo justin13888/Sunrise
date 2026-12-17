@@ -60,7 +60,7 @@ async fn main() -> std::process::ExitCode {
     // is deliberately discarded: an unwritable state directory must not stop
     // the command, and the alternative destination — stderr — would put
     // NDJSON in the middle of the user's output.
-    let _ = sunrise_log::init_file("sunrise-cli");
+    let _ = sunrise_log::init_file("sunrise-cli", sunrise_cli::stamp::DESCRIBE);
     // Same shape as `sunrise-server`'s `srv.start`: the protocol versions are
     // reported once per process rather than on every record.
     let proto = sunrise_log::ProtoVersions::new(WIRE_PROTO_V, DOC_SCHEMA_V, CRYPTO_SUITE_V);

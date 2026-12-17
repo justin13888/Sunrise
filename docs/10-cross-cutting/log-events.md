@@ -184,7 +184,7 @@ See [`logging.md`](./logging.md) for the record schema and grammar, and
 
 | Event | Level | Meaning |
 |---|---|---|
-| `ui.start` | info | Client starting; `app_v` and the protocol versions. Emitted by `sunrise-cli`; the macOS app will emit the same name. |
+| `ui.start` | info | Client starting; `app_v` and the protocol versions. Emitted by `sunrise-cli`; the Apple apps emit `app.start`. |
 | `ui.pair.offer_written` | info | `sunrise pair offer` wrote message 1; `result`. Never the path — the strings the command prints carry it, and those are not log records. The offer carries no secret, which is why this one has no failure arm worth distinguishing: a write that fails fails the command. |
 | `ui.pair.request_written` | info | `sunrise pair request` minted this device's `D_S`/`D_D` and wrote message 2; `result`. |
 | `ui.pair.grant_written` | info | `sunrise pair issue` certified a joining device and wrote message 3; `result`. The file it names carries the vault root and every Stream key; the event names neither. |
@@ -192,6 +192,19 @@ See [`logging.md`](./logging.md) for the record schema and grammar, and
 | `ui.pair.relay_joined` | info | `sunrise pair join` paired over the relay and opened this device's vault for the first time; `result`. Never the code, the digits or the device id — the command prints those, and they are not log records. |
 | `ui.pair.relay_sponsored` | info | `sunrise pair add` certified a joining device over the relay; `result`. |
 | `ui.pair.relay_stopped` | info | A relay pairing ended without pairing; `result` is `mismatch` (the user declined the digits), `failed`, `no_relay` (the relay did not answer or would not open a session) or `cancelled` (Ctrl-C). |
+
+### `core` — process-wide (`sunrise-log`) and the merge fold (`sunrise-core`)
+
+| Event | Level | Meaning |
+|---|---|---|
+| `core.merge.conflict` | info | A register gained a concurrent write that holds another value than the one that won it, the write a user later reports as "my edit vanished" (ADR-0065 §4). `kind` (the entity's registry tag), `entity_h`, `field` (the registry field name, or `unknown` for one this build does not declare) and `result`: `incoming` when the write this fold added won, `held` when the register's existing write did. Never a value. Emitted by `sunrise-core`'s register fold, on every replica that folds the pair, so each side logs its own view; a floor write of a full-state op is not a reported conflict and is not logged. |
+| `core.panic` | error | The process panicked. Written by the hook `sunrise_log::init` installs, before the previous hook prints the panic and, in a release build (`panic = "abort"`), the process aborts; the log file is flushed after it. `loc` (`file:line:column`), `build` (the commit and `-dirty` flag the binary passed to `init`) and `cause` (the panic message, cut at 400 characters). The last record of a crashed CLI, relay or Apple app. |
+
+### `app` — the Apple apps (`sunrise-core-bindings`)
+
+| Event | Level | Meaning |
+|---|---|---|
+| `app.start` | info | The macOS or iOS app called `init_logging` at launch and its log file is open. `app_v`, `app_build` and `app_commit` (the app's `CFBundleShortVersionString`, `CFBundleVersion` and `SunriseCommit`), `build` (the core's commit with `-dirty` when it was built from a modified tree), `storage_v`, and the `wire_v`/`doc_v`/`crypto_v` protocol versions. Once per process: a second `init_logging` writes nothing. An `app_commit` that differs from `build` is a stale xcframework. |
 
 ---
 

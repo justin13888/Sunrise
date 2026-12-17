@@ -476,6 +476,9 @@ impl Engine {
         tx: &Transaction<'_>,
         keys: LogKeys<'_>,
     ) -> Result<RebuildReport, EngineError> {
+        // A refold meets every conflict the vault already holds again; it
+        // logs none of them, since none is new.
+        let _quiet = super::merge::refolding();
         let base = dump_compacted_base(tx)?;
         let kept = Kept::save(tx)?;
         let pending = pending_ops(tx)?;

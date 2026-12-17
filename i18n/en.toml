@@ -1939,6 +1939,9 @@ export_calendar = "Export Calendar"
 # File menu item (Mac) that writes the whole vault, decrypted, to a new folder.
 # The ellipsis says a save panel follows.
 export_everything = "Export Everything…"
+# Help menu item (Mac) that saves the app's logs and build details as a zip
+# for a bug report. The ellipsis says a save panel follows.
+export_diagnostics = "Export Diagnostics…"
 
 [apple.mac]
 # The main window's toolbar button that opens the settings sheet.
@@ -2062,6 +2065,19 @@ storage_value = "v{version}"
 copy = "Copy build info"
 # Replaces the button's title for a moment after it copied.
 copied = "Copied"
+# The button (iOS) that saves the app's logs and build details as a zip for a
+# bug report. The ellipsis says a file picker follows.
+export_diagnostics = "Export diagnostics…"
+# The diagnostics archive's suggested file name, without the .zip extension.
+# {date} is today as YYYY-MM-DD.
+diagnostics_file = "Sunrise Diagnostics {date}"
+# The Mac save panel's message for Help → Export Diagnostics….
+diagnostics_message = "Choose where to save the diagnostics. They hold the app’s logs and build details, and nothing you wrote."
+# The Mac save panel's default button.
+diagnostics_prompt = "Export"
+# Shown when the archive could not be written. The error's own sentence is
+# shown under it.
+diagnostics_failed = "The diagnostics could not be exported"
 
 [apple.widget]
 # The widget gallery: the widget's name, and its one-line description.

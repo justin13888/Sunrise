@@ -21,6 +21,8 @@ struct AppIdentityTests {
         #expect(identity.configDirectory == "sunrise-dev")
         #expect(identity.scoped("vault-root") == "net.justinchung.sunrise.dev.vault-root")
         #expect(identity.supportDirectory.lastPathComponent == "Sunrise Dev")
+        #expect(identity.logDirectory.lastPathComponent == "Sunrise Dev")
+        #expect(identity.logDirectory.deletingLastPathComponent().lastPathComponent == "Logs")
     }
 
     @Test

@@ -294,7 +294,7 @@ async fn run(args: Vec<String>) -> Result<(), u8> {
     // other channel. Exiting silently would leave an operator with a bare
     // status code and nothing to read.
     #[allow(clippy::print_stderr)]
-    if let Err(e) = sunrise_log::init_stderr() {
+    if let Err(e) = sunrise_log::init_stderr(sunrise_server::state::BUILD_COMMIT) {
         eprintln!("cannot initialize logging: {e}");
         return Err(EX_FAILURE);
     }

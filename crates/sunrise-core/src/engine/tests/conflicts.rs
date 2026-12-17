@@ -192,6 +192,55 @@ fn terminal_beats_a_concurrent_reopen() {
     );
 }
 
+/// The `core.merge.conflict` records `f` writes, as parsed NDJSON.
+fn conflict_records(f: impl FnOnce()) -> Vec<serde_json::Value> {
+    let cap = sunrise_log::Capture::new();
+    let dispatch = sunrise_log::build_subscriber(sunrise_log::LogConfig {
+        target: sunrise_log::LogTarget::Capture(cap.clone()),
+        filter: "info".to_owned(),
+        format: sunrise_log::LogFormat::Ndjson,
+    })
+    .unwrap();
+    tracing::dispatcher::with_default(&dispatch, f);
+    cap.lines()
+        .iter()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .filter(|r| r["ev"] == "core.merge.conflict")
+        .collect()
+}
+
+/// Folding a concurrent write that loses a field logs `core.merge.conflict`
+/// on both replicas, naming the field and which side won, and never a value.
+#[test]
+fn a_concurrent_field_conflict_is_logged_without_its_values() {
+    let mut p = pair();
+    let task = shared_task(&mut p, draft("t"));
+    let (done, _) = write_on(&mut p, 0, 1_000, task, &[("state", state("done"))]);
+    let (open, _) = write_on(&mut p, 1, 2_000, task, &[("state", state("in_progress"))]);
+
+    // A holds `done`, which beats the incoming reopen; B holds the reopen,
+    // which the incoming `done` beats.
+    let on_a = conflict_records(|| deliver_envs(&p.ea, &mut p.dba, &[&open]));
+    let on_b = conflict_records(|| deliver_envs(&p.eb, &mut p.dbb, &[&done]));
+    let entity_h = crate::bytes::hex_short(task.bytes());
+    for (records, result) in [(&on_a, "held"), (&on_b, "incoming")] {
+        assert_eq!(records.len(), 1, "{records:?}");
+        let r = &records[0];
+        assert_eq!(r["field"], "state");
+        assert_eq!(r["kind"], "task");
+        assert_eq!(r["entity_h"], entity_h.as_str());
+        assert_eq!(r["result"], result);
+        let line = r.to_string();
+        assert!(
+            !line.contains("in_progress") && !line.contains("done"),
+            "{line}"
+        );
+    }
+
+    // Folding the same write again records nothing new.
+    assert!(conflict_records(|| deliver_envs(&p.ea, &mut p.dba, &[&open])).is_empty());
+}
+
 /// A reopen written after seeing the completion is an ordinary later write.
 #[test]
 fn a_reopen_that_saw_the_completion_wins() {

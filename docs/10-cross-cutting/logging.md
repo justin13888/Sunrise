@@ -158,7 +158,7 @@ never be user-authored content. Broad shapes:
 
 | Key shape | Form | Origin |
 |---|---|---|
-| `stream_h`, `task_h`, `block_h`, `routine_h`, `note_h`, `attachment_h`, `person_h`, `account_h`, `device_h` | first 4 bytes of `BLAKE3(id)`, 8 lowercase hex | Truncated hash of a **high-entropy, machine-minted** id. See §6.1 for why the spec'd salt is omitted. |
+| `stream_h`, `task_h`, `block_h`, `routine_h`, `note_h`, `attachment_h`, `person_h`, `account_h`, `device_h`, `entity_h` | first 4 bytes of `BLAKE3(id)`, 8 lowercase hex | Truncated hash of a **high-entropy, machine-minted** id. See §6.1 for why the spec'd salt is omitted. |
 | `epoch`, `seq`, `attempt` | small integer | key-rotation epoch, op sequence, retry count |
 | `op_kind`, `kind`, `result`, `mode`, `tier`, `provider`, `action_kind`, `view`, `aead_alg`, `sig_alg`, `storage`, `blobs` | enum string | structural, not content |
 | `n_ops`, `n_chunks`, `n_bytes`, `n_devices`, `n_docs`, `n_streams`, `n_imported`, `n_exported`, `n_retained`, `n_dropped`, `n_total`, `n_versions` | counters | |
@@ -169,6 +169,8 @@ never be user-authored content. Broad shapes:
 | `client_net` | IPv4 `/24` or IPv6 `/48` prefix | A client address truncated to the finest prefix §6.2 permits. Written only by the relay's rate-limit refusal, `srv.ratelimit.rejected`. |
 | `err_code`, `err_kind`, `retryable`, `cause` | error envelope | §5 |
 | `trace_id`, `span_id` | W3C trace and span ids, lowercase hex | The OpenTelemetry trace a record was written in (§4). Ids, not entities: carved out of the `_id` rule by name. |
+| `field` | registry field name | A field of an entity's schema (`title`, `state`), on `core.merge.conflict`; `unknown` for one this build does not declare. The name, never the value. |
+| `build`, `loc` | commit string, `file:line:column` | The build a binary passed to `sunrise_log::init`, and where a panic happened; written by the panic hook (`core.panic`, §10). |
 | `ev`, `message` | envelope | §3 |
 
 ### How this is enforced
@@ -311,7 +313,9 @@ walk.
 Implemented today: `sunrise-server` (startup, request lifecycle, auth outcome,
 sync session and SSE stream lifecycle, relay fan-out), `sunrise-storage` (migrations),
 `sunrise-core::sync_driver` + `sunrise-cli::livesync` (session lifecycle,
-backoff), and `sunrise-cli` (startup, dev pairing).
+backoff), `sunrise-cli` (startup, dev pairing), `sunrise-core`'s merge fold
+(concurrent field conflicts), `sunrise-core-bindings` (the Apple apps' startup
+line), and `sunrise-log` itself (a panic, from every binary that installs it).
 
 Deliberately not implemented, with reasons, in the catalogue's *Reserved*
 section: the `crypto` hot path, per-transaction storage events, per-keystroke UI
@@ -328,12 +332,15 @@ events, quota and push (no such features), and integrations (no provider).
 |---|---|---|
 | `stderr` | NDJSON | `sunrise-server`. `SUNRISE_LOG_FORMAT=pretty` switches to a human line — **dev builds only**; a release binary refuses the request and stays on NDJSON, because release output is something a pipeline parses. |
 | file | NDJSON | `sunrise-cli`. `$XDG_STATE_HOME/sunrise/log/sunrise-cli.ndjson`, defaulting to `~/.local/state/sunrise/log/`; override with `SUNRISE_LOG_FILE`. **A command-line client cannot log to either standard stream**: stdout is its contract (`sunrise export … \| jq` has to work) and stderr is where it talks to the human running it. If the file cannot be opened the CLI runs with no logging at all — falling back to stderr would trade a missing log for corrupted output. |
+| file | NDJSON | The macOS and iOS apps, through `sunrise-core-bindings`' `init_logging`, which each app calls first thing at launch with its log directory: `sunrise.ndjson` in `~/Library/Logs/Sunrise/` for the Release app and `~/Library/Logs/Sunrise Dev/` for a Debug build on a Mac (the app is not sandboxed, ADR-0031, so this is the user's own Library and Console.app lists it), and `Library/Logs/Sunrise/` (or `Sunrise Dev/`) inside the app's container on iOS. Help → Export Diagnostics… on the Mac, and Settings › About › Export diagnostics… on iOS, zip that directory with the build report and the vault's migration history. A file that cannot be opened leaves the app running with no log. |
 | capture | NDJSON | Tests (`sunrise_log::Capture`), so assertions are on the exact bytes a sink would receive. |
 
-**Rotation** is a size roll at 16 MiB (`max_bytes`) keeping one previous generation
-(`<name>.ndjson.1`), so a runaway loop costs at most `2 × max_bytes` plus one
-record per generation on disk (the record that crosses the cap is written whole before the
-roll) rather than a partition. Not gzipped, not time-based, no 14-day retention sweep — see the
+**Rotation** is a size roll at 16 MiB (`max_bytes`) keeping a fixed number of previous
+generations (`<name>.ndjson.1`, the newest, to `<name>.ndjson.<keep>`, shifted up one on each
+roll): one for the CLI, whose runs are short, and five for the apps, which run for weeks and whose
+log is read after the fact (`sunrise_log::writer::{DEFAULT_KEEP, APP_KEEP}`). A runaway loop
+costs at most `(keep + 1) × max_bytes` plus one record per generation on disk (the record that
+crosses the cap is written whole before the roll) rather than a partition. Not gzipped, not time-based, no 14-day retention sweep — see the
 throttling note in §9 for why the size cap is the part that had to exist.
 
 There is no `ring` or `remote` sink; [ADR-0010](../11-adr/0010-logging-strategy.md#what-we-give-up) records why they were removed.
@@ -366,9 +373,28 @@ Every binary installs the subscriber as its **first statement**, before
 anything that could want to log:
 
 ```rust
-sunrise_log::init_stderr()?;                       // sunrise-server
-let _ = sunrise_log::init_file("sunrise-cli");     // sunrise-cli
+sunrise_log::init_stderr(BUILD_COMMIT)?;                          // sunrise-server
+let _ = sunrise_log::init_file("sunrise-cli", stamp::DESCRIBE);   // sunrise-cli
 ```
+
+```swift
+AppLogging.start()   // macOS and iOS apps: init_logging(logDir, version, build, commit)
+```
+
+Each passes the commit it was built from (with `-dirty` for a modified tree),
+which the init functions hand to the **panic hook** they install: on a panic,
+anywhere in the process, it writes `core.panic` with the location, the
+message and that build string, and flushes the log file, before the previous
+hook runs and, in a release build (`panic = "abort"`), the process aborts. The
+string is passed in rather than stamped into `sunrise-log`, which every crate
+that logs depends on and which a stamp would rebuild on every commit.
+
+The Apple apps link the core as a static library with no Rust `main`, so their
+equivalent of the first statement is `init_logging`, called from each app's
+`init` before the session is built. It is idempotent: a second call does
+nothing and succeeds. It writes one `app.start` line with the app's version,
+build number and commit, the core's commit, `storage_v` and the protocol
+versions.
 
 Both assemble the same stack:
 
@@ -392,6 +418,12 @@ subscriber — which is why `init` goes first rather than being defended against
 Calling it twice returns `LogError::AlreadyInitialized`; `tracing` allows only
 one global dispatcher.
 
+A release build strips its symbols. The Apple xcframework's Rust code is built
+with line tables (`apple-xcframework`), so the app's dSYM, which
+`macos-install-release` keeps with the archive in
+`~/Library/Developer/Xcode/Archives/`, symbolicates a Rust frame of a crash
+report to a file and line.
+
 ---
 
 ## 11. Tests
@@ -404,5 +436,8 @@ one global dispatcher.
 | `crates/sunrise-server/src/api/observe.rs` (in-module) | Real requests through the real router, reached through the `pub(crate)` `api::testing::Client`: no `?access_token=`, no full entity ids, every field allowlisted. `the_query_string_never_reaches_the_log`, `an_opaque_path_segment_is_templated`, `request_records_carry_status_and_latency`, `every_server_field_survives_the_redaction_allowlist`. |
 | `crates/sunrise-server/tests/logging.rs` | The §6.3 MUST, over the *public* surface (`ServerState::new` + `sunrise_server::build_service`): `a_bearer_in_the_query_string_and_in_the_header_both_stay_out_of_the_log`, `a_signed_request_that_is_refused_logs_no_signature_bytes`, `the_request_records_carry_the_catalogued_shape`, `healthy_traffic_is_silent_at_info`, `the_refusal_records_survive_redaction_and_carry_their_cause`. |
 | `crates/sunrise-cli/tests/logging.rs` | Records reach the file destination and parse as NDJSON; the log directory is created on first run; relay URLs are reduced to a host. |
+| `crates/sunrise-log/tests/panic_hook.rs` | A panic on another thread writes `core.panic` with its location, message and build to the installed file; a second `init` leaves the first hook in force. |
+| `crates/sunrise-core-bindings/tests/init_logging.rs` | `init_logging` writes one `app.start` with every build field, and a second call is a no-op. |
+| `crates/sunrise-core/src/engine/tests/conflicts.rs` (`a_concurrent_field_conflict_is_logged_without_its_values`) | Both replicas of a concurrent field conflict log `core.merge.conflict` with the field and the winning side, and no value. |
 
 There is no per-package conformance triple or `log-conformance` target; [ADR-0010](../11-adr/0010-logging-strategy.md#what-we-give-up) records what replaced it.

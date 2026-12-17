@@ -26,6 +26,11 @@ pub static ALLOWED: &[&str] = &[
     "action_kind",
     "aead_alg",
     // --- versions / build identity ---
+    // The app's build number and commit as its Info.plist states them
+    // (`CFBundleVersion`, `SunriseCommit`), on `app.start`. Build metadata
+    // the app was compiled with, never anything a user wrote.
+    "app_build",
+    "app_commit",
     "app_v",
     "attachment_h",
     // --- counters, sizes, latencies ---
@@ -47,6 +52,10 @@ pub static ALLOWED: &[&str] = &[
     // `temporary` or `s3`. A closed set of literals, like `storage`.
     "blobs",
     "block_h",
+    // A build's commit and `-dirty` flag, as the binary passed it to
+    // `sunrise_log::init`; written by the panic hook (`core.panic`). A hash
+    // of the source tree, which no user wrote.
+    "build",
     "cause",
     // A client address truncated to its `/24` (IPv4) or `/48` (IPv6), the
     // finest §6.2 of logging.md permits. Written only by the relay's
@@ -65,6 +74,9 @@ pub static ALLOWED: &[&str] = &[
     // [`templatize_path`] is the fallback for any future caller that only has
     // a concrete path.
     "endpoint",
+    // Short hash of the entity a merge conflict is on (`core.merge.conflict`),
+    // whatever its kind, which `kind` names. Same form as `task_h`.
+    "entity_h",
     "epoch",
     // --- error envelope (logging.md §5) ---
     "err_code",
@@ -77,6 +89,10 @@ pub static ALLOWED: &[&str] = &[
     // own arrival stamp for an op batch. Both are the server's clock talking
     // about itself; neither is derived from anything a user typed.
     "expires_at_ms",
+    // A registry field name (`title`, `state`, `due`) on `core.merge.conflict`,
+    // or `unknown` for one this build does not declare. A schema name, never
+    // the field's value.
+    "field",
     "first_seen_ms",
     "from_v",
     // --- account-identity hashes on the transition chain ---
@@ -98,6 +114,9 @@ pub static ALLOWED: &[&str] = &[
     // `epoch` an incoming envelope names so a refusal says which two numbers
     // disagreed. A locally minted `u32` counter; nothing authored reaches it.
     "live_epoch",
+    // `file:line:column` of a panic, from the compiler's `Location`; written
+    // by the panic hook (`core.panic`). A source path, never data.
+    "loc",
     // `message` is tracing's name for the format-string body. It is
     // allowlisted because every event has one; keeping it free of plaintext
     // is the job of the `.expose()` CI gate, not of this list.

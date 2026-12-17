@@ -31,6 +31,8 @@ struct SunriseiOSApp: App {
     /// finishes: a refresh task or a silent push can launch the app with no
     /// window at all, and it has to sync *this* session's vault.
     init() {
+        // First, so everything after it can write to the log.
+        AppLogging.start()
         let session = SessionModel.standard()
         let surfaces = AppSurfaces(widgets: .appGroup())
         _session = State(initialValue: session)

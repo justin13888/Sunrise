@@ -3254,6 +3254,7 @@ dependencies = [
  "sunrise-domain",
  "sunrise-id",
  "sunrise-integrations",
+ "sunrise-log",
  "sunrise-pairing",
  "sunrise-relay-client",
  "sunrise-sync",
@@ -3261,6 +3262,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tracing",
  "uniffi",
  "zeroize",
 ]
