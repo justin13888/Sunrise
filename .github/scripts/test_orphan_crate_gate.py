@@ -6,7 +6,7 @@ Why this file exists
 
 The gate walks a dependency graph and prints a number —
 "N/M crates reachable from a shipping artifact" — which
-`docs/implementation/overview.md` sends a reader to. Nothing checked the walk. If an
+`mise run orphan-crates` prints. Nothing checked the walk. If an
 edge stopped being followed, or a root stopped being a root, the number
 would come out smaller and the gate would still print OK, because the only
 thing that turns the gate red is a crate the walk failed to reach, and a

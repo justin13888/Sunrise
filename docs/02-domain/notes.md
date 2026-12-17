@@ -27,8 +27,8 @@ Notes are rich-text bodies attached to a parent entity (Task, Stream, Block). No
 > different thing from a `Note`. The free-standing entity is not built;
 > [ADR-0020](../11-adr/0020-v1-must-demotions.md) §(c) took it out of the MUST
 > set while keeping notes-as-a-field a MUST, and kept the struct and the table
-> deliberately rather than deleting them. See also
-> [`../implementation/overview.md`](../implementation/overview.md).
+> deliberately rather than deleting them. See also the
+> [parity matrix's status audit](../07-clients/parity-matrix.md#status-audit).
 
 ## Why constrained rich text (not Markdown)
 

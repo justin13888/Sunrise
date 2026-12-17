@@ -212,8 +212,8 @@ that today would be paying for the roadmap, not the product.
 - **`docs/05-sync/crdt-design.md`, `docs/05-sync/conflict-resolution.md`, and the
   CRDT-mapping sections of `docs/02-domain/*.md` describe target state, not v1.**
   They stay as the design source of truth for the shapes above; they are not a
-  description of what runs today. `docs/implementation/overview.md` is the
-  authority on what is live.
+  description of what runs today. The parity matrix's status audit
+  is the authority on what is live.
 - ~~**A skewed device clock wins every conflict**, permanently, because
   `lww_wins` trusts the envelope's raw `ts_ms`.~~ **Fixed** by
   [ADR-0016](./0016-hlc-timestamps.md): the comparison key is now

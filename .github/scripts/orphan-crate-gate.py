@@ -30,6 +30,12 @@ someone turning the feature on; that is a different problem from a seam nothing
 names at all, and conflating them would make the gate argue about feature
 resolution, which is where determinism goes to die.
 
+Crate-level reachability is the floor, not the ceiling: it proves a crate is
+reachable from a *binary*, not that each capability inside it is reachable
+from a *user*. A seam method in a reachable crate can still have no caller.
+The per-capability record is the status audit in
+`docs/07-clients/parity-matrix.md`.
+
 Determinism
 -----------
 

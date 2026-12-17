@@ -33,7 +33,7 @@ Rationale:
 
 ## Consequences
 
-- Workspace-wide code migration from `chrono` to `jiff` (tracked in [`../implementation/overview.md`](../implementation/overview.md)).
+- Workspace-wide code migration from `chrono` to `jiff`.
 - `chrono` and `time` are removed from workspace dependencies when the migration lands.
 - SQLite storage stays epoch-ms integers; no on-disk change.
 - Op CBOR stays RFC 3339 strings — value-compatible, so the wire format is unaffected.
