@@ -104,11 +104,35 @@ impl Ctx<'_> {
     }
 }
 
+/// `sunrise snapshot create|verify <id>`, the two that need the vault open
+/// (`list` and `restore` are answered before it is opened).
+fn snapshot(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
+    match rest {
+        [verb] if verb == "create" => {
+            println!("{}", sunrise_cli::snapshots::create(ctx.core)?);
+            Ok(())
+        }
+        [verb, id] if verb == "verify" => {
+            let (lines, ok) = sunrise_cli::snapshots::verify(ctx.core, id)?;
+            if ok {
+                for line in lines {
+                    println!("{line}");
+                }
+                Ok(())
+            } else {
+                Err(lines.join("\n").into())
+            }
+        }
+        _ => Err(strings::snapshot::usage().into()),
+    }
+}
+
 /// Dispatch a subcommand against an open vault.
 pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdResult {
     match sub {
         "login" | "logout" | "whoami" | "bootstrap" => account::run(ctx, sub, rest).await,
         "devices" => devices::list(ctx).await,
+        "snapshot" => snapshot(ctx, rest),
         "device" => devices::device(ctx.core, rest).await,
         "identity" => devices::identity(ctx, rest).await,
         "share" => share::share(ctx, rest).await,

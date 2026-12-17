@@ -111,7 +111,7 @@ See [`logging.md`](./logging.md) for the record schema and grammar, and
 | `db.migrate.ok` | info | Schema at `to_v`. |
 | `db.migrate.failed` | error | A migration statement failed; `from_v`, `to_v`, `err_code`, `cause`. The one storage failure that leaves a user unable to open a vault at all. |
 | `db.migrate.refused` | error | The vault predates the `BASELINE_STORAGE_V = 13` baseline (ADR-0018) and cannot be upgraded; `from_v`, `to_v`, `err_code`. Terminal: the remedy is a fresh vault. |
-| `db.backup.ok` | info | The vault was copied to `<vault>.pre-v<from_v>.bak` before a migration, `from_v` set; or to `<vault>.pre-rebuild.bak` before a projection rebuild, with no fields. |
+| `db.backup.ok` | info | The vault was copied before a migration, `from_v` set: the account vault as a `pre-migration` snapshot in `snapshots/`, a shared replica to `<vault>.pre-v<from_v>.bak`; or to `<vault>.pre-rebuild.bak` before a projection rebuild, with no fields. |
 | `db.backup.failed` | error | The copy a migration or a rebuild runs under could not be written, so neither ran; `err_code` (`STORAGE_BACKUP_FAILED`), `cause`, and `from_v` for a migration's. The vault stays as it was. |
 | `db.backup.remove_failed` | warn | A pre-migration or pre-rebuild copy could not be deleted after the vault proved usable; `cause`. Costs disk only; the next open retries. |
 | `db.backup.restored` | info | A copy beside the vault was put back in its place (`Db::restore_backup`); the vault it replaced was moved aside, not deleted. |
@@ -119,6 +119,13 @@ See [`logging.md`](./logging.md) for the record schema and grammar, and
 | `db.auto_vacuum.convert` | info | A vault created before `auto_vacuum` was set in the right order reported it off, and the open is rewriting it once with a `VACUUM` so freed pages can be returned to the filesystem ([`local-database.md`](../04-storage/local-database.md) §Vacuum / maintenance). |
 | `db.auto_vacuum.convert_failed` | warn | That rewrite failed, most likely for want of disk; `cause`. The vault opens as it was, its freed pages stay on the free list, and the next open tries again. |
 | `db.integrity.failed` | error | `PRAGMA quick_check`, or SQLCipher's page check after a page would not read, found the vault file damaged. On the check before a migration, the open is refused and nothing is migrated; `err_code`. |
+| `db.snapshot.ok` | info | A snapshot of the vault was written to `snapshots/` with its chunks and sidecar ([`snapshots.md`](../04-storage/snapshots.md)); `kind` (`daily`, `manual`, `pre-migration`), `n_bytes`, `n_chunks`. |
+| `db.snapshot.failed` | warn | A daily or manual snapshot could not be written; `kind`, `cause`. Nothing half-written is listed. A pre-migration one that fails is `db.backup.failed`. |
+| `db.snapshot.verified` | info | A snapshot passed `quick_check`, the page check and its SHA-256; `n_bytes`. |
+| `db.snapshot.verify_failed` | warn | A snapshot failed one of those checks. What failed goes to the caller, not the log. |
+| `db.snapshot.migrated_copy` | info | A snapshot older than this build was opened read-only through a migrated temporary copy; `from_v`, `to_v`. The snapshot itself is not written. |
+| `db.snapshot.pruned` | info | Retention deleted snapshots it no longer keeps; `n_dropped`. Only `snapshots/` is touched. |
+| `db.snapshot.prune_failed` | warn | A pruned snapshot's file could not be deleted; `cause`. Costs disk only; the next prune retries. |
 
 ### `sync` — `sunrise-core::sync_driver`, `sunrise-cli::livesync`
 
@@ -276,6 +283,9 @@ them until code uses them.
 | `core.repair.done` | info | A repair rebuilt the projection of a damaged vault from its op log and the vault passed its integrity check (`Core::open_repairing`, [#441](https://github.com/justin13888/Sunrise/issues/441)); `n_ops` (the entity ops refolded). |
 | `core.rebuild.on_open_failed` | warn | The rebuild at open failed and was rolled back; `cause`. The vault opens on the projection it had, and the next open tries again. |
 | `core.rebuild.op_skipped` | warn | A rebuild left out an applied `Patch` that this build's registry would park or reject, the way the receive path would; `reason` (`park` or `invalid`), `stream_h`, `sender_h`, `seq`. Only an op an older build applied under different rules reaches it. |
+| `core.snapshot.failed` | warn | The daily snapshot at open or on the sync driver's tick was not taken; `cause`. The open goes on, and the next tick retries ([`snapshots.md`](../04-storage/snapshots.md)). |
+| `core.snapshot.restored` | info | A snapshot was put back in the closed vault's place (`Core::restore_snapshot`); the vault it replaced was moved aside, not deleted. |
+| `core.snapshot.opened_read_only` | info | A snapshot was opened as a read-only view (`Core::open_snapshot`); `storage_v` (the snapshot's). The view takes no lock and refuses every write. |
 | `core.search.index_built` | info | Both search indexes were written from the entity rows, because `search_meta` had no record of them in this build's layout: the first open after migration 0040 ([ADR-0052](../11-adr/0052-search-v2.md)); `n_docs` (entities indexed), `mode` (`stemmed` or `unstemmed`, the word index's tokenizer). |
 | `core.search.index_failed` | warn | Writing the search indexes at open failed and was rolled back; `cause`. The vault opens, search answers from what the indexes hold, and the next open tries again. |
 | `core.search.reindex_started` | info | The content language changed, and the word index is being re-tokenized in the background into a shadow index; `mode` (the tokenizer it is building). Search answers from the old index until the swap. |

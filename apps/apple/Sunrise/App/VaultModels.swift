@@ -34,6 +34,8 @@ final class VaultModels {
     /// This device's attachment cache and the network gate (ADR-0053 §5–§6),
     /// for Settings → Storage.
     let storage: AttachmentCacheModel
+    /// The vault's snapshots, for Settings → Data.
+    let snapshots: SnapshotsModel
 
     /// Per-device and vault-independent, so they are built here too rather
     /// than by each shell: settings, the sync banner and the saved-view list
@@ -69,6 +71,7 @@ final class VaultModels {
         undo = UndoModel(bridge: bridge)
         devices = DeviceListModel(bridge: bridge)
         storage = AttachmentCacheModel(bridge: bridge)
+        snapshots = SnapshotsModel(bridge: bridge)
     }
 }
 

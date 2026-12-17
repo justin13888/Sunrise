@@ -17,6 +17,12 @@ workspace = true
 # SQLite's backup API, which the bundled SQLCipher already compiles in.
 rusqlite = { workspace = true, features = ["backup"] }
 thiserror = { workspace = true }
+# A snapshot's sidecar (`snapshot.rs`).
+serde = { workspace = true }
+serde_json = { workspace = true }
+# A snapshot's digest is SHA-256 so `shasum -a 256` checks it without
+# Sunrise; protocol hashing stays BLAKE3 (ADR-0004).
+sha2 = { workspace = true }
 tracing = { workspace = true }
 sunrise-cbor = { workspace = true }
 sunrise-crypto = { workspace = true }

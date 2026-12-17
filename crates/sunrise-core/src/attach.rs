@@ -231,6 +231,7 @@ impl Core {
         preview: AttachPreview,
     ) -> Result<Attachment, AttachError> {
         self.ensure_open()?;
+        self.ensure_writable()?;
         let size_bytes = bytes.len() as u64;
         if bytes.is_empty() {
             return Err(AttachError::Empty);
@@ -248,7 +249,7 @@ impl Core {
         self.rng().fill_bytes(&mut blob_id);
 
         let chunk_count = chunk_count_for(size_bytes);
-        let store = BlobStore::new(self.vault_dir())?;
+        let store = self.blob_store()?;
         // The ciphertext hash accumulates here and nowhere else. It is the only
         // name the relay knows this blob by, and this loop is the one moment
         // every sealed chunk exists: recomputing it later would mean reading
@@ -356,7 +357,7 @@ impl Core {
         let Some(thumb) = att.thumbnail() else {
             return Ok(None);
         };
-        let store = BlobStore::new(self.vault_dir())?;
+        let store = self.blob_store()?;
         let sealed = store
             .get_chunk(&thumb.blob_id, 0)?
             .ok_or(AttachError::BytesNotHere { id })?;
@@ -381,7 +382,7 @@ impl Core {
     pub async fn attachment_bytes(&self, id: EntityRef) -> Result<Vec<u8>, AttachError> {
         self.ensure_open()?;
         let att = self.attachment_row(id).await?;
-        let store = BlobStore::new(self.vault_dir())?;
+        let store = self.blob_store()?;
         if !store.has_all(&att.blob_id, att.chunk_count)? {
             return Err(AttachError::BytesNotHere { id });
         }
@@ -415,7 +416,7 @@ impl Core {
     /// A blob-store read error.
     pub fn attachment_is_local(&self, att: &Attachment) -> Result<bool, AttachError> {
         self.ensure_open()?;
-        let store = BlobStore::new(self.vault_dir())?;
+        let store = self.blob_store()?;
         Ok(store.has_all(&att.blob_id, att.chunk_count)?)
     }
 

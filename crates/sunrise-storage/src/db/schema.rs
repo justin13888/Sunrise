@@ -48,6 +48,18 @@ pub struct MigrationRecord {
     pub commit: String,
 }
 
+/// Where [`Db::ensure_schema`] keeps the copy it takes before a migration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreMigrationCopy {
+    /// `<vault>.pre-v<from>.bak` beside the file, deleted by the next open
+    /// that finds it current: a shared replica's, or a tool's.
+    Beside,
+    /// A [`crate::SnapshotKind::PreMigration`] snapshot in
+    /// `<vault dir>/snapshots/`, which no open deletes and retention prunes
+    /// after 90 days: the account vault's ([`Db::open_vault`]).
+    Snapshot,
+}
+
 /// What [`Db::ensure_schema`] found, and the copy it took.
 #[derive(Debug)]
 pub(crate) enum Schema {
@@ -121,12 +133,14 @@ impl Db {
     /// current open keeps the copies beside it, among them the one the repair
     /// has just taken.
     ///
-    /// `stamp` is what the migrations it runs record in `schema_history`.
+    /// `stamp` is what the migrations it runs record in `schema_history`,
+    /// and `copy` where the pre-migration copy goes.
     pub(crate) fn ensure_schema(
         conn: &mut Connection,
         vault: Option<&Path>,
         repairing: bool,
         stamp: MigrationStamp<'_>,
+        copy: PreMigrationCopy,
     ) -> Result<Schema, DbError> {
         // Detect existing schema by probing for `schema_meta`.
         let exists: i64 = conn
@@ -178,12 +192,15 @@ impl Db {
             }
             // No backup, no migration: a copy that cannot be made returns
             // here with the vault still at `db_v`.
-            let taken = match vault {
-                Some(vault) => {
+            let taken = match (vault, copy) {
+                (Some(vault), PreMigrationCopy::Beside) => {
                     Self::back_up(conn, vault, db_v)?;
                     Some(Self::backup_path(vault, db_v))
                 }
-                None => None,
+                (Some(vault), PreMigrationCopy::Snapshot) => {
+                    Some(Self::back_up_as_snapshot(conn, vault, db_v, stamp)?)
+                }
+                (None, _) => None,
             };
             Self::run_migrations(conn, db_v, binary_v, "upgrade", stamp)?;
             Self::quick_check(conn, vault.is_some())?;
@@ -191,9 +208,11 @@ impl Db {
         }
         // Current, and the caller's `quick_check` passed: this is the open
         // that proves a migrated or rebuilt vault usable, so its copies have
-        // done their job.
+        // done their job. A pre-migration snapshot is not one of them: it is
+        // kept for retention to prune, and so is a `.pre-v<n>.bak` an older
+        // build left beside an account vault.
         if let Some(vault) = vault.filter(|_| !repairing) {
-            Self::remove_backups(vault);
+            Self::remove_backups(vault, copy == PreMigrationCopy::Beside);
         }
         Ok(Schema::Current)
     }

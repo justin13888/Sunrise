@@ -2869,6 +2869,57 @@ enum L10n {
         static var clearMessage: String { L10n.tr("apple.storage.clear_message") }
     }
 
+    enum Snapshots {
+        /// Data
+        static var title: String { L10n.tr("apple.snapshots.title") }
+        /// Last snapshot
+        static var last: String { L10n.tr("apple.snapshots.last") }
+        /// None yet
+        static var never: String { L10n.tr("apple.snapshots.never") }
+        /// Snapshot now
+        static var snapshotNow: String { L10n.tr("apple.snapshots.snapshot_now") }
+        /// Taking a snapshot…
+        static var taking: String { L10n.tr("apple.snapshots.taking") }
+        /// Sunrise keeps an encrypted copy of this vault every day: the last 7 days, 4 weeks and 6 months, every copy taken before an upgrade for 90 days, and every one you take here. Each can be checked, and opened read-only.
+        static var hint: String { L10n.tr("apple.snapshots.hint") }
+        /// {kind} · {size}
+        static func rowDetail(kind: String, size: String) -> String {
+            L10n.tr("apple.snapshots.row_detail", kind, size)
+        }
+        /// Daily
+        static var kindDaily: String { L10n.tr("apple.snapshots.kind_daily") }
+        /// Taken by you
+        static var kindManual: String { L10n.tr("apple.snapshots.kind_manual") }
+        /// Before an upgrade
+        static var kindPreMigration: String { L10n.tr("apple.snapshots.kind_pre_migration") }
+        /// Snapshots ({count})
+        static func list(count: String) -> String {
+            L10n.tr("apple.snapshots.list", count)
+        }
+        /// Verify
+        static var verify: String { L10n.tr("apple.snapshots.verify") }
+        /// Checking…
+        static var verifying: String { L10n.tr("apple.snapshots.verifying") }
+        /// Verified: this copy is intact.
+        static var sound: String { L10n.tr("apple.snapshots.sound") }
+        /// This copy is damaged: {problems}
+        static func damaged(problems: String) -> String {
+            L10n.tr("apple.snapshots.damaged", problems)
+        }
+        /// Open read-only…
+        static var `open`: String { L10n.tr("apple.snapshots.open") }
+        /// Snapshot of {date}
+        static func windowTitle(date: String) -> String {
+            L10n.tr("apple.snapshots.window_title", date)
+        }
+        /// Read-only: a copy of your vault. Nothing here can be changed.
+        static var readOnlyBanner: String { L10n.tr("apple.snapshots.read_only_banner") }
+        /// Opening the snapshot…
+        static var opening: String { L10n.tr("apple.snapshots.opening") }
+        /// No tasks
+        static var noTasks: String { L10n.tr("apple.snapshots.no_tasks") }
+    }
+
     enum About {
         /// About
         static var title: String { L10n.tr("apple.about.title") }

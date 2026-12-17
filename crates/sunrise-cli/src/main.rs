@@ -139,6 +139,78 @@ fn vaults() {
     }
 }
 
+/// `sunrise --snapshot <id> <sub> …`: run `sub` against the read-only view
+/// of the snapshot `id` (`Core::open_snapshot`). Nothing is locked, migrated
+/// or synced, and the vault may be open elsewhere meanwhile. A subcommand
+/// that would write is refused, here for those that touch files or the
+/// network and by the view for the rest.
+async fn run_on_snapshot(
+    global: &sunrise_cli::args::Global,
+    id: &str,
+    sub: &str,
+    rest: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if sunrise_cli::snapshots::refused_on_snapshot(sub, rest) {
+        return Err(strings::snapshot::refused(sub).into());
+    }
+    let dir = vault_dir();
+    // Before the root is resolved, which mints one for a directory with no
+    // vault.
+    if !sunrise_core::Core::list_snapshots(&dir)
+        .iter()
+        .any(|s| s.id == id)
+    {
+        return Err(sunrise_core::DbError::NoSuchSnapshot { id: id.to_owned() }.into());
+    }
+    let env_zone = std::env::var(zone::ENV_TZ).ok();
+    let chosen = zone::choose(
+        global.tz.as_deref(),
+        env_zone.as_deref(),
+        zone::stored(&dir).as_deref(),
+    )?;
+    let root = vault::resolve(&dir, &SystemRng)?;
+    let cfg = sunrise_core::CoreConfig::production(dir.clone(), env!("CARGO_PKG_VERSION"))
+        .with_build_commit(sunrise_cli::stamp::DESCRIBE);
+    let core = std::sync::Arc::new(
+        sunrise_core::Core::open_snapshot(
+            cfg,
+            sunrise_core::Unlock::DevicePaired {
+                root: sunrise_crypto::keys::VaultRootKey::from_bytes(root),
+                paired: None,
+            },
+            id,
+        )
+        .await?,
+    );
+    #[allow(clippy::print_stderr)]
+    {
+        eprintln!("{}", strings::snapshot::viewing(id));
+    }
+    let zone_source = match &chosen {
+        Some(c) => {
+            core.on_time_zone_changed(&c.name)
+                .map_err(|_| zone::ZoneError::Unknown {
+                    name: c.name.clone(),
+                    from: c.source,
+                })?;
+            c.source
+        }
+        None => zone::ZoneSource::System,
+    };
+    let ctx = cmd::Ctx {
+        core: &core,
+        shared: &core,
+        vault_dir: &dir,
+        history: undo_file::load(&dir, &root).history,
+        dirty: std::cell::Cell::new(false),
+        json: global.json,
+        zone_source: std::cell::Cell::new(zone_source),
+    };
+    let result = cmd::dispatch(&ctx, sub, rest).await;
+    core.shutdown().await;
+    result
+}
+
 /// Dispatch a subcommand. Returns `Ok` on success; the process exit code
 /// is non-zero only on a real failure, so scripts can branch on it.
 async fn run(
@@ -164,6 +236,41 @@ async fn run(
         // `UserDefaults` rather than in the vault.
         "vaults" => {
             vaults();
+            return Ok(());
+        }
+        // `--snapshot <id>`: every other subcommand runs against the
+        // snapshot's read-only view instead of the vault, which is not
+        // opened, locked or synced.
+        _ if global.snapshot.is_some() => {
+            let id = global.snapshot.as_deref().unwrap_or_default();
+            return run_on_snapshot(global, id, sub, rest).await;
+        }
+        // Answered with the vault closed: `restore` needs it closed, and
+        // `list` is for a vault that will not open too.
+        "snapshot" if rest.first().is_some_and(|v| v == "list") => {
+            if rest.len() != 1 {
+                return Err(strings::snapshot::usage().into());
+            }
+            let lines = sunrise_cli::snapshots::list(&vault_dir());
+            if lines.is_empty() {
+                #[allow(clippy::print_stderr)]
+                {
+                    eprintln!("{}", strings::snapshot::none());
+                }
+            }
+            for line in lines {
+                println!("{line}");
+            }
+            return Ok(());
+        }
+        "snapshot" if rest.first().is_some_and(|v| v == "restore") => {
+            let [_, id] = rest else {
+                return Err(strings::snapshot::usage().into());
+            };
+            println!(
+                "{}",
+                sunrise_cli::snapshots::restore(&vault_dir(), env!("CARGO_PKG_VERSION"), id)?
+            );
             return Ok(());
         }
         // Dispatched **before** the open, and that is not an optimisation.

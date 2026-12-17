@@ -314,7 +314,9 @@ The choice of AES here is a deliberate divergence from XChaCha20-Poly1305 used e
 
 ## Backups
 
-The vault DB is suitable for binary backup (file copy while not actively writing). Encrypted at rest, so backups carry no plaintext. UI offers "create backup" that performs a checkpoint and copies the DB to a user-chosen location.
+Sunrise keeps its own copies of the vault as **snapshots** in `<vault>/snapshots/`: one a day automatically, one before every migration, and one whenever the user asks (Settings → Data → **Snapshot now**, or `sunrise snapshot create`). Each is a whole vault written with `VACUUM INTO` under the vault's own SQLCipher key, so it carries no plaintext, with a JSON sidecar holding its SHA-256. They can be verified, opened read-only and restored; retention and the details are in [`snapshots.md`](./snapshots.md).
+
+A copy kept off the machine is still the user's to make: copy a snapshot's `.db` (and its `.json`) anywhere, and check it there with `shasum -a 256`. Copying `vault.db` itself is safe only while nothing has the vault open, because its `-wal` holds writes not yet in the file.
 
 ## Vacuum / maintenance
 

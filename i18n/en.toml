@@ -2045,6 +2045,47 @@ clear_title = "Clear {size} of attachments?"
 # The confirmation dialog's message.
 clear_message = "They download again when you open them. Thumbnails and files not yet uploaded from this device stay."
 
+[apple.snapshots]
+# Settings: the heading of the section about the vault's snapshots, the
+# encrypted copies of it Sunrise keeps.
+title = "Data"
+# The row saying when the newest snapshot was taken.
+last = "Last snapshot"
+# That row's value when there is none yet.
+never = "None yet"
+# The button that takes a snapshot now.
+snapshot_now = "Snapshot now"
+# Replaces that button's title while the snapshot is being written.
+taking = "Taking a snapshot…"
+# Under the button.
+hint = "Sunrise keeps an encrypted copy of this vault every day: the last 7 days, 4 weeks and 6 months, every copy taken before an upgrade for 90 days, and every one you take here. Each can be checked, and opened read-only."
+# A snapshot row's second line: why it was taken ({kind}) and its size ({size}, "4 MB").
+row_detail = "{kind} · {size}"
+# The kinds of snapshot.
+kind_daily = "Daily"
+kind_manual = "Taken by you"
+kind_pre_migration = "Before an upgrade"
+# The folded list of every snapshot kept. {count} is how many.
+list = "Snapshots ({count})"
+# The button that checks one snapshot.
+verify = "Verify"
+# While it is being checked.
+verifying = "Checking…"
+# Under a snapshot that passed.
+sound = "Verified: this copy is intact."
+# Under one that failed. {problems} is the core's list of what is wrong.
+damaged = "This copy is damaged: {problems}"
+# The button that opens a snapshot in a read-only window.
+open = "Open read-only…"
+# The read-only window's title. {date} is when the snapshot was taken.
+window_title = "Snapshot of {date}"
+# The banner across the top of that window.
+read_only_banner = "Read-only: a copy of your vault. Nothing here can be changed."
+# While the window opens the snapshot.
+opening = "Opening the snapshot…"
+# A Stream with no tasks in the snapshot.
+no_tasks = "No tasks"
+
 [apple.about]
 # Settings: the heading of the last section, which says which build this is.
 title = "About"
@@ -2733,6 +2774,12 @@ USAGE:
     sunrise backups [restore <file>]
                                  the copies of this vault kept beside it, or
                                  put one back in its place
+    sunrise snapshot create|list|verify <id>|restore <id>
+                                 take a snapshot of this vault now, list its
+                                 snapshots, check one, or put one back
+    sunrise --snapshot <id> <command>
+                                 run a read-only command (today, show,
+                                 export all, …) against a snapshot
     sunrise help                 show this message
 
 CAPTURE SYNTAX:
@@ -3514,6 +3561,32 @@ pre_migration = "taken before an upgrade from storage version {version}"
 restored = "restored {copy}; the vault it replaced was moved to {aside}"
 # As `restored`, when there was no vault file to replace.
 restored_alone = "restored {copy}"
+
+[cli.snapshot]
+usage = "usage: snapshot create|list|verify <id>|restore <id>"
+# stderr, when `sunrise snapshot list` has nothing to list.
+none = "this vault has no snapshots yet"
+# stdout, after `sunrise snapshot create`. {id} is the new snapshot's id.
+created = "took snapshot {id}"
+# stdout, after `sunrise snapshot verify` passed. {sha256} is the file's
+# SHA-256, which `shasum -a 256` prints too.
+verified = "{id} is sound: its pages check out and its SHA-256 matches its sidecar ({sha256})"
+# The first line of a failed `sunrise snapshot verify`, before one line per
+# problem found.
+failed = "{id} failed verification:"
+# stdout, after `sunrise snapshot restore`. {aside} is where the vault it
+# replaced was moved, which is kept.
+restored = "restored snapshot {id}; the vault it replaced was moved to {aside}"
+# As `restored`, when there was no vault file to replace.
+restored_alone = "restored snapshot {id}"
+# `sunrise --snapshot <id> <command>` for a command that would write, sync or
+# touch files beside the vault. {command} is the subcommand typed.
+refused = "{command} cannot run against a snapshot, which is read-only; run it without --snapshot"
+# A `--snapshot` with no id after it.
+flag_needs_id = "--snapshot needs a snapshot id (see `sunrise snapshot list`)"
+# stderr, first line of a command run against a snapshot. {id} is the
+# snapshot.
+viewing = "reading snapshot {id}, read-only"
 
 [cli.open]
 # stderr, under `error: …` when the vault would not open, before one line per

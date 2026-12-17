@@ -84,7 +84,6 @@ use crate::engine::read_attachment;
 use crate::events::{AttachmentFetch, AttachmentFetchOutcome, AttachmentFetchState};
 use sunrise_domain::Attachment;
 use sunrise_id::EntityRef;
-use sunrise_storage::BlobStore;
 use sunrise_sync::{Transport, TransportError};
 
 /// How many times one requested fetch may fail before the request is parked as
@@ -250,6 +249,7 @@ impl Core {
     /// ends without bytes.
     pub async fn fetch_attachment(&self, id: EntityRef) -> Result<(), AttachError> {
         self.ensure_open()?;
+        self.ensure_writable()?;
         let att = self.attachment_row(id).await?;
         if self.attachment_is_local(&att)? {
             // Nothing to ask for. Clearing any stale row here rather than
@@ -493,7 +493,7 @@ impl Core {
             rows
         };
 
-        let store = BlobStore::new(self.vault_dir()).map_err(CoreError::from)?;
+        let store = self.blob_store().map_err(CoreError::from)?;
         let mut out = Vec::new();
         for att in candidates {
             if att.deleted || !att.is_fetchable() {
@@ -581,7 +581,7 @@ impl Core {
     /// # Errors
     /// Blob store failures.
     pub(crate) fn discard_partial_blob(&self, att: &Attachment) -> Result<bool, CoreError> {
-        let store = BlobStore::new(self.vault_dir()).map_err(CoreError::from)?;
+        let store = self.blob_store().map_err(CoreError::from)?;
         if store
             .has_all(&att.blob_id, att.chunk_count)
             .map_err(CoreError::from)?
@@ -802,6 +802,7 @@ mod tests {
     use crate::unlock::Unlock;
     use std::sync::Arc;
     use sunrise_crypto::keys::VaultRootKey;
+    use sunrise_storage::BlobStore;
 
     /// Attach `bytes` and then take the chunks away, which is exactly the state
     /// a replica that received the metadata op and not the ciphertext is in.

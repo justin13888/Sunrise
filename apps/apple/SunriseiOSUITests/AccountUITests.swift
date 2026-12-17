@@ -199,9 +199,11 @@ extension SunriseUITestCase {
     ///
     /// The row is exposed as a switch whose centre is its label, and pressing
     /// the label of a form toggle does nothing on iOS; the nested switch is
-    /// the control itself.
+    /// the control itself. The row can be hittable while its switch is still
+    /// under the sheet's bottom edge, so the form scrolls until the switch is.
     func flip(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let control = toggle.switches.firstMatch
+        if control.exists { reveal(control, named: "the toggle's switch", file: file, line: line) }
         activate(
             control.exists ? control : toggle,
             named: "the toggle's switch",

@@ -61,6 +61,19 @@ struct SunriseApp: App {
                 #endif
         }
         .defaultSize(width: 1000, height: 700)
+
+        // A snapshot opened read-only from Settings → Data, one window per
+        // snapshot, over a core that locks, syncs and writes nothing.
+        WindowGroup(for: SnapshotWindowRequest.self) { $request in
+            if let request {
+                SnapshotBrowserView(
+                    request: request,
+                    model: SnapshotBrowserModel { [session] in try await session.openSnapshot(request.id) }
+                )
+                .frame(minWidth: 640, minHeight: 420)
+            }
+        }
+        .defaultSize(width: 820, height: 560)
         .commands {
             // The menu bar is where `docs/08-features/keyboard.md`'s
             // application-scope bindings live. Not decoration: the

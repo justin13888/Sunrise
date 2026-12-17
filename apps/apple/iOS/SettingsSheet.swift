@@ -16,6 +16,7 @@ extension VaultTabs {
         let keys: KeyboardPreferences
         let deviceID: String
         @Binding var isPresented: Bool
+        @State private var viewing: SnapshotWindowRequest?
 
         var body: some View {
             NavigationStack {
@@ -32,13 +33,31 @@ extension VaultTabs {
                     session: session,
                     devices: models.devices,
                     storage: models.storage,
-                    reminders: surfaces.reminders
+                    reminders: surfaces.reminders,
+                    snapshots: SnapshotSettings(model: models.snapshots) {
+                        viewing = SnapshotWindowRequest($0)
+                    }
                 )
                 .navigationTitle(L10n.Settings.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(L10n.Action.done) { isPresented = false }
+                    }
+                }
+                .sheet(item: $viewing) { request in
+                    NavigationStack {
+                        SnapshotBrowserView(
+                            request: request,
+                            model: SnapshotBrowserModel { [session] in
+                                try await session.openSnapshot(request.id)
+                            }
+                        )
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(L10n.Action.done) { viewing = nil }
+                            }
+                        }
                     }
                 }
             }

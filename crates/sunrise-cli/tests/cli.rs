@@ -1844,3 +1844,77 @@ async fn attachments_are_listed_and_fetched_by_the_cli() {
         "a download with no relay must say so rather than wait: {why}"
     );
 }
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+/// `sunrise snapshot` end to end: the open takes the daily snapshot, `create`
+/// takes a manual one, `list` shows both, `verify` passes, `--snapshot <id>`
+/// reads the snapshot and refuses a write, and `restore` puts it back with
+/// the vault it replaces moved aside.
+#[test]
+fn snapshots_are_created_listed_verified_read_and_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(run(dir.path(), &["capture", "Before the snapshot"])
+        .status
+        .success());
+    let daily = stdout(&run(dir.path(), &["snapshot", "list"]));
+    assert_eq!(daily.lines().count(), 1, "{daily:?}");
+    assert!(daily.contains("  daily  "), "{daily:?}");
+
+    let out = run(dir.path(), &["snapshot", "create"]);
+    assert!(out.status.success(), "{out:?}");
+    let id = stdout(&out)
+        .trim()
+        .strip_prefix("took snapshot ")
+        .expect("create names the snapshot")
+        .to_owned();
+    assert!(id.ends_with("-manual"), "{id}");
+    assert!(run(dir.path(), &["capture", "After the snapshot"])
+        .status
+        .success());
+
+    let list = stdout(&run(dir.path(), &["snapshot", "list"]));
+    let line = list
+        .lines()
+        .find(|l| l.starts_with(&id))
+        .unwrap_or_else(|| panic!("{id} not in {list:?}"));
+    assert!(line.contains("  manual  "), "{line}");
+    let sha = line.rsplit("sha256=").next().unwrap();
+    assert_eq!(sha.len(), 64);
+
+    let verified = run(dir.path(), &["snapshot", "verify", &id]);
+    assert!(verified.status.success(), "{verified:?}");
+    assert!(stdout(&verified).contains(sha), "{verified:?}");
+    assert!(!run(dir.path(), &["snapshot", "verify", "no-such-id"])
+        .status
+        .success());
+
+    // The read-only view: what the vault held then, and no writes.
+    let inbox = run(dir.path(), &["--snapshot", &id, "inbox"]);
+    assert!(inbox.status.success(), "{inbox:?}");
+    assert!(stdout(&inbox).contains("Before the snapshot"), "{inbox:?}");
+    assert!(!stdout(&inbox).contains("After the snapshot"), "{inbox:?}");
+    assert!(stderr(&inbox).contains("read-only"), "{inbox:?}");
+    let write = run(dir.path(), &["--snapshot", &id, "capture", "Refused"]);
+    assert!(!write.status.success(), "{write:?}");
+    assert!(stderr(&write).contains("read-only"), "{write:?}");
+    let sync = run(dir.path(), &["--snapshot", &id, "sync", "--once"]);
+    assert!(!sync.status.success());
+    assert!(stderr(&sync).contains("read-only"), "{sync:?}");
+    assert!(!stdout(&run(dir.path(), &["inbox"])).contains("Refused"));
+
+    // Restore: the vault goes back, the one it replaced is kept.
+    let restored = run(dir.path(), &["snapshot", "restore", &id]);
+    assert!(restored.status.success(), "{restored:?}");
+    assert!(
+        stdout(&restored).contains("vault.db.replaced-1"),
+        "{restored:?}"
+    );
+    assert!(dir.path().join("vault.db.replaced-1").exists());
+    let inbox = stdout(&run(dir.path(), &["inbox"]));
+    assert!(inbox.contains("Before the snapshot"), "{inbox:?}");
+    assert!(!inbox.contains("After the snapshot"), "{inbox:?}");
+    assert!(stdout(&run(dir.path(), &["snapshot", "list"])).contains(&id));
+}

@@ -152,7 +152,7 @@ struct VaultWindow: View {
                     devices: models.devices,
                     storage: models.storage,
                     daySchedule: daySchedule,
-                    reminders: surfaces.reminders
+                    reminders: surfaces.reminders, snapshots: SnapshotSettings(model: models.snapshots)
                 )
                 Button(L10n.Action.done) { showingSettings = false }
                     .keyboardShortcut(.defaultAction)
