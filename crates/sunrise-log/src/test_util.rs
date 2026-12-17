@@ -19,7 +19,7 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Dispatch, Event, Metadata, Subscriber};
 
-use crate::init::pin_interest_cache;
+use crate::interest_pin::pin_interest_cache;
 
 /// Reads the `ev` field of one event and ignores every other field.
 struct EvVisitor(Option<String>);
@@ -77,7 +77,7 @@ impl Subscriber for EvCapture {
 /// tests in one binary cannot hear each other.
 ///
 /// The interest-cache pin is registered first, for the reason documented on
-/// `init::pin_interest_cache`: without it, a callsite a neighbouring test
+/// `interest_pin::pin_interest_cache`: without it, a callsite a neighbouring test
 /// thread reached first can be cached as `never`, and this capture would come
 /// back empty. `tests/events_emitted_by.rs` is that shape, run
 /// deterministically.

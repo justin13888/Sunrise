@@ -58,6 +58,7 @@
 pub mod event;
 pub mod field;
 pub mod init;
+mod interest_pin;
 pub mod panic;
 pub mod plain;
 pub mod proto;

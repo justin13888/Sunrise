@@ -90,9 +90,9 @@ fn the_interest_cache_workaround_is_still_needed() {
          \n\
          Check tracing-core {locked}'s `src/callsite.rs`. If `Rebuilder::JustOne` \
          is gone — or its `for_each` no longer calls `dispatcher::get_default` — \
-         the defect is fixed upstream: delete `pin_interest_cache`, the `Inert` \
-         subscriber and its `INTEREST_PIN` from `crates/sunrise-log/src/init.rs` \
-         and its one caller in `crates/sunrise-log/src/test_util.rs`, delete \
+         the defect is fixed upstream: delete `crates/sunrise-log/src/interest_pin.rs` \
+         (`pin_interest_cache`, the `Inert` subscriber and its `INTEREST_PIN`) \
+         and its callers in `init.rs` and `test_util.rs`, delete \
          `crates/sunrise-log/tests/interest_cache.rs` and \
          `crates/sunrise-log/tests/events_emitted_by.rs`, and delete this file. \
          No other crate carries a copy: their tests capture through \

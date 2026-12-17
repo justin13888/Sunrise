@@ -3,7 +3,7 @@
 //!
 //! The same defect `tests/interest_cache.rs` pins for `build_subscriber`, run
 //! against the test-only capture other crates call: without the pin in
-//! `init::pin_interest_cache`, the racing thread caches `Interest::never()` for
+//! `interest_pin::pin_interest_cache`, the racing thread caches `Interest::never()` for
 //! the callsite while the capture's `Dispatch` is the only one registered, and
 //! the capture comes back empty.
 //!
