@@ -358,7 +358,7 @@ mod tests {
     ///
     /// The cause was `tracing`'s global per-callsite interest cache being
     /// computed against a thread that had no subscriber — see
-    /// `sunrise_log::init`'s `pin_interest_cache`, which closes it. The guard
+    /// `sunrise_log`'s `interest_pin::pin_interest_cache`, which closes it. The guard
     /// stays regardless, and lives here rather than in each test so that a
     /// test added later cannot omit it: "nothing was logged" and "the wrong
     /// thing was logged" are different failures and must not share a message.

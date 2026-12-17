@@ -1358,7 +1358,7 @@ class FlagsGateContract(unittest.TestCase):
         self.assertEqual(
             derived,
             {
-                "mise.toml": 67,
+                "mise.toml": 69,
                 ".github/scripts/grep-gate.sh": 4,
                 ".github/scripts/sparkle-tools.sh": 3,
                 ".github/workflows/ci.yml": 9,
@@ -1369,8 +1369,8 @@ class FlagsGateContract(unittest.TestCase):
             "docs/10-cross-cutting/testing.md in the same change, and "
             "check whether a file has started going unread rather than "
             "only editing this mapping to match.")
-        # And the two kinds inside `mise.toml`: 64 unbalanced quotations
-        # to a shell lexer — 62 fences, plus the opening and closing lines
+        # And the two kinds inside `mise.toml`: 66 unbalanced quotations
+        # to a shell lexer — 64 fences, plus the opening and closing lines
         # of the single-quoted `python3 -c` program `ios-app` picks its
         # simulator with — and three unclosed `$(`: `:930` and `:1301`,
         # each continued with `\\` inside a `"""` string, and `:634`,
@@ -1384,7 +1384,7 @@ class FlagsGateContract(unittest.TestCase):
             except ValueError as error:
                 if not gate.INVOCATION.search(line):
                     kinds[str(error)] = kinds.get(str(error), 0) + 1
-        self.assertEqual(kinds.get("no closing quotation"), 64)
+        self.assertEqual(kinds.get("no closing quotation"), 66)
         self.assertEqual(
             kinds.get("no closing `)` for a command substitution"), 3)
         # No file has started going unread: every skipped line is one of

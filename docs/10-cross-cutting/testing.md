@@ -698,7 +698,7 @@ is mostly not shell: a TOML `run = '''` fence and a YAML scalar with an
 apostrophe in it are both unbalanced quotations to a shell lexer, and blocking a
 merge for one is how a gate gets switched off. The tally is printed rather than
 kept quiet, so that a number which grew from forty-odd to four hundred would say
-so. On this repository it is 85: **62** of `mise.toml`'s triple-quote fences,
+so. On this repository it is 87: **64** of `mise.toml`'s triple-quote fences,
 the first and last lines of the single-quoted `python3 -c` program `ios-app`
 picks its simulator with, and three unclosed `$(` at `mise.toml:634`, `:930`
 and `:1301`; **three** in `.github/scripts/sparkle-tools.sh` where one `awk`
@@ -708,7 +708,7 @@ opening and closing line, **six** in `ci.yml` where the `fuzz-plan` and
 `fuzz-pr-plan` jobs each pipe `$(cargo metadata …` into a multi-line `jq`
 program, and **five** `- name:` scalars whose English apostrophe is an
 unbalanced quotation — three in `ci.yml`, two in `release.yml`. Eighteen of the
-85 are not in `mise.toml`, which matters because the five `- name:` entries are
+87 are not in `mise.toml`, which matters because the five `- name:` entries are
 the visible half of the limit two paragraphs up: the gate cannot tell an
 executable line from prose.
 Prose that does not lex lands in this tally and is skipped, which is the safe

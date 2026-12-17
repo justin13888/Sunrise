@@ -1075,13 +1075,13 @@ def report_unlexable(unlexable: int) -> None:
     four hundred would mean the gate had stopped reading most of what it
     was pointed at, and nothing would have said so.
 
-    On this repository the tally is 85, and it is **not** all fences
+    On this repository the tally is 87, and it is **not** all fences
     plus one oddity in `mise.toml`, which is what this docstring claimed
     (at 45) from the commit that introduced the sentence until the
-    composition was re-derived rather than asserted. Eighteen of the 85
+    composition was re-derived rather than asserted. Eighteen of the 87
     are not in `mise.toml` at all:
 
-    * **62** TOML triple-quote fences in `mise.toml` — 30 `\"\"\"` and 32
+    * **64** TOML triple-quote fences in `mise.toml` — 30 `\"\"\"` and 34
       `'''`, each an unbalanced quotation to a shell lexer.
     * **2** more unbalanced quotations in `mise.toml`: the first and last
       lines of the single-quoted `python3 -c` program the `ios-app` task
@@ -1122,7 +1122,7 @@ def report_unlexable(unlexable: int) -> None:
     executable line from prose that happens to lex. Prose that does
     *not* lex lands here and is skipped, which is the safe direction and
     is why the number has to be broken down rather than summarised: a
-    reader told all 85 are TOML fences never learns the gate is skipping
+    reader told all 87 are TOML fences never learns the gate is skipping
     English apostrophes in two workflows, and would read a fence count
     that had quietly become a prose count as no change at all.
 

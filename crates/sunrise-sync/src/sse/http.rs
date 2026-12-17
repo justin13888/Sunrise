@@ -91,14 +91,14 @@ pub(super) const BODY_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::f
 /// ordinary rather than stalled — and the cost of calling it stalled is not
 /// one slow download. [`SseTransport::fetch_blob`] sends no `Range` header, so
 /// every attempt restarts at byte 0, and
-/// `crates/sunrise-core/src/blob_fetch.rs:104#MAX_FETCH_ATTEMPTS` allows ten of them before the
+/// `crates/sunrise-core/src/blob_fetch.rs:103#MAX_FETCH_ATTEMPTS` allows ten of them before the
 /// row is parked `partial` and the waiting client is told the attachment is
 /// unavailable. One gap per hundred megabytes is then a permanently
 /// unfetchable attachment.
 ///
 /// What this number costs, stated because the cost is not one wait: a peer
 /// that accepts the connection and then says nothing holds a fetch for fifteen
-/// seconds, and `crates/sunrise-core/src/blob_fetch.rs:104#MAX_FETCH_ATTEMPTS` allows ten such
+/// seconds, and `crates/sunrise-core/src/blob_fetch.rs:103#MAX_FETCH_ATTEMPTS` allows ten such
 /// attempts before the row is parked.
 ///
 /// Those ten are **not consecutive**, and nothing here should be read as
