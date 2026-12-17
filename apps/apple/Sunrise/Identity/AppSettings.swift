@@ -93,9 +93,10 @@ final class AppSettings {
     /// Where the bootstrap file and the client settings file live.
     let directory: URL
 
-    /// `~/Library/Application Support/Sunrise`, beside the `vault` directory.
+    /// `~/Library/Application Support/Sunrise` (`Sunrise Dev` on Debug; see
+    /// ``AppIdentity``), beside the `vault` directory.
     static var standardDirectory: URL {
-        URL.applicationSupportDirectory.appending(path: "Sunrise")
+        AppIdentity.current.supportDirectory
     }
 
     /// `defaults` is read only for the values an earlier build kept there.

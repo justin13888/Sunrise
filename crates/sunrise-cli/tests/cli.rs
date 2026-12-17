@@ -167,7 +167,24 @@ fn help_and_version_succeed() {
     }
     let v = run(dir.path(), &["--version"]);
     assert!(v.status.success());
-    assert!(stdout(&v).starts_with("sunrise "));
+    // The version, then the commit the binary was built from, then the vault
+    // schema it reads: what a bug report needs to name the build.
+    let text = stdout(&v);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(lines[0], format!("sunrise {}", env!("CARGO_PKG_VERSION")));
+    let commit = lines[1].strip_prefix("commit ").expect("a commit line");
+    let commit = commit.strip_suffix(" (dirty)").unwrap_or(commit);
+    assert!(
+        commit == "unknown"
+            || (commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())),
+        "{commit}"
+    );
+    assert_eq!(
+        lines[2],
+        format!("storage_v {}", sunrise_cbor::version::STORAGE_V)
+    );
+    assert_eq!(text, sunrise_cli::stamp::version_text());
 }
 
 /// Regression for the vault-lock brick bug, at the level a user would hit it:

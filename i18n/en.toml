@@ -2042,6 +2042,27 @@ clear_title = "Clear {size} of attachments?"
 # The confirmation dialog's message.
 clear_message = "They download again when you open them. Thumbnails and files not yet uploaded from this device stay."
 
+[apple.about]
+# Settings: the heading of the last section, which says which build this is.
+title = "About"
+# The app's version row ("0.1.0").
+version = "Version"
+# The build number row ("2090"), which only grows from one build to the next.
+build = "Build"
+# The commit row: the source revision the core was built from, a hex hash.
+commit = "Commit"
+# The commit row's value when the build had changes that were never committed.
+# {commit} is the hash; keep it first and verbatim.
+commit_dirty = "{commit} (uncommitted changes)"
+# The row naming the vault format this build reads and writes ("v61").
+storage = "Vault format"
+# {version} is a whole number.
+storage_value = "v{version}"
+# The button that copies these rows, as plain text, for a bug report.
+copy = "Copy build info"
+# Replaces the button's title for a moment after it copied.
+copied = "Copied"
+
 [apple.widget]
 # The widget gallery: the widget's name, and its one-line description.
 display_name = "Next Up"
@@ -2386,6 +2407,8 @@ include_beta = "Include Beta Updates"
 include_beta_help = "Offer release candidates and betas as well as stable releases."
 # Why both update items are greyed out: their tooltip and VoiceOver hint.
 unavailable = "This build carries no update-signing public key, so it cannot verify an update. Download a release from the project's Releases page instead."
+# The same, on a development build (Sunrise Dev), which never updates itself.
+unavailable_dev = "Sunrise Dev is a development build and never updates itself. Rebuild it from source instead."
 
 [apple.action]
 # Buttons and menu items that mean the same thing on every screen. A screen

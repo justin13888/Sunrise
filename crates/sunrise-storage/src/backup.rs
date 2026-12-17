@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 use sunrise_crypto::keys::VaultRootKey;
 
-use crate::db::{Db, DbError};
+use crate::db::{Db, DbError, MigrationStamp};
 
 /// The suffix of the copy taken before a rebuild or a repair.
 const PRE_REBUILD: &str = ".pre-rebuild.bak";
@@ -430,6 +430,16 @@ impl Db {
     /// cannot be rebuilt over a damaged table, or an upgrade's check fails.
     /// As [`Self::open`] otherwise.
     pub fn open_for_repair(path: &Path, vault_root: &VaultRootKey) -> Result<Self, DbError> {
+        Self::open_for_repair_stamped(path, vault_root, MigrationStamp::UNKNOWN)
+    }
+
+    /// [`Self::open_for_repair`], recording a migration it runs under
+    /// `stamp`, as [`Self::open_stamped`] does.
+    pub fn open_for_repair_stamped(
+        path: &Path,
+        vault_root: &VaultRootKey,
+        stamp: MigrationStamp<'_>,
+    ) -> Result<Self, DbError> {
         let backup = Self::rebuild_backup_path(path);
         let wal = sibling(path, WAL);
         let backup_wal = sibling(&backup, WAL);
@@ -467,7 +477,7 @@ impl Db {
             }
             Err(e) => return Err(e.into()),
         }
-        Self::ensure_schema(&mut conn, Some(path), true)?;
+        Self::ensure_schema(&mut conn, Some(path), true, stamp)?;
         Self::ensure_incremental_auto_vacuum(&conn)?;
         tracing::info!(
             ev = "db.repair.opened",

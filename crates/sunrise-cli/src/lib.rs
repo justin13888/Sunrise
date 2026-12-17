@@ -20,8 +20,8 @@
 //! wrote, sealed under the vault's own key; [`args`], the flags every
 //! subcommand takes; [`zone`], which zone the reader is in and who said so;
 //! [`json`], the `--json` shapes; [`import`], what `sunrise import tasks`
-//! reads from a file and would change in the vault; and [`watch`], the
-//! `sync --watch` loop.
+//! reads from a file and would change in the vault; [`watch`], the
+//! `sync --watch` loop; and [`stamp`], the commit the binary was built from.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -43,6 +43,7 @@ pub mod pair_relay;
 pub mod prefs_text;
 pub mod recover;
 pub mod share;
+pub mod stamp;
 pub mod undo_file;
 pub mod vault;
 pub mod watch;

@@ -52,9 +52,11 @@ Releases API cannot tell us:
 }
 ```
 
-`version` is the bundle's `CFBundleVersion`, which is the workflow run number —
-the value Sparkle compares against the running copy. It cannot be recovered
-from a tag, which is the reason this sidecar exists at all. `edSignature` is
+`version` is the bundle's `CFBundleVersion`, the tagged commit's count
+(`tools/apple-build-stamp.sh`) — the value Sparkle compares against the running
+copy. It is read out of the bundle that shipped rather than recounted, which is
+the reason this sidecar exists at all. (Releases built before that script were
+numbered by workflow run, below every commit count.) `edSignature` is
 the EdDSA signature over the `.dmg`, computed by `sign_update` beside the
 `shasum` that produces the `.sha256`: on the machine that made the file, never
 after an artifact round trip.

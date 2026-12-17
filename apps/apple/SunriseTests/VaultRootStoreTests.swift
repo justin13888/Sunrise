@@ -387,7 +387,12 @@ struct VaultLocationTests {
     func theStandardLocationIsNotTheCommandLineClientsVault() throws {
         let location = try VaultLocation.standard()
         let path = location.directory.path(percentEncoded: false)
-        #expect(path.hasSuffix("Sunrise/vault"))
+        // `Sunrise/vault` on Release, `Sunrise Dev/vault` on the Debug host
+        // this runs in: the folder is the app's identity, never the other's.
+        #expect(path.hasSuffix("/\(AppIdentity.current.dataDirectory)/vault"))
+        #if DEBUG
+        #expect(path.hasSuffix("/Sunrise Dev/vault"))
+        #endif
         #expect(!path.contains("/.sunrise/"), "two clients must not race for one vault lock")
     }
 }

@@ -308,6 +308,19 @@ impl SavedViews {
         })
     }
 
+    /// [`Self::at_default_path`] under `app_dir` instead of `sunrise`:
+    /// `$XDG_CONFIG_HOME/<app_dir>/views.toml`, else `~/.config/…`.
+    ///
+    /// A development build passes `sunrise-dev`, so the views it saves never
+    /// reach the file a release build and the release CLI read.
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn at_default_path_for(app_dir: String) -> Arc<Self> {
+        Arc::new(Self {
+            store: views::SavedViewStore::at(views::config_path_for(&app_dir)),
+        })
+    }
+
     /// A store at an explicit path.
     #[uniffi::constructor]
     #[must_use]

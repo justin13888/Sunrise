@@ -133,7 +133,11 @@ struct VaultRepairModelTests {
         await repair.perform(.sendDiagnostics)
         let copied = try #require(log.copied)
         #expect(repair.diagnosticsCopied)
-        #expect(copied.contains("Sunrise 9.9.9, core \(coreBuildInfo().coreVersion)"))
+        let core = coreBuildInfo()
+        #expect(copied.contains("Sunrise 9.9.9 ("))
+        #expect(copied.contains("core \(core.coreVersion)"))
+        #expect(copied.contains("Commit \(core.commit)"))
+        #expect(copied.contains("Storage v\(core.storageV)"))
         #expect(copied.contains("Open failure: tooOld"))
         #expect(copied.contains("Error: the vault would not open"))
     }

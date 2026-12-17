@@ -1,0 +1,16 @@
+[package]
+name = "sunrise-build-stamp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+description = "Build-script helper that stamps a crate with the git commit it was built from"
+
+[lints]
+workspace = true
+
+# No dependencies, deliberately: this is a build-dependency of the shipping
+# crates, so everything it pulls in is compiled before any of them can start.

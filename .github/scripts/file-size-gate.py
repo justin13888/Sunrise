@@ -186,6 +186,8 @@ THRESHOLDS: dict[str, int] = {
     # One file on the day it was split out of `sunrise-storage` (#775), so the
     # pooled number as for the twenty-one above.
     "crates/sunrise-sqlcipher": 802,
+    # One file on the day it was added, so the pooled number as above.
+    "crates/sunrise-build-stamp": 802,
 }
 
 # package root -> why nothing measures it. Every directory under `crates/` is

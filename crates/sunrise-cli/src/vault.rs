@@ -204,6 +204,43 @@ impl std::error::Error for VaultError {
     }
 }
 
+/// The directory name this build keeps its data under: `sunrise` for a
+/// release build, `sunrise-dev` for a debug one.
+///
+/// A `cargo run` and the installed release binary on one machine must never
+/// share a vault, a keystore or saved views, or an agent or a developer trying
+/// something out writes into the data the release build is being used with.
+/// Debug assertions are the signal because every release artefact is built
+/// with `--release` and every `cargo run` / `cargo test` is not. `SUNRISE_VAULT`
+/// and [`ENV_KEYSTORE`] still override both.
+pub const APP_DIR: &str = if cfg!(debug_assertions) {
+    "sunrise-dev"
+} else {
+    sunrise_client_core::views::DEFAULT_APP_DIR
+};
+
+/// Where the vault lives, from the process environment.
+#[must_use]
+pub fn vault_dir() -> PathBuf {
+    vault_dir_in(
+        std::env::var("SUNRISE_VAULT").ok().as_deref(),
+        std::env::var("HOME").ok().as_deref(),
+        APP_DIR,
+    )
+}
+
+/// Pure form of [`vault_dir`]: `SUNRISE_VAULT` when set, else
+/// `$HOME/.<app_dir>/vault`.
+#[must_use]
+pub fn vault_dir_in(env_vault: Option<&str>, home: Option<&str>, app_dir: &str) -> PathBuf {
+    if let Some(explicit) = env_vault {
+        return PathBuf::from(explicit);
+    }
+    PathBuf::from(home.unwrap_or("."))
+        .join(format!(".{app_dir}"))
+        .join("vault")
+}
+
 /// Where per-vault keys live, from the process environment.
 #[must_use]
 pub fn keystore_dir() -> PathBuf {
@@ -211,6 +248,7 @@ pub fn keystore_dir() -> PathBuf {
         std::env::var(ENV_KEYSTORE).ok().as_deref(),
         std::env::var("XDG_DATA_HOME").ok().as_deref(),
         std::env::var("HOME").ok().as_deref(),
+        APP_DIR,
     )
 }
 
@@ -222,6 +260,7 @@ pub fn keystore_dir_in(
     env_keystore: Option<&str>,
     xdg_data_home: Option<&str>,
     home: Option<&str>,
+    app_dir: &str,
 ) -> PathBuf {
     fn clean(s: Option<&str>) -> Option<&str> {
         s.map(str::trim).filter(|v| !v.is_empty())
@@ -237,7 +276,7 @@ pub fn keystore_dir_in(
         },
         PathBuf::from,
     );
-    base.join("sunrise").join("keys")
+    base.join(app_dir).join("keys")
 }
 
 /// The root named by [`ENV_VAULT_ROOT`], if it is set to anything non-blank.
@@ -702,22 +741,45 @@ mod tests {
     #[test]
     fn the_keystore_location_follows_xdg_then_home() {
         assert_eq!(
-            keystore_dir_in(Some("/explicit"), Some("/data"), Some("/home/u")),
+            keystore_dir_in(Some("/explicit"), Some("/data"), Some("/home/u"), "sunrise"),
             PathBuf::from("/explicit")
         );
         assert_eq!(
-            keystore_dir_in(None, Some("/data"), Some("/home/u")),
+            keystore_dir_in(None, Some("/data"), Some("/home/u"), "sunrise"),
             PathBuf::from("/data/sunrise/keys")
         );
         assert_eq!(
-            keystore_dir_in(None, None, Some("/home/u")),
+            keystore_dir_in(None, None, Some("/home/u"), "sunrise"),
             PathBuf::from("/home/u/.local/share/sunrise/keys")
         );
         // A blank variable behaves as unset, matching `log_path_in`.
         assert_eq!(
-            keystore_dir_in(Some("  "), Some(""), Some("/home/u")),
+            keystore_dir_in(Some("  "), Some(""), Some("/home/u"), "sunrise"),
             PathBuf::from("/home/u/.local/share/sunrise/keys")
         );
+    }
+
+    #[test]
+    fn a_dev_build_keeps_its_vault_and_keys_apart() {
+        assert_eq!(
+            vault_dir_in(None, Some("/home/u"), "sunrise"),
+            PathBuf::from("/home/u/.sunrise/vault")
+        );
+        assert_eq!(
+            vault_dir_in(None, Some("/home/u"), "sunrise-dev"),
+            PathBuf::from("/home/u/.sunrise-dev/vault")
+        );
+        assert_eq!(
+            vault_dir_in(Some("/v"), Some("/home/u"), "sunrise-dev"),
+            PathBuf::from("/v"),
+            "SUNRISE_VAULT wins in either flavor"
+        );
+        assert_eq!(
+            keystore_dir_in(None, None, Some("/home/u"), "sunrise-dev"),
+            PathBuf::from("/home/u/.local/share/sunrise-dev/keys")
+        );
+        // The tests themselves are a debug build.
+        assert_eq!(APP_DIR, "sunrise-dev");
     }
 
     #[test]

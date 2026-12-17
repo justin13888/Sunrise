@@ -471,7 +471,14 @@ async fn the_views_file_is_imported_once() {
     let file = a
         .vault
         .with_extension("config")
-        .join("sunrise")
+        // The CLI keeps a debug build's views apart from a release
+        // build's, and this test is compiled in the same profile as the
+        // binary it runs.
+        .join(if cfg!(debug_assertions) {
+            "sunrise-dev"
+        } else {
+            "sunrise"
+        })
         .join("views.toml");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let body = "out = \"view=inbox;contexts=errands,ghost\"\n";

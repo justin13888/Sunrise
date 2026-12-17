@@ -37,6 +37,16 @@ All multi-row writes are wrapped in a single `BEGIN IMMEDIATE … COMMIT`. Reads
 > carries the rationale ([ADR-0018](../11-adr/0018-storage-baseline-reset.md)).
 > This section gives shape and reasons only.
 
+### Schema version and history — `schema_meta`, `schema_history`
+
+`schema_meta` is one row: the `storage_v` the vault is at, stamped by the
+migration runner ([migrations.md](migrations.md)). `schema_history`
+(migration 0061) is one row per migration the vault has run: its id, the
+opener's clock, and the commit of the build that ran it, `-dirty` appended
+when it was. It is what a bug report reads to learn which build migrated a
+vault, which `schema_meta` cannot say once the next build has opened it. Both
+are source.
+
 ### Op log — `ops`, `op_dep`
 
 `ops` is keyed by `op_id` with `UNIQUE (stream_id, device_id, seq)`, which is

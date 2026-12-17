@@ -10,6 +10,44 @@ use sunrise_cbor::version::STORAGE_V;
 use sunrise_crypto::keys::VaultRootKey;
 use sunrise_error::ErrorCode;
 
+/// The build and the moment that migrate a vault, which every migration it
+/// runs records in `schema_history`.
+///
+/// Storage has no clock and no build stamp of its own: a crate this deep that
+/// embedded the commit would be rebuilt, with everything above it, on every
+/// commit. So the opener hands both in. `sunrise-core` passes
+/// `CoreConfig::build_commit` and its injected clock; [`Db::open`] and the
+/// other opens without a stamp record [`Self::UNKNOWN`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MigrationStamp<'a> {
+    /// The commit the migrating build was built from, `-dirty` appended when
+    /// it was (`sunrise-build-stamp`'s describe string), or `unknown`.
+    pub commit: &'a str,
+    /// Unix milliseconds by the opener's clock; 0 when it has none.
+    pub now_ms: u64,
+}
+
+impl MigrationStamp<'static> {
+    /// No build and no clock: what a test, a benchmark or a tool that opens
+    /// a vault through [`Db::open`] records.
+    pub const UNKNOWN: Self = Self {
+        commit: "unknown",
+        now_ms: 0,
+    };
+}
+
+/// One row of a vault's migration history: a migration it ran, when, and
+/// which build ran it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationRecord {
+    /// The migration's id, which is the `storage_v` it brought the vault to.
+    pub storage_v: u32,
+    /// [`MigrationStamp::now_ms`] of the open that ran it.
+    pub applied_at_ms: u64,
+    /// [`MigrationStamp::commit`] of the open that ran it.
+    pub commit: String,
+}
+
 /// What [`Db::ensure_schema`] found, and the copy it took.
 #[derive(Debug)]
 pub(crate) enum Schema {
@@ -82,10 +120,13 @@ impl Db {
     /// checked the file: an upgrade is checked here before it starts, and a
     /// current open keeps the copies beside it, among them the one the repair
     /// has just taken.
+    ///
+    /// `stamp` is what the migrations it runs record in `schema_history`.
     pub(crate) fn ensure_schema(
         conn: &mut Connection,
         vault: Option<&Path>,
         repairing: bool,
+        stamp: MigrationStamp<'_>,
     ) -> Result<Schema, DbError> {
         // Detect existing schema by probing for `schema_meta`.
         let exists: i64 = conn
@@ -98,7 +139,7 @@ impl Db {
         let binary_v: u32 = u32::from(STORAGE_V);
         if exists == 0 {
             // Nothing to back up: there is no data yet.
-            Self::run_migrations(conn, 0, binary_v, "fresh")?;
+            Self::run_migrations(conn, 0, binary_v, "fresh", stamp)?;
             Self::quick_check(conn, vault.is_some())?;
             return Ok(Schema::Created);
         }
@@ -144,7 +185,7 @@ impl Db {
                 }
                 None => None,
             };
-            Self::run_migrations(conn, db_v, binary_v, "upgrade")?;
+            Self::run_migrations(conn, db_v, binary_v, "upgrade", stamp)?;
             Self::quick_check(conn, vault.is_some())?;
             return Ok(Schema::Upgraded(taken));
         }
@@ -158,7 +199,12 @@ impl Db {
     }
 
     /// Apply every migration with `id > from_v` in ascending order inside ONE
-    /// transaction, then pin `schema_meta.storage_v` to `to_v`.
+    /// transaction, then pin `schema_meta.storage_v` to `to_v` and record each
+    /// one in `schema_history` under `stamp`.
+    ///
+    /// The history is written after the batch, inside the same transaction,
+    /// so a fresh vault's rows for the migrations before `schema_history`
+    /// existed are there too, and a batch that rolls back records nothing.
     ///
     /// Migrations are logged because they are the one storage operation that
     /// can leave a user unable to open their vault at all, and the failure
@@ -169,6 +215,7 @@ impl Db {
         from_v: u32,
         to_v: u32,
         mode: &'static str,
+        stamp: MigrationStamp<'_>,
     ) -> Result<(), DbError> {
         tracing::info!(
             ev = "db.migrate.start",
@@ -197,11 +244,21 @@ impl Db {
                 }
             })?;
         }
-        // applied_at_ms stays 0: the storage layer has no injected clock.
+        // SQLite's integers are signed; a clock past 2^63 ms is not one.
+        let now_ms = i64::try_from(stamp.now_ms).unwrap_or(i64::MAX);
         tx.execute(
             "UPDATE schema_meta SET storage_v = ?, applied_at_ms = ?",
-            rusqlite::params![to_v, 0],
+            rusqlite::params![to_v, now_ms],
         )?;
+        {
+            let mut record = tx.prepare(
+                "INSERT INTO schema_history (storage_v, applied_at_ms, build_commit) \
+                 VALUES (?, ?, ?)",
+            )?;
+            for m in MIGRATIONS.iter().filter(|m| m.id > from_v) {
+                record.execute(rusqlite::params![m.id, now_ms, stamp.commit])?;
+            }
+        }
         tx.commit()?;
         tracing::info!(
             ev = "db.migrate.ok",
@@ -211,5 +268,27 @@ impl Db {
             "migrations applied"
         );
         Ok(())
+    }
+
+    /// Every migration this vault has run since it recorded its history,
+    /// oldest first: the build that ran each one and when.
+    ///
+    /// A vault created at `STORAGE_V` 61 or later holds a row for every
+    /// migration from the baseline on. One that was older when it reached 61
+    /// holds rows from that upgrade on, because the history began then.
+    pub fn migration_history(&self) -> Result<Vec<MigrationRecord>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT storage_v, applied_at_ms, build_commit FROM schema_history \
+             ORDER BY rowid",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let applied_at_ms: i64 = row.get(1)?;
+            Ok(MigrationRecord {
+                storage_v: row.get(0)?,
+                applied_at_ms: u64::try_from(applied_at_ms).unwrap_or(0),
+                commit: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 }

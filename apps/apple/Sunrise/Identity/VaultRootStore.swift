@@ -29,7 +29,7 @@ protocol VaultRootStore: Sendable {
 struct KeychainVaultRootStore: VaultRootStore {
     /// Shown as "Sunrise vault key" in Keychain Access, which is what a user
     /// deleting it by hand will be looking at.
-    static let service = "net.justinchung.sunrise.vault-root"
+    static let service = AppIdentity.current.scoped("vault-root")
 
     /// `ThisDeviceOnly`, because the whole product rests on this key not
     /// leaving the machine that minted it. Every Stream key and the SQLCipher
@@ -57,7 +57,7 @@ struct KeychainVaultRootStore: VaultRootStore {
     /// kept root is the key to a vault exactly as much as the live one is.
     /// It lives until the user deletes it here, because the directory it
     /// opens is never deleted by the app either.
-    static let setAsideService = "net.justinchung.sunrise.vault-root.set-aside"
+    static let setAsideService = AppIdentity.current.scoped("vault-root.set-aside")
 
     /// The item ``forSetAside(_:)`` builds from.
     private let vaultName: String

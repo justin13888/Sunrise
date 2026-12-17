@@ -217,27 +217,44 @@ pub fn to_file(views: &[SavedView]) -> String {
 /// this process's environment. See [`config_path_in`].
 #[must_use]
 pub fn config_path() -> Option<PathBuf> {
+    config_path_for(DEFAULT_APP_DIR)
+}
+
+/// The directory name a release build keeps its configuration under.
+pub const DEFAULT_APP_DIR: &str = "sunrise";
+
+/// [`config_path`] under `app_dir` instead of `sunrise`.
+///
+/// A development build passes its own name (`sunrise-dev`) so that the views
+/// it saves never land in the file a release build reads.
+#[must_use]
+pub fn config_path_for(app_dir: &str) -> Option<PathBuf> {
     config_path_in(
         std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
         std::env::var("HOME").ok().as_deref(),
+        app_dir,
     )
 }
 
 /// Where the views file lives, given the two variables that decide it:
-/// `$XDG_CONFIG_HOME/sunrise/views.toml` when that is set and not empty, else
-/// `$HOME/.config/sunrise/views.toml`, else nowhere.
+/// `$XDG_CONFIG_HOME/<app_dir>/views.toml` when that is set and not empty, else
+/// `$HOME/.config/<app_dir>/views.toml`, else nowhere.
 ///
 /// Nowhere is an answer rather than a guess: a store with no path reads as
 /// empty and refuses to save.
 #[must_use]
-pub fn config_path_in(xdg_config_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+pub fn config_path_in(
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+    app_dir: &str,
+) -> Option<PathBuf> {
     if let Some(dir) = xdg_config_home.filter(|d| !d.is_empty()) {
-        return Some(PathBuf::from(dir).join("sunrise").join("views.toml"));
+        return Some(PathBuf::from(dir).join(app_dir).join("views.toml"));
     }
     Some(
         PathBuf::from(home?)
             .join(".config")
-            .join("sunrise")
+            .join(app_dir)
             .join("views.toml"),
     )
 }
@@ -627,19 +644,31 @@ mod tests {
     #[test]
     fn the_path_follows_xdg_then_home_then_nowhere() {
         assert_eq!(
-            config_path_in(Some("/x"), Some("/h")),
+            config_path_in(Some("/x"), Some("/h"), "sunrise"),
             Some(PathBuf::from("/x/sunrise/views.toml"))
         );
         assert_eq!(
-            config_path_in(Some(""), Some("/h")),
+            config_path_in(Some(""), Some("/h"), "sunrise"),
             Some(PathBuf::from("/h/.config/sunrise/views.toml")),
             "an empty XDG_CONFIG_HOME is unset"
         );
         assert_eq!(
-            config_path_in(None, Some("/h")),
+            config_path_in(None, Some("/h"), "sunrise"),
             Some(PathBuf::from("/h/.config/sunrise/views.toml"))
         );
-        assert_eq!(config_path_in(None, None), None);
+        assert_eq!(config_path_in(None, None, "sunrise"), None);
+    }
+
+    #[test]
+    fn a_dev_build_keeps_its_views_apart() {
+        assert_eq!(
+            config_path_in(Some("/x"), Some("/h"), "sunrise-dev"),
+            Some(PathBuf::from("/x/sunrise-dev/views.toml"))
+        );
+        assert_eq!(
+            config_path_in(None, Some("/h"), "sunrise-dev"),
+            Some(PathBuf::from("/h/.config/sunrise-dev/views.toml"))
+        );
     }
 
     #[test]

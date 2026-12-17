@@ -23,6 +23,8 @@
 //! [`crate::backup`]'s.
 
 mod cipher;
+#[cfg(test)]
+mod history_tests;
 mod integrity;
 mod pragma;
 mod schema;
@@ -30,6 +32,7 @@ mod schema;
 mod tests;
 
 use schema::Schema;
+pub use schema::{MigrationRecord, MigrationStamp};
 
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
@@ -210,7 +213,20 @@ impl Db {
     /// 4. A file that does not report `auto_vacuum = INCREMENTAL`, which is
     ///    every vault created before issue #461, is rewritten once by a
     ///    `VACUUM` so that it does.
+    ///
+    /// Migrations it runs are recorded under [`MigrationStamp::UNKNOWN`]; an
+    /// opener that knows its build and the time calls [`Self::open_stamped`].
     pub fn open(path: &Path, vault_root: &VaultRootKey) -> Result<Self, DbError> {
+        Self::open_stamped(path, vault_root, MigrationStamp::UNKNOWN)
+    }
+
+    /// [`Self::open`], recording the migrations it runs in `schema_history`
+    /// under `stamp`: which build migrated this vault, and when.
+    pub fn open_stamped(
+        path: &Path,
+        vault_root: &VaultRootKey,
+        stamp: MigrationStamp<'_>,
+    ) -> Result<Self, DbError> {
         let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -220,7 +236,7 @@ impl Db {
         Self::apply_sqlcipher_key(&conn, vault_root)?;
         Self::apply_pragmas(&conn)?;
         Self::quick_check(&conn, true)?;
-        let schema = Self::ensure_schema(&mut conn, Some(path), false)?;
+        let schema = Self::ensure_schema(&mut conn, Some(path), false, stamp)?;
         Self::ensure_incremental_auto_vacuum(&conn)?;
         Ok(Self {
             conn,
@@ -288,7 +304,7 @@ impl Db {
         Self::apply_sqlcipher_key(&conn, vault_root)?;
         Self::apply_pragmas(&conn)?;
         Self::quick_check(&conn, false)?;
-        Self::ensure_schema(&mut conn, None, false)?;
+        Self::ensure_schema(&mut conn, None, false, MigrationStamp::UNKNOWN)?;
         Ok(Self {
             conn,
             path: None,
