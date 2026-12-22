@@ -99,7 +99,10 @@ struct AboutSection: View {
     #endif
 
     /// What **Copy build info** copies: `build_report` over this bundle.
-    static func report(bundle: Bundle = .main) -> String {
+    /// `nonisolated`: it only reads the bundle, and `AppLogging.start` and the
+    /// diagnostics bundle call it off the main actor, which a `View` member
+    /// otherwise belongs to (Xcode 26 rejects the call in a Release archive).
+    nonisolated static func report(bundle: Bundle = .main) -> String {
         buildReport(
             appVersion: bundleString("CFBundleShortVersionString", in: bundle),
             appBuild: bundleString("CFBundleVersion", in: bundle),
@@ -108,7 +111,7 @@ struct AboutSection: View {
     }
 
     /// The bundle's Info.plist string for `key`, or `?` when it has none.
-    static func bundleString(_ key: String, in bundle: Bundle = .main) -> String {
+    nonisolated static func bundleString(_ key: String, in bundle: Bundle = .main) -> String {
         (bundle.object(forInfoDictionaryKey: key) as? String) ?? "?"
     }
 }
