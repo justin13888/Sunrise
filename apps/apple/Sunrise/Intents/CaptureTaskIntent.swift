@@ -33,13 +33,13 @@ struct CaptureTaskIntent: AppIntent {
     /// a `LocalizedStringResource` is never passed through
     /// `String(format:)`. Every intent in this directory follows this note.
     static let title: LocalizedStringResource = LocalizedStringResource(
-        "apple.intents.capture_task.title",
+        "intents.capture_task.title",
         table: "Localizable"
     )
 
     static let description = IntentDescription(
-        LocalizedStringResource("apple.intents.capture_task.description", table: "Localizable"),
-        categoryName: LocalizedStringResource("apple.intents.category_capture", table: "Localizable"),
+        LocalizedStringResource("intents.capture_task.description", table: "Localizable"),
+        categoryName: LocalizedStringResource("intents.category_capture", table: "Localizable"),
         searchKeywords: ["task", "todo", "capture", "inbox", "add"]
     )
 
@@ -57,13 +57,13 @@ struct CaptureTaskIntent: AppIntent {
     }
 
     @Parameter(
-        title: LocalizedStringResource("apple.intents.task_parameter", table: "Localizable"),
+        title: LocalizedStringResource("intents.task_parameter", table: "Localizable"),
         description: LocalizedStringResource(
-            "apple.intents.capture_task.line_description",
+            "intents.capture_task.line_description",
             table: "Localizable"
         ),
         requestValueDialog: IntentDialog(
-            LocalizedStringResource("apple.intents.capture_task.line_prompt", table: "Localizable")
+            LocalizedStringResource("intents.capture_task.line_prompt", table: "Localizable")
         )
     )
     var line: String

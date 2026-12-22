@@ -15,13 +15,13 @@ import Foundation
 struct CompleteTaskIntent: AppIntent {
     /// Catalog keys as literals; see the note on ``CaptureTaskIntent/title``.
     static let title: LocalizedStringResource = LocalizedStringResource(
-        "apple.intents.complete_task.title",
+        "intents.complete_task.title",
         table: "Localizable"
     )
 
     static let description = IntentDescription(
-        LocalizedStringResource("apple.intents.complete_task.description", table: "Localizable"),
-        categoryName: LocalizedStringResource("apple.intents.category_tasks", table: "Localizable"),
+        LocalizedStringResource("intents.complete_task.description", table: "Localizable"),
+        categoryName: LocalizedStringResource("intents.category_tasks", table: "Localizable"),
         searchKeywords: ["done", "finish", "complete", "check off"]
     )
 
@@ -35,9 +35,9 @@ struct CompleteTaskIntent: AppIntent {
     }
 
     @Parameter(
-        title: LocalizedStringResource("apple.intents.task_parameter", table: "Localizable"),
+        title: LocalizedStringResource("intents.task_parameter", table: "Localizable"),
         requestValueDialog: IntentDialog(
-            LocalizedStringResource("apple.intents.complete_task.task_prompt", table: "Localizable")
+            LocalizedStringResource("intents.complete_task.task_prompt", table: "Localizable")
         )
     )
     var task: TaskEntity

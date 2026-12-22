@@ -5292,765 +5292,6 @@
         }
       }
     },
-    "apple.intents.capture_task.captured": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Captured “%1$@”."
-          }
-        }
-      }
-    },
-    "apple.intents.capture_task.captured_with_issue": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Captured “%1$@”. %2$@"
-          }
-        }
-      }
-    },
-    "apple.intents.capture_task.captured_with_issues": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%#@rest@"
-          },
-          "substitutions": {
-            "rest": {
-              "argNum": 1,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "Captured “%2$@”. %3$@ And %arg more."
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "Captured “%2$@”. %3$@ And %arg more."
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "apple.intents.capture_task.description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adds a task to Sunrise, reading the same #stream, @context, ^when, !priority and ~estimate tags that quick capture reads."
-          }
-        }
-      }
-    },
-    "apple.intents.capture_task.line_description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A capture line, tags and all."
-          }
-        }
-      }
-    },
-    "apple.intents.capture_task.line_prompt": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What would you like to capture?"
-          }
-        }
-      }
-    },
-    "apple.intents.capture_task.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Capture Task"
-          }
-        }
-      }
-    },
-    "apple.intents.category_capture": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Capture"
-          }
-        }
-      }
-    },
-    "apple.intents.category_focus": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Focus"
-          }
-        }
-      }
-    },
-    "apple.intents.category_tasks": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tasks"
-          }
-        }
-      }
-    },
-    "apple.intents.complete_task.already_done": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%1$@” was already done."
-          }
-        }
-      }
-    },
-    "apple.intents.complete_task.completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Completed “%1$@”."
-          }
-        }
-      }
-    },
-    "apple.intents.complete_task.completed_unblocked": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%#@count@"
-          },
-          "substitutions": {
-            "count": {
-              "argNum": 1,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "Completed “%2$@”. That unblocked %arg task."
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "Completed “%2$@”. That unblocked %arg tasks."
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "apple.intents.complete_task.description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Marks a Sunrise task as done, and says what completing it unblocked."
-          }
-        }
-      }
-    },
-    "apple.intents.complete_task.task_prompt": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Which task did you finish?"
-          }
-        }
-      }
-    },
-    "apple.intents.complete_task.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Complete Task"
-          }
-        }
-      }
-    },
-    "apple.intents.end_focus.complete_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Complete the task"
-          }
-        }
-      }
-    },
-    "apple.intents.end_focus.description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Closes the running Sunrise focus session, optionally marking the task it was on as done."
-          }
-        }
-      }
-    },
-    "apple.intents.end_focus.ended": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Session ended after %1$@."
-          }
-        }
-      }
-    },
-    "apple.intents.end_focus.ended_completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Session ended after %1$@, task completed."
-          }
-        }
-      }
-    },
-    "apple.intents.end_focus.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "End Focus Session"
-          }
-        }
-      }
-    },
-    "apple.intents.failure.core": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sunrise could not complete that: %1$@"
-          }
-        }
-      }
-    },
-    "apple.intents.failure.empty_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That capture line has no title left once its tags are read."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.focus_running": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A focus session is already running on “%1$@”. End it before starting another."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.no_focus": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No focus session is running."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.no_vault": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sunrise has no vault on this device yet. Open Sunrise once to create or pair one — an automation will not create it for you."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.nothing_to_capture": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "There was nothing to capture."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.stream_not_found": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That stream is no longer in Sunrise (%1$@)."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.task_already_finished": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%1$@” is already finished, so there is nothing to defer."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.task_not_found": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That task is no longer in Sunrise (%1$@)."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.vault_busy": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sunrise is still opening its vault. Try again in a moment."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.vault_failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sunrise could not open its vault: %1$@"
-          }
-        }
-      }
-    },
-    "apple.intents.failure.vault_held": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sunrise already has this vault open and did not offer it to automations. Do this in the Sunrise window, or quit Sunrise and run it again."
-          }
-        }
-      }
-    },
-    "apple.intents.failure.vault_locked": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sunrise could not open its vault. %1$@"
-          }
-        }
-      }
-    },
-    "apple.intents.failure.vault_unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sunrise reported an open vault with nothing behind it. Reopen Sunrise and try again."
-          }
-        }
-      }
-    },
-    "apple.intents.focus_length.estimate": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sized to the estimate"
-          }
-        }
-      }
-    },
-    "apple.intents.focus_length.pomodoro": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "One pomodoro"
-          }
-        }
-      }
-    },
-    "apple.intents.focus_length.type_name": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Session Length"
-          }
-        }
-      }
-    },
-    "apple.intents.focus_length.until_done": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Until it is done"
-          }
-        }
-      }
-    },
-    "apple.intents.open_capture.description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens Sunrise with the capture sheet ready for a new task."
-          }
-        }
-      }
-    },
-    "apple.intents.open_capture.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Quick Capture"
-          }
-        }
-      }
-    },
-    "apple.intents.shortcuts.capture": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Capture Task"
-          }
-        }
-      }
-    },
-    "apple.intents.shortcuts.complete": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Complete Task"
-          }
-        }
-      }
-    },
-    "apple.intents.shortcuts.defer_task": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Defer Task"
-          }
-        }
-      }
-    },
-    "apple.intents.shortcuts.end_focus": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "End Focus"
-          }
-        }
-      }
-    },
-    "apple.intents.shortcuts.inbox": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inbox"
-          }
-        }
-      }
-    },
-    "apple.intents.shortcuts.start_focus": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start Focus"
-          }
-        }
-      }
-    },
-    "apple.intents.shortcuts.stream_summary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stream Summary"
-          }
-        }
-      }
-    },
-    "apple.intents.shortcuts.today": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today's Tasks"
-          }
-        }
-      }
-    },
-    "apple.intents.start_focus.description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens a Sunrise focus session on a task."
-          }
-        }
-      }
-    },
-    "apple.intents.start_focus.length_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Length"
-          }
-        }
-      }
-    },
-    "apple.intents.start_focus.started": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Focusing on “%1$@” — %2$@."
-          }
-        }
-      }
-    },
-    "apple.intents.start_focus.task_prompt": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What do you want to focus on?"
-          }
-        }
-      }
-    },
-    "apple.intents.start_focus.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start Focus Session"
-          }
-        }
-      }
-    },
-    "apple.intents.task_list.inbox_description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Returns the Sunrise tasks still waiting in the Inbox."
-          }
-        }
-      }
-    },
-    "apple.intents.task_list.inbox_empty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The inbox is empty."
-          }
-        }
-      }
-    },
-    "apple.intents.task_list.inbox_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Get Inbox Tasks"
-          }
-        }
-      }
-    },
-    "apple.intents.task_list.summary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%#@count@"
-          },
-          "substitutions": {
-            "count": {
-              "argNum": 1,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg task: %2$@."
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg tasks: %2$@."
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "apple.intents.task_list.today_description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Returns the Sunrise tasks scheduled, due, or overdue today."
-          }
-        }
-      }
-    },
-    "apple.intents.task_list.today_empty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing is on for today."
-          }
-        }
-      }
-    },
-    "apple.intents.task_list.today_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Get Today's Tasks"
-          }
-        }
-      }
-    },
-    "apple.intents.task_parameter": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Task"
-          }
-        }
-      }
-    },
-    "apple.intents.task_type": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Task"
-          }
-        }
-      }
-    },
     "apple.ios.capture": {
       "extractionState": "manual",
       "localizations": {
@@ -16659,28 +15900,6 @@
         }
       }
     },
-    "apple.widget.stream_tile.intent_description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pick the stream this widget shows."
-          }
-        }
-      }
-    },
-    "apple.widget.stream_tile.intent_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Stream"
-          }
-        }
-      }
-    },
     "apple.widget.stream_tile.missing": {
       "extractionState": "manual",
       "localizations": {
@@ -16747,28 +15966,6 @@
         }
       }
     },
-    "apple.widget.stream_tile.stream_parameter": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stream"
-          }
-        }
-      }
-    },
-    "apple.widget.stream_tile.stream_type": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stream"
-          }
-        }
-      }
-    },
     "apple.widget.updated": {
       "extractionState": "manual",
       "localizations": {
@@ -16787,6 +15984,809 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sunrise"
+          }
+        }
+      }
+    },
+    "intents.capture_task.captured": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captured “%1$@”."
+          }
+        }
+      }
+    },
+    "intents.capture_task.captured_with_issue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captured “%1$@”. %2$@"
+          }
+        }
+      }
+    },
+    "intents.capture_task.captured_with_issues": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@rest@"
+          },
+          "substitutions": {
+            "rest": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Captured “%2$@”. %3$@ And %arg more."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Captured “%2$@”. %3$@ And %arg more."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "intents.capture_task.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adds a task to Sunrise, reading the same #stream, @context, ^when, !priority and ~estimate tags that quick capture reads."
+          }
+        }
+      }
+    },
+    "intents.capture_task.line_description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A capture line, tags and all."
+          }
+        }
+      }
+    },
+    "intents.capture_task.line_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What would you like to capture?"
+          }
+        }
+      }
+    },
+    "intents.capture_task.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture Task"
+          }
+        }
+      }
+    },
+    "intents.category_capture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture"
+          }
+        }
+      }
+    },
+    "intents.category_focus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus"
+          }
+        }
+      }
+    },
+    "intents.category_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks"
+          }
+        }
+      }
+    },
+    "intents.complete_task.already_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” was already done."
+          }
+        }
+      }
+    },
+    "intents.complete_task.completed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completed “%1$@”."
+          }
+        }
+      }
+    },
+    "intents.complete_task.completed_unblocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Completed “%2$@”. That unblocked %arg task."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Completed “%2$@”. That unblocked %arg tasks."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "intents.complete_task.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marks a Sunrise task as done, and says what completing it unblocked."
+          }
+        }
+      }
+    },
+    "intents.complete_task.task_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which task did you finish?"
+          }
+        }
+      }
+    },
+    "intents.complete_task.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete Task"
+          }
+        }
+      }
+    },
+    "intents.end_focus.complete_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete the task"
+          }
+        }
+      }
+    },
+    "intents.end_focus.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closes the running Sunrise focus session, optionally marking the task it was on as done."
+          }
+        }
+      }
+    },
+    "intents.end_focus.ended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session ended after %1$@."
+          }
+        }
+      }
+    },
+    "intents.end_focus.ended_completed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session ended after %1$@, task completed."
+          }
+        }
+      }
+    },
+    "intents.end_focus.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Focus Session"
+          }
+        }
+      }
+    },
+    "intents.failure.core": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise could not complete that: %1$@"
+          }
+        }
+      }
+    },
+    "intents.failure.empty_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That capture line has no title left once its tags are read."
+          }
+        }
+      }
+    },
+    "intents.failure.focus_running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A focus session is already running on “%1$@”. End it before starting another."
+          }
+        }
+      }
+    },
+    "intents.failure.no_focus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No focus session is running."
+          }
+        }
+      }
+    },
+    "intents.failure.no_vault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise has no vault on this device yet. Open Sunrise once to create or pair one — an automation will not create it for you."
+          }
+        }
+      }
+    },
+    "intents.failure.nothing_to_capture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There was nothing to capture."
+          }
+        }
+      }
+    },
+    "intents.failure.stream_not_found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That stream is no longer in Sunrise (%1$@)."
+          }
+        }
+      }
+    },
+    "intents.failure.task_already_finished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is already finished, so there is nothing to defer."
+          }
+        }
+      }
+    },
+    "intents.failure.task_not_found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That task is no longer in Sunrise (%1$@)."
+          }
+        }
+      }
+    },
+    "intents.failure.vault_busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise is still opening its vault. Try again in a moment."
+          }
+        }
+      }
+    },
+    "intents.failure.vault_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise could not open its vault: %1$@"
+          }
+        }
+      }
+    },
+    "intents.failure.vault_held": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise already has this vault open and did not offer it to automations. Do this in the Sunrise window, or quit Sunrise and run it again."
+          }
+        }
+      }
+    },
+    "intents.failure.vault_locked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise could not open its vault. %1$@"
+          }
+        }
+      }
+    },
+    "intents.failure.vault_unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise reported an open vault with nothing behind it. Reopen Sunrise and try again."
+          }
+        }
+      }
+    },
+    "intents.focus_length.estimate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sized to the estimate"
+          }
+        }
+      }
+    },
+    "intents.focus_length.pomodoro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One pomodoro"
+          }
+        }
+      }
+    },
+    "intents.focus_length.type_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session Length"
+          }
+        }
+      }
+    },
+    "intents.focus_length.until_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until it is done"
+          }
+        }
+      }
+    },
+    "intents.open_capture.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens Sunrise with the capture sheet ready for a new task."
+          }
+        }
+      }
+    },
+    "intents.open_capture.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Quick Capture"
+          }
+        }
+      }
+    },
+    "intents.shortcuts.capture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture Task"
+          }
+        }
+      }
+    },
+    "intents.shortcuts.complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete Task"
+          }
+        }
+      }
+    },
+    "intents.shortcuts.defer_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defer Task"
+          }
+        }
+      }
+    },
+    "intents.shortcuts.end_focus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Focus"
+          }
+        }
+      }
+    },
+    "intents.shortcuts.inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inbox"
+          }
+        }
+      }
+    },
+    "intents.shortcuts.start_focus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Focus"
+          }
+        }
+      }
+    },
+    "intents.shortcuts.stream_summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream Summary"
+          }
+        }
+      }
+    },
+    "intents.shortcuts.today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's Tasks"
+          }
+        }
+      }
+    },
+    "intents.start_focus.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens a Sunrise focus session on a task."
+          }
+        }
+      }
+    },
+    "intents.start_focus.length_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Length"
+          }
+        }
+      }
+    },
+    "intents.start_focus.started": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focusing on “%1$@” — %2$@."
+          }
+        }
+      }
+    },
+    "intents.start_focus.task_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What do you want to focus on?"
+          }
+        }
+      }
+    },
+    "intents.start_focus.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Focus Session"
+          }
+        }
+      }
+    },
+    "intents.stream_tile.intent_description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick the stream this widget shows."
+          }
+        }
+      }
+    },
+    "intents.stream_tile.intent_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Stream"
+          }
+        }
+      }
+    },
+    "intents.stream_tile.stream_parameter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream"
+          }
+        }
+      }
+    },
+    "intents.stream_tile.stream_type": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream"
+          }
+        }
+      }
+    },
+    "intents.task_list.inbox_description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Returns the Sunrise tasks still waiting in the Inbox."
+          }
+        }
+      }
+    },
+    "intents.task_list.inbox_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The inbox is empty."
+          }
+        }
+      }
+    },
+    "intents.task_list.inbox_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get Inbox Tasks"
+          }
+        }
+      }
+    },
+    "intents.task_list.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task: %2$@."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks: %2$@."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "intents.task_list.today_description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Returns the Sunrise tasks scheduled, due, or overdue today."
+          }
+        }
+      }
+    },
+    "intents.task_list.today_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is on for today."
+          }
+        }
+      }
+    },
+    "intents.task_list.today_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get Today's Tasks"
+          }
+        }
+      }
+    },
+    "intents.task_parameter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task"
+          }
+        }
+      }
+    },
+    "intents.task_type": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task"
           }
         }
       }

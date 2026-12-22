@@ -12,7 +12,7 @@ import Foundation
 struct TaskEntity: AppEntity, Equatable {
     /// A catalog key as a literal; see the note on ``CaptureTaskIntent/title``.
     static let typeDisplayRepresentation = TypeDisplayRepresentation(
-        name: LocalizedStringResource("apple.intents.task_type", table: "Localizable")
+        name: LocalizedStringResource("intents.task_type", table: "Localizable")
     )
     static let defaultQuery = TaskEntityQuery()
 

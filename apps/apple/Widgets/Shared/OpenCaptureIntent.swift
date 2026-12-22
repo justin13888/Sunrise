@@ -22,12 +22,12 @@ import Foundation
 /// ``CaptureTaskIntent/title`` gives.
 struct OpenCaptureIntent: AppIntent {
     static let title: LocalizedStringResource = LocalizedStringResource(
-        "apple.intents.open_capture.title",
+        "intents.open_capture.title",
         table: "Localizable"
     )
 
     static let description = IntentDescription(
-        LocalizedStringResource("apple.intents.open_capture.description", table: "Localizable")
+        LocalizedStringResource("intents.open_capture.description", table: "Localizable")
     )
 
     /// Opening the app is the whole point: there is nothing to capture until

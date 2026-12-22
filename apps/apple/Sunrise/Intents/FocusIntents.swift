@@ -14,18 +14,18 @@ enum FocusLength: String, CaseIterable, AppEnum {
 
     /// Catalog keys as literals; see the note on ``CaptureTaskIntent/title``.
     static let typeDisplayRepresentation = TypeDisplayRepresentation(
-        name: LocalizedStringResource("apple.intents.focus_length.type_name", table: "Localizable")
+        name: LocalizedStringResource("intents.focus_length.type_name", table: "Localizable")
     )
 
     static let caseDisplayRepresentations: [FocusLength: DisplayRepresentation] = [
         .pomodoro: DisplayRepresentation(
-            title: LocalizedStringResource("apple.intents.focus_length.pomodoro", table: "Localizable")
+            title: LocalizedStringResource("intents.focus_length.pomodoro", table: "Localizable")
         ),
         .estimate: DisplayRepresentation(
-            title: LocalizedStringResource("apple.intents.focus_length.estimate", table: "Localizable")
+            title: LocalizedStringResource("intents.focus_length.estimate", table: "Localizable")
         ),
         .untilDone: DisplayRepresentation(
-            title: LocalizedStringResource("apple.intents.focus_length.until_done", table: "Localizable")
+            title: LocalizedStringResource("intents.focus_length.until_done", table: "Localizable")
         )
     ]
 
@@ -48,13 +48,13 @@ enum FocusLength: String, CaseIterable, AppEnum {
 struct StartFocusIntent: AppIntent {
     /// Catalog keys as literals; see the note on ``CaptureTaskIntent/title``.
     static let title: LocalizedStringResource = LocalizedStringResource(
-        "apple.intents.start_focus.title",
+        "intents.start_focus.title",
         table: "Localizable"
     )
 
     static let description = IntentDescription(
-        LocalizedStringResource("apple.intents.start_focus.description", table: "Localizable"),
-        categoryName: LocalizedStringResource("apple.intents.category_focus", table: "Localizable"),
+        LocalizedStringResource("intents.start_focus.description", table: "Localizable"),
+        categoryName: LocalizedStringResource("intents.category_focus", table: "Localizable"),
         searchKeywords: ["focus", "pomodoro", "timer", "deep work"]
     )
 
@@ -68,15 +68,15 @@ struct StartFocusIntent: AppIntent {
     }
 
     @Parameter(
-        title: LocalizedStringResource("apple.intents.task_parameter", table: "Localizable"),
+        title: LocalizedStringResource("intents.task_parameter", table: "Localizable"),
         requestValueDialog: IntentDialog(
-            LocalizedStringResource("apple.intents.start_focus.task_prompt", table: "Localizable")
+            LocalizedStringResource("intents.start_focus.task_prompt", table: "Localizable")
         )
     )
     var task: TaskEntity
 
     @Parameter(
-        title: LocalizedStringResource("apple.intents.start_focus.length_title", table: "Localizable"),
+        title: LocalizedStringResource("intents.start_focus.length_title", table: "Localizable"),
         default: .pomodoro
     )
     var length: FocusLength
@@ -147,13 +147,13 @@ struct StartFocusIntent: AppIntent {
 struct EndFocusIntent: AppIntent {
     /// Catalog keys as literals; see the note on ``CaptureTaskIntent/title``.
     static let title: LocalizedStringResource = LocalizedStringResource(
-        "apple.intents.end_focus.title",
+        "intents.end_focus.title",
         table: "Localizable"
     )
 
     static let description = IntentDescription(
-        LocalizedStringResource("apple.intents.end_focus.description", table: "Localizable"),
-        categoryName: LocalizedStringResource("apple.intents.category_focus", table: "Localizable"),
+        LocalizedStringResource("intents.end_focus.description", table: "Localizable"),
+        categoryName: LocalizedStringResource("intents.category_focus", table: "Localizable"),
         searchKeywords: ["focus", "stop", "end", "timer"]
     )
 
@@ -167,7 +167,7 @@ struct EndFocusIntent: AppIntent {
     }
 
     @Parameter(
-        title: LocalizedStringResource("apple.intents.end_focus.complete_title", table: "Localizable"),
+        title: LocalizedStringResource("intents.end_focus.complete_title", table: "Localizable"),
         default: false
     )
     var completingTask: Bool

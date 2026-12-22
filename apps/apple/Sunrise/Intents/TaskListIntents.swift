@@ -60,13 +60,13 @@ enum TaskListReader {
 struct TodayTasksIntent: AppIntent {
     /// Catalog keys as literals; see the note on ``CaptureTaskIntent/title``.
     static let title: LocalizedStringResource = LocalizedStringResource(
-        "apple.intents.task_list.today_title",
+        "intents.task_list.today_title",
         table: "Localizable"
     )
 
     static let description = IntentDescription(
-        LocalizedStringResource("apple.intents.task_list.today_description", table: "Localizable"),
-        categoryName: LocalizedStringResource("apple.intents.category_tasks", table: "Localizable"),
+        LocalizedStringResource("intents.task_list.today_description", table: "Localizable"),
+        categoryName: LocalizedStringResource("intents.category_tasks", table: "Localizable"),
         searchKeywords: ["today", "agenda", "due", "list"]
     )
 
@@ -92,13 +92,13 @@ struct TodayTasksIntent: AppIntent {
 struct InboxTasksIntent: AppIntent {
     /// Catalog keys as literals; see the note on ``CaptureTaskIntent/title``.
     static let title: LocalizedStringResource = LocalizedStringResource(
-        "apple.intents.task_list.inbox_title",
+        "intents.task_list.inbox_title",
         table: "Localizable"
     )
 
     static let description = IntentDescription(
-        LocalizedStringResource("apple.intents.task_list.inbox_description", table: "Localizable"),
-        categoryName: LocalizedStringResource("apple.intents.category_tasks", table: "Localizable"),
+        LocalizedStringResource("intents.task_list.inbox_description", table: "Localizable"),
+        categoryName: LocalizedStringResource("intents.category_tasks", table: "Localizable"),
         searchKeywords: ["inbox", "triage", "unsorted", "list"]
     )
 

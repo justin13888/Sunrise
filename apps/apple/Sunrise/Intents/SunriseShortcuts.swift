@@ -35,7 +35,7 @@ struct SunriseShortcuts: AppShortcutsProvider {
                 "New \(.applicationName) task",
                 "Capture a \(.applicationName) task"
             ],
-            shortTitle: LocalizedStringResource("apple.intents.shortcuts.capture", table: "Localizable"),
+            shortTitle: LocalizedStringResource("intents.shortcuts.capture", table: "Localizable"),
             systemImageName: "square.and.pencil"
         )
         AppShortcut(
@@ -45,7 +45,7 @@ struct SunriseShortcuts: AppShortcutsProvider {
                 "Mark a \(.applicationName) task done",
                 "Finish a task in \(.applicationName)"
             ],
-            shortTitle: LocalizedStringResource("apple.intents.shortcuts.complete", table: "Localizable"),
+            shortTitle: LocalizedStringResource("intents.shortcuts.complete", table: "Localizable"),
             systemImageName: "checkmark.circle"
         )
         AppShortcut(
@@ -55,7 +55,7 @@ struct SunriseShortcuts: AppShortcutsProvider {
                 "Postpone a task in \(.applicationName)",
                 "Push back a \(.applicationName) task"
             ],
-            shortTitle: LocalizedStringResource("apple.intents.shortcuts.defer_task", table: "Localizable"),
+            shortTitle: LocalizedStringResource("intents.shortcuts.defer_task", table: "Localizable"),
             systemImageName: "clock.arrow.circlepath"
         )
         AppShortcut(
@@ -65,7 +65,7 @@ struct SunriseShortcuts: AppShortcutsProvider {
                 "\(.applicationName) today",
                 "Show my \(.applicationName) day"
             ],
-            shortTitle: LocalizedStringResource("apple.intents.shortcuts.today", table: "Localizable"),
+            shortTitle: LocalizedStringResource("intents.shortcuts.today", table: "Localizable"),
             systemImageName: "sun.max"
         )
         AppShortcut(
@@ -75,7 +75,7 @@ struct SunriseShortcuts: AppShortcutsProvider {
                 "Show my \(.applicationName) inbox",
                 "\(.applicationName) inbox"
             ],
-            shortTitle: LocalizedStringResource("apple.intents.shortcuts.inbox", table: "Localizable"),
+            shortTitle: LocalizedStringResource("intents.shortcuts.inbox", table: "Localizable"),
             systemImageName: "tray"
         )
         AppShortcut(
@@ -86,7 +86,7 @@ struct SunriseShortcuts: AppShortcutsProvider {
                 "\(.applicationName) stream summary"
             ],
             shortTitle: LocalizedStringResource(
-                "apple.intents.shortcuts.stream_summary",
+                "intents.shortcuts.stream_summary",
                 table: "Localizable"
             ),
             systemImageName: "number"
@@ -98,7 +98,7 @@ struct SunriseShortcuts: AppShortcutsProvider {
                 "Focus with \(.applicationName)",
                 "Start focusing in \(.applicationName)"
             ],
-            shortTitle: LocalizedStringResource("apple.intents.shortcuts.start_focus", table: "Localizable"),
+            shortTitle: LocalizedStringResource("intents.shortcuts.start_focus", table: "Localizable"),
             systemImageName: "timer"
         )
         AppShortcut(
@@ -107,7 +107,7 @@ struct SunriseShortcuts: AppShortcutsProvider {
                 "End my \(.applicationName) focus session",
                 "Stop focusing in \(.applicationName)"
             ],
-            shortTitle: LocalizedStringResource("apple.intents.shortcuts.end_focus", table: "Localizable"),
+            shortTitle: LocalizedStringResource("intents.shortcuts.end_focus", table: "Localizable"),
             systemImageName: "stop.circle"
         )
     }

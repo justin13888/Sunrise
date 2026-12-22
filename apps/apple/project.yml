@@ -65,7 +65,7 @@ settings:
     # The Rust build shells out to cargo, rustup and lipo. Script sandboxing
     # denies it the writes it needs under `target/` and `out/`.
     ENABLE_USER_SCRIPT_SANDBOXING: NO
-    MARKETING_VERSION: "0.1.1"
+    MARKETING_VERSION: "0.1.2"
     # The build number is the commit count, `git rev-list --count HEAD`, and
     # `SUNRISE_COMMIT` the commit, `-dirty` appended when tracked files
     # differ. XcodeGen cannot run git, so `tools/apple-build-stamp.sh` works
