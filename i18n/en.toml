@@ -2093,6 +2093,9 @@ title = "About"
 version = "Version"
 # The build number row ("2090"), which only grows from one build to the next.
 build = "Build"
+# The row naming the version of the core this app embeds ("0.2.0"). The core
+# is versioned apart from the app, so the two numbers differ.
+core = "Core"
 # The commit row: the source revision the core was built from, a hex hash.
 commit = "Commit"
 # The commit row's value when the build had changes that were never committed.

@@ -29,6 +29,10 @@ struct AboutSection: View {
         Section(L10n.About.title) {
             LabeledContent(L10n.About.version, value: Self.bundleString("CFBundleShortVersionString"))
             LabeledContent(L10n.About.build, value: Self.bundleString("CFBundleVersion"))
+            // The core is its own version train (ADR-0064), so the app's version
+            // does not say which core a report came from.
+            LabeledContent(L10n.About.core, value: core.coreVersion)
+                .accessibilityIdentifier("about-core")
             LabeledContent(L10n.About.commit) {
                 Text(verbatim: core.dirty ? L10n.About.commitDirty(commit: core.commit) : core.commit)
                     .monospaced()

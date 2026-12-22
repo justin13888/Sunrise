@@ -1,9 +1,11 @@
-## About this alpha
+## About this release
 
-The first build of Sunrise for real hardware: a notarized macOS app on this
-page, and an iOS build in TestFlight for the internal testing group. It is
-for dogfooding, so expect rough edges, and keep a copy of anything you
-cannot lose (**File → Export Everything…** on a Mac).
+The first app release of Sunrise: a notarized macOS app on this page, and an
+iOS build in TestFlight for the internal testing group. It is for
+dogfooding, so expect rough edges, and keep a copy of anything you cannot
+lose (**File → Export Everything…** on a Mac). The Mac app updates itself
+from here on (**Sunrise → Check for Updates…**); a prerelease reaches it only
+after **Sunrise → Include Beta Updates** is turned on.
 
 ### What to try
 
