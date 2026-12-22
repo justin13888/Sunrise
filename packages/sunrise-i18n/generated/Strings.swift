@@ -2927,6 +2927,8 @@ enum L10n {
         static var version: String { L10n.tr("apple.about.version") }
         /// Build
         static var build: String { L10n.tr("apple.about.build") }
+        /// Core
+        static var core: String { L10n.tr("apple.about.core") }
         /// Commit
         static var commit: String { L10n.tr("apple.about.commit") }
         /// {commit} (uncommitted changes)

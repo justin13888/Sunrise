@@ -485,7 +485,12 @@ fetches would predate it.
 **Before the first stable release there is no feed.** The alias resolves to
 nothing, and the workflow says so with a warning rather than passing silently.
 Nothing is lost — there are no installed copies yet — and cutting a stable
-release closes it.
+release closes it. The first app release therefore has to be a stable tag: while
+no stable app release exists, GitHub falls back to the newest stable *core*
+release as `latest` (a core release is created with `make_latest=false`, which
+stops it taking the alias from an app release but not from nothing), and the
+`appcast` job of an app prerelease then fails on its `core-v*` guard.
+`app-v0.1.0` was cut stable for that reason.
 
 **How to check one by hand.** Download the feed and verify its embedded
 signature and one enclosure:

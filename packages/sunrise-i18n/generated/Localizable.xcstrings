@@ -56,6 +56,17 @@
         }
       }
     },
+    "apple.about.core": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Core"
+          }
+        }
+      }
+    },
     "apple.about.diagnostics_failed": {
       "extractionState": "manual",
       "localizations": {
