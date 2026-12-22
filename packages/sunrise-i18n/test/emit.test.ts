@@ -155,7 +155,12 @@ describe("emitSwift", () => {
     it("keeps the intents surface, whose keys carry no apple prefix, as L10n.Intents", () => {
         const intents = emitSwift(
             buildCatalog(
-                new Map([["en", '[intents.capture]\ndescription = "Capture a task."']]),
+                new Map([
+                    [
+                        "en",
+                        '[intents.capture]\ndescription = "Capture a task."',
+                    ],
+                ]),
             ),
         );
         expect(intents).toContain("    enum Intents {");
