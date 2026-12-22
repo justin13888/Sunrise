@@ -37,6 +37,12 @@ export const SURFACES = {
     web: ["ts"],
     docs: ["ts"],
     apple: ["swift"],
+    // App Intents metadata (intents, their parameters, entities and App
+    // Shortcuts, and the widgets' configuration intents). Apple's metadata
+    // keeps the catalog key, and App Store Connect refuses an upload whose
+    // intent description contains "apple" (ITMS-90626), so these keys must
+    // not start with `apple.`. Swift names them `L10n.Intents`.
+    intents: ["swift"],
     cli: ["rust"],
 } as const satisfies Record<string, readonly Binding[]>;
 

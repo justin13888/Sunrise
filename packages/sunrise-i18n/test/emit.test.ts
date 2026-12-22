@@ -151,6 +151,24 @@ describe("emitSwift", () => {
         );
         expect(() => emitSwift(clash)).toThrow("apple.common");
     });
+
+    it("keeps the intents surface, whose keys carry no apple prefix, as L10n.Intents", () => {
+        const intents = emitSwift(
+            buildCatalog(
+                new Map([["en", '[intents.capture]\ndescription = "Capture a task."']]),
+            ),
+        );
+        expect(intents).toContain("    enum Intents {");
+        expect(intents).toContain('L10n.tr("intents.capture.description")');
+        expect(intents).not.toContain('"apple.');
+    });
+
+    it("refuses an apple.intents key, which would collide with intents", () => {
+        const clash = buildCatalog(
+            new Map([["en", '[intents]\na = "a"\n[apple.intents]\nb = "b"']]),
+        );
+        expect(() => emitSwift(clash)).toThrow("apple.intents");
+    });
 });
 
 describe("emitRust", () => {

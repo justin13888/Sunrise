@@ -3029,14 +3029,6 @@ enum L10n {
             static var displayName: String { L10n.tr("apple.widget.stream_tile.display_name") }
             /// The first open tasks in a stream you choose.
             static var description: String { L10n.tr("apple.widget.stream_tile.description") }
-            /// Choose Stream
-            static var intentTitle: String { L10n.tr("apple.widget.stream_tile.intent_title") }
-            /// Pick the stream this widget shows.
-            static var intentDescription: String { L10n.tr("apple.widget.stream_tile.intent_description") }
-            /// Stream
-            static var streamParameter: String { L10n.tr("apple.widget.stream_tile.stream_parameter") }
-            /// Stream
-            static var streamType: String { L10n.tr("apple.widget.stream_tile.stream_type") }
             /// {count, plural, one {# open} other {# open}}
             static func openCount(count: Int) -> String {
                 L10n.tr("apple.widget.stream_tile.open_count", count)
@@ -3051,196 +3043,6 @@ enum L10n {
             static var openApp: String { L10n.tr("apple.widget.stream_tile.open_app") }
             /// Work
             static var sampleName: String { L10n.tr("apple.widget.stream_tile.sample_name") }
-        }
-    }
-
-    enum Intents {
-        /// Capture
-        static var categoryCapture: String { L10n.tr("apple.intents.category_capture") }
-        /// Tasks
-        static var categoryTasks: String { L10n.tr("apple.intents.category_tasks") }
-        /// Focus
-        static var categoryFocus: String { L10n.tr("apple.intents.category_focus") }
-        /// Task
-        static var taskType: String { L10n.tr("apple.intents.task_type") }
-        /// Task
-        static var taskParameter: String { L10n.tr("apple.intents.task_parameter") }
-
-        enum CaptureTask {
-            /// Capture Task
-            static var title: String { L10n.tr("apple.intents.capture_task.title") }
-            /// Adds a task to Sunrise, reading the same #stream, @context, ^when, !priority and ~estimate tags that quick capture reads.
-            static var description: String { L10n.tr("apple.intents.capture_task.description") }
-            /// A capture line, tags and all.
-            static var lineDescription: String { L10n.tr("apple.intents.capture_task.line_description") }
-            /// What would you like to capture?
-            static var linePrompt: String { L10n.tr("apple.intents.capture_task.line_prompt") }
-            /// Captured “{title}”.
-            static func captured(title: String) -> String {
-                L10n.tr("apple.intents.capture_task.captured", title)
-            }
-            /// Captured “{title}”. {issue}
-            static func capturedWithIssue(title: String, issue: String) -> String {
-                L10n.tr("apple.intents.capture_task.captured_with_issue", title, issue)
-            }
-            /// {rest, plural, one {Captured “{title}”. {issue} And # more.} other {Captured “{title}”. {issue} And # more.}}
-            static func capturedWithIssues(rest: Int, title: String, issue: String) -> String {
-                L10n.tr("apple.intents.capture_task.captured_with_issues", rest, title, issue)
-            }
-        }
-
-        enum OpenCapture {
-            /// Open Quick Capture
-            static var title: String { L10n.tr("apple.intents.open_capture.title") }
-            /// Opens Sunrise with the capture sheet ready for a new task.
-            static var description: String { L10n.tr("apple.intents.open_capture.description") }
-        }
-
-        enum CompleteTask {
-            /// Complete Task
-            static var title: String { L10n.tr("apple.intents.complete_task.title") }
-            /// Marks a Sunrise task as done, and says what completing it unblocked.
-            static var description: String { L10n.tr("apple.intents.complete_task.description") }
-            /// Which task did you finish?
-            static var taskPrompt: String { L10n.tr("apple.intents.complete_task.task_prompt") }
-            /// “{title}” was already done.
-            static func alreadyDone(title: String) -> String {
-                L10n.tr("apple.intents.complete_task.already_done", title)
-            }
-            /// Completed “{title}”.
-            static func completed(title: String) -> String {
-                L10n.tr("apple.intents.complete_task.completed", title)
-            }
-            /// {count, plural, one {Completed “{title}”. That unblocked # task.} other {Completed “{title}”. That unblocked # tasks.}}
-            static func completedUnblocked(count: Int, title: String) -> String {
-                L10n.tr("apple.intents.complete_task.completed_unblocked", count, title)
-            }
-        }
-
-        enum StartFocus {
-            /// Start Focus Session
-            static var title: String { L10n.tr("apple.intents.start_focus.title") }
-            /// Opens a Sunrise focus session on a task.
-            static var description: String { L10n.tr("apple.intents.start_focus.description") }
-            /// What do you want to focus on?
-            static var taskPrompt: String { L10n.tr("apple.intents.start_focus.task_prompt") }
-            /// Length
-            static var lengthTitle: String { L10n.tr("apple.intents.start_focus.length_title") }
-            /// Focusing on “{title}” — {length}.
-            static func started(title: String, length: String) -> String {
-                L10n.tr("apple.intents.start_focus.started", title, length)
-            }
-        }
-
-        enum EndFocus {
-            /// End Focus Session
-            static var title: String { L10n.tr("apple.intents.end_focus.title") }
-            /// Closes the running Sunrise focus session, optionally marking the task it was on as done.
-            static var description: String { L10n.tr("apple.intents.end_focus.description") }
-            /// Complete the task
-            static var completeTitle: String { L10n.tr("apple.intents.end_focus.complete_title") }
-            /// Session ended after {duration}.
-            static func ended(duration: String) -> String {
-                L10n.tr("apple.intents.end_focus.ended", duration)
-            }
-            /// Session ended after {duration}, task completed.
-            static func endedCompleted(duration: String) -> String {
-                L10n.tr("apple.intents.end_focus.ended_completed", duration)
-            }
-        }
-
-        enum FocusLength {
-            /// Session Length
-            static var typeName: String { L10n.tr("apple.intents.focus_length.type_name") }
-            /// One pomodoro
-            static var pomodoro: String { L10n.tr("apple.intents.focus_length.pomodoro") }
-            /// Sized to the estimate
-            static var estimate: String { L10n.tr("apple.intents.focus_length.estimate") }
-            /// Until it is done
-            static var untilDone: String { L10n.tr("apple.intents.focus_length.until_done") }
-        }
-
-        enum TaskList {
-            /// Get Today's Tasks
-            static var todayTitle: String { L10n.tr("apple.intents.task_list.today_title") }
-            /// Returns the Sunrise tasks scheduled, due, or overdue today.
-            static var todayDescription: String { L10n.tr("apple.intents.task_list.today_description") }
-            /// Get Inbox Tasks
-            static var inboxTitle: String { L10n.tr("apple.intents.task_list.inbox_title") }
-            /// Returns the Sunrise tasks still waiting in the Inbox.
-            static var inboxDescription: String { L10n.tr("apple.intents.task_list.inbox_description") }
-            /// Nothing is on for today.
-            static var todayEmpty: String { L10n.tr("apple.intents.task_list.today_empty") }
-            /// The inbox is empty.
-            static var inboxEmpty: String { L10n.tr("apple.intents.task_list.inbox_empty") }
-            /// {count, plural, one {# task: {titles}.} other {# tasks: {titles}.}}
-            static func summary(count: Int, titles: String) -> String {
-                L10n.tr("apple.intents.task_list.summary", count, titles)
-            }
-        }
-
-        enum Shortcuts {
-            /// Capture Task
-            static var capture: String { L10n.tr("apple.intents.shortcuts.capture") }
-            /// Complete Task
-            static var complete: String { L10n.tr("apple.intents.shortcuts.complete") }
-            /// Defer Task
-            static var deferTask: String { L10n.tr("apple.intents.shortcuts.defer_task") }
-            /// Today's Tasks
-            static var today: String { L10n.tr("apple.intents.shortcuts.today") }
-            /// Inbox
-            static var inbox: String { L10n.tr("apple.intents.shortcuts.inbox") }
-            /// Stream Summary
-            static var streamSummary: String { L10n.tr("apple.intents.shortcuts.stream_summary") }
-            /// Start Focus
-            static var startFocus: String { L10n.tr("apple.intents.shortcuts.start_focus") }
-            /// End Focus
-            static var endFocus: String { L10n.tr("apple.intents.shortcuts.end_focus") }
-        }
-
-        enum Failure {
-            /// Sunrise reported an open vault with nothing behind it. Reopen Sunrise and try again.
-            static var vaultUnavailable: String { L10n.tr("apple.intents.failure.vault_unavailable") }
-            /// Sunrise has no vault on this device yet. Open Sunrise once to create or pair one — an automation will not create it for you.
-            static var noVault: String { L10n.tr("apple.intents.failure.no_vault") }
-            /// Sunrise could not open its vault. {summary}
-            static func vaultLocked(summary: String) -> String {
-                L10n.tr("apple.intents.failure.vault_locked", summary)
-            }
-            /// Sunrise already has this vault open and did not offer it to automations. Do this in the Sunrise window, or quit Sunrise and run it again.
-            static var vaultHeld: String { L10n.tr("apple.intents.failure.vault_held") }
-            /// Sunrise could not open its vault: {message}
-            static func vaultFailed(message: String) -> String {
-                L10n.tr("apple.intents.failure.vault_failed", message)
-            }
-            /// Sunrise is still opening its vault. Try again in a moment.
-            static var vaultBusy: String { L10n.tr("apple.intents.failure.vault_busy") }
-            /// There was nothing to capture.
-            static var nothingToCapture: String { L10n.tr("apple.intents.failure.nothing_to_capture") }
-            /// That capture line has no title left once its tags are read.
-            static var emptyTitle: String { L10n.tr("apple.intents.failure.empty_title") }
-            /// That task is no longer in Sunrise ({id}).
-            static func taskNotFound(id: String) -> String {
-                L10n.tr("apple.intents.failure.task_not_found", id)
-            }
-            /// That stream is no longer in Sunrise ({id}).
-            static func streamNotFound(id: String) -> String {
-                L10n.tr("apple.intents.failure.stream_not_found", id)
-            }
-            /// “{title}” is already finished, so there is nothing to defer.
-            static func taskAlreadyFinished(title: String) -> String {
-                L10n.tr("apple.intents.failure.task_already_finished", title)
-            }
-            /// A focus session is already running on “{title}”. End it before starting another.
-            static func focusRunning(title: String) -> String {
-                L10n.tr("apple.intents.failure.focus_running", title)
-            }
-            /// No focus session is running.
-            static var noFocus: String { L10n.tr("apple.intents.failure.no_focus") }
-            /// Sunrise could not complete that: {message}
-            static func core(message: String) -> String {
-                L10n.tr("apple.intents.failure.core", message)
-            }
         }
     }
 
@@ -3520,6 +3322,207 @@ enum L10n {
         static var tryAgain: String { L10n.tr("apple.action.try_again") }
         /// Open Settings…
         static var openSettings: String { L10n.tr("apple.action.open_settings") }
+    }
+
+    enum Intents {
+        /// Capture
+        static var categoryCapture: String { L10n.tr("intents.category_capture") }
+        /// Tasks
+        static var categoryTasks: String { L10n.tr("intents.category_tasks") }
+        /// Focus
+        static var categoryFocus: String { L10n.tr("intents.category_focus") }
+        /// Task
+        static var taskType: String { L10n.tr("intents.task_type") }
+        /// Task
+        static var taskParameter: String { L10n.tr("intents.task_parameter") }
+
+        enum CaptureTask {
+            /// Capture Task
+            static var title: String { L10n.tr("intents.capture_task.title") }
+            /// Adds a task to Sunrise, reading the same #stream, @context, ^when, !priority and ~estimate tags that quick capture reads.
+            static var description: String { L10n.tr("intents.capture_task.description") }
+            /// A capture line, tags and all.
+            static var lineDescription: String { L10n.tr("intents.capture_task.line_description") }
+            /// What would you like to capture?
+            static var linePrompt: String { L10n.tr("intents.capture_task.line_prompt") }
+            /// Captured “{title}”.
+            static func captured(title: String) -> String {
+                L10n.tr("intents.capture_task.captured", title)
+            }
+            /// Captured “{title}”. {issue}
+            static func capturedWithIssue(title: String, issue: String) -> String {
+                L10n.tr("intents.capture_task.captured_with_issue", title, issue)
+            }
+            /// {rest, plural, one {Captured “{title}”. {issue} And # more.} other {Captured “{title}”. {issue} And # more.}}
+            static func capturedWithIssues(rest: Int, title: String, issue: String) -> String {
+                L10n.tr("intents.capture_task.captured_with_issues", rest, title, issue)
+            }
+        }
+
+        enum OpenCapture {
+            /// Open Quick Capture
+            static var title: String { L10n.tr("intents.open_capture.title") }
+            /// Opens Sunrise with the capture sheet ready for a new task.
+            static var description: String { L10n.tr("intents.open_capture.description") }
+        }
+
+        enum CompleteTask {
+            /// Complete Task
+            static var title: String { L10n.tr("intents.complete_task.title") }
+            /// Marks a Sunrise task as done, and says what completing it unblocked.
+            static var description: String { L10n.tr("intents.complete_task.description") }
+            /// Which task did you finish?
+            static var taskPrompt: String { L10n.tr("intents.complete_task.task_prompt") }
+            /// “{title}” was already done.
+            static func alreadyDone(title: String) -> String {
+                L10n.tr("intents.complete_task.already_done", title)
+            }
+            /// Completed “{title}”.
+            static func completed(title: String) -> String {
+                L10n.tr("intents.complete_task.completed", title)
+            }
+            /// {count, plural, one {Completed “{title}”. That unblocked # task.} other {Completed “{title}”. That unblocked # tasks.}}
+            static func completedUnblocked(count: Int, title: String) -> String {
+                L10n.tr("intents.complete_task.completed_unblocked", count, title)
+            }
+        }
+
+        enum StartFocus {
+            /// Start Focus Session
+            static var title: String { L10n.tr("intents.start_focus.title") }
+            /// Opens a Sunrise focus session on a task.
+            static var description: String { L10n.tr("intents.start_focus.description") }
+            /// What do you want to focus on?
+            static var taskPrompt: String { L10n.tr("intents.start_focus.task_prompt") }
+            /// Length
+            static var lengthTitle: String { L10n.tr("intents.start_focus.length_title") }
+            /// Focusing on “{title}” — {length}.
+            static func started(title: String, length: String) -> String {
+                L10n.tr("intents.start_focus.started", title, length)
+            }
+        }
+
+        enum EndFocus {
+            /// End Focus Session
+            static var title: String { L10n.tr("intents.end_focus.title") }
+            /// Closes the running Sunrise focus session, optionally marking the task it was on as done.
+            static var description: String { L10n.tr("intents.end_focus.description") }
+            /// Complete the task
+            static var completeTitle: String { L10n.tr("intents.end_focus.complete_title") }
+            /// Session ended after {duration}.
+            static func ended(duration: String) -> String {
+                L10n.tr("intents.end_focus.ended", duration)
+            }
+            /// Session ended after {duration}, task completed.
+            static func endedCompleted(duration: String) -> String {
+                L10n.tr("intents.end_focus.ended_completed", duration)
+            }
+        }
+
+        enum FocusLength {
+            /// Session Length
+            static var typeName: String { L10n.tr("intents.focus_length.type_name") }
+            /// One pomodoro
+            static var pomodoro: String { L10n.tr("intents.focus_length.pomodoro") }
+            /// Sized to the estimate
+            static var estimate: String { L10n.tr("intents.focus_length.estimate") }
+            /// Until it is done
+            static var untilDone: String { L10n.tr("intents.focus_length.until_done") }
+        }
+
+        enum TaskList {
+            /// Get Today's Tasks
+            static var todayTitle: String { L10n.tr("intents.task_list.today_title") }
+            /// Returns the Sunrise tasks scheduled, due, or overdue today.
+            static var todayDescription: String { L10n.tr("intents.task_list.today_description") }
+            /// Get Inbox Tasks
+            static var inboxTitle: String { L10n.tr("intents.task_list.inbox_title") }
+            /// Returns the Sunrise tasks still waiting in the Inbox.
+            static var inboxDescription: String { L10n.tr("intents.task_list.inbox_description") }
+            /// Nothing is on for today.
+            static var todayEmpty: String { L10n.tr("intents.task_list.today_empty") }
+            /// The inbox is empty.
+            static var inboxEmpty: String { L10n.tr("intents.task_list.inbox_empty") }
+            /// {count, plural, one {# task: {titles}.} other {# tasks: {titles}.}}
+            static func summary(count: Int, titles: String) -> String {
+                L10n.tr("intents.task_list.summary", count, titles)
+            }
+        }
+
+        enum Shortcuts {
+            /// Capture Task
+            static var capture: String { L10n.tr("intents.shortcuts.capture") }
+            /// Complete Task
+            static var complete: String { L10n.tr("intents.shortcuts.complete") }
+            /// Defer Task
+            static var deferTask: String { L10n.tr("intents.shortcuts.defer_task") }
+            /// Today's Tasks
+            static var today: String { L10n.tr("intents.shortcuts.today") }
+            /// Inbox
+            static var inbox: String { L10n.tr("intents.shortcuts.inbox") }
+            /// Stream Summary
+            static var streamSummary: String { L10n.tr("intents.shortcuts.stream_summary") }
+            /// Start Focus
+            static var startFocus: String { L10n.tr("intents.shortcuts.start_focus") }
+            /// End Focus
+            static var endFocus: String { L10n.tr("intents.shortcuts.end_focus") }
+        }
+
+        enum Failure {
+            /// Sunrise reported an open vault with nothing behind it. Reopen Sunrise and try again.
+            static var vaultUnavailable: String { L10n.tr("intents.failure.vault_unavailable") }
+            /// Sunrise has no vault on this device yet. Open Sunrise once to create or pair one — an automation will not create it for you.
+            static var noVault: String { L10n.tr("intents.failure.no_vault") }
+            /// Sunrise could not open its vault. {summary}
+            static func vaultLocked(summary: String) -> String {
+                L10n.tr("intents.failure.vault_locked", summary)
+            }
+            /// Sunrise already has this vault open and did not offer it to automations. Do this in the Sunrise window, or quit Sunrise and run it again.
+            static var vaultHeld: String { L10n.tr("intents.failure.vault_held") }
+            /// Sunrise could not open its vault: {message}
+            static func vaultFailed(message: String) -> String {
+                L10n.tr("intents.failure.vault_failed", message)
+            }
+            /// Sunrise is still opening its vault. Try again in a moment.
+            static var vaultBusy: String { L10n.tr("intents.failure.vault_busy") }
+            /// There was nothing to capture.
+            static var nothingToCapture: String { L10n.tr("intents.failure.nothing_to_capture") }
+            /// That capture line has no title left once its tags are read.
+            static var emptyTitle: String { L10n.tr("intents.failure.empty_title") }
+            /// That task is no longer in Sunrise ({id}).
+            static func taskNotFound(id: String) -> String {
+                L10n.tr("intents.failure.task_not_found", id)
+            }
+            /// That stream is no longer in Sunrise ({id}).
+            static func streamNotFound(id: String) -> String {
+                L10n.tr("intents.failure.stream_not_found", id)
+            }
+            /// “{title}” is already finished, so there is nothing to defer.
+            static func taskAlreadyFinished(title: String) -> String {
+                L10n.tr("intents.failure.task_already_finished", title)
+            }
+            /// A focus session is already running on “{title}”. End it before starting another.
+            static func focusRunning(title: String) -> String {
+                L10n.tr("intents.failure.focus_running", title)
+            }
+            /// No focus session is running.
+            static var noFocus: String { L10n.tr("intents.failure.no_focus") }
+            /// Sunrise could not complete that: {message}
+            static func core(message: String) -> String {
+                L10n.tr("intents.failure.core", message)
+            }
+        }
+
+        enum StreamTile {
+            /// Choose Stream
+            static var intentTitle: String { L10n.tr("intents.stream_tile.intent_title") }
+            /// Pick the stream this widget shows.
+            static var intentDescription: String { L10n.tr("intents.stream_tile.intent_description") }
+            /// Stream
+            static var streamParameter: String { L10n.tr("intents.stream_tile.stream_parameter") }
+            /// Stream
+            static var streamType: String { L10n.tr("intents.stream_tile.stream_type") }
+        }
     }
 
     enum Common {

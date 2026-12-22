@@ -201,7 +201,16 @@ export function emitSwift(catalog: Catalog): string {
     const keys = keysFor(catalog, "swift");
     const apple = keys.filter((k) => k.startsWith("apple."));
     const common = keys.filter((k) => k.startsWith("common."));
+    const intents = keys.filter((k) => k.startsWith("intents."));
     const root = tree(apple, 1);
+    if (intents.length > 0) {
+        if (root.branches.has("intents") || root.leaves.has("intents")) {
+            throw new Error(
+                "`apple.intents` would collide with `intents` in L10n; rename it",
+            );
+        }
+        root.branches.set("intents", tree(intents, 1));
+    }
     if (common.length > 0) {
         if (root.branches.has("common") || root.leaves.has("common")) {
             throw new Error(

@@ -33,16 +33,16 @@ struct StreamTileWidget: Widget {
 /// `CaptureTaskIntent.title` gives.
 struct StreamTileIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = LocalizedStringResource(
-        "apple.widget.stream_tile.intent_title",
+        "intents.stream_tile.intent_title",
         table: "Localizable"
     )
 
     static let description = IntentDescription(
-        LocalizedStringResource("apple.widget.stream_tile.intent_description", table: "Localizable")
+        LocalizedStringResource("intents.stream_tile.intent_description", table: "Localizable")
     )
 
     @Parameter(
-        title: LocalizedStringResource("apple.widget.stream_tile.stream_parameter", table: "Localizable")
+        title: LocalizedStringResource("intents.stream_tile.stream_parameter", table: "Localizable")
     )
     var stream: StreamTileEntity?
 
@@ -55,7 +55,7 @@ struct StreamTileIntent: WidgetConfigurationIntent {
 /// the snapshot and nothing else.
 struct StreamTileEntity: AppEntity {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(
-        name: LocalizedStringResource("apple.widget.stream_tile.stream_type", table: "Localizable")
+        name: LocalizedStringResource("intents.stream_tile.stream_type", table: "Localizable")
     )
     static let defaultQuery = StreamTileQuery()
 

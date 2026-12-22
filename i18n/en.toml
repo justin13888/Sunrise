@@ -2175,13 +2175,6 @@ accessibility = "Capture a task"
 # The Stream tile in the widget gallery: its name and its one-line description.
 display_name = "Stream"
 description = "The first open tasks in a stream you choose."
-# The widget's settings when it is edited. The title and description of the
-# settings, and the title of the stream picker. They take no arguments.
-intent_title = "Choose Stream"
-intent_description = "Pick the stream this widget shows."
-stream_parameter = "Stream"
-# The name the system gives one stream in that picker.
-stream_type = "Stream"
 # Beside the stream's name: how many of its tasks are open.
 open_count = "{count, plural, one {# open} other {# open}}"
 # Shown instead of rows when the chosen stream has nothing open.
@@ -2196,7 +2189,7 @@ open_app = "Open Sunrise to show this stream"
 # A made-up stream name for the widget gallery's preview. Never a user's data.
 sample_name = "Work"
 
-[apple.intents]
+[intents]
 # Shortcuts categories that group the intents. Keep them short.
 category_capture = "Capture"
 category_tasks = "Tasks"
@@ -2205,7 +2198,7 @@ category_focus = "Focus"
 task_type = "Task"
 task_parameter = "Task"
 
-[apple.intents.capture_task]
+[intents.capture_task]
 # The Capture Task action in Shortcuts and Spotlight: its title and
 # description. Keep #stream, @context, ^when, !priority and ~estimate exactly:
 # they are the syntax the user types.
@@ -2221,13 +2214,13 @@ captured_with_issue = "Captured “{title}”. {issue}"
 # {rest} is how many further unresolved tags there are.
 captured_with_issues = "{rest, plural, one {Captured “{title}”. {issue} And # more.} other {Captured “{title}”. {issue} And # more.}}"
 
-[apple.intents.open_capture]
+[intents.open_capture]
 # The action behind the Lock Screen capture widget: it brings Sunrise forward
 # with the capture sheet open. Its title and description; no arguments.
 title = "Open Quick Capture"
 description = "Opens Sunrise with the capture sheet ready for a new task."
 
-[apple.intents.complete_task]
+[intents.complete_task]
 # The Complete Task action in Shortcuts: its title and description.
 title = "Complete Task"
 description = "Marks a Sunrise task as done, and says what completing it unblocked."
@@ -2239,7 +2232,7 @@ completed = "Completed “{title}”."
 # {count} tasks were waiting on this one and are now free to start.
 completed_unblocked = "{count, plural, one {Completed “{title}”. That unblocked # task.} other {Completed “{title}”. That unblocked # tasks.}}"
 
-[apple.intents.start_focus]
+[intents.start_focus]
 # The Start Focus Session action in Shortcuts: its title and description.
 title = "Start Focus Session"
 description = "Opens a Sunrise focus session on a task."
@@ -2250,7 +2243,7 @@ length_title = "Length"
 # session's length ("25 minutes").
 started = "Focusing on “{title}” — {length}."
 
-[apple.intents.end_focus]
+[intents.end_focus]
 # The End Focus Session action in Shortcuts: its title and description.
 title = "End Focus Session"
 description = "Closes the running Sunrise focus session, optionally marking the task it was on as done."
@@ -2261,14 +2254,14 @@ complete_title = "Complete the task"
 ended = "Session ended after {duration}."
 ended_completed = "Session ended after {duration}, task completed."
 
-[apple.intents.focus_length]
+[intents.focus_length]
 # The session-length picker in Shortcuts: its type name, then its options.
 type_name = "Session Length"
 pomodoro = "One pomodoro"
 estimate = "Sized to the estimate"
 until_done = "Until it is done"
 
-[apple.intents.task_list]
+[intents.task_list]
 # The two list-reading actions in Shortcuts: titles and descriptions.
 today_title = "Get Today's Tasks"
 today_description = "Returns the Sunrise tasks scheduled, due, or overdue today."
@@ -2280,7 +2273,7 @@ inbox_empty = "The inbox is empty."
 # Said when it is not. {titles} is the task titles, comma-separated.
 summary = "{count, plural, one {# task: {titles}.} other {# tasks: {titles}.}}"
 
-[apple.intents.shortcuts]
+[intents.shortcuts]
 # The short titles of Sunrise's App Shortcuts, shown on their tiles in
 # Shortcuts and Spotlight. Keep them very short.
 capture = "Capture Task"
@@ -2292,7 +2285,7 @@ stream_summary = "Stream Summary"
 start_focus = "Start Focus"
 end_focus = "End Focus"
 
-[apple.intents.failure]
+[intents.failure]
 # Why a Shortcuts action failed, read by Siri or shown in Shortcuts. Each says
 # what to do next; keep that half.
 vault_unavailable = "Sunrise reported an open vault with nothing behind it. Reopen Sunrise and try again."
@@ -3820,3 +3813,13 @@ bad_root_hex = "{var} must be exactly {chars, plural, one {# hex character} othe
 # What is wrong with a vault's id or key file.
 bad_id = "{chars, plural, one {expected # hex character naming a vault} other {expected # hex characters naming a vault}}"
 bad_key = "{chars, plural, one {expected # hex character} other {expected # hex characters}}"
+
+[intents.stream_tile]
+# The Stream tile widget's settings when it is edited. The title and
+# description of the settings, and the title of the stream picker. They take
+# no arguments.
+intent_title = "Choose Stream"
+intent_description = "Pick the stream this widget shows."
+stream_parameter = "Stream"
+# The name the system gives one stream in that picker.
+stream_type = "Stream"
