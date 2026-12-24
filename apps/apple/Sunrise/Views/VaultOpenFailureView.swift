@@ -77,7 +77,7 @@ struct VaultOpenFailureView: View {
                 .accessibilityIdentifier("vaultOpen.updateApp")
         } else if remedy == .startFresh {
             VStack(alignment: .leading, spacing: 4) {
-                StartFreshButton { await model.perform(.startFresh) }
+                StartFreshButton(facts: model.facts) { await model.perform(.startFresh) }
                     .controlSize(.large)
                     .disabled(model.running != nil)
                 Text(L10n.StartFresh.caption)

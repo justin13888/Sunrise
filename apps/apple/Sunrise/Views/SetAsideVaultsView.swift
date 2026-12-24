@@ -7,7 +7,7 @@ struct VaultFactsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(L10n.VaultFacts.id(id: facts.fingerprint ?? L10n.VaultFacts.unknown))
+            Text(Self.name(facts))
                 .font(.callout.monospaced())
                 .textSelection(.enabled)
                 .accessibilityIdentifier("vaultFacts.id")
@@ -15,6 +15,11 @@ struct VaultFactsView: View {
                 Text(line).font(.caption).foregroundStyle(.muted)
             }
         }
+    }
+
+    /// The vault's ID, as a sentence names it.
+    static func name(_ facts: VaultFactsItem) -> String {
+        L10n.VaultFacts.id(id: facts.fingerprint ?? L10n.VaultFacts.unknown)
     }
 
     /// The rest, one line each, leaving out what is not known.
@@ -53,8 +58,10 @@ struct VaultFactsView: View {
 }
 
 /// **Start fresh**, with the question it asks first. The vault is moved
-/// aside with its key, never deleted, and the question says where to find it.
+/// aside with its key, never deleted, and the question says which vault it is and
+/// where to find it (ADR-0080 §4).
 struct StartFreshButton: View {
+    let facts: VaultFactsItem?
     let start: () async -> Void
     @State private var asking = false
 
@@ -68,8 +75,16 @@ struct StartFreshButton: View {
                     .accessibilityIdentifier("startFresh.confirm")
                 Button(L10n.Action.cancel, role: .cancel) {}
             } message: {
-                Text(L10n.StartFresh.confirmMessage)
+                Text(Self.message(facts))
             }
+    }
+
+    /// The question's text: the vault's facts, then what happens to it. One
+    /// string, because a dialog draws only a `Text` of its message.
+    static func message(_ facts: VaultFactsItem?) -> String {
+        guard let facts else { return L10n.StartFresh.confirmMessage }
+        let card = [VaultFactsView.name(facts)] + VaultFactsView.lines(facts)
+        return card.joined(separator: "\n") + "\n\n" + L10n.StartFresh.confirmMessage
     }
 }
 

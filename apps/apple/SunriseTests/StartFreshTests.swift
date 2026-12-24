@@ -223,6 +223,21 @@ struct StartFreshTests {
         #expect(lines(nil).count == 2)
     }
 
+    /// The question names the vault it is about to set aside (ADR-0080 §4).
+    @Test
+    func theQuestionShowsTheVaultsCard() {
+        let facts = VaultFactsItem(
+            path: "/v", fingerprint: "A1B2-C3D4", createdAtMs: 0, lastOpenedAtMs: 0,
+            sizeBytes: 0, snapshotCount: 0, lastSnapshotAtMs: nil,
+            appVersion: "0.1.2", buildCommit: nil, deviceName: "Desk"
+        )
+        let shown = StartFreshButton.message(facts).split(separator: "\n").map(String.init)
+        #expect(shown.first == L10n.VaultFacts.id(id: "A1B2-C3D4"))
+        #expect(shown.dropFirst().dropLast() == VaultFactsView.lines(facts)[...])
+        #expect(shown.last == L10n.StartFresh.confirmMessage)
+        #expect(StartFreshButton.message(nil) == L10n.StartFresh.confirmMessage)
+    }
+
     @Test
     func aDeleteNeedsTheVaultsOwnPhraseAndTakesItsKeptRoot() async throws {
         let directory = try await vault()

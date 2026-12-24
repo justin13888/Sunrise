@@ -81,8 +81,9 @@ struct LockedView: View {
                     .frame(maxWidth: 460)
                 if let session {
                     Divider().frame(maxWidth: 320)
-                    VaultFactsView(facts: CoreBridge.facts(in: session.location.directory))
-                    StartFreshButton {
+                    let facts = CoreBridge.facts(in: session.location.directory)
+                    VaultFactsView(facts: facts)
+                    StartFreshButton(facts: facts) {
                         do {
                             try await session.startFresh()
                         } catch {
