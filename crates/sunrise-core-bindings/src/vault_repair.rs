@@ -12,6 +12,7 @@
 //! | `RestoreBackup` | [`vault_backups`], then [`restore_vault_backup`], then [`SunriseCore::open`] |
 //! | `RecoverFromCode` | [`set_vault_aside`], then [`SunriseCore::recover_account_with_replay`] |
 //! | `TryAgain` | [`SunriseCore::open`] |
+//! | `StartFresh` | [`set_vault_aside`], then a first run ([`crate::vault_card`] puts it back) |
 //!
 //! None of them deletes anything. The repair works under a byte-for-byte
 //! copy of the file, a restore moves the vault it replaces aside, and a
@@ -46,6 +47,7 @@ pub enum OpenRemedy {
     RestoreBackup,
     RecoverFromCode,
     UpdateApp,
+    StartFresh,
     SendDiagnostics,
 }
 
@@ -97,7 +99,7 @@ pub fn open_remedies(problem: OpenProblem, context: OpenContext) -> Vec<OpenReme
     )
 }
 
-/// Whether `remedies` offers nothing but diagnostics; see
+/// Whether `remedies` offers nothing that opens this vault; see
 /// [`sunrise_client_core::vault_session::is_fatal`].
 #[uniffi::export]
 #[must_use]
@@ -158,7 +160,7 @@ pub fn set_vault_aside(vault_dir: String) -> Result<String, BindingError> {
 
 /// A configuration for the operations on a closed vault's files, which read
 /// only its directory and the clock the vault lock records.
-fn files_cfg(vault_dir: String) -> CoreConfig {
+pub(crate) fn files_cfg(vault_dir: String) -> CoreConfig {
     CoreConfig::production(PathBuf::from(vault_dir), String::new())
         .with_build_commit(crate::build_info::BUILD_DESCRIBE)
 }
@@ -312,6 +314,7 @@ mod tests {
             [
                 OpenRemedy::Repair,
                 OpenRemedy::RestoreBackup,
+                OpenRemedy::StartFresh,
                 OpenRemedy::SendDiagnostics
             ]
         );

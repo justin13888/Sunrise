@@ -17,6 +17,9 @@ extension AccountView {
         if let snapshots {
             DataSection(model: snapshots.model, open: snapshots.open)
         }
+        if let session {
+            SetAsideSection(session: session)
+        }
     }
 }
 

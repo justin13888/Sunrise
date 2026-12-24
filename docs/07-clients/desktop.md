@@ -253,9 +253,18 @@ document's intent, not yet implemented).
   core reuses a set-aside name once its directory is gone from disk, so where
   that account already holds a root (its directory was renamed or moved), the
   restore keeps the new one under `<vault>/<set-aside directory name>~<UUID>`
-  rather than overwrite the only key to the earlier directory. The
-  app never deletes one, as it never deletes the directory, except where a
-  restore that wrote nothing put the vault back under the root still in use.
+  rather than overwrite the only key to the earlier directory, and records
+  that name in the directory's `kept-root-name`. A vault set aside with no key
+  records a name there too, so the earlier root never passes for its own.
+  **Start fresh** (#1462) keeps a root the same way. A kept root is deleted when
+  its vault goes back into use, or with its directory when the user types the
+  vault's ID to delete it for good (Settings → Data).
+
+  A vault on disk with nothing under these names may have its key under
+  `dev.sunrise.Sunrise.*`, which #1359 renamed without moving. A Release build
+  then tries that root and, if the vault opens, moves it here
+  (`FormerKeychainNames`). A Debug build never looks: the item may be the
+  Release app's only key.
 
   A **fifth** service is written, and it is not one of those four.
   `KeychainDomain.probe()` adds one fixed non-secret byte under
@@ -772,7 +781,8 @@ scanner ([#464](https://github.com/justin13888/Sunrise/issues/464)).
 - **SAS is confirmed on both sides**, six digits, and the confirm button is
   deliberately not the default action.
 - Two entry points: the first-run "pair with an existing device" branch, and a
-  route out of `LockedView` when the vault exists but its key does not.
+  route out of `LockedView` when the vault exists but its key does not. The
+  recovery code and **Start fresh** are the other two.
 - Three messages cross, not one: the sponsor's `PairingOffer` (the account's
   public identity, no secret at all), the joiner's `PairingRequest` (the
   `D_S_pub`/`D_D_pub` it just minted), and the sponsor's `PairingGrant` (the

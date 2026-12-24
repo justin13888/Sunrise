@@ -312,6 +312,17 @@ The choice of AES here is a deliberate divergence from XChaCha20-Poly1305 used e
 - Page-level encryption inside SQLite has its own design (per-page IVs, MAC over `(page_no, ciphertext)`). Replacing the cipher would mean shipping a custom SQLCipher fork, which is outside our maintenance budget.
 - The vault DB at rest is protected by the OS keystore and the application unlock; the cipher choice here is defense-in-depth, not the primary trust boundary.
 
+## The identity card
+
+`vault.json`, beside `vault.db`, says which vault this is when its key is missing (`sunrise-storage`'s `vault_card`, [ADR-0080](../11-adr/0080-vault-identity-card-and-starting-fresh.md)). It is plaintext and holds its format version `v`, a vault ID, when the vault was made and last opened, the app version and commit that opened it, this device's name and the `STORAGE_V`. It never holds a title, a count or an account.
+
+- Times are RFC 3339 UTC. `created_at` is written only by the open that made the vault; a vault older than its card has none, and `Core::vault_facts` then estimates it from the files.
+- The ID is the first 16 bytes of the SHA-256 of the random salt SQLCipher wrote at the head of `vault.db` when the card was first written, and is kept from then on. A vault with no card, or an unreadable one, gets the same ID from the file. Clients show the first eight characters, `A1B2-C3D4`.
+- Every successful open rewrites it. A write that fails is logged and the open goes on; nothing opens a vault by its card.
+- A field a newer build added is kept.
+
+`Core::vault_facts` reads it, and falls back to the files' dates and sizes. `Core::set_aside_vaults` lists the vaults moved aside beside this one (`<vault>.set-aside-<n>`), `restore_set_aside` puts one back, and `delete_set_aside` deletes one for good. Each takes the vault's lock first, and refuses a path the list does not name.
+
 ## Backups
 
 Sunrise keeps its own copies of the vault as **snapshots** in `<vault>/snapshots/`: one a day automatically, one before every migration, and one whenever the user asks (Settings → Data → **Snapshot now**, or `sunrise snapshot create`). Each is a whole vault written with `VACUUM INTO` under the vault's own SQLCipher key, so it carries no plaintext, with a JSON sidecar holding its SHA-256. They can be verified, opened read-only and restored; retention and the details are in [`snapshots.md`](./snapshots.md).

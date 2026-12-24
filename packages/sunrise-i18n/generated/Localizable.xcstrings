@@ -5936,7 +5936,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "There is a vault on this device, but its key is not in this Keychain. Pair with a device that still has it, or restore from your recovery code. A new key would not open this data."
+            "value": "There is a vault on this device, but its key is not in this Keychain. Pair with a device that still has it, restore from your recovery code, or start fresh with this vault set aside. A new key would not open this data."
           }
         }
       }
@@ -11994,6 +11994,105 @@
         }
       }
     },
+    "apple.set_aside.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete permanently…"
+          }
+        }
+      }
+    },
+    "apple.set_aside.delete_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        }
+      }
+    },
+    "apple.set_aside.delete_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deletes the vault, its snapshots and its key from this device. It cannot be undone. Type %1$@ to delete it."
+          }
+        }
+      }
+    },
+    "apple.set_aside.kept_name_not_written": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise could not record where this vault's key is kept, so it changed nothing."
+          }
+        }
+      }
+    },
+    "apple.set_aside.list": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vaults set aside (%1$@)"
+          }
+        }
+      }
+    },
+    "apple.set_aside.restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put back"
+          }
+        }
+      }
+    },
+    "apple.set_aside.restore_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise closes the vault in use, if there is one, sets it aside with its key, and opens this one."
+          }
+        }
+      }
+    },
+    "apple.set_aside.restore_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put this vault back?"
+          }
+        }
+      }
+    },
+    "apple.set_aside.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault"
+          }
+        }
+      }
+    },
     "apple.settings.title": {
       "extractionState": "manual",
       "localizations": {
@@ -12749,6 +12848,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "Snapshot of %1$@"
+          }
+        }
+      }
+    },
+    "apple.start_fresh.button": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start fresh…"
+          }
+        }
+      }
+    },
+    "apple.start_fresh.caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sets this vault aside, with its key if Sunrise has it, and starts with an empty one. Nothing is deleted, and you can put it back."
+          }
+        }
+      }
+    },
+    "apple.start_fresh.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Fresh"
+          }
+        }
+      }
+    },
+    "apple.start_fresh.confirm_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The vault stays on this device, still encrypted. You can put it back or delete it later in Settings, under Vault."
+          }
+        }
+      }
+    },
+    "apple.start_fresh.confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set this vault aside and start fresh?"
           }
         }
       }
@@ -15119,6 +15273,83 @@
         }
       }
     },
+    "apple.vault_facts.commit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commit %1$@"
+          }
+        }
+      }
+    },
+    "apple.vault_facts.created": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created %1$@"
+          }
+        }
+      }
+    },
+    "apple.vault_facts.id": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault %1$@"
+          }
+        }
+      }
+    },
+    "apple.vault_facts.last_opened": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last opened %1$@"
+          }
+        }
+      }
+    },
+    "apple.vault_facts.opened_by": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened by Sunrise %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "apple.vault_facts.size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ on disk"
+          }
+        }
+      }
+    },
+    "apple.vault_facts.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "with no readable ID"
+          }
+        }
+      }
+    },
     "apple.vault_open.backup_failed": {
       "extractionState": "manual",
       "localizations": {
@@ -15191,7 +15422,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing on this screen can mend it. Copy the diagnostics and report it."
+            "value": "Nothing on this screen can open it. Copy the diagnostics and report it, or start fresh and keep this vault set aside."
           }
         }
       }

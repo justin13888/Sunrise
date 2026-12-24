@@ -144,6 +144,9 @@ pub use relay_intents::RelayReinstatement;
 /// ([`Core::vault_backups`]): named here so a client that branches on why a
 /// vault would not open needs no dependency on the storage crate.
 pub use sunrise_storage::{BackupKind, DbError, MigrationRecord, VaultBackup};
+/// What a vault says about itself with no key ([`Core::vault_facts`]), and
+/// the vaults set aside beside one ([`Core::set_aside_vaults`]).
+pub use sunrise_storage::{SetAsideVault, VaultCard, VaultFacts};
 /// A vault snapshot and what checking one found ([`Core::create_snapshot`],
 /// [`Core::verify_snapshot`]).
 pub use sunrise_storage::{

@@ -20,6 +20,8 @@ thiserror = { workspace = true }
 # A snapshot's sidecar (`snapshot.rs`).
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The RFC 3339 times in a vault's identity card (`vault_card.rs`).
+jiff = { workspace = true }
 # A snapshot's digest is SHA-256 so `shasum -a 256` checks it without
 # Sunrise; protocol hashing stays BLAKE3 (ADR-0004).
 sha2 = { workspace = true }

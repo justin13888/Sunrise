@@ -463,13 +463,14 @@ final class AppSurfaces {
     ///
     /// Not a `deinit`: `hotkeyWatcher` is main-actor isolated and a `deinit` is
     /// not, so cancelling there is exactly the kind of cross-actor touch Swift
-    /// 6 refuses. `attach` calls this first, and a test calls ``detach()``.
+    /// 6 refuses. `attach` calls this first, and so does the window when the
+    /// vault closes: the core gives up its lock only when nothing holds it.
     ///
     /// The panel is closed rather than merely dropped, because its content view
     /// is an `NSHostingView` holding the old `CaptureModel` — and a borderless
     /// panel left on screen over the new vault would take a line and write it
     /// nowhere.
-    private func releaseVault() {
+    func releaseVault() {
         #if os(macOS)
         hotkeyWatcher?.cancel()
         hotkeyWatcher = nil

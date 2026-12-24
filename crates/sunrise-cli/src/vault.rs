@@ -478,6 +478,35 @@ fn register(keystore: &Path, id: &str, vault_dir: &Path) -> Result<(), VaultErro
     write_private(&file, body.trim_end_matches('\n'))
 }
 
+/// Point the registry's row for the vault now in `vault_dir` at it: what a
+/// vault that was moved aside, or put back, needs so that `sunrise vaults`
+/// names the directory its key opens. A vault with no id or no row has
+/// nothing to change.
+///
+/// # Errors
+/// The registry could not be written. The vault and its key are untouched
+/// by that: the row only backs a listing.
+pub fn relocate(keystore: &Path, vault_dir: &Path) -> Result<(), VaultError> {
+    let (Some(id), Some(path)) = (read_vault_id(vault_dir)?, vault_dir.to_str()) else {
+        return Ok(());
+    };
+    let rows = registered(keystore);
+    if path.contains(['\n', '\r']) || !rows.iter().any(|e| e.id == id) {
+        return Ok(());
+    }
+    let body: Vec<String> = rows
+        .iter()
+        .map(|e| {
+            if e.id == id {
+                format!("{id} {path}")
+            } else {
+                format!("{} {}", e.id, e.path.display())
+            }
+        })
+        .collect();
+    write_private(&keystore.join(REGISTRY_FILE), &body.join("\n"))
+}
+
 /// Read one line of `N * 2` hex characters, or `None` when the file is absent.
 fn read_hex_line<const N: usize>(path: &Path) -> Result<Option<[u8; N]>, VaultError> {
     let body = match std::fs::read_to_string(path) {

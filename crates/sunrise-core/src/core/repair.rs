@@ -111,7 +111,7 @@ impl Core {
     }
 
     /// Take the vault's lock, as an open would, for an operation on its files.
-    fn lock_closed_vault(cfg: &CoreConfig) -> Result<VaultLock, CoreError> {
+    pub(super) fn lock_closed_vault(cfg: &CoreConfig) -> Result<VaultLock, CoreError> {
         let started_at = format_iso8601(cfg.clock.now_ms());
         Ok(VaultLock::acquire(
             &cfg.vault_dir,

@@ -39,6 +39,9 @@ final class VaultRepairModel {
         /// vault aside (`CoreBridge.moveAside`) only once it is about to
         /// write, and moves it back when it wrote nothing.
         var recoverFromCode: @MainActor () -> Void
+        /// Set the vault aside with its key and go to a first run
+        /// (``SessionModel/startFresh()``). The screen asks first.
+        var startFresh: @MainActor () async throws -> Void = {}
         /// What the table is asked with besides the problem: whether a copy
         /// is beside the vault and whether the account has a code. Read
         /// afresh after every remedy, since a repair writes a copy.
@@ -65,6 +68,8 @@ final class VaultRepairModel {
     /// The last remedy that did not work. Shown above the remedies, all of
     /// which stay offered.
     private(set) var failure: RemedyFailure?
+    /// Which vault this is, for a screen about one that will not open.
+    let facts: VaultFactsItem?
     /// The diagnostics were copied.
     private(set) var diagnosticsCopied = false
     /// A repair came back with the vault still damaged.
@@ -72,7 +77,14 @@ final class VaultRepairModel {
     private let appVersion: String
     private let actions: Actions
 
-    init(problem: OpenProblem, message: String, appVersion: String, actions: Actions) {
+    init(
+        problem: OpenProblem,
+        message: String,
+        appVersion: String,
+        facts: VaultFactsItem? = nil,
+        actions: Actions
+    ) {
+        self.facts = facts
         self.problem = problem
         self.message = message
         self.appVersion = appVersion
@@ -109,7 +121,7 @@ final class VaultRepairModel {
         }
     }
 
-    /// Nothing here mends it: the only remedy is the diagnostics.
+    /// Nothing here opens it: it can be set aside, or reported.
     var isFatal: Bool { CoreBridge.isFatal(remedies) }
 
     /// Run `remedy`. A remedy that works opens the vault and the session
@@ -168,13 +180,14 @@ final class VaultRepairModel {
         return lines.joined(separator: "\n")
     }
 
-    /// What `remedy` runs when it is one that opens the vault; `nil` for one
+    /// What `remedy` runs when it is one that replaces this screen; `nil` for one
     /// that does not.
     private func opening(_ remedy: OpenRemedy) -> (@MainActor () async throws -> Void)? {
         switch remedy {
         case .repair: actions.repair
         case .restoreBackup: actions.restoreNewestBackup
         case .tryAgain: actions.tryAgain
+        case .startFresh: actions.startFresh
         case .recoverFromCode, .sendDiagnostics, .updateApp: nil
         }
     }
@@ -200,8 +213,12 @@ enum VaultRepairError: LocalizedError, Equatable {
 
 extension SessionModel {
     /// The remedies for an open of ``location`` under `root` that threw
-    /// `error`, wired to this session; `nil` when the error names no problem
-    /// a remedy is for.
+    /// `error`, wired to this session; `nil` when there is no vault for a
+    /// remedy to be about.
+    ///
+    /// A core error that names no problem, with a vault on disk, is `.other`:
+    /// a root that is not this vault's fails that way, and the vault can
+    /// still be set aside (#1462).
     ///
     /// Each remedy opens through ``reopen(_:)``, so one that works lands on
     /// `.unlocked` like any other open, and one that fails throws back to the
@@ -210,7 +227,9 @@ extension SessionModel {
     /// takes none, as the binding says: a damaged vault has joined its
     /// account already.
     func makeRepairModel(for error: any Error, root: Data, bundle: Data?) -> VaultRepairModel? {
-        guard let problem = VaultRepairModel.problem(of: error) else { return nil }
+        var named = VaultRepairModel.problem(of: error)
+        if named == nil, case .Core? = error as? BindingError, location.exists() { named = .other }
+        guard let problem = named else { return nil }
         let directory = location.directory
         let appVersion = self.appVersion
         let relayDevices = relayDeviceStore
@@ -238,6 +257,7 @@ extension SessionModel {
                 try await reopenAsBefore(self)
             },
             recoverFromCode: { [weak self] in self?.beginRestore() },
+            startFresh: { [weak self] in try await self?.startFresh() },
             context: {
                 OpenContext(
                     hasBackup: !CoreBridge.backups(in: directory).isEmpty,
@@ -252,6 +272,7 @@ extension SessionModel {
             problem: problem,
             message: VaultRepairModel.reason(of: error),
             appVersion: appVersion,
+            facts: CoreBridge.facts(in: directory),
             actions: actions
         )
     }

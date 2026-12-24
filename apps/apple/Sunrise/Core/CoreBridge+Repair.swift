@@ -32,7 +32,7 @@ extension CoreBridge {
         openRemedies(problem: problem, context: context)
     }
 
-    /// Whether `remedies` offers nothing but diagnostics (`openFailureIsFatal`).
+    /// Whether `remedies` offers nothing that opens the vault (`openFailureIsFatal`).
     static func isFatal(_ remedies: [OpenRemedy]) -> Bool {
         openFailureIsFatal(remedies: remedies)
     }

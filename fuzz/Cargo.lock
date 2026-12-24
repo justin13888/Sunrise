@@ -2182,6 +2182,7 @@ dependencies = [
 name = "sunrise-storage"
 version = "0.2.0"
 dependencies = [
+ "jiff",
  "rusqlite",
  "serde",
  "serde_json",
