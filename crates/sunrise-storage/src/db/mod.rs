@@ -144,6 +144,15 @@ pub enum DbError {
         /// Why.
         source: std::io::Error,
     },
+    /// A vault set aside could not be deleted. What is left of it is no
+    /// longer listed, and the next delete removes it.
+    #[error("could not delete the vault set aside at {path}: {source}")]
+    DeleteSetAside {
+        /// The set-aside directory.
+        path: PathBuf,
+        /// Why.
+        source: std::io::Error,
+    },
     /// A snapshot could not be taken, read or put back.
     #[error("vault snapshot: {source}")]
     Snapshot {

@@ -424,6 +424,7 @@ impl Core {
                 "the attachment cache could not be brought under its limit at launch"
             );
         }
+        core.record_open_in_card();
         // The daily snapshot, if one is due (`docs/04-storage/snapshots.md`).
         // Last, so it holds what this open wrote. It cannot fail the open.
         core.snapshot_if_due();
@@ -1751,6 +1752,7 @@ mod share_records;
 mod shared_read;
 mod shared_replica;
 mod snapshot;
+mod vault_card;
 mod vault_snapshot;
 
 pub use share::ReceivedShare;

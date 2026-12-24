@@ -18,6 +18,7 @@ $VAULT/
 ├── core.lock                       # single-writer lock
 ├── core.lock.owner                 # pid//owner of the held lock
 ├── vault.db.pre-rebuild.bak        # the copy a rebuild or repair runs under, and .replaced-<n> (see migrations.md)
+├── vault.json                      # identity card, in the clear (see local-database.md)
 ├── snapshots/                      # encrypted, verifiable copies of the vault (see snapshots.md)
 │   ├── 20261215T103000Z-v61-daily.db
 │   ├── 20261215T103000Z-v61-daily.json   # sidecar: kind, time, storage_v, size, SHA-256, …
