@@ -12,7 +12,7 @@
 //!
 //! * `loc` — `file:line:column` of the panic, as the compiler recorded it. A
 //!   source path, never data.
-//! * `build` — the build string the binary passed to [`crate::init`], its
+//! * `build` — the build string the binary passed to [`crate::init()`], its
 //!   commit and `-dirty` flag, so the location can be read against the right
 //!   source.
 //! * `cause` — the panic payload, when it is a string, cut at
