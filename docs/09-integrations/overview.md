@@ -11,6 +11,8 @@ server never holds a third-party credential or sees a fetched event in
 plaintext. [ADR-0049](../11-adr/0049-calendar-integrations-per-device-oauth.md)
 is the decision for calendar credentials and fetching; it amends
 [ADR-0025](../11-adr/0025-integration-account-entity.md).
+[ADR-0081](../11-adr/0081-calendar-sources-and-per-device-authentication.md)
+restates why each device signs in for itself and puts EventKit first.
 [ADR-0071](../11-adr/0071-calendar-read-write-through-synced-intents.md) adds
 writing and series storage, [`calendar-goals.md`](./calendar-goals.md) says what
 done means, and [`calendar-architecture.md`](./calendar-architecture.md) is the
@@ -18,6 +20,7 @@ design, `proposed` until its conformance spike ends.
 
 | Integration | Direction | Status | Spec |
 |---|---|---|---|
+| Calendars on this device (EventKit; macOS, iOS) | Read, on this device only | **Not built**; first in order ([#1483](https://github.com/justin13888/Sunrise/issues/1483)) | [ADR-0081](../11-adr/0081-calendar-sources-and-per-device-authentication.md) §3 |
 | Google Calendar | Read and write | **Not built.** The `crates/sunrise-integrations/src/gcal/` module implements PKCE, refresh and change detection against an injected transport, and has no consumer, no storage and no UI ([#930](https://github.com/justin13888/Sunrise/issues/930)) | [`google-calendar.md`](./google-calendar.md) |
 | Microsoft Graph (Outlook.com, Microsoft 365, Exchange Online) | Read and write | **Not built** ([#4](https://github.com/justin13888/Sunrise/issues/4)) | [`microsoft-graph.md`](./microsoft-graph.md) |
 | CalDAV (iCloud, Fastmail, Nextcloud, any RFC 4791 server) | Read and write | **Not built** ([#4](https://github.com/justin13888/Sunrise/issues/4)) | [`caldav.md`](./caldav.md) |
@@ -38,9 +41,10 @@ Outbound webhooks and inbound email-to-Sunrise remain non-goals
    devices. The server is not a credentialed proxy and never sees a token.
 2. **Credentials never leave the device that minted them.** Not in an op, a
    snapshot, an export or a recovery blob.
-3. **Share the data, not the secret.** Configuration and fetched events sync
-   through the vault like any other entity, so every device sees every event
-   whether or not it is connected.
+3. **Share the data, not the secret.** Configuration and events fetched from a
+   provider sync through the vault like any other entity, so every device sees
+   every event whether or not it is connected. EventKit is the exception: its
+   events never leave the device they are on.
 4. **Edits are synced intents.** A device edits offline, and any device of the
    owner's holding a write grant carries the edit to the provider
    ([ADR-0071](../11-adr/0071-calendar-read-write-through-synced-intents.md)).
@@ -193,7 +197,7 @@ Other devices keep fetching.
 |---|---|
 | Does a new device see events without connecting? | Yes, through the vault. |
 | Does connecting one device connect the others? | No. Each device consents once, if it should fetch. |
-| Can two devices fetch at once? | Yes. Deterministic ids and write-if-changed make it harmless. |
+| Can two devices fetch at once? | Yes. Deterministic ids, and writing only when the provider's revision differs, make it harmless. |
 | Where does a sync cursor live? | On the device that owns it. |
 | What reaches the server? | Ciphertext ops, as for every entity. Never a token, never an event in plaintext. |
 
@@ -212,7 +216,7 @@ pub trait IntegrationProvider: Send + Sync + std::fmt::Debug {
 
 A calendar provider takes its transport and its credential source by
 injection — which is what keeps the `gcal` module testable with no network — and
-returns fetched occurrences. The core owns everything after that: id
-derivation, write-if-changed, tombstones and the `fetchers` update, so a new
+returns fetched series and overrides. The core owns everything after that: id
+derivation, the revision check before a write, tombstones and the `fetchers` update, so a new
 provider cannot get dedup wrong. The client adds only the authorization step and
 a settings row.

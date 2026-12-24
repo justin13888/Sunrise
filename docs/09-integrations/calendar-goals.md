@@ -113,9 +113,11 @@ not. Whether each is truly unfilled is an inference until the benchmark checks i
 | Org admin and room management | Sunrise is not a team or enterprise product |
 | An autonomous scheduler | Planner moves follow a gesture |
 | JMAP Calendars, for now | Its RFCs are unpublished and no major provider offers it that we know of |
-| EventKit, for now | Stays out unless the iCloud conformance work forces the question |
 
 ## Platform order
+
+The first calendar is EventKit on macOS and iOS: read-only, and local to the device
+([ADR-0081](../11-adr/0081-calendar-sources-and-per-device-authentication.md)). Provider accounts follow.
 
 Apple clients and the CLI come first, then the web client as a token-less editor. Android and
 Windows have no client today, and calendar arrives on them with their client. The design keeps

@@ -120,3 +120,8 @@ a `Core` beside the live vault:
 snapshot into place (the snapshot stays), and links its chunks back into
 `blobs/` where they are missing. Nothing is deleted. The next open migrates a
 restored older snapshot, under a pre-migration snapshot of its own.
+
+**Known defect** ([#1460](https://github.com/justin13888/Sunrise/issues/1460)): on a vault that syncs, an edit made after a
+restore can reuse a sequence number this device has already used, and other
+devices then never apply it. Until it is fixed, let the vault finish syncing after
+a restore before editing.

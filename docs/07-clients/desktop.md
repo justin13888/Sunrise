@@ -42,8 +42,8 @@ Evening, plus a row per Stream and per Context.
 **Notes fidelity.** The editor works on structured blocks decoded at the seam,
 never on raw CBOR. The domain codec reports a `Fidelity` computed by re-encoding
 what it decoded and comparing bytes; a body this build cannot reproduce exactly
-is rendered **read-only** rather than rewritten. Under entity-level LWW
-([ADR-0014](../11-adr/0014-entity-level-lww-merge.md)) that is what stops an
+is rendered **read-only** rather than rewritten. A body merges as one value
+([ADR-0044](../11-adr/0044-per-field-ops.md)), so that is what stops an
 older client from silently flattening a body it does not fully understand.
 
 **Not built here:** the free-standing `Note` entity

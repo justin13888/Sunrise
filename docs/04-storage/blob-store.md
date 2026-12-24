@@ -6,27 +6,29 @@ status: accepted
 
 Blob storage holds attachment ciphertext.
 
-## One blob identity
+## A blob's two names
 
-A blob has exactly one identity, and both sides derive it from the same bytes:
+A blob has a local name and a relay name.
 
-```
-blob_id = first 16 bytes of BLAKE3(chunk_ciphertext_0 || … || chunk_ciphertext_{n-1})
-```
+- **`Attachment.blob_id`** is 16 random bytes the creating device draws before it
+  seals anything (`crates/sunrise-core/src/attach.rs`). It names the chunk
+  directory on every device, and is part of each chunk's nonce derivation, so it
+  has to exist before the ciphertext does.
+- **The relay's name** is the first 16 bytes of the BLAKE3 of the whole
+  ciphertext:
 
-The creating device computes it while sealing
-([`../02-domain/attachments.md`](../02-domain/attachments.md)`:27`, "assigned by
-the creating device"). The relay re-derives it at `finalize` from what is
-actually on disk rather than trusting the client's claim
-(`crates/sunrise-server/src/api/blobs/mod.rs#finalize`), takes the same first 16
-bytes as the storage key (`crates/sunrise-server/src/api/blobs/mod.rs#blob_key`), and returns it as
-`blb_` + 32 lowercase hex (`crates/sunrise-server/src/api/blobs/mod.rs#finalize`). The two values are equal by
-construction; if they were not, the upload would have failed the hash check.
+  ```
+  relay_id = BLAKE3(chunk_ciphertext_0 || … || chunk_ciphertext_{n-1})[..16]
+  ```
 
-That one 16-byte value is `Attachment.blob_id`
-(`crates/sunrise-domain/src/attachment.rs:42-44#Attachment`), the local chunk-path key, the
-relay's storage key, and the `{blob_id}` path segment of `GET /api/v1/blobs/{blob_id}`.
-**There is no second id and no mapping table.**
+  The sealing device computes the full hash as it writes the chunks and records
+  it as `Attachment.ciphertext_hash`; a reader takes the relay's name from there
+  (`Attachment::relay_blob_id`). The relay re-derives it at `finalize` from what
+  is on disk (`crates/sunrise-server/src/api/blobs/mod.rs#blob_key`) and returns
+  it as `blb_` + 32 lowercase hex. It is the relay's storage key and the
+  `{blob_id}` segment of `GET /api/v1/blobs/{blob_id}`.
+
+Both travel in the attachment op, so no mapping table is needed.
 
 ## Layout
 
@@ -89,12 +91,12 @@ two attachments are the same file".
 
 Dedup that *does* survive is dedup of the identical *ciphertext*: one account's
 devices re-uploading the same sealed bytes converge on one stored copy, because
-the id is that ciphertext's hash. That is a storage optimisation on the relay,
+the relay's name is that ciphertext's hash. That is a storage optimisation on the relay,
 visible to no one else.
 
 ## Server-side storage
 
-The relay stores the same sealed chunks under the same `blob_id`, in the same
+The relay stores the same sealed chunks under its own name for the blob, in the same
 `BlobStore` layout, rooted **per account**:
 
 ```
@@ -129,7 +131,9 @@ reading device: the blob's address is the first sixteen bytes of BLAKE3 over its
 ciphertext, which the *sealing* device computed while writing the chunks and
 recorded on the attachment op, because a device that has only the metadata
 cannot hash ciphertext it does not have.
-`crates/sunrise-core/src/blob_sync.rs` carries the rest.
+`crates/sunrise-core/src/blob_sync.rs` carries the rest. A failed upload is
+abandoned after ten attempts today, which is a defect ([#1461](https://github.com/justin13888/Sunrise/issues/1461)): the bytes
+are then on one device only.
 
 ## Lazy fetch
 
@@ -199,6 +203,6 @@ derivable from the other.
 
 ## CLI / web limitations
 
-- CLI: no attachment commands. `sunrise` is one-shot and does not fetch or
-  write blobs; attachments are reachable only from the macOS client.
+- CLI: `sunrise attachments` lists a task's attachments, and `sunrise attachment`
+  adds, removes, fetches and cancels, one file per command.
 - Web: attachments do not work yet. The blob store is plain `std::fs`, which the wasm target does not have, so adding one fails with an error ([ADR-0055](../11-adr/0055-web-wasm-core.md)).

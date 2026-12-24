@@ -181,7 +181,9 @@ trigger #301 asks for.
   beside the reminder schedule (`Schedule::wind_down`), under its own
   identifier `sunrise.wind_down`, re-planned in the reader's zone on every
   call, so a zone change replaces it. The seam exports it as
-  `SunriseCore::wind_down_plan`. No Apple client schedules it yet.
+  `SunriseCore::wind_down_plan`, and the Apple apps' `ReminderScheduler`
+  schedules it.
+- **iOS** has no editor for it yet ([#1500](https://github.com/justin13888/Sunrise/issues/1500)).
 - **The Mac** edits it in two places, both through
   `apps/apple/Sunrise/Calendar/DayScheduleModel.swift`, which reads
   `Query::DaySchedule`, writes each entry with `SetPreference` /

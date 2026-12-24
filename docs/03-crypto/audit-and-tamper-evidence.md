@@ -20,8 +20,8 @@ Built ([#325](https://github.com/justin13888/Sunrise/issues/325)):
 
 Still a target:
 
-* **No rollback detection.** §Rollback detection has its input now, the chain roots, but no reconnect handshake compares them with the relay.
-* **No integrity indicator in any client.** `Engine::chain_integrity` counts fork evidence, divergences and known missing ops; nothing renders them.
+* **No rollback detection.** §Rollback detection has its input now, the chain roots, but no reconnect handshake compares them with the relay ([#1469](https://github.com/justin13888/Sunrise/issues/1469)).
+* **No integrity indicator in any client.** `Engine::chain_integrity` counts fork evidence, divergences and known missing ops; nothing renders them ([#1467](https://github.com/justin13888/Sunrise/issues/1467)).
 * **No peer-served backfill and no bisection.** A missing op is requested from the relay; a divergence names the device and a seq at or below which two replicas differ, not the first differing op.
 * **`server_first_seen_ms` feeds no ordering rule.** The annotation does exist, but only per batch and only as advice: `Ack.server_first_seen_ms` (`crates/sunrise-wire-protocol/src/payloads.rs:108#AckPayload`) is stamped at `crates/sunrise-server/src/api/sync/publish.rs:111,226` and parsed back onto the synthesized `Ack` frame at `crates/sunrise-sync/src/sse/session.rs:160#send_frame`. Nothing persists it and nothing orders by it, and nothing here wants it.
 
