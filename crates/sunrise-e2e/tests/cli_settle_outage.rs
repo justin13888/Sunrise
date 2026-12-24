@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use sunrise_e2e::cli::{bootstrap_and_recover, first_id, settle, Device};
 use sunrise_server::{ServerConfig, ServerState};
-use tokio::time::Instant;
 
 /// Serve the relay on `listener` from the database at `db` until `stop`
 /// resolves and the relay has drained and closed its listener, or until the
@@ -98,17 +97,16 @@ async fn a_settle_converges_across_a_relay_outage() {
 
 /// Only the CLI's timed-out message earns a re-run: a `sync --once` that
 /// fails any other way (here, a vault with no relay to sync to) fails the
-/// step at once, in less than one 30 s budget, naming the command.
+/// step after one run, naming the command. The runs are counted in the
+/// device's log, not timed: a process slow to start is not a retry (#1508).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sync_that_fails_other_than_by_timing_out_is_not_retried() {
     let dir = tempfile::tempdir().unwrap();
     let mut device = Device::new(&dir.path().join("a"), "http://127.0.0.1:1");
     device.relay = None;
-    // Built (or found) first, so the clock below times only the step.
-    let _ = sunrise_e2e::cli::binary();
 
-    let started = Instant::now();
-    let failed = tokio::spawn(async move { device.sync().await })
+    let syncing = device.clone();
+    let failed = tokio::spawn(async move { syncing.sync().await })
         .await
         .expect_err("sync --once with no relay fails");
     let message = failed.into_panic();
@@ -116,10 +114,10 @@ async fn a_sync_that_fails_other_than_by_timing_out_is_not_retried() {
         .downcast_ref::<String>()
         .expect("a formatted panic message");
 
-    assert!(
-        started.elapsed() < Duration::from_secs(30),
-        "failed after {:?}: {message}",
-        started.elapsed()
+    assert_eq!(
+        device.runs(),
+        1,
+        "`sync --once` did not run exactly once: {message}"
     );
     assert!(
         message.contains("`sunrise sync --once` failed"),
