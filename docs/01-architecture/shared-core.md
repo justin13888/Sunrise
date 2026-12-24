@@ -7,7 +7,7 @@ status: accepted
 The shared core is a Rust crate (`sunrise-core`) that is the only place where the following exist:
 
 - Domain types and validation
-- Merge engine (entity-level LWW, [ADR-0014](../11-adr/0014-entity-level-lww-merge.md)) and op log
+- Merge engine (per field, [ADR-0044](../11-adr/0044-per-field-ops.md)) and op log
 - Crypto (key derivation, envelope encryption)
 - Local persistence (SQLite + SQLCipher)
 - Sync state machine and wire codec

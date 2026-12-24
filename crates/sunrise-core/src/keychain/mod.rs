@@ -129,7 +129,7 @@
 //! - `rows` — every `INSERT` and `SELECT` the keychain issues, plus the two row
 //!   structs they load into.
 //! - `device` — minting this device's id, its two keypairs and its cert.
-//! - `legacy` — the pre-ADR-0024 adoption path, kept for good (ADR-0042).
+//! - `legacy` — the pre-ADR-0024 adoption path, for opening a vault that old.
 //! - `fixture` — test-only: the committed vault this build must still open,
 //!   and the `#[ignore]`d generator that writes it.
 //! - `tests` — the unit tests, one file per concern.

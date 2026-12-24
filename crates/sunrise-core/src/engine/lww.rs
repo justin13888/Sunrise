@@ -140,7 +140,7 @@ pub(super) fn lww_wins(incoming: &LwwStamp, row: &RowLww) -> bool {
 /// Only *entity* payloads are touched. A `key_envelope` naming the vault-meta
 /// stream at `[0u8; 16]` is naming it correctly and is left alone.
 ///
-/// Kept for good (ADR-0042): an op written before 0017 may still arrive.
+/// It is here because an op written before 0017 may still arrive.
 ///
 /// A task, block or routine template's `stream_id` needs nothing here: the
 /// zero id is a spelling of "no stream" its decoder already reads as `None`

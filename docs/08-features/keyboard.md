@@ -338,4 +338,4 @@ Where a keyboard shortcut conflicts with a user-installed system shortcut: the u
 
 ### `Ctrl+Shift+P` on web
 
-The web app intercepts `Ctrl+Shift+P` only when focus is inside the app's main element (not in browser chrome / DevTools). Documented in user-facing help. Rebinding is planned ([#1487](https://github.com/justin13888/Sunrise/issues/1487)). Today there is none: no client ships a Settings → Keyboard surface, and the bindings in this document are fixed.
+The web app intercepts `Ctrl+Shift+P` only when focus is inside the app's main element (not in browser chrome / DevTools). Documented in user-facing help. Rebinding is planned ([#1487](https://github.com/justin13888/Sunrise/issues/1487)). Today no client can rebind a key: Settings → Keyboard on macOS and iOS offers only the vim toggle, and the bindings in this document are fixed.

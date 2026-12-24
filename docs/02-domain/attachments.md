@@ -336,13 +336,12 @@ thumbnail, and when it was evicted. Specifically:
 
 ## Client limitations
 
-- `sunrise-cli` reads attachments and downloads them — `sunrise attachments
-  <task-id>`, `sunrise attachment get <id> [path]`, `sunrise attachment cancel
-  <id>` — and cannot *create* one: no subcommand reaches `AttachFile` or
-  `DetachFile`, because attaching starts from a file the user picked and that
-  is a GUI act. `attachment` is one of only two verbs that start a sync driver
-  (the other is `sync`), since a download with no driver is a request nothing
-  can service.
+- `sunrise-cli` lists attachments (`sunrise attachments <task-id>`), adds and
+  removes them (`sunrise attachment add <task-id> <path>`, `sunrise attachment
+  remove <id>`) and downloads them (`sunrise attachment get <id> [path]`,
+  `sunrise attachment cancel <id>`), one file per command. `attachment` starts a
+  sync driver, since a download with no driver is a request nothing can service.
+  Adding works offline: the next sync uploads the file.
 - The attachments *pane* is Apple-only today, and it is *shared* rather than
   macOS-only: `apps/apple/Sunrise/Views/AttachmentsView.swift` and
   `apps/apple/Sunrise/Tasks/AttachmentsModel.swift` compile into both targets

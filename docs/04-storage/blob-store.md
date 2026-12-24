@@ -203,6 +203,6 @@ derivable from the other.
 
 ## CLI / web limitations
 
-- CLI: `sunrise attachments` and `sunrise attachment` list, fetch and cancel. It
-  cannot attach a file yet ([#1489](https://github.com/justin13888/Sunrise/issues/1489)).
+- CLI: `sunrise attachments` lists a task's attachments, and `sunrise attachment`
+  adds, removes, fetches and cancels, one file per command.
 - Web: attachments do not work yet. The blob store is plain `std::fs`, which the wasm target does not have, so adding one fails with an error ([ADR-0055](../11-adr/0055-web-wasm-core.md)).

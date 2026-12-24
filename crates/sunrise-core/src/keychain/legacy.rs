@@ -7,7 +7,7 @@
 //! The epoch every such vault pinned, the derivation its ops were sealed
 //! under, the set of streams it could hold ops for, and the labels to carry
 //! over from its self-signed cert: nothing else in the keychain calls any of
-//! them. They are kept for good: a vault that old must still open (ADR-0042).
+//! them. They exist so that this build can still open such a vault.
 
 use crate::bytes::to16;
 use sunrise_crypto::blake3_kdf::derive_key_32;
