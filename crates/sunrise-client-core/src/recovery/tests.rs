@@ -204,18 +204,85 @@ async fn the_replay_wait_ends_on_a_refused_session() {
     core.shutdown().await;
 }
 
+/// A relay's transport that also acks each op batch it is sent. Unacked, a
+/// batch runs out of retries within seconds and the driver drops the session,
+/// which reports `Disconnected` until the next one opens.
+struct Acking {
+    script: sunrise_core::BoxTransport,
+    acks: std::collections::VecDeque<Vec<u8>>,
+}
+
+#[async_trait::async_trait]
+impl sunrise_sync::Transport for Acking {
+    async fn send_frame(&mut self, frame: Vec<u8>) -> Result<(), sunrise_sync::TransportError> {
+        use sunrise_wire_protocol::{
+            decode_frame, encode_frame, AckPayload, FrameFlags, MsgKind, OpBatchPayload,
+        };
+        let (header, payload) = decode_frame(&frame).unwrap();
+        if header.msg_kind == MsgKind::OpBatch {
+            let batch = OpBatchPayload::decode(&payload).unwrap();
+            let ack = AckPayload {
+                batch_id: batch.batch_id,
+                stream_id: batch.stream_id,
+                server_first_seen_ms: 0,
+            };
+            let ack = encode_frame(MsgKind::Ack, FrameFlags::EMPTY, &ack.encode().unwrap());
+            self.acks.push_back(ack.unwrap());
+        }
+        self.script.send_frame(frame).await
+    }
+    async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, sunrise_sync::TransportError> {
+        match self.acks.pop_front() {
+            Some(ack) => Ok(Some(ack)),
+            None => self.script.recv_frame().await,
+        }
+    }
+    async fn close(&mut self) -> Result<(), sunrise_sync::TransportError> {
+        self.script.close().await
+    }
+}
+
+/// [`crate::sync::tests::relay`], with every op batch acked.
+fn acking_relay(frames: Vec<Vec<u8>>) -> sunrise_core::TransportFactory {
+    let scripted = crate::sync::tests::relay(frames);
+    Arc::new(move |credential| {
+        let dialled = scripted(credential);
+        Box::pin(async move {
+            let acking = Acking {
+                script: dialled.await?,
+                acks: std::collections::VecDeque::new(),
+            };
+            Ok(Box::new(acking) as sunrise_core::BoxTransport)
+        }) as sunrise_core::ConnectFuture
+    })
+}
+
 /// A `Degraded` session does not end the replay wait: a restored device
 /// passes through it while a deferred stream waits for the account's key
 /// bundle. The wait runs out its budget, and says it was still degraded.
+///
+/// The clock moves when it is read, so the budget is a number of reads and
+/// not a time. It starts only once the session is `Degraded`, and the relay
+/// acks so that the session stays that way.
 #[tokio::test]
 async fn the_replay_wait_rides_out_a_degraded_session_until_its_budget() {
-    use crate::sync::tests::{cursor_gap, hello_ack, relay, vault_at, Stepping};
+    use crate::sync::tests::{cursor_gap, hello_ack, vault_at, Stepping};
     use std::sync::atomic::AtomicU64;
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(Stepping(AtomicU64::new(0)));
     let core = vault_at(dir.path(), clock.clone()).await;
-    core.start_sync(relay(vec![hello_ack(), cursor_gap()]))
+    core.start_sync(acking_relay(vec![hello_ack(), cursor_gap()]))
         .unwrap();
+    let before = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        crate::sync::wait_until_caught_up(&core, u64::MAX, &mut |_| {}),
+    )
+    .await
+    .expect("the session reports the gap")
+    .unwrap()
+    .expect_err("not live");
+    assert_eq!(before.state, SyncState::Degraded);
+
     let started = core.now_ms();
     let detail = wait_until_live(&core, 120_000, &mut |_| {})
         .await
