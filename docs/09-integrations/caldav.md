@@ -28,8 +28,12 @@ which is why it left the non-goals.
   Nextcloud offer the same. Sunrise never asks for an account's primary
   password and the connect screen says so, with a link to the provider's
   app-password page for the three named providers.
-- **One app password per device** is the recommendation the connect screen
-  makes, because it gives per-device revocation at the provider for free.
+- **A warning is accepted first**
+  ([ADR-0081](../11-adr/0081-calendar-sources-and-per-device-authentication.md)
+  §2): the password may grant more than calendars, it works until revoked at the
+  provider, and removing this device from Sunrise does not revoke it.
+- **Each device has its own app password.** The connect screen asks for a new one
+  per device, which gives per-device revocation at the provider.
 - **Storage:** the password goes in the platform keychain with this-device-only
   accessibility. The server URL and username are not secret: they live in
   `IntegrationAccount.caldav_server` / `caldav_username`, so "Connect on this

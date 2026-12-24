@@ -19,9 +19,14 @@ leaves the device — is in
 > §[What is built](#what-is-built) says how, and where the build differs from
 > this page. The Apple client saves a search to its saved-view store until it
 > switches to the `SavedView` entity
-> ([#341](https://github.com/justin13888/Sunrise/issues/341)), and `place:`
-> waits for a filter that can name a Place
-> ([#339](https://github.com/justin13888/Sunrise/issues/339)).
+> ([#341](https://github.com/justin13888/Sunrise/issues/341)).
+>
+> **Not built, though listed below** ([#1492](https://github.com/justin13888/Sunrise/issues/1492)): Places, and a block's notes
+> and location, are not indexed; `place:`, `has:place`, `is:fixed` and
+> `is:flexible` match nothing. The same issue plans typo tolerance and a ranking
+> that favours open and recent items. The Apple apps never set the content
+> language, so their vaults are stemmed as English ([#1488](https://github.com/justin13888/Sunrise/issues/1488)). No figure has
+> been measured on a phone ([#1502](https://github.com/justin13888/Sunrise/issues/1502)).
 
 ## What is indexed
 

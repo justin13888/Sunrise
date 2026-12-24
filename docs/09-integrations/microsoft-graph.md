@@ -33,10 +33,12 @@ designed in [`calendar-architecture.md`](./calendar-architecture.md).
   the provider's message and does not try to work around it.
 - **Refresh tokens rotate on every use.** Each token response carries a new
   refresh token, and the device MUST replace the stored token atomically before
-  using the new access token. This is the decisive reason tokens are per device:
-  two devices sharing one rotating token race, and one of them always loses
-  ([ADR-0049](../11-adr/0049-calendar-integrations-per-device-oauth.md)
-  §Context 1). On one device, refreshes are serialized behind a single lock.
+  using the new access token.
+  [Microsoft documents](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens)
+  that the replaced token is not revoked, so this is not what makes tokens per
+  device; the security reasons in
+  [ADR-0081](../11-adr/0081-calendar-sources-and-per-device-authentication.md)
+  are. On one device, refreshes are serialized behind a single lock.
 - **Subject:** `tid` + `oid` from the ID token. A reconnect presenting a
   different pair is refused.
 - **Storage:** the refresh token goes in the platform keychain with

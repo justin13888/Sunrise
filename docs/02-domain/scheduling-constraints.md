@@ -120,6 +120,14 @@ One rule, on every write path:
   item sinks rather than disappears.
 - `at_place` is never a rejection, at any severity (§Place).
 
+### All-day plans
+
+An `all_day` plan names a day, not a moment, so it satisfies a time-of-day window
+when any part of that day does. Weekday and date dimensions judge the date.
+
+*Today* the core tests the start of the day instead, so an all-day plan breaks
+most windows and a `hard` one refuses the write ([#1474](https://github.com/justin13888/Sunrise/issues/1474)).
+
 ### Evaluation zone
 
 Evaluation follows [`time.md` §5](../10-cross-cutting/time.md#5-evaluating-constraints-and-requirements):

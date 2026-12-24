@@ -125,10 +125,11 @@ Each is now reconciled to reality.
 An earlier revision of this table pinned `loro 1.12.0` as the "CRDT document
 store". [ADR-0014](../11-adr/0014-entity-level-lww-merge.md) supersedes ADR-0003:
 the Loro layer (`crates/sunrise-crdt`) was never depended on by anything, merge
-runs on entity-level LWW in SQLite, and both the crate and the `loro` entry in
-`[workspace.dependencies]` are deleted. **No CRDT library is in the dependency
-graph.** Removing it also dropped the `im` / `bitmaps` / `sized-chunks` /
-`atomic-polyfill` RUSTSEC suppressions from `deny.toml`.
+runs in SQLite (per field since [ADR-0044](../11-adr/0044-per-field-ops.md)), and
+both the crate and the `loro` entry in `[workspace.dependencies]` are deleted.
+**No CRDT library is in the dependency graph.** Removing it also dropped the `im`
+/ `bitmaps` / `sized-chunks` / `atomic-polyfill` RUSTSEC suppressions from
+`deny.toml`.
 
 ### b. `hpke` — declared ahead of its consumer, now consumed
 

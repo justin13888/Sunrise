@@ -980,14 +980,17 @@ disconnects.
 
 ### What this does not cover
 
-- **State is per process.** Every counter lives in the relay's memory, behind
-  the `LimiterStore` trait so a shared store can replace it; several relays
-  behind one balancer each enforce the table separately. See
-  [#364](https://github.com/justin13888/Sunrise/issues/364).
+- **State is per process on SQLite and shared on Postgres.** On SQLite every
+  counter lives in the relay's memory; on Postgres the replicas share one store
+  ([ADR-0062](../11-adr/0062-relay-scale-out-storage-seam.md) §5). Open event
+  streams and open uploads are counted per process on both. A limiter store that
+  fails admits the request.
+- **An address is shared.** Everyone behind one NAT draws on the same per-IP
+  buckets, sync and pairing traffic included ([#1495](https://github.com/justin13888/Sunrise/issues/1495)).
 - **No quota.** These are rates, not allowances: nothing counts storage, total
   ops or devices against a plan. That is
   [`backpressure-and-quotas.md`](../05-sync/backpressure-and-quotas.md), still
-  `proposed`, and [ADR-0027](../11-adr/0027-v1-self-host-first.md) defers it.
+  `proposed` and not built ([ADR-0027](../11-adr/0027-v1-self-host-first.md)).
 - **A flood from more than 65,536 addresses at once** fills the in-memory table;
   idle buckets are evicted first, and an address the table still cannot hold is
   admitted untracked rather than refused, so a distributed flood cannot lock

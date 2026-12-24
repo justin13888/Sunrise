@@ -113,8 +113,10 @@ still stands, and is kept here:
   the OAuth flow and stored credential
   (`crates/sunrise-integrations/src/gcal/oauth.rs`), and the transport trait
   and change detection (`crates/sunrise-integrations/src/gcal/poll.rs`). The
-  design is now read and write on Google, Microsoft and CalDAV with per-device
-  OAuth ([ADR-0071](../11-adr/0071-calendar-read-write-through-synced-intents.md)).
+  first source is EventKit, local to each Apple device ([#1483](https://github.com/justin13888/Sunrise/issues/1483),
+  [ADR-0081](../11-adr/0081-calendar-sources-and-per-device-authentication.md)).
+  Then read and write on Google, Microsoft and CalDAV, each device signing in for
+  itself ([ADR-0071](../11-adr/0071-calendar-read-write-through-synced-intents.md)).
 - **Notes (rich text)** (macOS) stays a **MUST**, and it is now **met** — this is
   a scope clarification, not a deferral. The row means a **Task's `body`**:
   persisted, FTS-indexed, and editable across the seam as structured blocks
@@ -175,7 +177,7 @@ The graded MUSTs live in three columns: macOS, the CLI and iOS.
 | Keyboard navigation | met | every binding in [keyboard.md](../08-features/keyboard.md)'s macOS column, as data in `Keymap.swift`, plus the palette and the cheat sheet; `NoLiteralChordTests` and `KeymapReachTests` hold it there |
 | Drag-and-drop | met | all eight cells of [interaction-patterns.md](./interaction-patterns.md#drag-and-drop-matrix)'s matrix |
 | Quick capture (hotkey / menu bar) | met | Carbon `RegisterEventHotKey` ⌘⇧N + `MenuBarExtra`; both via `previewCapture` |
-| Reminders / local notifications | met | `ReminderScheduler` follows the change feed, reconciles against pending requests |
+| Reminders / local notifications | met *(four kinds unbuilt, [#1485](https://github.com/justin13888/Sunrise/issues/1485); defects in [#1484](https://github.com/justin13888/Sunrise/issues/1484))* | `ReminderScheduler` follows the change feed, reconciles against pending requests |
 | Multi-account | met | Settings → vault picker → `SessionModel.switchTo`, teardown before reopen |
 | Pairing — scan QR | met | `PairingView` → **Scan the code** → `QRScannerView` (AVCapture + Vision) → `RelayPairing.accept`; **Enter code** and paste beside it; with no relay, the copy-and-paste legs over `DevicePairing` |
 | Pairing — show QR | met | `QRCode.image` on the code leg, with the relay's six-digit code and copyable text |
@@ -238,7 +240,7 @@ Measured against `apps/apple/iOS/` and the shared `apps/apple/Sunrise/`.
 | Keyboard navigation | met | `onKeyChord(scope: .list…)` on an attached keyboard; on iPad also `KeyCommandMenus`, the palette and the cheat sheet; on iPhone those stay inert by decision ([#348](https://github.com/justin13888/Sunrise/issues/348)); `PadKeyboardUITests` |
 | Drag-and-drop | met *(six of eight cells)* | task → stream/context, task reorder (`ForEach.onMove`, [#1297](https://github.com/justin13888/Sunrise/issues/1297); `TaskReorderUITests`), stream reorder, file → attachments, block move/resize. *Calendar block → Task* and *Task → Calendar block* are **No**: no iOS screen shows a task row and the grid together, and no tab is a drop target, which `SunriseTests/TabDropTargetTests.swift` asserts. *File → Task* needs iPad multitasking ([interaction-patterns.md](./interaction-patterns.md#drag-and-drop-matrix)) |
 | Quick capture (system surface) | met | a **Capture** toolbar button on the tab roots and pushed task lists; `sunrise://capture?text=`; the **Capture Task** App Shortcut |
-| Reminders / local notifications | met | `ReminderScheduler` on the change feed for the life of the shell; shared notification category and response delegate |
+| Reminders / local notifications | met *(same)* | `ReminderScheduler` on the change feed for the life of the shell; shared notification category and response delegate |
 | Multi-account | met | More → Settings → the vault picker → `SessionModel.switchTo` |
 | Pairing — scan QR | met | `PairingView`'s **Scan the code** (VisionKit `DataScannerViewController`); the rest is the Mac's shared `Pairing/`; `PairingScanUITests` |
 | Pairing — show QR | met | `QRCode.image` through `PlatformImage`'s `UIImage` branch, with copyable text |
