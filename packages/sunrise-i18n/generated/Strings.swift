@@ -594,7 +594,7 @@ enum L10n {
         static var repairCaption: String { L10n.tr("apple.vault_open.repair_caption") }
         /// Restore the newest copy
         static var restore: String { L10n.tr("apple.vault_open.restore") }
-        /// Puts back the copy Sunrise kept beside the vault, losing what was written after it. The vault it replaces is moved aside, not deleted.
+        /// Puts back the copy Sunrise kept beside the vault. If the vault has synced, what was written after the copy is brought back where it can still be read; if it never has, that is lost. The vault it replaces is moved aside, not deleted.
         static var restoreCaption: String { L10n.tr("apple.vault_open.restore_caption") }
         /// Restore from recovery code…
         static var recover: String { L10n.tr("apple.vault_open.recover") }

@@ -11,7 +11,7 @@
 
 use super::oplog::remote_op_id;
 use super::{Engine, EngineError};
-use crate::bytes::hex_short;
+use crate::bytes::{hex_short, to16};
 use crate::events::DomainEvent;
 use rusqlite::params;
 use sunrise_storage::Db;
@@ -182,6 +182,29 @@ impl Engine {
             }
         }
         Ok(events)
+    }
+
+    /// Re-apply every parked op whose key is held. The keys a restore carries
+    /// over arrive with no `key_envelope` to release their bucket (ADR-0079).
+    pub(super) fn drain_openable(&self, db: &mut Db) -> Result<(), EngineError> {
+        let parked: Vec<(Vec<u8>, u32)> = {
+            let mut stmt = db
+                .conn()
+                .prepare("SELECT DISTINCT stream_id, epoch FROM deferred_ops")?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            rows
+        };
+        for (stream_id, epoch) in parked {
+            let Some(stream_id) = to16(&stream_id) else {
+                continue;
+            };
+            if !self.keychain.stream_keys_at(&stream_id, epoch).is_empty() {
+                self.drain_deferred(db, &stream_id, epoch)?;
+            }
+        }
+        Ok(())
     }
 }
 

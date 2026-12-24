@@ -92,7 +92,8 @@ pub enum OpenRemedy {
     /// a copy of the file as it is.
     Repair,
     /// Put back a copy of the vault kept beside it (`Core::vault_backups`,
-    /// `Core::restore_vault_backup`), losing what was written after it.
+    /// `Core::restore_vault_backup`). What was written after it comes back
+    /// where the vault has synced and can still be read (ADR-0079).
     RestoreBackup,
     /// Move the vault aside (`Core::set_vault_aside`) and restore the account
     /// into its place from the recovery code, which replays its history from
