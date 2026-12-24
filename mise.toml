@@ -424,6 +424,9 @@ run = "cargo test --workspace --doc"
 
 [tasks.rust-doc]
 description = "Build the rustdoc for the workspace and fuzz/, every rustdoc warning denied"
+# In the pre-push hook: CI builds the docs only after the merge, so a broken
+# link used to be first seen on `master`.
+#
 # The third documentation gate, and the one a compiler decides. `cargo build`,
 # `cargo clippy` and `cargo test` are all blind to a broken intra-doc link:
 # `[`Foo`]` that resolves to nothing renders as literal text for exactly the
@@ -2015,6 +2018,7 @@ run = [
   "mise run typecheck",
   "mise run rust-fmt-check",
   "mise run rust-clippy-workspace",
+  "mise run rust-doc",
   "mise run test",
   "mise run rust-test",
 ]

@@ -62,7 +62,7 @@ Every build names the commit it came from: `sunrise --version` prints it with th
 
 ### Hooks and CI
 
-Git hooks are managed by [hk](https://hk.jdx.dev) in `hk.pkl`, which only calls mise tasks. Pre-commit fixes and lints what is staged. Pre-push runs the lint and typecheck gates over the whole tree but no tests. Run the tests a change reaches with `mise run test-changed` and `mise run rust-test-changed`, or everything with `mise run pre-push`.
+Git hooks are managed by [hk](https://hk.jdx.dev) in `hk.pkl`, which only calls mise tasks. Pre-commit fixes and lints what is staged. Pre-push runs the lint, typecheck and rustdoc gates over the whole tree but no tests. Run the tests a change reaches with `mise run test-changed` and `mise run rust-test-changed`, or everything with `mise run pre-push`.
 
 Pull requests run only the fast checks in CI. The full test suites, including the Apple jobs, run after the merge on `master`, nightly, and on demand.
 
