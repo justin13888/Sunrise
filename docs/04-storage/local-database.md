@@ -314,9 +314,10 @@ The choice of AES here is a deliberate divergence from XChaCha20-Poly1305 used e
 
 ## The identity card
 
-`vault.json`, beside `vault.db`, says which vault this is when its key is missing (`sunrise-storage`'s `vault_card`). It is plaintext and holds a vault ID, when the vault was made and last opened, the app version and commit that opened it, this device's name and the `STORAGE_V`. It never holds a title, a count or an account.
+`vault.json`, beside `vault.db`, says which vault this is when its key is missing (`sunrise-storage`'s `vault_card`, [ADR-0080](../11-adr/0080-vault-identity-card-and-starting-fresh.md)). It is plaintext and holds its format version `v`, a vault ID, when the vault was made and last opened, the app version and commit that opened it, this device's name and the `STORAGE_V`. It never holds a title, a count or an account.
 
-- The ID is a hash of the random salt SQLCipher wrote at the head of `vault.db` when the card was first written, and is kept from then on. A vault with no card, or an unreadable one, gets the same ID from the file. Clients show the first eight characters, `A1B2-C3D4`.
+- Times are RFC 3339 UTC. `created_at` is written only by the open that made the vault; a vault older than its card has none, and `Core::vault_facts` then estimates it from the files.
+- The ID is the first 16 bytes of the SHA-256 of the random salt SQLCipher wrote at the head of `vault.db` when the card was first written, and is kept from then on. A vault with no card, or an unreadable one, gets the same ID from the file. Clients show the first eight characters, `A1B2-C3D4`.
 - Every successful open rewrites it. A write that fails is logged and the open goes on; nothing opens a vault by its card.
 - A field a newer build added is kept.
 

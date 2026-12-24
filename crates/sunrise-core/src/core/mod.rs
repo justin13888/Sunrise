@@ -228,6 +228,7 @@ impl Core {
             OpenMode::Ordinary => Db::open_vault(&db_path, &vault_root, stamp)?,
             OpenMode::Repair => Db::open_vault_for_repair(&db_path, &vault_root, stamp)?,
         };
+        let created = db.created_by_this_open();
         let (changes_tx, _) = broadcast::channel(256);
         let (sync_tx, _) = broadcast::channel(64);
         // Load-or-create the persistent device identity. The keychain takes
@@ -429,7 +430,7 @@ impl Core {
                 "the attachment cache could not be brought under its limit at launch"
             );
         }
-        core.record_open_in_card();
+        core.record_open_in_card(created);
         // The daily snapshot, if one is due (`docs/04-storage/snapshots.md`).
         // Last, so it holds what this open wrote. It cannot fail the open.
         core.snapshot_if_due();

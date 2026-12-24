@@ -1,6 +1,6 @@
 //! A vault's identity card, `<vault>/vault.json`, and what can be said about
-//! a vault with its key missing (`docs/04-storage/local-database.md` §The
-//! identity card).
+//! a vault with its key missing (ADR-0080,
+//! `docs/04-storage/local-database.md` §The identity card).
 //!
 //! Everything inside `vault.db` needs the vault root to read, so a vault
 //! whose key is gone could not say which vault it was. The card is the part
@@ -19,6 +19,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -28,6 +29,9 @@ use crate::snapshot::write_durably;
 
 /// The card's file name inside the vault directory.
 pub const CARD_FILE: &str = "vault.json";
+
+/// The card's own format version (ADR-0080 §1).
+const CARD_V: u32 = 1;
 
 /// The vault database inside the vault directory.
 const VAULT_DB: &str = "vault.db";
@@ -39,16 +43,21 @@ const CARD_MAX_BYTES: u64 = 64 * 1024;
 /// What a vault says about itself without its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultCard {
+    /// The format version it was written at. A newer one is still read, and
+    /// kept with the fields it added when this build rewrites the card.
+    pub v: u32,
     /// 32 lowercase hex characters naming this vault: a hash of the random
     /// salt SQLCipher wrote at the head of the vault file when the card was
     /// first written. A vault made before cards existed therefore has the
     /// id it will be given, before it has a card.
     pub vault_id: String,
-    /// When the vault was made, Unix ms, as far as the files can say.
-    #[serde(default)]
-    pub created_at_ms: Option<u64>,
-    /// When it was last opened, Unix ms.
-    pub last_opened_at_ms: u64,
+    /// When the vault was made, RFC 3339 UTC in the file. Absent when the
+    /// vault is older than its card: a guess from the files is never written
+    /// down as a fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<Timestamp>,
+    /// When it was last opened, RFC 3339 UTC in the file.
+    pub last_opened_at: Timestamp,
     /// The version of the app that last opened it.
     #[serde(default)]
     pub app_version: String,
@@ -71,6 +80,9 @@ pub struct VaultCard {
 pub struct CardStamp<'a> {
     /// The opener's clock, Unix ms.
     pub now_ms: u64,
+    /// Whether this open made the vault
+    /// ([`Db::created_by_this_open`]), so that `now_ms` is its birth.
+    pub created: bool,
     /// The app's version.
     pub app_version: &'a str,
     /// The build's commit.
@@ -105,30 +117,36 @@ pub struct VaultFacts {
     pub card: Option<VaultCard>,
 }
 
+/// `t` in Unix ms, or `None` before the epoch.
+fn card_ms(t: Timestamp) -> Option<u64> {
+    u64::try_from(t.as_millisecond()).ok()
+}
+
 /// `t` in Unix ms.
 fn unix_ms(t: std::io::Result<std::time::SystemTime>) -> Option<u64> {
     let since = t.ok()?.duration_since(UNIX_EPOCH).ok()?;
     u64::try_from(since.as_millis()).ok()
 }
 
-/// The id a vault with no card has: a hash of the 16-byte salt at the head
-/// of its file, which SQLCipher draws at random when it makes the file and
+/// The id a vault with no card has: the first 16 bytes of the SHA-256 of the
+/// 16-byte salt at the head of its file (ADR-0080 §1), which SQLCipher draws at random when it makes the file and
 /// never rewrites. The salt is not secret, and the key is not derived here.
 fn id_of_file(db: &Path) -> Option<String> {
     let mut salt = [0u8; 16];
     fs::File::open(db).ok()?.read_exact(&mut salt).ok()?;
-    let mut hash = Sha256::new();
-    hash.update(b"sunrise.vault_card.v1");
-    hash.update(salt);
-    Some(hash.finalize()[..16].iter().fold(String::new(), |s, b| {
-        use std::fmt::Write as _;
-        let mut s = s;
-        let _ = write!(s, "{b:02x}");
-        s
-    }))
+    Some(
+        Sha256::digest(salt)[..16]
+            .iter()
+            .fold(String::new(), |s, b| {
+                use std::fmt::Write as _;
+                let mut s = s;
+                let _ = write!(s, "{b:02x}");
+                s
+            }),
+    )
 }
 
-/// When a vault with no card was made: its file's birth, or its oldest
+/// When a vault whose card does not say was made, as far as its files can: its file's birth, or its oldest
 /// snapshot when a restore made the file later than that.
 fn created_from_files(db: &Path) -> Option<u64> {
     let born = fs::metadata(db).ok().and_then(|m| unix_ms(m.created()));
@@ -161,8 +179,8 @@ fn fingerprint(vault_id: &str) -> String {
 
 impl Db {
     /// Write the card of the vault in `dir`, just opened: keep its id and
-    /// when it was made, or work both out from the files, and record this
-    /// open. A field this build does not know is kept.
+    /// when it was made, or take the id from the file and the time from an
+    /// open that made the vault, and record this open. A field this build does not know is kept.
     ///
     /// # Errors
     /// The write's. The caller logs it: an open never fails over its card.
@@ -176,13 +194,17 @@ impl Db {
         else {
             return Err(std::io::Error::other("the vault file has no salt to read"));
         };
+        let now = i64::try_from(stamp.now_ms)
+            .map_err(std::io::Error::other)
+            .and_then(|ms| Timestamp::from_millisecond(ms).map_err(std::io::Error::other))?;
         let card = VaultCard {
+            v: known.as_ref().map_or(CARD_V, |c| c.v.max(CARD_V)),
             vault_id,
-            created_at_ms: known
+            created_at: known
                 .as_ref()
-                .and_then(|c| c.created_at_ms)
-                .or_else(|| created_from_files(&db)),
-            last_opened_at_ms: stamp.now_ms,
+                .and_then(|c| c.created_at)
+                .or_else(|| stamp.created.then_some(now)),
+            last_opened_at: now,
             app_version: stamp.app_version.to_owned(),
             build_commit: stamp.build_commit.to_owned(),
             device_name: stamp
@@ -219,9 +241,13 @@ impl Db {
                 .map(|id| fingerprint(&id)),
             created_at_ms: card
                 .as_ref()
-                .and_then(|c| c.created_at_ms)
+                .and_then(|c| c.created_at)
+                .and_then(card_ms)
                 .or_else(|| created_from_files(&db)),
-            last_opened_at_ms: card.as_ref().map(|c| c.last_opened_at_ms).or(changed),
+            last_opened_at_ms: card
+                .as_ref()
+                .and_then(|c| card_ms(c.last_opened_at))
+                .or(changed),
             size_bytes: [&meta, &wal]
                 .into_iter()
                 .flatten()
@@ -241,6 +267,7 @@ mod tests {
 
     const STAMP: CardStamp<'_> = CardStamp {
         now_ms: 5_000,
+        created: false,
         app_version: "0.1.2",
         build_commit: "abc",
         device_name: Some("Desk"),
@@ -273,6 +300,42 @@ mod tests {
         assert_eq!(after.card.unwrap().device_name.as_deref(), Some("Desk"));
     }
 
+    /// The card as ADR-0080 §1 gives it, read as a stranger would.
+    #[test]
+    fn the_card_on_disk_is_the_one_the_adr_describes() {
+        let dir = vault();
+        let on_disk = || -> serde_json::Value {
+            serde_json::from_slice(&fs::read(dir.path().join(CARD_FILE)).unwrap()).unwrap()
+        };
+        // A vault older than its card: no creation time, though the files
+        // still give a reader one to show.
+        Db::record_open_in_card(dir.path(), STAMP).unwrap();
+        let card = on_disk();
+        assert_eq!(card["v"], 1);
+        assert_eq!(card["last_opened_at"], "1970-01-01T00:00:05Z");
+        assert!(card.get("created_at").is_none());
+        assert!(Db::vault_facts(dir.path()).created_at_ms.is_some());
+        let salt = &fs::read(dir.path().join(VAULT_DB)).unwrap()[..16];
+        let id = u128::from_be_bytes(Sha256::digest(salt)[..16].try_into().unwrap());
+        assert_eq!(card["vault_id"], format!("{id:032x}"));
+
+        // One whose first open wrote the card says when that was, and a later
+        // open keeps it.
+        fs::remove_file(dir.path().join(CARD_FILE)).unwrap();
+        let made = CardStamp {
+            created: true,
+            ..STAMP
+        };
+        Db::record_open_in_card(dir.path(), made).unwrap();
+        let later = CardStamp {
+            now_ms: 9_000,
+            ..STAMP
+        };
+        Db::record_open_in_card(dir.path(), later).unwrap();
+        assert_eq!(on_disk()["created_at"], "1970-01-01T00:00:05Z");
+        assert_eq!(Db::vault_facts(dir.path()).created_at_ms, Some(5_000));
+    }
+
     #[test]
     fn two_vaults_have_different_fingerprints() {
         let (a, b) = (vault(), vault());
@@ -290,7 +353,8 @@ mod tests {
         let mut json: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         json["from_the_future"] = 1.into();
-        json["created_at_ms"] = 3.into();
+        json["created_at"] = "1970-01-01T00:00:00.003Z".into();
+        json["v"] = 2.into();
         fs::write(&path, json.to_string()).unwrap();
         let first = read_card(dir.path()).unwrap();
         let later = CardStamp {
@@ -301,8 +365,9 @@ mod tests {
         Db::record_open_in_card(dir.path(), later).unwrap();
         let second = read_card(dir.path()).unwrap();
         assert_eq!(second.vault_id, first.vault_id);
-        assert_eq!(second.created_at_ms, Some(3));
-        assert_eq!(second.last_opened_at_ms, 9_000);
+        assert_eq!(second.created_at.and_then(card_ms), Some(3));
+        assert_eq!(card_ms(second.last_opened_at), Some(9_000));
+        assert_eq!(second.v, 2);
         assert_eq!(second.device_name.as_deref(), Some("Desk"));
         assert_eq!(second.other["from_the_future"], 1);
     }
@@ -313,7 +378,13 @@ mod tests {
     fn a_corrupt_card_falls_back_to_the_files() {
         let dir = vault();
         let expected = Db::vault_facts(dir.path()).fingerprint;
-        for bad in ["", "{", "[]", r#"{"vault_id":"é","last_opened_at_ms":1}"#] {
+        for bad in [
+            "",
+            "{",
+            "[]",
+            r#"{"v":1,"vault_id":"é","last_opened_at":"2026-01-02T03:04:05Z"}"#,
+            r#"{"v":1,"vault_id":"00000000000000000000000000000000","last_opened_at":"never"}"#,
+        ] {
             fs::write(dir.path().join(CARD_FILE), bad).unwrap();
             let facts = Db::vault_facts(dir.path());
             assert!(facts.card.is_none(), "{bad}");

@@ -134,10 +134,6 @@ failed open lands on (`VaultOpenFailureView`, `VaultRepairModel`), and copies
 the diagnostics to the clipboard for a report.
 - Downgrades require an explicit reverse migration with its own ADR; no reverse migrations exist today.
 
-**Planned** ([ADR-0080](../11-adr/0080-vault-identity-card-and-starting-fresh.md),
-[#1462](https://github.com/justin13888/Sunrise/issues/1462)): *Start fresh*, which sets the vault aside and goes to first run,
-for someone with neither a paired device nor a recovery code.
-
 ## Migration rigor
 
 > **Normative, and built.** Every rule in this section is a MUST. All four

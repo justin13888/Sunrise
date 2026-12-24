@@ -40,7 +40,7 @@ async fn an_open_writes_a_card_that_says_which_vault_and_nothing_in_it() {
     assert_eq!(card.app_version, "9.9.9");
     assert_eq!(card.build_commit, "commit-under-test");
     assert_eq!(card.device_name.as_deref(), Some("Desk"));
-    assert!(card.created_at_ms.is_some());
+    assert!(card.created_at.is_some(), "this open made the vault");
     // Exactly these fields: adding one that says what is in the vault should
     // have to change this line.
     let json: serde_json::Map<String, serde_json::Value> =
@@ -52,10 +52,11 @@ async fn an_open_writes_a_card_that_says_which_vault_and_nothing_in_it() {
         [
             "app_version",
             "build_commit",
-            "created_at_ms",
+            "created_at",
             "device_name",
-            "last_opened_at_ms",
+            "last_opened_at",
             "storage_v",
+            "v",
             "vault_id"
         ]
     );

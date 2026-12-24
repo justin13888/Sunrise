@@ -14,15 +14,17 @@ use super::{Core, CoreError};
 use crate::config::CoreConfig;
 
 impl Core {
-    /// Record this open in the vault's card. A card that cannot be written
+    /// Record this open in the vault's card; `created` says it made the
+    /// vault. A card that cannot be written
     /// is logged: nothing opens a vault by it, so it never fails the open.
     /// The web vault has no files beside it and keeps none.
-    pub(super) fn record_open_in_card(&self) {
+    pub(super) fn record_open_in_card(&self, created: bool) {
         if cfg!(all(target_family = "wasm", target_os = "unknown")) {
             return;
         }
         let stamp = CardStamp {
             now_ms: self.cfg.clock.now_ms(),
+            created,
             app_version: &self.cfg.app,
             build_commit: &self.cfg.build_commit,
             device_name: Some(&self.engine.keychain().nickname()),
