@@ -15,7 +15,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
 use sunrise_cbor::envelope_header::decode_envelope_header;
 use sunrise_crypto::keys::VaultRootKey;
 
-use super::{parent_of, sibling, sync_parent, WAL};
+use super::{parent_of, sibling, sync_parent, NO_FILESYSTEM, WAL};
 use crate::db::{Db, DbError};
 
 /// The note's name after the vault's.
@@ -67,9 +67,15 @@ impl Db {
     /// it. One whose move a crash cut short before it began is not listed:
     /// the vault never left.
     ///
+    /// Always empty on the web, where nothing is restored and no note is
+    /// written ([`NO_FILESYSTEM`]).
+    ///
     /// # Errors
     /// The note exists and cannot be read.
     pub fn replaced_by_restore(vault: &Path) -> std::io::Result<Vec<PathBuf>> {
+        if NO_FILESYSTEM {
+            return Ok(Vec::new());
+        }
         let note = match fs::read_to_string(sibling(vault, NOTE)) {
             Ok(note) => note,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

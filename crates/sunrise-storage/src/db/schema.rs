@@ -2,6 +2,7 @@
 //! and the refusals in front of it.
 
 use super::{Db, DbError};
+use crate::backup::NO_FILESYSTEM;
 use crate::migrations::{BASELINE_STORAGE_V, MIGRATIONS};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -66,7 +67,7 @@ pub(crate) enum Schema {
     /// No schema: every migration ran over an empty file.
     Created,
     /// An older schema, migrated under the copy at this path (`None` for a
-    /// connection with no file).
+    /// connection with no file, and on the web).
     Upgraded(Option<PathBuf>),
     /// This build's.
     Current,
@@ -191,8 +192,11 @@ impl Db {
                 Self::quick_check(conn, vault.is_some())?;
             }
             // No backup, no migration: a copy that cannot be made returns
-            // here with the vault still at `db_v`.
-            let taken = match (vault, copy) {
+            // here with the vault still at `db_v`. The web vault alone is
+            // migrated without one, under its transaction: nothing there can
+            // place a copy or put one back (`docs/04-storage/migrations.md`
+            // §Migration rigor rule 2).
+            let taken = match (vault.filter(|_| !NO_FILESYSTEM), copy) {
                 (Some(vault), PreMigrationCopy::Beside) => {
                     Self::back_up(conn, vault, db_v)?;
                     Some(Self::backup_path(vault, db_v))

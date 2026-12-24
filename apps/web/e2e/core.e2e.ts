@@ -4,6 +4,7 @@
  * `src/wasm.test.ts` cover each side against fakes; these cover the seam.
  */
 
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { Task } from "../src/wasm";
 import { ROOT_BYTES } from "../src/worker-core";
@@ -15,7 +16,31 @@ import {
     readRootFile,
     workerOutcome,
     writeRootFile,
+    writeVaultFile,
 } from "./harness";
+
+/**
+ * A same-origin document that does not start the core: the bundle's own
+ * loader, which is always there when these run.
+ */
+const NO_CORE = "/wasm/sunrise_core_wasm.js";
+
+/**
+ * A vault `Core::open` wrote at commit 702c6178, when `STORAGE_V` was 61, and
+ * never rewritten since: every later migration runs over it. Two things were
+ * done to it after. Its journal mode was set to `DELETE`, which is what a
+ * vault in OPFS has. And its one task was deleted from the projection, and
+ * the projection stamped as built by the fold before that build's, so the
+ * task is in the op log alone until an open rebuilds the projection.
+ *
+ * Its root is public on purpose, as `FIXTURE_VAULT_ROOT` in
+ * `sunrise-storage` is: there is nothing behind it but the task.
+ */
+const OLDER_VAULT = {
+    file: new URL("./fixtures/vault_storage_v61.db", import.meta.url),
+    root: new Array<number>(ROOT_BYTES).fill(0x7e),
+    task: { id: "tsk_01M16HNP0031S26MRGQ1PFV9YJ", title: "Water the plants" },
+};
 
 const skipReason = missingBundle();
 test.skip(skipReason !== null, skipReason ?? "");
@@ -60,12 +85,26 @@ test("opens a vault in OPFS, creates a task, and reads it back after a reload", 
     ).toBeNull();
 });
 
+test("migrates an older vault and rebuilds its projection when it opens it", async ({
+    page,
+}) => {
+    // A first open makes the pool, for the older vault to take a slot in.
+    await page.goto("/");
+    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    await page.goto(NO_CORE);
+    await writeRootFile(page, OLDER_VAULT.root);
+    await writeVaultFile(page, readFileSync(OLDER_VAULT.file));
+
+    await page.goto("/");
+    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    const inbox = JSON.parse(await coreCall(page, "inbox", null)) as Task[];
+    expect(inbox).toEqual([expect.objectContaining(OLDER_VAULT.task)]);
+});
+
 test("refuses a vault-root file of the wrong length and leaves it in place", async ({
     page,
 }) => {
-    // Any same-origin document that does not start the core will do; the
-    // bundle's own loader is one that is always there when this runs.
-    await page.goto("/wasm/sunrise_core_wasm.js");
+    await page.goto(NO_CORE);
     await writeRootFile(page, [1, 2, 3, 4, 5]);
 
     const warnings: string[] = [];

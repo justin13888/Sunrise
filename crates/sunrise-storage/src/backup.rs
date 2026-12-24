@@ -39,6 +39,13 @@ const PRE_REBUILD: &str = ".pre-rebuild.bak";
 /// SQLite's write-ahead log beside a database file: `<file>-wal`.
 pub(crate) const WAL: &str = "-wal";
 
+/// Whether this target has no filesystem: the web vault is in OPFS, which only
+/// the SQLite VFS reaches, and every `std::fs` call there fails with
+/// [`std::io::ErrorKind::Unsupported`] (ADR-0055). Nothing can be beside such
+/// a vault. The target is asked, never that error: anywhere else a call that
+/// fails with it is a failure.
+pub(crate) const NO_FILESYSTEM: bool = cfg!(all(target_family = "wasm", target_os = "unknown"));
+
 /// What a copy beside the vault was taken before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BackupKind {
@@ -325,7 +332,9 @@ impl Db {
     /// the open has written to the vault since. Every other rebuild writes the
     /// vault to [`Self::rebuild_backup_path`] with `VACUUM INTO`, as a
     /// pre-migration copy is, so the copy holds what the session wrote. A
-    /// vault in memory has no file to copy, and returns `None`.
+    /// vault in memory has no file to copy, and returns `None`. So does the
+    /// web vault, which is rebuilt under its transaction alone
+    /// ([`NO_FILESYSTEM`]).
     ///
     /// # Errors
     /// [`DbError::RebuildBackup`] when the copy cannot be written. Nothing has
@@ -334,7 +343,7 @@ impl Db {
         if let Some(taken) = self.taken_backup.take() {
             return Ok(Some(taken));
         }
-        let Some(vault) = &self.path else {
+        let Some(vault) = self.path.as_ref().filter(|_| !NO_FILESYSTEM) else {
             return Ok(None);
         };
         let backup = Self::rebuild_backup_path(vault);
