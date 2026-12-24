@@ -121,10 +121,12 @@ Migrations run in a single transaction; failure rolls back; the app refuses to l
 `STORAGE_MIGRATION_FAILED` (id 306) with no structured fields: the message
 names the migration. What a client offers for it, and for every other open
 that fails, is one table, `open_remedies` in
-`crates/sunrise-client-core/src/vault_session.rs`: try again, and restore the
-account from its recovery code when it is on a relay. It does not offer the
-pre-migration copy, because a migration that rolled back left the vault as
-that copy holds it. "Reset and resync" is the recovery code: the vault is moved
+`crates/sunrise-client-core/src/vault_session.rs`: try again, restore the
+account from its recovery code when it is on a relay, and **Start fresh**,
+which sets the vault aside with its key and goes to a first run
+([ADR-0080](../11-adr/0080-vault-identity-card-and-starting-fresh.md)). It does
+not offer the pre-migration copy, because a migration that rolled back left the
+vault as that copy holds it. "Reset and resync" is the recovery code: the vault is moved
 aside, not deleted (`Core::set_vault_aside`), and the account is restored into
 the directory it left, which now holds no vault. The CLI prints the table's
 lines under the error. The Apple app shows them as buttons on the screen a
@@ -279,7 +281,8 @@ fixture both ways and requires the same rows at the same version, and the copy
 the repair took to be the committed file byte for byte. The decision a client makes on
 a failed open is `open_remedies` (§Failure recovery): for damage, the repair
 (not after one has failed), the newest copy beside the vault where there is
-one, and the recovery code where the account has one. The Apple app offers
+one, the recovery code where the account has one, and last **Start fresh**,
+which sets the vault aside with its key. The Apple app offers
 them on the screen a failed open lands on. It asks whether the account has a
 code as the CLI does, by whether this device holds a relay device id, and its
 restore from the code moves the vault aside with `set_vault_aside` only once
