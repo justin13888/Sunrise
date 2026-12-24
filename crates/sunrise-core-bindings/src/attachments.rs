@@ -180,6 +180,25 @@ impl SunriseCore {
         Ok(self.inner.attachment_is_local(&attachment.to_domain()?)?)
     }
 
+    /// Whether `attachment`'s bytes were attached on this device and have not
+    /// reached the relay, so this device may hold the only copy.
+    ///
+    /// `true` for everything a vault with no relay attached, so a client that
+    /// says "not uploaded yet" asks first whether it syncs at all. The change
+    /// feed names the attachment when the answer changes.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Attachment`] if the vault could not be read.
+    pub fn attachment_upload_pending(
+        &self,
+        attachment: dto::AttachmentItem,
+    ) -> Result<bool, BindingError> {
+        Ok(self
+            .inner
+            .attachment_upload_pending(&attachment.to_domain()?)?)
+    }
+
     /// Download one attachment's bytes now, whatever its size, and return when
     /// they are here.
     ///

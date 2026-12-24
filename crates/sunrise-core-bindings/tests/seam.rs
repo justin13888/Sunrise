@@ -1736,6 +1736,10 @@ async fn asking_for_an_attachment_this_device_cannot_reach_is_answered_not_await
         AttachmentFetchState::Idle,
         "nothing has been asked for"
     );
+    assert!(
+        core.attachment_upload_pending(att.clone()).expect("queue"),
+        "no relay has these bytes"
+    );
     core.fetch_attachment(att.id)
         .await
         .expect("the bytes are already here, so this is a no-op");
