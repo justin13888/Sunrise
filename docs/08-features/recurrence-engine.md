@@ -106,9 +106,10 @@ layer dedups it.
   open; the read-time view writes nothing
   ([`../02-domain/routines-and-recurrence.md`](../02-domain/routines-and-recurrence.md)
   §Catch-up for occurrences already materialized).
-- **Adaptive cadence** is not modelled; the convergence rule it must follow is
-  in [`../02-domain/routines-and-recurrence.md`](../02-domain/routines-and-recurrence.md)
-  §Adaptive cadence — convergence rule.
+- **After-completion routines** (a set time after the last one was done) are not
+  built; the design is in
+  [`../02-domain/routines-and-recurrence.md`](../02-domain/routines-and-recurrence.md)
+  §After-completion routines.
 - **Streaks** are derived from `streak_keys` and never stored
   ([`../02-domain/routines-and-recurrence.md`](../02-domain/routines-and-recurrence.md)
   §Streak).

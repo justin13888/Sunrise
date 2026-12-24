@@ -108,8 +108,8 @@ Elevation is **prospective**: ops the recipient already received as a viewer are
 ## What sharing is *not*
 
 - Not realtime collaborative editing of a Note like Google Docs. It is a
-  single-cursor model with merged saves — and under today's entity-level LWW
-  ([ADR-0014](../11-adr/0014-entity-level-lww-merge.md)) that is not a
-  prioritisation call but a capability the merge model does not have. Two
-  people typing in one body produce one survivor.
+  single-cursor model with merged saves. A note body merges as one value
+  ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md)), so of two
+  people typing in one body, one version is shown and the other is kept as a
+  conflict.
 - Not a feed/social graph. There is no "who follows whom."

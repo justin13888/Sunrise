@@ -2,6 +2,10 @@
 
 **Status:** accepted
 
+**Amended by** [ADR-0081](./0081-calendar-sources-and-per-device-authentication.md):
+of ADR-0049's decision 5, only "any device with a credential fetches, and none is
+elected" stands, and EventKit comes in as a device-local source.
+
 **Amends** [ADR-0049](./0049-calendar-integrations-per-device-oauth.md). Its
 decision 1 (read-only) and decision 4 (stored as expanded occurrences) are
 **withdrawn**, and so are its rejections of two-way sync and of series storage.

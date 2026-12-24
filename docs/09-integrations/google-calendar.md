@@ -42,12 +42,13 @@ token path.**
   | Windows, Linux | Desktop app | Loopback |
   | Android | Android (package + signing cert) | App link |
 
-  A token minted by one platform's client is unusable by another's, which is one
-  of the reasons tokens are never synced. The macOS app registers an iOS
+  A token minted by one of these clients is unusable by another. The macOS app registers an iOS
   client rather than a Desktop app client because
   [Google requires it](https://developers.google.com/identity/sign-in/ios/start-integrating)
   ("For iOS and macOS apps the OAuth client ID application type must be
-  configured as iOS"), and because an iOS client has no secret.
+  configured as iOS"), and because an iOS client has no secret. macOS and iOS
+  therefore share a client, and each device still signs in for itself
+  ([ADR-0081](../11-adr/0081-calendar-sources-and-per-device-authentication.md) §1).
 - **The Apple apps send no `client_secret`.** An installed app is a public
   client; a `client_id` is public and ships in the binary. Google issues no
   secret to an iOS client and

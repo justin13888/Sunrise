@@ -207,8 +207,13 @@ Sunrise extensions, specified and **not** modelled (each would add a field):
 
 - **Floating windows.** "Within a 3-day window starting Monday." Useful for
   non-anchored habits ("3 workouts a week, any 3 days").
-- **Adaptive cadence.** "Every X days since last completion" rather than
-  calendar dates (§Adaptive cadence).
+
+### After-completion rules (planned)
+
+"Three days after I last did it" is a second kind of rule in the same `rrule`
+register: `freq: "AFTER_COMPLETION"` with an `interval` and a `unit` of day, week
+or month. A routine is one kind or the other, never both. §After-completion
+routines says how it behaves. Not built ([#1471](https://github.com/justin13888/Sunrise/issues/1471)).
 
 ## Generation
 
@@ -465,20 +470,27 @@ excuses it. Because ending a shift early, or deleting it, gives back the
 occurrences after its new end, generation does not advance past the first
 future occurrence a shift holds back; it sees it again on the next pass.
 
-## Adaptive cadence — convergence rule
+## After-completion routines
 
-> **Not modelled.** Adaptive cadence has no field (see §Recurrence rule). This
-> records the rule it must follow when it lands.
+> **Planned, not built** ([#1471](https://github.com/justin13888/Sunrise/issues/1471)).
+> [ADR-0082](../11-adr/0082-completion-relative-routines.md) is the decision and
+> replaces the "adaptive cadence" rule this section used to record.
 
-Adaptive-cadence routines compute "next due" from the most recent completion.
-To converge under concurrent completions on multiple devices:
-
-1. The most recent completion is **derived** as the latest key in
-   `streak_keys` (or among completed occurrences), not stored.
-2. The next occurrence is derived from it and the cadence interval, snapped to
-   the start of the planner day in the anchor's zone.
-3. Two devices completing within the same planner day produce the same snapped
-   result.
+- **One open occurrence.** The first is planned at the anchor. Completing,
+  dropping or skipping the highest one creates the next, in the same atomic group.
+- **The key is the occurrence's place in the series** (`#1`, `#2`, …), not a
+  date, so two devices completing `#7` offline mint the same `#8`. Its
+  `planned_at` is an ordinary register: if they computed different dates, one wins
+  and nothing is duplicated.
+- **The next date** is the civil date the occurrence was resolved, plus the
+  interval, at the anchor's time of day. A backdated completion counts from the
+  date given.
+- **Any device fills a gap.** A routine whose highest occurrence is resolved and
+  has no successor gets one, whichever build resolved it.
+- Catch-up policy and the skip list do not apply. Edit scope is *this one* or
+  *all*.
+- A build that does not know the rule keeps the routine and generates nothing
+  from it.
 
 ## Merge mapping
 
@@ -522,7 +534,15 @@ tree stores differently, or does not do yet, is below:
   `Task.hard_constraint_violated`. A split routine's streak starts at the
   split rather than walking the chain (§Streak), and undo does not reverse a
   split or an edit of one occurrence.
-- There is no un-skip, and `skip_dates` is still read.
+- There is no un-skip, any string is accepted as a key to skip, and `skip_dates`
+  is still read ([#1472](https://github.com/justin13888/Sunrise/issues/1472)).
+- `target_offset_s` and `hard_due_offset_s` are not fields yet, so no occurrence
+  has a target or a deadline ([#1470](https://github.com/justin13888/Sunrise/issues/1470)).
+- "Untouched" is narrower in the code than in this page: a skip or a rule change
+  looks at state, defers and the plan, not at an edited title, note or attachment, so
+  such an occurrence is deleted ([#1465](https://github.com/justin13888/Sunrise/issues/1465)).
+- The Apple editor sets no time of day, reads its zone picker as a floating
+  time, and always edits the whole series ([#1480](https://github.com/justin13888/Sunrise/issues/1480)).
 - `shift_policy` is stored (`routines.shift_policy`, migration 0054) and
   settable through `Command::UpdateRoutine`; generation and the streak a read
   shows take the vault's shifts (§Context shifts,

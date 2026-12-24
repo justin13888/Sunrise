@@ -294,7 +294,7 @@ columns are very largely the same source file rather than two implementations
 that agree. Android and Web keep their rows so the shape is recorded for when
 they are scheduled; nothing behind those two columns exists.
 
-| Pattern | macOS | iOS | Android *(deferred)* | Web *(deferred)* |
+| Pattern | macOS | iOS | Android *(not built)* | Web *(not built)* |
 |---|---|---|---|---|
 | Task row | SwiftUI `TaskRowView` | SwiftUI `TaskRowView` — literally the Mac's | Compose `TaskRow()` | React `<TaskRow>` |
 | Quick capture | Borderless `NSPanel` | Sheet, `.presentationDetents([.height(280), .medium])` | BottomSheet | Modal |

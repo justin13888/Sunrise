@@ -31,6 +31,9 @@ alongside P2 and P3, because it shares no code with them.
   estimate.
 - **An issue moves phase only by editing its board fields**, with the reason in
   a comment. It never moves by relabelling it "later".
+- **An issue closes only when every client it names can reach the feature**, or an
+  open issue it links covers the rest. A model, a command or a binding nobody can
+  use from an app is not done.
 - **A bug that breaks the invariant goes to P0**, whatever it touches.
 - **Dependencies override rank.** Where an issue says "Depends on", the
   dependency is done first, even if it is ranked later.

@@ -110,9 +110,9 @@ Shared types are defined in
 
 ## Merge mapping
 
-A `NoteBody` is a byte string that merges as part of its owning entity's row:
-one last-writer-wins unit on `(hlc, device_id, seq)`
-([ADR-0014](../11-adr/0014-entity-level-lww-merge.md)). **Two people typing in
+A `NoteBody` is a byte string that merges as one field of its owning entity: a
+last-writer-wins register on `(hlc, device_id, seq)`
+([ADR-0044](../11-adr/0044-per-field-ops.md)). **Two people typing in
 the same body produce one survivor, not a character-level merge** — that needs
 a text CRDT, and the workspace ships no CRDT library. ADR-0014 §What we give
 up names this file specifically. Character-level merge is the target state.

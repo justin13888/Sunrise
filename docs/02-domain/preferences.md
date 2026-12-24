@@ -135,7 +135,7 @@ Types use the CDDL names from [`overview.md`](./overview.md) and
 | Key | Type | Default | Scope | Read by |
 |---|---|---|---|---|
 | `week_start` | `Weekday` | `"SU"` | `vault` | week views, the planner, reviews |
-| `home_timezone` | IANA zone name, or absent | absent | `vault` | dual-zone display when travelling ([`time.md`](../10-cross-cutting/time.md) §7) |
+| `home_timezone` | IANA zone name, or absent | absent | `vault` | dual-zone display when travelling ([`time.md`](../10-cross-cutting/time.md) §7); nothing reads it yet ([#1488](https://github.com/justin13888/Sunrise/issues/1488)) |
 | `time_format` | `"locale"` / `"h12"` / `"h24"` | `"locale"` | `vault_overridable` | every time label |
 | `day_schedule` | `DaySchedule` ([`day-schedule.md`](./day-schedule.md)) | empty (unset) | `vault` | planner day, Today, lateness, wind-down. Held as three maps of entries, `day_schedule.weekday.<Weekday>`, `day_schedule.month_day.<-1, 1..31>` and `day_schedule.date.<civil-date>`, each its own register. |
 
