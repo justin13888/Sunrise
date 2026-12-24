@@ -106,8 +106,8 @@ task and by `ci.yml`'s `mutants` matrix, both of which call
 a stamp is missing any of `sha`, `date` and `dirty`, or when two stamps name
 different revisions.
 
-The reason is the gap between the two. A `sunrise-core` pass is about five
-hours and a `sunrise-domain` pass about two; the tests that motivated the run
+The reason is the gap between the two. A `sunrise-domain` pass is
+hours; the tests that motivated the run
 get committed while it is going, and `mise run mutants-baseline` may not be run
 until the next day. A floor stamped with HEAD at recording time therefore names
 a revision that does not produce the number beside it, which is verbatim the
@@ -188,8 +188,7 @@ UNVIABLE = "Unviable"
 # * `sha` — the full 40-hex revision the mutants were MEASURED at, not
 #   the one the floor was recorded at. Those are different revisions
 #   whenever the measurement is long enough to be worth recording, which
-#   is always: a `sunrise-domain` pass is two hours and a `sunrise-core`
-#   pass is five, and the tests that motivated the run get committed in
+#   is always: a `sunrise-domain` pass is hours, and the tests that motivated the run get committed in
 #   between. A floor stamped with the recorder's HEAD names a revision
 #   that does not produce the number beside it.
 # * `date` — the day the MEASUREMENT ran, for the same reason.

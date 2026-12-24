@@ -1338,114 +1338,30 @@ jobs:
   mutants:
     name: Mutation coverage
     runs-on: ubuntu-latest
-    # Measured on a runner, at last (#497). The scheduled nightly 38044938836
-    # ran this matrix on 2026-10-10 at `5948c54`, the first with #403's fix
-    # (every mutant built without `-D warnings`, so body replacements are
-    # tested rather than scored unviable). Wall clock per shard, whole job:
+    # Sized from the nightlies of 2026-12-08 to 2026-12-24. A shard is one
+    # unmutated build and test, then an incremental rebuild and a test run a
+    # mutant, and a mutant that hangs costs five times the unmutated test run:
     #
-    #   sunrise-domain   6 shards   1447 mutants   24-33 min each
-    #   sunrise-crypto   2 shards    548 mutants   10-13 min each
-    #   sunrise-sync     1 shard     171 mutants   61 min
-    #   sunrise-core     4 shards   2502 mutants   all four cancelled at 120
+    #   sunrise-domain  12 shards  3390 mutants  48-78 min each
+    #   sunrise-crypto   2 shards   823 mutants  25-33 min each
+    #   sunrise-sync     3 shards   266 mutants  not yet run at this split
+    #   sunrise-cbor     1 shard    134 mutants  3 min
+    #   sunrise-id       1 shard    109 mutants  2 min
     #
-    # `sunrise-core` is what sets this bound, and on that run it broke it.
-    # Its population was 2502 at `5948c54` (626, 626, 626 and 624 per shard,
-    # from each shard's "Found N mutants to test"), not the 1313 nightly
-    # 35978884844 counted at `d9566ad`: the crate nearly doubled in sixteen
-    # days. The four shards got through 197, 168, 187 and 214 mutants before
-    # the cancel, at 35.8, 42.1, 37.7 and 33.1 s a mutant after the baseline
-    # (a 76-102 s build plus a 26-33 s test, unmutated, once per shard). A
-    # mutant that builds pays an incremental rebuild of about 13 s and a
-    # 26-33 s test run; with `-D warnings` gone, most of them now build, which
-    # is why this is so far above the ~15.4 s laptop figure this comment used
-    # to work from. At those rates a 626-mutant shard is 6.1-7.3 hours, past
-    # the 6-hour ceiling GitHub puts on any hosted job, so no bound fixes four
-    # shards. The job around the run is small: checkout, toolchain, cache
-    # restore and the cargo-mutants install took about 20 s before the
-    # baseline started.
+    # `sunrise-sync` never finished whole on those nights: a mutant exhausted
+    # the runner's memory (the `mutants-shard` action's test-process bound, and
+    # why, is recorded there). Bounding that is not enough on its own, because
+    # its mutants cost about 22 s each, so 266 of them plus their timeouts are
+    # past this limit in one shard and about 45 minutes in three.
     #
-    # So the shard count moved, not this number, as the lever this comment
-    # always named said it should: `sunrise-core` now runs in 24 shards. At
-    # 2514 mutants (`cargo mutants --list -p sunrise-core --all-features` at
-    # `9d9451c`) that is 105 a shard, which is 74 minutes at the slowest
-    # observed 42.1 s plus about 2.5 minutes of baseline and setup — roughly
-    # 1.5x of headroom under 120. Each split pays one more baseline, about
-    # 2 minutes of runner time, which is small beside the mutants themselves.
-    # The other three crates' longest shard is 61 minutes and needs nothing.
-    # sunrise-cbor (134 mutants) and sunrise-id (109) joined the matrix after
-    # that nightly and have no runner wall clock yet; each runs whole, and at
-    # sunrise-core's 42.1 s rate 134 mutants would be 94 minutes, so neither
-    # can set this bound past 120 at its present size.
-    #
-    # The 42.1 s figure is stale, and the 24-shard arithmetic with it (#1122).
-    # The scheduled nightly 42365516288 at `3f0b348` (2026-11-07) cancelled
-    # all 24 `sunrise-core` shards at 120 minutes: the unmutated test run had
-    # grown to 346-622 s (baseline phase 398-742 s), a mutant cost 165-655 s,
-    # and a shard finished 9-39 mutants. Taking the cheap Argon2id set into
-    # sunrise-core's tests and comparing equal rebuild-identity dumps in one
-    # pass did not bring it back. At `231b4d2`, the unit-test binary alone
-    # (debug, as cargo-mutants builds it) ran past a 560 s cutoff on a 12-core
-    # M3 Pro with 1043 of its 1049 tests done and 5,751 s of per-test time.
-    # Most of that is a fresh in-memory vault migrated from version 0 for
-    # every proptest case: 68% of one sampled test. #1203 made the engine
-    # tests copy one migrated vault per root instead. Measured on the same
-    # 12-core M3 Pro at `aa1629b` and at #1203's head with
-    # `cargo test -p sunrise-core --all-features`, the unit-test binary went
-    # from 609 s to 151 s (141 s under `SUNRISE_PROPTEST_DEPTH=full`, as this
-    # workflow runs it: depth is not what costs). That was still far above
-    # about 60 s a mutant, rebuild included, which a shard of about 105
-    # mutants needs to finish under 120 minutes. What was left was the
-    # rebuild-identity check after every write, 64% of a sampled run's
-    # test-thread time and quadratic in a test's log length (one 200-write
-    # test alone was 34-38 s), and the threads waiting beneath it on the
-    # mutex SQLite's memory statistics take on every allocation. #1279 checks
-    # a long test setup once at its end instead of after each write (that
-    # test is now 0.9 s), and builds the bundled SQLite with
-    # `SQLITE_DEFAULT_MEMSTATUS=0` (`.cargo/config.toml`). Measured on the
-    # same M3 Pro under `SUNRISE_PROPTEST_DEPTH=full`, the unit-test binary
-    # went from 199 s at `5fbcfc6` to 39-52 s over two runs, and its system
-    # time from 491 s to 3-5 s, with other builds loading the machine
-    # throughout. The run cannot end sooner than its slowest test alone, and
-    # the task-order property test, whose every write stays checked, takes
-    # about 28 s. With the ~13 s incremental rebuild a mutant is 52-65 s
-    # here, about the 60 s budget, and a runner has fewer cores than this
-    # laptop: no runner has measured it yet. Read the
-    # next nightly's baseline phase before trusting the 24-shard split, and
-    # raise the shard count if it is still over.
-    #
-    # The rates are shard averages over the first third of each slice, not
-    # over the whole crate: cargo-mutants' default `slice` sharding gives each
-    # shard a contiguous run of files, so a slice whose files have slower tests
-    # costs more. And the headroom goes with the population: at 42.1 s, a shard
-    # crosses 120 minutes at about 165 mutants, which this split reaches when
-    # the crate passes about 3,950. Re-count when it grows, and raise the
-    # shard count before then rather than this bound — a larger bound only
-    # lets a slow shard cost more. A shard that does time out is not harmless:
-    # the upload step below still publishes its partial outcomes, and before
-    # #546 the gate counted it as an arrived shard — nightly 38044938836
-    # passed `sunrise-core` on 766 of its 2502 mutants that way (#517). The
-    # gate now reads the missing `end_time` and leaves the crate unscored, so
-    # one timed-out shard costs its whole crate that night's comparison.
-    #
-    # The scheduled nightly 47651119142 at `fa84717` (2026-12-06) cancelled
-    # every `sunrise-core` shard at 120 minutes again, and four of the six
-    # `sunrise-domain` shards with it. `sunrise-core` had grown to 5,110
-    # mutants at 96-265 s each, about 226 runner-hours a pass, which no
-    # nightly matrix can hold: it now runs weekly in a workflow of its own,
-    # `.github/workflows/mutation-core.yml`, whose comment carries the
-    # arithmetic, under a concurrency group of its own so it never queues a
-    # push to `master` behind it. What stays here finishes inside this
-    # bound: `sunrise-domain` (3,390 mutants, 565 a shard, 10-16 s each)
-    # went from 6 to 12 shards, about 283 mutants and 50-75 minutes each,
-    # and `sunrise-sync` whole took 61 minutes at `5948c54`.
+    # When a crate grows, raise its shard count (and the gate's
+    # `--expect-shards`) rather than this number. A shard that times out is not
+    # harmless: it still uploads its partial outcomes, the gate reads their
+    # missing `end_time`, and the whole crate goes unscored that night.
     timeout-minutes: 120
-    # Nightly and on demand, never on a pull request: five of the six scoped
-    # crates, `sunrise-core` running weekly in mutation-core.yml. The six
-    # generate 4,911 mutants — the sum of the six populations recorded on
-    # the matrix below — and each one is an incremental rebuild plus a test
-    # run; a full pass is hours, which is exactly why
-    # docs/10-cross-cutting/testing.md scopes this to release candidates rather
-    # than to every commit.
+    # Nightly and on demand, never on a pull request: a full pass is hours,
+    # which is why docs/10-cross-cutting/testing.md scopes it so. Five of the
+    # six scoped crates; `mutants-core-changed` below has the sixth.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       # Not fail-fast: a regression in one crate should not hide the scores of
@@ -1455,21 +1371,8 @@ jobs:
       matrix:
         # Sharded by crate rather than one shard-space across the workspace,
         # because the gate scores per crate and a shard that straddles two
-        # crates makes a partial denominator. Populations as nightly
-        # 38044938836 counted them at `5948c54`: sunrise-domain 1447,
-        # sunrise-core 2502, sunrise-crypto 548, sunrise-sync 171; the
-        # earlier figures here, 1356/1259/519/135 at `1d4b484`, had drifted
-        # with the crates. sunrise-cbor 134 and sunrise-id 109 joined the
-        # scope after that nightly, counted with
-        # `cargo mutants --list -p <crate> --all-features` at `b94bcd5`.
-        #
-        # Shard counts are not proportional to those populations, and should
-        # not be: per-mutant cost differs across the crates, so the population
-        # is not the cost. The wall clocks above are what they balance against —
-        # sunrise-domain at 12 is about 283 at 10-16 s; sunrise-sync whole
-        # took 61 minutes at `5948c54`. The populations above are older than
-        # the `timeout-minutes` comment's, which supersede them for
-        # sunrise-domain. sunrise-core's shards are in mutation-core.yml.
+        # crates makes a partial denominator. The counts balance wall clock,
+        # not population: what a mutant costs differs across the crates.
         #
         # `--shard k/n` is zero-based: cargo-mutants requires k < n and rejects
         # n/n outright ("shard k must be less than n"). So a crate split n ways
@@ -1489,13 +1392,15 @@ jobs:
           - { crate: sunrise-domain, shard: 11/12 }
           - { crate: sunrise-crypto, shard: 0/2 }
           - { crate: sunrise-crypto, shard: 1/2 }
-          - { crate: sunrise-sync, shard: 0/1 }
+          - { crate: sunrise-sync, shard: 0/3 }
+          - { crate: sunrise-sync, shard: 1/3 }
+          - { crate: sunrise-sync, shard: 2/3 }
           - { crate: sunrise-cbor, shard: 0/1 }
           - { crate: sunrise-id, shard: 0/1 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # Toolchain, cache, cargo-mutants and the run, shared with
-      # mutation-core.yml so the two matrices cannot measure differently.
+      # `mutants-core-changed` so the two cannot measure differently.
       - uses: ./.github/actions/mutants-shard
         with:
           crate: ${{ matrix.crate }}
@@ -1522,7 +1427,7 @@ jobs:
   mutants-gate:
     name: Mutation coverage gate
     runs-on: ubuntu-latest
-    # Downloads seventeen small artefacts and runs one Python script over them.
+    # Downloads nineteen small artefacts and runs one Python script over them.
     # Seconds of work; the artefact download is the only part that can stall.
     timeout-minutes: 10
     needs: mutants
@@ -1541,11 +1446,107 @@ jobs:
         # it. Without it a shard whose runner died is silently a crate that
         # scores low, and the gate blames the tests for a dead runner. With it,
         # a short crate is reported as a broken run and left unscored.
-        # `sunrise-core` is not here: mutation-core.yml scores it weekly, and
-        # a crate in the baseline that a run does not measure is left alone.
+        # `sunrise-core` is not here and has no floor: `mutants-core-changed`
+        # below tests its changed lines and scores nothing.
         run: |
           .github/scripts/mutants-gate.py outcomes/*/outcomes.json \
-            --expect-shards sunrise-domain=12,sunrise-crypto=2,sunrise-sync=1,sunrise-cbor=1,sunrise-id=1
+            --expect-shards sunrise-domain=12,sunrise-crypto=2,sunrise-sync=3,sunrise-cbor=1,sunrise-id=1
+
+  # `sunrise-core` by its changed lines, because it cannot be run whole: over
+  # 5,000 mutants at two to four minutes each is about 200 runner-hours, and the
+  # weekly pass that tried never once completed. There is no floor. A rate over
+  # one day's diff compares with nothing, so the survivors are listed for
+  # whoever made the change to read, and none of them fails the job. It is red
+  # only when the crate could not be measured.
+  mutants-core-changed-plan:
+    name: Changed core lines
+    runs-on: ubuntu-latest
+    # A checkout with history, one API read and one `git diff`.
+    timeout-minutes: 10
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # `actions: read` lists this workflow's earlier runs.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+      changed: ${{ steps.base.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Choose the base
+        id: base
+        # On `master`, the head of the newest finished nightly before this run,
+        # so consecutive nights cover every commit however late GitHub starts
+        # them. On a branch dispatched by hand, where it left `master`. With no
+        # earlier nightly to name, the parent commit, and it says so.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REF: ${{ github.ref }}
+        run: |
+          base=""
+          if [ "$REF" = refs/heads/master ]; then
+            shas=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=master&event=schedule&status=completed&per_page=20" \
+              --jq ".workflow_runs[] | select(.id != $RUN_ID and .conclusion != \"cancelled\") | .head_sha")
+            for sha in $shas; do
+              if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+                base="$sha"
+                break
+              fi
+            done
+          else
+            base=$(git merge-base origin/master HEAD)
+          fi
+          if [ -z "$base" ]; then
+            base=$(git rev-parse HEAD^)
+            echo "::notice::No earlier nightly found; comparing with the parent commit."
+          fi
+          changed=true
+          git diff --quiet "$base" HEAD -- crates/sunrise-core/src && changed=false
+          echo "base=$base changed=$changed" | tr ' ' '\n' | tee -a "$GITHUB_OUTPUT"
+
+  mutants-core-changed:
+    name: Mutation of changed core lines (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    needs: mutants-core-changed-plan
+    if: needs.mutants-core-changed-plan.outputs.changed == 'true'
+    # Above the shard's own `time-limit`, which is what ends a long one: about
+    # ten minutes of setup and unmutated build on either side of it.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fixed rather than counted from the diff. A busy day has been about
+        # 170 mutants, 28 a shard; round-robin sharding makes what a larger
+        # day leaves untested a sample of the whole diff rather than its last
+        # files, and a shard past the end of a small one finishes at once.
+        shard: [0/6, 1/6, 2/6, 3/6, 4/6, 5/6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/mutants-shard
+        with:
+          crate: sunrise-core
+          shard: ${{ matrix.shard }}
+          base: ${{ needs.mutants-core-changed-plan.outputs.base }}
+          time-limit: 100m
+      - name: List the survivors
+        run: |
+          out=out/mutants/mutants.out
+          if [ ! -d "$out" ]; then
+            echo "No mutants in this shard." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "Caught $(wc -l < "$out/caught.txt"), missed $(wc -l < "$out/missed.txt"), timed out $(wc -l < "$out/timeout.txt"), did not build $(wc -l < "$out/unviable.txt")."
+            echo '```'
+            cat "$out/missed.txt" "$out/timeout.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   mutants-gate-contract:
     name: Mutation gate contract
