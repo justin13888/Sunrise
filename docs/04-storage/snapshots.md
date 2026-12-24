@@ -127,8 +127,13 @@ names it in `vault.db.replaced-by-restore`, and the next open
 ([ADR-0079](../11-adr/0079-a-restore-never-reuses-a-sequence-number.md)):
 
 1. raises `own_seq_floor` above every sequence number that file had used, so no
-   later edit is signed at a position another device already holds;
-2. replays that file's ops, and queues again what was never sent.
+   later edit is signed at a position another device already holds, and takes
+   the Stream keys the file held;
+2. replays that file's ops, those still waiting for a key included, and queues
+   again what was never sent.
+
+If that file cannot be read, or there was no `vault.db` to move, the device
+skips far ahead instead and gets the ops it is missing from the relay.
 
 So **in a vault that has synced, a restore repairs the file and does not undo
 edits**. To get old content back, open the snapshot read-only and copy from

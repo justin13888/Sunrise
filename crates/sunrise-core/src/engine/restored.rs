@@ -10,24 +10,28 @@
 //! The open takes two things from the file the restore replaced, in order:
 //!
 //! 1. [`Engine::raise_own_seq_floors`], before anything here can sign: the
-//!    highest `seq` it used in each stream, kept in `own_seq_floor`.
+//!    highest `seq` it used in each stream, kept in `own_seq_floor`, and the
+//!    Stream keys it held.
 //! 2. [`Engine::replay_replaced`]: its ops, through the ordinary receive
 //!    path, which verifies each one again. They fill the positions under the
 //!    floors, so the device's chain is whole, and nothing written after the
 //!    copy was taken is lost.
 //!
 //! A vault that never synced is left as the restore made it: nobody else
-//! holds a position, and going back is what was asked for.
+//! holds a position, and going back is what was asked for. That takes the
+//! replaced file to say so. One that cannot be read may have synced after the
+//! copy was taken, whatever the copy shows.
 
 use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension as _, Transaction};
 use sunrise_storage::backup::replaced::{ever_synced, ReplacedOp, ReplacedVault};
-use sunrise_storage::{Db, Outbox};
+use sunrise_storage::{Db, DbError, Outbox};
 
 use super::compaction::floor_seq;
 use super::ids::i64_of;
 use super::{Engine, EngineError};
+use crate::bytes::to16;
 
 /// How far above every `seq` the restored log knows this device goes on when
 /// the replaced file cannot be read. The positions skipped stay a gap in the
@@ -58,8 +62,8 @@ fn raise(tx: &Transaction<'_>, stream: &[u8], seq: u64) -> rusqlite::Result<()> 
 }
 
 impl Engine {
-    /// Raise the floors from the files in `replaced`, and return the ones to
-    /// replay. Nothing in this vault may be signed before it returns.
+    /// Raise the floors from the files in `replaced`, take the Stream keys
+    /// they hold, and return the ones to replay. Nothing in this vault may be signed before it returns.
     ///
     /// # Errors
     /// Storage failures in this vault. A replaced file that cannot be read
@@ -82,16 +86,19 @@ impl Engine {
                     if !synced && !ever_synced(db.conn(), &me)? {
                         continue;
                     }
+                    let mut keys = Vec::new();
+                    if let Err(e) = vault.for_each_stream_key(|key| keys.push(key)) {
+                        cut_short(&e);
+                    }
                     db.with_tx(|tx| {
-                        seqs.iter()
-                            .try_for_each(|(stream, seq)| raise(tx, stream, *seq))
+                        for (stream, seq) in &seqs {
+                            raise(tx, stream, *seq)?;
+                        }
+                        self.keychain.absorb_replaced_keys(tx, &keys)
                     })?;
                     to_replay.push(vault);
                 }
                 Err(e) => {
-                    if !ever_synced(db.conn(), &me)? {
-                        continue;
-                    }
                     tracing::warn!(
                         ev = "core.restore.replaced_unreadable",
                         cause = %e,
@@ -119,7 +126,9 @@ impl Engine {
     /// Apply every op `vault` holds and this one does not, and queue again
     /// what the relay had not acknowledged. Returns how many it applied.
     ///
-    /// Safe to repeat: an op already here is skipped. An op this vault
+    /// Safe to repeat: an op already here is not applied again, but is still
+    /// queued if the file shows it unacknowledged, because the try before may
+    /// have ended between the two. An op this vault
     /// refuses is logged and passed over, as a delivery would be.
     ///
     /// # Errors
@@ -151,14 +160,11 @@ impl Engine {
             return Err(e);
         }
         if let Err(e) = &read {
-            // Damage part way through. The floors already hold every seq the
-            // file used, and what it no longer yields is the relay's to send.
-            tracing::warn!(
-                ev = "core.restore.replay_cut_short",
-                cause = %e,
-                "the vault a restore replaced could not be read to its end"
-            );
+            // The floors already hold every seq the file used, and what it no
+            // longer yields is the relay's to send.
+            cut_short(e);
         }
+        self.drain_openable(db)?;
         db.with_tx(|tx| {
             vault
                 .copy_pending_uploads(tx)
@@ -181,28 +187,47 @@ impl Engine {
     }
 
     fn replay_one(&self, db: &mut Db, me: &[u8; 16], op: &ReplacedOp) -> Result<bool, EngineError> {
-        let held = |db: &Db| {
-            db.conn()
-                .query_row(
-                    "SELECT op_id FROM ops WHERE stream_id = ?1 AND device_id = ?2 AND seq = ?3",
-                    params![&op.stream_id[..], &op.device_id[..], i64_of(op.seq)],
-                    |r| r.get::<_, Vec<u8>>(0),
-                )
-                .optional()
-        };
-        if held(db)?.is_some() || floor_seq(db.conn(), &op.stream_id, &op.device_id)? >= op.seq {
+        if requeue_held(db, me, op)?
+            || floor_seq(db.conn(), &op.stream_id, &op.device_id)? >= op.seq
+        {
             return Ok(false);
         }
         self.apply_remote_all(db, &op.envelope)?;
-        let Some(op_id) = held(db)?.and_then(|id| <[u8; 16]>::try_from(id).ok()) else {
-            return Ok(false);
-        };
-        if let (Some(since), true) = (op.unacked_since_ms, op.device_id == *me) {
-            db.with_tx(|tx| {
-                Outbox::enqueue(tx, &op_id, &op.stream_id, since)
-                    .map_err(|_| rusqlite::Error::ExecuteReturnedResults)
-            })?;
-        }
-        Ok(true)
+        requeue_held(db, me, op)
     }
+}
+
+/// Whether the log holds an op at `op`'s position. If it does, and the
+/// relay never acknowledged `op`, it goes in the outbox, which ignores one
+/// it already has.
+fn requeue_held(db: &mut Db, me: &[u8; 16], op: &ReplacedOp) -> Result<bool, EngineError> {
+    let held: Option<Vec<u8>> = db
+        .conn()
+        .query_row(
+            "SELECT op_id FROM ops WHERE stream_id = ?1 AND device_id = ?2 AND seq = ?3",
+            params![&op.stream_id[..], &op.device_id[..], i64_of(op.seq)],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(op_id) = held else {
+        return Ok(false);
+    };
+    if let (Some(since), true, Some(op_id)) =
+        (op.unacked_since_ms, op.device_id == *me, to16(&op_id))
+    {
+        db.with_tx(|tx| {
+            Outbox::enqueue(tx, &op_id, &op.stream_id, since)
+                .map_err(|_| rusqlite::Error::ExecuteReturnedResults)
+        })?;
+    }
+    Ok(true)
+}
+
+/// The replaced file is damaged part way through.
+fn cut_short(cause: &DbError) {
+    tracing::warn!(
+        ev = "core.restore.replay_cut_short",
+        cause = %cause,
+        "the vault a restore replaced could not be read to its end"
+    );
 }
