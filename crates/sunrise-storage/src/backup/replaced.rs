@@ -68,7 +68,7 @@ impl Db {
     /// the vault never left.
     ///
     /// Always empty on the web, where nothing is restored and no note is
-    /// written ([`NO_FILESYSTEM`]).
+    /// written (`NO_FILESYSTEM`).
     ///
     /// # Errors
     /// The note exists and cannot be read.

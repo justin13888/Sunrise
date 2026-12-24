@@ -334,7 +334,7 @@ impl Db {
     /// pre-migration copy is, so the copy holds what the session wrote. A
     /// vault in memory has no file to copy, and returns `None`. So does the
     /// web vault, which is rebuilt under its transaction alone
-    /// ([`NO_FILESYSTEM`]).
+    /// (`NO_FILESYSTEM`).
     ///
     /// # Errors
     /// [`DbError::RebuildBackup`] when the copy cannot be written. Nothing has
