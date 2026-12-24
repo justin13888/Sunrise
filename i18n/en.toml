@@ -524,7 +524,7 @@ title = "Sunrise is locked"
 # Why it is locked. {detail} is the Keychain's own explanation.
 keychain_unavailable = "Sunrise could not read its key from the Keychain. {detail}"
 # Must keep that making a new key would not open the existing data.
-key_missing = "There is a vault on this device, but its key is not in this Keychain. Pair with a device that still has it, or restore from your recovery code. A new key would not open this data."
+key_missing = "There is a vault on this device, but its key is not in this Keychain. Pair with a device that still has it, restore from your recovery code, or start fresh with this vault set aside. A new key would not open this data."
 # The user closed the vault themselves. Must keep that nothing was lost.
 locked_by_user = "Your vault is closed. Nothing was lost — the key is still in your Keychain, and unlocking opens it again."
 # Button that reopens a vault the user closed.
@@ -573,8 +573,9 @@ migration_failed = "Updating your vault to this version of Sunrise failed and wa
 too_new = "A newer version of Sunrise wrote this vault."
 too_old = "This vault is older than any version of Sunrise that can still update it."
 busy = "Another copy of Sunrise has this vault open. Close it, then try again."
-# Shown when the only way out is to report it.
-fatal = "Nothing on this screen can mend it. Copy the diagnostics and report it."
+# Shown when nothing offered opens the vault. Must keep that starting fresh
+# keeps this vault.
+fatal = "Nothing on this screen can open it. Copy the diagnostics and report it, or start fresh and keep this vault set aside."
 # Buttons and the caption under each. Captions must keep that nothing is
 # deleted: a copy is taken, or the vault is moved aside.
 repair = "Repair from its history"
@@ -592,6 +593,52 @@ diagnostics_copied = "Copied."
 remedy_failed = "{remedy} did not work: {reason} The other choices below still stand."
 # The copy the screen offered to restore has gone.
 no_copy = "There is no copy beside the vault any more."
+
+[apple.vault_facts]
+# What Sunrise can say about a vault without opening it. {id} is a short code
+# such as A1B2-C3D4 that tells one vault from another.
+id = "Vault {id}"
+# In place of that code when there is none.
+unknown = "with no readable ID"
+# {date} is a date and time.
+created = "Created {date}"
+last_opened = "Last opened {date}"
+# {version} is Sunrise's version; {device} is a device's name.
+opened_by = "Opened by Sunrise {version} on {device}"
+# {size} is a file size, "4 MB".
+size = "{size} on disk"
+
+[apple.start_fresh]
+# Button that sets a vault aside and starts with an empty one; the ellipsis
+# says a question follows.
+button = "Start fresh…"
+# Under it. Must keep that nothing is deleted.
+caption = "Sets this vault aside, with its key if Sunrise has it, and starts with an empty one. Nothing is deleted, and you can put it back."
+# The question that button asks: a title, what it does, and the button that
+# goes ahead.
+confirm_title = "Set this vault aside and start fresh?"
+confirm_message = "The vault stays on this device, still encrypted. You can put it back or delete it later in Settings, under Vault."
+confirm = "Start Fresh"
+
+[apple.set_aside]
+# Settings: the heading over this vault's ID and the vaults set aside.
+title = "Vault"
+# The folded list of vaults set aside. {count} is how many.
+list = "Vaults set aside ({count})"
+# Button that makes a set-aside vault the one in use, and the question it asks.
+restore = "Put back"
+restore_title = "Put this vault back?"
+# Must keep that the vault in use is kept.
+restore_message = "Sunrise closes the vault in use, if there is one, sets it aside with its key, and opens this one."
+# Button that opens the typed confirmation below.
+delete = "Delete permanently…"
+# {phrase} is what the user has to type: the vault's ID. Must keep that this
+# cannot be undone and that the key goes too.
+delete_prompt = "This deletes the vault, its snapshots and its key from this device. It cannot be undone. Type {phrase} to delete it."
+delete_confirm = "Delete"
+# The vault could not be set aside, because a small file beside it could not
+# be written.
+kept_name_not_written = "Sunrise could not record where this vault's key is kept, so it changed nothing."
 
 [apple.recovery]
 # Recovery-code sheet titles, one per step.
@@ -2770,6 +2817,13 @@ USAGE:
     sunrise backups [restore <file>]
                                  the copies of this vault kept beside it, or
                                  put one back in its place
+    sunrise vault info           which vault this is, without opening it: its
+                                 id, when it was made and last opened, and
+                                 the vaults set aside beside it
+    sunrise vault reset --yes    set this vault aside and start with an empty
+                                 one; nothing is deleted
+    sunrise vault restore <dir>  put a vault set aside back, setting aside
+                                 the one that is there
     sunrise snapshot create|list|verify <id>|restore <id>
                                  take a snapshot of this vault now, list its
                                  snapshots, check one, or put one back
@@ -3595,6 +3649,8 @@ repair = "repair it from its own history: sunrise rebuild --repair"
 restore = "put back the copy kept beside it, losing what was written after it: sunrise backups restore {copy}"
 recover = "restore the account from its 24-word code into an empty directory: SUNRISE_VAULT=<empty directory> sunrise recover"
 update = "install a newer version of Sunrise, which opens it"
+# Must keep that the vault is kept and can be put back.
+start_fresh = "set it aside, still encrypted and with its key kept, and start with an empty vault: sunrise vault reset --yes"
 diagnostics = "nothing here mends it; report it, with the log file"
 
 [cli.devices]
@@ -3813,6 +3869,22 @@ bad_root_hex = "{var} must be exactly {chars, plural, one {# hex character} othe
 # What is wrong with a vault's id or key file.
 bad_id = "{chars, plural, one {expected # hex character naming a vault} other {expected # hex characters naming a vault}}"
 bad_key = "{chars, plural, one {expected # hex character} other {expected # hex characters}}"
+
+[cli.vault_command]
+usage = "usage: vault info|reset --yes|restore <directory>"
+# stderr, when there is no vault to describe or set aside. {dir} is a path.
+none = "there is no vault in {dir}"
+# stderr, for `vault reset` with no --yes. {id} is the vault's short id and
+# {dir} its directory. Must keep that nothing is deleted.
+confirm = "this sets the vault {id} in {dir} aside and starts with an empty one. Nothing is deleted, and `sunrise vault restore` puts it back. Run it again with --yes to go ahead"
+# stdout, after `vault reset`. {aside} is where the vault went. The second
+# line is a command to copy.
+reset = "the vault was set aside, with its key kept. The next command starts an empty vault. To put the old one back:\n    sunrise vault restore {aside}"
+# stdout, after `vault restore`. {dir} is the vault directory; {aside} is
+# where the vault that was there went.
+restored = "the vault is back in {dir}; the one that was there was set aside at {aside}"
+# As `restored`, when no vault was there.
+restored_alone = "the vault is back in {dir}"
 
 [intents.stream_tile]
 # The Stream tile widget's settings when it is edited. The title and

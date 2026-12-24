@@ -525,7 +525,7 @@ enum L10n {
         static func keychainUnavailable(detail: String) -> String {
             L10n.tr("apple.locked.keychain_unavailable", detail)
         }
-        /// There is a vault on this device, but its key is not in this Keychain. Pair with a device that still has it, or restore from your recovery code. A new key would not open this data.
+        /// There is a vault on this device, but its key is not in this Keychain. Pair with a device that still has it, restore from your recovery code, or start fresh with this vault set aside. A new key would not open this data.
         static var keyMissing: String { L10n.tr("apple.locked.key_missing") }
         /// Your vault is closed. Nothing was lost — the key is still in your Keychain, and unlocking opens it again.
         static var lockedByUser: String { L10n.tr("apple.locked.locked_by_user") }
@@ -586,7 +586,7 @@ enum L10n {
         static var tooOld: String { L10n.tr("apple.vault_open.too_old") }
         /// Another copy of Sunrise has this vault open. Close it, then try again.
         static var busy: String { L10n.tr("apple.vault_open.busy") }
-        /// Nothing on this screen can mend it. Copy the diagnostics and report it.
+        /// Nothing on this screen can open it. Copy the diagnostics and report it, or start fresh and keep this vault set aside.
         static var fatal: String { L10n.tr("apple.vault_open.fatal") }
         /// Repair from its history
         static var repair: String { L10n.tr("apple.vault_open.repair") }
@@ -614,6 +614,69 @@ enum L10n {
         }
         /// There is no copy beside the vault any more.
         static var noCopy: String { L10n.tr("apple.vault_open.no_copy") }
+    }
+
+    enum VaultFacts {
+        /// Vault {id}
+        static func id(id: String) -> String {
+            L10n.tr("apple.vault_facts.id", id)
+        }
+        /// with no readable ID
+        static var unknown: String { L10n.tr("apple.vault_facts.unknown") }
+        /// Created {date}
+        static func created(date: String) -> String {
+            L10n.tr("apple.vault_facts.created", date)
+        }
+        /// Last opened {date}
+        static func lastOpened(date: String) -> String {
+            L10n.tr("apple.vault_facts.last_opened", date)
+        }
+        /// Opened by Sunrise {version} on {device}
+        static func openedBy(version: String, device: String) -> String {
+            L10n.tr("apple.vault_facts.opened_by", version, device)
+        }
+        /// {size} on disk
+        static func size(size: String) -> String {
+            L10n.tr("apple.vault_facts.size", size)
+        }
+    }
+
+    enum StartFresh {
+        /// Start fresh…
+        static var button: String { L10n.tr("apple.start_fresh.button") }
+        /// Sets this vault aside, with its key if Sunrise has it, and starts with an empty one. Nothing is deleted, and you can put it back.
+        static var caption: String { L10n.tr("apple.start_fresh.caption") }
+        /// Set this vault aside and start fresh?
+        static var confirmTitle: String { L10n.tr("apple.start_fresh.confirm_title") }
+        /// The vault stays on this device, still encrypted. You can put it back or delete it later in Settings, under Vault.
+        static var confirmMessage: String { L10n.tr("apple.start_fresh.confirm_message") }
+        /// Start Fresh
+        static var confirm: String { L10n.tr("apple.start_fresh.confirm") }
+    }
+
+    enum SetAside {
+        /// Vault
+        static var title: String { L10n.tr("apple.set_aside.title") }
+        /// Vaults set aside ({count})
+        static func list(count: String) -> String {
+            L10n.tr("apple.set_aside.list", count)
+        }
+        /// Put back
+        static var restore: String { L10n.tr("apple.set_aside.restore") }
+        /// Put this vault back?
+        static var restoreTitle: String { L10n.tr("apple.set_aside.restore_title") }
+        /// Sunrise closes the vault in use, if there is one, sets it aside with its key, and opens this one.
+        static var restoreMessage: String { L10n.tr("apple.set_aside.restore_message") }
+        /// Delete permanently…
+        static var delete: String { L10n.tr("apple.set_aside.delete") }
+        /// This deletes the vault, its snapshots and its key from this device. It cannot be undone. Type {phrase} to delete it.
+        static func deletePrompt(phrase: String) -> String {
+            L10n.tr("apple.set_aside.delete_prompt", phrase)
+        }
+        /// Delete
+        static var deleteConfirm: String { L10n.tr("apple.set_aside.delete_confirm") }
+        /// Sunrise could not record where this vault's key is kept, so it changed nothing.
+        static var keptNameNotWritten: String { L10n.tr("apple.set_aside.kept_name_not_written") }
     }
 
     enum Recovery {

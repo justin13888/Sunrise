@@ -45,6 +45,7 @@ pub fn explain(vault_dir: &Path, err: &CoreError, repair_tried: bool) -> String 
             }
             OpenRemedy::RecoverFromCode => strings::open::recover(),
             OpenRemedy::UpdateApp => strings::open::update(),
+            OpenRemedy::StartFresh => strings::open::start_fresh(),
             OpenRemedy::SendDiagnostics => strings::open::diagnostics(),
         };
         out.push_str("\n  - ");

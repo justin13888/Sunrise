@@ -316,6 +316,20 @@ async fn run(
             }
             return Ok(());
         }
+        // Answered with the vault closed: they are for a vault that will not
+        // open, or whose key is gone.
+        "vault" => {
+            for line in sunrise_cli::vault_command::run(
+                &vault_dir(),
+                &vault::keystore_dir(),
+                env!("CARGO_PKG_VERSION"),
+                rest,
+                global.json,
+            )? {
+                println!("{line}");
+            }
+            return Ok(());
+        }
         "rebuild" if rest.first().is_some_and(|a| a == "--repair") => {
             if rest.len() != 1 {
                 return Err(strings::rebuild::usage().into());

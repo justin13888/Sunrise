@@ -48,6 +48,7 @@ pub mod snapshots;
 pub mod stamp;
 pub mod undo_file;
 pub mod vault;
+pub mod vault_command;
 pub mod watch;
 pub mod when;
 pub mod zone;
