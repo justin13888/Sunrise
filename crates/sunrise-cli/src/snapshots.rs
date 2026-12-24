@@ -29,7 +29,7 @@ pub fn line(s: &Snapshot) -> String {
 }
 
 /// `sunrise snapshot list`: the snapshots of the vault in `vault_dir`,
-/// newest first, one [`line`] each.
+/// newest first, one [`line()`] each.
 #[must_use]
 pub fn list(vault_dir: &Path) -> Vec<String> {
     Core::list_snapshots(vault_dir).iter().map(line).collect()

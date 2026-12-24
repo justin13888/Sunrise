@@ -46,8 +46,8 @@ impl Engine {
         // of writing attachments by one it never asked for. Write-once, so the
         // attachment then has no thumbnail for good (ADR-0053 §2).
         let wants_preview = d.thumbnail.is_some() || d.width.is_some() || d.height.is_some();
-        let keep_preview = if wants_preview {
-            match self.require_features(db, &[ATTACHMENT_THUMBNAIL_FEATURE], false) {
+        let keep_preview = wants_preview
+            && match self.require_features(db, &[ATTACHMENT_THUMBNAIL_FEATURE], false) {
                 Ok(_) => true,
                 Err(EngineError::FeatureUnsupportedByDevices { devices, .. }) => {
                     tracing::info!(
@@ -59,10 +59,7 @@ impl Engine {
                     false
                 }
                 Err(e) => return Err(e),
-            }
-        } else {
-            false
-        };
+            };
         let mut att = Attachment {
             id: self.fresh_id(EntityKind::Attachment, now_ms),
             created_at: ms_to_ts(now_ms.cast_signed()),
