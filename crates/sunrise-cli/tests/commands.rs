@@ -835,7 +835,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["attachments", FIRST],
         "/0",
-        "{id, filename, mime_type, size_bytes, state}",
+        "{id, filename, mime_type, size_bytes, state, upload_pending}",
         PLAIN,
     ),
     (

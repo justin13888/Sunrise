@@ -4274,6 +4274,14 @@ pub mod attachments {
         out
     }
 
+    /// here, not uploaded yet
+    #[must_use]
+    pub fn here_not_uploaded() -> String {
+        let mut out = String::new();
+        out.push_str("here, not uploaded yet");
+        out
+    }
+
     /// downloading
     #[must_use]
     pub fn downloading() -> String {

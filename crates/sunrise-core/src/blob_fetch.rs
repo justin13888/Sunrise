@@ -89,8 +89,8 @@ use sunrise_sync::{Transport, TransportError};
 /// How many times one requested fetch may fail before the request is parked as
 /// `partial` and the waiting client is told.
 ///
-/// The same number as [`crate::blob_sync::MAX_UPLOAD_ATTEMPTS`] and for the
-/// same reason, but it is doing a second job here: a person is watching. The
+/// An upload has no such ceiling, because this device may hold the only copy;
+/// a download can be asked for again, and a person is watching this one. The
 /// commonest reason a first attempt answers `404` is that the *uploading*
 /// device has not finished yet, and that resolves on its own within seconds —
 /// so a request that gave up on the first refusal would show a failure to the

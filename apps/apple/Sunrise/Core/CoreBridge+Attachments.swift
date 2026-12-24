@@ -54,6 +54,11 @@ extension CoreBridge {
         try core.attachmentIsLocal(attachment: attachment)
     }
 
+    /// Whether `attachment` was attached here and has not reached the relay.
+    func attachmentUploadPending(_ attachment: AttachmentItem) throws -> Bool {
+        try core.attachmentUploadPending(attachment: attachment)
+    }
+
     /// Download one attachment's bytes on demand, whatever its size.
     ///
     /// What the Download button calls. Under the core's 10 MiB auto-fetch

@@ -800,6 +800,12 @@ impl Core {
         *self.closed.lock()
     }
 
+    /// Publish one change that no command or inbound op produced. Nobody
+    /// listening is not an error.
+    pub(crate) fn publish_change(&self, event: DomainEvent) {
+        let _ = self.changes_tx.send(event);
+    }
+
     /// The one closed check. Every public method that reads or writes the
     /// vault's storage starts with it, before it touches anything, so a
     /// closed handle answers [`CoreError::Closed`] and leaves the vault as it

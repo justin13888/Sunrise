@@ -2278,6 +2278,8 @@ enum L10n {
         static var statusInterrupted: String { L10n.tr("apple.attachments.status_interrupted") }
         /// not on this device
         static var statusAbsent: String { L10n.tr("apple.attachments.status_absent") }
+        /// not uploaded yet
+        static var statusNotUploaded: String { L10n.tr("apple.attachments.status_not_uploaded") }
         /// {filename} is not on this device yet. Use Download.
         static func notLocal(filename: String) -> String {
             L10n.tr("apple.attachments.not_local", filename)

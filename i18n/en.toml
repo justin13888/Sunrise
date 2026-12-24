@@ -1700,6 +1700,9 @@ cellular_download = "Download {size}"
 status_downloading = "downloading…"
 status_interrupted = "download interrupted"
 status_absent = "not on this device"
+# The file is on this device and has not reached the sync server, so no other
+# device can open it yet.
+status_not_uploaded = "not uploaded yet"
 # "Download" names the row's button.
 not_local = "{filename} is not on this device yet. Use Download."
 
@@ -3526,6 +3529,8 @@ get_usage = "usage: attachment get <attachment-id> [path]"
 cancel_usage = "usage: attachment cancel <id>"
 # The state column of `sunrise attachments`: where an attachment's bytes are.
 here = "here"
+# On this device, and not on the relay, so no other device can open it yet.
+here_not_uploaded = "here, not uploaded yet"
 downloading = "downloading"
 partial = "partial (interrupted; `attachment get` restarts it)"
 fetchable = "not here (`attachment get` fetches it)"
