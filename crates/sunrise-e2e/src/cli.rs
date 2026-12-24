@@ -148,6 +148,11 @@ impl Device {
             .env("SUNRISE_KEYSTORE", self.vault.with_extension("keys"))
             .env("SUNRISE_LOG_FILE", self.vault.with_extension("log.ndjson"))
             .env("XDG_CONFIG_HOME", self.vault.with_extension("config"))
+            // The log is evidence here ([`Device::runs`], a failure's tail),
+            // so it is written at its default level and format whatever the
+            // shell running the tests exports.
+            .env_remove("SUNRISE_LOG")
+            .env_remove("SUNRISE_LOG_FORMAT")
             .env_remove("SUNRISE_VAULT_ROOT")
             .env_remove("SUNRISE_SYNC_DEVICE_ID")
             .env_remove("SUNRISE_OIDC_ISSUER")
@@ -177,6 +182,27 @@ impl Device {
         })
         .await
         .expect("join the sunrise process")
+    }
+
+    /// How many `sunrise` processes have run as this device: the `ui.start`
+    /// records in its log, which every run writes before it reads its
+    /// arguments. It tells a step that was re-run from one that was slow,
+    /// which a clock cannot.
+    ///
+    /// # Panics
+    /// When the log cannot be read or a line of it is not JSON.
+    #[must_use]
+    pub fn runs(&self) -> usize {
+        let path = self.vault.with_extension("log.ndjson");
+        let log = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        log.lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line)
+                    .unwrap_or_else(|e| panic!("not a log record ({e}): {line}"))
+            })
+            .filter(|record| record["ev"] == "ui.start")
+            .count()
     }
 
     /// Run and require success; returns stdout.
