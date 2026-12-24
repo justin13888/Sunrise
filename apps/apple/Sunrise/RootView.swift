@@ -109,9 +109,13 @@ struct RootView: View {
         // The widgets are drawn by another process that has no lock of its
         // own. Whenever this window stops showing an open vault — a lock, a
         // sign-out, a failure, the first beat of a switch — they stop showing
-        // one too.
+        // one too. Everything else bound to the vault lets go with them: a
+        // surface still holding the closed core holds the vault's lock, and
+        // the same vault could be neither reopened nor set aside (#1462).
         .onChange(of: session.phase) { _, phase in
-            if phase != .unlocked { surfaces.widgets?.withdraw() }
+            guard phase != .unlocked else { return }
+            surfaces.widgets?.withdraw()
+            surfaces.releaseVault()
         }
         // The recovery ceremony, over whatever the window is showing.
         //

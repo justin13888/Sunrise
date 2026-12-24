@@ -246,7 +246,7 @@ fn free_id(dir: &Path, ms: u64, storage_v: u32, kind: SnapshotKind) -> String {
 }
 
 /// Write `bytes` to `path` durably: a temporary file, fsynced, renamed.
-fn write_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = sibling(path, ".tmp");
     let write = || -> std::io::Result<()> {
         fs::write(&tmp, bytes)?;

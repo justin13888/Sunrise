@@ -5,7 +5,8 @@ import SwiftUI
 ///
 /// Every button is a remedy ``VaultRepairModel`` holds, in the order the core
 /// lists them; this screen decides none of them. Like ``LockedView`` it never
-/// offers a new vault: the data on disk is what is at stake. A remedy that
+/// replaces the data on disk: starting fresh sets the vault aside with its
+/// key, after a question, and comes last. A remedy that
 /// does not work is reported above the list, and the list stays.
 struct VaultOpenFailureView: View {
     let model: VaultRepairModel
@@ -28,6 +29,8 @@ struct VaultOpenFailureView: View {
                     .textSelection(.enabled)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("vaultOpen.message")
+
+                if let facts = model.facts { VaultFactsView(facts: facts) }
 
                 if let failure = model.failure {
                     Label(
@@ -72,6 +75,16 @@ struct VaultOpenFailureView: View {
             Label(L10n.VaultOpen.update, systemImage: "arrow.down.app")
                 .font(.callout)
                 .accessibilityIdentifier("vaultOpen.updateApp")
+        } else if remedy == .startFresh {
+            VStack(alignment: .leading, spacing: 4) {
+                StartFreshButton(facts: model.facts) { await model.perform(.startFresh) }
+                    .controlSize(.large)
+                    .disabled(model.running != nil)
+                Text(L10n.StartFresh.caption)
+                    .font(.caption)
+                    .foregroundStyle(.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
@@ -109,6 +122,7 @@ struct VaultOpenFailureView: View {
         case .restoreBackup: L10n.VaultOpen.restore
         case .recoverFromCode: L10n.VaultOpen.recover
         case .updateApp: L10n.VaultOpen.update
+        case .startFresh: L10n.StartFresh.button
         case .sendDiagnostics: L10n.VaultOpen.diagnostics
         }
     }
@@ -119,7 +133,7 @@ struct VaultOpenFailureView: View {
         case .restoreBackup: L10n.VaultOpen.restoreCaption
         case .recoverFromCode: L10n.VaultOpen.recoverCaption
         case .sendDiagnostics: L10n.VaultOpen.diagnosticsCaption
-        case .tryAgain, .updateApp: nil
+        case .startFresh, .tryAgain, .updateApp: nil
         }
     }
 }

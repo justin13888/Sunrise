@@ -119,6 +119,8 @@ See [`logging.md`](./logging.md) for the record schema and grammar, and
 | `db.auto_vacuum.convert` | info | A vault created before `auto_vacuum` was set in the right order reported it off, and the open is rewriting it once with a `VACUUM` so freed pages can be returned to the filesystem ([`local-database.md`](../04-storage/local-database.md) §Vacuum / maintenance). |
 | `db.auto_vacuum.convert_failed` | warn | That rewrite failed, most likely for want of disk; `cause`. The vault opens as it was, its freed pages stay on the free list, and the next open tries again. |
 | `db.integrity.failed` | error | `PRAGMA quick_check`, or SQLCipher's page check after a page would not read, found the vault file damaged. On the check before a migration, the open is refused and nothing is migrated; `err_code`. |
+| `db.set_aside.restored` | info | A vault set aside was moved back into its place (`Core::restore_set_aside`); the vault it displaced was moved aside, not deleted. |
+| `db.set_aside.deleted` | info | A vault set aside was deleted for good (`Core::delete_set_aside`), after the user typed its ID. |
 | `db.snapshot.ok` | info | A snapshot of the vault was written to `snapshots/` with its chunks and sidecar ([`snapshots.md`](../04-storage/snapshots.md)); `kind` (`daily`, `manual`, `pre-migration`), `n_bytes`, `n_chunks`. |
 | `db.snapshot.failed` | warn | A daily or manual snapshot could not be written; `kind`, `cause`. Nothing half-written is listed. A pre-migration one that fails is `db.backup.failed`. |
 | `db.snapshot.verified` | info | A snapshot passed `quick_check`, the page check and its SHA-256; `n_bytes`. |
@@ -283,6 +285,7 @@ them until code uses them.
 | `core.repair.done` | info | A repair rebuilt the projection of a damaged vault from its op log and the vault passed its integrity check (`Core::open_repairing`, [#441](https://github.com/justin13888/Sunrise/issues/441)); `n_ops` (the entity ops refolded). |
 | `core.rebuild.on_open_failed` | warn | The rebuild at open failed and was rolled back; `cause`. The vault opens on the projection it had, and the next open tries again. |
 | `core.rebuild.op_skipped` | warn | A rebuild left out an applied `Patch` that this build's registry would park or reject, the way the receive path would; `reason` (`park` or `invalid`), `stream_h`, `sender_h`, `seq`. Only an op an older build applied under different rules reaches it. |
+| `core.vault_card.write_failed` | warn | The vault's identity card, `vault.json`, could not be written after an open; `cause`. The open goes on, and the vault is described from its files until a later open writes the card. |
 | `core.snapshot.failed` | warn | The daily snapshot at open or on the sync driver's tick was not taken; `cause`. The open goes on, and the next tick retries ([`snapshots.md`](../04-storage/snapshots.md)). |
 | `core.snapshot.restored` | info | A snapshot was put back in the closed vault's place (`Core::restore_snapshot`); the vault it replaced was moved aside, not deleted. |
 | `core.restore.replayed` | info | The first open after a restore applied what the replaced vault held and the restored copy did not (ADR-0079): `n_ops` applied, `n_dropped` refused. |

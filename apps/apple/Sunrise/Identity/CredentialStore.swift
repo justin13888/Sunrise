@@ -52,6 +52,11 @@ protocol CredentialStore: Sendable {
     func load() throws -> StoredCredentials?
     func save(_ credentials: StoredCredentials) throws
     func clear() throws
+    /// Move a sign-in an older build stored under another name to where
+    /// ``load()`` finds it; see ``FormerKeychainNames``. Asked once, with the
+    /// vault root: a store that looked by itself would sign a user back in
+    /// after a sign-out.
+    func adoptFormerName() throws
 }
 
 /// The real one: the same Keychain that holds the vault root, under its own
@@ -100,10 +105,23 @@ struct KeychainCredentialStore: CredentialStore {
 
     private let item: KeychainItem
     private let migration: KeychainMigration
+    /// The move from this item's name before #1359, for the one build that
+    /// may make it.
+    private let former: KeychainMigration?
 
     init(account: String = "default") {
-        item = KeychainItem(
+        self.init(
             service: Self.service,
+            account: account,
+            formerService: FormerKeychainNames.service("oidc-credentials")
+        )
+    }
+
+    /// Internal so a test can name scratch services; the app passes the ones
+    /// above.
+    init(service: String, account: String, formerService: String?) {
+        item = KeychainItem(
+            service: service,
             account: account,
             accessibility: Self.accessibility,
             domain: KeychainDomain.current
@@ -111,12 +129,20 @@ struct KeychainCredentialStore: CredentialStore {
         migration = KeychainMigration(
             kind: .credential,
             source: KeychainItem(
-                service: Self.service,
+                service: service,
                 account: account,
                 accessibility: Self.accessibility,
                 domain: .login
             ),
             destination: item,
+            expiresAtMs: Self.expiresAtMs
+        )
+        former = FormerKeychainNames.migration(
+            from: formerService,
+            kind: .credential,
+            to: item,
+            account: account,
+            accessibility: Self.accessibility,
             expiresAtMs: Self.expiresAtMs
         )
     }
@@ -244,4 +270,9 @@ struct KeychainCredentialStore: CredentialStore {
     /// wherever `load` could have read it from — a token left in the other
     /// keychain is a live session the user believes they ended.
     func clear() throws { try item.deleteAcrossDomains() }
+
+    func adoptFormerName() throws {
+        guard try load() == nil else { return }
+        _ = try former?.run()
+    }
 }

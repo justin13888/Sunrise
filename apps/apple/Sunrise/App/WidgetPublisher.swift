@@ -296,9 +296,8 @@ final class WidgetFeed {
     /// Called whenever the session leaves `.unlocked` — a lock, a sign-out, a
     /// failure, the first beat of a switch — by `AppSurfaces.detach()`, and
     /// at launch and termination (``appGroup()``).
-    /// The other vault surfaces stay bound across a lock, because the window
-    /// is replaced by `LockedView` and nothing reaches them; the widgets are
-    /// drawn by another process with no lock of its own, so this one acts.
+    /// The widgets are drawn by another process with no lock of its own, so
+    /// letting go of the vault is not enough: what they show is erased.
     func withdraw() {
         // Stopped as well as cancelled: cancellation reaches the feed, and
         // `stop()` also reaches a foreground refresh still in flight.

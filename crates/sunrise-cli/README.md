@@ -36,6 +36,9 @@ cargo run -q -p sunrise-cli -- stream errands              # the tasks in one st
 cargo run -q -p sunrise-cli -- context home                # …and in one context
 cargo run -q -p sunrise-cli -- streams move errands last   # syncs; writes sort_order
 cargo run -q -p sunrise-cli -- vaults                      # accounts on this machine
+cargo run -q -p sunrise-cli -- vault info                  # which vault this is, without its key
+cargo run -q -p sunrise-cli -- vault reset --yes           # set it aside and start empty
+cargo run -q -p sunrise-cli -- vault restore <directory>   # put one back
 
 # calendar interchange (RFC 5545), both directions:
 cargo run -q -p sunrise-cli -- ical import meetings.ics   # or `-` for stdin

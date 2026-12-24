@@ -2,9 +2,11 @@ import SwiftUI
 
 /// A vault that exists and cannot be opened.
 ///
-/// Deliberately offers no way to create a new one. The obvious repair is the
-/// destructive one, and the screen a user reaches in a panic is the worst
-/// place to put it.
+/// Never creates a new vault over this one: that repair is the destructive
+/// one, and this is the screen a user reaches in a panic. What it offers for a
+/// vault whose key is gone is **Start fresh** (#1462), which sets the vault
+/// aside, deletes nothing, asks first, and comes after every way of getting
+/// the key back. It says which vault this is, so the choice can be made.
 ///
 /// It does offer the repair it has been *naming* since it was written.
 /// `LockReason.keyMissingForExistingVault` tells the user to "pair with a
@@ -22,6 +24,8 @@ struct LockedView: View {
 
     @State private var pairing: PairingModel?
     @State private var settings = AppSettings()
+    /// Why starting fresh did not.
+    @State private var startFreshError: String?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -75,6 +79,26 @@ struct LockedView: View {
                     .foregroundStyle(.muted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
+                if let session {
+                    Divider().frame(maxWidth: 320)
+                    let facts = CoreBridge.facts(in: session.location.directory)
+                    VaultFactsView(facts: facts)
+                    StartFreshButton(facts: facts) {
+                        do {
+                            try await session.startFresh()
+                        } catch {
+                            startFreshError = VaultRepairModel.reason(of: error)
+                        }
+                    }
+                    Text(L10n.StartFresh.caption)
+                        .font(.caption)
+                        .foregroundStyle(.muted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 460)
+                    if let startFreshError {
+                        Text(startFreshError).font(.callout).foregroundStyle(.red)
+                    }
+                }
             }
         }
         .padding(40)

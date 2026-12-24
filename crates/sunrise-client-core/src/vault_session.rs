@@ -17,8 +17,8 @@
 //! [`OpenProblem`] reads why off the core's error, by its wire code, and
 //! [`open_remedies`] is what a client offers for it: repair the vault from
 //! its own op log, put back a copy kept beside it, restore the account from
-//! its recovery code, try again, update, or, when none of those applies,
-//! send diagnostics (`docs/04-storage/migrations.md` §Failure recovery and
+//! its recovery code, try again, update, start fresh with the vault set
+//! aside, or send diagnostics (`docs/04-storage/migrations.md` §Failure recovery and
 //! §Migration rigor rules 2 to 4). Every client asks the same table, so the
 //! CLI's message and the app's screen offer the same ways out.
 
@@ -101,6 +101,10 @@ pub enum OpenRemedy {
     RecoverFromCode,
     /// Install a newer Sunrise, which opens it.
     UpdateApp,
+    /// Move the vault aside (`Core::set_vault_aside`), keeping its key, and
+    /// go to a first run. It mends nothing and deletes nothing: the vault set
+    /// aside can be put back (`Core::restore_set_aside`).
+    StartFresh,
     /// Nothing here mends it: send diagnostics.
     SendDiagnostics,
 }
@@ -118,30 +122,33 @@ pub struct OpenContext {
     pub repair_tried: bool,
 }
 
-/// The ways out of `problem`, best first, never empty. A list that is only
-/// [`OpenRemedy::SendDiagnostics`] is a fatal failure ([`is_fatal`]).
+/// The ways out of `problem`, best first, never empty. A list with nothing
+/// that opens this vault is a fatal failure ([`is_fatal`]).
 ///
 /// | Problem | Offered |
 /// |---|---|
-/// | `Damaged` | repair (not after one failed), restore a copy, recover from the code |
+/// | `Damaged` | repair (not after one failed), restore a copy, recover from the code, start fresh |
 /// | `BackupFailed` | try again, after freeing space |
-/// | `MigrationFailed` | try again, recover from the code |
-/// | `TooNew` | update |
-/// | `TooOld` | recover from the code |
+/// | `MigrationFailed` | try again, recover from the code, start fresh |
+/// | `TooNew` | update, start fresh |
+/// | `TooOld` | recover from the code, start fresh |
 /// | `Busy` | try again |
-/// | `Other` | nothing |
+/// | `Other` | start fresh |
 ///
 /// A copy is offered for damage only. After a failed migration or copy the
 /// vault is exactly as it was, so a copy of it holds nothing it does not.
 /// The recovery code is offered only where the vault cannot be read as it
 /// is; it is never offered for [`OpenProblem::Other`], which may be a key
 /// the client holds wrongly rather than anything wrong with the vault.
+/// Starting fresh comes after everything that opens this vault. It is not
+/// offered for `Busy` or `BackupFailed`, where the vault is sound and what is
+/// in the way is outside it.
 /// [`OpenRemedy::SendDiagnostics`] closes every list but `TooNew`'s and
 /// `Busy`'s, whose remedies cannot fail for a reason worth reporting.
 #[must_use]
 pub fn open_remedies(problem: OpenProblem, cx: OpenContext) -> Vec<OpenRemedy> {
     use OpenRemedy::{
-        RecoverFromCode, Repair, RestoreBackup, SendDiagnostics, TryAgain, UpdateApp,
+        RecoverFromCode, Repair, RestoreBackup, SendDiagnostics, StartFresh, TryAgain, UpdateApp,
     };
     let recover = cx.can_recover.then_some(RecoverFromCode);
     let offered: Vec<Option<OpenRemedy>> = match problem {
@@ -149,24 +156,31 @@ pub fn open_remedies(problem: OpenProblem, cx: OpenContext) -> Vec<OpenRemedy> {
             (!cx.repair_tried).then_some(Repair),
             cx.has_backup.then_some(RestoreBackup),
             recover,
+            Some(StartFresh),
             Some(SendDiagnostics),
         ],
         OpenProblem::BackupFailed => vec![Some(TryAgain), Some(SendDiagnostics)],
-        OpenProblem::MigrationFailed => vec![Some(TryAgain), recover, Some(SendDiagnostics)],
-        OpenProblem::TooNew => vec![Some(UpdateApp)],
-        OpenProblem::TooOld => vec![recover, Some(SendDiagnostics)],
+        OpenProblem::MigrationFailed => vec![
+            Some(TryAgain),
+            recover,
+            Some(StartFresh),
+            Some(SendDiagnostics),
+        ],
+        OpenProblem::TooNew => vec![Some(UpdateApp), Some(StartFresh)],
+        OpenProblem::TooOld => vec![recover, Some(StartFresh), Some(SendDiagnostics)],
         OpenProblem::Busy => vec![Some(TryAgain)],
-        OpenProblem::Other => vec![Some(SendDiagnostics)],
+        OpenProblem::Other => vec![Some(StartFresh), Some(SendDiagnostics)],
     };
     offered.into_iter().flatten().collect()
 }
 
-/// Whether `remedies` offers nothing but diagnostics: the failed open is
-/// fatal, and the client says so rather than offering a button that cannot
-/// help.
+/// Whether `remedies` offers nothing that opens this vault, only setting it
+/// aside or diagnostics: the failed open is fatal, and the client says so.
 #[must_use]
 pub fn is_fatal(remedies: &[OpenRemedy]) -> bool {
-    remedies.iter().all(|r| *r == OpenRemedy::SendDiagnostics)
+    remedies
+        .iter()
+        .all(|r| matches!(r, OpenRemedy::SendDiagnostics | OpenRemedy::StartFresh))
 }
 
 /// Why a vault cannot be opened right now.
@@ -392,7 +406,7 @@ impl VaultSession {
 mod tests {
     use super::*;
     use OpenRemedy::{
-        RecoverFromCode, Repair, RestoreBackup, SendDiagnostics, TryAgain, UpdateApp,
+        RecoverFromCode, Repair, RestoreBackup, SendDiagnostics, StartFresh, TryAgain, UpdateApp,
     };
 
     const ALL: [OpenProblem; 7] = [
@@ -430,11 +444,17 @@ mod tests {
         };
         assert_eq!(
             open_remedies(OpenProblem::Damaged, cx),
-            [Repair, RestoreBackup, RecoverFromCode, SendDiagnostics]
+            [
+                Repair,
+                RestoreBackup,
+                RecoverFromCode,
+                StartFresh,
+                SendDiagnostics
+            ]
         );
         assert_eq!(
             open_remedies(OpenProblem::Damaged, OpenContext::default()),
-            [Repair, SendDiagnostics],
+            [Repair, StartFresh, SendDiagnostics],
             "no copy and no account: the repair is what is left"
         );
     }
@@ -447,7 +467,7 @@ mod tests {
             repair_tried: true,
         };
         let remedies = open_remedies(OpenProblem::Damaged, cx);
-        assert_eq!(remedies, [SendDiagnostics]);
+        assert_eq!(remedies, [StartFresh, SendDiagnostics]);
         assert!(is_fatal(&remedies));
         let cx = OpenContext {
             has_backup: true,
@@ -455,7 +475,7 @@ mod tests {
         };
         assert_eq!(
             open_remedies(OpenProblem::Damaged, cx),
-            [RestoreBackup, SendDiagnostics]
+            [RestoreBackup, StartFresh, SendDiagnostics]
         );
     }
 
@@ -500,12 +520,15 @@ mod tests {
         );
         assert_eq!(
             open_remedies(OpenProblem::MigrationFailed, cx),
-            [TryAgain, RecoverFromCode, SendDiagnostics]
+            [TryAgain, RecoverFromCode, StartFresh, SendDiagnostics]
         );
-        assert_eq!(open_remedies(OpenProblem::TooNew, cx), [UpdateApp]);
+        assert_eq!(
+            open_remedies(OpenProblem::TooNew, cx),
+            [UpdateApp, StartFresh]
+        );
         assert_eq!(
             open_remedies(OpenProblem::TooOld, cx),
-            [RecoverFromCode, SendDiagnostics]
+            [RecoverFromCode, StartFresh, SendDiagnostics]
         );
         assert_eq!(open_remedies(OpenProblem::Busy, cx), [TryAgain]);
         assert!(is_fatal(&open_remedies(
@@ -513,6 +536,25 @@ mod tests {
             OpenContext::default()
         )));
         assert!(!is_fatal(&open_remedies(OpenProblem::Busy, cx)));
+    }
+
+    /// Starting fresh leaves the vault where it can be put back, so it is
+    /// offered wherever this vault stays shut, always after what opens it,
+    /// and never for a vault that is sound and only in use or out of disk.
+    #[test]
+    fn starting_fresh_comes_after_every_remedy_that_opens_the_vault() {
+        for problem in ALL {
+            for cx in every_context() {
+                let remedies = open_remedies(problem, cx);
+                let at = remedies.iter().position(|r| *r == StartFresh);
+                let sound = matches!(problem, OpenProblem::Busy | OpenProblem::BackupFailed);
+                assert_eq!(at.is_none(), sound, "{problem:?} {cx:?}");
+                if let Some(at) = at {
+                    let after = &remedies[at + 1..];
+                    assert!(after.iter().all(|r| *r == SendDiagnostics), "{remedies:?}");
+                }
+            }
+        }
     }
 
     #[test]

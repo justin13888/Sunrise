@@ -29,7 +29,7 @@ pub fn line(s: &Snapshot) -> String {
 }
 
 /// `sunrise snapshot list`: the snapshots of the vault in `vault_dir`,
-/// newest first, one [`line`] each.
+/// newest first, one [`line()`] each.
 #[must_use]
 pub fn list(vault_dir: &Path) -> Vec<String> {
     Core::list_snapshots(vault_dir).iter().map(line).collect()
@@ -81,9 +81,9 @@ pub fn verify(core: &Core, id: &str) -> Result<(Vec<String>, bool), String> {
 #[must_use]
 pub fn refused_on_snapshot(sub: &str, rest: &[String]) -> bool {
     match sub {
-        "login" | "logout" | "bootstrap" | "sync" | "pair" | "recover" | "rebuild" | "backups"
-        | "snapshot" | "identity" | "share" | "accept" | "attachment" | "undo" | "redo"
-        | "import" => true,
+        "vault" | "login" | "logout" | "bootstrap" | "sync" | "pair" | "recover" | "rebuild"
+        | "backups" | "snapshot" | "identity" | "share" | "accept" | "attachment" | "undo"
+        | "redo" | "import" => true,
         "tz" => rest.first().is_some_and(|v| v == "set" || v == "clear"),
         _ => false,
     }

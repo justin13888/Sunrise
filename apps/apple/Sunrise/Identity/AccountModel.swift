@@ -159,6 +159,10 @@ final class AccountModel {
         self.openURL = openURL
     }
 
+    /// Take the sign-in an older build stored, if any
+    /// (``CredentialStore/adoptFormerName()``); the next look reads it.
+    func adoptFormerCredentials() { try? store.adoptFormerName() }
+
     /// Restore a previous session, if there is one.
     ///
     /// **`nil` and a throw are different answers, and this is the method where

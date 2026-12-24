@@ -28,7 +28,8 @@ final class SessionModel {
         case keychainUnavailable(String)
         /// The vault is on disk and its key is not in this Keychain — the
         /// state a restored-from-backup machine lands in. The way out is
-        /// pairing or the recovery code, never a key made up here.
+        /// pairing, the recovery code, or starting fresh with the vault set
+        /// aside (#1462); never a key made up for the data that is here.
         case keyMissingForExistingVault
         /// The user closed the vault. The key is where it was and the data is
         /// where it was; only this process let go. Reopening is one button.
@@ -86,6 +87,8 @@ final class SessionModel {
     let restoration = SessionRestoration()
     /// The ways out of a vault that would not open, if one did not (#1115).
     let openFailure = SessionOpenFailure()
+    /// The vaults set aside beside this one (#1462).
+    let setAside = SetAsideVaults()
 
     /// Both `var`: switching vaults replaces them together, and replacing only
     /// one would file a vault's key under another vault's name. Readable from
@@ -255,7 +258,7 @@ final class SessionModel {
         }
 
         guard let root = stored else {
-            phase = location.exists() ? .locked(.keyMissingForExistingVault) : .firstRun
+            if let resting = await startWithNoRoot() { phase = resting }
             return
         }
         await open(with: root)
