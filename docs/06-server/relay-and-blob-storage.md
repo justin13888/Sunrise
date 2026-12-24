@@ -206,7 +206,7 @@ relay's writes are small frames, so the WAL never grows large enough to slow
 reads.
 
 All requests still share one connection behind a mutex. With WAL on, moving
-reads onto a pool of read-only connections is possible, and is deferred until
+reads onto a pool of read-only connections is possible, and is worth doing only once
 the request-latency metrics show the shared connection is the bottleneck.
 
 ### Durable relay op log (implemented)

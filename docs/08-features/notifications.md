@@ -81,27 +81,41 @@ Not notifications, by decision:
 "Built" means the kind is scheduled from a core intent and delivered with its
 actions. macOS and iOS/iPadOS are the shipping clients; Android, Windows and
 Linux have no client yet ([`../07-clients/parity-matrix.md`](../07-clients/parity-matrix.md)).
+The CLI is a one-shot process and delivers nothing: `sunrise reminders plan`
+prints what would be planned, and `sunrise prefs` turns kinds on and off.
 
-| # | Kind | macOS | iOS / iPadOS | Android | Windows | Linux |
-|---|---|---|---|---|---|---|
-| 1 | Task reminder | **built** (actions: Mark Done, Snooze 1 h, Snooze until tomorrow) | **built** | no client | no client | no client |
-| 2 | Deadline | **built** (Mark Done; Defer… opens the task; Snooze 1 h posts it again) | **built** (same) | no client | no client | no client |
-| 3 | Routine due | **built** (`ReminderKind::Routine` for a routine occurrence, under its own identifier, with the task category's actions) | **built** (same) | no client | no client | no client |
-| 4 | Block start | **built** (open only; no actions) | **built** (same) | no client | no client | no client |
-| 5 | Morning brief | **built** (Plan My Day opens the morning summary; Open Triage when the nudge is folded in) | **built** (same) | no client | no client | no client |
-| 6 | Triage nudge | **built** (Open Triage opens the triage queue, a sheet over the window with the queue's four actions) | **built** (same) | no client | no client | no client |
-| 7 | Evening plan | **built** (Move Open Tasks to Tomorrow and Open open the end-of-day plan, where the move is) | **built** (same) | no client | no client | no client |
-| 8 | Wind-down | **built** (`.timeSensitive`, with the Time Sensitive entitlement on the Mac's Release build and both iOS builds; a Mac Debug build lacks it, so the system delivers it as active. See Tomorrow opens the end-of-day plan; Snooze 15 min posts it again) | **built** (same) | no client | no client | no client |
-| 9 | Focus end / break | not built | not built | no client | no client | no client |
-| 10 | Time zone changed | **built** (posted on the re-plan a zone change causes; Review Times opens the calendar) | **built** (same) | no client | no client | no client |
-| 11 | Weekly review | not built | not built | no client | no client | no client |
-| 12 | Sync stalled | **built** (Open Sync Status opens Settings) | **built** (same) | no client | no client | no client |
-| 13 | New device paired | **built** (Review Devices opens Settings) | **built** (same) | no client | no client | no client |
-| 14 | Device revoked | **built** (same) | **built** (same) | no client | no client | no client |
-| 15 | Recovery code used or changed | **built** for a rotation that retires the code (Review Security opens Settings); a fetch of the blob is blocked on a server account event | same | no client | no client | no client |
-| 16 | Calendar reconnect | not built; blocked on [#930](https://github.com/justin13888/Sunrise/issues/930) | not built; same | no client | no client | no client |
-| 17 | Shared change | not built; blocked on sharing ([#133](https://github.com/justin13888/Sunrise/issues/133)) | not built; same | no client | no client | no client |
-| 18 | Place arrival | **built** (posted at once on a region enter by `PlaceMonitor`, under one alert identifier that names no place; Open "Here Now" opens the Here Now sheet; Mark Done when one task). Nothing requires a place from an Apple task editor yet ([#1347](https://github.com/justin13888/Sunrise/issues/1347)) | **built** (same) | no client | no client | no client |
+The goal is that every client delivers every kind its platform can, and that
+clients of one device type (desktop, or phone and tablet) match each other. A
+kind missing from one shipping client and present on its counterpart is a defect.
+
+| # | Kind | macOS | iOS / iPadOS | CLI | Android | Windows | Linux |
+|---|---|---|---|---|---|---|---|
+| 1 | Task reminder | **built** (actions: Mark Done, Snooze 1 h, Snooze until tomorrow) | **built** | not delivered | no client | no client | no client |
+| 2 | Deadline | **built** (Mark Done; Defer… opens the task; Snooze 1 h posts it again) | **built** (same) | not delivered | no client | no client | no client |
+| 3 | Routine due | **built** (`ReminderKind::Routine` for a routine occurrence, under its own identifier, with the task category's actions and so no Skip, [#1485](https://github.com/justin13888/Sunrise/issues/1485)) | **built** (same) | not delivered | no client | no client | no client |
+| 4 | Block start | **built** (open only; no actions, [#1485](https://github.com/justin13888/Sunrise/issues/1485)) | **built** (same) | not delivered | no client | no client | no client |
+| 5 | Morning brief | **built** (Plan My Day opens the morning summary; Open Triage when the nudge is folded in) | **built** (same) | not delivered | no client | no client | no client |
+| 6 | Triage nudge | **built** (Open Triage opens the triage queue, a sheet over the window with the queue's four actions) | **built** (same) | not delivered | no client | no client | no client |
+| 7 | Evening plan | **built** (Move Open Tasks to Tomorrow and Open open the end-of-day plan, where the move is) | **built** (same) | not delivered | no client | no client | no client |
+| 8 | Wind-down | **built** (`.timeSensitive`, with the Time Sensitive entitlement on the Mac's Release build and both iOS builds; a Mac Debug build lacks it, so the system delivers it as active. See Tomorrow opens the end-of-day plan; Snooze 15 min posts it again) | **built** (same) | not delivered | no client | no client | no client |
+| 9 | Focus end / break | not built ([#1485](https://github.com/justin13888/Sunrise/issues/1485)) | not built (same) | not delivered | no client | no client | no client |
+| 10 | Time zone changed | **built** (posted on the re-plan a zone change causes; Review Times opens the calendar) | **built** (same) | not delivered | no client | no client | no client |
+| 11 | Weekly review | not built ([#1485](https://github.com/justin13888/Sunrise/issues/1485)) | not built (same) | not delivered | no client | no client | no client |
+| 12 | Sync stalled | **built** (Open Sync Status opens Settings) | **built** (same) | not delivered | no client | no client | no client |
+| 13 | New device paired | **built** (Review Devices opens Settings) | **built** (same) | not delivered | no client | no client | no client |
+| 14 | Device revoked | **built** (same) | **built** (same) | not delivered | no client | no client | no client |
+| 15 | Recovery code used or changed | **built** for a rotation that retires the code (Review Security opens Settings); a fetch of the blob is blocked on a server account event | same | not delivered | no client | no client | no client |
+| 16 | Calendar reconnect | not built; blocked on [#930](https://github.com/justin13888/Sunrise/issues/930) | not built; same | not delivered | no client | no client | no client |
+| 17 | Shared change | not built ([#1485](https://github.com/justin13888/Sunrise/issues/1485)); sharing, which it waited on, has landed | not built; same | not delivered | no client | no client | no client |
+| 18 | Place arrival | **built** (posted at once on a region enter by `PlaceMonitor`, under one alert identifier that names no place; Open "Here Now" opens the Here Now sheet; Mark Done when one task). A place is required from the task editor | **built** (same) | not delivered | no client | no client | no client |
+
+**Known defects** ([#1484](https://github.com/justin13888/Sunrise/issues/1484)), all on the Apple clients: a renamed task keeps its
+old title in a pending reminder; task, routine and block reminders are not held
+during focus; turning the master switch off also stops the security events that
+§Security events says are always on; only the next 24 hours are scheduled;
+`notifications.block_start.lead_s` is ignored; and no device takes over from a
+quiet primary. Settings also shows a switch for each kind not built
+([#1485](https://github.com/justin13888/Sunrise/issues/1485)).
 
 What exists today, read from the tree:
 

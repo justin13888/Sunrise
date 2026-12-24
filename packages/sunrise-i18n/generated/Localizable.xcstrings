@@ -15290,7 +15290,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Puts back the copy Sunrise kept beside the vault, losing what was written after it. The vault it replaces is moved aside, not deleted."
+            "value": "Puts back the copy Sunrise kept beside the vault. If the vault has synced, what was written after the copy is brought back where it can still be read; if it never has, that is lost. The vault it replaces is moved aside, not deleted."
           }
         }
       }

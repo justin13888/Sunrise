@@ -4906,11 +4906,11 @@ pub mod open {
         out
     }
 
-    /// put back the copy kept beside it, losing what was written after it: sunrise backups restore {copy}
+    /// put back the copy kept beside it (what was written after it comes back if the vault has synced, and is lost if not): sunrise backups restore {copy}
     #[must_use]
     pub fn restore(copy: &str) -> String {
         let mut out = String::new();
-        out.push_str("put back the copy kept beside it, losing what was written after it: sunrise backups restore ");
+        out.push_str("put back the copy kept beside it (what was written after it comes back if the vault has synced, and is lost if not): sunrise backups restore ");
         out.push_str(copy);
         out
     }

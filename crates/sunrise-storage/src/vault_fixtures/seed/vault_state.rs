@@ -243,4 +243,9 @@ pub(super) const ROWS: &[SeedRow] = &[
             ),
         ],
     },
+    // A floor a restore left (0062), above every seq the seed's ops use.
+    SeedRow {
+        table: "own_seq_floor",
+        values: &[("stream_id", B(&STREAM_ALPHA)), ("seq", I(4096))],
+    },
 ];

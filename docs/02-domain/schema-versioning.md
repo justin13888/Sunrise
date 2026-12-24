@@ -205,9 +205,11 @@ can still be lost to a later full-state write.
   and so does a schema-fingerprint mismatch
   ([#438](https://github.com/justin13888/Sunrise/issues/438)). The replay runs
   at `Core::open` when the `DOC_SCHEMA_V` that parked or last tried an op
-  differs from the build's. The other two reasons do not exist yet, so any
-  other inner decode failure is still `RemoteOpInvalid`, classed as corruption
-  and dropped.
+  differs from the build's. A `Patch` using a field-op kind this build cannot
+  merge parks too, and so does a payload nested too deep. Any other inner
+  decode failure is still `RemoteOpInvalid`, classed as corruption and
+  dropped, even when the envelope declares a newer schema
+  ([#1463](https://github.com/justin13888/Sunrise/issues/1463)).
 - **Document schema: unknowns are lossless at every level.** Three rules, all
   required:
   1. **Every struct that crosses the wire keeps an unknown map.** That means
@@ -274,8 +276,8 @@ can still be lost to a later full-state write.
   A feature is only added to `vault_requires` once every non-revoked device
   has advertised it, or once the user confirms. See
   [ADR-0045](../11-adr/0045-schema-identity-and-feature-gating.md) §7–§8.
-  The registry is `crates/sunrise-core/src/feature.rs#FEATURES`, and it is
-  empty: no shipped feature needs gating yet ([#324](https://github.com/justin13888/Sunrise/issues/324)).
+  The registry is `crates/sunrise-core/src/feature.rs#FEATURES`, one entry per
+  gated feature ([#324](https://github.com/justin13888/Sunrise/issues/324)).
 - **DB schema.** It is local only. Migrations run in place on the first launch
   of a new build, under the rules in
   [`../04-storage/migrations.md`](../04-storage/migrations.md) §Migration rigor.

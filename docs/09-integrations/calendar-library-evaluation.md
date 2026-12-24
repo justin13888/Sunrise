@@ -44,8 +44,9 @@ at first publish. **Licence:** MIT/Apache-2.0, so it stays on the `deny.toml` al
 | Minimal iTIP and free/busy | 3–5 |
 | **Total** | **33–55** |
 
-EventKit and Android are included for sizing only and are not first-milestone work. Sync-state recovery and series splits
-are the likeliest sources of data-loss bugs.
+EventKit is the first source to be built, read-only and local to its device
+([ADR-0081](../11-adr/0081-calendar-sources-and-per-device-authentication.md) §3). Android is included for sizing only.
+Sync-state recovery and series splits are the likeliest sources of data-loss bugs.
 
 ## Decisions per layer
 
@@ -56,7 +57,7 @@ are the likeliest sources of data-loss bugs.
 | Recurrence | Own expansion in jiff, starting from the civil algorithm in `crates/sunrise-domain/src/routine_gen.rs`, cross-checked against `calcard` and dateutil |
 | CalDAV | `libdav`, native only; behaviour reference from `fast-dav-rs` and `vstorage` |
 | Google, Graph | Own thin REST clients keeping raw JSON; `oauth2` for auth |
-| JMAP | Deferred until the RFCs publish; keep a port for it |
+| JMAP | Waits for the RFCs to publish; keep a port for it |
 | iTIP | Minimal own logic; `ical-rs` or `mailrs-ical` for wire format |
 | iMIP | Not doing |
 | Sync, model, queue, index | **Build** |
@@ -118,7 +119,7 @@ datetime, never a coerced zone, which `SunriseTime` already models ([ADR-0017](.
 - [`google-calendar3`](https://crates.io/crates/google-calendar3): generated typed structs likely drop unknown fields **[inference]**. Not for write-back.
 - [`graph-rs-sdk`](https://crates.io/crates/graph-rs-sdk): [last commit 2025-08](https://github.com/sreeise/graph-rs-sdk/commits). Avoid as a core dependency.
 - [`oauth2`](https://crates.io/crates/oauth2): already in this workspace.
-- [`objc2-event-kit`](https://crates.io/crates/objc2-event-kit) if EventKit is ever revisited. Android needs `jni` plus own Kotlin.
+- [`objc2-event-kit`](https://crates.io/crates/objc2-event-kit): a candidate if EventKit, the first source, is read from Rust. Android needs `jni` plus own Kotlin.
 
 ### Projects to read
 

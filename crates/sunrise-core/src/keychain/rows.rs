@@ -18,6 +18,7 @@ use crate::bytes::{to16, to32};
 use crate::config::Rng;
 use rusqlite::{params, OptionalExtension};
 use sunrise_crypto::{stream_key_id, wrap_stream_key, StreamKey, VaultRootKey};
+use sunrise_storage::backup::replaced::ReplacedKey;
 use sunrise_storage::Db;
 
 /// Write the account identity row.
@@ -202,6 +203,37 @@ pub(super) fn insert_stream_key_row(
         )?;
     }
     Ok(new_key)
+}
+
+/// Store a Stream key of the file a restore replaced (ADR-0079), and the
+/// devices known to hold it, as that file had them. Both vaults are under the
+/// one root, so the wrap is kept as it is.
+pub(super) fn insert_replaced_key(
+    tx: &rusqlite::Transaction<'_>,
+    key: &ReplacedKey,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO stream_keys
+         (stream_id, epoch, key_id, wrapped, source, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?)",
+        params![
+            &key.stream_id[..],
+            key.epoch,
+            key.key_id,
+            key.wrapped,
+            key.source,
+            key.created_at_ms
+        ],
+    )?;
+    for sender in &key.senders {
+        tx.execute(
+            "INSERT OR IGNORE INTO stream_key_senders
+             (stream_id, epoch, key_id, sender_device_id)
+             VALUES (?, ?, ?, ?)",
+            params![&key.stream_id[..], key.epoch, key.key_id, sender],
+        )?;
+    }
+    Ok(())
 }
 
 /// `(device_id, signing_secret_wrapped, dh_secret_wrapped, cert_blob)`.

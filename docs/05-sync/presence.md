@@ -5,7 +5,7 @@ status: proposed
 # Presence
 
 > **Status: proposed. Not yet built; ranked on the roadmap ([`../roadmap.md`](../roadmap.md)).**
-> [ADR-0027](../11-adr/0027-v1-self-host-first.md) clause 3 defers presence,
+> [ADR-0027](../11-adr/0027-v1-self-host-first.md) clause 3 leaves presence out,
 > and fixes the condition for its return: an ADR that states the
 > behavioural-metadata leak outright and amends
 > [`../06-server/overview.md`](../06-server/overview.md) §Non-responsibilities

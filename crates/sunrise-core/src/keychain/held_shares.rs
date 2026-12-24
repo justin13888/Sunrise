@@ -283,6 +283,21 @@ impl Keychain {
     ) -> Result<sunrise_storage::SnapshotVerification, sunrise_storage::DbError> {
         Db::verify_snapshot(path, &self.vault_root)
     }
+
+    /// Open the vault file at `path` that a restore replaced, under this
+    /// vault's key ([`ReplacedVault::open`]); the key never leaves the
+    /// keychain.
+    ///
+    /// [`ReplacedVault::open`]: sunrise_storage::backup::replaced::ReplacedVault::open
+    ///
+    /// # Errors
+    /// As [`ReplacedVault::open`].
+    pub(crate) fn open_replaced(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<sunrise_storage::backup::replaced::ReplacedVault, sunrise_storage::DbError> {
+        sunrise_storage::backup::replaced::ReplacedVault::open(path, &self.vault_root)
+    }
 }
 
 /// A time for an `INTEGER` column: SQLite's integers are signed.

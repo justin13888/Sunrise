@@ -81,8 +81,8 @@ Two properties fall out of that, and both are the point:
   write updates the Block already there instead of minting a second one. No
   side table, nothing to keep in step with the vault.
 - **Convergence.** Two devices importing the same file independently compute
-  the same id, so their ops merge under the ordinary entity-level LWW rule
-  ([ADR-0014](../11-adr/0014-entity-level-lww-merge.md)) rather than leaving
+  the same id, so their ops merge under the ordinary per-field rule
+  ([ADR-0044](../11-adr/0044-per-field-ops.md)) rather than leaving
   the user with two copies of every event. A device-local dedup table could not
   do this.
 

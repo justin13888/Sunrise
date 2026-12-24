@@ -10,8 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use sunrise_storage::backup::replaced::ReplacedVault;
 use sunrise_storage::snapshot::retention::{RetentionPolicy, DAY_MS};
-use sunrise_storage::{Db, MigrationStamp, Snapshot, SnapshotKind, SnapshotVerification};
+use sunrise_storage::{Db, DbError, MigrationStamp, Snapshot, SnapshotKind, SnapshotVerification};
 
 use super::{format_iso8601, holder_pid, Core, CoreError};
 use crate::config::CoreConfig;
@@ -23,6 +24,59 @@ use crate::vault_lock::VaultLock;
 
 /// How long after the newest daily snapshot the next one is due.
 pub(crate) const SNAPSHOT_EVERY_MS: u64 = DAY_MS;
+
+/// The first open after a restore (ADR-0079): the files restores replaced
+/// since an open last took account of them. Empty at every other open.
+pub(super) struct Restored {
+    replaced: Vec<PathBuf>,
+    to_replay: Vec<ReplacedVault>,
+}
+
+impl Restored {
+    /// Raise this device's floors from the replaced files. Before anything in
+    /// the open signs.
+    ///
+    /// # Errors
+    /// Storage failures, and a note that exists and cannot be read: going on
+    /// without it could sign a position twice, which loses an edit.
+    pub(super) fn begin(engine: &Engine, db: &mut Db, vault: &Path) -> Result<Self, CoreError> {
+        let replaced = Db::replaced_by_restore(vault).map_err(|source| DbError::Restore {
+            backup: vault.to_path_buf(),
+            source,
+        })?;
+        let to_replay = engine.raise_own_seq_floors(db, &replaced)?;
+        Ok(Self {
+            replaced,
+            to_replay,
+        })
+    }
+
+    /// Replay what the replaced files hold and this vault does not, and
+    /// forget them. Never fails the open: a storage failure keeps the note,
+    /// so the next open tries again, and the floors are in place either way.
+    pub(super) fn finish(self, engine: &Engine, db: &mut Db, vault: &Path) {
+        if self.replaced.is_empty() {
+            return;
+        }
+        for file in &self.to_replay {
+            if let Err(e) = engine.replay_replaced(db, file) {
+                tracing::warn!(
+                    ev = "core.restore.replay_failed",
+                    cause = %e,
+                    "the vault a restore replaced could not be replayed; the next open tries again"
+                );
+                return;
+            }
+        }
+        if let Err(e) = Db::forget_replaced(vault) {
+            tracing::warn!(
+                ev = "core.restore.note_not_deleted",
+                cause = %e,
+                "what a restore replaced will be read again at the next open"
+            );
+        }
+    }
+}
 
 impl Core {
     /// Take a snapshot of the vault now, of kind `manual`, which retention

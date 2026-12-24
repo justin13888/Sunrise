@@ -389,7 +389,7 @@ Context names, parses the line and builds each task's patch in the CLI
 consequences follow and are accepted: a `PromoteToStream` that fails leaves the
 patch applied, and undoing the edit takes two undo steps. The alternative — a
 public `Core::annotate` with a client-core lowering to one `BulkTasks` (patch
-plus promote) per task — is **deferred until a second client adopts
+plus promote) per task — **waits for a second client to adopt
 annotate** (#766). With the CLI the only caller there is nothing to keep two
 copies of in step, and a public entry point shaped by one caller would fix its
 signature before the second caller can say what it needs. The client that

@@ -656,7 +656,8 @@ impl Engine {
     ///
     /// Never at or below this device's own compaction floor, whose rows may
     /// be gone (ADR-0059): reusing a seq there would sign a second op at a
-    /// position peers already hold.
+    /// position peers already hold. Nor at or below what the file a restore
+    /// replaced had used, for the same reason (ADR-0079).
     pub(super) fn next_seq_tx(
         &self,
         tx: &Transaction<'_>,
@@ -672,7 +673,8 @@ impl Engine {
         )?;
         let held = u64::try_from(max).unwrap_or(0);
         let floor = floor_seq(tx, stream_id, &device)?;
-        Ok(held.max(floor).saturating_add(1))
+        let restored = super::restored::own_floor(tx, stream_id)?;
+        Ok(held.max(floor).max(restored).saturating_add(1))
     }
 
     /// Decode + verify + open the stored envelope for `op_id` back to its

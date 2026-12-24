@@ -1525,9 +1525,8 @@ async fn attachments_are_listed_and_fetched_by_the_cli() {
     let vault = dir.path().to_path_buf();
     let bytes = b"%PDF-1.7 the signed lease".to_vec();
 
-    // The CLI cannot attach — `AttachFile` has no verb, and the file importer
-    // is the Apple pane — so the fixture is built in-process, as the other
-    // tests here build the entities the CLI reads but does not mint.
+    // This test covers reading and downloading, so the fixture is built
+    // in-process rather than through `attachment add`.
     let (task, att) = {
         let (core, _) = open_with_plan(
             vault.clone(),
