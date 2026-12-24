@@ -23,6 +23,12 @@ protocol VaultRootStore: Sendable {
     /// this, the old root went with the store, and the directory it moved
     /// aside rather than delete could never be opened again.
     func forSetAside(_ directoryName: String) -> any VaultRootStore
+    /// The root an older build stored under a name this one no longer uses,
+    /// read and not moved, or `nil`. Asked only when ``load()`` answered
+    /// `nil` for a vault that is on disk; see ``FormerKeychainNames``.
+    func formerRoot() throws -> Data?
+    /// Move ``formerRoot()`` to where ``load()`` finds it.
+    func adoptFormerRoot() throws
 }
 
 /// The real one.
@@ -55,20 +61,29 @@ struct KeychainVaultRootStore: VaultRootStore {
     ///
     /// The same class and domain as the root in use, and nothing else: a
     /// kept root is the key to a vault exactly as much as the live one is.
-    /// It lives until the user deletes it here, because the directory it
-    /// opens is never deleted by the app either.
+    /// It lives as long as the directory it opens: until the vault is put
+    /// back, or the user deletes it for good (`SessionModel.deleteSetAside`).
     static let setAsideService = AppIdentity.current.scoped("vault-root.set-aside")
 
     /// The item ``forSetAside(_:)`` builds from.
     private let vaultName: String
     private let item: KeychainItem
     private let migration: KeychainMigration
+    /// The move from this item's name before #1359, for the one build that
+    /// may make it.
+    private let former: KeychainMigration?
 
     init(vaultName: String = "default") {
-        self.init(service: Self.service, account: vaultName)
+        self.init(
+            service: Self.service,
+            account: vaultName,
+            formerService: FormerKeychainNames.service("vault-root")
+        )
     }
 
-    private init(service: String, account: String) {
+    /// Internal so a test can name scratch services; the app passes the ones
+    /// above and in ``forSetAside(_:)``.
+    init(service: String, account: String, formerService: String?) {
         vaultName = account
         item = KeychainItem(
             service: service,
@@ -86,13 +101,36 @@ struct KeychainVaultRootStore: VaultRootStore {
             ),
             destination: item
         )
+        former = FormerKeychainNames.migration(
+            from: formerService,
+            kind: .vaultRoot,
+            to: item,
+            account: account,
+            accessibility: Self.accessibility
+        )
     }
+
+    func formerRoot() throws -> Data? {
+        guard let data = try former?.source.read() else { return nil }
+        guard data.count == VaultRoot.byteCount else {
+            throw VaultRootError.wrongLength(data.count)
+        }
+        return data
+    }
+
+    /// Through the same copy, verify, delete as ``load()``'s own move, which
+    /// refuses two roots that differ rather than choose between them.
+    func adoptFormerRoot() throws { _ = try former?.run() }
 
     /// The account is `<vault name>/<directory name>`: the vault name
     /// because two vaults are two accounts, and the directory name because
     /// it is unique among that vault's set-aside directories.
     func forSetAside(_ directoryName: String) -> any VaultRootStore {
-        Self(service: Self.setAsideService, account: "\(vaultName)/\(directoryName)")
+        Self(
+            service: Self.setAsideService,
+            account: "\(vaultName)/\(directoryName)",
+            formerService: FormerKeychainNames.service("vault-root.set-aside")
+        )
     }
 
     func load() throws -> Data? {

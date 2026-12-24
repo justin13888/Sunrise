@@ -24,6 +24,9 @@ protocol RelayDeviceIDStore: Sendable {
     func store(_ binding: RelayDeviceBinding) throws
     /// Forget it. Sync continues unbound, which a self-host relay accepts.
     func clear() throws
+    /// Move a binding an older build stored under another name to where
+    /// ``load()`` finds it; see ``FormerKeychainNames``.
+    func adoptFormerName() throws
 }
 
 /// The relay and the account a relay device id was minted for.
@@ -171,6 +174,17 @@ struct KeychainRelayDeviceIDStore: RelayDeviceIDStore {
               !binding.id.trimmed.isEmpty
         else { return nil }
         return RelayDeviceBinding(id: binding.id.trimmed, scope: binding.scope)
+    }
+
+    func adoptFormerName() throws {
+        guard try load() == nil else { return }
+        _ = try FormerKeychainNames.migration(
+            from: FormerKeychainNames.service("relay-device-id"),
+            kind: .relayDeviceId,
+            to: item,
+            account: item.account,
+            accessibility: Self.accessibility
+        )?.run()
     }
 
     /// Across both domains, as `KeychainCredentialStore.save` is, because this

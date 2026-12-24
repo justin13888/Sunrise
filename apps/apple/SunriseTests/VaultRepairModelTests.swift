@@ -45,7 +45,7 @@ struct VaultRepairModelTests {
         let log = RemedyLog()
         log.context = OpenContext(hasBackup: true, canRecover: true, repairTried: false)
         let repair = model(.damaged, log: log)
-        #expect(repair.remedies == [.repair, .restoreBackup, .recoverFromCode, .sendDiagnostics])
+        #expect(repair.remedies == [.repair, .restoreBackup, .recoverFromCode, .startFresh, .sendDiagnostics])
         #expect(repair.remedies == CoreBridge.remedies(for: .damaged, context: log.context))
         #expect(!repair.isFatal)
     }
@@ -90,7 +90,7 @@ struct VaultRepairModelTests {
         await repair.perform(.repair)
         #expect(repair.failure?.remedy == .repair)
         #expect(repair.failure?.reason == "still damaged")
-        #expect(repair.remedies == [.restoreBackup, .recoverFromCode, .sendDiagnostics])
+        #expect(repair.remedies == [.restoreBackup, .recoverFromCode, .startFresh, .sendDiagnostics])
         #expect(repair.running == nil)
     }
 
@@ -128,7 +128,7 @@ struct VaultRepairModelTests {
     func theDiagnosticsAreCopiedWithTheProblemAndTheBuild() async throws {
         let log = RemedyLog()
         let repair = model(.tooOld, log: log)
-        #expect(repair.remedies == [.sendDiagnostics])
+        #expect(repair.remedies == [.startFresh, .sendDiagnostics])
         #expect(repair.isFatal)
         await repair.perform(.sendDiagnostics)
         let copied = try #require(log.copied)
@@ -146,7 +146,7 @@ struct VaultRepairModelTests {
     func anUpdateIsAnInstructionAndRunsNothing() async {
         let log = RemedyLog()
         let repair = model(.tooNew, log: log)
-        #expect(repair.remedies == [.updateApp])
+        #expect(repair.remedies == [.updateApp, .startFresh])
         #expect(!repair.isFatal)
         await repair.perform(.updateApp)
         #expect(log.ran.isEmpty)
@@ -229,7 +229,7 @@ struct SessionRepairTests {
         }
         let repair = try #require(session.openFailure.model)
         #expect(repair.message == "integrity check failed")
-        #expect(repair.remedies == [.repair, .sendDiagnostics], "no copy yet and no relay")
+        #expect(repair.remedies == [.repair, .startFresh, .sendDiagnostics], "no copy yet and no relay")
 
         await repair.perform(.repair)
         #expect(session.phase == .unlocked)
@@ -240,14 +240,14 @@ struct SessionRepairTests {
         opener.refuse(1)
         await session.start()
         let again = try #require(session.openFailure.model)
-        #expect(again.remedies == [.repair, .restoreBackup, .sendDiagnostics])
+        #expect(again.remedies == [.repair, .restoreBackup, .startFresh, .sendDiagnostics])
         await again.perform(.restoreBackup)
         #expect(session.phase == .unlocked)
         await session.lock()
     }
 
     @Test
-    func anOpenFailureNoProblemNamesHasNoRemedies() async throws {
+    func anOpenFailureNoProblemNamesOffersOnlyToStartFresh() async throws {
         let directory = try await vault()
         defer { try? FileManager.default.removeItem(at: directory) }
         let opener = RefusingOpen(refusals: 1, error: BindingError.Core(message: "core: no"))
@@ -259,7 +259,7 @@ struct SessionRepairTests {
         )
         await session.start()
         #expect(session.phase == .failed(BindingError.Core(message: "core: no").localizedDescription))
-        #expect(session.openFailure.model == nil)
+        #expect(session.openFailure.model?.remedies == [.startFresh, .sendDiagnostics])
     }
 
     /// The recovery code is offered for a vault no build upgrades, on an
@@ -283,7 +283,7 @@ struct SessionRepairTests {
         )
         await session.start()
         let repair = try #require(session.openFailure.model)
-        #expect(repair.remedies == [.recoverFromCode, .sendDiagnostics])
+        #expect(repair.remedies == [.recoverFromCode, .startFresh, .sendDiagnostics])
         #expect(session.canRestoreFromRecoveryCode)
 
         await repair.perform(.recoverFromCode)

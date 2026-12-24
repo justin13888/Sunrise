@@ -52,6 +52,11 @@ protocol CredentialStore: Sendable {
     func load() throws -> StoredCredentials?
     func save(_ credentials: StoredCredentials) throws
     func clear() throws
+    /// Move a sign-in an older build stored under another name to where
+    /// ``load()`` finds it; see ``FormerKeychainNames``. Asked once, with the
+    /// vault root: a store that looked by itself would sign a user back in
+    /// after a sign-out.
+    func adoptFormerName() throws
 }
 
 /// The real one: the same Keychain that holds the vault root, under its own
@@ -244,4 +249,16 @@ struct KeychainCredentialStore: CredentialStore {
     /// wherever `load` could have read it from — a token left in the other
     /// keychain is a live session the user believes they ended.
     func clear() throws { try item.deleteAcrossDomains() }
+
+    func adoptFormerName() throws {
+        guard try load() == nil else { return }
+        _ = try FormerKeychainNames.migration(
+            from: FormerKeychainNames.service("oidc-credentials"),
+            kind: .credential,
+            to: item,
+            account: item.account,
+            accessibility: Self.accessibility,
+            expiresAtMs: Self.expiresAtMs
+        )?.run()
+    }
 }

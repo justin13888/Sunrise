@@ -34,6 +34,7 @@ struct OnboardingView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+        .task { session?.refreshSetAside() }
         .sheet(item: $pairing.endingThePairingOnDismiss) { model in
             PairingView(model: model) { pairing = nil }
         }
@@ -96,6 +97,18 @@ struct OnboardingView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 380)
+            }
+
+            // The way back from Start fresh, before a new vault exists.
+            if let session, !session.setAside.items.isEmpty {
+                Divider().frame(maxWidth: 320)
+                DisclosureGroup(L10n.SetAside.list(count: String(session.setAside.items.count))) {
+                    SetAsideRows(session: session)
+                }
+                .frame(maxWidth: 420)
+                if let error = session.setAside.errorMessage {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
             }
 
             // `docs/08-features/keyboard.md` §Discoverability. Last on the

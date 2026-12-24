@@ -43,6 +43,8 @@ extension SessionModel {
         /// The restore wrote nothing, and the unreadable vault it moved aside
         /// could not be moved back. The associated path is where it is.
         case originalNotPutBack(String)
+        /// Where the vault's key is kept could not be written beside it.
+        case keptNameNotWritten
 
         var errorDescription: String? {
             switch self {
@@ -54,6 +56,8 @@ extension SessionModel {
                 L10n.Recovery.Restore.signInNotConfigured(reason: reason)
             case let .originalNotPutBack(path):
                 L10n.Recovery.Restore.originalNotPutBack(path: path)
+            case .keptNameNotWritten:
+                L10n.SetAside.keptNameNotWritten
             }
         }
     }
@@ -198,9 +202,20 @@ extension SessionModel {
     /// throws rather than answering `nil`: the restore cannot know whether it
     /// would replace one, and refuses rather than find out by losing it.
     func keepRoot(of aside: URL?) throws -> (any VaultRootStore)? {
-        guard let aside, let root = try rootStore.load() else { return nil }
-        let kept = try Self.unoccupiedSetAsideStore(in: rootStore, for: aside.lastPathComponent)
+        guard let aside else { return nil }
+        // A vault that would not open under a root still filed under its old
+        // name (``startWithNoRoot()``) was written under that one.
+        var stored = try rootStore.load()
+        if stored == nil, case .failed = phase { stored = try rootStore.formerRoot() }
+        guard let root = stored else { return nil }
+        let own = aside.lastPathComponent
+        let (kept, name) = try Self.unoccupiedSetAsideStore(in: rootStore, for: own)
         try kept.store(root)
+        // Beside the vault, so putting it back finds the root that opens it.
+        guard Self.recordKeptName(name == own ? nil : name, in: aside) else {
+            try? kept.clear()
+            throw RestoreSetupError.keptNameNotWritten
+        }
         return kept
     }
 
@@ -217,10 +232,11 @@ extension SessionModel {
     static func unoccupiedSetAsideStore(
         in store: any VaultRootStore,
         for directoryName: String
-    ) throws -> any VaultRootStore {
+    ) throws -> (store: any VaultRootStore, name: String) {
         let named = store.forSetAside(directoryName)
-        guard try named.load() != nil else { return named }
-        return store.forSetAside("\(directoryName)~\(UUID().uuidString)")
+        guard try named.load() != nil else { return (named, directoryName) }
+        let fresh = "\(directoryName)~\(UUID().uuidString)"
+        return (store.forSetAside(fresh), fresh)
     }
 
     /// Undo ``setAside(_:)`` after a restore that wrote nothing.
