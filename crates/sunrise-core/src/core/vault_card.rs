@@ -13,12 +13,6 @@ use sunrise_storage::{CardStamp, Db, SetAsideVault, VaultFacts};
 use super::{Core, CoreError};
 use crate::config::CoreConfig;
 
-/// Whether `dir` holds anything: a directory an open or a lock would find
-/// something in.
-fn occupied(dir: &Path) -> bool {
-    dir.read_dir().is_ok_and(|mut d| d.next().is_some())
-}
-
 impl Core {
     /// Record this open in the vault's card. A card that cannot be written
     /// is logged: nothing opens a vault by it, so it never fails the open.
@@ -68,7 +62,7 @@ impl Core {
     pub fn restore_set_aside(cfg: &CoreConfig, aside: &Path) -> Result<Option<PathBuf>, CoreError> {
         // Taken to prove nothing has either open, and let go before the
         // move, as `set_vault_aside` explains.
-        if occupied(&cfg.vault_dir) {
+        if Db::holds_a_vault(&cfg.vault_dir) {
             drop(Self::lock_closed_vault(cfg)?);
         }
         Self::lock_set_aside(cfg, aside)?;

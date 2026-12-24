@@ -88,6 +88,13 @@ impl Db {
         found
     }
 
+    /// Whether `dir` holds anything at all. An empty directory is no vault,
+    /// and taking its lock would write into it.
+    #[must_use]
+    pub fn holds_a_vault(dir: &Path) -> bool {
+        fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
+    }
+
     /// Whether `aside` is one [`Self::set_aside_vaults`] lists for `dir`.
     fn check_set_aside(dir: &Path, aside: &Path) -> std::io::Result<()> {
         let listed = dir
