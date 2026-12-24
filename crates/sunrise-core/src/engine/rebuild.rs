@@ -180,6 +180,8 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("deferred_ops", Source),
         ("sync_cursors", Source),
         ("compaction_floor", Source),
+        // What a restored vault's log no longer shows (ADR-0079).
+        ("own_seq_floor", Source),
         ("peer_frontiers", Source),
         ("stream_snapshots", Source),
         ("chain_heads_sent", Source),

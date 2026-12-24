@@ -261,6 +261,9 @@ impl Core {
         // clock's durable half has to come back; `Engine::prime_hlc` says what
         // goes wrong when it does not.
         engine.prime_hlc(&db)?;
+        // Before anything below can sign an op at a position the file a
+        // restore replaced had already used (ADR-0079).
+        let restored = vault_snapshot::Restored::begin(&engine, &mut db, &db_path)?;
         // The account's base epochs are an invariant of a vault, not a fact
         // about pairing. They used to be minted by the pairing export,
         // because that is where their absence was first noticed: a payload is
@@ -341,6 +344,8 @@ impl Core {
         // logged and left for the next open, so a fault that recurs on every
         // try costs one retry per open and never locks the vault.
         let _ = engine.replay_parked_ops(&mut db);
+        // Then what the file a restore replaced holds and this one does not.
+        restored.finish(&engine, &mut db, &db_path);
         // Between `ensure_base_epochs` and `publish_device_cert`, and in that
         // order for two reasons.
         //

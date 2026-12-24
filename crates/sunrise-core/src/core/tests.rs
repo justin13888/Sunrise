@@ -1756,6 +1756,10 @@ mod planner;
 #[cfg(test)]
 mod rename;
 
+/// The first open after a restore: parked ops, a failed replay, damage.
+#[cfg(test)]
+mod restored;
+
 /// Vault snapshots: daily, manual, verified, viewed and restored.
 #[cfg(test)]
 mod snapshots;

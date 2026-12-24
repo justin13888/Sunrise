@@ -5,12 +5,13 @@ use rusqlite::{params, OptionalExtension};
 use sunrise_crypto::blake3_kdf::derive_key_32;
 use sunrise_crypto::{unwrap_stream_key, StreamKey};
 use sunrise_domain::PRIVATE_DOMAIN_BYTES;
+use sunrise_storage::backup::replaced::ReplacedKey;
 use sunrise_storage::Db;
 use zeroize::Zeroize;
 
 #[cfg(test)]
 use super::legacy::{legacy_derived_stream_key, LEGACY_EPOCH};
-use super::rows::insert_stream_key_row;
+use super::rows::{insert_replaced_key, insert_stream_key_row};
 use super::{
     keychain_row_error, to16, KeySource, Keychain, KeychainError, RotationSet, GENESIS_EPOCH,
     META_GENESIS_CONTEXT, WRITABLE_KEY,
@@ -456,6 +457,32 @@ impl Keychain {
             self.cache_insert(stream_id, epoch, key);
         }
         Ok(changed)
+    }
+
+    /// Take the Stream keys of the vault file a restore replaced (ADR-0079).
+    ///
+    /// The log replayed from that file does not carry them all: a key this
+    /// device minted, or was handed when it paired, was never sealed to it,
+    /// so no `key_envelope` it can open holds it. A key whose wrap does not
+    /// open under this vault's root is passed over, as [`Self::load_cache`]
+    /// passes over such a row.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn absorb_replaced_keys(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        keys: &[ReplacedKey],
+    ) -> rusqlite::Result<()> {
+        for k in keys {
+            let Ok(key) = unwrap_stream_key(&self.vault_root, &k.wrapped, &k.stream_id, k.epoch)
+            else {
+                continue;
+            };
+            insert_replaced_key(tx, k)?;
+            self.cache_insert(&k.stream_id, k.epoch, &key);
+        }
+        Ok(())
     }
 
     /// 32 fresh random bytes — the whole point of ADR-0024, and the reason a

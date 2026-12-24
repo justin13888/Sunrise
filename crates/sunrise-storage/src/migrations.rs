@@ -277,6 +277,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "schema_history",
         sql: include_str!("../migrations/0061_schema_history.sql"),
     },
+    Migration {
+        id: 62,
+        name: "own_seq_floor",
+        sql: include_str!("../migrations/0062_own_seq_floor.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

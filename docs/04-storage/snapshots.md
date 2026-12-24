@@ -121,7 +121,20 @@ snapshot into place (the snapshot stays), and links its chunks back into
 `blobs/` where they are missing. Nothing is deleted. The next open migrates a
 restored older snapshot, under a pre-migration snapshot of its own.
 
-**Known defect** ([#1460](https://github.com/justin13888/Sunrise/issues/1460)): on a vault that syncs, an edit made after a
-restore can reuse a sequence number this device has already used, and other
-devices then never apply it. Until it is fixed, let the vault finish syncing after
-a restore before editing.
+What the restore moved aside still matters: it holds ops this device signed
+after the copy was taken, and other devices may hold them too. The restore
+names it in `vault.db.replaced-by-restore`, and the next open
+([ADR-0079](../11-adr/0079-a-restore-never-reuses-a-sequence-number.md)):
+
+1. raises `own_seq_floor` above every sequence number that file had used, so no
+   later edit is signed at a position another device already holds, and takes
+   the Stream keys the file held;
+2. replays that file's ops, those still waiting for a key included, and queues
+   again what was never sent.
+
+If that file cannot be read, or there was no `vault.db` to move, the device
+skips far ahead instead and gets the ops it is missing from the relay.
+
+So **in a vault that has synced, a restore repairs the file and does not undo
+edits**. To get old content back, open the snapshot read-only and copy from
+it. A vault that has never synced goes back to the snapshot and stays there.

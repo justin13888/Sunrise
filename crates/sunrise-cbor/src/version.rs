@@ -736,7 +736,11 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// that ran it. The batch that adds it records itself and every migration
 /// before it in the batch; no row is otherwise rewritten and no projection
 /// moves.
-pub const STORAGE_V: u16 = 61;
+///
+/// `62` is migration `0062_own_seq_floor.sql` (#1460, ADR-0079):
+/// `own_seq_floor`, the sequence numbers a restore must not hand out again,
+/// which starts empty. No row is otherwise rewritten and no projection moves.
+pub const STORAGE_V: u16 = 62;
 
 #[cfg(test)]
 mod tests;
