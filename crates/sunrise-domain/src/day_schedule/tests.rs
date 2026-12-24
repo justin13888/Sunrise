@@ -596,3 +596,22 @@ fn the_first_dates_are_out_of_calendar() {
         Err(OutOfCalendar(_))
     ));
 }
+
+#[test]
+fn a_schedule_set_at_any_one_level_is_not_empty() {
+    assert!(DaySchedule::default().is_empty());
+    let window = w((7, 0), (23, 0));
+    let mut weekday = DaySchedule::default();
+    weekday.weekday[3] = Some(window);
+    let mut month_day = DaySchedule::default();
+    month_day.month_day.insert(1, window);
+    let mut dated = DaySchedule::default();
+    dated.date.insert(date(2026, 12, 8), DayOverride::None);
+    for (s, level) in [
+        (weekday, "weekday"),
+        (month_day, "month_day"),
+        (dated, "date"),
+    ] {
+        assert!(!s.is_empty(), "{level}");
+    }
+}

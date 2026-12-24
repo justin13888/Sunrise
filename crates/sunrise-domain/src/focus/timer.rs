@@ -258,4 +258,17 @@ mod tests {
             "the two breaks must differ or the arms are indistinguishable"
         );
     }
+
+    /// The lengths `docs/08-features/focus-mode.md` promises, in minutes.
+    #[test]
+    fn the_default_segments_are_25_5_and_15_minutes() {
+        let minutes = |ms: u64| std::time::Duration::from_millis(ms).as_secs_f64() / 60.0;
+        for (ms, want) in [
+            (POMODORO_MS, 25.0),
+            (SHORT_BREAK_MS, 5.0),
+            (LONG_BREAK_MS, 15.0),
+        ] {
+            assert!((minutes(ms) - want).abs() < f64::EPSILON, "{ms} ms");
+        }
+    }
 }
