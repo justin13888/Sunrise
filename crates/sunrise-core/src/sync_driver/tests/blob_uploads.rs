@@ -496,6 +496,15 @@ async fn an_upload_last_tried_in_the_future_is_due() {
     assert_eq!(up.committed, 1);
 }
 
+/// The relay's `429`, naming how long to wait.
+fn rate_limited(wait_secs: u64) -> TransportError {
+    TransportError::Server {
+        code: ErrorCode::RateLimited.as_str(),
+        message: "slow down".into(),
+        retry_after: Some(Duration::from_secs(wait_secs)),
+    }
+}
+
 /// A relay's per-minute byte budget is smaller than the largest attachment.
 /// A chunk it answers `429` is sent again after the wait it named, in the
 /// same attempt: starting over from the first chunk would spend the budget on
@@ -509,11 +518,7 @@ async fn a_rate_limited_chunk_waits_and_continues_the_same_attempt() {
     let mut relay = ScriptedRelay::new(move |_| {
         (limited > 0).then(|| {
             limited -= 1;
-            TransportError::Server {
-                code: ErrorCode::RateLimited.as_str(),
-                message: "slow down".into(),
-                retry_after: Some(Duration::from_secs(1)),
-            }
+            rate_limited(1)
         })
     });
     crate::blob_sync::upload_queued_blobs(&core, &mut relay)
@@ -530,17 +535,58 @@ async fn a_relay_that_only_rate_limits_does_not_hold_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let (core, clock) = open_on_a_stepped_clock(dir.path()).await;
     let att = attach_files(&core, &clock, 1).await.remove(0);
-    let mut relay = ScriptedRelay::new(|_| {
-        Some(TransportError::Server {
-            code: ErrorCode::RateLimited.as_str(),
-            message: "slow down".into(),
-            retry_after: Some(Duration::from_secs(1)),
-        })
-    });
+    let mut relay = ScriptedRelay::new(|_| Some(rate_limited(1)));
     let started = tokio::time::Instant::now();
     crate::blob_sync::upload_queued_blobs(&core, &mut relay)
         .await
         .unwrap();
     assert!(started.elapsed() <= Duration::from_secs(120));
     assert_eq!(upload_row(&core, &att.blob_id).unwrap().0, 1);
+}
+
+/// A relay with a small budget asks for a long wait per chunk. Any wait that
+/// fits the attempt's total is taken: ending the attempt there would restart
+/// the file from its first chunk every time.
+#[tokio::test(start_paused = true)]
+async fn a_long_wait_within_the_total_continues_the_same_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, clock) = open_on_a_stepped_clock(dir.path()).await;
+    let att = attach_files(&core, &clock, 1).await.remove(0);
+    let mut limited = 3;
+    let mut relay = ScriptedRelay::new(move |_| {
+        (limited > 0).then(|| {
+            limited -= 1;
+            rate_limited(20)
+        })
+    });
+    let started = tokio::time::Instant::now();
+    crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+        .await
+        .unwrap();
+    assert_eq!((relay.puts.len(), relay.committed), (4, 1));
+    assert!(started.elapsed() >= Duration::from_secs(60));
+    assert_eq!(upload_row(&core, &att.blob_id), None);
+}
+
+/// A wait that would pass the attempt's total is not started: the attempt ends
+/// with what it has waited so far, and the file stays queued.
+#[tokio::test(start_paused = true)]
+async fn a_wait_past_the_total_ends_the_attempt_without_waiting() {
+    for (wait_secs, puts, waited_secs) in [(61, 1, 0), (25, 3, 50)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, clock) = open_on_a_stepped_clock(dir.path()).await;
+        let att = attach_files(&core, &clock, 1).await.remove(0);
+        let mut relay = ScriptedRelay::new(|_| Some(rate_limited(wait_secs)));
+        let started = tokio::time::Instant::now();
+        crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+            .await
+            .unwrap();
+        assert_eq!((relay.puts.len(), relay.committed), (puts, 0));
+        let waited = started.elapsed().as_secs();
+        assert!(
+            (waited_secs..waited_secs + 5).contains(&waited),
+            "waited {waited} s on a {wait_secs} s Retry-After"
+        );
+        assert_eq!(upload_row(&core, &att.blob_id).unwrap().0, 1);
+    }
 }

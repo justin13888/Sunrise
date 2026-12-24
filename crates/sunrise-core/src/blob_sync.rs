@@ -84,7 +84,10 @@
 //! the largest attachment, so a big file on a fast link meets a `429` midway.
 //! Starting over would spend the next minute's budget on the same first
 //! chunks for ever, so the chunk waits as long as the relay asked and is sent
-//! again within the attempt, up to [`RATE_LIMIT_WAIT_TOTAL`].
+//! again within the attempt. All of an attempt's waits together stay within
+//! [`RATE_LIMIT_WAIT_TOTAL`]; one that would pass it ends the attempt. One
+//! attempt therefore carries a full budget and about a minute's refill, so a
+//! relay whose budget is under half a file's size may never take that file.
 //!
 //! # When the bytes are not there yet on the reading device
 //!
@@ -176,12 +179,8 @@ const UPLOAD_LINK_FAILURE_LEVEL: u32 = 7;
 /// count of real failures reaches it.
 const UPLOAD_ROW_CORRUPT: u32 = u32::MAX;
 
-/// The longest single `Retry-After` a rate-limited chunk waits out inside an
-/// attempt. A longer one ends the attempt.
-const RATE_LIMIT_WAIT_MAX: Duration = Duration::from_secs(5);
-
-/// The longest one attempt spends waiting out rate limits. The drain holds the
-/// session while it waits. The largest attachment is 36 MB over the relay's
+/// The longest one attempt spends waiting out rate limits, however the relay
+/// divides it between chunks. The drain holds the session while it waits. The largest attachment is 36 MB over the relay's
 /// default minute's budget, which refills in about 35 seconds.
 const RATE_LIMIT_WAIT_TOTAL: Duration = Duration::from_secs(60);
 
@@ -750,7 +749,7 @@ fn attachment_id(raw: &[u8]) -> Option<[u8; 16]> {
 /// Like [`crate::relay_intents::drain`], a [`TransportError::Unsupported`]
 /// transport ends the drain without counting an attempt: the in-process
 /// loopbacks carry the op stream and nothing else, and charging them would
-/// exhaust `MAX_UPLOAD_ATTEMPTS` on every convergence test that attaches a file.
+/// delay the next try for a failure no wait can clear.
 pub(crate) async fn drain<T: Transport + ?Sized>(core: &Core, transport: &mut T) {
     if upload_queued_blobs(core, transport).await.is_err() {
         return;
@@ -914,7 +913,7 @@ async fn put_chunk_within_budget<T: Transport + ?Sized>(
             } if *code == ErrorCode::RateLimited.as_str() => (*wait).max(Duration::from_secs(1)),
             _ => return Err(refused),
         };
-        if wait > RATE_LIMIT_WAIT_MAX || wait > *patience {
+        if wait > *patience {
             return Err(refused);
         }
         *patience -= wait;
