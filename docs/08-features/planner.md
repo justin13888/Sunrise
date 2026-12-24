@@ -366,8 +366,8 @@ anywhere on its due date meets it and is not flagged.
 
 ### Places
 
-*Proposed, not decided:* a soft preference that groups tasks sharing a Place
-([#1476](https://github.com/justin13888/Sunrise/issues/1476)). It needs an ADR amending ADR-0051 §4. Until then:
+Places are shown in the preview and never affect placement. Showing them is not
+built yet ([#1482](https://github.com/justin13888/Sunrise/issues/1482)).
 
 The planner cannot know where the user will be, so the solver **never places,
 moves or refuses work by Place** ([ADR-0051](../11-adr/0051-places.md) §4). A
