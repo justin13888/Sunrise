@@ -126,19 +126,26 @@ Defaults follow platform conventions.
 ### Specified bindings, not built
 
 Bindings the feature specs assign, reserved here so no other action takes them.
-They join the table above, with their hints, when their features land.
+They join the table above, with their hints, when their features land
+([#1486](https://github.com/justin13888/Sunrise/issues/1486), [#1482](https://github.com/justin13888/Sunrise/issues/1482)).
 
 | Action | macOS | Desktop (Win/Linux) | Spec |
 |---|---|---|---|
 | Needs decision (triage) | `Cmd+4` | `Ctrl+4` | [`planning-views.md`](./planning-views.md) |
-| Save search | `Cmd+S` (in search) | `Ctrl+S` | [`search.md`](./search.md) |
-| Nudge item by one snap | `Opt+↑/↓` | `Alt+↑/↓` | [`planner.md`](./planner.md) |
-| Resize item by one snap | `Shift+Opt+↑/↓` | `Shift+Alt+↑/↓` | [`planner.md`](./planner.md) |
-| Move item a day | `Opt+←/→` | `Alt+←/→` | [`planner.md`](./planner.md) |
 | Plan my day | `Cmd+Opt+P` | `Ctrl+Alt+P` | [`planner.md`](./planner.md) |
 | Triage: Already done at… | `Shift+X` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Drop | `Backspace` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Keep | `Shift+K` | same | [`planning-views.md`](./planning-views.md) |
+
+Built on macOS in the screens they belong to, and not in the `?` sheet yet
+([#1486](https://github.com/justin13888/Sunrise/issues/1486)):
+
+| Action | macOS | Desktop (Win/Linux) | Spec |
+|---|---|---|---|
+| Save search | `Cmd+S` (in search) | `Ctrl+S` | [`search.md`](./search.md) |
+| Nudge a block by one snap | `Opt+↑/↓` | `Alt+↑/↓` | [`planner.md`](./planner.md) |
+| Resize a block by one snap | `Shift+Opt+↑/↓` | `Shift+Alt+↑/↓` | [`planner.md`](./planner.md) |
+| Move a block a day | `Opt+←/→` | `Alt+←/→` | [`planner.md`](./planner.md) |
 
 Four entries need their exact behaviour stated, because the obvious reading is
 wrong:
@@ -162,7 +169,7 @@ wrong:
   matching export is a submenu (Today | This Week) with no chord, since a
   shortcut that silently picks a window would be guessing.
 
-**Remapping is not implemented.** `Keymap.bindings` is a compile-time constant
+**Remapping is not implemented** ([#1487](https://github.com/justin13888/Sunrise/issues/1487)). `Keymap.bindings` is a compile-time constant
 and Settings → Keyboard offers only the vim toggle below. When remapping lands
 it edits the one keymap source, so every hint follows the user's binding.
 
@@ -331,4 +338,4 @@ Where a keyboard shortcut conflicts with a user-installed system shortcut: the u
 
 ### `Ctrl+Shift+P` on web
 
-The web app intercepts `Ctrl+Shift+P` only when focus is inside the app's main element (not in browser chrome / DevTools). Documented in user-facing help. There is no rebinding: no client ships a Settings → Keyboard surface, and the bindings in this document are fixed.
+The web app intercepts `Ctrl+Shift+P` only when focus is inside the app's main element (not in browser chrome / DevTools). Documented in user-facing help. Rebinding is planned ([#1487](https://github.com/justin13888/Sunrise/issues/1487)). Today there is none: no client ships a Settings → Keyboard surface, and the bindings in this document are fixed.

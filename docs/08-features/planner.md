@@ -28,6 +28,10 @@ and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client 
 > separate act (the block editor, or a block's grip dropped on the task row).
 > Where that client stops short of the contract below:
 >
+> - Nothing sends `AutoPlace`: "Plan My Day" opens the morning summary, and there
+>   is no preview of a planned day ([#1482](https://github.com/justin13888/Sunrise/issues/1482)).
+> - "Next free slot" is tomorrow, all day, and a bulk defer does not consider how
+>   full a day is ([#1475](https://github.com/justin13888/Sunrise/issues/1475)).
 > - A drag of one event of a repeating block is planned through
 >   `MoveBlockOccurrence` and `ResizeBlockOccurrence` (§Recurring blocks):
 >   it previews as *this event*, with the ghost on the event dragged and on
@@ -361,6 +365,9 @@ deadline on `d` is due at `boundary(d+1)`, the end of planner day `d`, so a slot
 anywhere on its due date meets it and is not flagged.
 
 ### Places
+
+*Proposed, not decided:* a soft preference that groups tasks sharing a Place
+([#1476](https://github.com/justin13888/Sunrise/issues/1476)). It needs an ADR amending ADR-0051 §4. Until then:
 
 The planner cannot know where the user will be, so the solver **never places,
 moves or refuses work by Place** ([ADR-0051](../11-adr/0051-places.md) §4). A

@@ -11,7 +11,7 @@ Sunrise is split into four cleanly bounded layers. Layers communicate only throu
 │  Presentation                                                    │
 │  Per-platform UI: macOS and iOS/iPadOS (SwiftUI, one shared      │
 │  view layer), the `sunrise` CLI (Rust) and the local-only web    │
-│  client (React over the WASM core); Android is deferred.         │
+│  client (React over the WASM core); Android is not built.        │
 │  Owns: layout, input, native APIs.                               │
 └──────────────────────────────────────────────────────────────────┘
                                 │  uses

@@ -154,7 +154,8 @@ Mechanics, because "automatic" and "convergent" have to hold together:
   and emitted as an ordinary full-state `task.update` op. A replica applying
   the `focus.end` op derives nothing, so the completion cannot be re-derived,
   re-timed, or derived differently anywhere.
-- It merges through the same entity-level LWW path as a hand-edit, so a
+- It merges through the same path as a hand-edit
+  ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md)), so a
   concurrent edit of the same task on another device is resolved by the same
   `(hlc, device_id, seq)` rule as every other conflict. The session log is
   still not a writer of task state.

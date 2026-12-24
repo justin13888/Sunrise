@@ -330,7 +330,7 @@ first revisit trigger ("recurring blocks or tasks with a floating anchor").
   [`../08-features/notifications.md`](../08-features/notifications.md)), the device posts one local notification naming the new zone and
   the count of tasks whose time or status changed. When `home_timezone` is set
   and differs from the new zone, views show times in both zones for `zoned`
-  values.
+  values. *Not built:* nothing reads `home_timezone` yet ([#1488](https://github.com/justin13888/Sunrise/issues/1488)).
 
 In the tree, the entry point is `Core::on_time_zone_changed`
 (`crates/sunrise-core/src/core/mod.rs`), which returns a `TimeZoneChange`

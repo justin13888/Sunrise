@@ -56,7 +56,7 @@ are the likeliest sources of data-loss bugs.
 | Recurrence | Own expansion in jiff, starting from the civil algorithm in `crates/sunrise-domain/src/routine_gen.rs`, cross-checked against `calcard` and dateutil |
 | CalDAV | `libdav`, native only; behaviour reference from `fast-dav-rs` and `vstorage` |
 | Google, Graph | Own thin REST clients keeping raw JSON; `oauth2` for auth |
-| JMAP | Deferred until the RFCs publish; keep a port for it |
+| JMAP | Waits for the RFCs to publish; keep a port for it |
 | iTIP | Minimal own logic; `ical-rs` or `mailrs-ical` for wire format |
 | iMIP | Not doing |
 | Sync, model, queue, index | **Build** |

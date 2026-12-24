@@ -359,7 +359,7 @@ period, both of which are the relay's. The relay implements it:
 `DELETE /api/v1/blobs/<blob_id>` tombstones the blob, naming the detaching op by
 its stream, device and `seq`, and the relay's maintenance pass collects it
 ([`../06-server/api.md`](../06-server/api.md) §Blobs). No client calls the
-route yet.
+route yet ([#1491](https://github.com/justin13888/Sunrise/issues/1491)).
 
 Logical delete sets `deleted=true`. The encrypted blob — and its thumbnail blob —
 is **garbage-collected** when:

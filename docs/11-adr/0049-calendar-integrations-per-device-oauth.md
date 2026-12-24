@@ -6,6 +6,10 @@
 decisions 1 and 4 and the rejections of two-way sync and series storage are
 withdrawn. The rest stands.
 
+**Amended by** [ADR-0081](./0081-calendar-sources-and-per-device-authentication.md):
+the reasons in Context 1 and 2 are corrected, the value-comparison half of
+decision 5 is withdrawn, and so is the rejection of EventKit.
+
 **Amends** [ADR-0025](./0025-integration-account-entity.md). The
 `IntegrationAccount` entity stays, and so does its rationale for being an entity
 rather than a Stream field. Its decision that "secrets ride as ordinary entity

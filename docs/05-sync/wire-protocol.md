@@ -60,7 +60,7 @@ takes a typed body and rebuilds a `Hello` from its fields
 `ciborium` now happen on one side of the wire, between the driver and the
 adapter that speaks HTTP for it.
 
-**Closing it is a wire-format change, and it is deliberately deferred to
+**Closing it is a wire-format change, and it belongs to
 [ADR-0023](../11-adr/0023-sse-sync-transport.md)'s transport move.** `Hello`'s
 field declaration order is not canonical order — `trace` (5 bytes) and
 `capabilities` (12) both sort ahead of `client_app_v` — so routing it through
@@ -604,9 +604,10 @@ one `Ack` covers one batch.
 decodes an inbound `OpBatch` and calls `Core::apply_remote` **once per
 envelope**, each in its own vault transaction
 (`crates/sunrise-core/src/sync_driver.rs`), so a batch can be half-applied if
-the process dies mid-loop. Every apply is idempotent and entity-level LWW, so
-the surviving state converges — but a multi-op user action is not atomic on the
-receiving side, and nothing in the current implementation makes it so.
+the process dies mid-loop. Every apply is idempotent and
+merges deterministically, so the surviving state converges. Ops written as one
+group ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md)) are applied
+together; a batch as such is not.
 
 Transactional all-or-nothing application remains the intended contract for
 multi-op user actions (move task across streams = delete + create, must arrive

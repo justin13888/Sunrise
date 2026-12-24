@@ -5,7 +5,7 @@ status: proposed
 # Backpressure and Quotas
 
 > **Status: proposed. Not yet built; ranked on the roadmap ([`../roadmap.md`](../roadmap.md)).**
-> [ADR-0027](../11-adr/0027-v1-self-host-first.md) defers per-account
+> [ADR-0027](../11-adr/0027-v1-self-host-first.md) leaves out per-account
 > quotas. This document is the design of record for that work, not a
 > description of anything that ships.
 >
@@ -19,7 +19,7 @@ status: proposed
 > `RATE_LIMITED`.
 >
 > **Why it is not built:** quotas presuppose plan tiers, and plan tiers presuppose
-> billing; ADR-0027 defers all three. What the relay enforces instead is a small set of
+> billing; ADR-0027 leaves out all three. What the relay enforces instead is a small set of
 > fixed operator constants that need no per-account state: a 2 MiB request body
 > (`crates/sunrise-server/src/config/model.rs#default_max_body_bytes`), a 1 MiB
 > ciphertext chunk / 4096 chunks / 100 MB blob

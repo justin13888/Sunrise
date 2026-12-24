@@ -7,7 +7,7 @@
 //! The epoch every such vault pinned, the derivation its ops were sealed
 //! under, the set of streams it could hold ops for, and the labels to carry
 //! over from its self-signed cert: nothing else in the keychain calls any of
-//! them, and all four are deleted together at 1.0.
+//! them. They are kept for good: a vault that old must still open (ADR-0042).
 
 use crate::bytes::to16;
 use sunrise_crypto::blake3_kdf::derive_key_32;
@@ -33,7 +33,7 @@ pub(super) const LEGACY_EPOCH: u32 = 1;
 /// The two fixed ids are in the set unconditionally: neither the vault-meta
 /// stream nor the private domain (once the Inbox) has a `streams` row.
 ///
-/// Delete at 1.0, along with
+/// Used only by
 /// [`Keychain::adopt_legacy_vault`](super::Keychain::adopt_legacy_vault).
 pub(super) fn legacy_stream_set(db: &Db) -> rusqlite::Result<std::collections::BTreeSet<[u8; 16]>> {
     let mut streams: std::collections::BTreeSet<[u8; 16]> = std::collections::BTreeSet::new();
@@ -63,7 +63,7 @@ pub(super) fn legacy_stream_set(db: &Db) -> rusqlite::Result<std::collections::B
     Ok(streams)
 }
 
-/// Delete at 1.0, along with
+/// Used only by
 /// [`Keychain::adopt_legacy_vault`](super::Keychain::adopt_legacy_vault).
 pub(super) fn legacy_derived_stream_key(
     vault_root: &VaultRootKey,

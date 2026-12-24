@@ -49,7 +49,7 @@ Sunrise commits to the seven principles described in Kleppmann et al.'s "Local-f
 
 **Definition.** Two devices can each make changes offline for an arbitrary period, and merge cleanly when they reconnect. "Cleanly" means: no manual conflict UIs.
 
-**Implication.** State is **op-shaped**, and every entity carries a merge rule. Today that rule is entity-level last-writer-wins ([ADR-0014](../11-adr/0014-entity-level-lww-merge.md)), not a CRDT: the workspace ships no CRDT library. This tenet is therefore met with a caveat worth stating plainly — LWW *does* lose a concurrent edit to the same entity, keeping one side rather than merging both. What it guarantees is that every device converges on the same survivor with no conflict popup, which is the property the tenet is really about. Per-field merge, which would narrow the loss to genuinely-colliding fields, is the deferred design in [`05-sync/crdt-design.md`](../05-sync/crdt-design.md). See [`05-sync/conflict-resolution.md`](../05-sync/conflict-resolution.md).
+**Implication.** State is **op-shaped**, and every entity carries a merge rule. That rule is per field ([ADR-0044](../11-adr/0044-per-field-ops.md), [ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md)): edits to different fields of one entity both survive, and of two concurrent edits to the same field one is shown and the other is kept. Every device converges on the same result with no conflict popup. One caveat: while any paired device is too old for per-field ops, the whole vault writes full entities and a concurrent edit to the same entity can be lost ([#1466](https://github.com/justin13888/Sunrise/issues/1466)). See [`05-sync/conflict-resolution.md`](../05-sync/conflict-resolution.md).
 
 ---
 

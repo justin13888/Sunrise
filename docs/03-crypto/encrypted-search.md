@@ -9,19 +9,16 @@ Search runs **entirely on-device** against the decrypted vault. The server never
 ## Decision
 
 - **Index:** SQLite FTS5 inside the encrypted vault DB (which is itself encrypted by SQLCipher; see [`../04-storage/local-database.md`](../04-storage/local-database.md) for the chosen cipher and KDF). FTS5 inherits the vault's at-rest protection.
-- **Sources indexed:** task title, task body, task notes, stream name and description, context names, person display name, attachment filename and user-set caption, free-form note bodies.
-- **Tokenizer:** `unicode61 remove_diacritics 2` plus Porter stemming for English. Per-locale tokenizer is configured at vault creation; switching locales triggers a full re-index.
+- **Sources indexed:** [`../08-features/search.md`](../08-features/search.md) §What is indexed is the list of record.
+- **Tokenizers:** two indexes, words (`unicode61 remove_diacritics 2`, with Porter stemming when the content language is English) and trigrams ([ADR-0052](../11-adr/0052-search-v2.md)).
 - **Refresh:** on every committed op affecting an indexed field, the FTS row is updated in the same SQL transaction that applies the op.
 
-### Locale switch & re-index
+### Changing the content language
 
-Re-indexing on locale change is a **foreground task**:
-
-- Search is disabled during the run; the search field shows `"Re-indexing search… <progress %>"`.
-- Expected duration: < 5 s for ≤ 10 000 entities on a 2022-class device.
-- Re-index runs the full source set through the new tokenizer in a single SQL transaction batched by 1 000 rows.
-
-Cross-device divergence due to mismatched locales is acknowledged: when the local locale differs from the locale recorded in any sibling device's most recent vault-meta announcement, the user sees a banner: `"Search index uses <locale>; some other devices are configured differently and may show different results."`
+The stemmer follows the vault's `search.content_language` preference, which syncs,
+so every device stems alike. Changing it re-tokenizes the word index in the
+background, a batch at a time, and search keeps working meanwhile
+([`../08-features/search.md`](../08-features/search.md)).
 
 ## Why not server-side encrypted search
 

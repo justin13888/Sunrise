@@ -65,7 +65,7 @@ they diverge.
 
 | Label | Values | Bound |
 |---|---|---|
-| `endpoint` | The matched operation's OpenAPI path template in its `{param}` spelling, e.g. `/api/v1/devices/{device_id}`; `unmatched` for a request no operation matched | the route table (~25), plus one |
+| `endpoint` | The matched operation's OpenAPI path template in its `{param}` spelling, e.g. `/api/v1/devices/{device_id}`; `unmatched` for a request no operation matched | the route table (40 operations at the time of writing), plus one |
 | `method` | The matched operation's HTTP verb; `-` for `unmatched` | 6 |
 | `status` | HTTP status code actually returned, as three digits | ~15 |
 | `kind` | frame or op-batch kind | the wire enum |
@@ -122,6 +122,9 @@ in the description, so it is driven without anyone adding it to the test.
 | `sunrise_device_sig_rejected_total` | counter | `reason` | current | A device signature that failed verification, after the device resolved to an active row. Every one answers `AUTH_DEVICE_SIG_INVALID`, so `reason` is this closed enum instead: `skew` (the `Date` is outside the window), `bad_signature`, `malformed` (a header or body the scheme cannot read), `bad_device_key` (the registered key is unusable). An unknown or revoked device is refused before verification and is not counted here. |
 | `sunrise_recovery_step_up_refused_total` | counter | — | current | |
 | `sunrise_recovery_blob_fetch_total` | counter | — | current | |
+| `sunrise_recovery_blob_replace_total` | counter | — | current | Recovery blobs replaced through `PUT /api/v1/accounts/me/recovery_blob`. |
+| `sunrise_identity_chain_pin_total` | counter | — | current | Identity chains pinned through `PUT /api/v1/accounts/me/identity_chain`. |
+| `sunrise_key_bundle_pin_total` | counter | — | current | Key bundles pinned through `PUT /api/v1/accounts/me/key_bundle` ([ADR-0069](../11-adr/0069-the-accounts-keys-travel-as-an-identity-sealed-bundle.md)). |
 
 ### Accounts and devices
 
@@ -162,6 +165,7 @@ in the description, so it is driven without anyone adding it to the test.
 
 | Metric | Type | Labels | Status | Meaning |
 |---|---|---|---|---|
+| `sunrise_snapshot_pin_total` | counter | — | current | Stream snapshot records pinned through `PUT /api/v1/snapshots/{stream_id}` ([ADR-0068](../11-adr/0068-a-streams-snapshot-travels-as-a-pinned-blob.md)). |
 | `sunrise_blob_init_total`, `_chunk_total`, `_finalize_total`, `_fetch_total` | counter | — | current | |
 | `sunrise_blob_hash_mismatch_total` | counter | — | current | |
 | `sunrise_blob_bytes_total` | counter | `direction` | current | Ciphertext bytes moved: `upload` as each chunk is stored, `download` as each chunk is read for a fetch, so an abandoned fetch counts what was read for it. |
@@ -204,6 +208,18 @@ counters. Each is kept, gained a label, folded, or deleted:
 | `sunrise_push_apns_total`, `sunrise_push_fcm_total`, `sunrise_push_web_total` | Deleted. They were reachable only through `LoggingProvider`, which nothing constructed and which [#362](https://github.com/justin13888/Sunrise/issues/362) removed; `sunrise_push_dispatch_total{provider,result}` supersedes them. |
 | Every other name | Kept unchanged, as an unlabelled counter. |
 
+## Not measured yet
+
+[#1497](https://github.com/justin13888/Sunrise/issues/1497) adds these: fan-out latency when the relay runs on Postgres
+(`sunrise_sync_fanout_latency_seconds` covers the single-node relay only), the last success and
+duration of backup and maintenance, blob-store errors and latency, Postgres pool waits, lagging
+subscribers, requests admitted because the limiter's store failed, and which budget a `429` came
+from. Until its gate exists, nothing checks this page against the code.
+
+On Postgres each replica reports the row-count gauges (`sunrise_accounts`, `sunrise_devices`,
+`sunrise_relay_log_bytes`, `sunrise_blob_storage_bytes`) for the shared store. Aggregate them with
+`max`, not `sum`.
+
 ## Bucket sets
 
 | Name | Upper bounds (seconds, or a count) |
@@ -218,8 +234,8 @@ places a bound at the 0.5 s p99 sync target, so that SLO can be read straight fr
 
 ## Alerts this catalogue exists to feed
 
-These are the minimum alert rules the self-hosting guide ships once the metrics they read are
-current:
+These are the minimum alert rules the self-hosting guide should ship. None ships yet, and there is
+no dashboard ([#1496](https://github.com/justin13888/Sunrise/issues/1496)):
 
 - `sunrise_sync_fanout_latency_seconds` p99 > 0.1 s for 10 min. That is the relay's leg of the 500 ms
   end-to-end budget, so a breach here spends headroom before users feel it.

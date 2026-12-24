@@ -169,7 +169,8 @@ every open task that is late or stale and not acknowledged since its current
 state began, excluding paused streams and lapsed routine occurrences. Its
 actions are Defer (to a time, or to the next free slot), Already done
 (backdated), Drop (with an optional reason) and Keep. Nothing is ever changed
-automatically. [ADR-0047](../11-adr/0047-deadlines-and-lateness.md) is the
+automatically. Keep restarts the stale clock, so an open-ended task comes back;
+a per-task flag that exempts it is planned ([#1473](https://github.com/justin13888/Sunrise/issues/1473)). [ADR-0047](../11-adr/0047-deadlines-and-lateness.md) is the
 normative definition.
 
 ## State machine
@@ -236,6 +237,21 @@ and the current state of the referenced blockers.
 - **Deleted** sets `deleted = true`; the tombstone remains. Compaction folds the ops that wrote it but keeps the `deleted` register ([`../04-storage/compaction.md`](../04-storage/compaction.md)).
 - **Restored** sets `deleted = false`. Edits made while the task was deleted
   are kept, and a restore shows them.
+
+## What clients cannot do yet
+
+The model above is built in the core. These parts of it have no way in from a
+client:
+
+- adding a dependency, on any client ([#1477](https://github.com/justin13888/Sunrise/issues/1477));
+- a time-of-day, weekday or date requirement, on any client ([#1478](https://github.com/justin13888/Sunrise/issues/1478));
+- seeing or editing `target_at` in the Apple editor, rows and Today
+  ([#1479](https://github.com/justin13888/Sunrise/issues/1479)); capture and the CLI can set it;
+- filing a task as deliberately stream-less in the Apple apps ([#1494](https://github.com/justin13888/Sunrise/issues/1494)).
+
+The Apple apps also write an `instant` when deferring or scheduling, which loses
+the plan's kind ([#1481](https://github.com/justin13888/Sunrise/issues/1481)), and `sunrise drop` deletes where triage's Drop
+cancels ([#1493](https://github.com/justin13888/Sunrise/issues/1493)).
 
 ## Validation
 

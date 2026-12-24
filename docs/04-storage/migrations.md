@@ -132,6 +132,10 @@ failed open lands on (`VaultOpenFailureView`, `VaultRepairModel`), and copies
 the diagnostics to the clipboard for a report.
 - Downgrades require an explicit reverse migration with its own ADR; no reverse migrations exist today.
 
+**Planned** ([ADR-0080](../11-adr/0080-vault-identity-card-and-starting-fresh.md),
+[#1462](https://github.com/justin13888/Sunrise/issues/1462)): *Start fresh*, which sets the vault aside and goes to first run,
+for someone with neither a paired device nor a recovery code.
+
 ## Migration rigor
 
 > **Normative, and built.** Every rule in this section is a MUST. All four
@@ -189,9 +193,10 @@ engine wrote at `STORAGE_V` `N`, through every command family.
 (`crates/sunrise-core/src/engine/tests/rebuild/fixture.rs`) opens a copy with
 `Db::open`, which runs every migration after `N`, rebuilds it, and requires
 every projection table to read as the migration left it. The first is at 40,
-so the check bites from migration 0041 on. A migration meant to change what the
+so the check bites from migration 0041 on, and the last is at 46, so data a
+later version introduced is not covered yet ([#1464](https://github.com/justin13888/Sunrise/issues/1464)). A migration meant to change what the
 fold produces bumps `FOLD_V`, and the open's own rebuild is then what the
-check compares against. There is one such fixture, not one per version, and no
+check compares against. There is not one per version, and no
 gate asks for the next: one is worth adding when a migration changes the shape
 of projection data. `mise run storage-fixtures` writes the one for the current
 version when it is missing.

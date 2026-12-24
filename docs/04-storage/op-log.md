@@ -130,7 +130,7 @@ Cycles in deps are impossible because deps are by op_id which depends on prior o
 
 ## Orphan ops
 
-An op whose deps remain unsatisfied for > **48 hours** is logged at `warn` (`db.dep.orphan`) and the user is informed via a banner ("Some changes from `<device_h>` are waiting on data we haven't received."). After **30 days**, the orphan is moved to a `op_orphan_archive` table and removed from the active op-log; it is never auto-applied with missing deps. A user-initiated "force resync this Stream" operation re-fetches all ops for the Stream from the relay; if the missing dep is found, archived orphans become eligible.
+*Target state: nothing writes `deps` (see the note at the top).* An op whose deps remain unsatisfied for > **48 hours** is logged at `warn` (`db.dep.orphan`) and the user is informed via a banner ("Some changes from `<device_h>` are waiting on data we haven't received."). After **30 days**, the orphan is moved to a `op_orphan_archive` table and removed from the active op-log; it is never auto-applied with missing deps. A user-initiated "force resync this Stream" operation re-fetches all ops for the Stream from the relay; if the missing dep is found, archived orphans become eligible.
 
 ## Outbox
 
@@ -156,11 +156,9 @@ ULID, generated client-side. Carries a millisecond-precision timestamp prefix fo
 
 ## Cross-stream ops
 
-Ops belong to exactly one Stream — they live in that Stream's op log. Operations that *appear* cross-stream (moving a task) are modeled as a delete in the source Stream + a create in the destination Stream, both ops emitted atomically by the same device.
+Ops belong to exactly one Stream — they live in that Stream's op log. A task that moves between Streams is still one op, in the destination's log.
 
-A move emits two ops: `delete_in(src_stream)` and `create_in(dst_stream)`. Both are submitted in one OpBatch; the destination op's `deps` includes the source op's id. A receiver that gets the destination op without the source op holds it as orphan (above) until the source arrives. The relay forwards both atomically; partial fan-out is a relay bug, not a normal condition.
-
-> **A move is one op today, not two.** `Command::PromoteToStream` lowers to a
+> **How a move is written.** `Command::PromoteToStream` lowers to a
 > `TaskPatch { stream_id: Some(dst), .. }` and goes through `update_task`, which
 > emits a **single `task.update`** carrying the whole moved Task. Its `seq` is
 > taken from the **destination** Stream (`self.next_seq(db, task.stream_id)`,
@@ -177,8 +175,9 @@ A move emits two ops: `delete_in(src_stream)` and `create_in(dst_stream)`. Both 
 > to the source Stream and not the destination sees the Task simply stop being
 > updated.
 >
-> The two-op form above is the target and needs `deps` first, since it is the
-> whole reason a receiver must not apply the create before the delete.
+> A two-op form, a delete in the source and a create in the destination, would
+> record the departure. It needs `deps` first, so that a receiver never applies
+> the create before the delete.
 
 ## Compaction interaction
 
