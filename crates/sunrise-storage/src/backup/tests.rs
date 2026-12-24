@@ -627,3 +627,40 @@ fn restoring_a_snapshot_by_id_copies_it_and_its_chunks_back() {
         Err(DbError::NoSuchSnapshot { .. })
     ));
 }
+
+/// A restore names what it replaced until an open forgets it (ADR-0079), and
+/// a note cut short by a crash is read for what did happen.
+#[test]
+fn a_restore_names_the_vault_it_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault_with_stream(dir.path(), "newer");
+    assert!(Db::replaced_by_restore(&vault).unwrap().is_empty());
+    let copy = Db::rebuild_backup_path(&vault);
+    fs::copy(&vault, &copy).unwrap();
+    let aside = Db::restore_backup(&vault, &copy).unwrap().unwrap();
+    assert_eq!(
+        Db::replaced_by_restore(&vault).unwrap(),
+        std::slice::from_ref(&aside)
+    );
+
+    // Deleted since: still named, because what it held is unknown.
+    fs::remove_file(&aside).unwrap();
+    assert_eq!(
+        Db::replaced_by_restore(&vault).unwrap(),
+        std::slice::from_ref(&aside)
+    );
+    Db::forget_replaced(&vault).unwrap();
+    Db::forget_replaced(&vault).unwrap();
+    assert!(Db::replaced_by_restore(&vault).unwrap().is_empty());
+
+    // Crashed before the move: the vault never left, so nothing is named.
+    let note = sibling(&vault, ".replaced-by-restore");
+    fs::write(&note, "moving vault.db.replaced-1\n").unwrap();
+    assert!(Db::replaced_by_restore(&vault).unwrap().is_empty());
+    // Crashed after the move and before the note said so.
+    fs::write(&aside, b"moved").unwrap();
+    assert_eq!(Db::replaced_by_restore(&vault).unwrap(), [aside]);
+    // A path is not a name.
+    fs::write(&note, "moved ../elsewhere.db\n").unwrap();
+    assert!(Db::replaced_by_restore(&vault).unwrap().is_empty());
+}

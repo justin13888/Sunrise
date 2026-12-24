@@ -96,6 +96,7 @@ ADRs are numbered sequentially (`0001`, `0002`, …) and never renumbered.
 | 0076 | [A shared Stream carries its writers' certs and its re-sealed grants, and a recipient reads it in a replica of its own](./0076-a-shared-stream-carries-its-writer-certs-and-re-sealed-grants.md) | accepted (extends 0074; builds 0075 §8 item 1 for the owner's devices; amends `sharing-with-others.md` §Granting access step 3 and `data-encryption-format.md` §Signature key resolution; answers #1336) |
 | 0077 | [The toolchain floats on stable; `rust-version` stays the floor](./0077-the-toolchain-floats-on-stable.md) | accepted (amends 0026: the exact pin and its four-way assertion; amends 0061: `fuzz-pr` floats on nightly) |
 | 0078 | [A replica that bounds a device says so in an op, and an ungated sender's word bounds it everywhere](./0078-device-read-bounds-replicate-as-a-fact.md) | accepted (answers #1167; amends the read-bound section of `refold_device_revocations`; depends on 0041, 0045, 0056 and 0058; built by #1246 at `DOC_SCHEMA_V` 35, migration 0060) |
+| 0079 | [Restoring a vault never reuses a sequence number](./0079-a-restore-never-reuses-a-sequence-number.md) | accepted (amends 0043 decision 6: a floor and a replay in place of a new device id; built by #1460) |
 
 ## When to write a new ADR
 

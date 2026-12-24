@@ -84,6 +84,7 @@ mod planner;
 mod preferences;
 mod query;
 mod rebuild;
+mod restored;
 mod review;
 mod revocation;
 mod revocation_authority;

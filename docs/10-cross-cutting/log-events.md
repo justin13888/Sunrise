@@ -285,6 +285,12 @@ them until code uses them.
 | `core.rebuild.op_skipped` | warn | A rebuild left out an applied `Patch` that this build's registry would park or reject, the way the receive path would; `reason` (`park` or `invalid`), `stream_h`, `sender_h`, `seq`. Only an op an older build applied under different rules reaches it. |
 | `core.snapshot.failed` | warn | The daily snapshot at open or on the sync driver's tick was not taken; `cause`. The open goes on, and the next tick retries ([`snapshots.md`](../04-storage/snapshots.md)). |
 | `core.snapshot.restored` | info | A snapshot was put back in the closed vault's place (`Core::restore_snapshot`); the vault it replaced was moved aside, not deleted. |
+| `core.restore.replayed` | info | The first open after a restore applied what the replaced vault held and the restored copy did not (ADR-0079): `applied`, `refused`. |
+| `core.restore.replaced_unreadable` | warn | The vault a restore replaced cannot be read, so this device skips ahead rather than risk signing a sequence number twice. |
+| `core.restore.replay_cut_short` | warn | The replaced vault could not be read to its end. What it no longer yields is the relay's to send. |
+| `core.restore.replay_failed` | warn | The replay failed in this vault's own storage; the next open tries again. |
+| `core.restore.uploads_not_carried` | warn | Attachments the replaced vault still had to upload could not be queued again. |
+| `core.restore.note_not_deleted` | warn | The note naming the replaced vault could not be deleted, so the next open reads it again. |
 | `core.snapshot.opened_read_only` | info | A snapshot was opened as a read-only view (`Core::open_snapshot`); `storage_v` (the snapshot's). The view takes no lock and refuses every write. |
 | `core.search.index_built` | info | Both search indexes were written from the entity rows, because `search_meta` had no record of them in this build's layout: the first open after migration 0040 ([ADR-0052](../11-adr/0052-search-v2.md)); `n_docs` (entities indexed), `mode` (`stemmed` or `unstemmed`, the word index's tokenizer). |
 | `core.search.index_failed` | warn | Writing the search indexes at open failed and was rolled back; `cause`. The vault opens, search answers from what the indexes hold, and the next open tries again. |

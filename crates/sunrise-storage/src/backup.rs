@@ -21,6 +21,8 @@
 //! deletes anything: what a restore replaces is moved aside, under
 //! `<vault>.replaced-<n>`.
 
+pub mod replaced;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -455,11 +457,15 @@ impl Db {
                 .map(|n| sibling(vault, &format!(".replaced-{n}")))
                 .find(|p| !p.exists() && !sibling(p, WAL).exists())
                 .ok_or_else(|| std::io::Error::other("no free name to move the vault to"))?;
+            // Named before it moves and confirmed after, so a crash at any
+            // point leaves the next open able to tell what it was replaced by.
+            replaced::note_moving(vault, &aside)?;
             let wal = sibling(vault, WAL);
             if wal.exists() {
                 fs::rename(&wal, sibling(&aside, WAL))?;
             }
             fs::rename(vault, &aside)?;
+            replaced::note_moved(vault, &aside)?;
             Some(aside)
         } else {
             None
