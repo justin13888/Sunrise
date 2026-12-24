@@ -18,6 +18,10 @@ struct AttachmentRow: Identifiable, Equatable {
     /// row that forgot would draw a plain Download button over a cache entry
     /// the core knows is half a story.
     let fetchState: AttachmentFetchState
+    /// Whether the bytes are here and have not reached the relay, so no other
+    /// device can open them. Always `false` in a vault that does not sync,
+    /// where there is nothing to wait for.
+    var isAwaitingUpload = false
 
     var id: EntityRef { item.id }
 
@@ -102,6 +106,8 @@ final class AttachmentsModel {
 
     private let bridge: CoreBridge
     private let task: EntityRef
+    /// Whether this device syncs, which is when "not uploaded yet" is news.
+    private let syncs: Bool
     /// The `fetchAttachment` calls in flight, one per row.
     ///
     /// Kept outside `rows` because `refresh` rebuilds that array wholesale on
@@ -110,9 +116,10 @@ final class AttachmentsModel {
     /// on a row already downloading is a no-op rather than a second transfer.
     private var downloads: [EntityRef: _Concurrency.Task<Void, Never>] = [:]
 
-    init(bridge: CoreBridge, task: EntityRef) {
+    init(bridge: CoreBridge, task: EntityRef, syncs: Bool) {
         self.bridge = bridge
         self.task = task
+        self.syncs = syncs
     }
 
     func refresh() async {
@@ -132,7 +139,13 @@ final class AttachmentsModel {
             for item in items {
                 let isLocal = (try? await bridge.attachmentIsLocal(item)) ?? false
                 let state = (try? await bridge.attachmentFetchState(item.id)) ?? .idle
-                built.append(AttachmentRow(item: item, isLocal: isLocal, fetchState: state))
+                let isQueued = (try? await bridge.attachmentUploadPending(item)) ?? false
+                built.append(AttachmentRow(
+                    item: item,
+                    isLocal: isLocal,
+                    fetchState: state,
+                    isAwaitingUpload: syncs && isLocal && isQueued
+                ))
                 // A thumbnail is one chunk and never evicted, so once read it
                 // stays read for as long as the pane is open.
                 if item.thumbnailMime != nil, thumbnails[item.id] == nil,

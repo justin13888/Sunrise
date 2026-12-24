@@ -1560,8 +1560,8 @@ async fn attachments_are_listed_and_fetched_by_the_cli() {
         "the listing must name the attachment it is about: {listed}"
     );
     assert!(
-        listed.contains("here"),
-        "the device that sealed it holds every chunk: {listed}"
+        listed.contains("here, not uploaded yet"),
+        "the device that sealed it holds every chunk, and no relay does: {listed}"
     );
 
     // A local attachment needs no relay, because locality is checked before

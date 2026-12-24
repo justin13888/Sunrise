@@ -70,6 +70,22 @@
 //! identical either way, which is what makes the row safe to drop on success
 //! and safe to keep on anything else.
 //!
+//! *An upload that keeps failing.* It is never given up: until the relay has
+//! the bytes this device may hold the only copy. It waits longer each time
+//! instead, on the row's own `attempts` and `last_attempt_ms`, so the schedule
+//! survives a restart. A refusal of the upload climbs to one attempt an hour. A
+//! failure that says nothing about the file (the link dropped, the relay was
+//! busy or signed this device out) stops at about five minutes, so a device
+//! back on a good network is not left waiting. The queue is read by who has
+//! waited longest, so uploads the relay refuses take turns with the rest
+//! rather than holding every slot of a drain.
+//!
+//! *A chunk the relay rate-limits.* Its per-minute byte budget is smaller than
+//! the largest attachment, so a big file on a fast link meets a `429` midway.
+//! Starting over would spend the next minute's budget on the same first
+//! chunks for ever, so the chunk waits as long as the relay asked and is sent
+//! again within the attempt, up to [`RATE_LIMIT_WAIT_TOTAL`].
+//!
 //! # When the bytes are not there yet on the reading device
 //!
 //! The metadata op can arrive before the blob is committed, and for Stream keys
@@ -103,7 +119,8 @@
 //! | Total size | 100 MB | `MAX_ATTACHMENT_BYTES`, refused by `attach_file` before a byte is sealed, and equal to the relay's own `MAX_BLOB_BYTES`. |
 //! | Uploads in flight | [`MAX_UPLOADS_PER_DRAIN`], **sequential** | One at a time, so a backlog cannot monopolise the session or the relay. |
 //! | Fetches in flight | [`MAX_FETCHES_PER_DRAIN`], sequential | Same. |
-//! | Attempts per upload | [`MAX_UPLOAD_ATTEMPTS`] | A relay that keeps refusing stops being retried; the row stays, so the state is inspectable rather than lost. |
+//! | Time between attempts at one upload | 5 s, doubling to [`UPLOAD_RETRY_MAX_DELAY_MS`] | A drain runs on every submit and every inbound batch, so attempts are spaced by the clock and not by drains. |
+//! | Attempts per upload | none | This device may hold the only copy of the file, so it never stops trying. |
 //! | Rows scanned per fetch drain | [`MAX_FETCH_SCAN`] | Bounds the filesystem work one drain does looking for missing chunks. |
 //!
 //! The upload queue itself needs no cap, and the reason is the one
@@ -119,10 +136,12 @@ use crate::blob_cache::BlobRef;
 use crate::bytes::{hex_short, to16, to32};
 use crate::core::{Core, CoreError};
 use crate::engine::read_attachment;
+use crate::events::DomainEvent;
+use std::time::Duration;
 use sunrise_crypto::blob_chunk::{open_chunk, split_sealed, verify_content};
 use sunrise_domain::Attachment;
-use sunrise_error::ErrorCode;
-use sunrise_id::EntityRef;
+use sunrise_error::{ErrorCode, ErrorKind};
+use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::BlobStore;
 use sunrise_sync::{Transport, TransportError};
 
@@ -140,14 +159,31 @@ pub(crate) const MAX_UPLOADS_PER_DRAIN: usize = 4;
 /// How many blobs one drain fetches. See [`MAX_UPLOADS_PER_DRAIN`].
 pub(crate) const MAX_FETCHES_PER_DRAIN: usize = 4;
 
-/// How many times one blob's upload may be attempted and refused before this
-/// device stops trying.
+/// The wait after an upload's first failed attempt, doubled by each one after.
+const UPLOAD_RETRY_BASE_DELAY_MS: i64 = 5_000;
+
+/// The longest wait between two attempts at one upload.
 ///
-/// The row is **kept** at the ceiling rather than deleted: the queue is then
-/// still an honest statement of what has not been uploaded, and a future
-/// version can offer the user a retry. Deleting it would make a permanently
-/// failing upload indistinguishable from a successful one.
-pub(crate) const MAX_UPLOAD_ATTEMPTS: u32 = 10;
+/// An attempt may re-send the whole file, so a relay that will never take it
+/// is asked once an hour rather than once a resync tick.
+const UPLOAD_RETRY_MAX_DELAY_MS: i64 = 60 * 60 * 1_000;
+
+/// The attempt count a failure that is not about the file stops at: a wait of
+/// 320 seconds. Such a failure also brings a higher count back down to this.
+const UPLOAD_LINK_FAILURE_LEVEL: u32 = 7;
+
+/// The `attempts` of a row that names no blob, which is never offered. No
+/// count of real failures reaches it.
+const UPLOAD_ROW_CORRUPT: u32 = u32::MAX;
+
+/// The longest single `Retry-After` a rate-limited chunk waits out inside an
+/// attempt. A longer one ends the attempt.
+const RATE_LIMIT_WAIT_MAX: Duration = Duration::from_secs(5);
+
+/// The longest one attempt spends waiting out rate limits. The drain holds the
+/// session while it waits. The largest attachment is 36 MB over the relay's
+/// default minute's budget, which refills in about 35 seconds.
+const RATE_LIMIT_WAIT_TOTAL: Duration = Duration::from_secs(60);
 
 /// Largest attachment this device fetches without being asked.
 ///
@@ -196,9 +232,9 @@ pub(crate) struct PendingUpload {
     ///
     /// The row's `attempts` column is deliberately *not* carried here. The
     /// driver never branches on it — [`Core::pending_blob_uploads`] has already
-    /// applied [`MAX_UPLOAD_ATTEMPTS`] in SQL, so a row that reaches the driver
-    /// is by construction one it should try — and a copy the driver could read
-    /// but must not act on is an invitation to a second, disagreeing ceiling.
+    /// applied the retry delay in SQL, so a row that reaches the driver is by
+    /// construction one it should try — and a copy the driver could read but
+    /// must not act on is an invitation to a second, disagreeing schedule.
     pub upload_id: Option<String>,
 }
 
@@ -250,27 +286,37 @@ impl Core {
         Ok(())
     }
 
-    /// Blobs this device has sealed and not yet uploaded, oldest first.
+    /// Blobs this device has sealed, not yet uploaded, and is due to try, the
+    /// one that has waited longest first.
     ///
-    /// Rows past [`MAX_UPLOAD_ATTEMPTS`] are left in the table and skipped
-    /// here, so they stop consuming a session without ceasing to be visible.
+    /// A row that failed is skipped until its delay has passed, so it costs a
+    /// drain nothing in between. A last attempt in the future is a clock that
+    /// was set back, and reads as due rather than waiting out the skew.
     ///
     /// # Errors
     /// Storage failures.
     pub(crate) fn pending_blob_uploads(&self) -> Result<Vec<PendingUpload>, CoreError> {
+        let now_ms = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
         let db = self.db();
         let mut stmt = db.conn().prepare(
             "SELECT blob_id, stream_id, chunk_count, size_bytes, ciphertext_hash,
                     upload_id
              FROM blob_uploads
-             WHERE attempts < ?
-             ORDER BY created_at_ms ASC, blob_id ASC
-             LIMIT ?",
+             WHERE attempts < ?1
+               AND (last_attempt_ms IS NULL
+                    OR last_attempt_ms > ?2
+                    OR ?2 - last_attempt_ms
+                       >= MIN(?3 << MIN(MAX(attempts - 1, 0), 16), ?4))
+             ORDER BY COALESCE(last_attempt_ms, created_at_ms) ASC, blob_id ASC
+             LIMIT ?5",
         )?;
         let rows = stmt
             .query_map(
                 rusqlite::params![
-                    i64::from(MAX_UPLOAD_ATTEMPTS),
+                    i64::from(UPLOAD_ROW_CORRUPT),
+                    now_ms,
+                    UPLOAD_RETRY_BASE_DELAY_MS,
+                    UPLOAD_RETRY_MAX_DELAY_MS,
                     i64::try_from(MAX_UPLOADS_PER_DRAIN).unwrap_or(i64::MAX)
                 ],
                 |r| {
@@ -292,7 +338,7 @@ impl Core {
                 (to16(&blob_id), to16(&stream_id), to32(&ciphertext_hash))
             else {
                 // A wrong-width column is a corrupt row, not an id to pad
-                // (`to16`'s doc). It is marked out of attempts rather than
+                // (`to16`'s doc). It is marked corrupt rather than
                 // skipped, so it leaves the `LIMIT` window instead of taking a
                 // slot in every drain, and the row stays inspectable.
                 let (reason, n_bytes) = if to16(&blob_id).is_none() {
@@ -307,11 +353,11 @@ impl Core {
                     reason = reason,
                     n_bytes = n_bytes,
                     "a queued upload's row holds a column of the wrong width; \
-                     it is marked out of attempts and not uploaded"
+                     it is marked corrupt and not uploaded"
                 );
                 db.conn().execute(
                     "UPDATE blob_uploads SET attempts = ? WHERE blob_id = ?",
-                    rusqlite::params![i64::from(MAX_UPLOAD_ATTEMPTS), &blob_id[..]],
+                    rusqlite::params![i64::from(UPLOAD_ROW_CORRUPT), &blob_id[..]],
                 )?;
                 continue;
             };
@@ -367,18 +413,31 @@ impl Core {
         Ok(())
     }
 
-    /// Record one refused attempt and return the new count.
+    /// Record one failed attempt and return the new count, which decides how
+    /// long the next one waits.
+    ///
+    /// `refused` is whether the relay refused this upload. A failure that says
+    /// nothing about it stops the count at [`UPLOAD_LINK_FAILURE_LEVEL`].
     ///
     /// # Errors
     /// Storage failures.
-    pub(crate) fn note_blob_upload_attempt(&self, blob_id: &[u8; 16]) -> Result<u32, CoreError> {
+    pub(crate) fn note_blob_upload_attempt(
+        &self,
+        blob_id: &[u8; 16],
+        refused: bool,
+    ) -> Result<u32, CoreError> {
         let now_ms = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
+        let ceiling = if refused {
+            UPLOAD_ROW_CORRUPT - 1
+        } else {
+            UPLOAD_LINK_FAILURE_LEVEL
+        };
         let db = self.db();
         db.conn().execute(
             "UPDATE blob_uploads
-             SET attempts = attempts + 1, last_attempt_ms = ?
+             SET attempts = MIN(attempts + 1, ?), last_attempt_ms = ?
              WHERE blob_id = ?",
-            rusqlite::params![now_ms, &blob_id[..]],
+            rusqlite::params![i64::from(ceiling), now_ms, &blob_id[..]],
         )?;
         let attempts: i64 = db.conn().query_row(
             "SELECT attempts FROM blob_uploads WHERE blob_id = ?",
@@ -386,6 +445,19 @@ impl Core {
             |r| r.get(0),
         )?;
         Ok(u32::try_from(attempts).unwrap_or(u32::MAX))
+    }
+
+    /// Whether `blob_id` is queued for upload, whatever its attempts.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn blob_upload_queued(&self, blob_id: &[u8; 16]) -> Result<bool, CoreError> {
+        let db = self.db();
+        Ok(db.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM blob_uploads WHERE blob_id = ?)",
+            rusqlite::params![&blob_id[..]],
+            |r| r.get(0),
+        )?)
     }
 
     /// Forget an upload the relay has committed.
@@ -399,6 +471,28 @@ impl Core {
             rusqlite::params![&blob_id[..]],
         )?;
         Ok(())
+    }
+
+    /// Tell clients the attachment whose original is `blob_id` changed: its
+    /// bytes reached the relay, so [`Core::attachment_upload_pending`] did.
+    /// Nothing is said for a thumbnail, which has no state of its own.
+    fn publish_blob_uploaded(&self, blob_id: &[u8; 16]) {
+        let id = self
+            .db()
+            .conn()
+            .query_row(
+                "SELECT id FROM attachments WHERE blob_id = ?",
+                rusqlite::params![&blob_id[..]],
+                |r| r.get::<_, Vec<u8>>(0),
+            )
+            .ok()
+            .and_then(|raw| to16(&raw));
+        if let Some(id) = id {
+            self.publish_change(DomainEvent::Updated(EntityRef::new(
+                EntityKind::Attachment,
+                id,
+            )));
+        }
     }
 
     /// Every sealed chunk of `blob_id`, in order, or `None` if any is missing.
@@ -749,7 +843,9 @@ pub(crate) async fn upload_queued_blobs<T: Transport + ?Sized>(
                 // The row survives every failure. Whatever went wrong, the
                 // bytes are still on this disk and still not on the relay, and
                 // that is exactly what the row says.
-                let attempts = core.note_blob_upload_attempt(&row.blob_id).unwrap_or(0);
+                let attempts = core
+                    .note_blob_upload_attempt(&row.blob_id, refuses_the_upload(&e))
+                    .unwrap_or(0);
                 // A refusal about the upload *id* is the one thing re-using it
                 // cannot survive, so this is where the id is dropped and a
                 // fresh `init` is allowed. Anything else — a dropped
@@ -765,7 +861,7 @@ pub(crate) async fn upload_queued_blobs<T: Transport + ?Sized>(
                     ev = "sync.blob.upload_failed",
                     err_code = "SYNC_NETWORK_UNAVAILABLE",
                     err_kind = "transient",
-                    retryable = attempts < MAX_UPLOAD_ATTEMPTS,
+                    retryable = true,
                     blob_h = hex_short(&row.blob_id),
                     attempt = attempts,
                     cause = %e,
@@ -775,6 +871,55 @@ pub(crate) async fn upload_queued_blobs<T: Transport + ?Sized>(
         }
     }
     Ok(())
+}
+
+/// Whether `e` is the relay refusing this upload, as opposed to a failure any
+/// upload would have met: a dropped link, a busy or failing relay, or a
+/// credential it no longer takes.
+fn refuses_the_upload(e: &TransportError) -> bool {
+    let TransportError::Server { code, .. } = e else {
+        return false;
+    };
+    ErrorCode::from_wire_str(code).is_some_and(|c| {
+        !matches!(
+            c,
+            ErrorCode::AuthTokenInvalid
+                | ErrorCode::AuthDeviceRevoked
+                | ErrorCode::AuthDeviceSigInvalid
+        ) && matches!(c.default_kind(), ErrorKind::User | ErrorKind::Permanent)
+    })
+}
+
+/// Send one chunk, waiting out the relay's rate limit while `patience` lasts.
+///
+/// Only a wait the relay named is taken, since guessing one is what the retry
+/// schedule between attempts is for.
+async fn put_chunk_within_budget<T: Transport + ?Sized>(
+    transport: &mut T,
+    upload_id: &str,
+    idx: u32,
+    chunk: &[u8],
+    patience: &mut Duration,
+) -> Result<(), TransportError> {
+    loop {
+        let refused = match transport.blob_put_chunk(upload_id, idx, chunk).await {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        let wait = match &refused {
+            TransportError::Server {
+                code,
+                retry_after: Some(wait),
+                ..
+            } if *code == ErrorCode::RateLimited.as_str() => (*wait).max(Duration::from_secs(1)),
+            _ => return Err(refused),
+        };
+        if wait > RATE_LIMIT_WAIT_MAX || wait > *patience {
+            return Err(refused);
+        }
+        *patience -= wait;
+        tokio::time::sleep(wait).await;
+    }
 }
 
 /// One blob, all the way to a committed relay-side copy.
@@ -809,9 +954,10 @@ async fn upload_one_blob<T: Transport + ?Sized>(
         id
     };
 
+    let mut patience = RATE_LIMIT_WAIT_TOTAL;
     for (idx, chunk) in chunks.iter().enumerate() {
         let idx = u32::try_from(idx).unwrap_or(u32::MAX);
-        transport.blob_put_chunk(&upload_id, idx, chunk).await?;
+        put_chunk_within_budget(transport, &upload_id, idx, chunk, &mut patience).await?;
     }
 
     let hashes: Vec<[u8; 32]> = chunks
@@ -838,6 +984,7 @@ async fn upload_one_blob<T: Transport + ?Sized>(
     }
 
     let _ = core.clear_blob_upload(&row.blob_id);
+    core.publish_blob_uploaded(&row.blob_id);
     tracing::info!(
         ev = "sync.blob.uploaded",
         blob_h = hex_short(&row.blob_id),
@@ -938,11 +1085,12 @@ mod tests {
 
         core.record_blob_upload_id(&att.blob_id, "up_0123456789abcdef0123456789abcdef")
             .expect("reserve");
-        for _ in 0..3 {
+        for n in 1..=3 {
             let attempts = core
-                .note_blob_upload_attempt(&att.blob_id)
+                .note_blob_upload_attempt(&att.blob_id, true)
                 .expect("count a refusal");
-            assert!(attempts <= MAX_UPLOAD_ATTEMPTS);
+            assert_eq!(attempts, n);
+            make_due(&core);
             let queued = core.pending_blob_uploads().expect("read the queue");
             assert_eq!(
                 queued[0].upload_id.as_deref(),
@@ -958,10 +1106,22 @@ mod tests {
             .is_none());
     }
 
-    /// A blob the relay has committed leaves the queue, and an exhausted one
-    /// stays in the table while ceasing to be offered to the driver.
+    /// Backdate every last attempt past the longest delay.
+    fn make_due(core: &Core) {
+        core.db()
+            .conn()
+            .execute(
+                "UPDATE blob_uploads SET last_attempt_ms = last_attempt_ms - ?",
+                [UPLOAD_RETRY_MAX_DELAY_MS],
+            )
+            .expect("backdate");
+    }
+
+    /// However often the relay refuses an upload, it is offered again once its
+    /// delay has passed and not before, and only a commit takes it off the
+    /// queue.
     #[tokio::test]
-    async fn the_queue_stops_offering_an_upload_the_relay_keeps_refusing() {
+    async fn the_queue_never_stops_offering_an_upload_the_relay_keeps_refusing() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
         let task = a_task(&core).await;
@@ -970,33 +1130,52 @@ mod tests {
             .await
             .expect("attach");
 
-        for _ in 0..MAX_UPLOAD_ATTEMPTS {
-            core.note_blob_upload_attempt(&att.blob_id)
+        for _ in 0..40 {
+            core.note_blob_upload_attempt(&att.blob_id, true)
                 .expect("count a refusal");
+            assert!(
+                core.pending_blob_uploads().expect("read").is_empty(),
+                "an upload waiting out its delay must not take a slot in every drain"
+            );
+            assert!(core.attachment_upload_pending(&att).expect("read"));
+            make_due(&core);
+            assert_eq!(core.pending_blob_uploads().expect("read").len(), 1);
         }
-        assert!(
-            core.pending_blob_uploads().expect("read").is_empty(),
-            "an exhausted upload must not consume a slot in every drain"
-        );
-
-        let still_there: i64 = core
-            .db()
-            .conn()
-            .query_row("SELECT count(*) FROM blob_uploads", [], |r| r.get(0))
-            .expect("count rows");
-        assert_eq!(
-            still_there, 1,
-            "the row stays, so a permanently failing upload is visible rather than \
-             indistinguishable from a successful one"
-        );
 
         core.clear_blob_upload(&att.blob_id).expect("commit");
-        let gone: i64 = core
-            .db()
-            .conn()
-            .query_row("SELECT count(*) FROM blob_uploads", [], |r| r.get(0))
-            .expect("count rows");
-        assert_eq!(gone, 0);
+        assert!(core.pending_blob_uploads().expect("read").is_empty());
+        assert!(!core.attachment_upload_pending(&att).expect("read"));
+    }
+
+    /// Only a refusal of the upload itself climbs to the hourly schedule.
+    #[test]
+    fn only_a_refusal_of_the_upload_counts_as_one() {
+        let server = |code: ErrorCode| TransportError::Server {
+            code: code.as_str(),
+            message: String::new(),
+            retry_after: None,
+        };
+        for code in [
+            ErrorCode::SyncOpInvalid,
+            ErrorCode::ValidationField,
+            ErrorCode::ValidationPayloadTooLarge,
+        ] {
+            assert!(refuses_the_upload(&server(code)), "{code:?}");
+        }
+        for code in [
+            ErrorCode::RateLimited,
+            ErrorCode::RelayStorageUnavailable,
+            ErrorCode::FatalInternal,
+            ErrorCode::AuthTokenExpired,
+            ErrorCode::AuthTokenInvalid,
+            ErrorCode::AuthDeviceSigInvalid,
+            ErrorCode::AuthDeviceRevoked,
+        ] {
+            assert!(!refuses_the_upload(&server(code)), "{code:?}");
+        }
+        assert!(!refuses_the_upload(&TransportError::Unavailable(
+            String::new()
+        )));
     }
 
     /// The read side's queue is the attachments table, so an attachment whose
@@ -1064,8 +1243,8 @@ mod tests {
     }
 
     /// A queued row whose `blob_id` is 15 bytes is a corrupt row. It is not
-    /// padded into a 16-byte id and offered for upload; it is marked out of
-    /// attempts, stays in the table, and the well-formed row beside it is
+    /// padded into a 16-byte id and offered for upload; it is marked corrupt,
+    /// stays in the table, and the well-formed row beside it is
     /// still offered.
     #[tokio::test]
     async fn a_queued_upload_with_a_short_blob_id_is_not_offered() {
@@ -1100,7 +1279,7 @@ mod tests {
                 |r| r.get(0),
             )
             .expect("the corrupt row stays in the table");
-        assert_eq!(attempts, i64::from(MAX_UPLOAD_ATTEMPTS));
+        assert_eq!(attempts, i64::from(UPLOAD_ROW_CORRUPT));
     }
 
     /// The same for the other two fixed-width columns: a short `stream_id` or

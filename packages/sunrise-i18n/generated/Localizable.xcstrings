@@ -1431,6 +1431,17 @@
         }
       }
     },
+    "apple.attachments.status_not_uploaded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "not uploaded yet"
+          }
+        }
+      }
+    },
     "apple.attachments.title": {
       "extractionState": "manual",
       "localizations": {

@@ -241,7 +241,9 @@ struct AttachmentsView: View {
     /// un-downloaded row has no reason to press anything.
     private func subtitle(for row: AttachmentRow, _ transfer: AttachmentTransfer) -> String {
         switch transfer {
-        case .here: return "\(row.sizeText) · \(row.item.mimeType)"
+        case .here:
+            let facts = "\(row.sizeText) · \(row.item.mimeType)"
+            return row.isAwaitingUpload ? "\(facts) · \(L10n.Attachments.statusNotUploaded)" : facts
         case .running: return "\(row.sizeText) · \(L10n.Attachments.statusDownloading)"
         case .interrupted: return "\(row.sizeText) · \(L10n.Attachments.statusInterrupted)"
         case .absent: return "\(row.sizeText) · \(L10n.Attachments.statusAbsent)"

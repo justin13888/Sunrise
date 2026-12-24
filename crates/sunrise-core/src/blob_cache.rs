@@ -15,7 +15,7 @@
 //! after every fetch, after every attach and at launch, least recently opened
 //! first, until what the index holds is under the limit. It never evicts:
 //!
-//! - a blob with a `blob_uploads` row, pending or exhausted: this device may be
+//! - a blob with a `blob_uploads` row, however often it has failed: this device may be
 //!   its only holder, and an evicted unuploaded blob is a lost file;
 //! - a thumbnail, which is small and is what makes the list usable offline;
 //! - a blob pinned by an open preview ([`Core::pin_attachment`]).

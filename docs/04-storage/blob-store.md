@@ -124,7 +124,8 @@ The client is `sunrise_core::sync_driver`, draining the `blob_uploads` queue
 from this side of the wire. The `up_…` id is reserved **once per blob**, not
 once per attempt, and persisted before the first chunk goes out, so a retry
 re-`PUT`s into the same pending directory rather than stranding one per
-attempt. And what a reader asks `GET /blobs/{blob_id}` for is derived on the
+attempt. Attempts are spaced from 5 seconds up to an hour and never stop, since
+the uploading device may hold the only copy. And what a reader asks `GET /blobs/{blob_id}` for is derived on the
 reading device: the blob's address is the first sixteen bytes of BLAKE3 over its
 ciphertext, which the *sealing* device computed while writing the chunks and
 recorded on the attachment op, because a device that has only the metadata

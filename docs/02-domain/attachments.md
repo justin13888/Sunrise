@@ -211,7 +211,7 @@ until the preview closes. A row shows its thumbnail once it has arrived.
 Attachments are not pre-fetched on sync. Each device pulls on first view,
 verifies and keeps the sealed chunks in its local blob store.
 
-- **Auto-fetch threshold: 10 MiB** (`crates/sunrise-core/src/blob_sync.rs:169#AUTO_FETCH_MAX_BYTES`).
+- **Auto-fetch threshold: 10 MiB** (`crates/sunrise-core/src/blob_sync.rs:205#AUTO_FETCH_MAX_BYTES`).
   Smaller attachments fetch without asking on first view.
 - Larger attachments show an inline placeholder with file name, size and a
   **Download** button. **Cancel** during transfer aborts and marks the request
@@ -246,7 +246,8 @@ verifies and keeps the sealed chunks in its local blob store.
 **What is built** ([#176](https://github.com/justin13888/Sunrise/issues/176)).
 The byte path is: `Core::attach_file` seals the chunks into the local
 `BlobStore` and queues the blob in `blob_uploads`; `sunrise_core::sync_driver`
-drains that queue over the relay's `init` → `PUT` → `finalize`; and a device
+drains that queue over the relay's `init` → `PUT` → `finalize`, retrying a
+failed upload at growing intervals of up to an hour and never giving it up; and a device
 that holds an attachment's metadata and not its chunks fetches them with
 `GET /blobs/{blob_id}`, checking the AEAD tag on every chunk and the
 `content_hash` on the whole before anything is written.
@@ -315,8 +316,8 @@ thumbnail, and when it was evicted. Specifically:
   in `blob_cache_backfill` that it has; later launches skip that pass, because
   every attach and fetch indexes what it stores. A failure at launch is logged
   as `core.attachment.cache_enforce_failed` and the vault opens. "An upload
-  pending or unfinished" is any `blob_uploads` row, including one past its
-  attempt ceiling, since its blob may exist nowhere else. "Open in a preview" is
+  pending or unfinished" is any `blob_uploads` row, however often it has
+  failed, since its blob may exist nowhere else. "Open in a preview" is
   `Core::pin_attachment`, counted and keyed by the attachment, released by
   `Core::unpin_attachment`, which reads no row, so a preview closed by a delete
   still releases it.

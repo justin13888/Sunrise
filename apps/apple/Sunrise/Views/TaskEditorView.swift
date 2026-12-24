@@ -352,7 +352,9 @@ extension TaskEditorView {
     private func openPane(_ pane: TaskEditorPane) {
         switch pane {
         case .attachments where attachments == nil:
-            attachments = AttachmentsModel(bridge: bridge, task: task.id)
+            attachments = AttachmentsModel(
+                bridge: bridge, task: task.id, syncs: AppSettings().syncIsConfigured
+            )
         case .activity where activity == nil:
             activity = ActivityModel(bridge: bridge, entity: task.id)
         default:

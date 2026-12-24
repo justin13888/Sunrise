@@ -42,7 +42,7 @@ struct AttachmentsModelTests {
     func afileAttachesAndComesBackByteForByte() async throws {
         let vault = try await TestVault()
         let task = try await aTask(vault)
-        let model = AttachmentsModel(bridge: vault.bridge, task: task)
+        let model = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
         await model.refresh()
         #expect(model.rows.isEmpty)
 
@@ -79,7 +79,7 @@ struct AttachmentsModelTests {
     func aFileLargerThanOneChunkRoundTrips() async throws {
         let vault = try await TestVault()
         let task = try await aTask(vault)
-        let model = AttachmentsModel(bridge: vault.bridge, task: task)
+        let model = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
 
         var bytes = Data(count: 0)
         bytes.reserveCapacity(600 * 1024)
@@ -95,13 +95,33 @@ struct AttachmentsModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// A file the relay does not have yet says so on a device that syncs, and
+    /// says nothing on one that never will.
+    @Test
+    func aFileNotYetOnTheRelaySaysSoOnlyWhereThereIsOne() async throws {
+        let vault = try await TestVault()
+        let task = try await aTask(vault)
+        let syncing = AttachmentsModel(bridge: vault.bridge, task: task, syncs: true)
+        let file = try temporaryFile(named: "lease.pdf", bytes: Data("%PDF-1.7 lease".utf8))
+        await syncing.attach(contentsOf: file)
+
+        let waiting = try #require(syncing.rows.first)
+        #expect(waiting.isLocal)
+        #expect(waiting.isAwaitingUpload)
+
+        let local = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
+        await local.refresh()
+        #expect(local.rows.first?.isAwaitingUpload == false)
+        await vault.bridge.shutdown()
+    }
+
     /// Any file still attaches and still opens in whatever owns it: **Open
     /// in…** writes the plaintext under this launch's preview directory.
     @Test
     func anyTypeStillAttachesAndExports() async throws {
         let vault = try await TestVault()
         let task = try await aTask(vault)
-        let model = AttachmentsModel(bridge: vault.bridge, task: task)
+        let model = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
 
         let bytes = Data("id,name\n1,ada\n".utf8)
         let file = try temporaryFile(named: "people.csv", bytes: bytes)
@@ -120,7 +140,7 @@ struct AttachmentsModelTests {
     func removingAnAttachmentTakesItOffTheList() async throws {
         let vault = try await TestVault()
         let task = try await aTask(vault)
-        let model = AttachmentsModel(bridge: vault.bridge, task: task)
+        let model = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
         let file = try temporaryFile(named: "notes.txt", bytes: Data("hello".utf8))
         await model.attach(contentsOf: file)
         let row = try #require(model.rows.first)
@@ -140,7 +160,7 @@ struct AttachmentsModelTests {
     func anEmptyFileIsRefusedAndReported() async throws {
         let vault = try await TestVault()
         let task = try await aTask(vault)
-        let model = AttachmentsModel(bridge: vault.bridge, task: task)
+        let model = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
 
         let file = try temporaryFile(named: "empty.txt", bytes: Data())
         await model.attach(contentsOf: file)
@@ -166,7 +186,7 @@ struct AttachmentsModelTests {
     func anAttachmentWhoseBytesAreElsewhereOffersADownload() async throws {
         let vault = try await TestVault()
         let task = try await aTask(vault)
-        let model = AttachmentsModel(bridge: vault.bridge, task: task)
+        let model = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
         let file = try temporaryFile(named: "survey.pdf", bytes: Data("%PDF-1.7 survey".utf8))
         await model.attach(contentsOf: file)
 
@@ -178,7 +198,7 @@ struct AttachmentsModelTests {
         // database rather than in it, so this is done on the open vault — the
         // same fixture the core's own tests use for this state.
         try FileManager.default.removeItem(at: vault.directory.appending(path: "blobs"))
-        let after = AttachmentsModel(bridge: vault.bridge, task: task)
+        let after = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
         await after.refresh()
 
         let absent = try #require(after.rows.first)

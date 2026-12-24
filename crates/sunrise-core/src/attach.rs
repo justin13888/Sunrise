@@ -420,6 +420,22 @@ impl Core {
         Ok(store.has_all(&att.blob_id, att.chunk_count)?)
     }
 
+    /// Whether `att`'s bytes were sealed on this device and have not reached
+    /// the relay, so this device may hold the only copy.
+    ///
+    /// `false` once the relay has committed them, and on every device that
+    /// did not attach the file. It says nothing about why they are still here:
+    /// a vault with no relay answers `true` for everything it attached.
+    /// [`crate::DomainEvent::Updated`] names the attachment when it changes.
+    ///
+    /// # Errors
+    ///
+    /// The vault being closed, or a storage read error.
+    pub fn attachment_upload_pending(&self, att: &Attachment) -> Result<bool, AttachError> {
+        self.ensure_open()?;
+        Ok(self.blob_upload_queued(&att.blob_id)?)
+    }
+
     /// One live attachment by id.
     pub(crate) async fn attachment_row(&self, id: EntityRef) -> Result<Attachment, AttachError> {
         match self.query(Query::EntityById(id)).await {

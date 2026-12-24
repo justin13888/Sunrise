@@ -35,6 +35,7 @@ pub(super) async fn attachments(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                 "mime_type": att.mime_type,
                 "size_bytes": att.size_bytes,
                 "state": state_code(core, att)?,
+                "upload_pending": core.attachment_upload_pending(att)?,
             }));
         }
         sunrise_cli::json::print(&serde_json::Value::Array(out));
@@ -55,13 +56,17 @@ pub(super) async fn attachments(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
 /// The state column of `sunrise attachments`, in the vocabulary the user acts
 /// on rather than the vocabulary the schema uses.
 ///
-/// "here" is the only one that needs no further action, and the other three
-/// each name the next step: `get` it, wait for it, or `get` it again.
+/// "here" is the only one that needs no further action. "not uploaded yet"
+/// says no other device can read the file so far, and the other three each
+/// name the next step: `get` it, wait for it, or `get` it again.
 pub(super) fn where_the_bytes_are(
     core: &Core,
     att: &sunrise_domain::Attachment,
 ) -> CmdResult<String> {
     if core.attachment_is_local(att)? {
+        if core.attachment_upload_pending(att)? {
+            return Ok(strings::attachments::here_not_uploaded());
+        }
         return Ok(strings::attachments::here());
     }
     Ok(match core.attachment_fetch_state(att.id)? {
