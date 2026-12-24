@@ -635,6 +635,10 @@ enum L10n {
         static func openedBy(version: String, device: String) -> String {
             L10n.tr("apple.vault_facts.opened_by", version, device)
         }
+        /// Commit {commit}
+        static func commit(commit: String) -> String {
+            L10n.tr("apple.vault_facts.commit", commit)
+        }
         /// {size} on disk
         static func size(size: String) -> String {
             L10n.tr("apple.vault_facts.size", size)

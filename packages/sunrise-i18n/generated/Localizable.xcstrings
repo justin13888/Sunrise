@@ -15262,6 +15262,17 @@
         }
       }
     },
+    "apple.vault_facts.commit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commit %1$@"
+          }
+        }
+      }
+    },
     "apple.vault_facts.created": {
       "extractionState": "manual",
       "localizations": {

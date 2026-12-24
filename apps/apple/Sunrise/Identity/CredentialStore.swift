@@ -105,10 +105,23 @@ struct KeychainCredentialStore: CredentialStore {
 
     private let item: KeychainItem
     private let migration: KeychainMigration
+    /// The move from this item's name before #1359, for the one build that
+    /// may make it.
+    private let former: KeychainMigration?
 
     init(account: String = "default") {
-        item = KeychainItem(
+        self.init(
             service: Self.service,
+            account: account,
+            formerService: FormerKeychainNames.service("oidc-credentials")
+        )
+    }
+
+    /// Internal so a test can name scratch services; the app passes the ones
+    /// above.
+    init(service: String, account: String, formerService: String?) {
+        item = KeychainItem(
+            service: service,
             account: account,
             accessibility: Self.accessibility,
             domain: KeychainDomain.current
@@ -116,12 +129,20 @@ struct KeychainCredentialStore: CredentialStore {
         migration = KeychainMigration(
             kind: .credential,
             source: KeychainItem(
-                service: Self.service,
+                service: service,
                 account: account,
                 accessibility: Self.accessibility,
                 domain: .login
             ),
             destination: item,
+            expiresAtMs: Self.expiresAtMs
+        )
+        former = FormerKeychainNames.migration(
+            from: formerService,
+            kind: .credential,
+            to: item,
+            account: account,
+            accessibility: Self.accessibility,
             expiresAtMs: Self.expiresAtMs
         )
     }
@@ -252,13 +273,6 @@ struct KeychainCredentialStore: CredentialStore {
 
     func adoptFormerName() throws {
         guard try load() == nil else { return }
-        _ = try FormerKeychainNames.migration(
-            from: FormerKeychainNames.service("oidc-credentials"),
-            kind: .credential,
-            to: item,
-            account: item.account,
-            accessibility: Self.accessibility,
-            expiresAtMs: Self.expiresAtMs
-        )?.run()
+        _ = try former?.run()
     }
 }

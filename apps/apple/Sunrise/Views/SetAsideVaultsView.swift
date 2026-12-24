@@ -29,10 +29,22 @@ struct VaultFactsView: View {
         if let device = facts.deviceName, let version = facts.appVersion {
             lines.append(L10n.VaultFacts.openedBy(version: version, device: device))
         }
+        if let commit = facts.buildCommit.flatMap(shortCommit) {
+            lines.append(L10n.VaultFacts.commit(commit: commit))
+        }
         lines.append(L10n.VaultFacts.size(
             size: ByteCountFormatStyle(style: .file).format(Int64(clamping: facts.sizeBytes))
         ))
         return lines
+    }
+
+    /// The first 12 digits of the commit a build was stamped with, keeping the
+    /// `-dirty` that marks changes never committed. `nil` for a build that did
+    /// not know its commit.
+    private static func shortCommit(_ stamp: String) -> String? {
+        let parts = stamp.split(separator: "-", maxSplits: 1)
+        guard let hash = parts.first, hash != "unknown" else { return nil }
+        return ([hash.prefix(12)] + parts.dropFirst()).joined(separator: "-")
     }
 
     private static func date(_ ms: Int64) -> String {

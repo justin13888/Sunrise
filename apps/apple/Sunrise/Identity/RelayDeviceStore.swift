@@ -132,25 +132,45 @@ struct KeychainRelayDeviceIDStore: RelayDeviceIDStore {
 
     private let item: KeychainItem
     private let migration: KeychainMigration
+    /// The move from this item's name before #1359, for the one build that
+    /// may make it.
+    private let former: KeychainMigration?
 
     /// Per vault, like `KeychainVaultRootStore`: two vaults are two accounts at
     /// the relay and therefore two device rows.
     init(vaultName: String = VaultRegistry.firstVaultID) {
-        item = KeychainItem(
+        self.init(
             service: Self.service,
             account: vaultName,
+            formerService: FormerKeychainNames.service("relay-device-id")
+        )
+    }
+
+    /// Internal so a test can name scratch services; the app passes the ones
+    /// above.
+    init(service: String, account: String, formerService: String?) {
+        item = KeychainItem(
+            service: service,
+            account: account,
             accessibility: Self.accessibility,
             domain: KeychainDomain.current
         )
         migration = KeychainMigration(
             kind: .relayDeviceId,
             source: KeychainItem(
-                service: Self.service,
-                account: vaultName,
+                service: service,
+                account: account,
                 accessibility: Self.accessibility,
                 domain: .login
             ),
             destination: item
+        )
+        former = FormerKeychainNames.migration(
+            from: formerService,
+            kind: .relayDeviceId,
+            to: item,
+            account: account,
+            accessibility: Self.accessibility
         )
     }
 
@@ -178,13 +198,7 @@ struct KeychainRelayDeviceIDStore: RelayDeviceIDStore {
 
     func adoptFormerName() throws {
         guard try load() == nil else { return }
-        _ = try FormerKeychainNames.migration(
-            from: FormerKeychainNames.service("relay-device-id"),
-            kind: .relayDeviceId,
-            to: item,
-            account: item.account,
-            accessibility: Self.accessibility
-        )?.run()
+        _ = try former?.run()
     }
 
     /// Across both domains, as `KeychainCredentialStore.save` is, because this

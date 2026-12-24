@@ -605,6 +605,8 @@ created = "Created {date}"
 last_opened = "Last opened {date}"
 # {version} is Sunrise's version; {device} is a device's name.
 opened_by = "Opened by Sunrise {version} on {device}"
+# The source revision of that Sunrise. {commit} is a short hex hash.
+commit = "Commit {commit}"
 # {size} is a file size, "4 MB".
 size = "{size} on disk"
 

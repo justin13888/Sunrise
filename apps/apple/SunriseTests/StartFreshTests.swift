@@ -172,6 +172,57 @@ struct StartFreshTests {
         await model.lock()
     }
 
+    /// A vault with no key, set aside under a name an earlier vault's root is
+    /// still kept under, never takes that root for its own: putting it back
+    /// or deleting it leaves the earlier vault's only key where it is.
+    @Test(arguments: [false, true])
+    func aVaultWithNoKeyNeverTakesAnEarlierVaultsRoot(deletes: Bool) async throws {
+        let directory = try await vault()
+        defer { remove(directory) }
+        let store = StubRootStore()
+        let earlier = Data(repeating: 3, count: 32)
+        let reused = store.forSetAside("vault.set-aside-1")
+        try reused.store(earlier)
+        let model = session(directory, store)
+        await model.start()
+        try await model.startFresh()
+        #expect(model.phase == .firstRun)
+        model.refreshSetAside()
+        let aside = try #require(model.setAside.items.first)
+        #expect(aside.facts.path.hasSuffix("vault.set-aside-1"), "the core reused the free name")
+        #expect(try model.keptRootStore(of: URL(filePath: aside.facts.path)).load() == nil)
+
+        if deletes {
+            #expect(await model.deleteSetAside(aside, typed: aside.confirmPhrase))
+        } else {
+            await model.restoreSetAside(aside)
+            #expect(model.setAside.errorMessage == nil)
+            #expect(model.phase == .locked(.keyMissingForExistingVault))
+            #expect(store.stored == nil)
+        }
+        #expect(try reused.load() == earlier)
+    }
+
+    /// Both screens that offer to set a vault aside draw these lines (#1462).
+    @Test
+    func theFactsNameTheVersionAndTheCommitThatLastOpenedTheVault() {
+        func lines(_ commit: String?) -> [String] {
+            VaultFactsView.lines(VaultFactsItem(
+                path: "/v", fingerprint: "A1B2-C3D4", createdAtMs: nil, lastOpenedAtMs: nil,
+                sizeBytes: 0, snapshotCount: 0, lastSnapshotAtMs: nil,
+                appVersion: "0.1.2", buildCommit: commit, deviceName: "Desk"
+            ))
+        }
+        let hash = "0123456789abcdef0123456789abcdef01234567"
+        #expect(lines(hash).prefix(2) == [
+            L10n.VaultFacts.openedBy(version: "0.1.2", device: "Desk"),
+            L10n.VaultFacts.commit(commit: "0123456789ab")
+        ])
+        #expect(lines("\(hash)-dirty").contains(L10n.VaultFacts.commit(commit: "0123456789ab-dirty")))
+        #expect(lines("unknown").count == 2, "a build that did not know its commit names none")
+        #expect(lines(nil).count == 2)
+    }
+
     @Test
     func aDeleteNeedsTheVaultsOwnPhraseAndTakesItsKeptRoot() async throws {
         let directory = try await vault()

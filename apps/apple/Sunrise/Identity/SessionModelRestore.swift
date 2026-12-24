@@ -195,7 +195,9 @@ extension SessionModel {
     /// Keep the root in use under the name of the vault set aside at `aside`,
     /// before a restore stores a new one over it (#1222), and return where it
     /// was kept. `nil` when nothing was set aside, or when no root is stored:
-    /// the key-missing route, where there is no root to lose.
+    /// the key-missing route, where there is no root to lose. That vault still
+    /// records a name of its own when the directory's is taken, or the root an
+    /// earlier vault left there would pass for its key.
     ///
     /// The vault was written under that root, so once the new one is stored
     /// this copy is the only key that opens it. A root that cannot be read
@@ -207,21 +209,20 @@ extension SessionModel {
         // name (``startWithNoRoot()``) was written under that one.
         var stored = try rootStore.load()
         if stored == nil, case .failed = phase { stored = try rootStore.formerRoot() }
-        guard let root = stored else { return nil }
         let own = aside.lastPathComponent
         let (kept, name) = try Self.unoccupiedSetAsideStore(in: rootStore, for: own)
-        try kept.store(root)
+        if let root = stored { try kept.store(root) }
         // Beside the vault, so putting it back finds the root that opens it.
         guard Self.recordKeptName(name == own ? nil : name, in: aside) else {
-            try? kept.clear()
+            if stored != nil { try? kept.clear() }
             throw RestoreSetupError.keptNameNotWritten
         }
-        return kept
+        return stored == nil ? nil : kept
     }
 
     /// The set-aside store ``keepRoot(of:)`` writes to: the one named for
-    /// `directoryName` while it holds nothing, otherwise one named
-    /// `<directoryName>~<UUID>`.
+    /// `directoryName` while it holds nothing, under its current name or the
+    /// one it had before #1359, otherwise one named `<directoryName>~<UUID>`.
     ///
     /// The core reuses the first `<vault>.set-aside-<n>` no longer on disk,
     /// so a user who renamed or moved an earlier set-aside directory frees
@@ -234,7 +235,7 @@ extension SessionModel {
         for directoryName: String
     ) throws -> (store: any VaultRootStore, name: String) {
         let named = store.forSetAside(directoryName)
-        guard try named.load() != nil else { return (named, directoryName) }
+        if try named.load() == nil, try named.formerRoot() == nil { return (named, directoryName) }
         let fresh = "\(directoryName)~\(UUID().uuidString)"
         return (store.forSetAside(fresh), fresh)
     }

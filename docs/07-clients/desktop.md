@@ -254,10 +254,11 @@ document's intent, not yet implemented).
   that account already holds a root (its directory was renamed or moved), the
   restore keeps the new one under `<vault>/<set-aside directory name>~<UUID>`
   rather than overwrite the only key to the earlier directory, and records
-  that name in the directory's `kept-root-name`. **Start fresh** (#1462) keeps
-  a root the same way. A kept root is deleted when its vault goes back into
-  use, or with its directory when the user types the vault's ID to delete it
-  for good (Settings → Data).
+  that name in the directory's `kept-root-name`. A vault set aside with no key
+  records a name there too, so the earlier root never passes for its own.
+  **Start fresh** (#1462) keeps a root the same way. A kept root is deleted when
+  its vault goes back into use, or with its directory when the user types the
+  vault's ID to delete it for good (Settings → Data).
 
   A vault on disk with nothing under these names may have its key under
   `dev.sunrise.Sunrise.*`, which #1359 renamed without moving. A Release build
