@@ -285,7 +285,7 @@ them until code uses them.
 | `core.rebuild.op_skipped` | warn | A rebuild left out an applied `Patch` that this build's registry would park or reject, the way the receive path would; `reason` (`park` or `invalid`), `stream_h`, `sender_h`, `seq`. Only an op an older build applied under different rules reaches it. |
 | `core.snapshot.failed` | warn | The daily snapshot at open or on the sync driver's tick was not taken; `cause`. The open goes on, and the next tick retries ([`snapshots.md`](../04-storage/snapshots.md)). |
 | `core.snapshot.restored` | info | A snapshot was put back in the closed vault's place (`Core::restore_snapshot`); the vault it replaced was moved aside, not deleted. |
-| `core.restore.replayed` | info | The first open after a restore applied what the replaced vault held and the restored copy did not (ADR-0079): `applied`, `refused`. |
+| `core.restore.replayed` | info | The first open after a restore applied what the replaced vault held and the restored copy did not (ADR-0079): `n_ops` applied, `n_dropped` refused. |
 | `core.restore.replaced_unreadable` | warn | The vault a restore replaced cannot be read, so this device skips ahead rather than risk signing a sequence number twice. |
 | `core.restore.replay_cut_short` | warn | The replaced vault could not be read to its end. What it no longer yields is the relay's to send. |
 | `core.restore.replay_failed` | warn | The replay failed in this vault's own storage; the next open tries again. |

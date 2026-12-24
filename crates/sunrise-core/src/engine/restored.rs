@@ -173,8 +173,8 @@ impl Engine {
         });
         tracing::info!(
             ev = "core.restore.replayed",
-            applied,
-            refused,
+            n_ops = applied,
+            n_dropped = refused,
             "applied what was written after the restored copy was taken"
         );
         Ok(applied)
