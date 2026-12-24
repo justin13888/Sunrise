@@ -450,9 +450,13 @@ impl Db {
     /// `<vault>.replaced-<n>` for the first `n` not taken, delete its `-shm`,
     /// and return where it went: what a restore does first, so the log of
     /// the file it replaces is never read as the restored one's. `None` when
-    /// there was no vault.
+    /// there was no vault; the next open is still told, because what it held
+    /// is unknown, and a `-wal` left without it is moved all the same.
     pub(crate) fn move_vault_aside(vault: &Path) -> std::io::Result<Option<PathBuf>> {
-        let replaced = if vault.exists() {
+        let wal = sibling(vault, WAL);
+        let found = vault.exists();
+        let mut replaced = None;
+        if found || wal.exists() {
             let aside = (1..=u32::MAX)
                 .map(|n| sibling(vault, &format!(".replaced-{n}")))
                 .find(|p| !p.exists() && !sibling(p, WAL).exists())
@@ -460,16 +464,17 @@ impl Db {
             // Named before it moves and confirmed after, so a crash at any
             // point leaves the next open able to tell what it was replaced by.
             replaced::note_moving(vault, &aside)?;
-            let wal = sibling(vault, WAL);
             if wal.exists() {
                 fs::rename(&wal, sibling(&aside, WAL))?;
             }
-            fs::rename(vault, &aside)?;
+            if found {
+                fs::rename(vault, &aside)?;
+            }
             replaced::note_moved(vault, &aside)?;
-            Some(aside)
+            replaced = found.then_some(aside);
         } else {
-            None
-        };
+            replaced::note_not_found(vault)?;
+        }
         remove_if_present(&sibling(vault, "-shm"))?;
         Ok(replaced)
     }

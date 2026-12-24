@@ -12,9 +12,10 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
+use sunrise_cbor::envelope_header::decode_envelope_header;
 use sunrise_crypto::keys::VaultRootKey;
 
-use super::{parent_of, sibling, sync_parent};
+use super::{parent_of, sibling, sync_parent, WAL};
 use crate::db::{Db, DbError};
 
 /// The note's name after the vault's.
@@ -24,6 +25,11 @@ const NOTE: &str = ".replaced-by-restore";
 const MOVING: &str = "moving";
 const MOVED: &str = "moved";
 
+/// The name noted, after the vault's, when a restore found no vault to move.
+/// [`Db::move_vault_aside`] never gives a file this name, so it stays one
+/// that cannot be read, and what the lost vault held stays unknown.
+const NOT_FOUND: &str = ".replaced-not-found";
+
 /// Record that the vault at `vault` is about to move to `aside`.
 pub(super) fn note_moving(vault: &Path, aside: &Path) -> std::io::Result<()> {
     append(vault, MOVING, aside)
@@ -32,6 +38,11 @@ pub(super) fn note_moving(vault: &Path, aside: &Path) -> std::io::Result<()> {
 /// Record that it has.
 pub(super) fn note_moved(vault: &Path, aside: &Path) -> std::io::Result<()> {
     append(vault, MOVED, aside)
+}
+
+/// Record that there was no vault at `vault` to move.
+pub(super) fn note_not_found(vault: &Path) -> std::io::Result<()> {
+    append(vault, MOVED, &sibling(vault, NOT_FOUND))
 }
 
 fn append(vault: &Path, state: &str, aside: &Path) -> std::io::Result<()> {
@@ -50,9 +61,11 @@ fn append(vault: &Path, state: &str, aside: &Path) -> std::io::Result<()> {
 
 impl Db {
     /// The files restores have moved aside from `vault` since an open last
-    /// took account of them, oldest first. A named file may be gone: someone
-    /// deleted it, and what it held is unknown. One whose move a crash cut
-    /// short before it began is not listed: the vault never left.
+    /// took account of them, oldest first. A named file may be missing, and
+    /// what it held is then unknown: someone deleted it, the restore found no
+    /// vault to move, or a crash came between moving its `-wal` and moving
+    /// it. One whose move a crash cut short before it began is not listed:
+    /// the vault never left.
     ///
     /// # Errors
     /// The note exists and cannot be read.
@@ -72,7 +85,9 @@ impl Db {
                 continue;
             }
             let path = parent_of(vault).join(name);
-            if (state == MOVED || path.exists()) && !found.contains(&path) {
+            // The `-wal` moves first, so one that is there began the move.
+            let started = state == MOVED || path.exists() || sibling(&path, WAL).exists();
+            if started && !found.contains(&path) {
                 found.push(path);
             }
         }
@@ -106,12 +121,33 @@ pub struct ReplacedOp {
     pub unacked_since_ms: Option<u64>,
 }
 
+/// One Stream key of a replaced file, still wrapped under the vault root the
+/// two files share: a `stream_keys` row, and the `stream_key_senders` rows
+/// that name the devices known to hold the key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedKey {
+    /// The Stream the key opens.
+    pub stream_id: [u8; 16],
+    /// Its epoch.
+    pub epoch: u32,
+    /// Which of the keys minted at that epoch it is.
+    pub key_id: Vec<u8>,
+    /// The wrapped key, verbatim.
+    pub wrapped: Vec<u8>,
+    /// How the device came by it, verbatim.
+    pub source: String,
+    /// When it did.
+    pub created_at_ms: i64,
+    /// Every device that delivered it.
+    pub senders: Vec<Vec<u8>>,
+}
+
 /// A replaced vault file, read-only.
 ///
 /// Read raw rather than through [`Db::open_read_only`]: the file may be at a
 /// newer `STORAGE_V` than this build (a restore is how someone goes back to
-/// an older build) or at an older one with a `-wal` beside it, and the tables
-/// read here have kept their shape since the baseline.
+/// an older build) or at an older one with a `-wal` beside it. The tables
+/// read here have kept their shape since migration 0017.
 #[derive(Debug)]
 pub struct ReplacedVault {
     conn: Connection,
@@ -186,6 +222,17 @@ impl ReplacedVault {
     /// # Errors
     /// A page that cannot be read; `each` has been handed every op before it.
     pub fn for_each_op(&self, mut each: impl FnMut(ReplacedOp) -> bool) -> Result<(), DbError> {
+        if self.for_each_logged_op(&mut each)? {
+            self.for_each_deferred_op(&mut each)?;
+        }
+        Ok(())
+    }
+
+    /// The ops of `ops`. `false` when `each` stopped.
+    fn for_each_logged_op(
+        &self,
+        each: &mut impl FnMut(ReplacedOp) -> bool,
+    ) -> Result<bool, DbError> {
         let mut stmt = self.conn.prepare(
             "SELECT o.stream_id, o.device_id, o.seq, o.envelope, b.enqueued_at_ms
              FROM ops o LEFT JOIN outbox b ON b.op_id = o.op_id AND b.acked_at_ms IS NULL
@@ -209,8 +256,93 @@ impl ReplacedVault {
                     .map(|ms| u64::try_from(ms).unwrap_or(0)),
             });
             if !more {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The ops of `deferred_ops`: they reached this device before the key that
+    /// opens them, so they are in no log here. The table keeps no position, so
+    /// it is read from the envelope; one that has none is passed over.
+    fn for_each_deferred_op(
+        &self,
+        each: &mut impl FnMut(ReplacedOp) -> bool,
+    ) -> Result<(), DbError> {
+        if !self.has_table("deferred_ops")? {
+            return Ok(());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT envelope FROM deferred_ops ORDER BY received_at_ms, op_id")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let envelope: Vec<u8> = row.get(0)?;
+            let Ok(header) = decode_envelope_header(&envelope) else {
+                continue;
+            };
+            let more = each(ReplacedOp {
+                stream_id: header.stream_id,
+                device_id: header.device_id,
+                seq: header.seq,
+                envelope,
+                unacked_since_ms: None,
+            });
+            if !more {
                 break;
             }
+        }
+        Ok(())
+    }
+
+    /// Every Stream key the file holds. A file from before keys were stored
+    /// one by one (0017) has none to give: its keys are derived.
+    ///
+    /// # Errors
+    /// A page that cannot be read; `each` has been handed every key before it.
+    pub fn for_each_stream_key(&self, mut each: impl FnMut(ReplacedKey)) -> Result<(), DbError> {
+        // 0017 added `deferred_ops` and gave `stream_keys` its `key_id`.
+        if !self.has_table("deferred_ops")? {
+            return Ok(());
+        }
+        let mut senders_of = if self.has_table("stream_key_senders")? {
+            Some(self.conn.prepare(
+                "SELECT sender_device_id FROM stream_key_senders
+                 WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3",
+            )?)
+        } else {
+            None
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT stream_id, epoch, key_id, wrapped, source, created_at_ms
+             FROM stream_keys ORDER BY stream_id, epoch, key_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let (Ok(stream_id), Ok(epoch)) = (
+                <[u8; 16]>::try_from(row.get::<_, Vec<u8>>(0)?),
+                u32::try_from(row.get::<_, i64>(1)?),
+            ) else {
+                continue;
+            };
+            let key_id: Vec<u8> = row.get(2)?;
+            let senders = match &mut senders_of {
+                Some(stmt) => stmt
+                    .query_map(rusqlite::params![&stream_id[..], epoch, key_id], |r| {
+                        r.get(0)
+                    })?
+                    .collect::<rusqlite::Result<_>>()?,
+                None => Vec::new(),
+            };
+            each(ReplacedKey {
+                stream_id,
+                epoch,
+                key_id,
+                wrapped: row.get(3)?,
+                source: row.get(4)?,
+                created_at_ms: row.get(5)?,
+                senders,
+            });
         }
         Ok(())
     }
