@@ -2,6 +2,9 @@
 
 **Status:** accepted
 
+**Amended by** [ADR-0083](./0083-one-write-format.md) §4: a newer build's snapshot is refused as its
+own outcome.
+
 **Built by** [#330](https://github.com/justin13888/Sunrise/issues/330).
 
 **Depends on** [ADR-0043](./0043-commit-tree.md) (per-device chains, the

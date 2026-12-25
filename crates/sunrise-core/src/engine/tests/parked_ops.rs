@@ -245,9 +245,9 @@ fn an_op_of_a_kind_this_build_does_not_know_is_parked_and_counted() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
     let a_id = ea.keychain.device_id();
 
@@ -308,9 +308,9 @@ fn parking_an_op_observes_the_senders_stamp() {
     );
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let task = new_task(&ea, &mut dba, "stamped ahead");
@@ -350,9 +350,9 @@ fn parking_an_op_beyond_the_drift_window_is_refused_and_leaves_no_row() {
     );
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
     let a_id = ea.keychain.device_id();
 
@@ -402,9 +402,9 @@ fn a_parked_op_is_materialized_once_a_build_that_knows_its_kind_replays_it() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
     let a_id = ea.keychain.device_id();
 
@@ -448,9 +448,9 @@ fn a_parked_op_this_build_still_cannot_read_stays_parked_and_is_restamped() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let anchor = new_task(&ea, &mut dba, "anchor");
@@ -493,9 +493,9 @@ fn a_storage_failure_during_replay_leaves_the_op_unstamped_and_the_replay_goes_o
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let task = new_task(&ea, &mut dba, "held up by the disk");
@@ -571,9 +571,9 @@ fn a_parked_op_refused_on_replay_stays_parked_with_its_reason_updated() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
 
     let task = new_task(&ea, &mut dba, "refused on replay");
     let env = create_env_for(&dba, task.bytes());
@@ -610,9 +610,9 @@ fn a_known_kind_with_a_damaged_payload_is_still_refused() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let anchor = new_task(&ea, &mut dba, "anchor");
@@ -680,9 +680,9 @@ fn schema_bound_create(
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
     let task = new_task(&ea, &mut dba, "schema bound");
     let env = create_env_for(&dba, task.bytes());
@@ -868,6 +868,162 @@ fn a_replay_reparks_for_the_fingerprint_or_releases_once_the_registry_agrees() {
     assert!(parked_rows(&dbb).is_empty(), "the marker is released");
 }
 
+/// `inner`, emitted by A in `stream` and re-sealed at `doc_schema_v`, handed
+/// to a B that trusts A. Returns B, its database, the envelope and what B
+/// answered.
+#[allow(clippy::type_complexity, reason = "one test's setup, destructured")]
+fn delivered_at(
+    doc_schema_v: u32,
+    stream: &[u8; 16],
+    inner: &[u8],
+) -> (Engine, Db, Vec<u8>, Result<Vec<DomainEvent>, EngineError>) {
+    use sunrise_cbor::version::doc_schema_fp_prefix;
+    let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
+    let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
+    let mut dba = db_root(ROOT);
+    let mut dbb = db_root(ROOT);
+    trust(&eb, &mut dbb, &ea);
+    let env = emit_raw_inner(&ea, &mut dba, stream, inner);
+    let env = reseal_schema(
+        &ea,
+        [1u8; 32],
+        &env,
+        doc_schema_v,
+        doc_schema_fp_prefix(doc_schema_v),
+    );
+    let got = eb.apply_remote_all(&mut dbb, &env);
+    (eb, dbb, env, got)
+}
+
+/// ADR-0083 §3: an op this build cannot read is parked, counted toward the
+/// cursor and reported as no damage when a newer schema wrote it, whether its
+/// payload does not decode, its `Patch` is ill-typed here, or it is a control
+/// op refused for what it holds. The same op of this build's own schema is
+/// refused, or for a control op logged as the no-op it is, since no update
+/// reads it.
+#[test]
+fn an_unreadable_op_of_a_newer_schema_is_parked_and_of_this_one_refused() {
+    use crate::inner_op::encode_inner_op;
+    use ciborium::value::Value;
+    use sunrise_cbor::version::DOC_SCHEMA_V;
+    let current = u32::from(DOC_SCHEMA_V);
+
+    let mut undecodable = Vec::new();
+    ciborium::ser::into_writer(
+        &Value::Map(vec![(
+            Value::Text("TaskCreate".into()),
+            Value::Text("a task is no longer a map".into()),
+        )]),
+        &mut undecodable,
+    )
+    .unwrap();
+    let ill_typed = encode_inner_op(&super::field_merge::patch(
+        EntityRef::new(EntityKind::Task, [0x71; 16]),
+        true,
+        vec![("title", super::field_merge::set(Value::Integer(7.into())))],
+    ))
+    .unwrap();
+    let cert = encode_inner_op(&InnerOp::DeviceCertPublish(b"no cert".to_vec())).unwrap();
+
+    let cases = [
+        (
+            "undecodable",
+            &INBOX_STREAM_BYTES,
+            &undecodable,
+            "TaskCreate",
+            true,
+        ),
+        ("ill-typed", &INBOX_STREAM_BYTES, &ill_typed, "Patch", true),
+        ("control", &META_STREAM, &cert, "DeviceCertPublish", false),
+    ];
+    for (case, stream, inner, kind, refused_here) in cases {
+        let (eb, mut dbb, env, got) = delivered_at(current + 1, stream, inner);
+        assert!(got.unwrap().is_empty(), "{case}: parked, not refused");
+        let parked = vec![(
+            "newer_schema".to_owned(),
+            kind.to_owned(),
+            i64::from(DOC_SCHEMA_V),
+        )];
+        assert_eq!(parked_rows(&dbb), parked, "{case}");
+        let op = decode_envelope(&env).unwrap();
+        assert_eq!(cursor_for(&dbb, stream, &op.device_id), 1, "{case}");
+        let op_id = remote_op_id(stream, &op.device_id, op.seq);
+        assert_eq!(op_row(&dbb, &op_id), ("unknown".into(), None), "{case}");
+        // Delivered again, and replayed by a build that still cannot read it.
+        assert!(eb.apply_remote_all(&mut dbb, &env).unwrap().is_empty());
+        dbb.conn()
+            .execute(
+                "UPDATE parked_ops SET parked_under_doc_schema_v = ?",
+                params![DOC_SCHEMA_V - 1],
+            )
+            .unwrap();
+        assert!(eb.replay_parked_ops(&mut dbb).is_empty(), "{case}");
+        assert_eq!(parked_rows(&dbb), parked, "{case}: the reason stays");
+
+        let (_, dbb, _, got) = delivered_at(current, stream, inner);
+        if refused_here {
+            assert!(
+                matches!(got, Err(EngineError::RemoteOpInvalid(_))),
+                "{case}: {got:?}"
+            );
+            assert_eq!(op_count(&dbb), 0, "{case}");
+        } else {
+            assert!(got.unwrap().is_empty(), "{case}");
+        }
+        assert!(parked_rows(&dbb).is_empty(), "{case}");
+    }
+}
+
+/// An op parked as unreadable at a newer schema is applied by the build that
+/// reads that schema, like any parked op.
+#[test]
+fn an_op_parked_at_a_newer_schema_applies_after_the_update() {
+    use sunrise_cbor::version::{doc_schema_fp_prefix, DOC_SCHEMA_V};
+    let current = u32::from(DOC_SCHEMA_V);
+    let (_ea, eb, mut dbb, task, env) = schema_bound_create(current, doc_schema_fp_prefix(current));
+    let op = decode_envelope(&env).unwrap();
+    // As the build before this one parked it.
+    eb.park_op_as(
+        &mut dbb,
+        &env,
+        &op,
+        sunrise_storage::ParkReason::NewerSchema,
+        "TaskCreate",
+        DOC_SCHEMA_V - 1,
+    )
+    .unwrap();
+    assert_eq!(eb.replay_parked_ops(&mut dbb).len(), 1);
+    assert_eq!(read_task_t(&eb, &dbb, task).title, "schema bound");
+    assert!(parked_rows(&dbb).is_empty());
+}
+
+/// The identity's copy of a key is nothing a device without `ID_D_priv` can
+/// open, whatever schema sealed it, so it is not kept waiting for an update.
+#[test]
+fn an_identity_copy_this_device_cannot_open_is_not_parked() {
+    use sunrise_cbor::version::DOC_SCHEMA_V;
+    let copy = |recipient| {
+        crate::inner_op::encode_inner_op(&InnerOp::KeyEnvelope(KeyEnvelopePayload {
+            stream_id: INBOX_STREAM_BYTES,
+            epoch: 1,
+            recipient,
+            key_id: [0; 8],
+            hpke_ciphertext: vec![0; 80],
+        }))
+        .unwrap()
+    };
+    let newer = u32::from(DOC_SCHEMA_V) + 1;
+    let me = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))))
+        .keychain
+        .device_id();
+    let (_, dbb, _, got) = delivered_at(newer, &META_STREAM, &copy(Recipient::Identity([9; 16])));
+    assert!(got.unwrap().is_empty());
+    assert!(parked_rows(&dbb).is_empty());
+    let (_, dbb, _, got) = delivered_at(newer, &META_STREAM, &copy(Recipient::Device(me)));
+    assert!(got.unwrap().is_empty());
+    assert_eq!(parked_rows(&dbb)[0].0, "newer_schema", "its own copy waits");
+}
+
 /// A shared Stream's replica (`Engine::apply_shared_op`) skips what this
 /// build parks: an op whose field 13 disagrees with the registry is neither
 /// logged nor folded and leaves its writer's cursor where it was, so a later
@@ -932,6 +1088,33 @@ fn a_shared_replica_skips_a_fingerprint_mismatch_and_leaves_its_cursor() {
         ReplicaApply::Skipped
     );
     assert_eq!(op_count(&replica), 0, "a parkable Patch is not logged");
+    // So is a newer schema's `Patch` this build judges ill-typed, which of
+    // this build's own schema is refused (ADR-0083 §3).
+    let ill_typed = || {
+        super::field_merge::patch(
+            EntityRef::new(EntityKind::Task, [0x71; 16]),
+            true,
+            vec![(
+                "title",
+                super::field_merge::set(ciborium::value::Value::Integer(7.into())),
+            )],
+        )
+    };
+    let mut newer = env.clone();
+    newer.doc_schema_v = current + 1;
+    let mut offer = |env: &sunrise_crypto::OpEnvelope| {
+        ea.apply_shared_op(
+            &mut replica,
+            &ShareKeys::default(),
+            env,
+            &bytes,
+            ill_typed(),
+            T0,
+        )
+    };
+    assert_eq!(offer(&newer).unwrap(), ReplicaApply::Skipped);
+    assert!(matches!(offer(&env), Err(EngineError::RemoteOpInvalid(_))));
+    assert_eq!(op_count(&replica), 0);
     assert_eq!(cursor_for(&replica, &env.stream_id, &env.device_id), 0);
     assert!(matches!(
         ea.apply_shared_op(&mut replica, &ShareKeys::default(), &env, &bytes, inner, T0)

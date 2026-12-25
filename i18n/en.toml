@@ -911,6 +911,14 @@ offline_detail = "Your tasks are on this device and up to date here."
 changes_missing = "Changes missing"
 changes_missing_detail = "The relay can no longer supply some changes this device never received. Another device may hold edits that will not arrive over this connection."
 stopped = "Sync stopped"
+# Badge and banner when a newer version of Sunrise wrote changes this one
+# cannot read. The detail lists the streams, already joined for the language.
+update_needed = "Update Sunrise"
+update_needed_detail = "A newer version of Sunrise made changes this one cannot read. Update Sunrise to receive them in: {streams}."
+# In that list: the account's own records (devices, streams, contexts), and a
+# stream this device has no name for yet.
+account_records = "your account's records"
+unnamed_stream = "a stream not received yet"
 stopped_detail = "The relay ended this device's session and will not reconnect it on its own. Sign in again or reopen Sunrise to retry."
 pending = "{count, plural, one {# change waiting to send} other {# changes waiting to send}}"
 # The badge's accessibility label: {label} is the badge, {detail} its detail.
@@ -3548,10 +3556,15 @@ live = "sync: live, outbox empty"
 pending = "sync: {count, plural, one {# pending} other {# pending}} ({state})"
 usage = "usage: sync [--once] | sync --watch [--rounds <n>] | sync status"
 # `sunrise sync status`, and a failed `sync --watch` round. {badge} is a code
-# (synced, sending, catching_up, offline, changes_missing, stopped), typed as
+# (synced, sending, catching_up, offline, changes_missing, update_needed,
+# stopped), typed as
 # written; {count} changes wait to upload.
 status = "sync: {badge}, {count, plural, one {# change waiting} other {# changes waiting}}"
 not_live = "{badge} with {count, plural, one {# change waiting} other {# changes waiting}}"
+# One line per stream holding changes a newer version of Sunrise wrote and this
+# one cannot read. {stream} is its name, its id, or the phrase below.
+needs_update = "sync: update Sunrise to receive changes to {stream}, which a newer version wrote"
+account_records = "your account's records"
 # stderr, from `sync --watch`. {reason} says why the round failed; {seconds}
 # is when the next one runs.
 retrying = "sync: {reason}; retrying in {seconds, plural, one {#s} other {#s}}"
@@ -3566,8 +3579,8 @@ timed_out = "sync: outbox did not drain within {seconds, plural, one {#s} other 
 refused = "sync: the relay refused the session ({code}); outbox did not drain within {seconds, plural, one {#s} other {#s}}"
 # `sync --once`, when the session reached a state waiting cannot leave, before
 # its deadline. {badge} is stopped (the relay refused this device's credential)
-# or changes_missing (the relay cannot supply changes this device lacks),
-# typed as written; {count} changes wait to upload.
+# or changes_missing (the relay cannot supply changes this device lacks), or
+# update_needed (a newer version of Sunrise wrote them), typed as written; {count} changes wait to upload.
 ended = "sync: {badge}, so the outbox cannot drain; {count, plural, one {# change waiting} other {# changes waiting}}"
 # stderr, as a command opens the vault. {url} is the relay.
 driver_started = "sync driver started -> {url}"

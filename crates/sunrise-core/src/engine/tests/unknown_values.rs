@@ -17,7 +17,7 @@ fn unknown_entity_fields_survive_the_materialized_row() {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
     let e = engine_seeded(ROOT, [1u8; 32], clock);
     let mut db = db_root(ROOT);
-    legacy_peer(&db);
+    write_full_state(&db);
 
     let created = e
         .apply(
@@ -63,7 +63,7 @@ fn an_unparseable_extra_blob_survives_an_edit_and_is_logged() {
     // is in no op: a rebuild of the log does not reproduce it.
     crate::engine::rebuild::check::disable();
     let mut db = db_root(ROOT);
-    legacy_peer(&db);
+    write_full_state(&db);
     let task = new_task(&e, &mut db, "holds bytes this build cannot read");
     // A float: canonical CBOR a newer build could write, and a value
     // `CborValue` refuses, so the whole map fails to decode here.
@@ -149,7 +149,7 @@ fn unknown_stream_fields_survive_the_materialized_row() {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
     let e = engine_seeded(ROOT, [1u8; 32], clock);
     let mut db = db_root(ROOT);
-    legacy_peer(&db);
+    write_full_state(&db);
 
     let created = e
         .apply(
@@ -188,7 +188,7 @@ fn unknown_context_fields_survive_the_materialized_row() {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
     let e = engine_seeded(ROOT, [1u8; 32], clock);
     let mut db = db_root(ROOT);
-    legacy_peer(&db);
+    write_full_state(&db);
 
     let created = e
         .apply(
@@ -221,7 +221,7 @@ fn unknown_routine_fields_survive_the_materialized_row() {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
     let e = engine_seeded(ROOT, [1u8; 32], clock);
     let mut db = db_root(ROOT);
-    legacy_peer(&db);
+    write_full_state(&db);
 
     let stream = e
         .apply(
@@ -401,7 +401,7 @@ fn an_unknown_enum_variant_is_kept_instead_of_failing_the_op() {
 #[test]
 fn a_routine_with_an_unknown_frequency_is_kept_and_generates_nothing() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let mut draft = routine_draft(
         stream_ref(5),
@@ -465,19 +465,19 @@ fn a_routine_with_an_unknown_frequency_is_kept_and_generates_nothing() {
     }
 }
 
-/// The `Task` the most recent `task.update` op on `target` carries.
-fn last_task_update(e: &Engine, db: &Db, target: EntityRef) -> Task {
-    let env = env_for_kind(db, target.bytes(), "task.update");
+/// The fields the last `Patch` of the task `target` in `db` writes.
+fn last_patch_fields(e: &Engine, db: &Db, target: EntityRef) -> Vec<String> {
+    let env = env_for_kind(db, target.bytes(), "task.patch");
     match decode_inner_op(&e.keychain.open_op(&env).unwrap()).unwrap() {
-        InnerOp::TaskUpdate(t) => t,
-        other => panic!("expected a task.update, got {}", other.inner_kind()),
+        InnerOp::Patch(p) => p.fields.keys().cloned().collect(),
+        other => panic!("expected a task.patch, got {}", other.inner_kind()),
     }
 }
 
 /// ADR-0045 §6: a value this build does not know is carried through every
 /// write it did not make. A newer peer (A) sets a task state and an energy
 /// this build's vocabulary lacks; B stores them, and B's own unrelated edit
-/// re-emits them byte for byte — where it used to write `todo` and no energy
+/// leaves them as they are — where it used to write `todo` and no energy
 /// back to every replica.
 #[test]
 fn an_unknown_state_and_energy_survive_a_peers_unrelated_edit() {
@@ -517,7 +517,7 @@ fn an_unknown_state_and_energy_survive_a_peers_unrelated_edit() {
     // And reads them as the fallbacks where logic acts: the task is open.
     assert_eq!(stored.state.effective(), TaskState::Todo);
 
-    // B renames it: the op B writes carries A's values through.
+    // B renames it: the op B writes names the title alone.
     eb.apply(
         &mut dbb,
         Command::UpdateTask {
@@ -529,10 +529,11 @@ fn an_unknown_state_and_energy_survive_a_peers_unrelated_edit() {
         },
     )
     .unwrap();
-    let emitted = last_task_update(&eb, &dbb, task);
-    assert_eq!(emitted.state, TaskState::from_raw("archived"));
+    assert_eq!(last_patch_fields(&eb, &dbb, task), ["title"]);
+    let kept = task_of(&eb, &dbb, task);
+    assert_eq!(kept.state, TaskState::from_raw("archived"));
     assert_eq!(
-        emitted.energy,
+        kept.energy,
         Some(sunrise_domain::Energy::from_raw("frantic"))
     );
 
@@ -543,7 +544,7 @@ fn an_unknown_state_and_energy_survive_a_peers_unrelated_edit() {
 
 /// ADR-0045 §6, one level down: a time kind this build does not know, and a
 /// field a newer build added inside a nested constraint, both land, are
-/// stored, and are re-emitted unchanged by this build's unrelated edit.
+/// stored, and are left unchanged by this build's unrelated edit.
 #[test]
 fn an_unknown_time_kind_and_nested_fields_survive_a_peers_unrelated_edit() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
@@ -601,9 +602,10 @@ fn an_unknown_time_kind_and_nested_fields_survive_a_peers_unrelated_edit() {
         },
     )
     .unwrap();
-    let emitted = last_task_update(&eb, &dbb, task);
-    assert_eq!(emitted.planned_at, Some(lunar));
-    assert_eq!(emitted.scheduling_constraints, vec![constraint]);
+    assert_eq!(last_patch_fields(&eb, &dbb, task), ["title"]);
+    let kept = task_of(&eb, &dbb, task);
+    assert_eq!(kept.planned_at, Some(lunar));
+    assert_eq!(kept.scheduling_constraints, vec![constraint]);
 }
 
 /// An unknown state counts as open in the SQL that lists and counts open
@@ -808,7 +810,7 @@ fn an_unknown_focus_kind_counts_as_a_work_session() {
 #[test]
 fn an_unknown_stream_color_and_cadence_survive_a_rename() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let s = e
         .apply(

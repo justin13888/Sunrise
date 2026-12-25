@@ -108,16 +108,12 @@ fn own_envelopes(from: &Engine, db: &Db) -> Vec<Vec<u8>> {
         .unwrap()
 }
 
-/// [`pair`] with both devices advertising their features, so the vault
-/// requires `core.field_ops` at its first write and every command writes
-/// `Patch` (ADR-0065 §7); without, both write full-state ops (D9).
-fn pair_in(patches: bool) -> Pair {
+/// [`pair`] with both devices advertising their features.
+fn pair_in() -> Pair {
     let mut p = pair();
-    if patches {
-        assert!(p.ea.advertise_features(&mut p.dba).unwrap());
-        assert!(p.eb.advertise_features(&mut p.dbb).unwrap());
-        sync(&mut p);
-    }
+    assert!(p.ea.advertise_features(&mut p.dba).unwrap());
+    assert!(p.eb.advertise_features(&mut p.dbb).unwrap());
+    sync(&mut p);
     p
 }
 
@@ -419,7 +415,7 @@ fn mark_triaged_refuses_the_batch_whole() {
 /// writes one), lands with no stream and in the Inbox.
 #[test]
 fn an_old_peers_inbox_sentinel_op_lands_as_no_stream() {
-    let mut p = pair_in(false);
+    let mut p = full_state_pair();
     let t = task_in(&p.ea, &mut p.dba, "from an old build", None);
     let env = create_env_for(&p.dba, t.bytes());
     let inner = decode_inner_op(&p.ea.keychain.open_op(&env).unwrap()).unwrap();
@@ -510,71 +506,67 @@ fn stream_row(db: &Db, id: EntityRef) -> Stream {
 
 /// `Detach` sends every task, block and routine template the stream held to
 /// no stream, makes its children top-level, and records no re-home on the
-/// tombstone; nothing it held is deleted. In both write modes.
+/// tombstone; nothing it held is deleted.
 #[test]
 fn deleting_a_stream_detaches_everything_it_held() {
-    for patches in [false, true] {
-        let mut p = pair_in(patches);
-        let h = holding(&p.ea, &mut p.dba, "Old");
-        delete(&p.ea, &mut p.dba, h.stream, Disposition::Detach);
-        let db = &p.dba;
-        assert_eq!(home(db, h.task), None, "{patches}");
-        assert_eq!(block_home(db, h.block), None);
-        assert_eq!(routine_home(db, h.routine), None);
-        assert_eq!(stream_row(db, h.child).parent_id, None, "promoted");
-        let gone = stream_row(db, h.stream);
-        assert!(gone.deleted);
-        assert_eq!(gone.rehomed_to, None);
-        assert!(
-            !read_task_t(&p.ea, db, h.task).deleted,
-            "re-homed, not deleted"
-        );
-        assert!(
-            !read_block(db.conn(), h.block.bytes())
-                .unwrap()
-                .unwrap()
-                .deleted
-        );
-        assert!(
-            !read_routine(db.conn(), h.routine.bytes())
-                .unwrap()
-                .unwrap()
-                .deleted
-        );
-        assert_eq!(stream_ids(&p.ea, db), vec![h.child]);
-        assert!(
-            inbox(&p.ea, db).contains(&h.task),
-            "detached, it asks for a home"
-        );
-        nothing_lives_in_a_deleted_stream(db);
-        sync(&mut p);
-        assert_eq!(home(&p.dbb, h.task), None);
-        assert_eq!(block_home(&p.dbb, h.block), None);
-        assert_eq!(routine_home(&p.dbb, h.routine), None);
-        converged(&p);
-    }
+    let mut p = pair_in();
+    let h = holding(&p.ea, &mut p.dba, "Old");
+    delete(&p.ea, &mut p.dba, h.stream, Disposition::Detach);
+    let db = &p.dba;
+    assert_eq!(home(db, h.task), None);
+    assert_eq!(block_home(db, h.block), None);
+    assert_eq!(routine_home(db, h.routine), None);
+    assert_eq!(stream_row(db, h.child).parent_id, None, "promoted");
+    let gone = stream_row(db, h.stream);
+    assert!(gone.deleted);
+    assert_eq!(gone.rehomed_to, None);
+    assert!(
+        !read_task_t(&p.ea, db, h.task).deleted,
+        "re-homed, not deleted"
+    );
+    assert!(
+        !read_block(db.conn(), h.block.bytes())
+            .unwrap()
+            .unwrap()
+            .deleted
+    );
+    assert!(
+        !read_routine(db.conn(), h.routine.bytes())
+            .unwrap()
+            .unwrap()
+            .deleted
+    );
+    assert_eq!(stream_ids(&p.ea, db), vec![h.child]);
+    assert!(
+        inbox(&p.ea, db).contains(&h.task),
+        "detached, it asks for a home"
+    );
+    nothing_lives_in_a_deleted_stream(db);
+    sync(&mut p);
+    assert_eq!(home(&p.dbb, h.task), None);
+    assert_eq!(block_home(&p.dbb, h.block), None);
+    assert_eq!(routine_home(&p.dbb, h.routine), None);
+    converged(&p);
 }
 
 /// `MoveTo` sends them all to a live stream instead, sealing the moved task
 /// and block under its domain, and the tombstone records it.
 #[test]
 fn deleting_a_stream_into_another_moves_everything_it_held() {
-    for patches in [false, true] {
-        let mut p = pair_in(patches);
-        let h = holding(&p.ea, &mut p.dba, "Old");
-        let into = stream(&p.ea, &mut p.dba, "New");
-        delete(&p.ea, &mut p.dba, h.stream, Disposition::MoveTo(into));
-        let db = &p.dba;
-        assert_eq!(home(db, h.task), Some(into), "{patches}");
-        assert_eq!(sealed_under(db, h.task), *into.bytes());
-        assert_eq!(block_home(db, h.block), Some(into));
-        assert_eq!(routine_home(db, h.routine), Some(into));
-        assert_eq!(stream_row(db, h.child).parent_id, None);
-        assert_eq!(stream_row(db, h.stream).rehomed_to, Some(into));
-        nothing_lives_in_a_deleted_stream(db);
-        sync(&mut p);
-        converged(&p);
-    }
+    let mut p = pair_in();
+    let h = holding(&p.ea, &mut p.dba, "Old");
+    let into = stream(&p.ea, &mut p.dba, "New");
+    delete(&p.ea, &mut p.dba, h.stream, Disposition::MoveTo(into));
+    let db = &p.dba;
+    assert_eq!(home(db, h.task), Some(into));
+    assert_eq!(sealed_under(db, h.task), *into.bytes());
+    assert_eq!(block_home(db, h.block), Some(into));
+    assert_eq!(routine_home(db, h.routine), Some(into));
+    assert_eq!(stream_row(db, h.child).parent_id, None);
+    assert_eq!(stream_row(db, h.stream).rehomed_to, Some(into));
+    nothing_lives_in_a_deleted_stream(db);
+    sync(&mut p);
+    converged(&p);
 }
 
 /// A move into the stream itself, a deleted one, one that does not exist,
@@ -610,38 +602,36 @@ fn a_stream_cannot_be_deleted_into_itself_or_a_tombstone() {
 /// whichever member that is.
 #[test]
 fn a_stream_deletion_is_never_half_visible() {
-    for patches in [false, true] {
-        let mut withheld = 0;
-        loop {
-            let mut p = pair_in(patches);
-            let h = holding(&p.ea, &mut p.dba, "Old");
-            sync(&mut p);
-            let before = own_envelopes(&p.ea, &p.dba).len();
-            delete(&p.ea, &mut p.dba, h.stream, Disposition::Detach);
-            let envs = own_envelopes(&p.ea, &p.dba);
-            let members = &envs[before..];
-            assert!(members.len() >= 5, "{patches}: {}", members.len());
-            // Every member but one: B shows the stream as it was.
-            for (i, env) in members.iter().enumerate() {
-                if i != withheld {
-                    p.eb.apply_remote_all(&mut p.dbb, env).unwrap();
-                }
+    let mut withheld = 0;
+    loop {
+        let mut p = pair_in();
+        let h = holding(&p.ea, &mut p.dba, "Old");
+        sync(&mut p);
+        let before = own_envelopes(&p.ea, &p.dba).len();
+        delete(&p.ea, &mut p.dba, h.stream, Disposition::Detach);
+        let envs = own_envelopes(&p.ea, &p.dba);
+        let members = &envs[before..];
+        assert!(members.len() >= 5, "{}", members.len());
+        // Every member but one: B shows the stream as it was.
+        for (i, env) in members.iter().enumerate() {
+            if i != withheld {
+                p.eb.apply_remote_all(&mut p.dbb, env).unwrap();
             }
-            assert_eq!(
-                home(&p.dbb, h.task),
-                Some(h.stream),
-                "{patches}: member {withheld} withheld"
-            );
-            assert!(!stream_row(&p.dbb, h.stream).deleted, "{withheld}");
-            p.eb.apply_remote_all(&mut p.dbb, &members[withheld])
-                .unwrap();
-            assert_eq!(home(&p.dbb, h.task), None, "{withheld}");
-            assert!(stream_row(&p.dbb, h.stream).deleted, "{withheld}");
-            converged(&p);
-            withheld += 1;
-            if withheld == members.len() {
-                break;
-            }
+        }
+        assert_eq!(
+            home(&p.dbb, h.task),
+            Some(h.stream),
+            "member {withheld} withheld"
+        );
+        assert!(!stream_row(&p.dbb, h.stream).deleted, "{withheld}");
+        p.eb.apply_remote_all(&mut p.dbb, &members[withheld])
+            .unwrap();
+        assert_eq!(home(&p.dbb, h.task), None, "{withheld}");
+        assert!(stream_row(&p.dbb, h.stream).deleted, "{withheld}");
+        converged(&p);
+        withheld += 1;
+        if withheld == members.len() {
+            break;
         }
     }
 }
@@ -652,69 +642,67 @@ fn a_stream_deletion_is_never_half_visible() {
 /// kept, and nothing in the deleted stream.
 #[test]
 fn a_task_written_into_a_deleted_stream_on_another_device_reads_as_rehomed() {
-    for patches in [false, true] {
-        let mut p = pair_in(patches);
-        let old = stream(&p.ea, &mut p.dba, "Old");
-        let into = stream(&p.ea, &mut p.dba, "New");
-        let kept = task_in(&p.ea, &mut p.dba, "kept", Some(old));
-        sync(&mut p);
-        set_clock(&p.ca, T0 + 10);
-        set_clock(&p.cb, T0 + 20);
-        delete(&p.ea, &mut p.dba, old, Disposition::MoveTo(into));
-        update(
-            &p.eb,
-            &mut p.dbb,
-            kept,
-            TaskPatch {
-                title: Some("edited on B".into()),
-                ..Default::default()
-            },
-        );
-        let late = task_in(&p.eb, &mut p.dbb, "filed late", Some(old));
-        // A block and a routine filed on B too: B holds each before A's
-        // tombstone reaches it, so only the fold's re-projection moves them.
-        let mut draft = block_draft(9, 1, Some("late block"));
-        draft.stream_id = Some(old);
-        let late_block =
-            p.eb.apply(&mut p.dbb, Command::CreateBlock(draft))
-                .unwrap()
-                .entity;
-        let late_routine =
-            p.eb.apply(
-                &mut p.dbb,
-                Command::CreateRoutine(routine_draft(
-                    old,
-                    "FREQ=DAILY",
-                    NOW,
-                    RoutineCatchupPolicy::Skip,
-                    Vec::new(),
-                )),
-            )
+    let mut p = pair_in();
+    let old = stream(&p.ea, &mut p.dba, "Old");
+    let into = stream(&p.ea, &mut p.dba, "New");
+    let kept = task_in(&p.ea, &mut p.dba, "kept", Some(old));
+    sync(&mut p);
+    set_clock(&p.ca, T0 + 10);
+    set_clock(&p.cb, T0 + 20);
+    delete(&p.ea, &mut p.dba, old, Disposition::MoveTo(into));
+    update(
+        &p.eb,
+        &mut p.dbb,
+        kept,
+        TaskPatch {
+            title: Some("edited on B".into()),
+            ..Default::default()
+        },
+    );
+    let late = task_in(&p.eb, &mut p.dbb, "filed late", Some(old));
+    // A block and a routine filed on B too: B holds each before A's
+    // tombstone reaches it, so only the fold's re-projection moves them.
+    let mut draft = block_draft(9, 1, Some("late block"));
+    draft.stream_id = Some(old);
+    let late_block =
+        p.eb.apply(&mut p.dbb, Command::CreateBlock(draft))
             .unwrap()
             .entity;
-        sync(&mut p);
-        for (e, db) in [(&p.ea, &p.dba), (&p.eb, &p.dbb)] {
-            assert_eq!(home(db, kept), Some(into), "{patches}");
-            assert_eq!(home(db, late), Some(into), "{patches}");
-            assert_eq!(block_home(db, late_block), Some(into), "{patches}");
-            assert_eq!(routine_home(db, late_routine), Some(into), "{patches}");
-            assert_eq!(read_task_t(e, db, kept).title, "edited on B");
-            nothing_lives_in_a_deleted_stream(db);
-        }
-        converged(&p);
-        // The next write of the late task seals it under the stream it reads
-        // as being in.
-        update(
-            &p.eb,
+    let late_routine =
+        p.eb.apply(
             &mut p.dbb,
-            late,
-            TaskPatch {
-                title: Some("filed late, renamed".into()),
-                ..Default::default()
-            },
-        );
-        assert_eq!(sealed_under(&p.dbb, late), *into.bytes());
+            Command::CreateRoutine(routine_draft(
+                old,
+                "FREQ=DAILY",
+                NOW,
+                RoutineCatchupPolicy::Skip,
+                Vec::new(),
+            )),
+        )
+        .unwrap()
+        .entity;
+    sync(&mut p);
+    for (e, db) in [(&p.ea, &p.dba), (&p.eb, &p.dbb)] {
+        assert_eq!(home(db, kept), Some(into));
+        assert_eq!(home(db, late), Some(into));
+        assert_eq!(block_home(db, late_block), Some(into));
+        assert_eq!(routine_home(db, late_routine), Some(into));
+        assert_eq!(read_task_t(e, db, kept).title, "edited on B");
+        nothing_lives_in_a_deleted_stream(db);
     }
+    converged(&p);
+    // The next write of the late task seals it under the stream it reads
+    // as being in.
+    update(
+        &p.eb,
+        &mut p.dbb,
+        late,
+        TaskPatch {
+            title: Some("filed late, renamed".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(sealed_under(&p.dbb, late), *into.bytes());
 }
 
 /// Two streams each deleted into the other, on two devices, resolve to no
@@ -722,7 +710,7 @@ fn a_task_written_into_a_deleted_stream_on_another_device_reads_as_rehomed() {
 /// detach at its end sends it to no stream.
 #[test]
 fn rehoming_chains_resolve_and_a_cycle_resolves_to_no_stream() {
-    let mut p = pair_in(true);
+    let mut p = pair_in();
     let s1 = stream(&p.ea, &mut p.dba, "one");
     let s2 = stream(&p.ea, &mut p.dba, "two");
     let s3 = stream(&p.ea, &mut p.dba, "three");
@@ -789,7 +777,7 @@ fn routine_occurrences_land_where_their_stream_was_rehomed() {
 /// as having none: a deletion promotes every child, late ones included.
 #[test]
 fn a_child_nested_under_a_deleted_stream_on_another_device_reads_as_top_level() {
-    let mut p = pair_in(true);
+    let mut p = pair_in();
     let parent = stream(&p.ea, &mut p.dba, "parent");
     sync(&mut p);
     delete(&p.ea, &mut p.dba, parent, Disposition::Detach);
@@ -1034,11 +1022,10 @@ proptest! {
     /// (ADR-0046 §Consequences).
     #[test]
     fn no_live_entity_reads_as_in_a_deleted_stream(
-        patches in any::<bool>(),
         steps in proptest::collection::vec(step(), 1..24),
     ) {
         begin_case();
-        let mut p = pair_in(patches);
+        let mut p = pair_in();
         let mut streams: Vec<EntityRef> = Vec::new();
         let mut tasks: Vec<EntityRef> = Vec::new();
         for (i, s) in steps.into_iter().enumerate() {
@@ -1107,9 +1094,9 @@ fn a_pre_0017_inbox_op_lands_in_the_inbox_not_the_vault_meta_stream() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let res = ea

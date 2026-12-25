@@ -88,6 +88,29 @@ const fn sealing_as_a_peer() -> bool {
     false
 }
 
+/// Whether `conn`'s vault is one a test writes as a build before
+/// `core.field_ops` did (`tests::support::write_full_state`): its commands log
+/// the full-state op they build, unrewritten, and require nothing. No build
+/// writes such an op any more, and the fold still reads the ones a log holds,
+/// so this is how a test makes that log. Test only.
+#[cfg(test)]
+pub(super) fn writes_full_state(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_temp_master WHERE name = 'writes_full_state')",
+        [],
+        |r| r.get(0),
+    )
+}
+
+#[cfg(not(test))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the signature is the test build's, which reads the vault"
+)]
+pub(super) const fn writes_full_state(_: &Connection) -> rusqlite::Result<bool> {
+    Ok(false)
+}
+
 /// The vault's required feature ids, sorted.
 fn required_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare("SELECT feature FROM vault_required_features ORDER BY feature")?;
@@ -441,9 +464,7 @@ impl Engine {
             let hlc = self.hlc.peek();
             record_device_features(tx, &device, &ids, hlc, now_ms)
         })?;
-        // After the commit, like `core.chain.digest_published`: an op kind a
-        // build older than parking (#320) cannot read, and the cross-version
-        // harness reads this event to attribute that build's corruption log.
+        // After the commit, like `core.chain.digest_published`.
         tracing::debug!(
             ev = "core.feature.advertised",
             "advertised the features this build supports"

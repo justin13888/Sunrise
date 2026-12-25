@@ -365,7 +365,7 @@ fn promote_to_stream_rejects_either_id_of_the_wrong_kind() {
 #[test]
 fn context_ops_seal_their_own_inner_op_variants() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let create = e
         .apply(
@@ -423,7 +423,7 @@ fn remote_context_create_and_delete_converge() {
         .unwrap()
         .entity;
 
-    let create_env = env_for_kind(&dba, ctx.bytes(), "context.create");
+    let create_env = env_for_kind(&dba, ctx.bytes(), "context.patch");
     assert!(matches!(
         eb.apply_remote(&mut dbb, &create_env).unwrap(),
         Some(DomainEvent::Created(r)) if r == ctx
@@ -451,7 +451,7 @@ fn remote_context_create_and_delete_converge() {
         },
     )
     .unwrap();
-    let upd_env = env_for_kind(&dba, ctx.bytes(), "context.update");
+    let upd_env = env_for_kind(&dba, ctx.bytes(), "context.patch");
     assert!(matches!(
         eb.apply_remote(&mut dbb, &upd_env).unwrap(),
         Some(DomainEvent::Updated(r)) if r == ctx
@@ -461,7 +461,7 @@ fn remote_context_create_and_delete_converge() {
     // A deletes it: B must both drop the context AND strip it from the task.
     set_clock(&ca, T0 + 2_000);
     ea.apply(&mut dba, Command::DeleteContext(ctx)).unwrap();
-    let del_env = env_for_kind(&dba, ctx.bytes(), "context.delete");
+    let del_env = env_for_kind(&dba, ctx.bytes(), "context.patch");
     assert!(matches!(
         eb.apply_remote(&mut dbb, &del_env).unwrap(),
         Some(DomainEvent::Deleted(r)) if r == ctx
@@ -494,9 +494,9 @@ fn a_context_delete_that_overtakes_its_create_still_lands_as_a_tombstone() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb);
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let ctx = new_context(&ea, &mut dba, "errands");
@@ -546,7 +546,7 @@ fn concurrent_context_renames_converge_to_one_name() {
     trust(&ea, &mut dba, &eb);
 
     let ctx = new_context(&ea, &mut dba, "errands");
-    let create_env = env_for_kind(&dba, ctx.bytes(), "context.create");
+    let create_env = env_for_kind(&dba, ctx.bytes(), "context.patch");
     eb.apply_remote(&mut dbb, &create_env).unwrap();
 
     set_clock(&ca, T0 + 5_000);
@@ -561,8 +561,8 @@ fn concurrent_context_renames_converge_to_one_name() {
     ea.apply(&mut dba, rename("from A")).unwrap();
     eb.apply(&mut dbb, rename("from B")).unwrap();
 
-    let a_env = env_for_kind(&dba, ctx.bytes(), "context.update");
-    let b_env = env_for_kind(&dbb, ctx.bytes(), "context.update");
+    let a_env = env_for_kind(&dba, ctx.bytes(), "context.patch");
+    let b_env = env_for_kind(&dbb, ctx.bytes(), "context.patch");
     eb.apply_remote(&mut dbb, &a_env).unwrap();
     ea.apply_remote(&mut dba, &b_env).unwrap();
 

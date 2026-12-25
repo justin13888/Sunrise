@@ -102,13 +102,12 @@ fn a_deleted_task_is_not_resurrected() {
 #[test]
 fn the_completion_is_an_ordinary_task_update_op() {
     let mut db = db();
-    legacy_peer(&db);
     let e = engine();
     let task = new_task(&e, &mut db, "Write the report");
     let session = open_session(&e, &mut db, task);
     end_session(&e, &mut db, session, true);
-    let env = env_for_kind(&db, task.bytes(), "task.update");
-    assert!(!env.is_empty(), "a task.update op was emitted");
+    let env = env_for_kind(&db, task.bytes(), "task.patch");
+    assert!(!env.is_empty(), "a task.patch op was emitted");
 }
 
 /// Convergence: the completion is derived ONCE, on the originating device.
@@ -121,9 +120,9 @@ fn a_replica_does_not_re_derive_the_completion_from_the_focus_op() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca);
     let eb = engine_seeded(ROOT, [2u8; 32], cb);
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let task = new_task(&ea, &mut dba, "Write the report");
@@ -171,13 +170,11 @@ fn completing_a_routine_occurrence_through_focus_advances_the_streak() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb.clone());
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let (rid, occ) = seed_routine(&ea, &mut dba);
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.create"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
     eb.apply_remote(&mut dbb, &create_env_for(&dba, occ[0].0.bytes()))
         .unwrap();
@@ -193,10 +190,10 @@ fn completing_a_routine_occurrence_through_focus_advances_the_streak() {
 
     eb.apply_remote(
         &mut dbb,
-        &env_for_kind(&dba, occ[0].0.bytes(), "task.update"),
+        &env_for_kind(&dba, occ[0].0.bytes(), "task.patch"),
     )
     .unwrap();
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.update"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
     assert_eq!(routine_of(&eb, &dbb, rid).streak_counter, 1);
     assert_eq!(

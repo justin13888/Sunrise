@@ -50,6 +50,15 @@ struct ParkedOpsModelTests {
         #expect(caption.contains("changes the format this device reads"))
     }
 
+    /// The reason the receive path parks a newer schema's op this build cannot
+    /// read under (`ParkReason::NewerSchema`) is worded, not shown raw.
+    @Test
+    func anOpOfANewerSchemaIsWorded() {
+        let rows = [ParkedReasonCount(reason: "newer_schema", count: 1)].map(ParkedOpsModel.row)
+
+        #expect(rows.map(\.label) == ["Written in a newer format"])
+    }
+
     /// The reason the receive path parks an op nested past
     /// `sunrise_cbor::MAX_DOC_DEPTH` under (`ParkReason::TooDeep`) is worded,
     /// not shown raw.

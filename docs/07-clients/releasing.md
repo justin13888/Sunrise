@@ -54,6 +54,12 @@ git tag -a core-v0.2.0 -m "Sunrise core 0.2.0"
 git push origin core-v0.2.0
 ```
 
+A core release is finished once its commit is a baseline: add the tagged commit
+to the `cross-version` matrix in `.github/workflows/ci.yml`, so every later merge
+is tested against the build people now run
+([ADR-0083](../11-adr/0083-one-write-format.md) §2). Drop none of the older
+entries.
+
 To cut an app release, bump the root `package.json` **and every copy of it** —
 each `apps/*/package.json` and `packages/*/package.json` `version`, and
 `MARKETING_VERSION` in `apps/apple/project.yml` — merge, then tag

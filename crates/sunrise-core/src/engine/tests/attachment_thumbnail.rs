@@ -95,7 +95,7 @@ fn a_thumbnail_is_dropped_while_a_paired_device_lacks_the_feature() {
         .entity;
     let a = read_attachment(dba.conn(), att.bytes()).unwrap().unwrap();
     assert!(!a.uses_thumbnail_feature(), "got {a:?}");
-    assert!(required(&dba).is_empty());
+    assert_eq!(required(&dba), [crate::feature::FIELD_OPS_FEATURE]);
 
     // Once the other device advertises the feature, the next one keeps it.
     let inner = InnerOp::DeviceFeatures(DeviceFeaturesPayload {

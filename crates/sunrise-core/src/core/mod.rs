@@ -371,6 +371,9 @@ impl Core {
         // build (ADR-0045 §7). After `publish_device_cert`, so a peer that
         // learns this device from its cert can attribute the op.
         engine.advertise_features(&mut db)?;
+        // Every vault requires `core.field_ops`, from the open that creates
+        // it (ADR-0083): one op, and nothing on any later open.
+        engine.require_field_ops_at_open(&mut db)?;
         // Generation timing (recurrence-engine.md): materialize routines on
         // every app launch, using the injected clock so this stays deterministic.
         //
@@ -617,37 +620,6 @@ impl Core {
         Ok(self.engine.missing_features(&db)?)
     }
 
-    /// Make the vault require `core.field_ops` (ADR-0065 §7), from which
-    /// every command on every device writes `Patch` and nothing else. Returns
-    /// the ids this added: empty when the vault already required it.
-    ///
-    /// A command does this by itself, before its first write, once every
-    /// paired device has advertised the feature. This is the path for the
-    /// rest: unless `confirmed`, it refuses with
-    /// [`EngineError::FeatureUnsupportedByDevices`] naming the devices that
-    /// have not said they support it; the client asks the user ("Your iPhone
-    /// needs an update first: it will be read-only until it is updated") and
-    /// retries with `confirmed`. Those devices keep syncing and reading, and
-    /// refuse to edit (ADR-0045 §8).
-    ///
-    /// # Errors
-    /// [`CoreError::Closed`] after close; the refusal above; storage.
-    pub fn enable_field_ops(&self, confirmed: bool) -> Result<Vec<String>, CoreError> {
-        self.ensure_open()?;
-        let added = {
-            let mut db = self.db.lock();
-            self.engine.require_features(
-                &mut db,
-                &[crate::feature::FIELD_OPS_FEATURE],
-                confirmed,
-            )?
-        };
-        if !added.is_empty() && self.sync_shared.is_active() {
-            self.sync_shared.poke_submit();
-        }
-        Ok(added)
-    }
-
     /// The other non-revoked devices of the vault whose newest
     /// `DeviceFeatures` does not list feature `id`, including every device
     /// that never advertised one, sorted.
@@ -736,8 +708,12 @@ impl Core {
         if matches!(q, Query::SyncStatus) {
             // Outbox depth is DB truth (accurate offline and online); the live
             // session fields come from the driver's `SyncShared`.
+            let (mut needs_update, other_gaps) = self.sync_shared.gap_fields();
             let outbox_pending = {
                 let db = self.db.lock();
+                for stream in &mut needs_update {
+                    stream.name = snapshot::stream_name(&db, stream)?;
+                }
                 let n = sunrise_storage::Outbox::pending_count(&db).unwrap_or(0);
                 u32::try_from(n).unwrap_or(u32::MAX)
             };
@@ -750,6 +726,8 @@ impl Core {
                 last_sync_ms,
                 replay_applied,
                 replay_remaining,
+                needs_update,
+                other_gaps,
             }));
         }
         let db = self.db.lock();

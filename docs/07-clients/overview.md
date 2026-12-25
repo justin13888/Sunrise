@@ -145,7 +145,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `views` | array of `{id, name, view, spec, query, contexts, context_ids, streams, sort, sort_order}`: the vault's saved views (#341), `spec` the one-line summary, `query` the filter's free text, `contexts` the contexts' current names (with any name an import could not resolve) and `context_ids` their ids |
 | `prefs`, `prefs get <key>` | array of / one `{key, value, source, scope}`, `value` in the spelling `prefs set` reads |
 | `tz` | `{zone, source, zone_unknown}` |
-| `sync status` | `{badge, pending, known_incomplete}`, `badge` one of `synced`, `sending`, `catching_up`, `offline`, `changes_missing`, `stopped` (the client layer's `sync_status::sync_badge`) |
+| `sync status` | `{badge, pending, known_incomplete, needs_update}`, `badge` one of `synced`, `sending`, `catching_up`, `offline`, `changes_missing`, `update_needed`, `stopped` (the client layer's `sync_status::status_badge`); `needs_update` lists the streams whose changes a newer version wrote, each `{stream, name, shared}` |
 | `conflicts [list] [<id>] [--all]` | array of `{entity, field, class, winner, losers, edited_while_deleted, cycle}`: `class` one of `tracked`, `state`, `tombstone`, `dependency_cycle`, and with `--all` `quiet` or `merge`; for `dependency_cycle` (a `blocked_by` edge or a `parent_id` the cycle rule sets aside), `winner` is that edge's own write and `cycle` the loop it would close, as ids from `entity` back to `entity`, empty for every other class; `winner` and each of `losers` a write `{version, device, origin, at_ms, value}`, `origin` `user` or `generated`, `value` the written value as JSON (`null` for a write that left the field unset); `edited_while_deleted` an array of `{version, device, fields}`. Empty when nothing is in conflict |
 
 `pair join` and `pair add` wait on the other device, so with `--json` each
@@ -181,11 +181,9 @@ as the writing device's first eight hex digits and its `seq`
 spelling; `--value <v>` on a new value, read as JSON when it parses as JSON
 and as plain text otherwise, so `--value 'Renew passport'` and `--value 3`
 both need no quoting and `--value '"3"'` is the text. `sunrise restore <id>`
-undeletes a task, stream, context, routine or block. In a vault that
-requires `core.field_ops` both write one `Patch` of the one field naming
-every head of the entity, which settles that field alone (ADR-0065 §4); in
-one still in legacy mode, a full-state op, which settles every field of the
-entity on the values this device shows (ADR-0065 D4, D9, D11).
+undeletes a task, stream, context, routine or block. Both write one
+`Patch` of the one field naming every head of the entity, which settles that
+field alone (ADR-0065 §4).
 
 ### Pairing
 

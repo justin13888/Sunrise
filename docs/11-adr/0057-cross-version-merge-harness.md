@@ -4,6 +4,10 @@
 
 **Built by** [#326](https://github.com/justin13888/Sunrise/issues/326).
 
+**Amended by** [ADR-0083](./0083-one-write-format.md) §2: the floor of §6 is
+`core-v0.2.0`, and no older build is in the matrix. The gaps §5 describes against
+the old floor left with it.
+
 **Tests** the invariant [ADR-0042](./0042-v0-forever.md) §2 states and
 [ADR-0045](./0045-schema-identity-and-feature-gating.md) designs for: merging a
 vault across client versions never breaks and never loses data. The rules it
@@ -63,12 +67,12 @@ own protocol.
 
 ### 3. The newer build's vocabulary is sealed by the harness, as a real device
 
-Relative to the floor (§6), `HEAD` adds no field, enum value or op kind: both
-are at `DOC_SCHEMA_V` 6. Relative to itself it adds nothing. So the harness
-writes what a newer build would:
-an unknown top-level field, an unknown enum value, an unknown `SunriseTime` kind
-inside `due_at`, and an unknown op kind (`cross_version/future.rs`). Each is a
-`HEAD` `Task` with that one thing added, sealed with `seal_envelope` as device
+Relative to itself `HEAD` adds nothing, and relative to the floor (§6) nothing a
+task carries. So the harness writes what a newer build would: an unknown
+top-level field, an unknown enum value, an unknown `SunriseTime` kind inside
+`due_at`, an unknown op kind, and an op of a newer schema whose payload does not
+decode (`cross_version/future.rs`). Each of the first three is
+a `HEAD` `Task` with that one thing added, sealed with `seal_envelope` as device
 C, which `HEAD` pairs to B and which therefore holds a real cert and the Inbox
 key. The harness owns C's Inbox sequence, so C's own core is shut down once
 setup has synced the account: a live `HEAD` core publishes a `StreamDigest`
@@ -94,13 +98,14 @@ acceptable. This is the property's own rule: every field a writer set is present
 unless a later concurrent write to that field won.
 
 The same property runs `HEAD` against `HEAD` in the ordinary suite. That run may
-show only `HEAD`'s own known gap, so a model that disagreed with `HEAD` would
+show no violation, so a model that disagreed with `HEAD` would
 fail every pull request.
 
 ### 5. Known violations are expected failures, each naming its issue
 
-`cross_version/gaps.rs` lists every known violation: its issue, the runs it
-applies to (every run, or named baselines), and one line on what goes wrong.
+`cross_version/gaps.rs` lists every known violation: its issue, the
+baselines it applies to, one line on what goes wrong, and which violations it
+explains.
 The classifier attributes each violation to one issue. A violation the table
 expects is reported and passes. Any other violation fails the property. Each
 entry also has a fixed scenario that must still produce it, so an entry fails
@@ -121,44 +126,24 @@ A violation is any of these, on either side unless it names one
   `Live` at the end.
 - A replica never materializes a task, or a field is lost (§4).
 
-The classifier can explain three of these: a refusal as corruption on the
-baseline, a corruption the baseline logs after a `HEAD` write carried a newer
-value it kept or after a `HEAD` core wrote an op kind of `HEAD`'s own, and a
-lost field. `HEAD` writes two such kinds: a `StreamDigest`
-([ADR-0043](./0043-commit-tree.md) §5, logged as
-`core.chain.digest_published`) on its anti-entropy tick, and a
-`DeviceFeatures` ([ADR-0045](./0045-schema-identity-and-feature-gating.md) §7,
-logged as `core.feature.advertised`) when it opens a vault, so every run has
-the second whether or not it lasts long enough for the first. A baseline that
-predates parking drops both as corruption, which is #320 and nothing more:
-ADR-0045 §7 has every device advertise, and an older build that cannot park
-is what §4 exists to replace, not a reason to withhold the op. Every other violation has
-no gap that can excuse it, so it always fails the property: a refusal the
-sync driver does not count as corruption, a refusal on `HEAD`, a logged warning or error, a failed
-command, a stopped replica, a refused upgrade.
+An entry explains a violation by its shape: who showed it, on which baseline,
+after which write. Every other violation always fails the property.
 
 A fix at `HEAD` does not remove an entry scoped to an older baseline. A build
 that has shipped never changes. Its entry goes when the matrix moves past it.
 
-### 6. The baselines are the builds the invariant binds: the ADR-0042 floor and later
+### 6. The baselines are the builds the invariant binds: the floor and later
 
-ADR-0042 withdrew the pre-release licence to ship a change an older build cannot
-read. The first build it binds is the merge of #371, `d9566ade`. The CI matrix
-is pinned commits at or after it. Today the only entry is the floor itself, and
-it predates the fixes for #320, #321 and #322.
+The floor is `core-v0.2.0`, `9b89787c39245e858aeb018a80ed92c88171f7e9`, the
+oldest build that is supported ([ADR-0083](./0083-one-write-format.md) §2). It
+was `d9566ade`, the merge of #371 that withdrew the pre-release licence to ship a
+change an older build cannot read, until that record moved it: nobody runs a
+build that old, and `core-v0.2.0` is the first one that parks what it cannot read
+and merges by field.
 
-`v0.1.0-rc.1`, the only release tag, is excluded. It predates three
-`CRYPTO_SUITE_V` bumps that the withdrawn licence allowed (`version.rs`, 3 to
-5). One of them splits the AAD of the wrapped identity, so `HEAD` refuses an
-rc.1 vault at open: the harness reports
-`UpgradeRefused { who: B, error: "Keychain(VaultRootMismatch)" }` before any op
-is exchanged. A run against rc.1 can never get past setup. It would measure
-breaks the record already licenses, not the invariant. The same holds for every
-older tag.
-
-A release cut at or after the floor joins the matrix. If the driver does not
-compile against its API, the pull request that adds the release changes the
-driver.
+The CI matrix is the floor and every core release (`core-v*`) after it, as pinned
+commits. A release joins the matrix as the last step of releasing it. If the driver
+does not compile against its API, that change changes the driver.
 
 ### 7. The baseline half runs off the pull-request path
 
@@ -183,14 +168,15 @@ uploaded when the job fails.
   for each baseline's version of it, and testing that copy instead of the relay
   both builds actually talk to. Newer-build ops already reach each side in any
   order through `apply_remote`.
-- **`v0.1.0-rc.1` as the baseline.** Rejected in §6.
+- **`v0.1.0-rc.1` as the baseline.** Rejected: it predates three `CRYPTO_SUITE_V`
+  bumps, so `HEAD` refuses its vault at open and no run gets past setup.
 
 ## Consequences
 
 - The invariant is asserted on every merge to master, against the oldest build
   it binds, and its control on every pull request.
 - Adding a field, an enum variant or an op kind now comes with a harness case
-  (`schema-versioning.md` §Adding a field, step 6). The four shapes in
+  (`schema-versioning.md` §Adding a field, step 6). The shapes in
   `FutureWrite` are where such a case goes.
 - An expected failure cannot outlive its defect, and an unexpected one cannot
   pass.
@@ -203,5 +189,3 @@ uploaded when the job fails.
 - The relay's own wire protocol changing in a way an older client cannot speak.
   The harness would report it as the baseline no longer syncing. ADR-0009's
   N/N−1 rule is what decides whether that is allowed.
-- Per-field merge (#319) landing. The model's reference already is per-field,
-  and #319's entry leaves the table.

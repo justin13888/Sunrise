@@ -451,22 +451,29 @@ pub(super) fn reminders(
     }
 }
 
-/// Pair `db` with a device that never advertised a feature (ADR-0045
-/// §7), as an older build is: the vault then never requires
-/// `core.field_ops`, and its commands write the full-state ops of
-/// clarification D9 (ADR-0065 §7's legacy mode).
-pub(super) fn legacy_peer(db: &Db) {
+/// Have `db`'s commands log the full-state ops a build before
+/// `core.field_ops` wrote (`features::writes_full_state`), for a test of how
+/// the fold reads them. The vault requires nothing.
+pub(super) fn write_full_state(db: &Db) {
     db.conn()
-            .execute(
-                "INSERT OR IGNORE INTO devices (device_id, cert_blob, nickname, platform, created_at_ms)
-                 VALUES (?, x'00', 'older build', 'ios', 0)",
-                [&LEGACY_PEER[..]],
-            )
-            .unwrap();
+        .execute_batch("CREATE TEMP TABLE writes_full_state (x)")
+        .unwrap();
 }
 
-/// The device id [`legacy_peer`] pairs.
-pub(super) const LEGACY_PEER: [u8; 16] = [0xEE; 16];
+/// Pair `db` with a device that never advertised a feature (ADR-0045 §7): a
+/// feature `Engine::require_if_unanimous` gates is then refused.
+pub(super) fn featureless_peer(db: &Db) {
+    db.conn()
+        .execute(
+            "INSERT OR IGNORE INTO devices (device_id, cert_blob, nickname, platform, created_at_ms)
+             VALUES (?, x'00', 'featureless', 'ios', 0)",
+            [&FEATURELESS_PEER[..]],
+        )
+        .unwrap();
+}
+
+/// The device id [`featureless_peer`] pairs.
+pub(super) const FEATURELESS_PEER: [u8; 16] = [0xEE; 16];
 
 /// This build's registry without `stream.civil_times`: a build from before
 /// #788.
@@ -631,14 +638,15 @@ pub(super) fn env_bytes(db: &Db, op_id: &[u8; 16]) -> Vec<u8> {
     OpLog::get_envelope(db, op_id).unwrap().unwrap()
 }
 
-/// Sealed envelope of the most recent `task.create` op targeting `target`.
+/// Sealed envelope of the op that created the task `target`: the `task.patch`
+/// a command writes, or the `task.create` of an older build.
 pub(super) fn create_env_for(db: &Db, target: &[u8; 16]) -> Vec<u8> {
     let op_id: Vec<u8> = db
         .conn()
         .query_row(
             "SELECT op_id FROM ops
-                     WHERE target_id = ? AND inner_kind = 'task.create'
-                     ORDER BY rowid DESC LIMIT 1",
+                     WHERE target_id = ? AND inner_kind IN ('task.create', 'task.patch')
+                     ORDER BY rowid ASC LIMIT 1",
             params![&target[..]],
             |r| r.get(0),
         )
@@ -912,14 +920,14 @@ pub(super) fn env_for_kind(db: &Db, target: &[u8; 16], kind: &str) -> Vec<u8> {
     env_bytes(db, &a)
 }
 
-/// Every `task.update` envelope this vault holds for `target`, oldest
-/// first.
+/// Every envelope this vault holds that edited the task `target`, its create
+/// left out, oldest first.
 pub(super) fn update_envs_for(db: &Db, target: &[u8; 16]) -> Vec<Vec<u8>> {
     let ids: Vec<[u8; 16]> = db
         .conn()
         .prepare(
             "SELECT op_id FROM ops
-                     WHERE target_id = ? AND inner_kind = 'task.update'
+                     WHERE target_id = ? AND inner_kind IN ('task.update', 'task.patch')
                      ORDER BY rowid",
         )
         .unwrap()
@@ -932,7 +940,11 @@ pub(super) fn update_envs_for(db: &Db, target: &[u8; 16]) -> Vec<Vec<u8>> {
             a
         })
         .collect();
-    ids.iter().map(|id| env_bytes(db, id)).collect()
+    let create = create_env_for(db, target);
+    ids.iter()
+        .map(|id| env_bytes(db, id))
+        .filter(|env| *env != create)
+        .collect()
 }
 
 /// The HLC stamp on a materialized task row.
@@ -1380,7 +1392,7 @@ pub(super) fn seed_routine(e: &Engine, db: &mut Db) -> (EntityRef, Vec<(EntityRe
 pub(super) fn routine_op_count(db: &Db) -> i64 {
     db.conn()
         .query_row(
-            "SELECT COUNT(*) FROM ops WHERE inner_kind = 'routine.update'",
+            "SELECT COUNT(*) FROM ops WHERE inner_kind IN ('routine.update', 'routine.patch')",
             [],
             |r| r.get(0),
         )

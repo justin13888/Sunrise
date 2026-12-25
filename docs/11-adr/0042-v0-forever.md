@@ -10,6 +10,9 @@ v1", "SHOULD for v1", "v1 if feasible, otherwise v1.x", "post-v1" and
 "deferred" in them is read from here on as a **rank on the roadmap**
 ([`../roadmap.md`](../roadmap.md)), not as membership of a release.
 
+**Amended by** [ADR-0083](./0083-one-write-format.md) §2: the oldest build the
+invariant binds is `core-v0.2.0`.
+
 **Redefines** the `proposed` document status in
 [`../README.md`](../README.md) §Conventions.
 

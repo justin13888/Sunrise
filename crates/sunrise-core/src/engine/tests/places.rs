@@ -247,7 +247,7 @@ fn writes_are_patches_and_require_the_feature() {
 fn a_place_waits_for_every_device_to_support_it() {
     let mut db = db();
     let e = engine();
-    legacy_peer(&db);
+    featureless_peer(&db);
     let ops = op_count(&db);
     let err = e
         .apply(&mut db, Command::CreatePlace(draft("Gym")))

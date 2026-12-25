@@ -32,7 +32,7 @@ import unittest
 GATE = pathlib.Path(__file__).resolve().parent / "apply-refusal-gate.py"
 
 SIG = (
-    "fn apply_control_op(&self, tx: &Transaction<'_>, inner: &InnerOp)"
+    "fn try_control_op(&self, tx: &Transaction<'_>, inner: &InnerOp)"
     " -> rusqlite::Result<Vec<([u8; 16], u32)>> {\n"
 )
 CLEAN_CONTROL = SIG + (
@@ -218,8 +218,8 @@ class GateCase(unittest.TestCase):
     # --- It refuses to read nothing ---
 
     def test_a_renamed_span_is_not_a_pass(self):
-        self.write("sync.rs", CLEAN_CONTROL.replace("fn apply_control_op", "fn apply_control"))
-        self.assert_flags("no single `fn apply_control_op`")
+        self.write("sync.rs", CLEAN_CONTROL.replace("fn try_control_op", "fn try_control"))
+        self.assert_flags("no single `fn try_control_op`")
 
     def test_a_missing_file_is_not_a_pass(self):
         (self.engine / "lww.rs").unlink()

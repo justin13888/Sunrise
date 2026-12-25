@@ -834,12 +834,10 @@ jobs:
   # on `gh workflow run ci.yml --ref <branch>`. A change to what a baseline can
   # read is caught on the merge that makes it.
   #
-  # The matrix is every baseline the invariant binds. A build older than the
-  # ADR-0042 floor is outside it: `v0.1.0-rc.1` predates three CRYPTO_SUITE_V
-  # bumps that ADR-0042's withdrawn licence allowed, and `HEAD` does not open
-  # a vault it wrote at all. A core release (`core-v*`, ADR-0064) cut at or
-  # after the floor joins the matrix, with whatever change to the driver its
-  # API needs.
+  # The matrix is every baseline the invariant binds: `core-v0.2.0`, the
+  # oldest supported build (ADR-0083 §2), and each core release (`core-v*`,
+  # ADR-0064) after it. A release joins as its last step, with
+  # whatever change to the driver its API needs.
   cross-version:
     name: Cross-version merge (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -855,11 +853,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: ADR-0042 floor
-            # The merge of #371. Keep in step with `FLOOR` in
+          - name: core-v0.2.0
+            # The commit the tag names. Keep in step with `FLOOR` in
             # crates/sunrise-e2e/src/cross_version/gaps.rs, which scopes the
             # expected failures to it.
-            ref: d9566ade714bf49714ea1b034625a5b6a1792984
+            ref: 9b89787c39245e858aeb018a80ed92c88171f7e9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
