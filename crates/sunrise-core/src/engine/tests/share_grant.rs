@@ -460,7 +460,7 @@ fn the_fold_believes_only_a_grant_the_account_signed_to_a_person() {
             &ada.dh.public_bytes(),
             &key,
             &metadata,
-            &mut rand::rngs::OsRng,
+            &mut rand_core::UnwrapErr(rand::rngs::SysRng),
         )
         .unwrap()
         .encode()
@@ -562,7 +562,7 @@ fn grant_op(
         &to.dh.public_bytes(),
         key,
         &metadata,
-        &mut rand::rngs::OsRng,
+        &mut rand_core::UnwrapErr(rand::rngs::SysRng),
     )
     .unwrap()
     .encode()

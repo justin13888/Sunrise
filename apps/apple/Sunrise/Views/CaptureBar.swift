@@ -13,7 +13,9 @@ struct CaptureBar: View {
     /// would be private to this view, which is exactly the thing a shortcut
     /// needs to reach.
     var focus: FocusState<PaneFocus?>.Binding
-    let commit: (TaskDraftIn) async -> Void
+    /// Save a parsed line, and answer whether it was saved. One that was not
+    /// goes back in the field.
+    let commit: (TaskDraftIn) async -> Bool
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -80,6 +82,12 @@ struct CaptureBar: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+            if let failure = model.failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("capture.failure")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)
@@ -110,9 +118,9 @@ struct CaptureBar: View {
     }
 
     private func submit() {
-        guard let draft = model.takeDraft() else { return }
+        guard let line = model.takeLine() else { return }
         Task {
-            await commit(draft)
+            await model.send(line, to: commit)
             focus.wrappedValue = .capture
         }
     }

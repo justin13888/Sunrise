@@ -18,7 +18,6 @@ struct QuickCaptureView: View {
 
     @FocusState private var focused: Bool
     @State private var confirmation: String?
-    @State private var failure: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -59,7 +58,7 @@ struct QuickCaptureView: View {
             // Not dismissed on a timer, unlike the confirmation above: this
             // one asks the user to do something — the line it names is back in
             // the field, waiting to be sent again.
-            if let failure {
+            if let failure = model.failure {
                 Label(failure, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -133,27 +132,28 @@ struct QuickCaptureView: View {
     /// Commit and stay open, so a burst of three thoughts is three lines rather
     /// than three trips to the hotkey. Escape closes it.
     ///
-    /// `takeDraft()` clears the field, which is right when the write lands and
-    /// wrong when it does not — so the typed line is kept here and put back on
-    /// a failure. The user's words are the one thing this surface may not lose.
+    /// A line that could not be saved is back in the field, with the reason
+    /// under it: ``CaptureModel/send(_:to:)``.
     private func submit() {
-        let typed = model.text
-        guard let draft = model.takeDraft() else { return }
-        let title = draft.title
+        guard let line = model.takeLine() else { return }
+        confirmation = nil
         _Concurrency.Task {
-            do {
-                try await commit(draft)
-                failure = nil
-                confirmation = L10n.Capture.captured(title: title)
-                focused = true
-                try? await _Concurrency.Task.sleep(for: .seconds(2))
-                if confirmation?.contains(title) == true { confirmation = nil }
-            } catch {
-                confirmation = nil
-                model.text = typed
-                failure = L10n.Capture.notSaved(reason: error.localizedDescription)
-                focused = true
+            var title: String?
+            await model.send(line) { draft in
+                do {
+                    try await commit(draft)
+                    title = draft.title
+                    return true
+                } catch {
+                    model.fail(error)
+                    return false
+                }
             }
+            focused = true
+            guard let title else { return }
+            confirmation = L10n.Capture.captured(title: title)
+            try? await _Concurrency.Task.sleep(for: .seconds(2))
+            if confirmation?.contains(title) == true { confirmation = nil }
         }
     }
 

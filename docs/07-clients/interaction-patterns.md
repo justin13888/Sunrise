@@ -99,6 +99,9 @@ they cannot honour.
 
 - `Cmd+Z`, or `u` when vim mode is on. Implemented by `sunrise-client-core::undo`, which builds the **inverse command** from the rows the client is holding — undo is a new write that converges, not a rollback.
 - **Undoable**: any user-initiated CRUD on entities; explicit user actions in views.
+- A row's complete, reopen, defer, schedule, move, edit and delete are each one step, named after the task. The same action on a selection is one `Command::BulkTasks`: every row changes or none does, and one undo takes all of it back (`crates/sunrise-client-core/src/task_change.rs#TaskChange`).
+- Undoing a reopen gives the task back the ending it had: done, with the time it was completed, or cancelled, with its reason.
+- An action that changes nothing (a move to the stream a task is in) succeeds and is not a step, so undo and redo stand as they were. An undo takes one step: when another device has already reversed it, it changes nothing and the step before it stays.
 - **Not undoable**: sync receipts (other-device ops), background routine generation, server-initiated ops.
 - Time-bound: undo within 5 min is one-tap. > 5 min: confirmation modal `"Undo this change from <Nm ago>?"`.
 - Per-device undo stack, 64 entries; not synced.

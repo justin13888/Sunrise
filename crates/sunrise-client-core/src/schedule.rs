@@ -93,9 +93,8 @@ pub fn defer_command(
 ///
 /// An hour is a real duration, so [`SnoozeSpan::OneHour`] is the instant an
 /// hour on. Tomorrow and next week are dates: [`deferred_to`] by one day and
-/// by seven, keeping the plan's kind. [`sunrise_domain::snooze_target`] is the
-/// same arithmetic for a caller that needs a moment rather than a value to
-/// store.
+/// by seven, keeping the plan's kind. A caller that needs a moment, to post a
+/// notification again, resolves the answer for no plan at all.
 ///
 /// # Errors
 /// What [`deferred_to`] raises.

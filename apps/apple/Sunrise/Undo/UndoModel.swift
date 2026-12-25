@@ -185,3 +185,25 @@ struct UndoJournal: Equatable, Sendable {
         }
     }
 }
+
+extension TaskChange {
+    /// What the Undo menu item calls this step.
+    func undoLabel(for tasks: [TaskItem]) -> String {
+        let (one, several) = labels
+        guard tasks.count == 1, let task = tasks.first else { return several(tasks.count) }
+        return one(task.title)
+    }
+
+    private var labels: (one: (String) -> String, several: (Int) -> String) {
+        typealias Strings = L10n.Undo
+        return switch self {
+        case .complete: (Strings.completeTask(title:), Strings.completeTasks(count:))
+        case .reopen: (Strings.reopenTask(title:), Strings.reopenTasks(count:))
+        case .deferBy, .snooze: (Strings.deferTask(title:), Strings.deferTasks(count:))
+        case .schedule: (Strings.scheduleTask(title:), Strings.scheduleTasks(count:))
+        case .move: (Strings.moveTask(title:), Strings.moveTasks(count:))
+        case .edit: (Strings.editTask(title:), Strings.editTasks(count:))
+        case .delete: (Strings.deleteTask(title:), Strings.deleteTasks(count:))
+        }
+    }
+}

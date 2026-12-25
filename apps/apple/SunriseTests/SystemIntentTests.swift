@@ -22,20 +22,36 @@ private struct VaultShut: Error {}
 struct SystemIntentTests {
     // MARK: - Defer
 
-    /// The target is the seam's civil computation, the one a reminder's
-    /// snooze buttons use, so the intent and the banner agree on "tomorrow".
+    /// The plan is the seam's civil computation from the one the task had, the
+    /// one a reminder's snooze buttons use: an all-day task put off to tomorrow
+    /// is planned for tomorrow, and not for some minute of it.
     @Test
-    func theTargetIsTheSnoozeButtonsOwn() {
-        let now: UInt64 = 1_760_000_000_000
+    func deferringKeepsTheKindOfThePlan() async throws {
+        let vault = try await TestVault()
         let zone = TimeZone(identifier: "Europe/London") ?? .gmt
-        for span in DeferSpan.allCases {
-            let expected = snoozeTargetMs(fromMs: now, span: span.snoozeSpan, tz: zone.identifier)
-            #expect(DeferTaskIntent.target(fromMs: now, span: span, timeZone: zone) == UInt64(expected))
+        let now = await vault.bridge.nowMs()
+        let today = try todayCaptureScheduledAt(nowMs: now, tz: zone.identifier)
+        let id = try await Surface.task("Water the plants", in: vault.bridge)
+        var edit = TaskEdit()
+        edit.setScheduledAt = today
+        _ = try await vault.bridge.submit(.updateTask(id: id, edit: edit))
+
+        let deferred = try await DeferTaskIntent.deferTask(
+            id, span: .tomorrow, in: vault.bridge, timeZone: zone
+        )
+
+        let tomorrow = try deferTimeValue(scheduledAt: today, days: 1, nowMs: now, tz: zone.identifier)
+        #expect(deferred.to == tomorrow)
+        #expect(try await Surface.read(id, in: vault.bridge).scheduledAt == tomorrow)
+        guard case .allDay = deferred.to else {
+            Issue.record("an all-day plan became \(deferred.to)")
+            return
         }
         #expect(
             DeferSpan.allCases.count == DeferSpan.caseDisplayRepresentations.count,
             "a case with no display name is a blank row in the Shortcuts picker"
         )
+        await vault.bridge.shutdown()
     }
 
     @Test
@@ -180,7 +196,7 @@ struct SystemIntentTests {
 /// itself — inside ``IntentPerformTests``, whose `.serialized` trait is what
 /// keeps every user of `IntentVault.override` from running at once.
 extension IntentPerformTests {
-    /// Run through `perform()`: the write is the same `DeferTask` the row's
+    /// Run through `perform()`: the write is the same `DeferTaskTo` the row's
     /// Defer menu sends, so the task gets the new date *and* its deferral count
     /// goes up.
     @Test
@@ -196,11 +212,8 @@ extension IntentPerformTests {
         let item = try await Surface.read(id, in: vault.bridge)
         let now = await vault.bridge.nowMs()
         #expect(item.deferredCount == 1)
-        guard case let .instant(at)? = item.scheduledAt else {
-            Issue.record("not deferred to an instant: \(String(describing: item.scheduledAt))")
-            return
-        }
-        #expect(at > Int64(now), "deferred into the future")
+        let plan = try #require(item.scheduledAt)
+        #expect(timeValueMs(value: plan, tz: TimeZone.current.identifier) > Int64(now), "into the future")
         await vault.bridge.shutdown()
     }
 

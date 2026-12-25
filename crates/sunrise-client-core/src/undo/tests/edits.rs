@@ -2,7 +2,7 @@
 //! completions, defers, deletes, triage, and the batches they come in.
 
 use super::creates::deletes;
-use super::patch_fields::{apply, day, touched};
+use super::patch_fields::{apply, day, touched, ENDING};
 use super::*;
 use crate::undo::inverse::delete_of;
 use sunrise_domain::{
@@ -330,27 +330,36 @@ fn completing_inverts_to_the_state_the_task_was_in() {
     }
 }
 
+/// Undoing a reopen returns the task to exactly the ending it had: when it was
+/// finished, or that it was dropped and why.
 #[test]
-fn restoring_a_finished_task_lands_on_todo_not_in_progress() {
-    // `Task.state` does not record how far along something was before it
-    // finished, so restoring `InProgress` would be inventing a claim.
-    // `Todo` is the honest reading: it is back on the list.
-    let mut t = task(1);
-    t.state = TaskState::Done;
-    let rows = rows_with(t);
-    let forward = Command::UpdateTask {
-        id: tid(1),
-        patch: TaskPatch {
-            state: Some(TaskState::InProgress),
-            ..TaskPatch::default()
-        },
-    };
-    let back = invert(&rows, &[forward]).expect("invertible");
-    match &back[..] {
-        [Command::UpdateTask { patch, .. }] => {
-            assert_eq!(patch.state, Some(TaskState::Todo));
+fn reopening_inverts_to_the_ending_the_task_had() {
+    for (state, completed_at, cancel_reason) in [
+        (TaskState::Done, Some(day(3)), None),
+        (
+            TaskState::Cancelled,
+            None,
+            Some("no longer needed".to_owned()),
+        ),
+    ] {
+        let mut t = task(1);
+        t.state = state;
+        t.completed_at = completed_at;
+        t.cancel_reason = cancel_reason;
+        let reopen = Command::UpdateTask {
+            id: tid(1),
+            patch: TaskPatch {
+                state: Some(TaskState::Todo),
+                ..TaskPatch::default()
+            },
+        };
+        match &invert(&rows_with(t.clone()), &[reopen]).expect("invertible")[..] {
+            [Command::UpdateTask { patch, .. }] => {
+                assert_eq!(touched(patch), ENDING);
+                assert_eq!(apply(&task(1), patch), t);
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
     }
 }
 
@@ -427,11 +436,11 @@ fn triage_inverse(
 }
 
 /// Checks that the inverse of `action` over each order of the two tasks
-/// unwinds them in reverse, writing `field` alone, and that applying it
+/// unwinds them in reverse, writing `fields` alone, and that applying it
 /// to each task after the action puts the task back.
 fn check_triage_inverse(
     action: &sunrise_domain::TriageAction,
-    field: &str,
+    fields: &[&str],
     after: fn(&Task) -> Task,
 ) {
     let rows = triage_rows();
@@ -444,7 +453,7 @@ fn check_triage_inverse(
             "{action:?} over {ids:?} unwinds in reverse"
         );
         for (id, patch) in &back {
-            assert_eq!(touched(patch), [field], "{action:?} on {id:?}");
+            assert_eq!(touched(patch), fields, "{action:?} on {id:?}");
             let held = rows.task(*id).expect("held");
             assert_eq!(
                 &apply(&after(held), patch),
@@ -461,7 +470,7 @@ fn a_triage_defer_inverts_to_each_tasks_own_plan() {
         &sunrise_domain::TriageAction::Defer {
             to: sunrise_domain::DeferTarget::NextFreeSlot,
         },
-        "planned_at",
+        &["planned_at"],
         |t| {
             let mut t = t.clone();
             // The deferral count is left out: the inverse keeps it, on
@@ -478,10 +487,11 @@ fn a_triage_already_done_inverts_to_each_tasks_own_state() {
         &sunrise_domain::TriageAction::AlreadyDone {
             completed_at: day(1),
         },
-        "state",
+        &ENDING,
         |t| {
             let mut t = t.clone();
             t.state = TaskState::Done;
+            t.completed_at = Some(day(1));
             t
         },
     );
@@ -493,10 +503,11 @@ fn a_triage_drop_inverts_to_each_tasks_own_state() {
         &sunrise_domain::TriageAction::Drop {
             reason: Some("no longer needed".into()),
         },
-        "state",
+        &ENDING,
         |t| {
             let mut t = t.clone();
             t.state = TaskState::Cancelled;
+            t.cancel_reason = Some("no longer needed".into());
             t
         },
     );
@@ -506,7 +517,7 @@ fn a_triage_drop_inverts_to_each_tasks_own_state() {
 fn a_triage_keep_inverts_to_each_tasks_own_acknowledgement() {
     check_triage_inverse(
         &sunrise_domain::TriageAction::Keep,
-        "late_acknowledged_at",
+        &["late_acknowledged_at"],
         |t| {
             let mut t = t.clone();
             t.late_acknowledged_at =
@@ -538,9 +549,9 @@ fn a_defer_restores_the_date_and_leaves_the_counter_alone() {
     let rows = rows_with(t);
     let back = invert(
         &rows,
-        &[Command::DeferTask {
+        &[Command::DeferTaskTo {
             id: tid(1),
-            to_ms: 1,
+            to: sunrise_domain::SunriseTime::all_day(jiff::civil::date(2026, 6, 2)),
         }],
     )
     .expect("invertible");

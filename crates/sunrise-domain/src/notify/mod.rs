@@ -27,4 +27,4 @@ pub use policy::{
     apply_quiet_hours, lead_time_s, QuietHours, QuietHoursPolicy, ReminderSettings,
     BLOCK_DEFAULT_LEAD_S, QUIET_HOURS_QUEUE_CAP_S,
 };
-pub use snooze::{snooze_target, SnoozeSpan};
+pub use snooze::SnoozeSpan;

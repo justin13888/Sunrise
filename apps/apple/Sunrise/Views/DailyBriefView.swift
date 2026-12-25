@@ -97,7 +97,7 @@ struct DailyBriefBody: View {
             Button(L10n.Brief.editEllipsis) { editing = task }
             Divider()
             // The spans are the domain's, not this file's — see `SnoozeSpan`
-            // and `snooze_target_ms`. "Tomorrow" is a date, and the two nights
+            // and `snooze_time_value`. "Tomorrow" is a date, and the two nights
             // a year when it is not 24 hours away are the reason.
             ForEach(SnoozeSpan.offered, id: \.self) { span in
                 Button(span.buttonTitle) { Task { await snooze(task, span) } }
