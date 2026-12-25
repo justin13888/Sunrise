@@ -16,7 +16,7 @@
 use crate::aead::{aead_open_xchacha, aead_seal_xchacha, AeadError, AEAD_NONCE_LEN};
 use crate::blake3_kdf::derive_key;
 use crate::keys::{StreamKey, VaultRootKey};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use thiserror::Error;
 
 const WRAP_AAD_PREFIX: &[u8] = b"sunrise.wrap.stream_key.v1";
@@ -78,7 +78,7 @@ fn build_aad(stream_id: &[u8; 16], epoch: u32) -> Vec<u8> {
 /// # Errors
 /// Only an `AuthFailed` mapping if the AEAD primitive errors (essentially
 /// impossible at v1 sizes).
-pub fn wrap_stream_key<R: CryptoRngCore>(
+pub fn wrap_stream_key<R: CryptoRng>(
     vault_root: &VaultRootKey,
     stream_key: &StreamKey,
     stream_id: &[u8; 16],

@@ -328,9 +328,9 @@ fn rescheduling_and_deferring_clear_the_same_hard_gate() {
     assert!(matches!(
         e.apply(
             &mut db,
-            Command::DeferTask {
+            Command::DeferTaskTo {
                 id,
-                to_ms: OUTSIDE_WINDOW_MS as u64,
+                to: at_ms(OUTSIDE_WINDOW_MS),
             },
         ),
         Err(EngineError::Validation(

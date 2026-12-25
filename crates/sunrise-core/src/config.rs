@@ -348,9 +348,10 @@ pub struct SystemRng;
 
 impl Rng for SystemRng {
     fn fill_bytes(&self, dest: &mut [u8]) {
-        // OS CSPRNG; production binds via rand's OsRng.
-        use rand_core::RngCore;
-        rand::rngs::OsRng.fill_bytes(dest);
+        // OS CSPRNG; production binds via rand's `SysRng`. `UnwrapErr` panics
+        // if the OS has no entropy to give: no key may be made without it.
+        use rand_core::{Rng as _, UnwrapErr};
+        UnwrapErr(rand::rngs::SysRng).fill_bytes(dest);
     }
 }
 

@@ -93,7 +93,7 @@ pub async fn initiate(
     super::accounts::require_step_up(&state, principal, "account deletion")?;
 
     let mut raw = [0u8; PHRASE_BYTES];
-    getrandom::getrandom(&mut raw).map_err(|_| ApiError::internal())?;
+    getrandom::fill(&mut raw).map_err(|_| ApiError::internal())?;
     let confirm_phrase = crockford(&raw);
     let expires_at_ms = state.clock.now_ms().saturating_add(PHRASE_TTL_MS);
     state

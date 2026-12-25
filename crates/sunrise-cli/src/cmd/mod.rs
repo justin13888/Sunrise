@@ -74,6 +74,7 @@ impl Ctx<'_> {
     ///
     /// A command with no inverse is still submitted; it leaves nothing to
     /// undo, which is the client layer's rule, and a note on stderr says so.
+    /// So does one that changed nothing.
     /// Without it, the next `undo` would reverse the step *before* this one
     /// with nothing to tell the user it was not this one.
     pub(crate) async fn submit(
@@ -83,11 +84,15 @@ impl Ctx<'_> {
     ) -> Result<CommandResult, CoreError> {
         let (res, not_undoable) = self.history.submit(self.core, cmd, label.clone()).await?;
         self.dirty.set(true);
-        if not_undoable.is_some() {
-            eprintln!(
-                "{}",
-                strings::general::note(&strings::undo::not_undoable(&label))
-            );
+        let why = if not_undoable.is_some() {
+            Some(strings::undo::not_undoable(&label))
+        } else if res.logged_nothing() {
+            Some(strings::undo::unchanged(&label))
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            eprintln!("{}", strings::general::note(&why));
         }
         Ok(res)
     }

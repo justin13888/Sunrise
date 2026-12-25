@@ -3,8 +3,12 @@
 //! an [`ICalTime`], and written back out.
 
 use super::lex::param;
+use super::zones::{Reading, Zones};
 use super::{ICalNotice, ICalTime, NoticeCode};
-use jiff::{civil, tz::TimeZone};
+use jiff::{
+    civil,
+    tz::{Offset, TimeZone},
+};
 
 /// RFC 5545 §3.3.4 `date`: `date-fullyear date-month date-mday`, which is
 /// eight ASCII digits and nothing else.
@@ -32,16 +36,37 @@ fn is_ical_date_time(value: &str) -> bool {
     is_ical_date(date) && time.len() == 6 && time.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Read a `DTSTART` / `DTEND` value in the light of its parameters.
+/// What has to be said about a `TZID`: its zone did not survive, or it is
+/// not the zone the file goes on to define.
+pub(super) enum ZoneTrouble {
+    /// Nothing says what the zone is: read as UTC.
+    Unknown(String),
+    /// The file defines it, with rules no known zone follows: read as the
+    /// moment those rules give.
+    Unnamed(String),
+    /// The file defines it as some other zone: read in the one it names.
+    Contradicted {
+        /// As the file writes it.
+        tzid: String,
+        /// The IANA zone it names.
+        read_in: String,
+    },
+}
+
+/// Read a `DTSTART` / `DTEND` value in the light of its parameters and of the
+/// zones its document defines.
 ///
-/// Returns the value, plus the zone name when a `TZID` had to be abandoned —
-/// which the caller reports as a [`super::NoticeCode::UnknownTimezone`] notice
-/// (`docs/09-integrations/icalendar.md` §Time zones).
+/// Returns the value, plus what the caller has to report of its `TZID`, if
+/// anything (`docs/09-integrations/icalendar.md` §Edge cases, Time zones).
 ///
 /// The value is held to RFC 5545's grammar exactly (see [`is_ical_date`]);
 /// anything else is an `Err`, which the caller turns into a
 /// [`super::NoticeCode::BadValue`] rather than dropping in silence.
-pub(super) fn parse_time(params: &str, value: &str) -> Result<(ICalTime, Option<String>), String> {
+pub(super) fn parse_time(
+    params: &str,
+    value: &str,
+    zones: &mut Zones,
+) -> Result<(ICalTime, Option<ZoneTrouble>), String> {
     let value = value.trim();
     if param(params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE")) || is_ical_date(value)
     {
@@ -76,29 +101,62 @@ pub(super) fn parse_time(params: &str, value: &str) -> Result<(ICalTime, Option<
             .map_err(|e| e.to_string())?;
         return Ok((ICalTime::Utc(at), None));
     }
-    match param(params, "TZID") {
-        // A zone the bundled tzdb knows: keep the civil time AND the zone, so
-        // the value stays "09:00 there" rather than becoming an instant that
-        // silently drifts the next time that zone's DST rule changes.
-        Some(tz) if TimeZone::get(tz).is_ok() => Ok((
-            ICalTime::Zoned {
-                civil: dt,
-                tz: tz.to_string(),
-            },
-            None,
+    // No zone at all is a real iCalendar value, not a missing one: it floats
+    // with the reader, which is exactly `SunriseTime::Floating`.
+    let Some(tzid) = param(params, "TZID") else {
+        return Ok((ICalTime::Floating(dt), None));
+    };
+    match zones.resolve(tzid, dt) {
+        // Keep the civil time AND the zone, so the value stays "09:00 there"
+        // rather than becoming an instant that silently drifts the next time
+        // that zone's DST rule changes.
+        Reading::Zone(tz) => Ok((ICalTime::Zoned { civil: dt, tz }, None)),
+        Reading::Contradicted(tz) => {
+            let trouble = ZoneTrouble::Contradicted {
+                tzid: tzid.to_string(),
+                read_in: tz.clone(),
+            };
+            Ok((ICalTime::Zoned { civil: dt, tz }, Some(trouble)))
+        }
+        Reading::Moment(at) => Ok((
+            ICalTime::Utc(at),
+            Some(ZoneTrouble::Unnamed(tzid.to_string())),
         )),
         // Spec'd fallback: UTC, and say so.
-        Some(tz) => {
+        Reading::Unknown => {
             let at = dt
                 .to_zoned(TimeZone::UTC)
                 .map(|z| z.timestamp())
                 .map_err(|e| e.to_string())?;
-            Ok((ICalTime::Utc(at), Some(tz.to_string())))
+            Ok((
+                ICalTime::Utc(at),
+                Some(ZoneTrouble::Unknown(tzid.to_string())),
+            ))
         }
-        // No zone at all is a real iCalendar value, not a missing one: it
-        // floats with the reader, which is exactly `SunriseTime::Floating`.
-        None => Ok((ICalTime::Floating(dt), None)),
     }
+}
+
+/// A `TZOFFSETFROM` / `TZOFFSETTO` value: RFC 5545 §3.3.14 `utc-offset`, a
+/// sign and `HHMM` or `HHMMSS`.
+pub(super) fn offset_value(value: &str) -> Option<Offset> {
+    let (sign, digits) = match value.trim().split_at_checked(1)? {
+        ("+", digits) => (1, digits),
+        ("-", digits) => (-1, digits),
+        _ => return None,
+    };
+    if !matches!(digits.len(), 4 | 6) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let two = |at: usize| {
+        digits
+            .get(at..at + 2)
+            .map_or(Some(0), |d| d.parse::<i32>().ok())
+    };
+    let (hours, minutes, seconds) = (two(0)?, two(2)?, two(4)?);
+    if minutes > 59 || seconds > 59 {
+        return None;
+    }
+    Offset::from_seconds(sign * (hours * 3600 + minutes * 60 + seconds)).ok()
 }
 
 /// The parameters and value to write for one time.
@@ -122,24 +180,42 @@ pub(super) fn write_time(t: &ICalTime) -> (String, String) {
 }
 
 /// One time value of property `name`, or `None` with the reason reported. A
-/// `TZID` the tzdb does not know reads as UTC, and is reported too.
+/// `TZID` there is something to say about is reported too.
 pub(super) fn read_time(
     name: &str,
     params: &str,
     value: &str,
     uid: Option<String>,
+    zones: &mut Zones,
     notices: &mut Vec<ICalNotice>,
 ) -> Option<ICalTime> {
-    match parse_time(params, value) {
-        Ok((t, unknown_zone)) => {
-            if let Some(zone) = unknown_zone {
-                notices.push(ICalNotice::new(
-                    NoticeCode::UnknownTimezone,
-                    uid,
-                    format!(
-                        "{name} names TZID={zone}, which is not in the IANA database; read as UTC"
+    match parse_time(params, value, zones) {
+        Ok((t, trouble)) => {
+            if let Some(trouble) = trouble {
+                let (code, detail) = match trouble {
+                    ZoneTrouble::Unknown(zone) => (
+                        NoticeCode::UnknownTimezone,
+                        format!(
+                            "{name} names TZID={zone}, which is not a known time zone and which \
+                             the file does not define; read as UTC"
+                        ),
                     ),
-                ));
+                    ZoneTrouble::Unnamed(zone) => (
+                        NoticeCode::UnknownTimezone,
+                        format!(
+                            "{name} names TZID={zone}, which only this file defines; read as the \
+                             moment its rules give, and no longer tied to that zone"
+                        ),
+                    ),
+                    ZoneTrouble::Contradicted { tzid, read_in } => (
+                        NoticeCode::ConflictingTimezone,
+                        format!(
+                            "{name} names TZID={tzid}, which this file defines with UTC offsets \
+                             {read_in} does not keep; read in {read_in}"
+                        ),
+                    ),
+                };
+                notices.push(ICalNotice::new(code, uid, detail));
             }
             Some(t)
         }
@@ -158,7 +234,9 @@ pub(super) fn read_time(
 /// `DTSTART` reads one: `…Z` a UTC instant, eight digits a date, otherwise a
 /// floating time.
 pub(crate) fn parse_bare_time(value: &str) -> Option<ICalTime> {
-    parse_time("", value).ok().map(|(t, _)| t)
+    parse_time("", value, &mut Zones::default())
+        .ok()
+        .map(|(t, _)| t)
 }
 
 /// The value [`parse_bare_time`] reads back as `t`, for a time with no zone

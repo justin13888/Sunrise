@@ -24,8 +24,12 @@ disallowed-methods = [
     # Path-based matching here is immune to turbofish and aliasing; the
     # `determinism` CI job greps every crate, including the ones clippy cannot
     # see. Keep both.
-    { path = "rand::thread_rng", reason = "use CoreConfig::rng", allow-invalid = true },
+    # `rand::rng` was `rand::thread_rng` before 0.9. It and `rand::random` need
+    # `rand`'s `thread_rng` feature, which the workspace leaves off; `make_rng`
+    # needs only `sys_rng`, which it turns on.
+    { path = "rand::rng", reason = "use CoreConfig::rng", allow-invalid = true },
     { path = "rand::random", reason = "use CoreConfig::rng", allow-invalid = true },
+    { path = "rand::make_rng", reason = "use CoreConfig::rng", allow-invalid = true },
     # The host zone enters in exactly one place, `SystemClock` in
     # crates/sunrise-core/src/config.rs, which carries the one `#[allow]`
     # (docs/11-adr/0066-times-survive-travel.md §5). Everything else reads the

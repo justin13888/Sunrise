@@ -45,12 +45,11 @@ enum DeferSpan: String, CaseIterable, AppEnum {
 /// it.
 ///
 /// **It defers the way the rest of the app defers today.** The write is
-/// `Command::DeferTask`, the same one the row's Defer menu and a reminder's
+/// `Command::DeferTaskTo`, the same one the row's Defer menu and a reminder's
 /// snooze buttons send, so the deferral count goes up exactly as it would from
-/// either. The target instant is the seam's `snooze_target_ms`, the civil
-/// computation the snooze buttons use, so "tomorrow" is a date and not
-/// 86,400,000 ms. When the plan-time semantics of ADR-0047 land (#334), this
-/// intent changes with the command, not on its own.
+/// either. Where the task lands is the seam's `snooze_time_value`, as it is for
+/// those buttons: "tomorrow" is a date and not 86,400,000 ms, and the plan
+/// keeps its time of day and its kind.
 struct DeferTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Defer Task"
 
@@ -92,8 +91,8 @@ struct DeferTaskIntent: AppIntent {
     /// What one deferral produced.
     struct Deferred: Sendable, Equatable {
         let task: TaskEntity
-        /// Epoch ms the task now starts at.
-        let toMs: UInt64
+        /// The task's new plan.
+        let to: TimeValue
         let message: String
     }
 
@@ -113,22 +112,17 @@ struct DeferTaskIntent: AppIntent {
                 throw IntentError.taskAlreadyFinished(item.title)
             }
             let now = await bridge.nowMs()
-            let to = target(fromMs: now, span: span, timeZone: timeZone)
-            _ = try await bridge.submit(.deferTask(id: id, toMs: to))
+            let to = try snoozeTimeValue(
+                scheduledAt: item.scheduledAt, span: span.snoozeSpan, nowMs: now, tz: timeZone.identifier
+            )
+            _ = try await bridge.submit(.deferTaskTo(id: id, to: to))
             return Deferred(
                 task: TaskEntity(item),
-                toMs: to,
+                to: to,
                 message: "Deferred “\(item.title)” \(span.phrase)."
             )
         } catch {
             throw IntentError.wrapping(error)
         }
-    }
-
-    /// When the task lands: the seam's civil computation, clamped the way
-    /// `ReminderScheduler` clamps a snooze.
-    static func target(fromMs now: UInt64, span: DeferSpan, timeZone: TimeZone) -> UInt64 {
-        let target = snoozeTargetMs(fromMs: now, span: span.snoozeSpan, tz: timeZone.identifier)
-        return target <= 0 ? now : UInt64(target)
     }
 }

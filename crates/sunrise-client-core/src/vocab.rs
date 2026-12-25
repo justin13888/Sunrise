@@ -18,7 +18,7 @@
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sunrise_domain::{
-    Block, BlockDraft, BlockOverlap, FocusSession, Routine, SnoozeSpan, SunriseTime, TodaySection,
+    Block, BlockDraft, BlockOverlap, FocusSession, Routine, SunriseTime, TodaySection,
     ValidationError,
 };
 
@@ -185,15 +185,6 @@ pub fn merged_block_draft(a: &Block, b: &Block, tz: &str) -> Result<BlockDraft, 
     sunrise_domain::merge_blocks(a, b, &zone_or_utc(tz))
 }
 
-/// When a snooze of `span` from `from_ms` lands, in epoch milliseconds, with
-/// the civil arithmetic done in `tz`. See [`sunrise_domain::snooze_target`]:
-/// "tomorrow" is a date, so adding 86,400,000 ms is wrong across a DST
-/// boundary.
-#[must_use]
-pub fn snooze_target_ms(from_ms: u64, span: SnoozeSpan, tz: &str) -> i64 {
-    sunrise_domain::snooze_target(instant_at(from_ms), span, &zone_or_utc(tz)).as_millisecond()
-}
-
 /// The key of the routine occurrence at `at`, for a routine in `tz` — what
 /// [`sunrise_core::Command`]'s skip and completion commands name an
 /// occurrence by. See [`sunrise_domain::occurrence_key_at`].
@@ -230,24 +221,6 @@ mod tests {
         assert_eq!(
             instant_at(SAT_NOON_UTC).as_millisecond(),
             i64::try_from(SAT_NOON_UTC).unwrap()
-        );
-    }
-
-    #[test]
-    fn tomorrow_is_a_date_not_a_day_of_milliseconds() {
-        let one_day = 86_400_000_i64;
-        let utc = snooze_target_ms(SAT_NOON_UTC, SnoozeSpan::Tomorrow, "UTC");
-        let toronto = snooze_target_ms(SAT_NOON_UTC, SnoozeSpan::Tomorrow, "America/Toronto");
-        let from = i64::try_from(SAT_NOON_UTC).unwrap();
-        assert_eq!(utc - from, one_day);
-        assert_eq!(
-            toronto - from,
-            one_day - 3_600_000,
-            "the same wall-clock time across spring-forward is 23 hours"
-        );
-        assert_eq!(
-            snooze_target_ms(SAT_NOON_UTC, SnoozeSpan::OneHour, "America/Toronto") - from,
-            3_600_000
         );
     }
 

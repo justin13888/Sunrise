@@ -29,9 +29,9 @@ fn an_activity_feed_reports_the_order_things_actually_happened_in() {
             .entity;
         e.apply(
             &mut db,
-            Command::DeferTask {
+            Command::DeferTaskTo {
                 id,
-                to_ms: 1_700_000_000_000 + 86_400_000,
+                to: at_ms(1_700_000_000_000_u64 + 86_400_000),
             },
         )
         .unwrap();
@@ -91,9 +91,9 @@ fn activity_timeline_reads_the_op_log_back_through_the_envelope_seal() {
     set_clock(&clock, REVIEW_MON + 2 * REVIEW_DAY);
     e.apply(
         &mut db,
-        Command::DeferTask {
+        Command::DeferTaskTo {
             id: task,
-            to_ms: REVIEW_MON + 5 * REVIEW_DAY,
+            to: at_ms(REVIEW_MON + 5 * REVIEW_DAY),
         },
     )
     .unwrap();

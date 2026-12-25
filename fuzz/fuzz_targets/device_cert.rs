@@ -18,7 +18,7 @@
 //!    under that identity, so a mutation that still verifies would be a cert
 //!    nobody signed. `verify` succeeding therefore demands that the signed
 //!    bytes and the signature are exactly the frozen ones. Ed25519 as
-//!    `ed25519-dalek` 2 checks it is strongly unforgeable (a canonical `S` and
+//!    `ed25519-dalek` 3 checks it is strongly unforgeable (a canonical `S` and
 //!    a recomputed `R`), so not even a second signature over the same body
 //!    exists.
 //! 2. **The binding holds.** `verify_binding` succeeding means the cert names

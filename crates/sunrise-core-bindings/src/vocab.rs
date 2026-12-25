@@ -20,7 +20,7 @@
 
 use sunrise_domain::{
     EnergyFit, ExportDataset, ExportFormat, InterruptionReason, RRule, ScheduleConstraint,
-    SessionLength, SnoozeSpan, SunriseTime, TodaySection,
+    SessionLength, SunriseTime, TodaySection,
 };
 
 use sunrise_client_core::vocab;
@@ -434,20 +434,4 @@ pub fn merged_block_draft(
     let draft = vocab::merged_block_draft(&a.block.to_domain(), &b.block.to_domain(), &tz)
         .map_err(|e| BindingError::Core(e.to_string()))?;
     Ok(BlockDraftIn::from(&draft))
-}
-
-/// When a "defer an hour" / "until tomorrow" / "next week" lands, epoch ms.
-///
-/// See [`sunrise_domain::snooze_target`]. The three answers behind the action
-/// buttons `docs/08-features/notifications.md` puts on every reminder, and the
-/// reason they are not client arithmetic: "tomorrow" is a **date**, so adding
-/// 86,400,000 ms is wrong twice a year — an hour early or an hour late across
-/// a DST boundary, on exactly the reminders someone was relying on.
-///
-/// `tz` is the zone the civil arithmetic happens in; an unknown one falls back
-/// to UTC, as everywhere else here.
-#[uniffi::export]
-#[must_use]
-pub fn snooze_target_ms(from_ms: u64, span: SnoozeSpan, tz: String) -> i64 {
-    vocab::snooze_target_ms(from_ms, span, &tz)
 }

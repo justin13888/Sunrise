@@ -353,12 +353,11 @@ async fn ical_import(core: &Core, rest: &[String]) -> CmdResult {
     // `-` is the conventional spelling of stdin, and it is what makes
     // `curl … | sunrise ical import -` work without a temporary file.
     let text = if path == "-" {
-        use std::io::Read;
-        let mut buf = String::new();
-        std::io::stdin().read_to_string(&mut buf)?;
-        buf
+        read_document(std::io::stdin().lock())?
     } else {
-        std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?
+        std::fs::File::open(path)
+            .and_then(read_document)
+            .map_err(|e| format!("{path}: {e}"))?
     };
 
     let report = import(core, &text, stream, &source).await?;
@@ -375,6 +374,21 @@ async fn ical_import(core: &Core, rest: &[String]) -> CmdResult {
     }
     eprintln!("{}", report.summary_line());
     Ok(())
+}
+
+/// Read an `.ics` whole, up to one byte past what the parser takes: enough for
+/// it to refuse the document, without holding an endless pipe in memory first.
+fn read_document(from: impl std::io::Read) -> std::io::Result<String> {
+    use std::io::Read;
+    let most = u64::try_from(sunrise_integrations::ical::MAX_DOCUMENT_BYTES).unwrap_or(u64::MAX);
+    let mut bytes = Vec::new();
+    from.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
+    // The cut may fall inside a character, which is the size's fault and not
+    // the encoding's: what is read of such a document is refused for its size.
+    if bytes.len() > sunrise_integrations::ical::MAX_DOCUMENT_BYTES {
+        return Ok(String::from_utf8_lossy(&bytes).into_owned());
+    }
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 /// `ical export [today|day|week] [path]`.

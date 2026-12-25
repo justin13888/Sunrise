@@ -18,10 +18,10 @@ struct TaskListModelTests {
 
         let preview = try #require(capture.preview)
         #expect(preview.draft.title == "Renew passport")
-        let draft = try #require(capture.takeDraft())
-        #expect(capture.text.isEmpty, "the field clears once the draft is taken")
+        let line = try #require(capture.takeLine())
+        #expect(capture.text.isEmpty, "the field clears once the line is taken")
 
-        await model.create(draft)
+        await capture.send(line) { await model.create($0) }
         #expect(model.tasks.map(\.title) == ["Renew passport"])
 
         let facets = model.facets(for: try #require(model.tasks.first))
@@ -384,7 +384,7 @@ struct CaptureModelTests {
         #expect(!capture.canCommit)
         capture.text = "   "
         #expect(!capture.canCommit)
-        #expect(capture.takeDraft() == nil)
+        #expect(capture.takeLine() == nil)
 
         capture.text = "Something real"
         try await waitForPreview(capture)

@@ -73,7 +73,7 @@ use crate::aead::{aead_open_xchacha, aead_seal_xchacha, AEAD_NONCE_LEN};
 use crate::keys::RecoveryKey;
 use argon2::{Argon2, Version};
 use ciborium::value::{Integer, Value};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use sunrise_cbor::magic::{decode_prefix, write_prefix, MagicKind, MAGIC_LEN};
 use thiserror::Error;
 use zeroize::Zeroize;
@@ -428,7 +428,7 @@ fn payload_from_cbor(bytes: &[u8]) -> Result<RecoveryPayload, RecoveryError> {
 ///
 /// # Errors
 /// Argon2id parameter or CBOR encode failure.
-pub fn seal_recovery_blob<R: CryptoRngCore>(
+pub fn seal_recovery_blob<R: CryptoRng>(
     seed: &[u8; 32],
     payload: &RecoveryPayload,
     rng: &mut R,
@@ -436,7 +436,7 @@ pub fn seal_recovery_blob<R: CryptoRngCore>(
     seal_under(seed, payload, rng, active_kdf())
 }
 
-fn seal_under<R: CryptoRngCore>(
+fn seal_under<R: CryptoRng>(
     seed: &[u8; 32],
     payload: &RecoveryPayload,
     rng: &mut R,

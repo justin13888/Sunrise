@@ -164,9 +164,9 @@ fn defer_increments_count() {
         .unwrap();
     e.apply(
         &mut db,
-        Command::DeferTask {
+        Command::DeferTaskTo {
             id: r.entity,
-            to_ms: 1_700_000_000_000 + 86_400_000,
+            to: at_ms(1_700_000_000_000_u64 + 86_400_000),
         },
     )
     .unwrap();

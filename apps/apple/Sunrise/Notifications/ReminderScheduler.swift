@@ -367,14 +367,18 @@ final class ReminderScheduler {
 
     /// Post `delivered` again when `action` says.
     private func snooze(_ delivered: PlannedNotification, by action: NotificationAction) async {
-        let at: UInt64
-        if let minutes = action.snoozeMinutes {
-            at = await bridge.nowMs() &+ UInt64(minutes) * 60_000
-        } else {
-            at = await snoozeTarget(.tomorrow)
-        }
+        let now = await bridge.nowMs()
         do {
-            try await center.schedule(ReminderPlan.snoozed(delivered, until: Int64(clamping: at)))
+            let at: Int64
+            if let minutes = action.snoozeMinutes {
+                at = Int64(clamping: now &+ UInt64(minutes) * 60_000)
+            } else {
+                // No plan moves here, so none is given: tomorrow at this time.
+                let zone = TimeZone.current.identifier
+                let tomorrow = try snoozeTimeValue(scheduledAt: nil, span: .tomorrow, nowMs: now, tz: zone)
+                at = timeValueMs(value: tomorrow, tz: zone)
+            }
+            try await center.schedule(ReminderPlan.snoozed(delivered, until: at))
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -425,30 +429,22 @@ final class ReminderScheduler {
             case .complete:
                 _ = try await bridge.submit(.completeTask(id: entity))
             case let .snooze(span):
-                _ = try await bridge.submit(
-                    .deferTask(id: entity, toMs: await snoozeTarget(span))
+                // The seam's answer from the plan the task has, never
+                // arithmetic here: "tomorrow" is a date, a 09:00 stays 09:00,
+                // and an all-day plan stays all day.
+                let to = try snoozeTimeValue(
+                    scheduledAt: try await TaskLookup.read(entity, in: bridge).scheduledAt,
+                    span: span,
+                    nowMs: await bridge.nowMs(),
+                    tz: TimeZone.current.identifier
                 )
+                _ = try await bridge.submit(.deferTaskTo(id: entity, to: to))
             }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
         await reconcile()
-    }
-
-    /// When a snooze lands.
-    ///
-    /// The seam's `snooze_target_ms`, never arithmetic here. "Tomorrow" is a
-    /// **date**: adding 86,400,000 ms is an hour wrong twice a year, on
-    /// exactly the reminders someone was relying on — which is why the domain
-    /// exports a civil computation and this asks for it (commit `6be6044`).
-    private func snoozeTarget(_ span: SnoozeSpan) async -> UInt64 {
-        let now = await bridge.nowMs()
-        let target = snoozeTargetMs(fromMs: now, span: span, tz: TimeZone.current.identifier)
-        // The seam returns a signed instant because `jiff` does. A negative
-        // one cannot happen for a forward span, and clamping is cheaper than
-        // a trap if it ever did.
-        return target <= 0 ? now : UInt64(target)
     }
 
     /// One read of `Query::ReminderIntents`, muted by the Focus filter, planned.

@@ -3554,6 +3554,39 @@
         }
       }
     },
+    "apple.capture.saved_for_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is saved for %2$@."
+          }
+        }
+      }
+    },
+    "apple.capture.saved_in_inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is saved in the Inbox."
+          }
+        }
+      }
+    },
+    "apple.capture.saved_in_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is saved in %2$@."
+          }
+        }
+      }
+    },
     "apple.capture.tags": {
       "extractionState": "manual",
       "localizations": {
@@ -5006,6 +5039,17 @@
         }
       }
     },
+    "apple.ical.heading_conflicting_timezone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time zones the file defines differently"
+          }
+        }
+      }
+    },
     "apple.ical.heading_skipped": {
       "extractionState": "manual",
       "localizations": {
@@ -5023,7 +5067,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unknown time zones, read as UTC"
+            "value": "Time zones Sunrise does not know"
           }
         }
       }
@@ -5211,6 +5255,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "The calendar could not be read"
+          }
+        }
+      }
+    },
+    "apple.ical.too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is too large. Sunrise reads calendar files up to %1$lld MB."
           }
         }
       }
@@ -14227,6 +14282,17 @@
         }
       }
     },
+    "apple.tasks.schedule_time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a time"
+          }
+        }
+      }
+    },
     "apple.tasks.section_due": {
       "extractionState": "manual",
       "localizations": {
@@ -14701,6 +14767,94 @@
         }
       }
     },
+    "apple.undo.complete_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "complete “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.complete_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "complete %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "complete %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.undo.defer_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "defer “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.defer_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "defer %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "defer %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.undo.delete_context": {
       "extractionState": "manual",
       "localizations": {
@@ -14723,6 +14877,50 @@
         }
       }
     },
+    "apple.undo.delete_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "delete “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.delete_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "delete %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "delete %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.undo.edit_context": {
       "extractionState": "manual",
       "localizations": {
@@ -14741,6 +14939,94 @@
           "stringUnit": {
             "state": "translated",
             "value": "edit “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.edit_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "edit “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.edit_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "edit %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "edit %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.undo.move_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "move “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.move_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "move %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "move %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -14822,6 +15108,50 @@
         }
       }
     },
+    "apple.undo.reopen_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "reopen “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.reopen_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "reopen %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "reopen %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.undo.reorder_streams": {
       "extractionState": "manual",
       "localizations": {
@@ -14829,6 +15159,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "reorder streams"
+          }
+        }
+      }
+    },
+    "apple.undo.reorder_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "reorder tasks"
           }
         }
       }
@@ -14851,6 +15192,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "resume “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.schedule_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "schedule “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.schedule_tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "schedule %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "schedule %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

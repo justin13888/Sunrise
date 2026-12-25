@@ -58,6 +58,12 @@ pub enum IntegrationError {
     /// Decode of a calendar payload failed.
     #[error("decode: {0}")]
     Decode(String),
+    /// The payload is larger than this build reads.
+    #[error("too large: the most that is read is {} MB", .limit / (1024 * 1024))]
+    TooLarge {
+        /// The most that is read, in bytes.
+        limit: usize,
+    },
     /// IO failure on local files.
     #[error("io: {0}")]
     Io(String),

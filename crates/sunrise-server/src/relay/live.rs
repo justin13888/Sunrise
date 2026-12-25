@@ -33,7 +33,7 @@ pub trait LiveFeed: Send + Sync + std::fmt::Debug {
 #[must_use]
 pub fn new_conn() -> ConnId {
     let mut raw = [0u8; 8];
-    if getrandom::getrandom(&mut raw).is_err() {
+    if getrandom::fill(&mut raw).is_err() {
         return 0;
     }
     u64::from_le_bytes(raw)

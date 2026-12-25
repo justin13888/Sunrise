@@ -310,7 +310,7 @@ impl SessionStore {
     /// so it is guessed rather than enumerated only if it carries real entropy.
     pub async fn insert(&self, session: Session) -> Result<String, SessionError> {
         let mut raw = [0u8; 16];
-        getrandom::getrandom(&mut raw)?;
+        getrandom::fill(&mut raw)?;
         let id = format!("ses_{}", hex::encode(raw));
         logged(self.backend.insert(id.clone(), session).await)?;
         Ok(id)

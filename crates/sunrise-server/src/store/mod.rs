@@ -339,7 +339,7 @@ fn unsigned(v: i64) -> u64 {
 #[must_use]
 pub(crate) fn mint_id(now_ms: u64) -> String {
     let mut random = [0u8; 10];
-    if getrandom::getrandom(&mut random).is_err() {
+    if getrandom::fill(&mut random).is_err() {
         // No OS entropy is not a condition we can paper over with a
         // predictable id, so fall back to a value that is at least unique
         // per-process-per-ms and let the UNIQUE constraints catch collisions.

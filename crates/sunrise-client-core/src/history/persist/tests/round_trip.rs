@@ -141,8 +141,9 @@ fn task_patch() -> impl Strategy<Value = TaskPatch> {
             clearable("[A-Z]{1,4}"),
             clearable(instant()),
         ),
+        (clearable(time()), clearable(any::<String>())),
     )
-        .prop_map(|(a, b)| TaskPatch {
+        .prop_map(|(a, b, c)| TaskPatch {
             title: a.0,
             body: a.1,
             stream_id: a.2,
@@ -161,6 +162,8 @@ fn task_patch() -> impl Strategy<Value = TaskPatch> {
             archived: b.7,
             sort_order: b.8,
             late_acknowledged_at: b.9,
+            completed_at: c.0,
+            cancel_reason: c.1,
         })
 }
 
@@ -583,9 +586,6 @@ fn command_arms() -> Vec<BoxedStrategy<Command>> {
             .prop_map(|(id, patch)| Command::UpdateTask { id, patch })
             .boxed(),
         id().prop_map(Command::CompleteTask).boxed(),
-        (id(), any::<u64>())
-            .prop_map(|(id, to_ms)| Command::DeferTask { id, to_ms })
-            .boxed(),
         (id(), time())
             .prop_map(|(id, to)| Command::DeferTaskTo { id, to })
             .boxed(),
@@ -670,39 +670,39 @@ fn cmd_index(cmd: &Cmd) -> usize {
         Cmd::CreateTask(_) => 0,
         Cmd::UpdateTask { .. } => 1,
         Cmd::CompleteTask(_) => 2,
-        Cmd::DeferTask { .. } => 3,
-        Cmd::DeferTaskTo { .. } => 4,
-        Cmd::DeleteTask(_) => 5,
-        Cmd::BulkTasks(_) => 6,
-        Cmd::Restore(_) => 7,
-        Cmd::PromoteToStream { .. } => 8,
-        Cmd::CreateStream(_) => 9,
-        Cmd::UpdateStream { .. } => 10,
-        Cmd::DeleteStream(_) => 11,
-        Cmd::DeleteStreamInto { .. } => 12,
-        Cmd::MarkTriaged(_) => 13,
-        Cmd::ReturnToInbox(_) => 14,
-        Cmd::Triage { .. } => 15,
-        Cmd::CreateContext(_) => 16,
-        Cmd::UpdateContext { .. } => 17,
-        Cmd::DeleteContext(_) => 18,
-        Cmd::CreateRoutine(_) => 19,
-        Cmd::UpdateRoutine { .. } => 20,
-        Cmd::DeleteRoutine(_) => 21,
-        Cmd::CreateBlock(_) => 22,
-        Cmd::DeleteBlock(_) => 23,
-        Cmd::DetachFile(_) => 24,
-        Cmd::MoveTasks { .. } => 25,
-        Cmd::CreateSavedView(_) => 26,
-        Cmd::UpdateSavedView { .. } => 27,
-        Cmd::DeleteSavedView(_) => 28,
-        Cmd::CreatePlace(_) => 29,
-        Cmd::UpdatePlace { .. } => 30,
-        Cmd::DeletePlace(_) => 31,
-        Cmd::CreateShift(_) => 32,
-        Cmd::UpdateShift { .. } => 33,
-        Cmd::EndShift { .. } => 34,
-        Cmd::DeleteShift(_) => 35,
+        Cmd::DeferTask { .. } => unreachable!("read from an older file, never written"),
+        Cmd::DeferTaskTo { .. } => 3,
+        Cmd::DeleteTask(_) => 4,
+        Cmd::BulkTasks(_) => 5,
+        Cmd::Restore(_) => 6,
+        Cmd::PromoteToStream { .. } => 7,
+        Cmd::CreateStream(_) => 8,
+        Cmd::UpdateStream { .. } => 9,
+        Cmd::DeleteStream(_) => 10,
+        Cmd::DeleteStreamInto { .. } => 11,
+        Cmd::MarkTriaged(_) => 12,
+        Cmd::ReturnToInbox(_) => 13,
+        Cmd::Triage { .. } => 14,
+        Cmd::CreateContext(_) => 15,
+        Cmd::UpdateContext { .. } => 16,
+        Cmd::DeleteContext(_) => 17,
+        Cmd::CreateRoutine(_) => 18,
+        Cmd::UpdateRoutine { .. } => 19,
+        Cmd::DeleteRoutine(_) => 20,
+        Cmd::CreateBlock(_) => 21,
+        Cmd::DeleteBlock(_) => 22,
+        Cmd::DetachFile(_) => 23,
+        Cmd::MoveTasks { .. } => 24,
+        Cmd::CreateSavedView(_) => 25,
+        Cmd::UpdateSavedView { .. } => 26,
+        Cmd::DeleteSavedView(_) => 27,
+        Cmd::CreatePlace(_) => 28,
+        Cmd::UpdatePlace { .. } => 29,
+        Cmd::DeletePlace(_) => 30,
+        Cmd::CreateShift(_) => 31,
+        Cmd::UpdateShift { .. } => 32,
+        Cmd::EndShift { .. } => 33,
+        Cmd::DeleteShift(_) => 34,
     }
 }
 
@@ -711,7 +711,7 @@ fn cmd_index(cmd: &Cmd) -> usize {
 #[test]
 fn every_persisted_command_has_a_strategy_that_draws_it() {
     let arms = command_arms();
-    assert_eq!(arms.len(), 36, "one arm per variant `cmd_index` names");
+    assert_eq!(arms.len(), 35, "one arm per variant `cmd_index` names");
     let mut runner = TestRunner::deterministic();
     for (index, arm) in arms.iter().enumerate() {
         let command = arm.new_tree(&mut runner).expect("draws").current();
