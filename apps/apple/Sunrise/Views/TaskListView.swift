@@ -486,7 +486,7 @@ struct MoveToStreamSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 320)
+        .macSheetFrame(width: 320)
         .onAppear { chosen = streams.first?.id ?? "" }
     }
 }

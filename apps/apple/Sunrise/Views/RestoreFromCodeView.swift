@@ -33,7 +33,7 @@ struct RestoreFromCodeView: View {
             actions
         }
         .padding(28)
-        .frame(minWidth: 440, minHeight: 420)
+        .macSheetFrame(minWidth: 440, minHeight: 420)
         // A restore in flight cannot be called back, so the sheet cannot be
         // swiped away from under it either.
         .interactiveDismissDisabled(isBusy)

@@ -26,7 +26,7 @@ struct RecoveryCodeView: View {
             actions
         }
         .padding(28)
-        .frame(minWidth: 420, minHeight: 380)
+        .macSheetFrame(minWidth: 420, minHeight: 380)
         .task { await model.start() }
         // A swipe would look exactly like "I have written this down".
         .interactiveDismissDisabled(needsTheUser)
@@ -105,26 +105,13 @@ struct RecoveryCodeView: View {
         }
     }
 
-    /// Six rows of four, matching what `sunrise bootstrap` prints — twenty-four
-    /// words on one wrapped line is what a transcription error looks like
-    /// before it happens.
     private var wordGrid: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 14) {
-                    ForEach(row, id: \.self) { word in
-                        Text(word)
-                            .font(.body.monospaced())
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
-        .textSelection(.enabled)
-        .accessibilityIdentifier("recovery.words")
+        RecoveryWordGrid(words: model.words)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+            .textSelection(.enabled)
+            .accessibilityIdentifier("recovery.words")
     }
 
     @ViewBuilder
@@ -184,6 +171,38 @@ struct RecoveryCodeView: View {
         switch model.phase {
         case .show, .verify, .mismatch: true
         case .idle, .working, .done, .notThisDevice, .failed: false
+        }
+    }
+}
+
+/// Rows of four, matching what `sunrise bootstrap` prints — twenty-four words
+/// on one wrapped line is what a transcription error looks like before it
+/// happens. Fewer to a row where four do not fit: an iPhone is too narrow for
+/// four of the longest words, and a word broken over two lines is the same
+/// error by another route.
+struct RecoveryWordGrid: View {
+    let words: [String]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            grid(columns: 4)
+            grid(columns: 3)
+            grid(columns: 2)
+            grid(columns: 1)
+        }
+    }
+
+    private func grid(columns: Int) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+            ForEach(Array(stride(from: 0, to: words.count, by: columns)), id: \.self) { start in
+                GridRow {
+                    ForEach(start ..< min(start + columns, words.count), id: \.self) { index in
+                        Text(words[index])
+                            .font(.body.monospaced())
+                            .fixedSize()
+                    }
+                }
+            }
         }
     }
 }
