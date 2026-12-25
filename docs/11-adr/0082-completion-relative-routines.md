@@ -10,8 +10,8 @@ replaced.
 [ADR-0045](./0045-schema-identity-and-feature-gating.md) and
 [ADR-0065](./0065-copy-on-write-entity-versions.md).
 
-**Tracked by** [#1471](https://github.com/justin13888/Sunrise/issues/1471). Not
-built.
+**Built by** [#1465](https://github.com/justin13888/Sunrise/issues/1465), which
+closed the gaps §Amendments lists.
 
 ## Context
 
@@ -74,14 +74,44 @@ created when the highest is resolved.
 **8. The rest follows from there being one open occurrence.**
 
 - `catchup_policy` does not apply: there is never a backlog.
-- `skipped_keys` is not used: a skip resolves the occurrence.
+- A skip resolves the occurrence, and records its key (§Amendments).
 - Pausing stops the successor being created. On resuming, it is planned for the
   later of its computed date and the day of resuming.
 - An occurrence is on time if resolved by its planned date plus
   `grace_window_s`, and the streak counts on-time keys as it does now.
-- Editing offers *this one* or *all*. *This and following* means *all*.
-- Deadline offsets ([#1470](https://github.com/justin13888/Sunrise/issues/1470))
+- Editing offers *this one* or *all*.
+- Deadline offsets ([#1465](https://github.com/justin13888/Sunrise/issues/1465))
   count from the planned date.
+
+## Amendments
+
+Made when it was built ([#1465](https://github.com/justin13888/Sunrise/issues/1465)).
+
+- **Every path is followed, not only commands.** What resolves an occurrence is a
+  write of `state`, `completed_at`, `archived` or `deleted`, and the successor is
+  added where a write is appended. A bulk edit, a triage action, a finished focus
+  session and a deletion are therefore covered alike.
+- **Deleting the open occurrence resolves it.** The next is made as after a drop.
+  Otherwise deleting one task would silently end the routine. To end it, archive
+  or delete the routine.
+- **Reopening** takes the successor back only when the reopened occurrence is the
+  one before the highest, and the highest is untouched. Completing it again gives
+  the same successor back, planned from the new completion.
+- **Places are compared as numbers.** `#10` is after `#2`, and only digits after
+  the `#` with no leading zero name a place.
+- **A skip records its key in `skipped_keys`** beside dropping the occurrence.
+  The streak can then tell it from one that was dropped, and an un-skip can name
+  it. An un-skip reopens it.
+- **The next one is planned no earlier than the anchor**, the day a pause that
+  ran out ended, or the day the routine was resumed.
+- **A new interval re-plans the open occurrence** from the last completion, while
+  it is untouched, and no earlier than the day it was made.
+- **A change of kind** takes back the old series' untouched occurrences ahead, clears
+  the counted and skipped keys, and moves an anchor in the past to today, so the
+  new series does not begin with a backlog. Undo puts the rule and the anchor
+  back, not the keys.
+- **The open occurrence never lapses**, and a context shift hides it as it does
+  any other untouched occurrence (ADR-0073 §4).
 
 ## Alternatives considered
 

@@ -109,15 +109,10 @@ the routine's `timezone`, which is what expansion always made of it, or as
 knows; a pause and a last completion stay `instant`s, a kind they allow. A
 routine draft or patch that sends an instant means the same.
 
-A routine op carrying a time an older build cannot read (a `floating`
-anchor, an `all_day` end, a `zoned` wall clock in a DST gap, a non-instant
-pause) is written only into a vault that requires the feature
-`routine.civil_times` (`crates/sunrise-core/src/engine/routine.rs#routine_op_form`).
-While a paired device has not advertised it, a routine every build can read
-is written in the old form (`Routine::legacy_wire_form`), a new routine with
-no zone is pinned to its zone instead of following the traveller (logged as
-`core.routine.pinned_for_older_devices`), and an explicit edit to such a time
-is refused with `FeatureUnsupportedByDevices`. A stream op whose
+A routine op requires the feature `routine.civil_times`
+(`crates/sunrise-core/src/engine/routine/mod.rs#require_routine_features`): its
+anchor is a wall-clock time, which a build before `DOC_SCHEMA_V` 15 cannot read.
+A stream op whose
 `paused_until` is not an instant is written the same way behind the feature
 `stream.civil_times` (`crates/sunrise-core/src/engine/stream.rs#stream_op_form`):
 the edit is refused with `FeatureUnsupportedByDevices` while a paired device
