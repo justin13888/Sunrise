@@ -152,6 +152,7 @@ class Push(unittest.TestCase):
         self.repo = os.path.join(self.tmp.name, "repo")
         subprocess.run(["git", "init", "-q", "--bare", "-b", "master", self.remote], check=True)
         subprocess.run(["git", "init", "-q", "-b", "master", self.repo], check=True)
+        git(self.repo, "config", "commit.gpgsign", "false")
         git(self.repo, "config", "user.email", "t@example.com")
         git(self.repo, "config", "user.name", "t")
         self.commit("README.md")

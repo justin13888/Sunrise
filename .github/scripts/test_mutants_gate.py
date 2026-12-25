@@ -1240,6 +1240,7 @@ class FloorProvenance(unittest.TestCase):
         self.addCleanup(self._repo.cleanup)
         for args in (
             ("git", "init", "--quiet"),
+            ("git", "config", "commit.gpgsign", "false"),
             ("git", "config", "user.email", "gate@example.invalid"),
             ("git", "config", "user.name", "gate"),
             ("git", "commit", "--quiet", "--allow-empty", "-m", "fixture"),
