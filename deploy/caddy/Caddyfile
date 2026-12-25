@@ -8,8 +8,8 @@
 #   * The client address reaches the relay in X-Forwarded-For. Caddy replaces
 #     whatever the client sent there with the address it saw, and this file
 #     strips a client's `Forwarded`, so a forged header never arrives. The
-#     relay believes the header only because `[server] trusted_proxies` lists
-#     this proxy's address (127.0.0.1).
+#     relay reads the header only because `[server] trusted_proxy_hops = 1`
+#     says one proxy is in front of it.
 #   * A body over `[server] max_body_bytes` (2 MiB by default, which also
 #     covers the relay's 1 MiB blob chunk) is refused here with the 413 the
 #     relay would send, before a byte of it is forwarded.

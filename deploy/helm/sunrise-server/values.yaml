@@ -1,8 +1,8 @@
 # Values for the `sunrise-server` chart.
 #
-# Four values have no default and `helm install` refuses to render without
-# them: `oidc.issuer`, `oidc.clientId`, `gateway.hostname` and
-# `gateway.parentRefs`. Everything else is the maintainer's choice, made so
+# Five values have no default and `helm install` refuses to render without
+# them: `oidc.issuer`, `oidc.clientId`, `gateway.hostname`,
+# `gateway.parentRefs` and `server.trustedProxyHops`. Everything else is the maintainer's choice, made so
 # that the defaults are a working, single-replica relay on SQLite.
 # `values.schema.json` checks every key here and refuses a value that
 # contradicts another, so a typo or a combination the relay cannot run fails
@@ -123,12 +123,13 @@ secrets:
   apnsKey: ""
 
 server:
-  # Hops whose `X-Forwarded-For` the relay believes. Cilium's Gateway connects
-  # from an address in the pod CIDR, and Cilium's default cluster pool is
-  # 10.0.0.0/8; set this to your cluster's pod CIDR. Wrong, every user shares
-  # the Gateway's one rate-limit bucket. A `/0` is refused by the relay.
-  trustedProxies:
-    - 10.0.0.0/8
+  # How many proxies between a client and the pod add an entry to
+  # `X-Forwarded-For`. Required: 1 for the Gateway alone, 2 with a load
+  # balancer in front of it that adds its own. Too low, every user shares one
+  # rate-limit bucket; too high, a client can write the address the relay
+  # counts it by. Only the Gateway may reach the pods, which
+  # `networkPolicy.cilium.enabled` enforces.
+  trustedProxyHops: null
   # Browser origins allowed to call the API. The apps need none.
   allowedOrigins: []
   # How long a shutdown waits for in-flight requests. The pod's

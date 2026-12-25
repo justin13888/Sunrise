@@ -132,17 +132,25 @@ pub struct ServerConfig {
     /// every stop would report work cut and exit 1.
     #[serde(default = "default_shutdown_grace_secs")]
     pub shutdown_grace_secs: u64,
-    /// The reverse proxies whose `X-Forwarded-For` may be believed, as
-    /// addresses or CIDR networks. RFC 7239 `Forwarded` is never read.
+    /// How many reverse proxies stand between a client and this server, each
+    /// adding the address it saw to `X-Forwarded-For`. RFC 7239 `Forwarded`
+    /// is never read.
     ///
-    /// Empty — the default — believes nobody: the socket peer is the client,
-    /// and every forwarding header is ignored, because a client can write
-    /// those headers itself. With proxies listed, the client is the right-most
-    /// address in the chain that is not one of them. The per-address rate
-    /// limits key on that client, so behind a proxy this list is what keeps
-    /// every user from sharing the proxy's one bucket.
+    /// `0` — the default — believes nobody: the socket peer is the client, and
+    /// every forwarding header is ignored, because a client can write those
+    /// headers itself. With `n` proxies the client is the `n`-th address from
+    /// the right, the one the outermost proxy wrote, whatever a client put to
+    /// the left of it. A count rather than a list of proxy addresses, because
+    /// a list is a set of peers to believe and a client may be one of them: a
+    /// pod or a VPN peer inside a trusted `10.0.0.0/8` was read as one more
+    /// proxy, and so chose its own address.
+    ///
+    /// The per-address rate limits key on that client, so behind a proxy this
+    /// is what keeps every user from sharing the proxy's one bucket. A count
+    /// is only as good as the network under it: whoever can reach this
+    /// listener without passing the proxies can write the header themselves.
     #[serde(default)]
-    pub trusted_proxies: Vec<String>,
+    pub trusted_proxy_hops: u8,
     /// The `[limits]` table: every rate limit the relay enforces.
     #[serde(default)]
     pub limits: super::limits::LimitsConfig,
@@ -304,12 +312,6 @@ pub enum ConfigError {
          `enabled = false` to turn the limits off"
     )]
     ZeroLimit(&'static str),
-    /// A `trusted_proxies` entry that is not an address or a CIDR network.
-    #[error(
-        "trusted_proxies entry {0:?} is not an IP address or CIDR network (e.g. 10.0.0.0/8); \
-         hostnames are not resolved, because a proxy's address is what the socket reports"
-    )]
-    BadTrustedProxy(String),
     /// A `[push.apns]` key that cannot be what Apple issued.
     #[error(
         "[push.apns] {0} is not a 10-character Apple identifier (uppercase letters and digits), \
@@ -381,13 +383,6 @@ impl ServerConfig {
         if self.recovery_max_auth_age_secs == 0 {
             return Err(ConfigError::ZeroRecoveryAuthAge);
         }
-        if let Some(bad) = self
-            .trusted_proxies
-            .iter()
-            .find(|entry| super::limits::parse_cidr(entry).is_none())
-        {
-            return Err(ConfigError::BadTrustedProxy(bad.clone()));
-        }
         // Checked even with the limits off, so turning them back on cannot
         // be what reveals a value that never worked.
         if let Some(key) = self.limits.first_zero() {
@@ -435,19 +430,6 @@ impl ServerConfig {
         // no shared blob mount beside it.
         let has_blob_root = self.resolved_blob_root().is_some() || self.blobs.is_object_store();
         self.backend.validate(self.sqlite_encrypt, has_blob_root)
-    }
-
-    /// [`ServerConfig::trusted_proxies`] as the networks the router trusts.
-    ///
-    /// Entries that do not parse are skipped: [`ServerConfig::validate`]
-    /// refuses them before a server starts, so only a config that skipped
-    /// validation — a test — can reach this with one.
-    #[must_use]
-    pub fn trusted_proxy_networks(&self) -> Vec<kynos::http::forwarded::Network> {
-        self.trusted_proxies
-            .iter()
-            .filter_map(|entry| super::limits::parse_cidr(entry))
-            .collect()
     }
 
     /// The maintenance pass's deadlines, in milliseconds.
@@ -558,7 +540,7 @@ impl Default for ServerConfig {
             allowed_origins: Vec::new(),
             max_body_bytes: default_max_body_bytes(),
             shutdown_grace_secs: default_shutdown_grace_secs(),
-            trusted_proxies: Vec::new(),
+            trusted_proxy_hops: 0,
             limits: super::limits::LimitsConfig::default(),
             push: super::push::PushConfig::default(),
             observability: None,
@@ -754,29 +736,12 @@ mod tests {
         );
     }
 
-    /// A proxy entry is an address or a network. A hostname would have to be
-    /// resolved, and the address the socket reports is the only one that
-    /// means anything here.
-    #[test]
-    fn trusted_proxies_must_be_addresses_or_networks() {
-        let mut c = cfg("127.0.0.1:8443");
-        c.trusted_proxies = vec!["127.0.0.1".into(), "10.0.0.0/8".into()];
-        assert!(c.validate(true).is_ok());
-        assert_eq!(c.trusted_proxy_networks().len(), 2);
-
-        c.trusted_proxies.push("proxy.internal".into());
-        assert_eq!(
-            c.validate(true),
-            Err(ConfigError::BadTrustedProxy("proxy.internal".into()))
-        );
-    }
-
     /// The safe default is to believe no forwarding header and to enforce
     /// the documented policy.
     #[test]
     fn by_default_no_proxy_is_trusted_and_the_limits_are_on() {
         let d = ServerConfig::default();
-        assert!(d.trusted_proxies.is_empty());
+        assert_eq!(d.trusted_proxy_hops, 0);
         assert!(d.limits.enabled);
     }
 

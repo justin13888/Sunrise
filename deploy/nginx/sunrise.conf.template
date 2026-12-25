@@ -6,12 +6,10 @@
 #
 #   * TLS terminates here; the relay speaks plain HTTP on loopback behind it.
 #   * The client address reaches the relay in X-Forwarded-For, appended to
-#     whatever the client sent. The relay reads the chain from the right and
-#     stops at the first address that is not a trusted proxy, so a forged
-#     entry to the left of the real one is never believed; a client's
-#     `Forwarded` header is dropped outright. It believes this
-#     proxy's entry only because `[server] trusted_proxies` lists this
-#     proxy's address (127.0.0.1).
+#     whatever the client sent. The relay reads only the last entry, the one
+#     written here, because `[server] trusted_proxy_hops = 1` says one proxy
+#     is in front of it; a forged entry to the left is never read, and a
+#     client's `Forwarded` header is dropped outright.
 #   * A body over `[server] max_body_bytes` (2 MiB by default, which also
 #     covers the relay's 1 MiB blob chunk) is refused here with the 413 the
 #     relay would send.

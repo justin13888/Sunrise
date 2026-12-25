@@ -1,5 +1,4 @@
-//! The `[limits]` table, and the trusted-proxy list the per-address limits
-//! depend on.
+//! The `[limits]` table.
 //!
 //! `docs/06-server/api.md` §Rate limits is the policy these numbers implement:
 //! one row per route group, and the per-device and per-account budgets the
@@ -7,9 +6,7 @@
 //! default, so a self-hoster who writes no `[limits]` table runs the documented
 //! policy.
 
-use kynos::http::forwarded::Network;
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
 
 /// Every rate limit the relay enforces.
 ///
@@ -112,33 +109,6 @@ impl LimitsConfig {
     }
 }
 
-/// Parse one `trusted_proxies` entry: an address, or an address and a prefix
-/// length (`10.0.0.0/8`, `fd00::/8`).
-///
-/// A bare address is its own single-host network. The bits past the prefix
-/// are not required to be zero, because `10.1.2.3/8` names the same network
-/// as `10.0.0.0/8` and refusing it would be pedantry about a typo with one
-/// meaning.
-///
-/// A `/0` is refused, as kynos's [`Network`] refuses it: trusting every peer
-/// is only right where nothing but a proxy can reach the relay, and is not a
-/// thing to say by writing a prefix length.
-#[must_use]
-pub fn parse_cidr(entry: &str) -> Option<Network> {
-    let entry = entry.trim();
-    let (addr, prefix) = match entry.split_once('/') {
-        Some((addr, prefix)) => (addr, Some(prefix)),
-        None => (entry, None),
-    };
-    let addr: IpAddr = addr.parse().ok()?;
-    let max = if addr.is_ipv4() { 32 } else { 128 };
-    let prefix = match prefix {
-        Some(p) => p.parse::<u8>().ok().filter(|p| *p <= max)?,
-        None => max,
-    };
-    Network::new(addr, prefix).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,35 +125,5 @@ mod tests {
             ..LimitsConfig::default()
         };
         assert_eq!(limits.first_zero(), Some("streams"));
-    }
-
-    #[test]
-    fn cidrs_parse_with_and_without_a_prefix() {
-        let parsed = |entry: &str| parse_cidr(entry).map(|n| (n.address(), n.prefix()));
-        assert_eq!(parsed("10.0.0.0/8"), Some(("10.0.0.0".parse().unwrap(), 8)));
-        assert_eq!(parsed("10.1.2.3/8"), Some(("10.0.0.0".parse().unwrap(), 8)));
-        assert_eq!(
-            parsed("127.0.0.1"),
-            Some(("127.0.0.1".parse().unwrap(), 32))
-        );
-        assert_eq!(parsed("fd00::/8"), Some(("fd00::".parse().unwrap(), 8)));
-        assert_eq!(parsed("::1"), Some(("::1".parse().unwrap(), 128)));
-    }
-
-    #[test]
-    fn a_malformed_cidr_is_refused() {
-        for bad in [
-            "",
-            "10.0.0.0/33",
-            "::/129",
-            "10.0.0.0/",
-            "proxy.local",
-            "10.0.0/8",
-            "*",
-            "0.0.0.0/0",
-            "::/0",
-        ] {
-            assert_eq!(parse_cidr(bad), None, "{bad:?} must not parse");
-        }
     }
 }

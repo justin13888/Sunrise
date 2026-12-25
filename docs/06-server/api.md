@@ -943,13 +943,16 @@ route added later is a red build until it is given a group there. The test
 reads the code's table, not this one; keep the two in step by hand. At run time an
 unlisted route is held to `bootstrap`, the tightest authenticated group.
 
-**Which address.** The socket peer, unless it is listed in `[server]
-trusted_proxies`; then the right-most address in `X-Forwarded-For` that is
-not itself a listed proxy. RFC 7239 `Forwarded` is never read: a proxy writes
-one field and passes the other through from the client. With the list
-empty — the default — forwarding headers are ignored, because a client can
-write them. IPv6 clients are counted by `/64`, since one subscriber routinely
-holds a whole `/64`; an IPv4-mapped address counts as its IPv4 address.
+**Which address.** The socket peer, unless `[server] trusted_proxy_hops` says
+the relay is behind `n` proxies; then the `n`-th address from the right in
+`X-Forwarded-For`, which is the one the outermost proxy wrote. Hops are counted
+rather than recognised by address, so a client whose own address looks like a
+proxy's — a pod, a VPN peer — still cannot choose its bucket by writing entries
+of its own. RFC 7239 `Forwarded` is never read: a proxy writes one field and
+passes the other through from the client. At `0` — the default — forwarding
+headers are ignored, because a client can write them. IPv6 clients are counted
+by `/64`, since one subscriber routinely holds a whole `/64`; an IPv4-mapped
+address counts as its IPv4 address.
 
 ### Per device and per account, after authentication
 

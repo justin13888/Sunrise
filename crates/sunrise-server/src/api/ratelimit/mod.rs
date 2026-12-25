@@ -23,10 +23,10 @@
 //! # Whose address
 //!
 //! The client address is kynos's [`Forwarded`] resolution under the router's
-//! trusted-proxy list (`[server] trusted_proxies`). With the list empty — the
-//! default — it is the socket peer and every forwarding header is ignored;
-//! with proxies listed, it is the right-most address `X-Forwarded-For` gives
-//! that is not one of them. RFC 7239 `Forwarded` is never read.
+//! hop count (`[server] trusted_proxy_hops`). At zero — the default — it is
+//! the socket peer and every forwarding header is ignored; behind `n` proxies
+//! it is the `n`-th address from the right in `X-Forwarded-For`, the one the
+//! outermost proxy wrote. RFC 7239 `Forwarded` is never read.
 
 pub mod bucket;
 pub mod policy;

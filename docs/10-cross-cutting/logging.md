@@ -241,7 +241,7 @@ and the salt has to come back.
   truncation as `client_net` and nothing finer — enough to tell two refused
   clients apart, not enough to name one. The address it truncates is the one
   the limiter keyed on: the socket peer, or the client a trusted proxy named
-  (`[server] trusted_proxies`).
+  (`[server] trusted_proxy_hops`).
 - Client logs: never log the device's own IP. Connection diagnostics use the
   relay hostname (`relay`), which `sunrise_cli::livesync::relay_host` reduces
   from the configured URL — dropping any credentials and query string with it.

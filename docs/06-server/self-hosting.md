@@ -98,7 +98,7 @@ the relay on the host's loopback, and one of the shipped proxies in front of it
 ```toml
 # /etc/sunrise/sunrise.toml
 [server]
-trusted_proxies = ["127.0.0.1"]       # the proxy on this host
+trusted_proxy_hops = 1                # the proxy on this host
 
 [auth]
 oidc_issuer    = "https://sunrise-abc123.zitadel.cloud"
@@ -194,8 +194,7 @@ secrets:
   existingSecret: sunrise-secrets
 
 server:
-  trustedProxies:
-    - 10.0.0.0/8                                 # your cluster's pod CIDR
+  trustedProxyHops: 1                            # the Gateway, and nothing in front of it
 
 backup:
   enabled: true
@@ -266,13 +265,16 @@ Nothing routes `/metrics`. The probe guard matches the query with a regular
 expression, which Cilium supports; on a Gateway that does not, set
 `gateway.refuseReadinessProbe: false`.
 
-**`server.trustedProxies` must name where the Gateway connects from.** Cilium's
-Envoy reaches the pod from an address in the pod CIDR, and the default,
-`10.0.0.0/8`, is Cilium's default cluster pool. Set your cluster's pod CIDR:
-wrong, the relay sees every user as the Gateway's address and they share one
-rate-limit bucket. With `networkPolicy.cilium.enabled`, a CiliumNetworkPolicy
-admits only the Gateway and the kubelet to the API port, and only
-`networkPolicy.cilium.metricsFrom` to the metrics port.
+**`server.trustedProxyHops` has no default, and the chart does not install
+without it.** It is how many proxies between a client and the pod add an entry
+to `X-Forwarded-For`: `1` for the Gateway alone, `2` with a load balancer in
+front of it that adds its own (a plain TCP load balancer adds none). Too low,
+every user shares one rate-limit bucket; too high, a client can write the
+address the relay counts it by. The count trusts the network, so nothing but
+the Gateway may reach the pods' API port. With `networkPolicy.cilium.enabled`, a
+CiliumNetworkPolicy enforces that: it admits only the Gateway and the kubelet
+to the API port, and only `networkPolicy.cilium.metricsFrom` to the metrics
+port.
 
 ### Metrics
 
@@ -361,8 +363,8 @@ allowed_origins  = ["https://app.example.com"]   # browser origins; must be sche
 max_body_bytes   = 2097152                # default 2 MiB
 shutdown_grace_secs = 25                  # default 25; how long SIGTERM waits for
                                           # in-flight requests; at least 1 (0 is refused)
-trusted_proxies  = ["127.0.0.1"]          # default []; reverse proxies whose X-Forwarded-For
-                                          # is believed; addresses or CIDRs
+trusted_proxy_hops = 1                    # default 0; how many proxies in front of the relay
+                                          # add an address to X-Forwarded-For
 
 [auth]
 oidc_issuer        = "https://auth.example.com"  # must be https
@@ -484,7 +486,7 @@ The server exits 78 rather than starting, when:
 | An origin is `*` or not scheme-qualified | Ambiguous CORS |
 | `max_body_bytes = 0` | Rejects every request |
 | A `[limits]` value is `0` (the error names the key) | Refuses everything that limit covers; `enabled = false` is how limits are turned off |
-| A `trusted_proxies` entry is not an address or CIDR network, or is a `/0` | Hostnames are not resolved; the socket reports an address. A `/0` would believe a forwarding header from any client |
+| `trusted_proxies` is set | An unknown key: the relay counts proxies (`trusted_proxy_hops`) and takes no list of addresses, since a client inside a listed range could forge its own |
 | `busy_timeout_ms` above 2147483647 | SQLite holds the timeout in a 32-bit signed integer of milliseconds (about 24 days) |
 | `pending_upload_ttl_hours = 0` or `maintenance_interval_secs = 0` | The first would sweep uploads still in flight; the second would run the maintenance pass in a busy loop. The two grace periods may be `0`. |
 | `encrypt = true` without `key_file`, or `key_file` without `encrypt = true` | Either the database would not be encrypted while the operator believes it is, or there is no key to encrypt it with |
@@ -590,32 +592,38 @@ OIDC issuer configured) may bind elsewhere — a private interface the proxy
 reaches over a container network, say — but keep it off any public interface:
 the proxy is where TLS, the body limit and `/metrics` are handled.
 
-### 2. Tell the relay which proxy to believe
+### 2. Tell the relay how many proxies it is behind
 
 ```toml
 [server]
-trusted_proxies = ["127.0.0.1"]   # the address the proxy connects from
+trusted_proxy_hops = 1   # this proxy, and nothing in front of it
 ```
 
 The per-address rate limits key on the client's address. Behind a proxy the
 socket peer is the proxy, so without this line **every user counts against the
 proxy's one bucket**, and the relay's logs see one client. With it, the relay
-reads `X-Forwarded-For` from that peer and takes the right-most address that
-is not a listed proxy. A header from any other peer is ignored, so a client
-talking to the relay directly cannot pick its own bucket.
+takes the address that proxy wrote, the last one in `X-Forwarded-For`. Whatever
+a client puts in the header itself lands to the left of that one and is never
+read, wherever the client connects from.
 
 `X-Forwarded-For` is the only field read. RFC 7239 `Forwarded` is ignored
-from every peer, trusted or not: a proxy appends to one field and passes the
-other through from the client, so believing both would let a client name its
-own address through whichever one its proxy does not write. A proxy that only
-writes `Forwarded` therefore cannot be trusted by this relay.
+always: a proxy appends to one field and passes the other through from the
+client, so believing both would let a client name its own address through
+whichever one its proxy does not write. A proxy that only writes `Forwarded`
+therefore cannot be used with this relay.
 
-List every hop you operate: a CDN or load balancer in front of the proxy goes
-in too, as CIDRs (`["127.0.0.1", "10.0.0.0/8"]`), and each hop must append to
-`X-Forwarded-For` rather than replace it. A `/0` is refused, since it would
-believe a forwarding header from any client. Both shipped files also drop a
-client's own `Forwarded` header, which the relay ignores anyway, so nothing
-behind the proxy is handed a field a client wrote.
+Count every hop you operate that adds its own entry: a load balancer or CDN in
+front of the proxy makes it `2`. The proxy behind it must then *append*, as
+nginx does. Caddy replaces the header unless the hop in front of it is in its
+`trusted_proxies`, so set that in the Caddyfile. A count that is too low gives
+every user one bucket; one that is too high lets a client write the address the
+relay reads, so `Checking a deployment` below proves the number.
+
+A count says nothing about who connected, so **only the proxies may reach the
+relay's port**. On loopback that holds already; elsewhere it is a firewall or
+network-policy rule. Both shipped files also drop a client's own `Forwarded`
+header, which the relay ignores anyway, so nothing behind the proxy is handed a
+field a client wrote.
 
 ### 3. Point the proxy at the relay
 
@@ -1152,8 +1160,8 @@ see it), and as `sunrise_auth_verify_total` on `/metrics`:
 | `srv.store.failed` | A database or blob call failed on a request, which got a retryable `503` | `cause`; the database's or bucket's health |
 
 Every user sharing one rate limit (`429`s for all at once) means
-`trusted_proxies` does not name where the proxy or Gateway connects from: see
-"Reverse proxy" step 2, or "Gateway API on Cilium". A sync stream that drops
+`trusted_proxy_hops` is lower than the number of proxies in front of the relay:
+see "Reverse proxy" step 2, or "Gateway API on Cilium". A sync stream that drops
 every 30 to 60 s means a proxy or route timeout on `/api/v1/sync/events`.
 
 ## What self-hosters give up vs managed cloud

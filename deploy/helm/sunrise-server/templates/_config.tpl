@@ -13,7 +13,7 @@ TOML basic string, so no value can break out of its quotes.
 # Every interface of the pod: the Gateway and the kubelet reach it on the pod
 # IP. Accepted because an OIDC issuer is configured below.
 listen = "0.0.0.0:8443"
-trusted_proxies = {{ $v.server.trustedProxies | toJson }}
+trusted_proxy_hops = {{ int $v.server.trustedProxyHops }}
 shutdown_grace_secs = {{ int $v.server.shutdownGraceSecs }}
 {{- with $v.server.allowedOrigins }}
 allowed_origins = {{ . | toJson }}

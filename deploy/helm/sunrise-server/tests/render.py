@@ -49,13 +49,14 @@ CRD_SCHEMAS = (
 )
 KUBERNETES_VERSION = "1.34.0"
 
-# The smallest values that render: the four the chart cannot default.
+# The smallest values that render: the five the chart cannot default.
 REQUIRED = {
     "oidc": {"issuer": "https://auth.example.com", "clientId": "sunrise"},
     "gateway": {
         "hostname": "sunrise.example.com",
         "parentRefs": [{"name": "public", "namespace": "gateway-system"}],
     },
+    "server": {"trustedProxyHops": 1},
 }
 
 POSTGRES = {
@@ -95,7 +96,13 @@ REFUSED: list[tuple[str, dict, list[str]]] = [
     (
         "nothing set",
         {},
-        ["/oidc/issuer", "/oidc/clientId", "/gateway/hostname", "/gateway/parentRefs"],
+        [
+            "/oidc/issuer",
+            "/oidc/clientId",
+            "/gateway/hostname",
+            "/gateway/parentRefs",
+            "trustedProxyHops",
+        ],
     ),
     (
         "a plaintext issuer",
@@ -192,9 +199,14 @@ REFUSED: list[tuple[str, dict, list[str]]] = [
         ["/secrets/apnsKey"],
     ),
     (
-        "a proxy list that believes everyone",
-        merge(REQUIRED, {"server": {"trustedProxies": ["0.0.0.0/0"]}}),
-        ["/server/trustedProxies/0"],
+        "no stated proxy hop count",
+        {key: value for key, value in REQUIRED.items() if key != "server"},
+        ["trustedProxyHops"],
+    ),
+    (
+        "a list of proxy addresses to believe",
+        merge(REQUIRED, {"server": {"trustedProxies": ["10.0.0.0/8"]}}),
+        ["trustedProxies"],
     ),
     (
         "a misspelt key",
@@ -401,7 +413,7 @@ def rendered_properties(c: Checks) -> None:
             'key_file = "/etc/sunrise/secrets/db.key"',
             'oidc_issuer = "https://auth.example.com"',
             'oidc_client_id = "sunrise"',
-            'trusted_proxies = ["10.0.0.0/8"]',
+            'trusted_proxy_hops = 1',
         ],
         ["backend =", "[blobs]", "[observability]"],
     )

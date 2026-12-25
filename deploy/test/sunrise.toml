@@ -5,9 +5,9 @@
 # temporary directory by substituting `@DATA_DIR@` below.
 
 [server]
-listen          = "127.0.0.1:8443"
-# The proxy connects from loopback, so loopback is the one hop believed.
-trusted_proxies = ["127.0.0.1"]
+listen             = "127.0.0.1:8443"
+# The proxy under test is the one hop in front of the relay.
+trusted_proxy_hops = 1
 
 [storage]
 data_dir = "@DATA_DIR@"

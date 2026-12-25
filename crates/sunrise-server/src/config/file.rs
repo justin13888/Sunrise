@@ -80,9 +80,9 @@ pub struct ServerTable {
     /// How long a shutdown waits for in-flight requests, in seconds. Maps to
     /// [`ServerConfig::shutdown_grace_secs`].
     pub shutdown_grace_secs: Option<u64>,
-    /// Reverse proxies whose forwarding headers may be believed. Maps to
-    /// [`ServerConfig::trusted_proxies`].
-    pub trusted_proxies: Option<Vec<String>>,
+    /// How many reverse proxies stand in front of this server. Maps to
+    /// [`ServerConfig::trusted_proxy_hops`].
+    pub trusted_proxy_hops: Option<u8>,
 }
 
 /// The `[auth]` table.
@@ -170,8 +170,8 @@ impl FileConfig {
         if let Some(v) = self.server.shutdown_grace_secs {
             base.shutdown_grace_secs = v;
         }
-        if let Some(v) = self.server.trusted_proxies {
-            base.trusted_proxies = v;
+        if let Some(v) = self.server.trusted_proxy_hops {
+            base.trusted_proxy_hops = v;
         }
         if let Some(v) = self.limits {
             base.limits = v;
@@ -707,16 +707,16 @@ mod file_tests {
     }
 
     /// A `[limits]` table that sets one key changes one limit, and the proxy
-    /// list is read from `[server]`.
+    /// hop count is read from `[server]`.
     #[test]
-    fn the_limits_table_and_the_proxy_list_overlay_their_defaults() {
+    fn the_limits_table_and_the_proxy_hops_overlay_their_defaults() {
         let cfg = FileConfig::parse(
-            "[server]\ntrusted_proxies = [\"127.0.0.1\"]\n[limits]\nmeta_per_min = 5",
+            "[server]\ntrusted_proxy_hops = 1\n[limits]\nmeta_per_min = 5",
             "t.toml",
         )
         .unwrap()
         .apply(ServerConfig::default());
-        assert_eq!(cfg.trusted_proxies, vec!["127.0.0.1".to_owned()]);
+        assert_eq!(cfg.trusted_proxy_hops, 1);
         assert_eq!(cfg.limits.meta_per_min, 5);
         assert_eq!(
             cfg.limits.sync_per_min,
@@ -726,6 +726,15 @@ mod file_tests {
 
         let e = FileConfig::parse("[limits]\nmeta_per_minute = 5", "t.toml").unwrap_err();
         assert!(e.to_string().contains("meta_per_minute"), "{e}");
+
+        // The address list this key replaced is refused by name, not ignored.
+        let e = FileConfig::parse("[server]\ntrusted_proxies = [\"10.0.0.0/8\"]", "t.toml")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("trusted_proxies") && e.contains("trusted_proxy_hops"),
+            "{e}"
+        );
     }
 
     #[test]

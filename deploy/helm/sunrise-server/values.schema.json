@@ -254,14 +254,13 @@
         "server": {
             "type": "object",
             "additionalProperties": false,
+            "required": ["trustedProxyHops"],
             "properties": {
-                "trustedProxies": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "not": { "pattern": "/0$" }
-                    }
+                "trustedProxyHops": {
+                    "description": "How many proxies between a client and the pod add an entry to X-Forwarded-For: 1 for the Gateway alone. Required.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
                 },
                 "allowedOrigins": {
                     "type": "array",

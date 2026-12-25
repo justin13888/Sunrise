@@ -21,7 +21,7 @@ pub use file::{
     load, resolve_candidate, AuthTable, Candidate, FileConfig, LoadError, ServerTable, ENV_CONFIG,
     IMPLICIT_CONFIG_PATHS,
 };
-pub use limits::{parse_cidr, LimitsConfig};
+pub use limits::LimitsConfig;
 pub use model::{ConfigError, Retention, ServerConfig};
 pub use observability::{ObservabilityConfig, ObservabilityError};
 pub use push::{ApnsConfig, ApnsEnvironment, PushConfig};
