@@ -105,8 +105,13 @@ kind ([ADR-0066](../11-adr/0066-times-survive-travel.md) §4):
   `Command::DeferTaskTo` with the plan's kind rather than an instant.
 - `calendar` holds the grid: its civil days and week start (the rule
   `Query::WeekBlocks` reads, `crates/sunrise-domain/src/time/week.rs#first_day_of_week`),
-  the kind a drawn, dropped or dragged block is written as, lane layout,
-  snapping and drag clamping, and the Resolve menu's merge.
+  the kind a drawn, dropped or dragged block is written as, the one set of
+  lanes blocks and timed tasks share, snapping and drag clamping, and the
+  Resolve menu's merge.
+- `time_settings` reads the time preferences together, and holds what follows
+  from them: the home clock beside the reader's, and the date a grid stays on
+  when the clock or the zone moves.
+- `day_turn` is the day a client is drawing, when it ends, and whether it has.
 - `civil` is what the three share: a picked moment written as a kind, in a
   zone the caller names. An unknown zone name is an error here, not UTC
   ([ADR-0066](../11-adr/0066-times-survive-travel.md) §3).
