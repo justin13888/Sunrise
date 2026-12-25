@@ -248,6 +248,95 @@ fn routines_are_created_edited_skipped_and_deleted() {
         .success());
 }
 
+/// A skip names the occurrence it took, undo gives it back, and so does
+/// `unskip`; a key that is none of the routine's is refused.
+#[test]
+fn a_skipped_occurrence_is_given_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let next = || {
+        let shown = ok(v, &["routines", "--json"]);
+        let rows: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        rows[0]["next_key"].as_str().unwrap().to_owned()
+    };
+    ok(
+        v,
+        &["routines", "create", "Stretch", "--rule", "FREQ=DAILY"],
+    );
+    let key = next();
+    let skipped = ok(v, &["routines", "skip", "Stretch"]);
+    assert!(skipped.contains(&format!("skipped {key}")), "{skipped}");
+    assert_ne!(next(), key);
+    assert!(ok(v, &["routines"]).contains(&format!("skipped {key}")));
+    let back = ok(v, &["routines", "unskip", "Stretch"]);
+    assert!(back.contains(&key), "{back}");
+    assert_eq!(next(), key);
+    ok(v, &["undo"]);
+    assert_ne!(next(), key, "undoing an un-skip skips again");
+
+    for args in [
+        &["routines", "unskip", "Stretch", "--at", "2001-01-01T09:00"][..],
+        &["routines", "skip", "Stretch", "--at", "2001-01-01T09:00"],
+        &[
+            "routines", "edit", "Stretch", "--title", "x", "--scope", "future",
+        ],
+    ] {
+        assert!(!run_in(v, args).status.success(), "{args:?}");
+    }
+}
+
+/// A routine that repeats after completion is created from its phrase, with
+/// deadlines, and completing its open occurrence brings the next.
+#[test]
+fn a_routine_can_repeat_after_completion_with_a_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let rows =
+        || -> serde_json::Value { serde_json::from_str(&ok(v, &["routines", "--json"])).unwrap() };
+    ok(
+        v,
+        &[
+            "routines",
+            "create",
+            "Change the filter",
+            "--rule",
+            "3 days after completion",
+            "--target",
+            "0@18:00",
+            "--due",
+            "2",
+        ],
+    );
+    let first = rows()[0].clone();
+    assert_eq!(first["rule"], "3 days after completion");
+    assert_eq!(
+        (&first["target"], &first["due"]),
+        (&"0@18:00".into(), &"2".into())
+    );
+    let today: serde_json::Value = serde_json::from_str(&ok(v, &["today", "--json"])).unwrap();
+    let open = today
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Change the filter")
+        .unwrap_or_else(|| panic!("{today}"))
+        .clone();
+    assert!(!open["due_at"].is_null(), "{open}");
+    ok(v, &["done", open["id"].as_str().unwrap()]);
+    let next = rows()[0].clone();
+    assert_ne!(next["next_key"], first["next_key"]);
+    assert!(next["next_ms"].as_i64() > first["next_ms"].as_i64());
+
+    ok(v, &["routines", "edit", "Change the filter", "--due", "-"]);
+    assert!(rows()[0]["due"].is_null());
+    assert!(!run_in(
+        v,
+        &["routines", "edit", "Change the filter", "--due", "soon"]
+    )
+    .status
+    .success());
+}
+
 /// A typed rule this build cannot expand would be saved as a routine that
 /// never fires, so create and edit refuse it, naming the `BYSETPOS` spelling
 /// of an ordinal `BYDAY`, and nothing is written.
@@ -793,7 +882,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["routines"],
         "/0",
-        "{id, title, rule, next_ms, paused, streak}",
+        "{id, title, rule, next_ms, next_key, skipped, target, due, paused, streak}",
         PLAIN,
     ),
     (&["shift", "status"], "", "{shift, away}", PLAIN),

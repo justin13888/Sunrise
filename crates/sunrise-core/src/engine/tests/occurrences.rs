@@ -25,7 +25,7 @@ fn edit(e: &Engine, db: &mut Db, id: EntityRef, patch: RoutinePatch) {
         db,
         Command::UpdateRoutine {
             id,
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             patch,
         },
     )

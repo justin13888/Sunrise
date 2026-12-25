@@ -9,8 +9,9 @@ use sunrise_cli::i18n::strings;
 use sunrise_client_core::editor::{routine_form, routine_patch, RoutineFields};
 use sunrise_core::{Command, Query, QueryResult};
 use sunrise_domain::{
-    routine_rows, ContextDraft, ContextPatch, EditScope, RRule, Routine, RoutineCatchupPolicy,
-    RoutineDraft, StreamColor, StreamDraft, StreamPatch, TaskTemplate,
+    routine_rows, CivilOffset, ContextDraft, ContextPatch, OccurrenceKey, RRule,
+    RoutineCatchupPolicy, RoutineDraft, RoutineScope, RoutineView, StreamColor, StreamDraft,
+    StreamPatch, TaskTemplate,
 };
 use sunrise_id::{EntityKind, EntityRef};
 
@@ -365,7 +366,7 @@ pub(super) async fn contexts(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
 }
 
 /// Every routine in the vault.
-async fn all_routines(ctx: &Ctx<'_>) -> CmdResult<Vec<Routine>> {
+async fn all_routines(ctx: &Ctx<'_>) -> CmdResult<Vec<RoutineView>> {
     match ctx.core.query(Query::Routines).await? {
         QueryResult::Routines(rs) => Ok(rs),
         _ => Err(strings::general::unexpected_result().into()),
@@ -373,7 +374,7 @@ async fn all_routines(ctx: &Ctx<'_>) -> CmdResult<Vec<Routine>> {
 }
 
 /// A routine by `rtn_` id, or by an exact or uniquely-prefixing title.
-async fn resolve_routine(ctx: &Ctx<'_>, raw: &str) -> CmdResult<Routine> {
+async fn resolve_routine(ctx: &Ctx<'_>, raw: &str) -> CmdResult<RoutineView> {
     let typed = raw.trim();
     if typed.is_empty() {
         return Err(strings::routines::needs_target().into());
@@ -392,7 +393,7 @@ async fn resolve_routine(ctx: &Ctx<'_>, raw: &str) -> CmdResult<Routine> {
     {
         return Ok(r.clone());
     }
-    let hits: Vec<&Routine> = all
+    let hits: Vec<&RoutineView> = all
         .iter()
         .filter(|r| r.template.title.to_lowercase().starts_with(&lower))
         .collect();
@@ -433,27 +434,46 @@ fn priority(raw: &str) -> CmdResult<Option<u8>> {
     }
 }
 
-/// `routines [create|edit|archive|unarchive|delete|skip …]`.
+/// A deadline after an occurrence's plan, `<days>[@HH:MM]`, or `-` for none.
+fn offset(raw: &str) -> CmdResult<Option<CivilOffset>> {
+    if raw == "-" {
+        return Ok(None);
+    }
+    CivilOffset::parse(raw)
+        .map(Some)
+        .ok_or_else(|| strings::routines::bad_offset(raw).into())
+}
+
+/// `routines [create|edit|archive|unarchive|pause|resume|delete|skip|unskip …]`.
 pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let args = rest.get(1..).unwrap_or_default();
     match rest.first().map(String::as_str) {
         None => {
             let rs = all_routines(ctx).await?;
-            let rows = routine_rows(&rs, ctx.now(), &ctx.reader());
             if ctx.json {
-                sunrise_cli::json::print(&rows.iter().map(sunrise_cli::json::routine).collect());
+                sunrise_cli::json::print(&rs.iter().map(sunrise_cli::json::routine).collect());
                 return Ok(());
             }
-            for r in rows {
-                let next = r.next.map_or_else(|| "-".to_string(), |t| t.to_string());
-                let paused = if r.paused { " [paused]" } else { "" };
+            for (r, row) in rs.iter().zip(routine_rows(&rs)) {
+                let next = row.next.map_or_else(|| "-".to_string(), |t| t.to_string());
+                let paused = if row.paused { " [paused]" } else { "" };
                 println!(
                     "{}  {:<28} {:<24} next {next} streak {}{paused}",
-                    r.id.to_str(),
-                    r.title,
-                    r.rrule,
-                    r.streak
+                    row.id.to_str(),
+                    row.title,
+                    row.rrule,
+                    row.streak
                 );
+                for o in &r.skipped {
+                    if o.by_shift {
+                        println!(
+                            "    {}",
+                            strings::routines::skipped_by_shift(o.key.as_str())
+                        );
+                    } else {
+                        println!("    {}", strings::routines::skipped(o.key.as_str()));
+                    }
+                }
             }
             Ok(())
         }
@@ -471,7 +491,7 @@ pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             ctx.submit(
                 Command::UpdateRoutine {
                     id: r.id,
-                    scope: EditScope::All,
+                    scope: RoutineScope::All,
                     patch,
                 },
                 strings::undo::edit(&r.template.title),
@@ -491,12 +511,19 @@ pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             Ok(())
         }
         Some("skip") => skip_routine(ctx, args).await,
+        Some("unskip") => unskip_routine(ctx, args).await,
         Some(other) => Err(strings::routines::unknown_verb(other).into()),
     }
 }
 
 /// `routines create <title>... --rule <RRULE> [--stream S] [--zone Z]
-/// [--starts <when>] [--catchup skip|merge|queue] [--priority N]`.
+/// [--starts <when>] [--catchup skip|merge|queue] [--priority N]
+/// [--target D[@HH:MM]] [--due D[@HH:MM]]`.
+///
+/// `--rule "3 days after completion"` makes one that repeats after it was
+/// last done rather than on the calendar (ADR-0082). `--target` and `--due`
+/// give each occurrence a target and a hard deadline that many days after its
+/// plan.
 ///
 /// With no `--zone` the routine follows the traveller (ADR-0066 §1): "every
 /// day at 07:00" means 07:00 wherever its owner is, a `floating` anchor at
@@ -511,6 +538,8 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         "--starts",
         "--catchup",
         "--priority",
+        "--target",
+        "--due",
     ];
     let title = positionals(args, FLAGS, &[]).join(" ");
     let (Some(rule_text), false) = (flag_value(args, "--rule"), title.trim().is_empty()) else {
@@ -559,6 +588,8 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
                 .flatten(),
             estimated_duration_s: None,
             body: None,
+            target_offset: offset_flag(args, "--target", None)?,
+            hard_due_offset: offset_flag(args, "--due", None)?,
             unknown: sunrise_domain::Unknowns::new(),
         },
         rrule: rule(&rule_text)?,
@@ -582,8 +613,18 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     Ok(())
 }
 
+/// The offset the flag `name` gives, `was` when it is not there.
+fn offset_flag(
+    args: &[String],
+    name: &str,
+    was: Option<CivilOffset>,
+) -> CmdResult<Option<CivilOffset>> {
+    flag_value(args, name).map_or(Ok(was), |raw| offset(&raw))
+}
+
 /// `routines edit <id|title>... [--title T] [--rule R] [--zone Z] [--floating]
-/// [--stream S] [--priority N|-] [--catchup p] [--scope this|future|all --at K]`.
+/// [--stream S] [--priority N|-] [--catchup p] [--target D[@HH:MM]|-]
+/// [--due D[@HH:MM]|-] [--scope this|all --at K]`.
 ///
 /// `--zone` moves the routine to another zone keeping its wall-clock time
 /// (ADR-0066 §1); `--floating` unpins it, so it follows the traveller at the
@@ -591,9 +632,8 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
 ///
 /// `--scope` says how far the edit reaches
 /// (`docs/02-domain/routines-and-recurrence.md` §Edit scope): `all` (the
-/// default) edits the series, `future` splits it at the occurrence `--at`
-/// names and prints the routine that continues it, and `this` edits that
-/// one occurrence's task.
+/// default) edits the routine, and `this` edits the task of the one
+/// occurrence `--at` names.
 ///
 /// Through the client layer's routine editor
 /// ([`sunrise_client_core::editor::routine_patch`]): the form starts as the
@@ -607,6 +647,8 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         "--stream",
         "--priority",
         "--catchup",
+        "--target",
+        "--due",
         "--scope",
         "--at",
     ];
@@ -616,7 +658,7 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         flag_value(args, "--at").as_deref(),
     )?;
     let r = resolve_routine(ctx, &target).await?;
-    let stored = RoutineFields::from(&r);
+    let stored = RoutineFields::from(&r.routine);
     let mut form = routine_form(&stored);
     if let Some(t) = flag_value(args, "--title") {
         form.title = t;
@@ -637,11 +679,13 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     if let Some(c) = flag_value(args, "--catchup") {
         form.catchup_policy = catchup(&c)?;
     }
+    form.target_offset = offset_flag(args, "--target", form.target_offset.take())?;
+    form.hard_due_offset = offset_flag(args, "--due", form.hard_due_offset.take())?;
     let mut patch = routine_patch(&stored, &form)?;
     if args.iter().any(|a| a == "--floating") && !r.is_floating() {
         patch.starts_at = r.anchor_civil().map(sunrise_domain::SunriseTime::floating);
     }
-    // The five fields the routine editor writes, and the anchor `--floating`
+    // What the routine editor writes, and the anchor `--floating`
     // unpins; nothing else is set here.
     if patch.template.is_none()
         && patch.rrule.is_none()
@@ -652,7 +696,6 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     {
         return Err(strings::routines::edit_usage().into());
     }
-    let splits = matches!(scope, EditScope::ThisAndFuture { .. });
     let res = ctx
         .submit(
             Command::UpdateRoutine {
@@ -663,73 +706,79 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
             strings::undo::edit(&r.template.title),
         )
         .await?;
-    if splits {
-        println!("{}  {}", res.entity.to_str(), strings::routines::split());
-    } else {
-        println!("{}  {}", res.entity.to_str(), strings::general::updated());
-    }
+    println!("{}  {}", res.entity.to_str(), strings::general::updated());
     Ok(())
 }
 
-/// The scope `--scope` names, with the occurrence `--at` names for `this`
-/// and `future`. No `--scope` is `all`.
-fn edit_scope(raw: Option<&str>, at: Option<&str>) -> CmdResult<EditScope> {
-    let needs_key = || -> CmdResult<String> {
-        at.map(str::to_owned)
-            .ok_or_else(|| strings::routines::scope_needs_at().into())
-    };
+/// The scope `--scope` names, with the occurrence `--at` names for `this`. No
+/// `--scope` is `all`.
+fn edit_scope(raw: Option<&str>, at: Option<&str>) -> CmdResult<RoutineScope> {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("all") => Ok(EditScope::All),
-        Some("this") => Ok(EditScope::This { key: needs_key()? }),
-        Some("future" | "this-and-future") => Ok(EditScope::ThisAndFuture { key: needs_key()? }),
+        None | Some("all") => Ok(RoutineScope::All),
+        Some("this") => Ok(RoutineScope::This {
+            key: at.ok_or_else(strings::routines::scope_needs_at)?.into(),
+        }),
         Some(_) => Err(strings::routines::bad_scope(raw.unwrap_or_default()).into()),
     }
 }
 
-/// `routines skip <id|title>... [--at <YYYY-MM-DDTHH:MM>]` — skip one
-/// occurrence: the next one, or the one keyed `--at` in the routine's zone.
-///
-/// The key is the client layer's
-/// ([`sunrise_client_core::vocab::occurrence_key_at`]), read in the
-/// routine's own zone, which is what every replica derives the same key in.
+/// `routines skip <id|title>... [--at <key>]`: skip one occurrence, the next
+/// one or the one `--at` names. The core refuses a key that is not one of the
+/// routine's.
 async fn skip_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     let target = positionals(args, &["--at"], &[]).join(" ");
     let r = resolve_routine(ctx, &target).await?;
-    let key = if let Some(k) = flag_value(args, "--at") {
-        k
-    } else {
-        let reader = ctx.reader();
-        let at = sunrise_client_core::vocab::next_occurrence_ms(
-            r.clone(),
-            ctx.core.now_ms(),
-            reader.iana_name().unwrap_or("UTC"),
-        )
-        .ok_or_else(strings::routines::no_next)?;
-        // The next occurrence's intended key, which its task id, its skip and
-        // its streak share (#331), whichever zone it fires in.
-        let at = sunrise_client_core::civil::instant(at)?;
-        r.series_in(
-            (
-                at,
-                at.checked_add(jiff::SignedDuration::from_mins(1))
-                    .unwrap_or(at),
-            ),
-            &reader,
-        )
-        .ok()
-        .and_then(|o| o.into_iter().next())
-        .map(|o| o.key)
-        .ok_or_else(strings::routines::no_next)?
+    let key: OccurrenceKey = match flag_value(args, "--at") {
+        Some(k) => k.into(),
+        None => r
+            .next
+            .as_ref()
+            .map(|n| n.key.clone())
+            .ok_or_else(strings::routines::no_next)?,
     };
-    // Not undoable: a skip has no inverse command, so it is submitted
-    // directly rather than recorded as a step that would do nothing.
-    ctx.core
-        .submit(Command::SkipRoutineOccurrence {
+    ctx.submit(
+        Command::SkipRoutineOccurrence {
             id: r.id,
             occurrence_key: key.clone(),
-        })
-        .await?;
-    println!("{}  skipped {key}", r.id.to_str());
+        },
+        strings::undo::skip(key.as_str(), &r.template.title),
+    )
+    .await?;
+    println!(
+        "{}  {}",
+        r.id.to_str(),
+        strings::routines::skipped(key.as_str())
+    );
+    Ok(())
+}
+
+/// `routines unskip <id|title>... [--at <key>]`: give back an occurrence that
+/// was skipped, the soonest one ahead or the one `--at` names.
+async fn unskip_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
+    let target = positionals(args, &["--at"], &[]).join(" ");
+    let r = resolve_routine(ctx, &target).await?;
+    let key: OccurrenceKey = match flag_value(args, "--at") {
+        Some(k) => k.into(),
+        None => r
+            .skipped
+            .iter()
+            .find(|o| !o.by_shift)
+            .map(|o| o.key.clone())
+            .ok_or_else(strings::routines::none_skipped)?,
+    };
+    ctx.submit(
+        Command::UnskipRoutineOccurrence {
+            id: r.id,
+            occurrence_key: key.clone(),
+        },
+        strings::undo::unskip(key.as_str(), &r.template.title),
+    )
+    .await?;
+    println!(
+        "{}  {}",
+        r.id.to_str(),
+        strings::routines::unskipped(key.as_str())
+    );
     Ok(())
 }
 

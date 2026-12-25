@@ -13,7 +13,7 @@ use jiff::tz::TimeZone;
 use serde_json::{json, Value};
 use sunrise_core::queries::{ContextRow, DeviceRow, SearchResults, StreamRow};
 use sunrise_domain::search::Highlighted;
-use sunrise_domain::{Block, RoutineRow, SavedView, SunriseTime, Task};
+use sunrise_domain::{Block, RoutineView, SavedView, SunriseTime, Task};
 use sunrise_id::EntityRef;
 
 /// An id as text.
@@ -218,14 +218,22 @@ pub fn context(c: &ContextRow) -> Value {
 
 /// A row of `sunrise routines`.
 #[must_use]
-pub fn routine(r: &RoutineRow) -> Value {
+pub fn routine(r: &RoutineView) -> Value {
     json!({
         "id": r.id.to_str(),
-        "title": r.title,
-        "rule": r.rrule,
-        "next_ms": r.next.map(jiff::Timestamp::as_millisecond),
+        "title": r.template.title,
+        "rule": sunrise_domain::rrule_summary(&r.rrule),
+        "next_ms": r.next.as_ref().map(|n| n.at.as_millisecond()),
+        "next_key": r.next.as_ref().map(|n| n.key.as_str()),
+        "skipped": r.skipped.iter().map(|o| json!({
+            "key": o.key.as_str(),
+            "at_ms": o.at.as_millisecond(),
+            "by_shift": o.by_shift,
+        })).collect::<Vec<_>>(),
+        "target": r.template.target_offset.as_ref().map(ToString::to_string),
+        "due": r.template.hard_due_offset.as_ref().map(ToString::to_string),
         "paused": r.paused,
-        "streak": r.streak,
+        "streak": r.streak.streak_counter,
     })
 }
 

@@ -510,7 +510,6 @@ impl Engine {
     /// gains the entity's heads. Any other op (an append-only record) is
     /// written as it is.
     fn written_as<'a>(
-        &self,
         tx: &Transaction<'_>,
         op: &'a InnerOp,
     ) -> Result<Option<Cow<'a, InnerOp>>, EngineError> {
@@ -529,7 +528,7 @@ impl Engine {
         if full_state(op).is_none() {
             return Ok(Some(Cow::Borrowed(op)));
         }
-        Ok(as_patch(self, tx, op, &[])?.map(Cow::Owned))
+        Ok(as_patch(tx, op, &[])?.map(Cow::Owned))
     }
 
     /// Append `op` to this device's log under `stream`, and fold it.
@@ -547,6 +546,10 @@ impl Engine {
     ///
     /// The fold is [`materialize_remote`] with the stamp the envelope
     /// carries, the call a peer makes when it receives the envelope.
+    ///
+    /// A write that resolves or reopens an occurrence of a routine that
+    /// repeats after completion brings the next one with it, as one group
+    /// ([`Self::follow_completions`]).
     pub(super) fn append_and_fold(
         &self,
         tx: &Transaction<'_>,
@@ -555,9 +558,18 @@ impl Engine {
         now_ms: u64,
     ) -> rusqlite::Result<Appended> {
         self.require_field_ops(tx, now_ms)?;
-        let Some(op) = self.written_as(tx, op).map_err(to_sql)? else {
+        let Some(op) = Self::written_as(tx, op).map_err(to_sql)? else {
             return Ok(Appended::NOTHING);
         };
+        if !self
+            .follow_completions(tx, [op.as_ref()], now_ms)
+            .map_err(to_sql)?
+            .is_empty()
+        {
+            let members = vec![(op.into_owned(), *stream)];
+            let done = self.append_and_fold_group(tx, members, now_ms)?;
+            return Ok(done.first().copied().unwrap_or(Appended::NOTHING));
+        }
         let (done, lww) = self.append(tx, &op, stream, now_ms)?;
         materialize_remote(tx, &op, &lww, stream)?;
         Ok(done)
@@ -574,6 +586,9 @@ impl Engine {
     /// holds them all (`engine::groups`), so no replica shows part of the
     /// commit. Fewer than two members are no group, and are appended as
     /// [`Self::append_and_fold`] appends them.
+    ///
+    /// The group also carries what follows from its members' writes
+    /// ([`Self::follow_completions`]), which is not in what is returned.
     pub(super) fn append_and_fold_group(
         &self,
         tx: &Transaction<'_>,
@@ -586,16 +601,26 @@ impl Engine {
         // distinct entities, each over the heads it found.
         let mut written: Vec<(usize, InnerOp, [u8; 16])> = Vec::with_capacity(members.len());
         for (i, (op, stream)) in members.into_iter().enumerate() {
-            if let Some(op) = self.written_as(tx, &op).map_err(to_sql)? {
+            if let Some(op) = Self::written_as(tx, &op).map_err(to_sql)? {
                 written.push((i, op.into_owned(), stream));
             }
         }
         let mut out = vec![Appended::NOTHING; written.last().map_or(0, |(i, ..)| i + 1)];
+        let follows = self
+            .follow_completions(tx, written.iter().map(|(_, op, _)| op), now_ms)
+            .map_err(to_sql)?;
+        written.extend(
+            follows
+                .into_iter()
+                .map(|(op, stream)| (usize::MAX, op, stream)),
+        );
         if written.len() < 2 {
             for (i, op, stream) in &written {
                 let (done, lww) = self.append(tx, op, stream, now_ms)?;
                 materialize_remote(tx, op, &lww, stream)?;
-                out[*i] = done;
+                if let Some(slot) = out.get_mut(*i) {
+                    *slot = done;
+                }
             }
             return Ok(out);
         }
@@ -623,7 +648,9 @@ impl Engine {
         }
         for (i, op, stream, (done, lww)) in &logged {
             materialize_member(tx, op, lww, stream, Some(group.pair()))?;
-            out[*i] = *done;
+            if let Some(slot) = out.get_mut(*i) {
+                *slot = *done;
+            }
         }
         Ok(out)
     }
@@ -678,30 +705,13 @@ impl Engine {
 /// The entity `target` as this replica's readers return it, as the CBOR map
 /// its full-state op would carry: the value a command read before it built
 /// its op. `None` when there is no row.
-fn current(
-    engine: &Engine,
-    tx: &Transaction<'_>,
-    target: EntityRef,
-) -> Result<Option<Value>, EngineError> {
+fn current(tx: &Transaction<'_>, target: EntityRef) -> Result<Option<Value>, EngineError> {
     let id = target.bytes();
     let value = match target.kind() {
         EntityKind::Task => super::task::read_task(tx, id)?.map(|t| Value::serialized(&t)),
         EntityKind::Stream => super::stream::read_stream(tx, id)?.map(|s| Value::serialized(&s)),
         EntityKind::Context => super::context::read_context(tx, id)?.map(|c| Value::serialized(&c)),
-        EntityKind::Routine => super::routine::read_routine(tx, id)?.map(|mut r| {
-            // The form a routine op is written in, as the command chose it
-            // (`Engine::routine_op_form`), so a time it did not change does
-            // not read as changed.
-            let civil = engine
-                .vault_requires(tx, super::routine::ROUTINE_CIVIL_TIMES_FEATURE)
-                .unwrap_or(false);
-            if !civil {
-                if let Some(legacy) = r.legacy_wire_form() {
-                    r = legacy;
-                }
-            }
-            Value::serialized(&r)
-        }),
+        EntityKind::Routine => super::routine::read_routine(tx, id)?.map(|r| Value::serialized(&r)),
         EntityKind::Block => super::block::read_block(tx, id)?.map(|b| Value::serialized(&b)),
         EntityKind::Attachment => {
             super::attachment::read_attachment(tx, id)?.map(|a| Value::serialized(&a))
@@ -723,7 +733,6 @@ fn current(
 /// # Errors
 /// A value that does not encode; storage.
 pub(super) fn as_patch(
-    engine: &Engine,
     tx: &Transaction<'_>,
     op: &InnerOp,
     forced: &[&str],
@@ -745,11 +754,7 @@ pub(super) fn as_patch(
     if op.inner_kind() == "task.create" && names_routine {
         builder = builder.generated();
     }
-    let held = if create {
-        None
-    } else {
-        current(engine, tx, target)?
-    };
+    let held = if create { None } else { current(tx, target)? };
     let before = held.as_ref().and_then(Value::as_map).map(Vec::as_slice);
     let mut builder = diff(kind, before, after, builder)?;
     // A register the command means to write whatever it held: the plan a

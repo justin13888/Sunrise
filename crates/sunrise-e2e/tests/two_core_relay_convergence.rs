@@ -249,6 +249,8 @@ async fn routine_materialization_convergence() {
             priority: None,
             estimated_duration_s: None,
             body: None,
+            target_offset: None,
+            hard_due_offset: None,
             unknown: sunrise_domain::Unknowns::new(),
         },
         rrule: RRule {
@@ -261,6 +263,7 @@ async fn routine_materialization_convergence() {
             count: Some(3),
             until: None,
             wkst: None,
+            unit: None,
             unknown: sunrise_domain::Unknowns::new(),
         },
         timezone: "UTC".into(),

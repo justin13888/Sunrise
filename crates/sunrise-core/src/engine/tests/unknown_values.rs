@@ -255,7 +255,6 @@ fn unknown_routine_fields_survive_the_materialized_row() {
         .unwrap()
         .expect("routine exists");
     routine.unknown = future_fields();
-    let routine = e.routine_op_form(&mut db, &routine).unwrap();
     log_and_fold(
         &e,
         &mut db,
@@ -432,13 +431,9 @@ fn a_routine_with_an_unknown_frequency_is_kept_and_generates_nothing() {
     };
     let stored = rows.iter().find(|r| r.id == rid).unwrap();
     assert_eq!(stored.rrule, rule, "the stored rule reads back verbatim");
-    let row = sunrise_domain::routine_rows(
-        std::slice::from_ref(stored),
-        ms_to_ts(NOW),
-        &jiff::tz::TimeZone::UTC,
-    )
-    .pop()
-    .unwrap();
+    let row = sunrise_domain::routine_rows(std::slice::from_ref(stored))
+        .pop()
+        .unwrap();
     assert!(
         row.rrule.starts_with("unrecognised schedule"),
         "{}",
@@ -449,7 +444,7 @@ fn a_routine_with_an_unknown_frequency_is_kept_and_generates_nothing() {
     e.apply(
         &mut db,
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid,
             patch: RoutinePatch {
                 paused: Some(true),
@@ -733,7 +728,7 @@ fn a_rule_change_keeps_a_future_task_in_an_unknown_state() {
     e.apply(
         &mut db,
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid,
             patch,
         },

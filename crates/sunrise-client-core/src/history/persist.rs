@@ -35,10 +35,11 @@
 use serde::{Deserialize, Serialize};
 use sunrise_core::{BulkTaskAction, BulkTaskItem, Command};
 use sunrise_domain::{
-    BlockDraft, ContextDraft, ContextPatch, Disposition, EditScope, Energy, NoteBody, PlaceDraft,
-    PlacePatch, RRule, RoutineCatchupPolicy, RoutineDraft, RoutinePatch, SavedViewDraft,
-    SavedViewPatch, ScheduleConstraint, ShiftDraft, ShiftPatch, StreamColor, StreamDraft,
-    StreamPatch, StreamReviewCadence, SunriseTime, TaskDraft, TaskPatch, TaskState, TaskTemplate,
+    BlockDraft, ContextDraft, ContextPatch, Disposition, EditScope, Energy, NoteBody,
+    OccurrenceKey, PlaceDraft, PlacePatch, RRule, RoutineCatchupPolicy, RoutineDraft, RoutinePatch,
+    RoutineScope, SavedViewDraft, SavedViewPatch, ScheduleConstraint, ShiftDraft, ShiftPatch,
+    StreamColor, StreamDraft, StreamPatch, StreamReviewCadence, SunriseTime, TaskDraft, TaskPatch,
+    TaskState, TaskTemplate,
 };
 use sunrise_id::EntityRef;
 
@@ -199,11 +200,19 @@ enum Cmd {
         id: EntityRef,
         /// Absent in an entry written before edit scopes (#331): `All`.
         #[serde(default, skip_serializing_if = "is_all")]
-        scope: EditScope,
+        scope: RoutineScope,
         #[serde(with = "RoutinePatchDef")]
         patch: RoutinePatch,
     },
     DeleteRoutine(EntityRef),
+    SkipOccurrence {
+        id: EntityRef,
+        key: OccurrenceKey,
+    },
+    UnskipOccurrence {
+        id: EntityRef,
+        key: OccurrenceKey,
+    },
     CreateBlock(BlockDraft),
     DeleteBlock(EntityRef),
     DetachFile(EntityRef),
@@ -301,6 +310,14 @@ impl Cmd {
             Command::CreateRoutine(d) => Self::CreateRoutine(d),
             Command::UpdateRoutine { id, scope, patch } => Self::UpdateRoutine { id, scope, patch },
             Command::DeleteRoutine(id) => Self::DeleteRoutine(id),
+            Command::SkipRoutineOccurrence { id, occurrence_key } => Self::SkipOccurrence {
+                id,
+                key: occurrence_key,
+            },
+            Command::UnskipRoutineOccurrence { id, occurrence_key } => Self::UnskipOccurrence {
+                id,
+                key: occurrence_key,
+            },
             Command::CreateBlock(d) => Self::CreateBlock(d),
             // A delete of some occurrences is not undoable, so it is never
             // in the history to persist.
@@ -359,6 +376,14 @@ impl Cmd {
             Self::CreateRoutine(d) => Command::CreateRoutine(d),
             Self::UpdateRoutine { id, scope, patch } => Command::UpdateRoutine { id, scope, patch },
             Self::DeleteRoutine(id) => Command::DeleteRoutine(id),
+            Self::SkipOccurrence { id, key } => Command::SkipRoutineOccurrence {
+                id,
+                occurrence_key: key,
+            },
+            Self::UnskipOccurrence { id, key } => Command::UnskipRoutineOccurrence {
+                id,
+                occurrence_key: key,
+            },
             Self::CreateBlock(d) => Command::CreateBlock(d),
             Self::DeleteBlock(id) => Command::DeleteBlock {
                 id,
@@ -551,9 +576,9 @@ struct ContextPatchDef {
 }
 
 /// `skip_serializing_if` for an edit scope that is the default, so an entry
-/// of an edit of the whole series encodes as one written before scopes did.
-fn is_all(scope: &EditScope) -> bool {
-    *scope == EditScope::All
+/// of an edit of the routine encodes as one written before scopes did.
+fn is_all(scope: &RoutineScope) -> bool {
+    *scope == RoutineScope::All
 }
 
 #[derive(Serialize, Deserialize)]

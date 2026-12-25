@@ -520,7 +520,7 @@ impl Engine {
             if moved > 0 {
                 let mut members: Vec<(InnerOp, [u8; 16])> = Vec::new();
                 for w in &tasks {
-                    members.extend(w.op_in(self, tx)?);
+                    members.extend(w.op_in(tx)?);
                 }
                 for (b, create) in &blocks {
                     let op = if *create {

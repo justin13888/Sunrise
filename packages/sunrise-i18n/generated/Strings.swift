@@ -1476,12 +1476,14 @@ enum L10n {
         static func deleteConfirmTitle(title: String) -> String {
             L10n.tr("apple.routines.delete_confirm_title", title)
         }
-        /// Generation stops and this cannot be undone. Tasks it already made stay. Pause it instead to stop generation and keep it.
+        /// Generation stops, and the tasks ahead that you have not touched go with it. Pause it instead to stop generation and keep it.
         static var deleteConfirmMessage: String { L10n.tr("apple.routines.delete_confirm_message") }
         /// Edit…
         static var editEllipsis: String { L10n.tr("apple.routines.edit_ellipsis") }
         /// Skip next occurrence
         static var skipNext: String { L10n.tr("apple.routines.skip_next") }
+        /// Give back a skipped occurrence
+        static var unskip: String { L10n.tr("apple.routines.unskip") }
         /// Pause
         static var pause: String { L10n.tr("apple.routines.pause") }
         /// Resume
@@ -1533,6 +1535,10 @@ enum L10n {
         /// skip {occurrence} of “{title}”
         static func undoSkip(occurrence: String, title: String) -> String {
             L10n.tr("apple.routines.undo_skip", occurrence, title)
+        }
+        /// give back {occurrence} of “{title}”
+        static func undoUnskip(occurrence: String, title: String) -> String {
+            L10n.tr("apple.routines.undo_unskip", occurrence, title)
         }
         /// materialize routines
         static var undoMaterialize: String { L10n.tr("apple.routines.undo_materialize") }

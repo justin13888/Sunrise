@@ -1,25 +1,39 @@
-//! A routine's series across edits (`docs/02-domain/routines-and-recurrence.md`
-//! §Edit scope, §Catch-up for occurrences already materialized; #331): how
-//! far an edit reaches, how an edit "this and future" splits the series,
-//! which routine of a split chain owns a key, and which past occurrences the
-//! catch-up policy lapses at read time.
+//! What an edit of a routine is and does (`docs/02-domain/routines-and-recurrence.md`
+//! §Edit scope), and which past occurrences the catch-up policy lapses at
+//! read time (§Catch-up for occurrences already materialized; #331).
 //!
 //! Pure functions of routines and keys, with no clock and no storage, so
-//! every replica derives the same split, the same owner and the same lapsed
-//! set from the same data.
+//! every replica derives the same answer from the same data.
 
-use super::{civil_frame_rule, expand, occurrence_task_id, parse_occurrence_key, ExpandError};
+use super::{ExpandError, OccurrenceKey};
 use crate::routine::{Routine, RoutineCatchupPolicy, RoutinePatch};
+use crate::rrule::Frequency;
 use crate::validation::ValidationError;
-use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use sunrise_id::{EntityKind, EntityRef};
+use sunrise_id::EntityRef;
 use thiserror::Error;
 
-/// How far an edit of a routine reaches (§Edit scope).
+/// How far an edit of a routine reaches (§Edit scope): one occurrence, or
+/// the routine. A routine is not split: an edit of what comes from now on is
+/// an edit of the routine, which leaves the past and every touched
+/// occurrence as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "scope")]
+pub enum RoutineScope {
+    /// One occurrence: the edit is written onto that occurrence's task only.
+    This {
+        /// The occurrence.
+        key: OccurrenceKey,
+    },
+    /// The routine itself.
+    #[default]
+    All,
+}
+
+/// How far an edit of a recurring block reaches
+/// (`docs/02-domain/time-blocks.md` §Recurring blocks).
 ///
 /// Each occurrence is named by its key, the intended civil start
 /// `YYYY-MM-DDTHH:MM` (§Occurrence key).
@@ -56,7 +70,7 @@ impl EditScope {
 impl RoutinePatch {
     /// Whether the patch changes nothing but what one occurrence's task can
     /// carry: the template, the anchor's time and the constraint list. What
-    /// an edit of scope [`crate::EditScope::This`] may hold.
+    /// an edit of scope [`RoutineScope::This`] may hold.
     #[must_use]
     pub const fn is_occurrence_edit(&self) -> bool {
         self.rrule.is_none()
@@ -89,6 +103,15 @@ impl RoutinePatch {
         }
         if let Some(r) = self.rrule {
             effect.structural |= routine.rrule != r;
+            // The keys of the two kinds of rule are not comparable, so the
+            // series ends here and another begins (ADR-0082): what was
+            // counted and skipped belongs to the old one.
+            let after = r.freq == Frequency::AfterCompletion;
+            if routine.repeats_after_completion() != after {
+                effect.new_series = true;
+                routine.streak_keys.clear();
+                routine.skipped_keys.clear();
+            }
             routine.rrule = r;
         }
         // A zone change keeps every wall-clock time (ADR-0066 §1), so no key
@@ -150,225 +173,24 @@ pub struct PatchEffect {
     pub template: bool,
     /// The zone the routine moved from, when it moved.
     pub rezoned_from: Option<String>,
+    /// The rule went from the calendar to after completion, or back: a new
+    /// series, whose first occurrence is planned no earlier than the change.
+    pub new_series: bool,
 }
 
-/// Why a routine cannot be split at a key.
+/// Why a series cannot be split at a key.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SplitError {
     /// The key is not `YYYY-MM-DDTHH:MM`.
     #[error("not an occurrence key: {0}")]
     BadKey(String),
-    /// The routine's rule does not produce the key, or its anchor is of a
+    /// The series' rule does not produce the key, or its anchor is of a
     /// kind this build cannot read.
     #[error("the series has no occurrence at {0}")]
     NotAnOccurrence(String),
     /// The rule could not be expanded up to the key.
     #[error(transparent)]
     Expand(#[from] ExpandError),
-}
-
-/// The two routines a split leaves (§Edit scope, *This and future*).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SeriesSplit {
-    /// The routine split, ended before the key: its rule's `UNTIL` is the
-    /// last occurrence before it, or it is archived when it has none.
-    pub ended: Routine,
-    /// The routine that continues the series from the key, before the edit
-    /// is applied to it.
-    pub continuation: Routine,
-}
-
-/// The id of the routine that continues series `root` from occurrence `key`.
-///
-/// A function of the pair, so two devices that split the same series at the
-/// same occurrence create one routine and merge its fields.
-#[must_use]
-pub fn split_routine_id(root: &EntityRef, key: &str) -> EntityRef {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"sunrise.routine_split.v1");
-    hasher.update(root.bytes());
-    hasher.update(key.as_bytes());
-    let hash = hasher.finalize();
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&hash.as_bytes()[..16]);
-    EntityRef::new(EntityKind::Routine, bytes)
-}
-
-/// A civil value as the UTC instant at the same wall clock: the frame the
-/// split works in, which has no DST to move a key.
-fn civil_utc(civil: DateTime) -> Option<Timestamp> {
-    TimeZone::UTC.to_zoned(civil).ok().map(|z| z.timestamp())
-}
-
-impl Routine {
-    /// This normalized routine's rule for an expansion in the civil-as-UTC
-    /// frame: its `UNTIL` as wall clock in the anchor's zone
-    /// ([`civil_frame_rule`]).
-    pub(super) fn civil_frame_rule(&self) -> crate::rrule::RRule {
-        let zone = match &self.starts_at {
-            crate::time::SunriseTime::Zoned { tz, .. } => TimeZone::get(tz).ok(),
-            _ => None,
-        };
-        civil_frame_rule(&self.rrule, zone.as_ref())
-    }
-
-    /// The root of this routine's series: [`Routine::split_from`], or this
-    /// routine itself when it was never split off. Every occurrence's task id
-    /// is keyed on it ([`Routine::occurrence_task_id`]).
-    #[must_use]
-    pub fn series_root(&self) -> EntityRef {
-        self.split_from.unwrap_or(self.id)
-    }
-
-    /// The task id of this series' occurrence `key`: keyed on the series
-    /// root, so a routine that continues a split series names the
-    /// occurrences its predecessor generated with the same ids, and adopts
-    /// them rather than generating them twice.
-    #[must_use]
-    pub fn occurrence_task_id(&self, key: &str) -> EntityRef {
-        occurrence_task_id(&self.series_root(), key)
-    }
-
-    /// The intended wall-clock start of occurrence `key`, when this
-    /// routine's rule produces it (before its end, pause and skips): the
-    /// key's minute with the anchor's seconds, which the key leaves out.
-    #[must_use]
-    pub fn occurrence_civil(&self, key: &str) -> Option<DateTime> {
-        let r = self.clone().normalized();
-        let anchor = r.anchor_civil()?;
-        let at = civil_utc(parse_occurrence_key(key)?)?;
-        let end = at
-            .checked_add(jiff::SignedDuration::from_mins(1))
-            .unwrap_or(at);
-        expand(&r.civil_frame_rule(), anchor, &TimeZone::UTC, (at, end))
-            .ok()?
-            .into_iter()
-            .find(|o| o.key == key)
-            .map(|o| o.civil)
-    }
-
-    /// Whether this routine's rule produces occurrence `key`, before its end,
-    /// pause and skips.
-    #[must_use]
-    pub fn produces_key(&self, key: &str) -> bool {
-        self.occurrence_civil(key).is_some()
-    }
-
-    /// Whether occurrence `key` is one this routine has: its rule produces
-    /// it ([`Routine::produces_key`]), it is not past the routine's end, and
-    /// it is not skipped. Not its pause, which holds generation back without
-    /// taking the occurrence out of the series.
-    #[must_use]
-    pub fn has_occurrence(&self, key: &str) -> bool {
-        if !self.produces_key(key) || self.skipped_keys.iter().any(|k| k == key) {
-            return false;
-        }
-        let r = self.clone().normalized();
-        let (Some(end), Some(civil)) = (r.ends_at.as_ref(), r.occurrence_civil(key)) else {
-            return true;
-        };
-        let tz = TimeZone::get(&r.timezone).unwrap_or(TimeZone::UTC);
-        let Some(at) = r.occurrence_instant(civil, &tz) else {
-            return false;
-        };
-        super::within_bound(end, civil, at, &r.occurrence_zone(&tz)).unwrap_or(false)
-    }
-
-    /// Split this series at occurrence `key` (§Edit scope, *This and
-    /// future*), at `now`.
-    ///
-    /// The ended routine keeps every occurrence before `key`: its rule's
-    /// `UNTIL` becomes the civil start of the last one, of the anchor's kind,
-    /// or, when there is none, it is archived. The continuation is this
-    /// routine from `key` on: id [`split_routine_id`] of the series root and
-    /// `key`, `split_from` the root, anchored at `key` in the anchor's kind,
-    /// a `COUNT` reduced by the occurrences the ended routine keeps, and the
-    /// skips and streak keys at or after `key`. Its streak starts at the
-    /// split: the streak fields a full-state op carries are reset, as the
-    /// derivation from its keys would read them.
-    ///
-    /// # Errors
-    /// [`SplitError`] when `key` is not one of this series' occurrences.
-    pub fn split_at(&self, key: &str, now: Timestamp) -> Result<SeriesSplit, SplitError> {
-        parse_occurrence_key(key).ok_or_else(|| SplitError::BadKey(key.into()))?;
-        let civil = self
-            .occurrence_civil(key)
-            .ok_or_else(|| SplitError::NotAnOccurrence(key.into()))?;
-        let r = self.clone().normalized();
-        let anchor = r
-            .anchor_civil()
-            .ok_or_else(|| SplitError::NotAnOccurrence(key.into()))?;
-        let (Some(from), Some(to)) = (civil_utc(anchor), civil_utc(civil)) else {
-            return Err(SplitError::NotAnOccurrence(key.into()));
-        };
-        let before = expand(&r.civil_frame_rule(), anchor, &TimeZone::UTC, (from, to))?;
-
-        let mut ended = r.clone();
-        match before.last() {
-            Some(last) => ended.rrule.until = Some(r.occurrence_time(last.civil)),
-            None => ended.archived = true,
-        }
-        ended.updated_at = now;
-
-        let root = r.series_root();
-        let mut next = r.clone();
-        next.id = split_routine_id(&root, key);
-        next.split_from = Some(root);
-        next.created_at = now;
-        next.updated_at = now;
-        next.starts_at = r.occurrence_time(civil);
-        next.rrule.count = r
-            .rrule
-            .count
-            .map(|c| c.saturating_sub(u32::try_from(before.len()).unwrap_or(u32::MAX)));
-        next.skipped_keys.retain(|k| k.as_str() >= key);
-        next.streak_keys.retain(|k| k.as_str() >= key);
-        next.streak_counter = 0;
-        next.last_completed_at = None;
-        next.streak_started_at = None;
-        next.forgivenesses_in_window = 0;
-        next.archived = false;
-        next.deleted = false;
-        Ok(SeriesSplit {
-            ended,
-            continuation: next,
-        })
-    }
-
-    /// Whether this routine owns occurrence `key` among `chain`, the live
-    /// routines of its series (§Edit scope, *Which series owns a key*): the
-    /// owner is the one with the latest anchor at or before the key, ties
-    /// broken by the greater id. Only the owner generates the key, from its
-    /// template, so a concurrent split at two keys leaves each key generated
-    /// once.
-    #[must_use]
-    pub fn owns_key(&self, key: &str, chain: &[Self]) -> bool {
-        if parse_occurrence_key(key).is_none() {
-            return false;
-        }
-        // Anchors compare as keys, at the minute: a key carries no seconds,
-        // so an anchor at 09:00:20 is at or before the key `…T09:00`.
-        let anchor_of = |r: &Self| {
-            r.clone()
-                .normalized()
-                .anchor_civil()
-                .map(|a| super::format_key(a.date(), a.time()))
-        };
-        let Some(mine) = anchor_of(self) else {
-            return false;
-        };
-        if mine.as_str() > key {
-            return false;
-        }
-        let root = self.series_root();
-        !chain.iter().any(|other| {
-            other.id != self.id
-                && !other.deleted
-                && other.series_root() == root
-                && anchor_of(other)
-                    .is_some_and(|a| a.as_str() <= key && (&a, other.id) > (&mine, self.id))
-        })
-    }
 }
 
 /// What a routine's catch-up policy shows of its past open occurrences at
@@ -425,136 +247,13 @@ pub fn catchup_title(title: &str, n: usize) -> String {
 }
 
 #[cfg(test)]
-mod split_properties;
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routine::TaskTemplate;
+    use crate::routine_gen::civil_frame_rule;
     use crate::rrule::RRule;
     use crate::time::SunriseTime;
-    use crate::unknown::Unknowns;
-
-    pub(super) fn routine(rule: &str, anchor: &str) -> Routine {
-        let civil: DateTime = anchor.parse().expect("civil");
-        Routine {
-            id: EntityRef::new(EntityKind::Routine, [7; 16]),
-            created_at: Timestamp::UNIX_EPOCH,
-            updated_at: Timestamp::UNIX_EPOCH,
-            template: TaskTemplate {
-                title: "Water".into(),
-                stream_id: None,
-                contexts: Vec::new(),
-                energy: None,
-                priority: None,
-                estimated_duration_s: None,
-                body: None,
-                unknown: Unknowns::new(),
-            },
-            rrule: RRule::parse(rule).expect("rule"),
-            timezone: "America/New_York".into(),
-            starts_at: SunriseTime::zoned(civil, "America/New_York"),
-            ends_at: None,
-            scheduling_constraints: Vec::new(),
-            skip_dates: Vec::new(),
-            skipped_keys: vec!["2026-03-02T09:00".into(), "2026-03-09T09:00".into()],
-            catchup_policy: RoutineCatchupPolicy::Skip,
-            streak_counter: 3,
-            last_completed_at: None,
-            grace_window_s: None,
-            forgiveness_enabled: true,
-            streak_started_at: None,
-            forgivenesses_in_window: 0,
-            split_from: None,
-            shift_policy: crate::ShiftPolicy::Pause,
-            streak_keys: vec!["2026-03-03T09:00".into(), "2026-03-08T09:00".into()],
-            paused: false,
-            paused_until: None,
-            archived: false,
-            deleted: false,
-            unknown: Unknowns::new(),
-        }
-    }
-
-    pub(super) fn now() -> Timestamp {
-        "2026-03-05T12:00:00Z".parse().expect("ts")
-    }
-
-    #[test]
-    fn a_split_ends_the_old_series_before_the_key_and_continues_it_there() {
-        let r = routine("FREQ=DAILY", "2026-03-01T09:00");
-        let s = r.split_at("2026-03-06T09:00", now()).expect("splits");
-        let until = "2026-03-05T09:00".parse().expect("civil");
-        assert_eq!(
-            s.ended.rrule.until,
-            Some(SunriseTime::zoned(until, "America/New_York"))
-        );
-        assert!(!s.ended.archived);
-        let n = &s.continuation;
-        assert_eq!(n.id, split_routine_id(&r.id, "2026-03-06T09:00"));
-        assert_eq!(n.split_from, Some(r.id));
-        assert_eq!(n.series_root(), r.id);
-        assert_eq!(n.anchor_civil(), Some("2026-03-06T09:00".parse().unwrap()));
-        assert_eq!(n.skipped_keys, vec!["2026-03-09T09:00".to_owned()]);
-        assert_eq!(n.streak_keys, vec!["2026-03-08T09:00".to_owned()]);
-        assert_eq!(n.streak_counter, 0);
-        // The ids of the occurrences after the key do not move.
-        assert_eq!(
-            n.occurrence_task_id("2026-03-07T09:00"),
-            r.occurrence_task_id("2026-03-07T09:00")
-        );
-    }
-
-    /// East of UTC, the ended routine's zoned `UNTIL` fires before the same
-    /// wall clock read in UTC: its last occurrence is still its own.
-    #[test]
-    fn an_ended_routine_east_of_utc_keeps_its_last_occurrence() {
-        let mut r = routine("FREQ=DAILY", "2026-03-01T09:00");
-        r.rezone("Asia/Tokyo".into());
-        let ended = r.split_at("2026-03-06T09:00", now()).unwrap().ended;
-        let until = "2026-03-05T09:00".parse().expect("civil");
-        assert_eq!(
-            ended.rrule.until,
-            Some(SunriseTime::zoned(until, "Asia/Tokyo"))
-        );
-        assert!(ended.produces_key("2026-03-05T09:00"));
-        assert!(!ended.produces_key("2026-03-06T09:00"));
-        assert!(ended.split_at("2026-03-05T09:00", now()).is_ok());
-        // Its open task is still recovered from the task id, so the engine's
-        // split adopts or drops it.
-        let task = ended.occurrence_task_id("2026-03-05T09:00");
-        let due: Timestamp = "2026-03-05T00:00:00Z".parse().expect("ts");
-        assert_eq!(
-            ended.occurrence_key_of(&task, due).as_deref(),
-            Some("2026-03-05T09:00")
-        );
-    }
-
-    /// After a split, the ended routine still has its last occurrence and the
-    /// continuation has the key it was split at, whichever side of UTC the
-    /// zone is on, including a half-hour DST zone (#838).
-    #[test]
-    fn a_split_keeps_each_side_its_occurrences_in_every_zone() {
-        for zone in [
-            "America/New_York",
-            "UTC",
-            "Europe/Berlin",
-            "Australia/Lord_Howe",
-        ] {
-            let mut r = routine("FREQ=DAILY", "2026-03-01T09:00");
-            r.rezone(zone.into());
-            let s = r.split_at("2026-03-06T09:00", now()).expect("splits");
-            assert!(s.ended.has_occurrence("2026-03-05T09:00"), "{zone}");
-            assert!(s.ended.has_occurrence("2026-03-04T09:00"), "{zone}");
-            assert!(!s.ended.has_occurrence("2026-03-06T09:00"), "{zone}");
-            assert!(
-                s.ended.occurrence_civil("2026-03-05T09:00").is_some(),
-                "{zone}"
-            );
-            assert!(s.continuation.has_occurrence("2026-03-06T09:00"), "{zone}");
-            assert!(!s.continuation.has_occurrence("2026-03-05T09:00"), "{zone}");
-        }
-    }
+    use jiff::tz::TimeZone;
+    use sunrise_id::EntityKind;
 
     fn until_of(rule: &str, zone: Option<&str>) -> Option<SunriseTime> {
         let zone = zone.map(|z| TimeZone::get(z).expect("zone"));
@@ -608,63 +307,6 @@ mod tests {
             civil_frame_rule(&rule, None).until,
             Some(SunriseTime::instant(at))
         );
-    }
-
-    #[test]
-    fn a_split_of_a_split_keeps_the_root() {
-        let r = routine("FREQ=DAILY", "2026-03-01T09:00");
-        let a = r.split_at("2026-03-06T09:00", now()).unwrap().continuation;
-        let b = a.split_at("2026-03-08T09:00", now()).unwrap().continuation;
-        assert_eq!(b.split_from, Some(r.id));
-        assert_eq!(b.id, split_routine_id(&r.id, "2026-03-08T09:00"));
-    }
-
-    #[test]
-    fn a_split_at_the_first_occurrence_archives_the_old_routine() {
-        let r = routine("FREQ=DAILY", "2026-03-01T09:00");
-        let s = r.split_at("2026-03-01T09:00", now()).expect("splits");
-        assert!(s.ended.archived);
-        assert_eq!(s.ended.rrule.until, None);
-    }
-
-    #[test]
-    fn a_split_carries_what_is_left_of_a_count() {
-        let r = routine("FREQ=DAILY;COUNT=10", "2026-03-01T09:00");
-        let s = r.split_at("2026-03-04T09:00", now()).unwrap();
-        assert_eq!(s.continuation.rrule.count, Some(7));
-    }
-
-    #[test]
-    fn a_split_at_a_key_the_rule_does_not_produce_is_refused() {
-        let r = routine("FREQ=WEEKLY;BYDAY=MO", "2026-03-02T09:00");
-        assert_eq!(
-            r.split_at("2026-03-04T09:00", now()),
-            Err(SplitError::NotAnOccurrence("2026-03-04T09:00".into()))
-        );
-        assert!(matches!(
-            r.split_at("tomorrow", now()),
-            Err(SplitError::BadKey(_))
-        ));
-        assert!(r.split_at("2026-03-09T09:00", now()).is_ok());
-    }
-
-    #[test]
-    fn the_latest_anchor_at_or_before_a_key_owns_it() {
-        let r = routine("FREQ=DAILY", "2026-03-01T09:00");
-        let a = r.split_at("2026-03-04T09:00", now()).unwrap().continuation;
-        let b = r.split_at("2026-03-07T09:00", now()).unwrap().continuation;
-        let chain = vec![r.clone(), a.clone(), b.clone()];
-        assert!(r.owns_key("2026-03-02T09:00", &chain));
-        assert!(!a.owns_key("2026-03-02T09:00", &chain));
-        assert!(a.owns_key("2026-03-05T09:00", &chain));
-        assert!(!r.owns_key("2026-03-05T09:00", &chain));
-        assert!(b.owns_key("2026-03-08T09:00", &chain));
-        assert!(!a.owns_key("2026-03-08T09:00", &chain));
-        // A deleted continuation hands its keys back.
-        let mut gone = b;
-        gone.deleted = true;
-        let chain = vec![r, a.clone(), gone];
-        assert!(a.owns_key("2026-03-08T09:00", &chain));
     }
 
     fn ids(n: u8) -> Vec<EntityRef> {

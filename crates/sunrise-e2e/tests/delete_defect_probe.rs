@@ -254,6 +254,8 @@ async fn routine_delete_vs_update_converges() {
                 priority: None,
                 estimated_duration_s: None,
                 body: None,
+                target_offset: None,
+                hard_due_offset: None,
                 unknown: sunrise_domain::Unknowns::new(),
             },
             rrule: RRule {
@@ -266,6 +268,7 @@ async fn routine_delete_vs_update_converges() {
                 count: Some(3),
                 until: None,
                 wkst: None,
+                unit: None,
                 unknown: sunrise_domain::Unknowns::new(),
             },
             timezone: "UTC".into(),
@@ -288,7 +291,7 @@ async fn routine_delete_vs_update_converges() {
         id,
         Command::DeleteRoutine(id),
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id,
             patch: RoutinePatch {
                 timezone: Some("Europe/London".into()),

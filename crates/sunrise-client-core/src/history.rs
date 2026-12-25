@@ -37,7 +37,7 @@ use std::sync::{Mutex, PoisonError};
 
 use sunrise_core::queries::{ContextRow, StreamRow};
 use sunrise_core::{Command, CommandResult, Core, CoreError, Query, QueryResult};
-use sunrise_domain::{RoutineRow, Task};
+use sunrise_domain::{Routine, Task};
 use sunrise_id::EntityRef;
 
 pub mod persist;
@@ -127,7 +127,7 @@ pub struct VaultRows {
     shifts: BTreeMap<EntityRef, sunrise_domain::Shift>,
     streams: Vec<StreamRow>,
     contexts: Vec<ContextRow>,
-    routines: Vec<RoutineRow>,
+    routines: BTreeMap<EntityRef, Routine>,
 }
 
 impl EntityLookup for VaultRows {
@@ -140,8 +140,8 @@ impl EntityLookup for VaultRows {
     fn context(&self, id: EntityRef) -> Option<&ContextRow> {
         self.contexts.iter().find(|c| c.id == id)
     }
-    fn routine(&self, id: EntityRef) -> Option<&RoutineRow> {
-        self.routines.iter().find(|r| r.id == id)
+    fn routine(&self, id: EntityRef) -> Option<&Routine> {
+        self.routines.get(&id)
     }
     fn saved_view(&self, id: EntityRef) -> Option<&sunrise_domain::SavedView> {
         self.saved_views.get(&id)
@@ -163,7 +163,7 @@ struct Wanted {
     shifts: Vec<EntityRef>,
     streams: bool,
     contexts: bool,
-    routines: bool,
+    routines: Vec<EntityRef>,
 }
 
 /// What [`invert`] will look up for `cmds`, decided without reading anything.
@@ -192,7 +192,9 @@ fn wanted(cmds: &[Command]) -> Wanted {
             }
             Command::UpdateStream { .. } => wanted.streams = true,
             Command::UpdateContext { .. } => wanted.contexts = true,
-            Command::UpdateRoutine { .. } => wanted.routines = true,
+            Command::UpdateRoutine { id, .. }
+            | Command::SkipRoutineOccurrence { id, .. }
+            | Command::UnskipRoutineOccurrence { id, .. } => wanted.routines.push(*id),
             // Everything else needs no rows read: a delete and a restore
             // invert into each other by id alone, and the rest has no
             // inverse and reaches `invert` as a refusal.
@@ -238,6 +240,11 @@ pub async fn snapshot_for(core: &Core, cmds: &[Command]) -> Result<VaultRows, Co
             }
         }
     }
+    for id in wanted.routines {
+        if let QueryResult::Routine(r) = core.query(Query::EntityById(id)).await? {
+            rows.routines.insert(id, r.routine);
+        }
+    }
     if wanted.streams {
         if let QueryResult::Streams(s) = core.query(Query::StreamList).await? {
             rows.streams = s;
@@ -246,15 +253,6 @@ pub async fn snapshot_for(core: &Core, cmds: &[Command]) -> Result<VaultRows, Co
     if wanted.contexts {
         if let QueryResult::Contexts(c) = core.query(Query::Contexts).await? {
             rows.contexts = c;
-        }
-    }
-    if wanted.routines {
-        if let QueryResult::Routines(r) = core.query(Query::Routines).await? {
-            // `RoutineRow` is what `EntityLookup` speaks, and the projection
-            // that makes one is the domain's — not a shape invented here. The
-            // instant is the core's injected clock, never an ambient one.
-            let now = sunrise_domain::epoch_ms::from_u64(core.now_ms());
-            rows.routines = sunrise_domain::routine_rows(&r, now, &core.reader_zone());
         }
     }
     Ok(rows)

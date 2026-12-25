@@ -11,7 +11,7 @@
 use super::super::ids::{domain_bytes, ms_to_ts};
 use super::super::{Engine, EngineError};
 use super::occurrences::{hard_violated, presence, Presence};
-use super::rows::{read_routine, read_routines, series_chain};
+use super::rows::{read_routine, read_routines};
 use crate::commands::CommandResult;
 use crate::inner_op::InnerOp;
 use jiff::tz::TimeZone;
@@ -64,6 +64,13 @@ impl Engine {
         if is_stopped(routine) {
             return Ok(());
         }
+        if routine.repeats_after_completion() {
+            db.with_tx(|tx| -> rusqlite::Result<()> {
+                self.fill_completion_gap(tx, routine, None, now_ms)?;
+                set_materialized_until(tx, routine.id.bytes(), now_ms)
+            })?;
+            return Ok(());
+        }
         let reader = self.device_zone();
         let horizon_ms = u64::from(materialization_horizon_days(&routine.rrule.freq)) * 86_400_000;
         let starts_ms = routine
@@ -90,11 +97,6 @@ impl Engine {
                 .map_err(|e| EngineError::Invalid(format!("routine expand: {e}")))?
                 .generate;
         }
-        // Of a split series, only the routine that owns a key generates it
-        // (§Edit scope, which series owns a key).
-        let chain = series_chain(db.conn(), routine)?;
-        occurrences.retain(|o| routine.owns_key(&o.occurrence.key, &chain));
-
         let mut jobs: Vec<(ShiftedOccurrence, Option<String>)> = Vec::new();
         let mut missed = Vec::new();
         for o in occurrences {
@@ -107,6 +109,16 @@ impl Engine {
             } else if held == Presence::Absent && (marker == 0 || o.occurrence.at > since) {
                 missed.push(o);
             }
+        }
+        // A hard deadline is missed, not lapsed: each occurrence that had one
+        // since the routine was made is generated, late, whatever the policy
+        // (§Deadlines).
+        if routine.template.hard_due_offset.is_some() {
+            let (late, before): (Vec<_>, Vec<_>) = missed
+                .into_iter()
+                .partition(|o| o.occurrence.at >= routine.created_at);
+            jobs.extend(late.into_iter().map(|o| (o, None)));
+            missed = before;
         }
         match routine.catchup_policy {
             // An unknown policy reads as `skip`, its fallback: it must not
@@ -146,7 +158,7 @@ impl Engine {
                 self.append_and_fold(tx, &InnerOp::TaskCreate(task), &stream, now_ms)?;
             }
             Presence::TakenBack => {
-                if let Some((op, stream)) = self.generated_update(tx, &task)? {
+                if let Some((op, stream)) = Self::generated_update(tx, &task)? {
                     self.append_and_fold(tx, &op, &stream, now_ms)?;
                 }
             }
@@ -156,7 +168,9 @@ impl Engine {
 
     /// Generate for routine `id` again after it stopped generating (an
     /// archive, a pause or a deletion undone): its future is expanded whole,
-    /// and what came due while it was stopped was not missed.
+    /// and what came due while it was stopped was not missed. The next
+    /// occurrence of one that repeats after completion is planned no earlier
+    /// than today (ADR-0082 §8).
     pub(in crate::engine) fn resume_routine(
         &self,
         db: &mut Db,
@@ -166,7 +180,15 @@ impl Engine {
         let Some(routine) = read_routine(db.conn(), id.bytes())? else {
             return Ok(());
         };
-        db.with_tx(|tx| set_materialized_until(tx, id.bytes(), now_ms))?;
+        let today = ms_to_ts(now_ms.cast_signed())
+            .to_zoned(self.device_zone())
+            .date();
+        db.with_tx(|tx| -> rusqlite::Result<()> {
+            if routine.repeats_after_completion() {
+                self.fill_completion_gap(tx, &routine, Some(today), now_ms)?;
+            }
+            set_materialized_until(tx, id.bytes(), now_ms)
+        })?;
         self.materialize_one_routine(db, &routine, now_ms)
     }
 }
@@ -191,7 +213,9 @@ pub(in crate::engine) fn build_routine_task(
     now_ms: u64,
     reader: &TimeZone,
 ) -> Task {
-    let draft = routine.template.to_draft(Some(occ.planned_at.clone()));
+    let mut draft = routine.template.to_draft(Some(occ.planned_at.clone()));
+    (draft.target_at, draft.hard_due_at) =
+        routine.deadlines_of(occ.occurrence.civil, &occ.planned_at);
     let now = ms_to_ts(now_ms.cast_signed());
     let mut task = Task {
         reminder_lead_s: draft.reminder_lead_s,

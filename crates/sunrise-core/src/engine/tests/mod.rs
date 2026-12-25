@@ -170,8 +170,14 @@ mod unplanned;
 /// (#331).
 mod series;
 
-// Which occurrences are live after an edit of the routine (#1465).
+/// Which occurrences are live after an edit of the routine (#1465).
 mod occurrences;
+
+/// Routines that repeat after completion (ADR-0082).
+mod after_completion;
+
+/// Skips, deadlines and what a view shows of a routine's occurrences.
+mod routine_views;
 
 /// The notification catalog's reads: security events, deadlines, the
 /// outbox's age, routine reminders (#347).

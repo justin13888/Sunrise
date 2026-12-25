@@ -214,6 +214,10 @@ impl Engine {
                 tasks.push(t);
             }
         }
+        // A routine's occurrences as it shows them now: under its catch-up
+        // policy, and where a context shift puts them, which can be another
+        // day (`docs/02-domain/routines-and-recurrence.md` §Views).
+        self.show_as_routines_do(db.conn(), &mut tasks, now_ms)?;
         let on_or_before_today = |v: Option<&SunriseTime>| {
             v.and_then(|v| sunrise_domain::planner_day_of(&schedule, v, &tz))
                 .is_some_and(|d| d <= today)
@@ -223,10 +227,6 @@ impl Engine {
                 || on_or_before_today(t.target_at.as_ref())
                 || on_or_before_today(t.hard_due_at.as_ref())
         });
-        // A routine's past occurrences, as its catch-up policy shows them
-        // (`docs/02-domain/routines-and-recurrence.md` §Catch-up for
-        // occurrences already materialized).
-        self.apply_catchup(db.conn(), &mut tasks, now_ms)?;
         sort_by_landing(&mut tasks, &tz, Unlanded::Last);
         Ok(QueryResult::Tasks(tasks))
     }
@@ -399,7 +399,7 @@ impl Engine {
                 let rt = read_routine(db.conn(), r.bytes())?
                     .ok_or_else(|| EngineError::NotFound(format!("routine {r}")))?;
                 let shifts = super::shift::keyed_shifts(db.conn())?;
-                let rt = self.streak_now(rt, &shifts, self.clock.now_ms());
+                let rt = self.view_routine(db.conn(), rt, &shifts, self.clock.now_ms())?;
                 Ok(QueryResult::Routine(Box::new(rt)))
             }
             EntityKind::Block => {

@@ -11,7 +11,6 @@
 use super::ids::{blob16, ms_to_ts};
 use super::lww::LwwStamp;
 use super::merge::{check_patch, set_field, FieldOp};
-use super::routine::read_routines;
 use super::stream::{paused_streams, stream_member_tasks};
 use super::task::{actionable_scan, read_task};
 use super::{Engine, EngineError, META_STREAM};
@@ -394,11 +393,7 @@ impl Engine {
             .collect();
 
         let tasks = read_live_tasks(db.conn())?;
-        let shifts = super::shift::keyed_shifts(db.conn())?;
-        let routines: Vec<_> = read_routines(db.conn())?
-            .into_iter()
-            .map(|r| self.streak_now(r, &shifts, now_ms))
-            .collect();
+        let routines = self.view_routines(db.conn(), now_ms)?;
         let drift_window = drift_window(window, DRIFT_WINDOW_WEEKS)?;
         let drift: Vec<RoutineDrift> = routines
             .iter()
@@ -533,16 +528,16 @@ impl Engine {
                 focus_table(&stats, &names)
             }
             ExportDataset::Streaks => {
-                let shifts = super::shift::keyed_shifts(db.conn())?;
-                let rows: Vec<StreakRow> = read_routines(db.conn())?
+                let rows: Vec<StreakRow> = self
+                    .view_routines(db.conn(), now_ms)?
                     .into_iter()
                     .filter(|r| !r.deleted && !r.archived)
-                    .map(|r| self.streak_now(r, &shifts, now_ms))
                     .map(|r| StreakRow {
                         routine: r.id,
-                        title: r.template.title,
-                        streak: r.streak_counter,
+                        title: r.routine.template.title,
+                        streak: r.streak.streak_counter,
                         last_completed_at_ms: r
+                            .streak
                             .last_completed_at
                             .and_then(|t| t.resolve_in(&jiff::tz::TimeZone::UTC))
                             .and_then(|t| u64::try_from(t.as_millisecond()).ok()),

@@ -94,7 +94,7 @@ fn every_patch_family_and_both_stacks_round_trip() {
             },
         }],
         vec![Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::ThisAndFuture {
+            scope: sunrise_domain::RoutineScope::This {
                 key: "2026-03-06T09:00".into(),
             },
             id: routine,
@@ -242,7 +242,7 @@ fn legacy_stacks() -> UndoStacks {
     let due = SunriseTime::all_day(date(2026, 3, 9));
     let update_routine = |starts_at: &str, paused: bool| Command::UpdateRoutine {
         id: routine,
-        scope: EditScope::All,
+        scope: RoutineScope::All,
         patch: RoutinePatch {
             starts_at: Some(at(starts_at)),
             paused: Some(paused),

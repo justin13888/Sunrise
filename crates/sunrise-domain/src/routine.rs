@@ -2,7 +2,9 @@
 
 use crate::common::{Energy, NoteBody};
 use crate::constraint::{validate_list as validate_constraint_list, ScheduleConstraint};
-use crate::rrule::RRule;
+use crate::offset::CivilOffset;
+use crate::routine_gen::OccurrenceKey;
+use crate::rrule::{Frequency, RRule};
 use crate::shift::ShiftPolicy;
 use crate::task::TaskDraft;
 use crate::time::SunriseTime;
@@ -76,6 +78,15 @@ pub struct TaskTemplate {
     /// Optional body.
     #[serde(default)]
     pub body: Option<NoteBody>,
+    /// When each occurrence is meant to be done by, counted from its planned
+    /// day ([`crate::CivilOffset`]). Absent on the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_offset: Option<CivilOffset>,
+    /// When each occurrence is due and no later, counted likewise. An
+    /// occurrence with a hard deadline is never hidden by the catch-up
+    /// policy: it stays, late, until it is done or dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hard_due_offset: Option<CivilOffset>,
     /// Fields this build does not know, re-emitted verbatim. See
     /// [`crate::unknown`]. They stay on the template; an occurrence is a new
     /// Task this build writes, and it cannot say which of them apply to one.
@@ -90,7 +101,8 @@ impl TaskTemplate {
     /// ([`Routine::occurrence_time`]): a floating routine's occurrence is
     /// floating at its civil key, a zoned one's zoned in the anchor's zone.
     /// An occurrence is never an instant
-    /// (`docs/11-adr/0066-times-survive-travel.md` §1).
+    /// (`docs/11-adr/0066-times-survive-travel.md` §1). Its deadlines are the
+    /// routine's to give ([`Routine::deadlines_of`]).
     #[must_use]
     pub fn to_draft(&self, planned_at: Option<SunriseTime>) -> TaskDraft {
         TaskDraft {
@@ -135,13 +147,6 @@ fn null_as_pause<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ShiftPolicy, 
     Ok(Option::<ShiftPolicy>::deserialize(d)?.unwrap_or_default())
 }
 
-/// serde `skip_serializing_if` for counters that default to zero. Same
-/// by-reference signature requirement as [`is_true`].
-#[allow(clippy::trivially_copy_pass_by_ref)]
-const fn is_zero_u32(v: &u32) -> bool {
-    *v == 0
-}
-
 /// Persisted Routine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Routine {
@@ -178,42 +183,12 @@ pub struct Routine {
     /// Scheduling constraints (value list; whole list is one LWW register).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scheduling_constraints: Vec<ScheduleConstraint>,
-    /// Dates explicitly skipped, as instants.
-    ///
-    /// **Deprecated; remove at `DOC_SCHEMA_FLOOR = 3`.** A live dual of
-    /// [`Self::skipped_keys`], which supersedes it: a key
-    /// (`YYYY-MM-DDTHH:MM`) is tzdb-drift-immune, while an instant has to be
-    /// re-resolved against the routine's timezone on every read and silently
-    /// stops matching its occurrence when that zone's rules change. Two
-    /// representations of "skipped" is one more than can be kept in agreement.
-    ///
-    /// It survives now only to read chrono-era payloads and iCal `EXDATE`
-    /// imports. Removal is a doc-schema change, so it follows the two-stage
-    /// rule in `docs/04-storage/migrations.md` §CRDT doc-schema migrations:
-    /// stage A (stop reading) is done — nothing writes a new entry here, every
-    /// new skip goes to `skipped_keys` — and stage B (stop writing, drop the
-    /// field) lands when `DOC_SCHEMA_FLOOR` reaches 3, which cannot happen
-    /// before every device has been on a build that writes keys.
-    #[serde(default)]
-    pub skip_dates: Vec<Timestamp>,
-    /// Occurrence keys (`YYYY-MM-DDTHH:MM`) explicitly skipped via
-    /// `SkipRoutineOccurrence`. Preferred over [`Self::skip_dates`] for new
-    /// skips: a key is tzdb-drift-immune and needs no instant re-resolution.
-    /// Defaults to empty and is omitted on the wire, keeping the chrono-era
-    /// fixtures byte-identical.
+    /// The occurrences the user skipped, by key: tzdb-drift-immune, with no
+    /// instant to resolve again. Omitted on the wire when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub skipped_keys: Vec<String>,
+    pub skipped_keys: Vec<OccurrenceKey>,
     /// What to do when an occurrence is missed.
     pub catchup_policy: RoutineCatchupPolicy,
-    /// Streak counter (signed for safety). Merged as a register today;
-    /// ADR-0044 §3 derives it from `streak_keys` and `skipped_keys` instead
-    /// (#331), because a reset is not a commutative counter operation.
-    #[serde(default)]
-    pub streak_counter: i64,
-    /// Last successful completion (for streak grace): a recorded moment, so
-    /// an instant.
-    #[serde(default, with = "crate::time::compat::option")]
-    pub last_completed_at: Option<SunriseTime>,
     /// Completion grace window in seconds. `None` = the spec default of 24h
     /// ([`crate::streak::DEFAULT_GRACE_WINDOW_S`]); clamped to
     /// [`crate::streak::MAX_GRACE_WINDOW_S`] on read. Absent on the wire when
@@ -224,20 +199,12 @@ pub struct Routine {
     /// the streak). Enabled by default; only the disabled case hits the wire.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub forgiveness_enabled: bool,
-    /// Anchor of the current streak *and* of its 30-day forgiveness window.
-    /// See [`crate::streak`] for the sliding rule.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub streak_started_at: Option<Timestamp>,
-    /// Forgivenesses consumed since [`Self::streak_started_at`]; reset to 0 on
-    /// every anchor advance.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub forgivenesses_in_window: u32,
-    /// Idempotency keys of the occurrences already counted toward the streak,
-    /// sorted. Entries are occurrence keys (`YYYY-MM-DDTHH:MM`); the full key
-    /// in the spec is this routine's id joined with the entry. Membership is
-    /// permanent (no GC), per `docs/08-features/recurrence-engine.md`.
+    /// The occurrences completed on time, by key, sorted by their text: what
+    /// the streak is derived from ([`crate::streak`]), and what makes
+    /// completing one twice count once. Membership is permanent (no GC), per
+    /// `docs/08-features/recurrence-engine.md`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub streak_keys: Vec<String>,
+    pub streak_keys: Vec<OccurrenceKey>,
     /// Paused.
     #[serde(default)]
     pub paused: bool,
@@ -253,20 +220,6 @@ pub struct Routine {
     /// Tombstone.
     #[serde(default)]
     pub deleted: bool,
-    /// The root of the series this routine continues, when an edit of
-    /// another routine "this and future" created it
-    /// (`docs/02-domain/routines-and-recurrence.md` §Edit scope, #331).
-    /// `None` for a routine that was never split off: it is its own root.
-    ///
-    /// It names the series' root, the first routine of the chain, not the
-    /// routine split: the root keys every occurrence's task id
-    /// ([`Routine::series_root`]), and naming it directly means no reader has
-    /// to walk a chain whose links may not have arrived yet. Written once, at
-    /// the split. Absent on the wire when `None`, so every routine that was
-    /// never split encodes as it did before `DOC_SCHEMA_V` 22; an op carrying
-    /// it uses the feature `routine.series`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub split_from: Option<EntityRef>,
     /// What this routine does while a context shift is in force
     /// (ADR-0073 §3). Absent on the wire, and omitted when it is `pause`,
     /// so every routine that never changes it encodes as it did before
@@ -330,8 +283,19 @@ impl RoutineDraft {
         validate_anchor(&self.starts_at, &self.timezone)?;
         validate_end(self.ends_at.as_ref(), &self.starts_at, &self.timezone)?;
         validate_constraint_list(&self.scheduling_constraints)?;
+        validate_rule(&self.rrule)?;
+        self.template
+            .validate_deadlines(civil_of(&self.starts_at, &self.timezone))?;
         Ok(())
     }
+}
+
+/// A rule holds only parts of its own kind ([`RRule::check_kind`]).
+fn validate_rule(rule: &RRule) -> Result<(), ValidationError> {
+    rule.check_kind().map_err(|_| ValidationError::Field {
+        field: "routine.rrule",
+        constraint: "one_kind_of_rule",
+    })
 }
 
 /// An anchor is `floating`, or `zoned` in the routine's own zone. An instant
@@ -411,25 +375,6 @@ pub fn read_legacy_instant(t: SunriseTime, timezone: &str) -> SunriseTime {
     }
 }
 
-/// `t` as the bare instant a build before `DOC_SCHEMA_V` 15 reads, when that
-/// instant reads back as exactly `t` ([`read_legacy_instant`]); `None` when
-/// it does not.
-///
-/// A `zoned` value in the routine's own zone has one, unless its wall-clock
-/// time is in a DST gap: the gap moves it, and the moved time would read
-/// back. An instant is its own. No other kind has one.
-fn legacy_instant_of(t: &SunriseTime, timezone: &str) -> Option<SunriseTime> {
-    match t {
-        SunriseTime::Instant { .. } => Some(t.clone()),
-        SunriseTime::Zoned { civil, tz } if tz == timezone => {
-            let zone = TimeZone::get(tz).ok()?;
-            let at = zone.to_zoned(*civil).ok()?.timestamp();
-            (at.to_zoned(zone).datetime() == *civil).then_some(SunriseTime::instant(at))
-        }
-        _ => None,
-    }
-}
-
 /// Patch applied via `Command::UpdateRoutine`. `Some(None)` clears an optional
 /// field; `None` leaves it unchanged (mirrors [`crate::task::TaskPatch`]).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -483,6 +428,9 @@ impl RoutinePatch {
         if let Some(list) = &self.scheduling_constraints {
             validate_constraint_list(list)?;
         }
+        if let Some(rule) = &self.rrule {
+            validate_rule(rule)?;
+        }
         if let Some(SunriseTime::AllDay { .. } | SunriseTime::Unknown { .. }) = &self.starts_at {
             return Err(ValidationError::Field {
                 field: "routine.starts_at",
@@ -511,8 +459,7 @@ impl Routine {
     /// Decoding keeps the wire value as it arrived; this is what it means.
     /// Every reader that acts on a routine reads it through here: the
     /// engine's row writer and reader, and [`Routine::occurrences_in`].
-    /// `paused_until` and `last_completed_at` allow the instant kind, so
-    /// theirs stay instants.
+    /// `paused_until` allows the instant kind, so it stays one.
     pub fn normalize_legacy_times(&mut self) {
         let tz = self.timezone.clone();
         self.starts_at = read_legacy_instant(self.starts_at.clone(), &tz);
@@ -525,6 +472,13 @@ impl Routine {
     pub fn normalized(mut self) -> Self {
         self.normalize_legacy_times();
         self
+    }
+
+    /// Whether the routine repeats after it was last done rather than on a
+    /// calendar (ADR-0082).
+    #[must_use]
+    pub fn repeats_after_completion(&self) -> bool {
+        self.rrule.freq == Frequency::AfterCompletion
     }
 
     /// Whether the anchor follows the reader (`floating`).
@@ -597,15 +551,6 @@ impl Routine {
         }
     }
 
-    /// Pin a floating anchor to [`Self::timezone`] at the same wall-clock
-    /// time; a zoned anchor is unchanged. What a new routine falls back to in
-    /// a vault where a paired device cannot read a floating one yet.
-    pub fn rezone_pinned(&mut self) {
-        if let SunriseTime::Floating { civil } = self.starts_at {
-            self.starts_at = SunriseTime::zoned(civil, self.timezone.clone());
-        }
-    }
-
     /// The checks a draft's times get ([`RoutineDraft::validate`]), for a
     /// routine an edit produced: the anchor is `floating` or `zoned` in the
     /// routine's zone, and the end is not before it.
@@ -615,62 +560,24 @@ impl Routine {
     pub fn validate_times(&self) -> Result<(), ValidationError> {
         let r = self.clone().normalized();
         validate_anchor(&r.starts_at, &r.timezone)?;
-        validate_end(r.ends_at.as_ref(), &r.starts_at, &r.timezone)
-    }
-
-    /// This routine in the wire form a build before `DOC_SCHEMA_V` 15 reads,
-    /// or `None` when it holds a time that form cannot carry.
-    ///
-    /// Each [`crate::time::compat`] field is written as the bare instant it
-    /// was, where that instant reads back as exactly this value
-    /// ([`read_legacy_instant`]): a zoned anchor, end or `UNTIL` in the
-    /// routine's own zone, and an instant `paused_until` or
-    /// `last_completed_at`. A floating or all-day value has no such instant,
-    /// and neither has a zoned wall-clock time in a DST gap. The engine
-    /// writes this form while the vault does not require
-    /// `routine.civil_times`, so a routine every device can read stays
-    /// readable by every device.
-    #[must_use]
-    pub fn legacy_wire_form(&self) -> Option<Self> {
-        let tz = self.timezone.as_str();
-        let instant_only = |t: &SunriseTime| match t {
-            SunriseTime::Instant { .. } => Some(t.clone()),
-            _ => None,
-        };
-        let mut out = self.clone();
-        out.starts_at = legacy_instant_of(&self.starts_at, tz)?;
-        out.ends_at = match &self.ends_at {
-            Some(t) => Some(legacy_instant_of(t, tz)?),
-            None => None,
-        };
-        out.rrule.until = match &self.rrule.until {
-            Some(t) => Some(legacy_instant_of(t, tz)?),
-            None => None,
-        };
-        out.paused_until = match &self.paused_until {
-            Some(t) => Some(instant_only(t)?),
-            None => None,
-        };
-        out.last_completed_at = match &self.last_completed_at {
-            Some(t) => Some(instant_only(t)?),
-            None => None,
-        };
-        Some(out)
+        validate_end(r.ends_at.as_ref(), &r.starts_at, &r.timezone)?;
+        r.template.validate_deadlines(r.anchor_civil())
     }
 }
 
 /// Per-FREQ materialization horizon (per spec: DAILY=14d, WEEKLY=60d,
 /// MONTHLY=180d, YEARLY=540d). Returned in days.
 ///
-/// An unknown frequency gets the shortest horizon: its rule expands to nothing
-/// anyway, so a longer one would only be a longer scan of nothing.
+/// An unknown frequency, and one that repeats after completion, gets the
+/// shortest: its rule expands to nothing, so a longer one would only be a
+/// longer scan of nothing.
 #[must_use]
-pub fn materialization_horizon_days(freq: &crate::rrule::Frequency) -> u32 {
+pub fn materialization_horizon_days(freq: &Frequency) -> u32 {
     match freq {
-        crate::rrule::Frequency::Daily | crate::rrule::Frequency::Unknown(_) => 14,
-        crate::rrule::Frequency::Weekly => 60,
-        crate::rrule::Frequency::Monthly => 180,
-        crate::rrule::Frequency::Yearly => 540,
+        Frequency::Daily | Frequency::AfterCompletion | Frequency::Unknown(_) => 14,
+        Frequency::Weekly => 60,
+        Frequency::Monthly => 180,
+        Frequency::Yearly => 540,
     }
 }
 
@@ -693,6 +600,8 @@ mod tests {
             priority: Some(2),
             estimated_duration_s: Some(600),
             body: None,
+            target_offset: None,
+            hard_due_offset: None,
             unknown: Unknowns::new(),
         };
         let d = t.to_draft(None);

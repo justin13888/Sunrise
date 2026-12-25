@@ -6,8 +6,8 @@ use super::{invert, invert_create};
 use super::{EntityLookup, NotUndoable};
 use sunrise_core::{BulkTaskItem, Command};
 use sunrise_domain::{
-    ContextPatch, PlacePatch, RoutinePatch, SavedViewPatch, ShiftPatch, StreamPatch, Task,
-    TaskPatch, TaskState,
+    ContextPatch, Frequency, PlacePatch, Routine, RoutinePatch, RoutineScope, SavedViewPatch,
+    ShiftPatch, StreamPatch, Task, TaskPatch, TaskState,
 };
 use sunrise_id::{EntityKind, EntityRef};
 
@@ -80,25 +80,30 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
             })
         }
         Command::UpdateContext { id, patch } => invert_context_edit(state, *id, patch),
-        // Only an edit of the whole series: an edit of one occurrence is a
-        // task edit the core makes, and a split creates a routine and
-        // rewrites occurrences in one group, and the routine row holds
-        // neither's prior state. Both fall to the refusal below.
+        // Only an edit of the routine: an edit of one occurrence is a task
+        // edit the core makes, and the routine holds none of that task's
+        // prior state, so it falls to the refusal below.
         Command::UpdateRoutine {
             id,
-            scope: sunrise_domain::EditScope::All,
+            scope: RoutineScope::All,
             patch,
-        } => {
-            let row = state.routine(*id).ok_or(NotUndoable::Unsupported)?;
-            Ok(Command::UpdateRoutine {
-                scope: sunrise_domain::EditScope::All,
+        } => invert_routine_edit(state, *id, patch),
+        // A skip and its undo invert into each other, unless the command
+        // changes nothing: undoing a skip of what was already skipped would
+        // give back an occurrence this command did not take.
+        Command::SkipRoutineOccurrence { id, occurrence_key } => {
+            if routine(state, *id)?.is_skipped(occurrence_key) {
+                return Err(NotUndoable::Unsupported);
+            }
+            Ok(Command::UnskipRoutineOccurrence {
                 id: *id,
-                patch: RoutinePatch {
-                    template: patch.template.as_ref().map(|_| row.template.clone()),
-                    rrule: patch.rrule.as_ref().map(|_| row.rule.clone()),
-                    paused: patch.paused.map(|_| row.paused),
-                    ..Default::default()
-                },
+                occurrence_key: occurrence_key.clone(),
+            })
+        }
+        Command::UnskipRoutineOccurrence { id, occurrence_key } => {
+            Ok(Command::SkipRoutineOccurrence {
+                id: *id,
+                occurrence_key: occurrence_key.clone(),
             })
         }
         // A delete is undone by a later write of `deleted = false`, which
@@ -244,6 +249,65 @@ fn invert_context_edit<S: EntityLookup + ?Sized>(
             ..Default::default()
         },
     })
+}
+
+/// The inverse of an edit of a routine: the fields it writes, as the routine
+/// held them before it.
+///
+/// A rule of the other kind ends the series and begins another no earlier
+/// than today, so its inverse puts the anchor back as well. The keys the old
+/// series counted and skipped stay gone: they are no field an edit can write.
+fn invert_routine_edit<S: EntityLookup + ?Sized>(
+    state: &S,
+    id: EntityRef,
+    patch: &RoutinePatch,
+) -> Result<Command, NotUndoable> {
+    let r = routine(state, id)?;
+    // Every field by name, so a new one is not an edit undo forgets.
+    let RoutinePatch {
+        template,
+        rrule,
+        timezone,
+        starts_at,
+        ends_at,
+        scheduling_constraints,
+        catchup_policy,
+        grace_window_s,
+        forgiveness_enabled,
+        paused,
+        paused_until,
+        archived,
+        shift_policy,
+    } = patch;
+    let new_series = rrule
+        .as_ref()
+        .is_some_and(|to| (to.freq == Frequency::AfterCompletion) != r.repeats_after_completion());
+    Ok(Command::UpdateRoutine {
+        id,
+        scope: RoutineScope::All,
+        patch: RoutinePatch {
+            template: template.as_ref().map(|_| r.template.clone()),
+            rrule: rrule.as_ref().map(|_| r.rrule.clone()),
+            timezone: timezone.as_ref().map(|_| r.timezone.clone()),
+            starts_at: (starts_at.is_some() || new_series).then(|| r.starts_at.clone()),
+            ends_at: ends_at.as_ref().map(|_| r.ends_at.clone()),
+            scheduling_constraints: scheduling_constraints
+                .as_ref()
+                .map(|_| r.scheduling_constraints.clone()),
+            catchup_policy: catchup_policy.as_ref().map(|_| r.catchup_policy.clone()),
+            grace_window_s: grace_window_s.map(|_| r.grace_window_s),
+            forgiveness_enabled: forgiveness_enabled.map(|_| r.forgiveness_enabled),
+            paused: paused.map(|_| r.paused),
+            paused_until: paused_until.as_ref().map(|_| r.paused_until.clone()),
+            archived: archived.map(|_| r.archived),
+            shift_policy: shift_policy.as_ref().map(|_| r.shift_policy.clone()),
+        },
+    })
+}
+
+/// The routine `id`, or the refusal when the client does not hold it.
+fn routine<S: EntityLookup + ?Sized>(state: &S, id: EntityRef) -> Result<&Routine, NotUndoable> {
+    state.routine(id).ok_or(NotUndoable::Unsupported)
 }
 
 /// The inverse of a place edit: the fields it writes, as the place held them

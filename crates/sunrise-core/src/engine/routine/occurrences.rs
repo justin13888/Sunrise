@@ -19,11 +19,12 @@ use super::super::task::read_task;
 use super::super::write::PatchBuilder;
 use super::super::{Engine, EngineError};
 use crate::inner_op::{InnerOp, PatchPayload};
+use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
-use sunrise_domain::{Routine, Task};
+use sunrise_domain::{OccurrenceKey, Routine, ShiftedOccurrence, SunriseTime, Task};
 use sunrise_id::EntityRef;
 
 macro_rules! unedited {
@@ -156,6 +157,26 @@ impl Engine {
         Ok(out)
     }
 
+    /// What the engine takes back of `routine` when it stops for good: its
+    /// untouched future occurrences, and, of one that repeats after
+    /// completion, the open one even when it is due.
+    pub(in crate::engine) fn untouched_ahead(
+        &self,
+        conn: &rusqlite::Connection,
+        routine: &Routine,
+        now: Timestamp,
+    ) -> Result<Vec<Task>, EngineError> {
+        let mut out = self.untouched_future(conn, routine.id, now)?;
+        if routine.repeats_after_completion() {
+            for t in Self::places_in(conn, routine)?.into_values() {
+                if !out.iter().any(|held| held.id == t.id) && is_untouched(conn, t.id)? {
+                    out.push(t);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// What an edit that turned routine `was` into `routine` does to its
     /// occurrences.
     ///
@@ -163,7 +184,9 @@ impl Engine {
     ///   back each untouched future occurrence the routine no longer has,
     ///   however far ahead it is.
     /// - A rule or a **zone** change re-plans each untouched future
-    ///   occurrence that stays and is still where the routine planned it.
+    ///   occurrence that stays and is still where the routine planned it, and
+    ///   the open one of a routine that repeats after completion wherever it
+    ///   is.
     /// - A **template** change (`retemplated`) is written onto every unedited
     ///   open occurrence, past ones included (§Template propagation).
     pub(in crate::engine) fn rework_occurrences(
@@ -189,25 +212,49 @@ impl Engine {
         } else {
             BTreeSet::new()
         };
+        // A routine that repeats after completion has one open occurrence,
+        // re-planned from the day the one before it was resolved. The
+        // occurrences of a rule it had before are none of its own.
+        let after_completion = routine.repeats_after_completion();
+        let open = if replans && after_completion {
+            self.replanned_place(conn, routine)?
+        } else {
+            None
+        };
         for t in Self::open_occurrences(conn, routine.id, UNEDITED)? {
             let mut next = t.clone();
-            if movable.contains(&t.id) {
-                let key = occurrence_key_of_task(routine, &t);
-                if rekeyed && !key.as_ref().is_some_and(|k| routine.has_occurrence(k)) {
-                    out.dropped.push(t);
-                    continue;
+            match &open {
+                Some((open, to)) if open.id == t.id => {
+                    let Some(to) = to else {
+                        out.dropped.push(t);
+                        continue;
+                    };
+                    plan_at(&mut next, to);
                 }
-                if let Some(civil) = key.and_then(|k| routine.occurrence_civil(&k)) {
-                    if next.planned_at == Some(was.occurrence_time(civil)) {
-                        next.planned_at = Some(routine.occurrence_time(civil));
-                        next.hard_constraint_violated = hard_violated(&next, &reader);
+                _ if movable.contains(&t.id) => {
+                    let key = if after_completion {
+                        None
+                    } else {
+                        occurrence_key_of_task(routine, &t)
+                    };
+                    if rekeyed && !key.as_ref().is_some_and(|k| routine.has_occurrence(k)) {
+                        out.dropped.push(t);
+                        continue;
+                    }
+                    if let Some(civil) = key.and_then(|k| routine.occurrence_civil(&k)) {
+                        if next.planned_at == Some(was.occurrence_time(civil)) {
+                            next.planned_at = Some(routine.occurrence_time(civil));
+                        }
                     }
                 }
+                _ => {}
             }
             if retemplated {
-                next = template_onto(next, routine, &reader);
+                next = template_onto(next, routine);
             }
             if next != t {
+                put_deadlines(&mut next, routine);
+                next.hard_constraint_violated = hard_violated(&next, &reader);
                 next.updated_at = now;
                 out.rewritten.push(next);
             }
@@ -220,13 +267,12 @@ impl Engine {
     /// "generated"` so a concurrent user edit beats it and the occurrence
     /// stays unedited (ADR-0065 §3).
     pub(in crate::engine) fn generated_update(
-        &self,
         tx: &Transaction<'_>,
         task: &Task,
     ) -> rusqlite::Result<Option<(InnerOp, [u8; 16])>> {
         let stream = domain_bytes(task.stream_id);
         let op = InnerOp::TaskUpdate(task.clone());
-        let patch = super::super::write::as_patch(self, tx, &op, &[]).map_err(to_sql)?;
+        let patch = super::super::write::as_patch(tx, &op, &[]).map_err(to_sql)?;
         Ok(patch.map(|op| match op {
             InnerOp::Patch(mut p) => {
                 p.origin = Some(PatchPayload::GENERATED.to_owned());
@@ -279,7 +325,10 @@ fn planned_after(task: &Task, now: Timestamp, reader: &TimeZone) -> bool {
 /// The key of the occurrence whose task is `task`, as `routine`'s rule
 /// produces it: recovered from the task id ([`Routine::occurrence_key_of`]),
 /// near the instant it was due at.
-pub(in crate::engine) fn occurrence_key_of_task(routine: &Routine, task: &Task) -> Option<String> {
+pub(in crate::engine) fn occurrence_key_of_task(
+    routine: &Routine,
+    task: &Task,
+) -> Option<OccurrenceKey> {
     routine.occurrence_key_of(&task.id, task.routine_occurrence?)
 }
 
@@ -291,14 +340,33 @@ pub(in crate::engine) fn hard_violated(task: &Task, reader: &TimeZone) -> bool {
         .is_empty()
 }
 
+/// The intended wall-clock start of an occurrence nobody has moved: the wall
+/// clock its plan names, in whichever zone it names it.
+pub(in crate::engine) fn planned_civil(task: &Task) -> Option<DateTime> {
+    match task.planned_at.as_ref()? {
+        SunriseTime::Floating { civil } | SunriseTime::Zoned { civil, .. } => Some(*civil),
+        _ => None,
+    }
+}
+
+/// Plan `task` as the occurrence `at`.
+fn plan_at(task: &mut Task, at: &ShiftedOccurrence) {
+    task.planned_at = Some(at.planned_at.clone());
+    task.routine_occurrence = Some(at.occurrence.at);
+}
+
+/// Give `task`, an occurrence of `routine` nobody has edited, the deadlines
+/// the routine's template gives it, counted from its plan.
+fn put_deadlines(task: &mut Task, routine: &Routine) {
+    if let (Some(civil), Some(planned)) = (planned_civil(task), task.planned_at.as_ref()) {
+        (task.target_at, task.hard_due_at) = routine.deadlines_of(civil, planned);
+    }
+}
+
 /// `task` with `routine`'s template fields and constraint list written onto
-/// it, and its hard-constraint flag re-evaluated: what a propagation makes of
-/// an unedited occurrence.
-pub(in crate::engine) fn template_onto(
-    mut task: Task,
-    routine: &Routine,
-    reader: &TimeZone,
-) -> Task {
+/// it: what a propagation makes of an unedited occurrence, before its
+/// deadlines and its hard-constraint flag are worked out again.
+fn template_onto(mut task: Task, routine: &Routine) -> Task {
     let t = &routine.template;
     task.title.clone_from(&t.title);
     task.body.clone_from(&t.body);
@@ -309,6 +377,6 @@ pub(in crate::engine) fn template_onto(
     task.estimated_duration_s = t.estimated_duration_s;
     task.scheduling_constraints
         .clone_from(&routine.scheduling_constraints);
-    task.hard_constraint_violated = hard_violated(&task, reader);
+    put_deadlines(&mut task, routine);
     task
 }

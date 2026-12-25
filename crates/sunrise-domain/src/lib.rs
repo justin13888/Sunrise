@@ -39,6 +39,7 @@ pub mod note;
 pub mod note_body;
 pub mod notify;
 pub mod notify_catalog;
+pub mod offset;
 pub mod person;
 pub mod phrase;
 pub mod place;
@@ -138,6 +139,7 @@ pub use notify_catalog::{
     deadline_fire_at, focus_hold, place, Delivery, FocusWindow, InterruptionLevel,
     NotificationAction, NotificationAudience, NotificationKind, FOCUS_RELEASE_S,
 };
+pub use offset::{CivilOffset, MAX_OFFSET_DAYS};
 pub use person::Person;
 pub use phrase::{
     activity_phrase, constraint_summary, energy_budget_label, energy_fit_label, fmt_duration_ms,
@@ -174,17 +176,19 @@ pub use routine::{
 };
 pub use routine_gen::{
     catchup_title, catchup_view, expand, occurrence_key_at, occurrence_task_id,
-    parse_occurrence_key, routine_rows, split_routine_id, CatchupView, EditScope, ExpandError,
-    Occurrence, PatchEffect, RoutineRow, SeriesSplit, SplitError,
+    parse_occurrence_key, routine_rows, CatchupView, DueOccurrence, EditScope, ExpandError,
+    Occurrence, OccurrenceKey, PastPlace, PatchEffect, RoutineRow, RoutineScope, RoutineView,
+    SkippedOccurrence, SplitError,
 };
-pub use rrule::{rrule_summary, Frequency, RRule, RRuleParseError, Weekday};
+pub use rrule::{rrule_summary, CompletionUnit, Frequency, RRule, RRuleParseError, Weekday};
 pub use saved_view::{
     DateWindow, LatenessPart, PriorityRange, SavedView, SavedViewDraft, SavedViewPatch, ViewFilter,
     ViewKind, ViewSort, WindowField,
 };
 pub use shift::{
-    active_shift, away_summary, AwaySummary, MissedOccurrence, Shift, ShiftDraft, ShiftGeneration,
-    ShiftPatch, ShiftPolicy, ShiftedOccurrence, CONTEXT_SHIFT_CAUSE, MAX_SHIFT_NAME_LEN,
+    active_shift, away_summary, AwaySummary, MissedOccurrence, Shift, ShiftDraft, ShiftEffect,
+    ShiftGeneration, ShiftPatch, ShiftPolicy, ShiftedOccurrence, CONTEXT_SHIFT_CAUSE,
+    MAX_SHIFT_NAME_LEN,
 };
 pub use sort_order::{
     append_after as sort_order_append_after, between as sort_order_between, SortOrderError,
@@ -195,8 +199,8 @@ pub use stats::{
     WeekGrid, DEFAULT_DRIFT_THRESHOLD, DRIFT_WINDOW_WEEKS, TREND_WEEKS,
 };
 pub use streak::{
-    DerivedStreak, StreakOutcome, StreakRow, DEFAULT_GRACE_WINDOW_S, FORGIVENESS_ALLOWANCE,
-    FORGIVENESS_WINDOW_S, MAX_GRACE_WINDOW_S,
+    DerivedStreak, StreakRow, DEFAULT_GRACE_WINDOW_S, FORGIVENESS_ALLOWANCE, FORGIVENESS_WINDOW_S,
+    MAX_GRACE_WINDOW_S,
 };
 pub use stream::{
     resolve_parent_cycles, RootedStream, Stream, StreamColor, StreamDraft, StreamPatch,

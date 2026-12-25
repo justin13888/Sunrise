@@ -22,11 +22,10 @@ use super::{Engine, EngineError, META_STREAM};
 use crate::commands::{BulkTaskAction, BulkTaskItem, CommandResult};
 use crate::inner_op::InnerOp;
 use rusqlite::{params, OptionalExtension};
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::{
-    resolve_cycles, violations_by_severity, DependencyGraph, NoteBody, Routine, ScheduleConstraint,
-    StreakOutcome, SunriseTime, SuppressedEdge, Task, TaskDraft, TaskPatch, TaskState,
+    resolve_cycles, violations_by_severity, DependencyGraph, NoteBody, OccurrenceKey,
+    ScheduleConstraint, SunriseTime, SuppressedEdge, Task, TaskDraft, TaskPatch, TaskState,
     ValidationError,
 };
 use sunrise_id::{EntityKind, EntityRef};
@@ -115,11 +114,8 @@ impl Engine {
     ) -> Result<CommandResult, EngineError> {
         let now_ms = self.clock.now_ms();
         let write = self.plan_update(db.conn(), id, patch, now_ms)?;
-        // Routine streak: the *first* pending -> done transition of an
-        // occurrence moves the counter. `record_occurrence_completion` owns the
-        // grace-window / forgiveness / idempotency rules and reports
-        // `Duplicate` when this occurrence was already counted, in which case
-        // no routine op is emitted at all.
+        // Routine streak: a completion within the occurrence's grace window
+        // adds its key to the routine, once; any other adds nothing.
         let streak = if write.completes {
             self.streak_advance(db, &write.task, now_ms)?
         } else {
@@ -459,7 +455,7 @@ impl Engine {
         now_ms: u64,
     ) -> Result<CommandResult, EngineError> {
         let done = in_tx(db, |tx| {
-            let Some((op, stream)) = write.op_in(self, tx)? else {
+            let Some((op, stream)) = write.op_in(tx)? else {
                 return Ok(Appended::NOTHING);
             };
             Ok(self.append_and_fold(tx, &op, &stream, now_ms)?)
@@ -521,44 +517,32 @@ impl Engine {
         writes: Vec<TaskWrite>,
         now_ms: u64,
     ) -> Result<CommandResult, EngineError> {
-        // Two occurrences of one routine completed together each count: the
-        // routine is advanced in memory once per occurrence, in item order,
-        // and written once.
-        // Each routine, the keys it counted on time, and whether it moved.
-        let mut routines: BTreeMap<EntityRef, (Routine, Vec<String>, bool)> = BTreeMap::new();
+        // Two occurrences of one routine completed together each count, in one
+        // write of the routine.
+        let mut on_time: BTreeMap<EntityRef, Vec<OccurrenceKey>> = BTreeMap::new();
         for write in writes.iter().filter(|w| w.completes) {
             let Some(rid) = write.task.routine_id else {
                 continue;
             };
-            let (routine, on_time, moved) = match routines.entry(rid) {
-                Entry::Occupied(held) => held.into_mut(),
-                Entry::Vacant(slot) => {
-                    let Some(routine) = read_routine(db.conn(), rid.bytes())? else {
-                        continue;
-                    };
-                    slot.insert((routine, Vec::new(), false))
-                }
+            let Some(routine) = read_routine(db.conn(), rid.bytes())? else {
+                continue;
             };
             let done_at = write.done_at_ms.unwrap_or(now_ms);
-            if let Some((key, outcome)) =
-                self.advance_streak_of(routine, &write.task, done_at, now_ms)
-            {
-                *moved = true;
-                if outcome == StreakOutcome::Incremented {
-                    on_time.push(key);
-                }
-            }
+            on_time.entry(rid).or_default().extend(self.counted_on_time(
+                db.conn(),
+                &routine,
+                &write.task,
+                done_at,
+            )?);
         }
-        let mut streaks = Vec::new();
-        for (routine, on_time, moved) in routines.into_values() {
-            if moved {
-                streaks.push(StreakWrite::new(routine.id, on_time));
-            }
-        }
+        let streaks: Vec<StreakWrite> = on_time
+            .into_iter()
+            .filter_map(|(rid, keys)| StreakWrite::new(rid, keys))
+            .collect();
         let done = in_tx(db, |tx| {
             let mut members: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(writes.len());
             for w in &writes {
-                members.extend(w.op_in(self, tx)?);
+                members.extend(w.op_in(tx)?);
             }
             for streak in &streaks {
                 if let Some(op) = streak.op_in(tx)? {
@@ -640,7 +624,7 @@ impl Engine {
         let done = in_tx(db, |tx| {
             let mut members: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(writes.len());
             for w in &writes {
-                members.extend(w.op_in(self, tx)?);
+                members.extend(w.op_in(tx)?);
             }
             Ok(self.append_and_fold_group(tx, members, now_ms)?)
         })?;
@@ -706,14 +690,13 @@ impl TaskWrite {
     /// ones both count (#334).
     pub(super) fn op_in(
         &self,
-        engine: &Engine,
         tx: &rusqlite::Transaction<'_>,
     ) -> Result<Option<(InnerOp, [u8; 16])>, EngineError> {
         let (op, stream) = self.op();
         if !self.defers {
             return Ok(Some((op, stream)));
         }
-        Ok(super::write::as_patch(engine, tx, &op, &["scheduled_at"])?.map(|p| (p, stream)))
+        Ok(super::write::as_patch(tx, &op, &["scheduled_at"])?.map(|p| (p, stream)))
     }
 
     /// What the command returns, once the op is logged as `done`.
