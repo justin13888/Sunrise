@@ -31,9 +31,11 @@ enum Fixture {
         estimateS: UInt64? = nil,
         scheduledAt: TimeValue? = nil,
         dueAt: TimeValue? = nil,
+        targetAt: TimeValue? = nil,
         constraints: [Constraint] = [],
         blockedBy: [String] = [],
-        deferred: Int64 = 0
+        deferred: Int64 = 0,
+        neverStale: Bool = false
     ) -> TaskItem {
         TaskItem(
             id: id,
@@ -59,7 +61,9 @@ enum Fixture {
             routineOccurrence: nil,
             reminderLeadS: nil,
             archived: false,
-            deleted: false
+            deleted: false,
+            targetAt: targetAt,
+            neverStale: neverStale
         )
     }
 }
@@ -149,6 +153,27 @@ struct TaskFacetsTests {
         #expect(!facets.isBlocked)
     }
 
+    /// A target is shown apart from a deadline, and either stands in for the
+    /// plan's day.
+    @Test
+    func aTargetIsNotADeadline() {
+        let facets = TaskFacets(
+            task: Fixture.task(
+                scheduledAt: .allDay(date: "2026-03-10"),
+                targetAt: .allDay(date: "2026-03-11")
+            ),
+            nowMs: Fixture.now,
+            timeZone: Fixture.zone,
+            names: names
+        )
+        #expect(facets.target?.text == "tomorrow")
+        #expect(facets.due == nil)
+        let chips = TaskRowView.chips(facets).map(\.text)
+        #expect(chips.contains(L10n.TaskRow.target(when: "tomorrow")))
+        #expect(!chips.contains("today"))
+    }
+
+    /// Blocked is the core's answer: an edge to a finished task marks nothing.
     @Test
     func blockersAndConstraintsAreVisible() {
         let constraint = Constraint(
@@ -157,83 +182,43 @@ struct TaskFacetsTests {
             dateRange: nil,
             severity: .hard
         )
-        let facets = TaskFacets(
-            task: Fixture.task(constraints: [constraint], blockedBy: ["tsk_01BX5ZZKBKACTAV9WEVGEMMVRZ"]),
-            nowMs: Fixture.now,
-            timeZone: Fixture.zone,
-            names: names
-        )
-        #expect(facets.constraints == "1 constraint (1 hard)")
-        #expect(facets.isBlocked)
+        let task = Fixture.task(constraints: [constraint], blockedBy: ["tsk_01BX5ZZKBKACTAV9WEVGEMMVRZ"])
+        func facets(_ marks: RowMarks) -> TaskFacets {
+            TaskFacets(task: task, nowMs: Fixture.now, timeZone: Fixture.zone, names: names, marks: marks)
+        }
+        #expect(facets(RowMarks()).constraints == "1 constraint (1 hard)")
+        #expect(facets(RowMarks(blocked: [task.id])).isBlocked)
+        #expect(!facets(RowMarks()).isBlocked)
     }
 }
 
-struct TaskGroupingTests {
-    /// The spec's sections, in the spec's order, and nothing empty.
-    @Test
-    func todayIsGroupedTheWayTheSpecComposesIt() {
-        let scheduled = Fixture.task(
-            id: "tsk_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            scheduledAt: .zoned(civil: "2026-03-10T15:00:00", tz: Fixture.zone)
+struct TodayGroupTests {
+    private func row(_ id: String, _ group: TodayGroupItem) -> TodayRowItem {
+        TodayRowItem(
+            task: Fixture.task(id: id),
+            group: group,
+            deadline: nil,
+            lateness: LatenessItem(state: .onTrack, since: nil)
         )
-        let dueToday = Fixture.task(
-            id: "tsk_01BX5ZZKBKACTAV9WEVGEMMVRZ",
-            dueAt: .allDay(date: "2026-03-10")
-        )
-        let overdue = Fixture.task(
-            id: "tsk_01C0000000000000000000000",
-            dueAt: .allDay(date: "2026-03-01")
-        )
-
-        let groups = TaskGrouping.today(
-            tasks: [overdue, dueToday, scheduled],
-            nowMs: Fixture.now,
-            timeZone: Fixture.zone
-        )
-
-        #expect(groups.map(\.section) == [.scheduled, .due, .overdue])
-        #expect(groups[0].tasks.map(\.id) == [scheduled.id])
-        #expect(groups[1].tasks.map(\.id) == [dueToday.id])
-        #expect(groups[2].tasks.map(\.id) == [overdue.id])
     }
 
-    /// The core sorted by `COALESCE(scheduled_at, due_at)`; re-sorting here
-    /// would replace its ordering with this file's opinion.
+    /// The core's groups in the core's order, its order kept inside each, and
+    /// no heading over nothing.
     @Test
-    func theCoresOrderSurvivesInsideASection() {
-        let first = Fixture.task(
-            id: "tsk_01C0000000000000000000001",
-            scheduledAt: .zoned(civil: "2026-03-10T09:00:00", tz: Fixture.zone)
-        )
-        let second = Fixture.task(
-            id: "tsk_01C0000000000000000000002",
-            scheduledAt: .zoned(civil: "2026-03-10T15:00:00", tz: Fixture.zone)
-        )
-
-        let groups = TaskGrouping.today(
-            tasks: [first, second],
-            nowMs: Fixture.now,
-            timeZone: Fixture.zone
-        )
-        #expect(groups.count == 1)
-        #expect(groups[0].tasks.map(\.id) == [first.id, second.id])
+    func todayIsCutWhereTheCoreChangesGroup() {
+        let groups = TodayGroup.groups(of: [
+            row("tsk_1", .planned), row("tsk_2", .planned), row("tsk_3", .dueToday), row("tsk_4", .late)
+        ])
+        #expect(groups.map(\.group) == [.planned, .dueToday, .late])
+        #expect(groups[0].tasks.map(\.id) == ["tsk_1", "tsk_2"])
+        #expect(groups[2].tasks.map(\.id) == ["tsk_4"])
+        #expect(TodayGroup.groups(of: []).isEmpty)
     }
 
     @Test
-    func anEmptySectionIsNotAnEmptyHeading() {
-        let groups = TaskGrouping.today(
-            tasks: [Fixture.task(dueAt: .allDay(date: "2026-03-10"))],
-            nowMs: Fixture.now,
-            timeZone: Fixture.zone
-        )
-        #expect(groups.map(\.section) == [.due])
-    }
-
-    @Test
-    func overdueStartsFoldedAndNothingElseDoes() {
-        #expect(TodaySection.overdue.startsFolded)
-        #expect(!TodaySection.scheduled.startsFolded)
-        #expect(!TodaySection.due.startsFolded)
+    func lateStartsFoldedAndNothingElseDoes() {
+        let folded = [TodayGroupItem.planned, .carriedOver, .dueToday, .late].filter(\.startsFolded)
+        #expect(folded == [.late])
     }
 }
 
@@ -337,6 +322,29 @@ struct TaskEditorSeedTests {
         #expect(edit.title == "Renew passport now")
         #expect(edit.setDueAt == nil)
         #expect(!edit.clearDueAt)
+    }
+
+    /// A first target is a whole day, apart from the deadline, and the switch
+    /// for a task held to no date goes out only when it moved.
+    @Test
+    func aTargetAndTheStaleSwitchAreEditedApartFromTheDeadline() throws {
+        let task = Fixture.task(dueAt: .allDay(date: "2026-03-13"))
+        var fields = TaskEditorFields(task: task, zone: Fixture.zone)
+        #expect(!fields.hasTarget)
+        fields.hasTarget = true
+        fields.target = Date(timeIntervalSince1970: Double(Fixture.now) / 1000)
+        var edit = try fields.edit(of: task)
+        #expect(edit.setTargetAt == .allDay(date: "2026-03-10"))
+        #expect(edit.setDueAt == nil && !edit.clearDueAt)
+        #expect(edit.neverStale == nil)
+
+        let aimed = Fixture.task(targetAt: .allDay(date: "2026-03-11"), neverStale: true)
+        fields = TaskEditorFields(task: aimed, zone: Fixture.zone)
+        fields.hasTarget = false
+        fields.neverStale = false
+        edit = try fields.edit(of: aimed)
+        #expect(edit.clearTargetAt)
+        #expect(edit.neverStale == false)
     }
 
     /// The sheet left alone saves nothing but what the note editor adds.

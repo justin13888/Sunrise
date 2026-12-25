@@ -15,27 +15,6 @@ struct SeamLinkageTests {
         #expect(durationClock(ms: 3_661_000) == "1:01:01")
     }
 
-    /// The overdue boundary is `due_at < start_of_today_local`, not
-    /// `due_at < now`. Asserting it here as well as in Rust is deliberate: it
-    /// is the fact a client is most likely to reimplement, and this test is
-    /// what fails if someone ever does.
-    @Test
-    func aDeadlineEarlierTodayIsStillDueToday() {
-        let tz = "America/New_York"
-        let nineAM = TimeValue.zoned(civil: "2026-03-10T09:00:00", tz: tz)
-        let fivePM = epochMs(iso: "2026-03-10T17:00:00", tz: tz)
-
-        #expect(todaySection(scheduledAt: nil, dueAt: nineAM, nowMs: fivePM, tz: tz) == .due)
-        #expect(
-            todaySection(
-                scheduledAt: nil,
-                dueAt: .allDay(date: "2026-03-09"),
-                nowMs: fivePM,
-                tz: tz
-            ) == .overdue
-        )
-    }
-
     /// Epoch milliseconds for a civil time in a named zone.
     private func epochMs(iso: String, tz: String) -> UInt64 {
         var components = DateComponents()

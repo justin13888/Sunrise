@@ -11,6 +11,7 @@ import SwiftUI
 struct RoutineEditorView: View {
     let routine: RoutineItem?
     let streams: NameBook
+    let bridge: CoreBridge
     /// One of the two is non-nil: a draft for a creation, an edit otherwise.
     let commit: (RoutineDraftIn?, RoutineEdit?) async -> Void
 
@@ -25,15 +26,23 @@ struct RoutineEditorView: View {
     @State private var catchup: RoutineCatchupPolicy
     @State private var hasEnd: Bool
     @State private var endsAt: Date
+    /// When and where each task it makes may be done.
+    @State private var constraints: ConstraintsModel
+    @State private var catalogue: [PlaceItem] = []
 
     init(
         routine: RoutineItem?,
         streams: NameBook,
+        bridge: CoreBridge,
         commit: @escaping (RoutineDraftIn?, RoutineEdit?) async -> Void
     ) {
         self.routine = routine
         self.streams = streams
+        self.bridge = bridge
         self.commit = commit
+        _constraints = State(
+            initialValue: ConstraintsModel(constraints: routine?.schedulingConstraints ?? [])
+        )
         let template = routine?.template
         _title = State(initialValue: template?.title ?? "")
         // An existing routine's phrase is its rule described back. That is the
@@ -127,8 +136,7 @@ struct RoutineEditorView: View {
                 }
                 LabeledContent(L10n.RoutineEditor.estimate) {
                     HStack {
-                        TextField("", value: $estimateMinutes, format: .number)
-                            .textInput(.number)
+                        MinutesField(minutes: $estimateMinutes)
                             .frame(width: 60)
                         Text(estimateMinutes > 0
                             ? shortDuration(secs: UInt64(estimateMinutes * 60))
@@ -137,6 +145,8 @@ struct RoutineEditorView: View {
                     }
                 }
             }
+
+            ConstraintSections(model: $constraints, catalogue: catalogue)
 
             Section {
                 HStack {
@@ -150,6 +160,9 @@ struct RoutineEditorView: View {
             }
         }
         .formStyle(.grouped)
+        // As in the task editor: a catalogue that cannot be read names every
+        // place as deleted and never blocks a save.
+        .task { catalogue = (try? await bridge.places()) ?? [] }
         .macSheetFrame(width: 440)
         .padding(.vertical, 8)
         .navigationTitle(isCreating ? L10n.RoutineEditor.newRoutine : L10n.RoutineEditor.editRoutine)
@@ -165,7 +178,7 @@ struct RoutineEditorView: View {
     }()
 
     private var canSave: Bool {
-        !title.trimmed.isEmpty && recurrence.isValid
+        !title.trimmed.isEmpty && recurrence.isValid && constraints.isValid
     }
 
     private func save() {
@@ -193,7 +206,7 @@ struct RoutineEditorView: View {
                     // and the rule decides which days it fires on.
                     startsAt: Timestamp(Date().timeIntervalSince1970 * 1000),
                     endsAt: end,
-                    schedulingConstraints: [],
+                    schedulingConstraints: constraints.constraints,
                     catchupPolicy: catchup
                 ), nil)
             } else {
@@ -202,6 +215,7 @@ struct RoutineEditorView: View {
                 edit.rrule = rule
                 edit.timezone = timeZone
                 edit.catchupPolicy = catchup
+                edit.schedulingConstraints = constraints.edited
                 if let end {
                     edit.setEndsAt = end
                 } else {

@@ -31,7 +31,7 @@ final class MorningSummaryModel {
     private(set) var timeZone: String = TimeZone.current.identifier
     private(set) var errorMessage: String?
     /// Tasks whose `hard` place requirement is known not to be met here.
-    private(set) var notActionableHere: Set<EntityRef> = []
+    private(set) var marks = RowMarks()
 
     /// For the editor sheet a row opens, as ``TaskListModel`` exposes it.
     let bridge: CoreBridge
@@ -44,7 +44,7 @@ final class MorningSummaryModel {
         timeZone = TimeZone.current.identifier
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
-        notActionableHere = await DailyBrief.notActionableHere(bridge: bridge)
+        marks = await RowMarks.read(from: bridge)
         do {
             if case let .morningSummary(report) = try await bridge.query(
                 .morningSummary(nowMs: nowMs)
@@ -126,7 +126,7 @@ final class MorningSummaryModel {
     func facets(for task: TaskItem) -> TaskFacets {
         DailyBrief.facets(
             for: task, nowMs: nowMs, timeZone: timeZone, names: names,
-            notActionableHere: notActionableHere
+            marks: marks
         )
     }
 
@@ -183,7 +183,7 @@ final class EndOfDayPlanModel {
     private(set) var timeZone: String = TimeZone.current.identifier
     private(set) var errorMessage: String?
     /// Tasks whose `hard` place requirement is known not to be met here.
-    private(set) var notActionableHere: Set<EntityRef> = []
+    private(set) var marks = RowMarks()
 
     let bridge: CoreBridge
 
@@ -195,7 +195,7 @@ final class EndOfDayPlanModel {
         timeZone = TimeZone.current.identifier
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
-        notActionableHere = await DailyBrief.notActionableHere(bridge: bridge)
+        marks = await RowMarks.read(from: bridge)
         do {
             if case let .endOfDayPlan(plan) = try await bridge.query(
                 .endOfDayPlan(nowMs: nowMs)
@@ -253,7 +253,7 @@ final class EndOfDayPlanModel {
     func facets(for task: TaskItem) -> TaskFacets {
         DailyBrief.facets(
             for: task, nowMs: nowMs, timeZone: timeZone, names: names,
-            notActionableHere: notActionableHere
+            marks: marks
         )
     }
 
@@ -322,16 +322,6 @@ extension SnoozeSpan {
 enum DailyBrief {
     /// The tasks whose `hard` place requirement is known not to be met here.
     ///
-    /// The one read behind every "not actionable here" chip: the briefs and
-    /// ``TaskListModel`` both call it, so the list and a brief cannot disagree
-    /// about a row. Advisory: a read that fails shows no row as not actionable
-    /// rather than failing the screen.
-    static func notActionableHere(bridge: CoreBridge) async -> Set<EntityRef> {
-        Set(((try? await bridge.placeRequirements()) ?? [])
-            .filter(\.notActionableHere)
-            .map(\.task))
-    }
-
     /// A brief row's facets. One construction, so the view and the models'
     /// ``MorningSummaryModel/facets(for:)`` cannot build a row differently.
     static func facets(
@@ -339,14 +329,14 @@ enum DailyBrief {
         nowMs: UInt64,
         timeZone: String,
         names: NameBook,
-        notActionableHere: Set<EntityRef>
+        marks: RowMarks
     ) -> TaskFacets {
         TaskFacets(
             task: task,
             nowMs: nowMs,
             timeZone: timeZone,
             names: names,
-            notActionableHere: notActionableHere.contains(task.id)
+            marks: marks
         )
     }
 }

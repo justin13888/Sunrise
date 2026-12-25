@@ -31,3 +31,12 @@ struct NameBook: Equatable, Sendable {
         return book
     }
 }
+
+/// One entry of a "move to stream" picker.
+///
+/// A named type rather than the tuple it wants to be, because `ForEach` needs a
+/// key path to the id and Swift has none for a tuple label.
+struct StreamChoice: Identifiable, Hashable, Sendable {
+    let id: EntityRef
+    let name: String
+}

@@ -42,12 +42,12 @@ extension WidgetSnapshot {
     static let sample = WidgetSnapshot(
         writtenAtMs: Int64(Date.now.timeIntervalSince1970 * 1000),
         outstanding: 4,
-        overdue: 1,
+        late: 1,
         rows: [
-            Row(id: "sample-1", title: L10n.Widget.sampleReport, section: .overdue, link: nil),
-            Row(id: "sample-2", title: L10n.Widget.sampleDraft, section: .due, link: nil),
-            Row(id: "sample-3", title: L10n.Widget.sampleFlights, section: .scheduled, link: nil),
-            Row(id: "sample-4", title: L10n.Widget.samplePlants, section: .scheduled, link: nil)
+            Row(id: "sample-1", title: L10n.Widget.sampleReport, section: .late, link: nil),
+            Row(id: "sample-2", title: L10n.Widget.sampleDraft, section: .dueToday, link: nil),
+            Row(id: "sample-3", title: L10n.Widget.sampleFlights, section: .planned, link: nil),
+            Row(id: "sample-4", title: L10n.Widget.samplePlants, section: .planned, link: nil)
         ]
     )
 }

@@ -27,8 +27,9 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// written by a different version treats it as absent, which draws "open
     /// Sunrise" rather than a misread.
     ///
-    /// 2 added ``streams``, for the Stream tile.
-    static let currentVersion = 2
+    /// 2 added ``streams``, for the Stream tile. 3 took the core's four groups
+    /// of Today in place of three sections, and ``late`` for ``overdue``.
+    static let currentVersion = 3
 
     /// How many rows the snapshot carries, for Today and for each stream. The
     /// large family draws the most, and the rest are cut from here — which is
@@ -53,14 +54,15 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
         let link: URL?
     }
 
-    /// Which part of Today a row sits in. The core's `TodaySection`, decided
-    /// by `today_section` in the app and copied here as data — the overdue
-    /// boundary is start-of-day-local, and a widget re-deriving it from a
-    /// timestamp would disagree with the list behind it every evening.
+    /// Which part of Today a row sits in: the core's group
+    /// (`CoreQuery.todayView`), copied here as data, because a widget
+    /// re-deriving it from a timestamp would disagree with the list behind
+    /// it.
     enum Section: String, Codable, Sendable {
-        case overdue
-        case due
-        case scheduled
+        case planned
+        case carriedOver
+        case dueToday
+        case late
     }
 
     var version = WidgetSnapshot.currentVersion
@@ -70,7 +72,7 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
     var writtenAtMs: Int64
     /// Every open task in Today, not just the rows carried.
     var outstanding: Int
-    var overdue: Int
+    var late: Int
     /// At most ``rowLimit``.
     var rows: [Row]
     /// The streams the Stream tile can show: at most ``streamLimit``, none

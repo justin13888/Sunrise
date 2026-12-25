@@ -56,12 +56,12 @@ struct RoutinesView: View {
         .task { await model.follow() }
         .onChange(of: model.showsArchived) { Task { await model.refresh() } }
         .sheet(isPresented: $creating) {
-            RoutineEditorView(routine: nil, streams: model.names) { draft, _ in
+            RoutineEditorView(routine: nil, streams: model.names, bridge: model.bridge) { draft, _ in
                 if let draft { await model.create(draft) }
             }
         }
         .sheet(item: $editing) { routine in
-            RoutineEditorView(routine: routine, streams: model.names) { _, edit in
+            RoutineEditorView(routine: routine, streams: model.names, bridge: model.bridge) { _, edit in
                 if let edit { await model.update(routine, edit) }
             }
         }

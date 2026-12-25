@@ -1,18 +1,20 @@
 import SwiftUI
 
 /// The triage queue: the late and stale tasks waiting on a decision, a
-/// selection over them, and the four actions of ADR-0047 §4.
+/// selection over them, and the actions of ADR-0047 §4.
 ///
 /// What `sunrise://triage` opens — the triage nudge's tap and the morning
 /// brief's Open Triage — on both platforms. Each row says why the core put it
 /// here; the actions apply to the ticked rows from the bar at the bottom, or
-/// to one row from its context menu. Already done and Drop ask one more
-/// question first, in a sheet; Defer and Keep need none.
+/// to one row from its context menu. Defer to a Date, Already done and Drop
+/// ask one more question first, in a sheet; the rest need none.
 struct TriageView: View {
     @Bindable var model: TriageModel
 
     @State private var prompt: Prompt?
     @State private var doneAt = Date()
+    @State private var deferDate = Date()
+    @State private var deferHasTime = false
     @State private var reason = ""
 
     var body: some View {
@@ -86,17 +88,38 @@ struct TriageView: View {
                 Button(L10n.Triage.selectAll) { model.selectAll() }
                     .disabled(model.selection.count == model.rows.count)
             }
-            HStack {
-                ForEach(Action.allCases) { action in
-                    actionButton(action, on: model.selected)
-                        .buttonStyle(.bordered)
-                        .disabled(model.selection.isEmpty)
-                }
+            // Six actions do not fit a phone's width, and a second row of
+            // them would cover the queue: the usual four show and the rest
+            // are one tap away.
+            ViewThatFits(in: .horizontal) {
+                actions(Action.allCases, more: [])
+                actions([.deferToDate, .alreadyDone, .keep], more: [.deferToNextFreeSlot, .drop, .never])
+                    .labelStyle(.titleOnly)
+                actions([.deferToDate, .alreadyDone, .keep], more: [.deferToNextFreeSlot, .drop, .never])
+                    .labelStyle(.iconOnly)
             }
             .controlSize(.small)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    private func actions(_ shown: [Action], more: [Action]) -> some View {
+        HStack {
+            ForEach(shown) { action in
+                actionButton(action, on: model.selected)
+            }
+            if !more.isEmpty {
+                Menu(L10n.Triage.more, systemImage: "ellipsis.circle") {
+                    ForEach(more) { action in
+                        actionButton(action, on: model.selected)
+                    }
+                }
+                .accessibilityIdentifier("triage.more")
+            }
+        }
+        .buttonStyle(.bordered)
+        .disabled(model.selection.isEmpty)
     }
 
     private func actionButton(_ action: Action, on ids: [EntityRef]) -> some View {
@@ -106,17 +129,28 @@ struct TriageView: View {
         .help(action.help)
         .accessibilityIdentifier("triage.\(action.rawValue)")
         .disabledUnlessEditable(.task)
+        .disabled(action == .never && !model.canExempt(ids))
     }
 
     private func take(_ action: Action, on ids: [EntityRef]) {
         switch action {
         case .deferToNextFreeSlot:
             Task { await model.deferToNextFreeSlot(ids) }
+        case .deferToDate:
+            // Tomorrow, the day a deferral is most often to.
+            Task {
+                let now = await model.openDatePicker()
+                deferDate = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
+                deferHasTime = false
+                prompt = .deferTo(ids)
+            }
         case .keep:
             Task { await model.keep(ids) }
+        case .never:
+            Task { await model.exempt(ids) }
         case .alreadyDone:
             Task {
-                doneAt = await model.openDonePicker()
+                doneAt = await model.openDatePicker()
                 prompt = .alreadyDone(ids)
             }
         case .drop:
@@ -128,6 +162,19 @@ struct TriageView: View {
     @ViewBuilder
     private func promptSheet(_ prompt: Prompt) -> some View {
         switch prompt {
+        case let .deferTo(ids):
+            PromptSheet(title: L10n.Triage.deferTitle(count: ids.count), confirm: L10n.Triage.deferConfirm) {
+                DatePicker(
+                    L10n.Triage.deferDate,
+                    selection: $deferDate,
+                    in: model.now...,
+                    displayedComponents: deferHasTime ? [.date, .hourAndMinute] : [.date]
+                )
+                Toggle(L10n.Tasks.scheduleTime, isOn: $deferHasTime)
+            } onConfirm: {
+                let (date, hasTime) = (deferDate, deferHasTime)
+                Task { await model.deferTo(ids, date: date, hasTime: hasTime) }
+            }
         case let .alreadyDone(ids):
             PromptSheet(title: L10n.Triage.doneTitle, confirm: L10n.Triage.doneConfirm) {
                 DatePicker(
@@ -153,39 +200,47 @@ struct TriageView: View {
 }
 
 extension TriageView {
-    /// The four actions, in the order ADR-0047 §4 lists them.
+    /// The actions, in the order ADR-0047 §4 lists them.
     enum Action: String, CaseIterable, Identifiable {
+        case deferToDate = "deferTo"
         case deferToNextFreeSlot = "defer"
         case alreadyDone = "done"
         case drop
         case keep
+        case never
 
         var id: Self { self }
 
         var title: String {
             switch self {
+            case .deferToDate: L10n.Triage.deferToDate
             case .deferToNextFreeSlot: L10n.Triage.deferAction
             case .alreadyDone: L10n.Triage.alreadyDone
             case .drop: L10n.Triage.drop
             case .keep: L10n.Triage.keep
+            case .never: L10n.Triage.never
             }
         }
 
         var help: String {
             switch self {
+            case .deferToDate: L10n.Triage.deferToDateHelp
             case .deferToNextFreeSlot: L10n.Triage.deferHelp
             case .alreadyDone: L10n.Triage.alreadyDoneHelp
             case .drop: L10n.Triage.dropHelp
             case .keep: L10n.Triage.keepHelp
+            case .never: L10n.Triage.neverHelp
             }
         }
 
         var symbol: String {
             switch self {
+            case .deferToDate: "calendar.badge.clock"
             case .deferToNextFreeSlot: "arrow.turn.up.right"
             case .alreadyDone: "checkmark.circle"
             case .drop: "xmark.circle"
             case .keep: "hand.raised"
+            case .never: "bell.slash"
             }
         }
     }
@@ -194,11 +249,13 @@ extension TriageView {
     /// be taken on — captured when the sheet opens, so a row that leaves the
     /// queue meanwhile is still the row the user chose.
     enum Prompt: Identifiable {
+        case deferTo([EntityRef])
         case alreadyDone([EntityRef])
         case drop([EntityRef])
 
         var id: String {
             switch self {
+            case let .deferTo(ids): "defer:" + ids.joined(separator: ",")
             case let .alreadyDone(ids): "done:" + ids.joined(separator: ",")
             case let .drop(ids): "drop:" + ids.joined(separator: ",")
             }

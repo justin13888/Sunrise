@@ -32,6 +32,7 @@ cargo run -q -p sunrise-cli -- export trends json # to stdout, for jq
 cargo run -q -p sunrise-cli -- edit <id> '!1 @home ~45m'   # re-facet a task
 cargo run -q -p sunrise-cli -- defer <id> tomorrow         # bumps deferred_count
 cargo run -q -p sunrise-cli -- drop <id>                   # cancel: it will not be done
+cargo run -q -p sunrise-cli -- delete <id>                 # delete: gone from every list
 cargo run -q -p sunrise-cli -- stream errands              # the tasks in one stream
 cargo run -q -p sunrise-cli -- context home                # …and in one context
 cargo run -q -p sunrise-cli -- streams move errands last   # syncs; writes sort_order

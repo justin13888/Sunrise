@@ -3,15 +3,17 @@ import Testing
 
 @testable import Sunrise
 
-/// The task editor's place requirement (`at_place`, ADR-0051 §2), the
+/// When and where a task may be done, as the editors hold it: its scheduling
+/// rules, its place requirement (`at_place`, ADR-0051 §2), the
 /// "deleted place" row, and the "not actionable here" row status.
 ///
-/// The rules are `sunrise_client_core::places::requirement`'s, tested there.
+/// The rules are `sunrise_client_core::places::requirement`'s and
+/// `sunrise_client_core::constraint_rules`'s, tested there.
 /// The model cases here pin the wiring: that the editor's constraints cross
 /// the seam and come back as themselves, weekdays and an unknown severity
 /// included.
 @MainActor
-struct TaskPlaceRequirementTests {
+struct ConstraintsModelTests {
     private let gym: EntityRef = "plc_01HZX4T7Q0000000000000000Z"
     private let office: EntityRef = "plc_01HZX4T7Q0000000000000001Z"
 
@@ -37,18 +39,64 @@ struct TaskPlaceRequirementTests {
         )
     }
 
-    // MARK: - The editor's model
+    // MARK: - Rules
+
+    /// A new rule is one the core accepts, worded, and saved beside a place.
+    @Test
+    func aNewRuleIsWordedAndSavedBesideAPlace() throws {
+        var model = ConstraintsModel(constraints: [atPlace([gym])])
+        model.addRule(.weekdays)
+        model.addRule(.timeOfDay)
+
+        let rows = model.rules(catalogue: [])
+        #expect(rows.map(\.phrase) == ["weekdays", "09:00–12:00"])
+        #expect(rows.allSatisfy { $0.problem == nil })
+        #expect(model.edited?.count == 3, "the place is kept, and is no rule")
+    }
+
+    /// A half-made rule stays on screen, says what is missing, writes nothing,
+    /// and survives the task changing under it.
+    @Test
+    func anUnfinishedRuleIsHeldAndNotWritten() throws {
+        var model = ConstraintsModel(constraints: [])
+        model.addRule(.weekdays)
+        var rule = try #require(model.rules(catalogue: []).first)
+        for day in rule.rule.daysOfWeek {
+            model.setRule(at: rule.index, to: schedulingRuleToggleDay(rule: rule.rule, day: day))
+            rule = try #require(model.rules(catalogue: []).first)
+        }
+        #expect(rule.problem == .empty)
+        #expect(!model.isValid)
+        #expect(model.edited == nil)
+
+        model.markSaved()
+        model.rebase(onto: [atPlace([gym])])
+        #expect(model.rules(catalogue: []).count == 1)
+
+        model.setRule(at: rule.index, to: schedulingRuleToggleDay(rule: rule.rule, day: .sa))
+        #expect(model.edited?.first?.daysOfWeek == [.sa])
+        model.removeRule(at: rule.index)
+        #expect(model.edited == nil, "back to what the task held")
+    }
+
+    /// A date picker's day is the civil day it shows, there and back.
+    @Test
+    func aCivilDateSurvivesThePicker() {
+        #expect(ConstraintsModel.civilDate(ConstraintsModel.date("2026-08-31")) == "2026-08-31")
+    }
+
+    // MARK: - Places
 
     @Test
     func anUntouchedRequirementWritesNothing() {
         var edit = TaskEdit()
-        TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym])])).apply(to: &edit)
+        ConstraintsModel(constraints: [atPlace([gym])]).apply(to: &edit)
         #expect(edit.schedulingConstraints == nil)
     }
 
     @Test
     func aFirstPlaceIsWrittenAsAPlaceOnlyConstraintAtThePickedSeverity() {
-        var model = TaskPlaceRequirementModel(task: Fixture.task())
+        var model = ConstraintsModel(constraints: [])
         #expect(model.severity == .hard, "requiring a place defaults to hard")
         model.severity = .soft
         model.add(gym)
@@ -61,10 +109,10 @@ struct TaskPlaceRequirementTests {
     /// before any place was added survives it.
     @Test
     func aSeverityPickedBeforeAnyPlaceSurvivesARebase() {
-        var model = TaskPlaceRequirementModel(task: Fixture.task())
+        var model = ConstraintsModel(constraints: [])
         model.severity = .soft
         #expect(model.edited == nil, "a severity alone writes nothing")
-        model.rebase(onto: Fixture.task())
+        model.rebase(onto: [])
         #expect(model.severity == .soft, "the pick is kept across the rebase")
         model.add(gym)
         #expect(model.edited == [atPlace([gym], .soft)], "the first place is added at the kept pick")
@@ -74,16 +122,16 @@ struct TaskPlaceRequirementTests {
     /// that place's constraint, whatever was picked before.
     @Test
     func aRebaseOntoAPlaceTakesItsSeverity() {
-        var model = TaskPlaceRequirementModel(task: Fixture.task())
+        var model = ConstraintsModel(constraints: [])
         model.severity = .soft
-        model.rebase(onto: Fixture.task(constraints: [atPlace([gym], .hard)]))
+        model.rebase(onto: [atPlace([gym], .hard)])
         #expect(model.severity == .hard)
         #expect(model.edited == nil)
     }
 
     @Test
     func morePlacesWidenTheOneConstraintAndSeverityRewritesIt() {
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym], .soft)]))
+        var model = ConstraintsModel(constraints: [atPlace([gym], .soft)])
         model.add(office)
         model.severity = .hard
         #expect(model.edited == [atPlace([gym, office], .hard)])
@@ -98,7 +146,7 @@ struct TaskPlaceRequirementTests {
             timeOfDay: nil, daysOfWeek: [.mo], dateRange: nil,
             severity: .hard, atPlace: [], extra: nil
         )
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [weekday]))
+        var model = ConstraintsModel(constraints: [weekday])
         #expect(!model.hasOwnedPlaces)
         model.add(gym)
         #expect(model.edited == [weekday, atPlace([gym])])
@@ -111,7 +159,7 @@ struct TaskPlaceRequirementTests {
     func removingAPlaceTakesItOffEveryConstraintThatNamesIt() {
         var mixed = atPlace([gym, office])
         mixed.daysOfWeek = [.sa]
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym], .soft), mixed]))
+        var model = ConstraintsModel(constraints: [atPlace([gym], .soft), mixed])
         model.remove(gym)
         var trimmed = mixed
         trimmed.atPlace = [office]
@@ -124,7 +172,7 @@ struct TaskPlaceRequirementTests {
     @Test
     func aRefTheCatalogueLacksReadsAsADeletedPlace() {
         let named = [atPlace([gym, office]), atPlace([gym])]
-        let model = TaskPlaceRequirementModel(task: Fixture.task(constraints: named))
+        let model = ConstraintsModel(constraints: named)
         let rows = model.rows(catalogue: [place(office, "Office")])
         #expect(rows == [
             RequiredPlaceRow(place: gym, name: nil, deleted: true),
@@ -137,7 +185,7 @@ struct TaskPlaceRequirementTests {
     @Test
     func aSeverityANewerClientWroteIsOfferedAsItselfAndKept() {
         let held = [atPlace([gym], .unknown("must"))]
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
+        var model = ConstraintsModel(constraints: held)
         #expect(model.severityChoices == [.hard, .soft, .unknown("must")])
         model.add(office)
         #expect(model.edited == [atPlace([gym, office], .unknown("must"))])
@@ -152,9 +200,9 @@ struct TaskPlaceRequirementTests {
     /// place cannot make the whole save fail validation.
     @Test
     func theOwnedConstraintStopsAtTheCoresPlaceLimit() throws {
-        let full = refs(TaskPlaceRequirementModel.maxPlacesPerConstraint)
+        let full = refs(ConstraintsModel.maxPlacesPerConstraint)
         let held = [atPlace(Array(full.dropLast()))]
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
+        var model = ConstraintsModel(constraints: held)
         #expect(model.canAdd)
         #expect(model.addLimit == nil)
         model.add(try #require(full.last))
@@ -173,8 +221,8 @@ struct TaskPlaceRequirementTests {
     func aFirstPlaceWaitsOnTheCoresConstraintLimit() {
         var weekday = atPlace([])
         weekday.daysOfWeek = [.mo]
-        let held = Array(repeating: weekday, count: TaskPlaceRequirementModel.maxConstraints)
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
+        let held = Array(repeating: weekday, count: ConstraintsModel.maxConstraints)
+        var model = ConstraintsModel(constraints: held)
         #expect(!model.canAdd)
         #expect(model.addLimit == .constraints, "the constraint limit, not the place limit, is what stops it")
         model.add(gym)
@@ -187,13 +235,13 @@ struct TaskPlaceRequirementTests {
     func anOwnedConstraintAmongAFullSetNamesThePlaceLimit() {
         var weekday = atPlace([])
         weekday.daysOfWeek = [.mo]
-        let others = Array(repeating: weekday, count: TaskPlaceRequirementModel.maxConstraints - 1)
+        let others = Array(repeating: weekday, count: ConstraintsModel.maxConstraints - 1)
         let held = others + [atPlace([gym])]
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: held))
+        var model = ConstraintsModel(constraints: held)
         #expect(model.addLimit == nil, "the owned constraint has room")
         model.add(office)
         #expect(model.edited?.last == atPlace([gym, office]))
-        let extra = refs(TaskPlaceRequirementModel.maxPlacesPerConstraint - 2)
+        let extra = refs(ConstraintsModel.maxPlacesPerConstraint - 2)
         for ref in extra {
             model.add(ref)
         }
@@ -207,7 +255,7 @@ struct TaskPlaceRequirementTests {
     func aHardConstraintTheEditorDoesNotOwnIsReported() {
         var mixed = atPlace([office], .hard)
         mixed.daysOfWeek = [.sa]
-        var model = TaskPlaceRequirementModel(task: Fixture.task(constraints: [atPlace([gym], .soft), mixed]))
+        var model = ConstraintsModel(constraints: [atPlace([gym], .soft), mixed])
         #expect(model.isHardElsewhere)
         model.severity = .hard
         #expect(!model.isHardElsewhere, "nothing to explain when the picker says Required")
@@ -218,7 +266,7 @@ struct TaskPlaceRequirementTests {
         var softMixed = mixed
         softMixed.severity = .soft
         let bothSoft = [atPlace([gym], .soft), softMixed]
-        let soft = TaskPlaceRequirementModel(task: Fixture.task(constraints: bothSoft))
+        let soft = ConstraintsModel(constraints: bothSoft)
         #expect(!soft.isHardElsewhere)
     }
 
@@ -230,7 +278,7 @@ struct TaskPlaceRequirementTests {
     @Test
     func theEditorsPlaceLimitIsTheCores() async throws {
         let vault = try await TestVault()
-        let limit = TaskPlaceRequirementModel.maxPlacesPerConstraint
+        let limit = ConstraintsModel.maxPlacesPerConstraint
         let atLimit = draft("Full", constraints: [atPlace(refs(limit))])
         _ = try await vault.bridge.submit(.createTask(draft: atLimit))
         let past = draft("Over", constraints: [atPlace(refs(limit + 1))])
@@ -255,7 +303,7 @@ struct TaskPlaceRequirementTests {
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
         await list.refresh()
         let lift = try #require(list.tasks.first { $0.title == "Lift" })
-        var requirement = TaskPlaceRequirementModel(task: lift)
+        var requirement = ConstraintsModel(constraints: lift.schedulingConstraints)
         requirement.add(place)
         var edit = TaskEdit()
         requirement.apply(to: &edit)
@@ -292,7 +340,7 @@ struct TaskPlaceRequirementTests {
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
         await list.refresh()
         let lift = try #require(list.tasks.first { $0.title == "Lift" })
-        var requirement = TaskPlaceRequirementModel(task: lift)
+        var requirement = ConstraintsModel(constraints: lift.schedulingConstraints)
         let rows = requirement.rows(catalogue: try await vault.bridge.places())
         #expect(rows == [RequiredPlaceRow(place: place, name: nil, deleted: true)])
 

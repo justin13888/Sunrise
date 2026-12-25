@@ -16,7 +16,8 @@ final class RoutineModel {
     /// Archived routines are hidden by default; archiving is not deletion.
     var showsArchived = false
 
-    private let bridge: CoreBridge
+    /// The bridge, for the list of places a routine editor offers.
+    let bridge: CoreBridge
 
     init(bridge: CoreBridge) {
         self.bridge = bridge

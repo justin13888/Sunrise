@@ -150,24 +150,10 @@ struct BrowseSidebar: View {
                 await model.updateContext(row, edit)
             }
         }
-        .confirmationDialog(
-            L10n.Browse.deleteStreamTitle(name: confirmingStreamDelete?.name ?? ""),
-            isPresented: Binding(
-                get: { confirmingStreamDelete != nil },
-                set: { if !$0 { confirmingStreamDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(L10n.Action.delete, role: .destructive) {
-                guard let row = confirmingStreamDelete else { return }
-                confirmingStreamDelete = nil
-                Task { await model.deleteStream(row) }
+        .sheet(item: $confirmingStreamDelete) { row in
+            DeleteStreamSheet(row: row, destinations: model.destinations(besides: row)) { into in
+                await model.deleteStream(row, into: into)
             }
-        } message: {
-            // Not a formality. `submitUndoable` reports a delete as
-            // `UndoRefusal.deleted`, and the confirmation is the only place
-            // that fact is useful — after the fact it is just an apology.
-            Text(L10n.Browse.deleteStreamMessage)
         }
         .confirmationDialog(
             L10n.Browse.deleteContextTitle(name: confirmingContextDelete?.name ?? ""),
@@ -339,6 +325,57 @@ struct BrowseSidebar: View {
             }
             .disabledUnlessEditable(.context)
         }
+    }
+}
+
+/// Deleting a stream, which asks where everything in it goes: another stream,
+/// or none (ADR-0046 §4). A sheet rather than an alert, because the answer is
+/// a choice from a list and an alert has only buttons.
+private struct DeleteStreamSheet: View {
+    let row: StreamListRow
+    let destinations: [StreamListRow]
+    /// Delete it, into the stream named, or into none.
+    let commit: (EntityRef?) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var into: EntityRef?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker(L10n.Browse.deleteStreamInto, selection: $into) {
+                        Text(L10n.Browse.deleteStreamIntoNone).tag(nil as EntityRef?)
+                        ForEach(destinations) { Text($0.name).tag($0.id as EntityRef?) }
+                    }
+                    .accessibilityIdentifier("stream.delete.into")
+                } footer: {
+                    Text(L10n.Browse.deleteStreamMessage)
+                        .foregroundStyle(.muted)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(L10n.Browse.deleteStreamTitle(name: row.name))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.Action.cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .destructiveAction) {
+                    Button(L10n.Action.delete, role: .destructive) {
+                        Task {
+                            await commit(into)
+                            dismiss()
+                        }
+                    }
+                    .accessibilityIdentifier("stream.delete.confirm")
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 200)
+        #else
+        .presentationDetents([.medium])
+        #endif
     }
 }
 

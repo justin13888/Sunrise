@@ -54,9 +54,10 @@ struct MenuBarView: View {
 
     private var counts: some View {
         VStack(alignment: .leading, spacing: 3) {
-            row(L10n.Menu.overdue, model.snapshot.overdue, emphasised: model.snapshot.overdue > 0)
-            row(L10n.Menu.dueToday, model.snapshot.due)
-            row(L10n.Menu.scheduled, model.snapshot.scheduled)
+            row(L10n.Menu.late, model.snapshot.late, emphasised: model.snapshot.late > 0)
+            row(L10n.Menu.dueToday, model.snapshot.dueToday)
+            row(L10n.Menu.planned, model.snapshot.planned)
+            row(L10n.Menu.carriedOver, model.snapshot.carriedOver)
             row(L10n.Menu.inbox, model.snapshot.inbox)
             if model.snapshot.doneToday > 0 {
                 row(L10n.Menu.doneToday, model.snapshot.doneToday)

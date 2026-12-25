@@ -122,7 +122,7 @@ final class DayScheduleModel {
     /// The civil date the instant `ms` falls on in `timeZone`, as `jiff`
     /// parses it back: `2026-12-25`. A calendar column is a civil date, so this
     /// is the date its override is keyed by.
-    static func civilDate(ms: Int64, timeZone: String) -> CivilDate {
+    nonisolated static func civilDate(ms: Int64, timeZone: String) -> CivilDate {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: timeZone) ?? .current
         let parts = calendar.dateComponents(

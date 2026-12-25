@@ -165,9 +165,9 @@ private struct RectangularView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(verbatim: snapshot.overdue > 0
+            Text(verbatim: snapshot.late > 0
                 ? L10n.Widget.left(count: snapshot.outstanding)
-                    + " · " + L10n.Widget.overdue(count: snapshot.overdue)
+                    + " · " + L10n.Widget.late(count: snapshot.late)
                 : L10n.Widget.leftToday(count: snapshot.outstanding))
                 .font(.headline)
                 .widgetAccentable()
@@ -196,8 +196,8 @@ private struct Header: View {
             Text(L10n.Widget.leftTodayLabel(count: snapshot.outstanding))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if snapshot.overdue > 0 {
-                Text(L10n.Widget.overdue(count: snapshot.overdue))
+            if snapshot.late > 0 {
+                Text(L10n.Widget.late(count: snapshot.late))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.red)
             }
@@ -310,17 +310,18 @@ private struct NoVaultView: View {
 extension WidgetSnapshot.Section {
     var tint: Color {
         switch self {
-        case .overdue: .red
-        case .due: .orange
-        case .scheduled: .secondary
+        case .late: .red
+        case .dueToday: .orange
+        case .planned, .carriedOver: .secondary
         }
     }
 
     var spoken: String {
         switch self {
-        case .overdue: L10n.Widget.sectionOverdue
-        case .due: L10n.Widget.sectionDue
-        case .scheduled: L10n.Widget.sectionScheduled
+        case .planned: L10n.Widget.sectionPlanned
+        case .carriedOver: L10n.Widget.sectionCarriedOver
+        case .dueToday: L10n.Widget.sectionDueToday
+        case .late: L10n.Widget.sectionLate
         }
     }
 }

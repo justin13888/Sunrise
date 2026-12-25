@@ -138,6 +138,31 @@ struct BrowseModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// What a stream holds goes where the user says, and that stream is not
+    /// one of the places offered.
+    @Test
+    func aDeletedStreamsTasksGoWhereTheUserSays() async throws {
+        let vault = try await TestVault()
+        let model = BrowseModel(bridge: vault.bridge)
+        await model.createStream(name: "Travel", color: nil)
+        await model.createStream(name: "Home", color: nil)
+        let travel = try #require(model.visibleStreams.first { $0.name == "Travel" })
+        let home = try #require(model.visibleStreams.first { $0.name == "Home" })
+        #expect(model.destinations(besides: travel).map(\.name) == ["Home"])
+        let list = TaskListModel(bridge: vault.bridge, kind: .stream(id: travel.id, name: "Travel"))
+        await list.create(TaskDraftIn(
+            title: "Pack", body: nil, streamId: nil, contexts: [], priority: nil,
+            energy: nil, estimatedDurationS: nil, scheduledAt: nil, dueAt: nil,
+            schedulingConstraints: [], assignee: nil, reminderLeadS: nil
+        ))
+
+        await model.deleteStream(travel, into: home.id)
+
+        await list.show(.stream(id: home.id, name: "Home"))
+        #expect(list.tasks.map(\.title) == ["Pack"])
+        await vault.bridge.shutdown()
+    }
+
     /// Only a delete raises a note. An edit is undoable, and a create is not
     /// but has nothing to warn about — a banner on every one of those would
     /// train people to ignore the one that matters.

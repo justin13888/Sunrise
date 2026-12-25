@@ -152,8 +152,20 @@ final class BrowseModel {
         )
     }
 
-    func deleteStream(_ row: StreamListRow) async {
-        await run(.deleteStream(id: row.id), label: L10n.Undo.deleteStream(name: row.name))
+    /// Delete a stream, and move everything in it to `into`, or to no stream.
+    func deleteStream(_ row: StreamListRow, into: EntityRef? = nil) async {
+        let command: CoreCommand = if let into {
+            .deleteStreamInto(id: row.id, into: into)
+        } else {
+            .deleteStream(id: row.id)
+        }
+        await run(command, label: L10n.Undo.deleteStream(name: row.name))
+    }
+
+    /// The streams what `row` holds can go to: the live ones, in the sidebar's
+    /// order. The Inbox is not one; "no stream" is its own answer.
+    func destinations(besides row: StreamListRow) -> [StreamListRow] {
+        streams.filter { $0.id != row.id && $0.id != Self.inboxID && !$0.archived }
     }
 
     /// **Reorder the sidebar.** Drag a stream, and it moves everywhere.

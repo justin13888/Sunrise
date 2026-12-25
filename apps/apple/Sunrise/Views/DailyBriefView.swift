@@ -21,7 +21,7 @@ struct DailyBriefBody: View {
     let timeZone: String
     let names: NameBook
     /// The tasks whose `hard` place requirement is known not to be met here.
-    let notActionableHere: Set<EntityRef>
+    let marks: RowMarks
     let complete: (TaskItem) async -> Void
     let snooze: (TaskItem, SnoozeSpan) async -> Void
     let apply: (TaskEdit, TaskItem) async -> Void
@@ -84,7 +84,7 @@ struct DailyBriefBody: View {
         TaskRowView(
             facets: DailyBrief.facets(
                 for: task, nowMs: nowMs, timeZone: timeZone, names: names,
-                notActionableHere: notActionableHere
+                marks: marks
             ),
             complete: { await complete(task) }
         )
@@ -132,7 +132,7 @@ struct MorningSummaryView: View {
             nowMs: model.nowMs,
             timeZone: model.timeZone,
             names: model.names,
-            notActionableHere: model.notActionableHere,
+            marks: model.marks,
             complete: { await model.complete($0) },
             snooze: { await model.snooze($0, $1) },
             apply: { await model.apply($0, to: $1) },
@@ -164,7 +164,7 @@ struct EndOfDayPlanView: View {
             nowMs: model.nowMs,
             timeZone: model.timeZone,
             names: model.names,
-            notActionableHere: model.notActionableHere,
+            marks: model.marks,
             complete: { await model.complete($0) },
             snooze: { await model.snooze($0, $1) },
             apply: { await model.apply($0, to: $1) },

@@ -38,9 +38,9 @@ enum TaskEditorPresentation {
 
 /// Edit the facets a Today or Inbox row shows.
 ///
-/// Only the fields these two views render. An editor that offered everything
-/// `TaskEdit` can express would be a form nobody reads; the rest arrives with
-/// the views that show it.
+/// Dates first, then what holds the task back: the tasks it waits on and the
+/// rules about when and where it may be done, each empty until it is used, so
+/// a plain task stays a short form.
 ///
 /// Every change is saved as it is made: a short pause after the last one,
 /// Return in the title, the title losing focus, or the editor going away (the
@@ -72,6 +72,7 @@ struct TaskEditorView: View {
     /// has no reason to pay for.
     @State private var attachments: AttachmentsModel?
     @State private var activity: ActivityModel?
+    @State private var blockers: BlockersModel?
     /// The live places, read when the details pane appears; a ref the task
     /// holds that is not here shows as a deleted place.
     @State private var catalogue: [PlaceItem] = []
@@ -200,8 +201,7 @@ struct TaskEditorView: View {
 
             LabeledContent(L10n.TaskEditor.estimate) {
                 HStack {
-                    TextField("", value: tracked(draft.fields.estimateMinutes), format: .number)
-                        .textInput(.number)
+                    MinutesField(minutes: tracked(draft.fields.estimateMinutes))
                         .frame(width: 60)
                     let minutes = draft.wrappedValue.fields.estimateMinutes
                     Text(minutes > 0
@@ -211,16 +211,9 @@ struct TaskEditorView: View {
                 }
             }
 
-            Toggle(L10n.TaskEditor.hasDeadline, isOn: tracked(draft.fields.hasDue))
-            if draft.wrappedValue.fields.hasDue {
-                DatePicker(
-                    L10n.TaskEditor.due,
-                    selection: tracked(draft.fields.due),
-                    displayedComponents: [.date, .hourAndMinute]
-                )
-            }
-
-            placesSection(draft)
+            datesSection(draft)
+            if let blockers { BlockersSection(model: blockers) }
+            ConstraintSections(model: tracked(draft.constraints), catalogue: catalogue)
 
             Section {
                 Button(L10n.Action.delete, role: .destructive) {
@@ -239,91 +232,155 @@ struct TaskEditorView: View {
         // A catalogue that cannot be read leaves every named place reading
         // as deleted until the editor reopens; it never blocks a save.
         .task { catalogue = (try? await bridge.places()) ?? [] }
+        .task(id: blockers != nil) {
+            await blockers?.refresh()
+            await blockers?.follow()
+        }
     }
 
-    /// The places the task requires, any one of which satisfies it, and how
-    /// strongly (`docs/02-domain/places.md` §Requirement).
-    private func placesSection(_ draft: Binding<TaskEditorDraft>) -> some View {
-        let places = draft.wrappedValue.places
+    /// The two dates a task can be held to, each saying what missing it means,
+    /// and the switch for a task held to neither.
+    private func datesSection(_ draft: Binding<TaskEditorDraft>) -> some View {
+        let fields = draft.wrappedValue.fields
         return Section {
-            let rows = places.rows(catalogue: catalogue)
-            if places.hasOwnedPlaces || rows.isEmpty {
-                Picker(L10n.TaskEditor.placeSeverity, selection: tracked(draft.places.severity)) {
-                    ForEach(places.severityChoices, id: \.self) { severity in
-                        Text(Self.label(severity)).tag(severity)
-                    }
-                }
-                if places.isHardElsewhere {
-                    Label(L10n.TaskEditor.placeHardElsewhere, systemImage: "info.circle")
-                        .font(.callout)
-                        .foregroundStyle(.muted)
-                        .accessibilityIdentifier("taskEditor.place.hardElsewhere")
-                }
+            Toggle(isOn: tracked(draft.fields.hasTarget)) {
+                Text(L10n.TaskEditor.hasTarget)
+                Text(L10n.TaskEditor.targetCaption)
             }
-            ForEach(rows) { row in
+            .accessibilityIdentifier("taskEditor.hasTarget")
+            if fields.hasTarget {
+                DatePicker(
+                    L10n.TaskEditor.target,
+                    selection: tracked(draft.fields.target),
+                    displayedComponents: fields.targetHasTime ? [.date, .hourAndMinute] : [.date]
+                )
+            }
+            Toggle(isOn: tracked(draft.fields.hasDue)) {
+                Text(L10n.TaskEditor.hasDeadline)
+                Text(L10n.TaskEditor.deadlineCaption)
+            }
+            .accessibilityIdentifier("taskEditor.hasDeadline")
+            if fields.hasDue {
+                DatePicker(
+                    L10n.TaskEditor.due,
+                    selection: tracked(draft.fields.due),
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+            }
+            Toggle(isOn: tracked(draft.fields.neverStale)) {
+                Text(L10n.TaskEditor.neverStale)
+                Text(fields.hasTarget || fields.hasDue
+                    ? L10n.TaskEditor.neverStaleOverridden
+                    : L10n.TaskEditor.neverStaleCaption)
+            }
+            .disabled(fields.hasTarget || fields.hasDue)
+            .accessibilityIdentifier("taskEditor.neverStale")
+        } header: {
+            Text(L10n.TaskEditor.datesSection)
+        }
+    }
+}
+
+/// The tasks this one waits on, each saying whether it is still open, and the
+/// way to add another.
+private struct BlockersSection: View {
+    let model: BlockersModel
+
+    @State private var picking = false
+
+    var body: some View {
+        Section {
+            ForEach(model.rows, id: \.task) { row in
                 HStack {
-                    Label(
-                        row.name ?? L10n.TaskEditor.placeDeleted,
-                        systemImage: row.deleted ? "mappin.slash" : "mappin.and.ellipse"
-                    )
-                    .foregroundStyle(row.deleted ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
+                    Label {
+                        Text(row.title ?? L10n.Blockers.gone)
+                            .strikethrough(!row.open)
+                            .foregroundStyle(row.open ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
+                    } icon: {
+                        Image(systemName: row.open ? "pause.circle" : "checkmark.circle")
+                            .foregroundStyle(.muted)
+                    }
+                    .accessibilityValue(row.open ? L10n.Blockers.open : L10n.Blockers.closed)
                     Spacer()
                     Button(
-                        L10n.TaskEditor.placeRemove(place: row.name ?? L10n.TaskEditor.placeDeleted),
+                        L10n.Blockers.remove(title: row.title ?? L10n.Blockers.gone),
                         systemImage: "minus.circle"
                     ) {
-                        draft.wrappedValue.places.remove(row.place)
-                        revision += 1
+                        Task { await model.remove(row.task) }
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                }
-                .accessibilityIdentifier("taskEditor.place.\(row.place)")
-            }
-            let addable = places.addable(catalogue: catalogue)
-            Menu(L10n.TaskEditor.placeAdd, systemImage: "plus") {
-                if addable.isEmpty {
-                    Text(L10n.TaskEditor.placeAddNone)
-                }
-                ForEach(addable, id: \.id) { place in
-                    Button(place.name) {
-                        draft.wrappedValue.places.add(place.id)
-                        revision += 1
-                    }
+                    .modifier(MinimumTouchTarget())
+                    .disabledUnlessEditable(.task)
                 }
             }
-            .disabled(!places.canAdd)
-            .accessibilityIdentifier("taskEditor.place.add")
-            if let limit = places.addLimit {
-                Text(Self.message(limit))
+            // The sheet hangs on the button: on the section, every row of it
+            // would present one.
+            Button(L10n.Blockers.add, systemImage: "plus") { picking = true }
+                .sheet(isPresented: $picking) { BlockerPicker(model: model) }
+                .disabledUnlessEditable(.task)
+                .accessibilityIdentifier("taskEditor.blockers.add")
+            if let message = model.errorMessage {
+                Label(message, systemImage: "exclamationmark.triangle")
                     .font(.callout)
-                    .foregroundStyle(.muted)
+                    .foregroundStyle(.orange)
             }
         } header: {
-            Text(L10n.TaskEditor.placesSection)
+            Text(L10n.Blockers.section)
         } footer: {
-            Text(L10n.TaskEditor.placesFooter)
+            Text(L10n.Blockers.footer)
                 .foregroundStyle(.muted)
         }
     }
+}
 
-    /// What the line under the disabled add menu says: the limit that is
-    /// actually reached, the owned requirement's places or the task's rules.
-    private static func message(_ limit: PlaceAddLimit) -> String {
-        switch limit {
-        case .places:
-            L10n.TaskEditor.placeAddLimit(count: String(TaskPlaceRequirementModel.maxPlacesPerConstraint))
-        case .constraints:
-            L10n.TaskEditor.placeAddConstraintLimit(count: String(TaskPlaceRequirementModel.maxConstraints))
-        }
-    }
+/// Search for a task to wait on. One that already waits on this task is
+/// listed and cannot be chosen, and says why.
+private struct BlockerPicker: View {
+    let model: BlockersModel
 
-    private static func label(_ severity: ConstraintSeverity) -> String {
-        switch severity {
-        case .hard: L10n.TaskEditor.placeHard
-        case .soft: L10n.TaskEditor.placeSoft
-        case .unknown: L10n.TaskEditor.placeSeverityOther
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        NavigationStack {
+            List(model.choices, id: \.task) { choice in
+                Button {
+                    Task {
+                        await model.add(choice.task, title: choice.title)
+                        dismiss()
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(choice.title)
+                        if choice.cycles {
+                            Text(L10n.Blockers.cycle)
+                                .font(.caption)
+                                .foregroundStyle(.muted)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(choice.cycles)
+            }
+            .overlay {
+                if model.choices.isEmpty { ContentUnavailableView.search(text: text) }
+            }
+            .searchable(text: $text, prompt: L10n.Blockers.searchPrompt)
+            .navigationTitle(L10n.Blockers.pickerTitle)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.Action.cancel) { dismiss() }
+                }
+            }
+            .task(id: text) { await model.search(text) }
         }
+        .accessibilityIdentifier("blockers.picker")
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 380)
+        #endif
     }
 }
 
@@ -355,6 +412,8 @@ extension TaskEditorView {
             attachments = AttachmentsModel(
                 bridge: bridge, task: task.id, syncs: AppSettings().syncIsConfigured
             )
+        case .details where blockers == nil:
+            blockers = BlockersModel(bridge: bridge, task: task.id)
         case .activity where activity == nil:
             activity = ActivityModel(bridge: bridge, entity: task.id)
         default:

@@ -14,6 +14,27 @@ struct DayLabel: Equatable {
     }
 }
 
+/// Which open tasks carry a mark a row cannot read off its own task: both are
+/// the core's answers, read once for a list and never worked out here.
+struct RowMarks: Equatable {
+    /// Waiting on a task that is still open (`CoreQuery.blocked`).
+    var blocked: Set<EntityRef> = []
+    /// A `hard` place requirement known unmet where the user is
+    /// (`TaskPlaceStatusItem.notActionableHere`).
+    var notActionableHere: Set<EntityRef> = []
+
+    /// Read both. Advisory: a read that fails marks no row rather than failing
+    /// the screen.
+    static func read(from bridge: CoreBridge) async -> RowMarks {
+        var marks = RowMarks()
+        if case let .blocked(ids)? = try? await bridge.query(.blocked) { marks.blocked = Set(ids) }
+        marks.notActionableHere = Set(((try? await bridge.placeRequirements()) ?? [])
+            .filter(\.notActionableHere)
+            .map(\.task))
+        return marks
+    }
+}
+
 /// Everything one task row shows.
 ///
 /// Built entirely out of the exported vocabulary — `relativeDay`,
@@ -31,12 +52,16 @@ struct TaskFacets: Equatable {
     /// `30m`, `1h30m`.
     let estimate: String?
     let scheduled: DayLabel?
+    /// The day the user aims for: a soft date, missed quietly.
+    let target: DayLabel?
+    /// The day it must be done by: the hard deadline.
     let due: DayLabel?
     let streamName: String?
     let contextNames: [String]
     /// `2 constraints (1 hard)`, absent when there are none.
     let constraints: String?
-    /// Waiting on another task.
+    /// Waiting on a task that is still open. The core's answer
+    /// (`CoreQuery.blocked`): a done or dropped blocker holds nothing back.
     let isBlocked: Bool
     /// How many times this has been pushed out. Shown from the second
     /// deferral, where it stops being noise and starts being a pattern.
@@ -51,7 +76,7 @@ struct TaskFacets: Equatable {
         nowMs: UInt64,
         timeZone: String,
         names: NameBook,
-        notActionableHere: Bool = false
+        marks: RowMarks = RowMarks()
     ) {
         id = task.id
         title = task.title
@@ -60,6 +85,9 @@ struct TaskFacets: Equatable {
         energy = task.energy.map { energyLabel(energy: $0) }
         estimate = task.estimatedDurationS.map { shortDuration(secs: $0) }
         scheduled = task.scheduledAt.map {
+            DayLabel(relativeDay(at: $0, nowMs: nowMs, tz: timeZone))
+        }
+        target = task.targetAt.map {
             DayLabel(relativeDay(at: $0, nowMs: nowMs, tz: timeZone))
         }
         due = task.dueAt.map {
@@ -71,71 +99,45 @@ struct TaskFacets: Equatable {
             ? ""
             : constraintSummary(constraints: task.schedulingConstraints)
         constraints = summary.isEmpty ? nil : summary
-        isBlocked = !task.blockedBy.isEmpty
+        isBlocked = marks.blocked.contains(task.id)
         deferrals = task.deferredCount
-        self.notActionableHere = notActionableHere
+        notActionableHere = marks.notActionableHere.contains(task.id)
     }
 }
 
-/// Today's rows, grouped the way `docs/08-features/planning-views.md` composes
-/// the view.
+/// One group of Today and its rows, as the core composed them
+/// (`CoreQuery.todayView`, ADR-0047).
 struct TodayGroup: Equatable, Identifiable {
-    let section: TodaySection
+    let group: TodayGroupItem
     let tasks: [TaskItem]
 
-    var id: Int { section.rank }
-}
+    var id: TodayGroupItem { group }
 
-extension TodaySection {
-    /// The spec's order. `Overdue` is last and folded; it is a backlog, not the
-    /// first thing to read in the morning.
-    var rank: Int {
-        switch self {
-        case .scheduled: 0
-        case .due: 1
-        case .overdue: 2
+    /// The core's rows cut where the group changes. They come in group order,
+    /// and in the core's order inside each, so nothing is sorted here; a group
+    /// with no row has no heading.
+    static func groups(of rows: [TodayRowItem]) -> [TodayGroup] {
+        rows.reduce(into: []) { groups, row in
+            if let last = groups.last, last.group == row.group {
+                groups[groups.count - 1] = TodayGroup(group: last.group, tasks: last.tasks + [row.task])
+            } else {
+                groups.append(TodayGroup(group: row.group, tasks: [row.task]))
+            }
         }
     }
+}
 
+extension TodayGroupItem {
     var heading: String {
         switch self {
-        case .scheduled: L10n.Tasks.sectionScheduled
-        case .due: L10n.Tasks.sectionDue
-        case .overdue: L10n.Tasks.sectionOverdue
+        case .planned: L10n.Tasks.sectionPlanned
+        case .carriedOver: L10n.Tasks.sectionCarriedOver
+        case .dueToday: L10n.Tasks.sectionDueToday
+        case .late: L10n.Tasks.sectionLate
         }
     }
 
-    /// Folded by default, per the spec.
-    var startsFolded: Bool { self == .overdue }
-}
-
-enum TaskGrouping {
-    /// Partition Today's rows into sections, **preserving the core's order**
-    /// inside each one.
-    ///
-    /// The core already sorted by `COALESCE(scheduled_at, due_at)`; re-sorting
-    /// here would silently replace its ordering with this file's opinion.
-    /// Empty sections are dropped rather than shown as empty headings.
-    static func today(
-        tasks: [TaskItem],
-        nowMs: UInt64,
-        timeZone: String
-    ) -> [TodayGroup] {
-        var buckets: [Int: [TaskItem]] = [:]
-        var sections: [Int: TodaySection] = [:]
-        for task in tasks {
-            let section = todaySection(
-                scheduledAt: task.scheduledAt,
-                dueAt: task.dueAt,
-                nowMs: nowMs,
-                tz: timeZone
-            )
-            buckets[section.rank, default: []].append(task)
-            sections[section.rank] = section
-        }
-        return buckets.keys.sorted().compactMap { rank in
-            guard let section = sections[rank], let tasks = buckets[rank] else { return nil }
-            return TodayGroup(section: section, tasks: tasks)
-        }
-    }
+    /// Folded by default, per the spec: a backlog, not the first thing to
+    /// read in the morning.
+    var startsFolded: Bool { self == .late }
 }

@@ -4,7 +4,7 @@ import Testing
 @testable import Sunrise
 
 /// The triage queue against a real vault: what `Query::Triage` puts in it, and
-/// what each of the four actions writes. The queue's rule and order are the
+/// what each action writes. The queue's rule and order are the
 /// core's (ADR-0047 §3, tested there); what is asserted here is that the model
 /// renders that answer and that each action reaches the command it names.
 @MainActor
@@ -54,7 +54,7 @@ struct TriageModelTests {
         #expect(model.nowMs == 0, "a queue that has not read the clock since")
         let before = await vault.bridge.nowMs()
 
-        let opened = await model.openDonePicker()
+        let opened = await model.openDatePicker()
 
         #expect(model.nowMs >= before)
         #expect(opened == model.now, "the default is also the latest offered")
@@ -95,6 +95,40 @@ struct TriageModelTests {
         #expect(try await vault.bridge.undo()?.label == L10n.Triage.keep)
         await model.refresh()
         #expect(model.rows.map(\.task.id) == [late])
+        await vault.bridge.shutdown()
+    }
+
+    /// Defer to a day of the user's own plans the task for that day.
+    @Test
+    func deferToADatePlansTheTaskForThatDay() async throws {
+        let vault = try await TestVault()
+        let late = try await seed(vault)
+        let model = TriageModel(bridge: vault.bridge)
+        await model.refresh()
+        let day = model.now.addingTimeInterval(3 * 24 * 60 * 60)
+
+        await model.deferTo([late], date: day, hasTime: false)
+
+        #expect(model.errorMessage == nil)
+        let deferred = try await task(late, in: vault)
+        #expect(deferred.scheduledAt == .allDay(date: ConstraintsModel.civilDate(day)))
+        #expect(deferred.deferredCount == 1)
+        await vault.bridge.shutdown()
+    }
+
+    /// A task with a deadline cannot be exempted from it, so the queue does
+    /// not offer to.
+    @Test
+    func aTaskWithADeadlineCannotBeExempted() async throws {
+        let vault = try await TestVault()
+        let late = try await seed(vault)
+        let model = TriageModel(bridge: vault.bridge)
+        await model.refresh()
+
+        #expect(!model.canExempt([late]))
+        await model.exempt([late])
+        #expect(model.errorMessage != nil)
+        #expect(try await task(late, in: vault).neverStale == false)
         await vault.bridge.shutdown()
     }
 

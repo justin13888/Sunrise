@@ -54,28 +54,24 @@ struct MenuBarModelTests {
         await vault.bridge.shutdown()
     }
 
-    /// The overdue boundary is `due_at < start_of_today_local`, not
-    /// `due_at < now`. A menu bar that counted it itself would disagree with
-    /// the list behind it every evening — so it asks `today_section`.
+    /// The menu bar counts the core's groups, so a late task is counted apart
+    /// from one planned for today and the two agree with the list.
     @Test
-    func aDeadlineEarlierTodayCountsAsDueRatherThanOverdue() async throws {
+    func theCountsAreTheCoresGroups() async throws {
         let vault = try await TestVault()
-        let now = await vault.bridge.nowMs()
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        let startOfDay = calendar.startOfDay(for: Date(timeIntervalSince1970: Double(now) / 1000))
-        let earlierToday = Int64(startOfDay.timeIntervalSince1970 * 1000) + 60_000
-        let yesterday = Int64(startOfDay.timeIntervalSince1970 * 1000) - 60_000
+        let now = Date(timeIntervalSince1970: Double(await vault.bridge.nowMs()) / 1000)
+        let today = ConstraintsModel.civilDate(now)
+        let yesterday = ConstraintsModel.civilDate(now.addingTimeInterval(-24 * 60 * 60))
 
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
-        await list.create(draft("Due earlier today", dueAt: .instant(at: earlierToday)))
-        await list.create(draft("Was due yesterday", dueAt: .instant(at: yesterday)))
+        await list.create(draft("Due today", dueAt: .allDay(date: today)))
+        await list.create(draft("Was due yesterday", dueAt: .allDay(date: yesterday)))
 
         let model = MenuBarModel(bridge: vault.bridge)
         await model.refresh()
 
-        #expect(model.snapshot.due == 1)
-        #expect(model.snapshot.overdue == 1)
+        #expect(model.snapshot.dueToday == 1)
+        #expect(model.snapshot.late == 1)
         #expect(model.snapshot.badge == "2")
         await vault.bridge.shutdown()
     }
