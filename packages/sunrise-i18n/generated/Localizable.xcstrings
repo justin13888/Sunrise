@@ -2784,6 +2784,28 @@
         }
       }
     },
+    "apple.calendar.clock_repeated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ happens twice: the clocks go back"
+          }
+        }
+      }
+    },
+    "apple.calendar.clock_skipped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is skipped: the clocks go forward"
+          }
+        }
+      }
+    },
     "apple.calendar.edit_ellipsis": {
       "extractionState": "manual",
       "localizations": {
@@ -3675,6 +3697,17 @@
         }
       }
     },
+    "apple.day_schedule.add_date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a date…"
+          }
+        }
+      }
+    },
     "apple.day_schedule.add_month_day": {
       "extractionState": "manual",
       "localizations": {
@@ -3697,6 +3730,17 @@
         }
       }
     },
+    "apple.day_schedule.date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Date"
+          }
+        }
+      }
+    },
     "apple.day_schedule.date_clear": {
       "extractionState": "manual",
       "localizations": {
@@ -3704,6 +3748,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use the usual schedule"
+          }
+        }
+      }
+    },
+    "apple.day_schedule.date_has_hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wake and sleep on this date"
           }
         }
       }
@@ -3741,6 +3796,17 @@
         }
       }
     },
+    "apple.day_schedule.date_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This date now"
+          }
+        }
+      }
+    },
     "apple.day_schedule.date_sheet_title": {
       "extractionState": "manual",
       "localizations": {
@@ -3770,6 +3836,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wake %1$@, sleep %2$@"
+          }
+        }
+      }
+    },
+    "apple.day_schedule.dates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dates"
+          }
+        }
+      }
+    },
+    "apple.day_schedule.dates_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A date wins over its weekday and its day of the month. You can also set one from the calendar."
           }
         }
       }
@@ -14366,6 +14454,204 @@
           "stringUnit": {
             "state": "translated",
             "value": "When"
+          }
+        }
+      }
+    },
+    "apple.time.at_home": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ at home"
+          }
+        }
+      }
+    },
+    "apple.time.content_language": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search language"
+          }
+        }
+      }
+    },
+    "apple.time.content_language_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All languages"
+          }
+        }
+      }
+    },
+    "apple.time.content_language_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The language you write in. In English, or when not set, a search for “run” also finds “running”; in any other language, words match as written. Changing it re-indexes search on all your devices."
+          }
+        }
+      }
+    },
+    "apple.time.content_language_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not set"
+          }
+        }
+      }
+    },
+    "apple.time.home_zone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Home time zone"
+          }
+        }
+      }
+    },
+    "apple.time.home_zone_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All time zones"
+          }
+        }
+      }
+    },
+    "apple.time.home_zone_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While you are away from it, the calendar and Upcoming also show the time at home."
+          }
+        }
+      }
+    },
+    "apple.time.home_zone_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "apple.time.stale_after": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark tasks stale after"
+          }
+        }
+      }
+    },
+    "apple.time.stale_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A stale task is one you have not touched in that long. It comes up in Triage and the weekly review."
+          }
+        }
+      }
+    },
+    "apple.time.stale_days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@days@"
+          },
+          "substitutions": {
+            "days": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg day"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg days"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.time.stale_never": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never"
+          }
+        }
+      }
+    },
+    "apple.time.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time and calendar"
+          }
+        }
+      }
+    },
+    "apple.time.week_start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Week starts on"
+          }
+        }
+      }
+    },
+    "apple.time.zone_change": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notify me when the time zone changes"
           }
         }
       }

@@ -22,8 +22,31 @@
 
 use super::{Core, CoreError};
 use crate::engine::EngineError;
+use crate::events::DomainEvent;
 use crate::queries::{Query, QueryResult};
+use std::sync::Arc;
 use sunrise_storage::Db;
+use tokio::sync::broadcast::{error::RecvError, Receiver};
+
+/// Wait for a change that may have moved a preference: one naming the
+/// preferences entity, or changes this receiver fell too far behind to see.
+/// `false` once the vault has gone.
+async fn preferences_changed(changes: &mut Receiver<DomainEvent>) -> bool {
+    let preferences = sunrise_domain::preferences_ref();
+    loop {
+        match changes.recv().await {
+            Ok(
+                DomainEvent::Created(e)
+                | DomainEvent::Updated(e)
+                | DomainEvent::Deleted(e)
+                | DomainEvent::Forgotten(e),
+            ) if e == preferences => return true,
+            Ok(_) => {}
+            Err(RecvError::Lagged(_)) => return true,
+            Err(RecvError::Closed) => return false,
+        }
+    }
+}
 
 /// The connection, and whether opening it has been tried.
 #[derive(Debug, Default)]
@@ -98,6 +121,52 @@ impl Core {
             );
             tokio::task::yield_now().await;
         }
+    }
+
+    /// Keep the word index in the vault's content language for as long as the
+    /// vault is open: [`Self::reindex_search`] now, and again after every
+    /// change to the preferences, whether this device wrote it or another did
+    /// and the sync driver applied it.
+    ///
+    /// Every client that shows search starts it once after open, so no screen
+    /// has to remember to re-index. A failed re-index is logged and leaves
+    /// the old index answering; the next change to the preferences, or the
+    /// next open, tries again.
+    ///
+    /// Idempotent. Requires a tokio runtime, as [`Self::start_routine_timer`]
+    /// does, and like it holds the vault only while it works.
+    ///
+    /// # Errors
+    /// [`CoreError::ReadOnlySnapshot`] on a snapshot's view.
+    pub fn start_search_upkeep(self: &Arc<Self>) -> Result<(), CoreError> {
+        self.ensure_writable()?;
+        let mut guard = self.search_upkeep.lock();
+        if guard.is_some() {
+            return Ok(());
+        }
+        // Subscribed before the first pass, so a change made during it is
+        // seen after it.
+        let mut changes = self.changes();
+        let weak = Arc::downgrade(self);
+        *guard = Some(tokio::spawn(async move {
+            loop {
+                let Some(core) = weak.upgrade() else { return };
+                match core.reindex_search().await {
+                    Ok(_) => {}
+                    Err(CoreError::Closed) => return,
+                    Err(e) => tracing::warn!(
+                        ev = "core.search.reindex_failed",
+                        cause = %e,
+                        "the word index could not follow the content language; the old one still answers"
+                    ),
+                }
+                drop(core);
+                if !preferences_changed(&mut changes).await {
+                    return;
+                }
+            }
+        }));
+        Ok(())
     }
 
     /// Write the search indexes of the temporary copy this view reads an older

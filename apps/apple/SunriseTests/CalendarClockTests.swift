@@ -1,0 +1,218 @@
+import Foundation
+import Testing
+
+@testable import Sunrise
+
+/// The calendar as the clock moves: over a day the clocks change, past
+/// midnight with the app open, and into another zone.
+@MainActor
+struct CalendarClockTests {
+    private static let toronto = "America/Toronto"
+    private static let hour: Int64 = 3_600_000
+
+    /// What a calendar reads for now, moved by a test.
+    @MainActor
+    private final class Clock {
+        var ms: UInt64
+        var zone: String
+        init(_ iso: String, _ zone: String) {
+            ms = Self.ms(iso)
+            self.zone = zone
+        }
+
+        func move(to iso: String, zone: String? = nil) {
+            ms = Self.ms(iso)
+            self.zone = zone ?? self.zone
+        }
+
+        private static func ms(_ iso: String) -> UInt64 {
+            UInt64((ISO8601DateFormatter().date(from: iso)?.timeIntervalSince1970 ?? 0) * 1000)
+        }
+    }
+
+    private func model(_ vault: borrowing TestVault, _ clock: Clock) async -> CalendarModel {
+        _ = try? await vault.bridge.reportTimeZone(clock.zone)
+        let model = CalendarModel(bridge: vault.bridge) { (clock.ms, clock.zone) }
+        await model.refresh()
+        return model
+    }
+
+    private func civil(_ ms: Int64, _ zone: String = toronto) -> String {
+        CalendarModel.civilText(ms: ms, tz: zone)
+    }
+
+    // MARK: - The days the clocks change
+
+    /// Drawn, dragged and resized on 2030-03-10 and 2030-11-03, whose clocks
+    /// go forward at 2:00 and back at 2:00: at every step the block is beside
+    /// the label of the time it says, which is the line it was dropped on.
+    @Test(arguments: [
+        ("2030-03-10", "2030-03-10T16:00:00Z", 23, 8),
+        ("2030-11-03", "2030-11-03T17:00:00Z", 25, 10)
+    ])
+    func aBlockIsWhereItsLabelIsOnADayTheClocksChange(
+        date: String, noon: String, length: Int64, nineIsAfter: Int64
+    ) async throws {
+        let vault = try await TestVault()
+        let model = await model(vault, Clock(noon, Self.toronto))
+        let day = model.clock(dayOffset: 0)
+        #expect(day.toMs - day.fromMs == length * Self.hour)
+
+        let drawn = try #require(day.drawn(from: 9 * Self.hour, to: 10 * Self.hour, snapMinutes: 15))
+        #expect(drawn.startMs == day.fromMs + nineIsAfter * Self.hour)
+        await model.createBlock(
+            fromMs: drawn.startMs, toMs: drawn.endMs, title: "Standup", kind: .zoned
+        )
+        var block = try #require(model.placed(dayOffset: 0).first)
+        #expect(block.clock == ClockBounds(topMs: 9 * Self.hour, bottomMs: 10 * Self.hour))
+        #expect(civil(block.startMs) == "\(date)T09:00:00")
+
+        // Up over the change, to the 12 AM line.
+        var item = GridSpan(startMs: block.startMs, endMs: block.endMs)
+        let moved = day.dragged(.move, item, by: -9 * Self.hour, snapMinutes: 15)
+        await model.planner.dropDrag(block.row, mode: .move, toMs: moved, timeZone: Self.toronto)
+        block = try #require(model.placed(dayOffset: 0).first)
+        #expect(civil(block.startMs) == "\(date)T00:00:00")
+        #expect(block.clock == ClockBounds(topMs: 0, bottomMs: Self.hour))
+
+        // Its end down over the change, to the 5 AM line.
+        item = GridSpan(startMs: block.startMs, endMs: block.endMs)
+        let end = day.dragged(.resizeEnd, item, by: 4 * Self.hour, snapMinutes: 15)
+        await model.planner.dropDrag(block.row, mode: .resizeEnd, toMs: end, timeZone: Self.toronto)
+        block = try #require(model.placed(dayOffset: 0).first)
+        #expect(civil(block.endMs) == "\(date)T05:00:00")
+        #expect(block.clock == ClockBounds(topMs: 0, bottomMs: 5 * Self.hour))
+        await vault.bridge.shutdown()
+    }
+
+    /// A week's columns are one height, so 9:00 is on one line across them
+    /// all, and only the day that changes marks an hour.
+    @Test
+    func aWeekWithAClockChangeKeepsItsColumnsLevel() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault, Clock("2030-03-10T16:00:00Z", Self.toronto))
+        model.span = .week
+        await model.refresh()
+        let days = (0..<7).map { model.clock(dayOffset: $0) }
+        for (day, bounds) in zip(days, model.days) {
+            let nine = try #require(day.drawn(from: 9 * Self.hour, to: 10 * Self.hour, snapMinutes: 15))
+            #expect(civil(nine.startMs) == "\(bounds.date)T09:00:00")
+            #expect(day.place(startMs: nine.startMs, endMs: nine.endMs).topMs == 9 * Self.hour)
+            #expect(day.place(startMs: day.fromMs, endMs: day.toMs).bottomMs == 24 * Self.hour)
+        }
+        #expect(days.map(\.changes.count).reduce(0, +) == 1, "Sunday alone")
+        let skipped = try #require(days.first?.changes.first)
+        #expect(!skipped.repeated)
+        #expect(skipped.clock == ClockBounds(topMs: 2 * Self.hour, bottomMs: 3 * Self.hour))
+        let change = days[0].fromMs + 2 * Self.hour
+        #expect(days[0].dropped(at: 2 * Self.hour + Self.hour / 2, snapMinutes: 15) == change)
+        await vault.bridge.shutdown()
+    }
+
+    /// The hour that comes twice is one row, holding both.
+    @Test
+    func theRepeatedHourDrawsBothPassesSideBySide() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault, Clock("2030-11-03T17:00:00Z", Self.toronto))
+        let day = model.clock(dayOffset: 0)
+        let first = day.fromMs + Self.hour
+        for start in [first, first + Self.hour] {
+            await model.createBlock(
+                fromMs: start, toMs: start + Self.hour / 2, title: "Watch", kind: .instant
+            )
+        }
+        let placed = model.placed(dayOffset: 0)
+        #expect(placed.map(\.startMs).sorted() == [first, first + Self.hour])
+        #expect(placed.allSatisfy { $0.clock.topMs == Self.hour && $0.laneCount == 2 })
+        #expect(Set(placed.map(\.lane)) == [0, 1])
+        #expect(day.changes == [
+            ClockChangeItem(
+                repeated: true, clock: ClockBounds(topMs: Self.hour, bottomMs: 2 * Self.hour)
+            )
+        ])
+        #expect(day.dropped(at: Self.hour, snapMinutes: 15) == first)
+        await vault.bridge.shutdown()
+    }
+
+    @Test
+    func aHeightOnTheColumnIsATimeOnTheClock() {
+        let metrics = CalendarMetrics(hourHeight: 50)
+        #expect(metrics.offset(clockMs: 9 * Self.hour) == 450)
+        #expect(metrics.clock(at: 450) == 9 * Self.hour)
+        #expect(metrics.clock(at: -10) == 0)
+        #expect(metrics.clock(at: 9_999) == 24 * Self.hour)
+        #expect(metrics.clock(across: -25) == -Self.hour / 2)
+    }
+
+    // MARK: - An open calendar
+
+    /// Left on today overnight, the calendar is on the new today; turned to
+    /// another date, it stays there.
+    @Test
+    func anOpenCalendarFollowsTodayAndKeepsAnyOtherDate() async throws {
+        let vault = try await TestVault()
+        let clock = Clock("2030-05-14T16:00:00Z", Self.toronto)
+        let model = await model(vault, clock)
+        #expect(model.days.map(\.date) == ["2030-05-14"])
+
+        clock.move(to: "2030-05-15T13:00:00Z")
+        await model.refresh()
+        #expect(model.days.map(\.date) == ["2030-05-15"], "today moved, and the calendar with it")
+
+        await model.step(3)
+        clock.move(to: "2030-05-16T13:00:00Z")
+        await model.refresh()
+        #expect(model.days.map(\.date) == ["2030-05-18"], "the date the user turned to")
+        await vault.bridge.shutdown()
+    }
+
+    /// A flight to Tokyo leaves the calendar on the date it was on, drawn from
+    /// Tokyo's midnight.
+    @Test
+    func anOpenCalendarKeepsItsDateInANewZone() async throws {
+        let vault = try await TestVault()
+        let clock = Clock("2030-05-14T16:00:00Z", Self.toronto)
+        let model = await model(vault, clock)
+        await model.step(3)
+        #expect(model.days.map(\.date) == ["2030-05-17"])
+
+        clock.move(to: "2030-05-15T01:00:00Z", zone: "Asia/Tokyo")
+        await model.refresh()
+        #expect(model.days.map(\.date) == ["2030-05-17"])
+        #expect(civil(model.windowStartMs, "Asia/Tokyo") == "2030-05-17T00:00:00")
+        await vault.bridge.shutdown()
+    }
+
+    // MARK: - Home
+
+    /// A block cut at midnight says one length on both clocks.
+    @Test
+    func theTimeAtHomeIsTheSpanTheChipDraws() throws {
+        let start: Int64 = 1_904_860_800_000 // 2030-05-13T00:00:00Z
+        let (from, to) = (start + 22 * Self.hour, start + 26 * Self.hour)
+        let row = BlockGridRow(
+            block: BlockItem(
+                id: "blk_night",
+                createdAt: 0,
+                updatedAt: 0,
+                streamId: inboxStreamId(),
+                startsAt: .zoned(civil: civil(from, "UTC"), tz: "UTC"),
+                endsAt: .zoned(civil: civil(to, "UTC"), tz: "UTC"),
+                title: nil,
+                titleTrackTask: false,
+                tasks: [],
+                deleted: false
+            ),
+            title: nil,
+            taskTitles: [],
+            occurrenceKey: nil
+        )
+        let placed = try #require(BlockLayout.place(
+            rows: [row], fromMs: start, toMs: start + 24 * Self.hour, timeZone: "UTC"
+        ).first)
+        let kolkata = "Asia/Kolkata"
+        let span = UpcomingClock.span(fromMs: from, toMs: start + 24 * Self.hour, timeZone: kolkata)
+        #expect(placed.homeSpan(home: kolkata, timeZone: "UTC") == L10n.Time.atHome(time: span))
+        #expect(placed.homeSpan(home: nil, timeZone: "UTC") == nil)
+    }
+}

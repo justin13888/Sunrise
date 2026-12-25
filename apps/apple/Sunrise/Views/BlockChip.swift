@@ -3,8 +3,7 @@ import SwiftUI
 /// One block on the grid, or one event of a repeating block.
 struct BlockChip: View {
     let placed: PlacedBlock
-    let width: CGFloat
-    let dayStartMs: Int64
+    let columnWidth: CGFloat
     let conflicted: Bool
     /// The stream the block is filed in, by name, for the spoken label; nil
     /// where the name has not loaded.
@@ -27,11 +26,12 @@ struct BlockChip: View {
     @State private var offset: CGFloat = 0
     @State private var stretch: CGFloat = 0
     @Environment(\.calendarMetrics) private var metrics
+    @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
-        let top = metrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
-        let bottom = metrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
-        let laneWidth = max(24, width / CGFloat(placed.laneCount))
+        let top = metrics.offset(clockMs: placed.clock.topMs)
+        let bottom = metrics.offset(clockMs: placed.clock.bottomMs)
+        let lane = LaneFrame(lane: placed.lane, of: placed.laneCount, columnWidth: columnWidth)
 
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
@@ -63,7 +63,7 @@ struct BlockChip: View {
         }
         .padding(4)
         .frame(
-            width: laneWidth - 2,
+            width: lane.width,
             height: max(14, bottom - top + stretch),
             alignment: .topLeading
         )
@@ -83,7 +83,7 @@ struct BlockChip: View {
         // The bottom few points resize instead of moving — the same edge every
         // calendar on this platform puts a resize on.
         .overlay(alignment: .bottom) { resizeHandle }
-        .offset(x: laneWidth * CGFloat(placed.lane) + 1, y: top + offset)
+        .offset(x: lane.x, y: top + offset)
         .opacity(offset == 0 && stretch == 0 && !isMoving ? 1 : DropHighlight.ghostOpacity)
         .onTapGesture(perform: open)
         .gesture(moveGesture)
@@ -94,6 +94,7 @@ struct BlockChip: View {
                 startMs: placed.startMs,
                 endMs: placed.endMs,
                 timeZone: TimeZone(identifier: timeZone) ?? .current,
+                home: placed.homeSpan(home: timeSettings.homeZone, timeZone: timeZone),
                 stream: streamName
             )
         )
@@ -125,13 +126,15 @@ struct BlockChip: View {
     /// (`sunrise_client_core::calendar::chip`): an empty title reads as the
     /// grid draws it, and a stream whose name has not loaded is left out
     /// rather than read as an id. The time range is formatted here, in the
-    /// grid's zone. Nonisolated: it reads nothing of the view, and a test
+    /// grid's zone, and followed by the time at home while the user is away.
+    /// Nonisolated: it reads nothing of the view, and a test
     /// calls it off the main actor.
     nonisolated static func spokenLabel(
         title: String?,
         startMs: Int64,
         endMs: Int64,
         timeZone: TimeZone,
+        home: String? = nil,
         stream: String?,
         locale: Locale = .current
     ) -> String {
@@ -146,7 +149,7 @@ struct BlockChip: View {
         )
         let label = blockChipLabel(title: title, stream: stream, isFixed: true, recurs: false)
         let named = label.title ?? L10n.Calendar.untitledBlock
-        return ([named, range] + [label.stream].compactMap { $0 }).joined(separator: ", ")
+        return ([named, range] + [home, label.stream].compactMap { $0 }).joined(separator: ", ")
     }
 
     /// The chip is one element VoiceOver lands on and reads as a whole. On
@@ -271,9 +274,9 @@ struct ResolveOption: Identifiable {
 /// the danger colour, Soft the warning colour, Info an outline badge, and
 /// each is paired with a glyph so colour is not the only signal.
 struct PlanGhostView: View {
-    let ghost: PlanGhost
-    let dayStartMs: Int64
-    let width: CGFloat
+    let placed: PlacedGhost
+    let clock: DayClock
+    let columnWidth: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.calendarMetrics) private var metrics
@@ -285,8 +288,8 @@ struct PlanGhostView: View {
             if let before = ghost.before {
                 RoundedRectangle(cornerRadius: SunriseTokens.Radius.sm)
                     .stroke(tint.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .frame(width: width - 2, height: height(of: before))
-                    .offset(x: 1, y: top(of: before))
+                    .frame(width: laneFrame(placed.before).width, height: height(of: before))
+                    .offset(x: laneFrame(placed.before).x, y: top(of: before))
                     .accessibilityHidden(true)
             }
             if let after = ghost.after {
@@ -294,8 +297,8 @@ struct PlanGhostView: View {
                     .fill(tint.opacity(0.28))
                     .stroke(tint, lineWidth: 2)
                     .overlay(alignment: .topTrailing) { badge(tint) }
-                    .frame(width: width - 2, height: height(of: after))
-                    .offset(x: 1, y: top(of: after))
+                    .frame(width: laneFrame(placed.after).width, height: height(of: after))
+                    .offset(x: laneFrame(placed.after).x, y: top(of: after))
                     .accessibilityElement()
                     .accessibilityIdentifier("calendar-ghost")
                     .accessibilityValue(ghost.role == .subject ? "subject" : "rippled")
@@ -332,12 +335,19 @@ struct PlanGhostView: View {
         }
     }
 
+    private var ghost: PlanGhost { placed.ghost }
+
+    private func laneFrame(_ lane: GridLane) -> LaneFrame {
+        LaneFrame(lane: lane.lane, of: lane.count, columnWidth: columnWidth)
+    }
+
     private func top(of span: GridSpan) -> CGFloat {
-        metrics.offset(ms: span.startMs, dayStartMs: dayStartMs)
+        metrics.offset(clockMs: clock.place(startMs: span.startMs, endMs: span.endMs).topMs)
     }
 
     private func height(of span: GridSpan) -> CGFloat {
-        max(4, metrics.offset(ms: span.endMs, dayStartMs: dayStartMs) - top(of: span))
+        let place = clock.place(startMs: span.startMs, endMs: span.endMs)
+        return max(4, metrics.offset(clockMs: place.bottomMs - place.topMs))
     }
 }
 
