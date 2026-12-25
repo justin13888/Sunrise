@@ -1639,7 +1639,7 @@ enum L10n {
         static var headingUnsupportedComponent: String { L10n.tr("apple.ical.heading_unsupported_component") }
         /// Values that could not be read
         static var headingBadValue: String { L10n.tr("apple.ical.heading_bad_value") }
-        /// Unknown time zones, read as UTC
+        /// Time zones Sunrise does not know
         static var headingUnknownTimezone: String { L10n.tr("apple.ical.heading_unknown_timezone") }
         /// Details that did not come across
         static var headingUnmappedProperty: String { L10n.tr("apple.ical.heading_unmapped_property") }
@@ -1653,6 +1653,10 @@ enum L10n {
         static var readFailedTitle: String { L10n.tr("apple.ical.read_failed_title") }
         /// OK
         static var ok: String { L10n.tr("apple.ical.ok") }
+        /// The file is too large. Sunrise reads calendar files up to {limit, number} MB.
+        static func tooLarge(limit: Int) -> String {
+            L10n.tr("apple.ical.too_large", limit)
+        }
         /// Today
         static var exportToday: String { L10n.tr("apple.ical.export_today") }
         /// This Week

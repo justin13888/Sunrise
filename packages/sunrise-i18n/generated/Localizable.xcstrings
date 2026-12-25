@@ -5001,7 +5001,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unknown time zones, read as UTC"
+            "value": "Time zones Sunrise does not know"
           }
         }
       }
@@ -5189,6 +5189,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "The calendar could not be read"
+          }
+        }
+      }
+    },
+    "apple.ical.too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is too large. Sunrise reads calendar files up to %1$lld MB."
           }
         }
       }

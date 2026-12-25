@@ -49,6 +49,23 @@ END:VCALENDAR
 /// sheet prints.
 @MainActor
 struct IcalModelTests {
+    /// A file past the parser's limit is refused for its size, without being
+    /// read into memory first. The file is sparse: 1 GB that takes no disk.
+    @Test
+    func aFilePastTheSizeLimitIsRefused() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "sunrise-big-\(UUID().uuidString).ics")
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil))
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: 1 << 30)
+        try file.close()
+
+        let limit = Int(icalMaxDocumentBytes())
+        #expect(throws: IcalFileError.tooLarge(limitBytes: limit)) { try IcalFiles.read(url) }
+        #expect(IcalFileError.tooLarge(limitBytes: limit).localizedDescription.contains("32 MB"))
+    }
+
     /// The MUST, end to end. Blocks land, and every part of the file a Block
     /// cannot hold is named.
     @Test

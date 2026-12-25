@@ -1263,7 +1263,7 @@ notices_count = "{count, plural, one {# thing could not be carried into a time b
 heading_skipped = "Events not imported"
 heading_unsupported_component = "Parts of the file a time block cannot hold"
 heading_bad_value = "Values that could not be read"
-heading_unknown_timezone = "Unknown time zones, read as UTC"
+heading_unknown_timezone = "Time zones Sunrise does not know"
 heading_unmapped_property = "Details that did not come across"
 # The import report's list of blocks it wrote.
 blocks_written = "Time blocks written"
@@ -1274,6 +1274,8 @@ block_updated = "updated"
 # Alert when a calendar file could not be imported or exported, and its button.
 read_failed_title = "The calendar could not be read"
 ok = "OK"
+# Why a calendar file could not be read. {limit} is a number of megabytes.
+too_large = "The file is too large. Sunrise reads calendar files up to {limit, number} MB."
 # The Export Calendar menu's items: the day or week to export.
 export_today = "Today"
 export_this_week = "This Week"
