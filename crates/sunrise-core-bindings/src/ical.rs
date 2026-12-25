@@ -27,6 +27,14 @@ use sunrise_id::EntityRef;
 use sunrise_integrations::ical::{ICalNotice, NoticeCode};
 use sunrise_integrations::ical_vault::{ExportWindow, ImportReport, ImportedBlock};
 
+/// The largest document an import takes, in bytes: a client stops reading a
+/// file one byte past it. See [`sunrise_integrations::ical::MAX_DOCUMENT_BYTES`].
+#[uniffi::export]
+#[must_use]
+pub fn ical_max_document_bytes() -> u64 {
+    u64::try_from(sunrise_integrations::ical::MAX_DOCUMENT_BYTES).unwrap_or(u64::MAX)
+}
+
 /// See [`sunrise_integrations::ical::NoticeCode`].
 ///
 /// Declared remotely rather than mirrored so that a new variant upstream fails
@@ -36,6 +44,7 @@ pub enum NoticeCode {
     UnsupportedComponent,
     UnmappedProperty,
     UnknownTimezone,
+    ConflictingTimezone,
     BadValue,
     Skipped,
 }

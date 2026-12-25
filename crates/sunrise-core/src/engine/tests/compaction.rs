@@ -697,9 +697,9 @@ fn a_defer_is_compacted_like_any_other_task_edit() {
     for days in [1, 2, 3] {
         ea.apply(
             &mut dba,
-            Command::DeferTask {
+            Command::DeferTaskTo {
                 id: task,
-                to_ms: T0 + days * DAY,
+                to: at_ms(T0 + days * DAY),
             },
         )
         .unwrap();
@@ -859,9 +859,9 @@ fn a_device_bootstrapped_from_a_snapshot_equals_one_that_replayed_every_op() {
     tag(&eb, &mut dbb, t2, vec![home]);
     ea.apply(
         &mut dba,
-        Command::DeferTask {
+        Command::DeferTaskTo {
             id: t3,
-            to_ms: T0 + DAY,
+            to: at_ms(T0 + DAY),
         },
     )
     .unwrap();

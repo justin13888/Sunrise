@@ -85,8 +85,13 @@ struct IntentPerformTests {
         let model = CaptureModel(bridge: vault.bridge, debounce: .milliseconds(1))
         model.text = line
         try await settle { model.preview != nil }
-        let panelDraft = try #require(model.takeDraft())
-        let panelOutcome = try await vault.bridge.submit(.createTask(draft: panelDraft))
+        let taken = try #require(model.takeLine())
+        var submitted: (draft: TaskDraftIn, outcome: CommandOutcome)?
+        await model.send(taken) { draft in
+            submitted = (try? await vault.bridge.submit(.createTask(draft: draft))).map { (draft, $0) }
+            return submitted != nil
+        }
+        let (panelDraft, panelOutcome) = try #require(submitted)
 
         // The intent's path, end to end.
         _ = try await CaptureTaskIntent(line: line).perform()

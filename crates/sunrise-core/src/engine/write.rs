@@ -467,6 +467,16 @@ impl Appended {
         op_id: [0u8; 16],
         seq: 0,
     };
+
+    /// What a group's command reports: the first member that appended an op,
+    /// or [`Self::NOTHING`] when none did. A member that changed no field
+    /// must not pass for the group, which may still have written the others.
+    pub(super) fn first_of(done: &[Self]) -> Self {
+        done.iter()
+            .copied()
+            .find(|d| *d != Self::NOTHING)
+            .unwrap_or(Self::NOTHING)
+    }
 }
 
 impl Engine {

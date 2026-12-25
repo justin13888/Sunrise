@@ -339,6 +339,52 @@ fn a_bulk_command_is_all_or_nothing() {
     assert_eq!(group_rows(&p.dba), vec![(1, 2)]);
 }
 
+/// A batch that changes nothing is a success that writes nothing, as each of
+/// its single commands is; one that changes some of its tasks reports a write
+/// though its first task had none. A move is held to the same.
+#[test]
+fn a_bulk_command_that_changes_nothing_succeeds() {
+    let mut p = pair();
+    let t1 = new_task(&p.ea, &mut p.dba, "one");
+    let t2 = new_task(&p.ea, &mut p.dba, "two");
+    let reopen = |ids: &[EntityRef]| {
+        let patch = TaskPatch {
+            state: Some(TaskState::Todo),
+            ..Default::default()
+        };
+        let item = |id: &EntityRef| BulkTaskItem {
+            id: *id,
+            action: BulkTaskAction::Update(Box::new(patch.clone())),
+        };
+        Command::BulkTasks(ids.iter().map(item).collect())
+    };
+    let before = op_count(&p.dba);
+    for ids in [&[t1][..], &[t1, t2]] {
+        let res = p.ea.apply(&mut p.dba, reopen(ids)).unwrap();
+        assert!(res.logged_nothing());
+        assert_eq!(res.entity, t1);
+    }
+    assert_eq!(op_count(&p.dba), before);
+
+    p.ea.apply(&mut p.dba, Command::CompleteTask(t2)).unwrap();
+    let res = p.ea.apply(&mut p.dba, reopen(&[t1, t2])).unwrap();
+    assert!(!res.logged_nothing());
+    assert_eq!(res.entity, t1);
+    assert_eq!(op_count(&p.dba), before + 2);
+
+    let arrange = Command::MoveTasks {
+        ids: vec![t1, t2],
+        after: None,
+        before: None,
+    };
+    assert!(!p
+        .ea
+        .apply(&mut p.dba, arrange.clone())
+        .unwrap()
+        .logged_nothing());
+    assert!(p.ea.apply(&mut p.dba, arrange).unwrap().logged_nothing());
+}
+
 /// Every action of a batch lands as its single command would.
 #[test]
 fn every_bulk_action_writes_what_its_single_command_writes() {
@@ -403,6 +449,35 @@ fn a_bulk_completion_counts_every_occurrence_of_one_routine() {
     assert_eq!(routine.streak_keys.len(), 2, "{:?}", routine.streak_keys);
     assert_eq!(routine_op_count(&db), before + 1, "one routine op");
     assert_eq!(group_rows(&db), vec![(1, 3)]);
+}
+
+/// A completion an undo puts back, `completed_at` beside `state`, is not a
+/// completion made: it keeps the moment it is given and counts for no streak.
+#[test]
+fn a_completion_put_back_is_not_counted_again() {
+    let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
+    let e = engine_seeded(ROOT, [1u8; 32], clock.clone());
+    let mut db = db_root(ROOT);
+    let (rid, occ) = seed_routine(&e, &mut db);
+    set_clock(&clock, occ[0].1.cast_unsigned());
+    let done_at = sunrise_domain::SunriseTime::all_day(jiff::civil::date(2026, 1, 1));
+    let put_back = Command::UpdateTask {
+        id: occ[0].0,
+        patch: TaskPatch {
+            state: Some(TaskState::Done),
+            completed_at: Some(Some(done_at.clone())),
+            ..Default::default()
+        },
+    };
+    let before = routine_op_count(&db);
+    e.apply(&mut db, put_back).unwrap();
+    let task = task_at(&db, occ[0].0);
+    assert_eq!(
+        (task.state, task.completed_at),
+        (TaskState::Done, Some(done_at))
+    );
+    assert!(routine_of(&e, &db, rid).streak_keys.is_empty());
+    assert_eq!(routine_op_count(&db), before);
 }
 
 // ---- receiving a group ----

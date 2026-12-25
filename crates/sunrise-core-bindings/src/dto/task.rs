@@ -365,8 +365,11 @@ impl From<TaskEdit> for sunrise_domain::TaskPatch {
             archived: e.archived,
             // A client never writes a key: `CoreCommand::MoveTasks` does.
             sort_order: None,
-            // Nor an acknowledgement: `CoreCommand::Triage` with Keep does.
+            // Nor what `CoreCommand::Triage` writes: only an undo puts these
+            // back.
             late_acknowledged_at: None,
+            completed_at: None,
+            cancel_reason: None,
         }
     }
 }

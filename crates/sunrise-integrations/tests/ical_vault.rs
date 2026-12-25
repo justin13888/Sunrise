@@ -312,14 +312,11 @@ async fn an_apple_export_with_vtimezone_and_valarm_imports_cleanly() {
         )
     );
 
-    // And both unmodelled components are named, not dropped in silence.
+    // The unmodelled component is named, not dropped in silence. The zone
+    // definition was read, so it is not one.
     let dropped: Vec<&str> = report.dropped().map(|n| n.detail.as_str()).collect();
     assert!(
-        dropped.iter().any(|d| d.starts_with("VTIMEZONE")),
-        "{dropped:?}"
-    );
-    assert!(
-        dropped.iter().any(|d| d.starts_with("VALARM")),
+        dropped.iter().all(|d| d.starts_with("VALARM")) && !dropped.is_empty(),
         "{dropped:?}"
     );
 
@@ -362,10 +359,10 @@ async fn a_vtodo_is_reported_as_unmodelled_rather_than_silently_dropped() {
     core.shutdown().await;
 }
 
-/// Outlook writes Windows zone names, which are not IANA. The documented
-/// fallback is UTC plus a notice — never a silent reinterpretation.
+/// Outlook writes Windows zone names, which are not IANA. The meeting keeps
+/// its wall-clock time in the zone the name stands for.
 #[tokio::test]
-async fn an_unknown_timezone_falls_back_to_utc_and_is_reported() {
+async fn an_outlook_meeting_lands_at_the_hour_it_was_set_for() {
     let dir = tempfile::tempdir().unwrap();
     let core = open(dir.path()).await;
     let report = import(&core, &fixture("outlook"), None, ICS_SOURCE)
@@ -376,7 +373,43 @@ async fn an_unknown_timezone_falls_back_to_utc_and_is_reported() {
         report
             .notices
             .iter()
-            .any(|n| n.detail.contains("W. Europe Standard Time")),
+            .all(|n| n.code != ical::NoticeCode::UnknownTimezone),
+        "{:?}",
+        report.notices
+    );
+
+    let rows = week_blocks(&core).await;
+    let sprint = rows
+        .iter()
+        .find(|r| r.title.as_deref() == Some("Sprint review"))
+        .expect("sprint review");
+    assert_eq!(
+        sprint.block.starts_at,
+        SunriseTime::zoned(
+            jiff::civil::date(2026, 3, 2).at(16, 0, 0, 0),
+            "Europe/Berlin"
+        )
+    );
+
+    core.shutdown().await;
+}
+
+/// A name nothing knows and the file does not define: UTC plus a notice,
+/// never a silent reinterpretation.
+#[tokio::test]
+async fn an_unknown_timezone_falls_back_to_utc_and_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let text = fixture("outlook").replace("W. Europe Standard Time", "Head Office Time");
+    let report = import(&core, &text, None, ICS_SOURCE)
+        .await
+        .expect("import");
+    assert_eq!(report.created(), 2, "{report:?}");
+    assert!(
+        report
+            .notices
+            .iter()
+            .any(|n| n.detail.contains("Head Office Time") && n.detail.contains("UTC")),
         "{:?}",
         report.notices
     );
