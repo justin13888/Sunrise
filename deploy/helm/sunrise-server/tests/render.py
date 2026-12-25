@@ -12,7 +12,7 @@ Five checks, none of which needs a cluster:
   operator, strict, so a misspelt field fails;
 - the properties the chart promises, read from the rendered manifests: one
   replica and `Recreate` on SQLite, the config passed with `--config`, the
-  event stream's route without a timeout, no route to `/metrics`, the
+  event stream's route without a timeout, no route to the operator port, the
   security context, the probes;
 - every contradictory or missing value refused by `values.schema.json` at
   `helm template`, with a message naming the value.
@@ -165,14 +165,14 @@ REFUSED: list[tuple[str, dict, list[str]]] = [
         ["/secrets/dbKey"],
     ),
     (
-        "a ServiceMonitor with no metrics listener",
+        "a ServiceMonitor with no metrics Service",
         merge(REQUIRED, {"metrics": {"serviceMonitor": {"enabled": True}}}),
         ["/metrics/enabled"],
     ),
     (
-        "the metrics port on the API port",
-        merge(REQUIRED, {"metrics": {"enabled": True, "port": 8443}}),
-        ["/metrics/port"],
+        "the operator port on the API port",
+        merge(REQUIRED, {"operator": {"port": 8443}}),
+        ["/operator/port"],
     ),
     (
         "a ServiceMonitor the network policy admits no scraper for",
@@ -386,7 +386,8 @@ def rendered_properties(c: Checks) -> None:
         [
             "startupProbe:",
             "livenessProbe:\n            httpGet:\n              path: /api/v1/health\n",
-            "readinessProbe:\n            httpGet:\n              path: /api/v1/health?deep=1\n",
+            "readinessProbe:\n            httpGet:\n              path: /ready\n              port: operator\n",
+            "name: operator\n              containerPort: 9464\n",
             'command: ["/bin/sleep", "5"]',
             "terminationGracePeriodSeconds: 40",
         ],
@@ -414,6 +415,7 @@ def rendered_properties(c: Checks) -> None:
             'oidc_issuer = "https://auth.example.com"',
             'oidc_client_id = "sunrise"',
             'trusted_proxy_hops = 1',
+            'operator_listen = "0.0.0.0:9464"',
         ],
         ["backend =", "[blobs]", "[observability]"],
     )
@@ -434,15 +436,14 @@ def rendered_properties(c: Checks) -> None:
 
     routes = c.render(REQUIRED, "httproute.yaml")
     c.expect(
-        "routes: the event stream without a timeout, the API with one, the probe guarded",
+        "routes: the event stream without a timeout, the API with one, no operator port",
         routes,
         [
             "value: /api/v1/sync/events\n      timeouts:\n        request: 0s",
             "type: PathPrefix\n            value: /api\n      timeouts:\n        request: 60s",
-            "name: deep",
             '- "sunrise.example.com"',
         ],
-        ["/metrics", "kind: Ingress"],
+        ["/metrics", "/ready", "9464", "kind: Ingress"],
     )
     blobs = routes.split("name: t-sunrise-server-blobs", 1)[-1].split("---", 1)[0]
     c.expect(
@@ -454,8 +455,6 @@ def rendered_properties(c: Checks) -> None:
         ],
         ["PUT", "POST"],
     )
-    guard = routes.split("name: t-sunrise-server-probe-guard", 1)[-1]
-    c.expect("the probe guard forwards nothing", guard, ["queryParams"], ["backendRefs"])
 
     postgres = merge(
         REQUIRED,
@@ -471,7 +470,7 @@ def rendered_properties(c: Checks) -> None:
     )
     config = c.render(postgres, "configmap.yaml")
     c.expect(
-        "Postgres config: the URL file, the bucket, the metrics listener",
+        "Postgres config: the URL file, the bucket",
         config,
         [
             'backend = "postgres"',
@@ -479,7 +478,6 @@ def rendered_properties(c: Checks) -> None:
             'backend = "s3"',
             's3_bucket = "sunrise-blobs"',
             's3_credentials_file = "/etc/sunrise/secrets/s3.toml"',
-            'metrics_listen = "0.0.0.0:9464"',
         ],
         ["data_dir"],
     )
@@ -491,15 +489,26 @@ def rendered_properties(c: Checks) -> None:
     )
     service = c.render(postgres, "service.yaml")
     c.expect(
-        "the metrics port is a Service of its own",
+        "the operator port is scraped through a Service of its own",
         service,
-        ["name: t-sunrise-server-metrics", "port: 9464"],
+        ["name: t-sunrise-server-metrics", "port: 9464", "targetPort: operator"],
     )
     c.expect(
-        "the API Service has no metrics port",
+        "the API Service has no operator port",
         service.split("name: t-sunrise-server-metrics", 1)[0],
         ["port: 8443"],
         ["9464"],
+    )
+
+    policy = c.render(
+        merge(REQUIRED, {"networkPolicy": {"cilium": {"enabled": True}}}),
+        "ciliumnetworkpolicy.yaml",
+    )
+    c.expect(
+        "the network policy admits the kubelet, and no scraper, to the operator port",
+        policy.split("readiness probe", 1)[-1],
+        ["- host\n", 'port: "9464"'],
+        ["- ingress\n", "fromEndpoints"],
     )
 
     existing = c.render(

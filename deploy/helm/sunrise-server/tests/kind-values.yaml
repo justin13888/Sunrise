@@ -1,6 +1,6 @@
 # The `helm-kind` CI job's install: the SQLite default with every optional
 # part that runs without a cluster add-on turned on (encryption at rest, the
-# backup job, the metrics listener), on an image the job built and loaded
+# backup job, the metrics Service), on an image the job built and loaded
 # into kind.
 #
 # The issuer is never contacted: the relay fetches discovery on the first

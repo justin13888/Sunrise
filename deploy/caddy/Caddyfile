@@ -16,7 +16,9 @@
 #   * The sync event stream is flushed event by event, never buffered.
 #   * No timeout cuts a quiet event stream: the relay sends a keep-alive
 #     comment every 15 s and nothing here times out a response in progress.
-#   * /metrics is never served to the public listener.
+#   * /metrics is never served to the public listener. Readiness is not on
+#     the relay's public port at all: the health check below asks the
+#     operator listener for it.
 #
 # Environment (Caddy substitutes `{$NAME}` when it reads this file):
 #
@@ -26,6 +28,10 @@
 #                     (a test, or a private network whose clients trust it)
 #   SUNRISE_UPSTREAM  where sunrise-server listens; default 127.0.0.1:8443,
 #                     the server's own default bind
+#   SUNRISE_OPERATOR_PORT
+#                     the port of `[server] operator_listen` on the same
+#                     host; default 9464. The relay must set it: with nothing
+#                     answering there, Caddy takes the relay for down.
 #
 # If you change `[server] max_body_bytes`, change the two 2 MiB figures below
 # to match: a proxy limit above the relay's only moves the 413 to the relay,
@@ -73,7 +79,8 @@
 
 		# Readiness, not liveness: a draining relay answers 503 here and stops
 		# receiving new requests before it stops listening.
-		health_uri /api/v1/health?deep=1
+		health_uri /ready
+		health_port {$SUNRISE_OPERATOR_PORT:9464}
 		health_interval 30s
 		health_timeout 10s
 	}

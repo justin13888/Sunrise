@@ -219,23 +219,17 @@ async fn get(addr: std::net::SocketAddr, path: &str) -> String {
     String::from_utf8_lossy(&seen).into_owned()
 }
 
-/// The issue's acceptance test for `[observability] metrics_listen`: with the
-/// main listener on a non-loopback bind, the dedicated listener serves
-/// `/metrics` from the same registry, the main one still withholds it, and
-/// the dedicated one serves nothing else.
+/// The acceptance test for `[server] operator_listen`: with the main listener
+/// on a non-loopback bind, the operator listener serves readiness and
+/// `/metrics` from the same state, the main one serves neither, and the
+/// operator one serves nothing else.
 #[tokio::test]
-async fn the_metrics_listener_serves_metrics_while_the_main_one_withholds_them() {
+async fn the_operator_listener_serves_what_the_main_one_withholds() {
     // Non-loopback, as a pod's bind is; the sockets themselves are on
     // loopback ports the test can reach.
     let state = ServerState::new(ServerConfig {
         bind: "0.0.0.0:8443".into(),
-        observability: Some(crate::config::ObservabilityConfig {
-            endpoint: None,
-            metrics_listen: Some("0.0.0.0:9464".into()),
-            sample_ratio: 0.01,
-            service_name: "sunrise-server".into(),
-            deployment: None,
-        }),
+        operator_listen: Some("0.0.0.0:9464".into()),
         ..ServerConfig::default()
     });
     let main = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -244,7 +238,7 @@ async fn the_metrics_listener_serves_metrics_while_the_main_one_withholds_them()
     let scrape_addr = scrape.local_addr().unwrap();
     let main_server = tokio::spawn(crate::serve(state.clone(), main));
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let scrape_server = tokio::spawn(crate::serve_metrics_until(state, scrape, async {
+    let scrape_server = tokio::spawn(crate::serve_operator_until(state, scrape, async {
         let _ = stopped.await;
     }));
 
@@ -262,14 +256,21 @@ async fn the_metrics_listener_serves_metrics_while_the_main_one_withholds_them()
         "the scrape must read the main listener's registry: {scraped}"
     );
 
-    // Only `/metrics`: the API is not reachable through the scrape port.
+    let ready = get(scrape_addr, "/ready").await;
+    assert!(ready.contains("\"checks\""), "{ready}");
+    let withheld = get(main_addr, "/ready").await;
+    assert!(withheld.starts_with("HTTP/1.1 404"), "{withheld}");
+    let ignored = get(main_addr, "/api/v1/health?deep=1").await;
+    assert!(!ignored.contains("checks"), "{ignored}");
+
+    // Nothing else: the API is not reachable through the scrape port.
     let api = get(scrape_addr, "/api/v1/health").await;
     assert!(api.starts_with("HTTP/1.1 404"), "{api}");
 
     let _ = stop.send(());
     let served = tokio::time::timeout(STEP, scrape_server)
         .await
-        .expect("the metrics listener must stop when told to")
+        .expect("the operator listener must stop when told to")
         .unwrap();
     assert!(served.is_ok(), "{served:?}");
     assert!(TcpStream::connect(scrape_addr).await.is_err());

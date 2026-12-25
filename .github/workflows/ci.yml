@@ -1928,7 +1928,7 @@ jobs:
         # client address and immune to a forged forwarding header, an
         # unbuffered event stream that outlives the keep-alive, an oversize
         # body refused at the proxy with the relay's own 413, and no public
-        # `/metrics`. This boots each one unchanged in its official image and
+        # `/metrics` or readiness. This boots each one unchanged in its official image and
         # asserts every claim from client containers with their own addresses.
         run: python3 deploy/test/run.py --server target/debug/sunrise-server
 
@@ -2067,7 +2067,7 @@ jobs:
           kubectl wait --for=condition=Established --timeout=60s crd/httproutes.gateway.networking.k8s.io
       - name: Install the chart and wait for Ready
         # `--wait` returns once the Deployment's pod passes its readiness
-        # probe, `GET /api/v1/health?deep=1`: the encrypted database opened
+        # probe, `GET /ready` on the operator port: the encrypted database opened
         # under the key from the chart's Secret (mode 0440 under fsGroup),
         # and the data volume writable as uid 10001 on a read-only root.
         timeout-minutes: 8
@@ -2085,8 +2085,6 @@ jobs:
           api=http://127.0.0.1:18443
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors "$api/api/v1/health"
           echo
-          curl -fsS "$api/api/v1/health?deep=1"
-          echo
           curl -fsS "$api/api/v1/meta" | tee "$RUNNER_TEMP/meta.json"
           echo
           jq -e '.oidc_issuer == "https://issuer.invalid" and .oidc_client_id == "sunrise-ci"' "$RUNNER_TEMP/meta.json" > /dev/null \
@@ -2096,8 +2094,18 @@ jobs:
             echo "::error::/metrics answered $code on the API port, not 404"
             exit 1
           fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$api/ready")
+          if [[ "$code" != 404 ]]; then
+            echo "::error::/ready answered $code on the API port, not 404"
+            exit 1
+          fi
+          if curl -fsS "$api/api/v1/health?deep=1" | grep -q checks; then
+            echo "::error::the API port ran the readiness checks"
+            exit 1
+          fi
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o "$RUNNER_TEMP/metrics.txt" http://127.0.0.1:19464/metrics
           head -n 5 "$RUNNER_TEMP/metrics.txt"
+          curl -fsS http://127.0.0.1:19464/ready | jq -e '.status == "ok"'
       - name: Run the backup job once
         # The CronJob's own template, now: `admin backup` beside the running
         # relay, on its node, into the backup volume.

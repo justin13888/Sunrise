@@ -201,19 +201,19 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
 /// description as well as from the router: the document does not advertise a
 /// surface this deployment refuses to serve.
 ///
-/// `[observability] metrics_listen` does not change this: the dedicated
-/// listener ([`metrics_router`]) is where a non-loopback deployment is
-/// scraped, and the main listener withholds `/metrics` all the same.
+/// `[server] operator_listen` does not change this: that listener
+/// ([`operator_router`]) is where a non-loopback deployment is scraped, and
+/// the main listener withholds `/metrics` all the same.
 fn operator_surface(config: &crate::ServerConfig) -> kynos::Router<ServerState> {
     if crate::config::binds_loopback(&config.bind) {
         kynos::Router::<ServerState>::new().mount(kynos::routes![metrics::metrics])
     } else {
-        if config.metrics_listen().is_some() {
+        if config.operator_listen.is_some() {
             tracing::warn!(
                 ev = "srv.start.metrics_withheld",
                 bind = %config.bind,
                 "/metrics is not mounted on the main listener, which is not loopback; \
-                 it is served on [observability] metrics_listen"
+                 it is served on [server] operator_listen"
             );
         } else {
             tracing::warn!(
@@ -226,19 +226,20 @@ fn operator_surface(config: &crate::ServerConfig) -> kynos::Router<ServerState> 
     }
 }
 
-/// The surface of the `[observability] metrics_listen` listener: `GET
-/// /metrics`, and nothing else.
+/// The surface of the `[server] operator_listen` listener: `GET /ready` and
+/// `GET /metrics`, and nothing else.
 ///
-/// None of the main router's interceptors: a scrape is not an API request, so
-/// it is not rate limited, traced, or counted in the HTTP series it reads, and
-/// no CORS policy applies to a port no browser is meant to reach.
-pub fn metrics_router() -> kynos::Router<ServerState> {
+/// None of the main router's interceptors: a probe or a scrape is not an API
+/// request, so it is not rate limited, traced, or counted in the HTTP series
+/// it reads, and no CORS policy applies to a port no browser is meant to
+/// reach.
+pub fn operator_router() -> kynos::Router<ServerState> {
     kynos::Router::<ServerState>::new()
         .info(kynos::openapi::Info::new(
-            "Sunrise relay metrics",
+            "Sunrise relay operator surface",
             env!("CARGO_PKG_VERSION"),
         ))
-        .mount(kynos::routes![metrics::metrics])
+        .mount(kynos::routes![health::ready, metrics::metrics])
 }
 
 /// The CORS policy, as an exact-match allowlist.

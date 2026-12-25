@@ -16,7 +16,9 @@ on a bridge network, each with its own address:
   relay's 15 s keep-alive interval;
 - a body over the limit is refused by the proxy with the relay's own 413;
 - `/metrics` is unreachable from outside, while the relay serves it on
-  loopback.
+  loopback;
+- readiness (`/ready`, and the `?deep=1` it used to be) is unreachable from
+  outside, while the operator listener answers it on loopback.
 
 Needs Docker and a built `sunrise-server`. CI runs it as the `deploy-test` job:
 
@@ -49,6 +51,7 @@ SUBNET = "10.77.0.0/16"
 GATEWAY = "10.77.0.1"
 DOMAIN = "relay.test"
 UPSTREAM = "127.0.0.1:8443"
+OPERATOR = "127.0.0.1:9464"
 CLIENTS = {"a": "10.77.1.10", "b": "10.77.2.10", "c": "10.77.3.10"}
 IMAGES = {
     "caddy": "caddy:2.8.4",
@@ -218,9 +221,9 @@ class Relay:
         return out
 
 
-def local(path: str) -> tuple[int, str]:
+def local(path: str, listener: str = UPSTREAM) -> tuple[int, str]:
     """A GET straight to the relay on loopback, bypassing the proxy."""
-    request = urllib.request.Request(f"http://{UPSTREAM}{path}")
+    request = urllib.request.Request(f"http://{listener}{path}")
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             return response.status, response.read().decode(errors="replace")
@@ -407,12 +410,25 @@ def check_metrics_withheld(c: Client) -> None:
     expect(r.status == 0 and code != 0, f"the relay's own port must not be reachable from outside: {r!r}")
 
 
+def check_readiness_withheld(c: Client) -> None:
+    status, body = local("/ready", OPERATOR)
+    expect(status == 200 and '"checks"' in body, f"the operator listener should be ready: {status} {body!r}")
+    for path in ("/ready", "/api/v1/health?deep=1"):
+        _, r = c.curl(path)
+        expect("checks" not in r.body, f"{path} ran the readiness checks through the proxy: {r!r}")
+    _, r = c.curl("/ready")
+    expect(r.status == 404, f"/ready must not be served through the proxy: {r!r}")
+    code, r = c.curl("", url=f"http://{GATEWAY}:9464/ready", max_time=5)
+    expect(r.status == 0 and code != 0, f"the operator port must not be reachable from outside: {r!r}")
+
+
 CHECKS = [
     ("limits trip per client and ignore forged hops", lambda env: check_limits_per_client(env["a"], env["b"])),
     ("refusals are logged by the client's network", lambda env: check_logged_by_client_network(env["relay"])),
     ("the event stream is unbuffered and outlives the keep-alive", lambda env: check_event_stream(env["c"])),
     ("an oversize body is refused at the proxy", lambda env: check_oversize_body(env["c"])),
     ("/metrics is unreachable from outside", lambda env: check_metrics_withheld(env["c"])),
+    ("readiness is unreachable from outside", lambda env: check_readiness_withheld(env["c"])),
 ]
 
 

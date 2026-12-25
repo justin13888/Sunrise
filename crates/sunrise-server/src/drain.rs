@@ -4,12 +4,11 @@
 //! resolves it stops accepting and waits for in-flight requests. Two things it
 //! cannot know are the server's to do:
 //!
-//! - **Readiness.** `GET /api/v1/health?deep=1` answers `503` from the moment
-//!   the drain begins, so no probe reports a draining server as ready. That
-//!   moment is also when kynos stops accepting and starts closing idle
-//!   connections, so only a probe already in flight can see the `503`; a load
-//!   balancer learns of the drain from refused connections, not from it. No
-//!   pause holds the listener open for probes to notice first.
+//! - **Readiness.** `GET /ready` on the operator listener answers `503` from
+//!   the moment the drain begins. That listener keeps serving until the main
+//!   one has drained, so a load balancer that probes it learns of the drain
+//!   while requests are still being finished, not only from refused
+//!   connections.
 //! - **The SSE streams.** A sync stream is a response that never finishes on
 //!   its own, so kynos's drain would wait on every open one until the deadline
 //!   and then cut it with no terminal event. Each stream instead watches this

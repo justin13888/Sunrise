@@ -83,6 +83,9 @@ pub struct ServerTable {
     /// How many reverse proxies stand in front of this server. Maps to
     /// [`ServerConfig::trusted_proxy_hops`].
     pub trusted_proxy_hops: Option<u8>,
+    /// `host:port` of the operator listener. Maps to
+    /// [`ServerConfig::operator_listen`].
+    pub operator_listen: Option<String>,
 }
 
 /// The `[auth]` table.
@@ -136,9 +139,8 @@ pub struct FileConfig {
     /// whole.
     pub push: Option<super::PushConfig>,
     /// The `[observability]` table, deserialized straight into the model's
-    /// type. Absent, no trace is exported and there is no metrics listener;
-    /// written, it names `endpoint`, `metrics_listen` or both, and every other
-    /// key defaults.
+    /// type. Absent, no trace is exported; written, it names `endpoint`, and
+    /// every other key defaults.
     pub observability: Option<super::ObservabilityConfig>,
     /// The `[blobs]` table, deserialized straight into the model's type.
     /// Absent, blobs stay on the filesystem under `[storage] data_dir`.
@@ -172,6 +174,9 @@ impl FileConfig {
         }
         if let Some(v) = self.server.trusted_proxy_hops {
             base.trusted_proxy_hops = v;
+        }
+        if let Some(v) = self.server.operator_listen {
+            base.operator_listen = Some(v);
         }
         if let Some(v) = self.limits {
             base.limits = v;
@@ -711,12 +716,13 @@ mod file_tests {
     #[test]
     fn the_limits_table_and_the_proxy_hops_overlay_their_defaults() {
         let cfg = FileConfig::parse(
-            "[server]\ntrusted_proxy_hops = 1\n[limits]\nmeta_per_min = 5",
+            "[server]\ntrusted_proxy_hops = 1\noperator_listen = \"127.0.0.1:9464\"\n[limits]\nmeta_per_min = 5",
             "t.toml",
         )
         .unwrap()
         .apply(ServerConfig::default());
         assert_eq!(cfg.trusted_proxy_hops, 1);
+        assert_eq!(cfg.operator_listen.as_deref(), Some("127.0.0.1:9464"));
         assert_eq!(cfg.limits.meta_per_min, 5);
         assert_eq!(
             cfg.limits.sync_per_min,

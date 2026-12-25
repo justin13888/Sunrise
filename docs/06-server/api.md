@@ -806,7 +806,7 @@ Clients poll `receive`; there is no stream.
 |---|---|---|---|---|
 | GET | `/api/v1/meta` | — | `MetaResponse` (below) | implemented |
 | GET | `/api/v1/health` | — | `200 {"status":"ok"}` | implemented |
-| GET | `/api/v1/health?deep=1` | — | `200` if every readiness check passes; `503` naming the failed ones | implemented |
+| GET | `/ready` | — | `200` if every readiness check passes; `503` naming the failed ones | implemented, on the operator listener only |
 
 `MetaResponse` (`api/meta.rs`) is:
 
@@ -822,19 +822,20 @@ named, and there is no `server_version`, `max_op_size` or `max_blob_size` field.
 `/meta` is deliberately unauthenticated: a client must be able to read the
 issuer before it has a token.
 
-`GET /api/v1/health` without `deep` (or with `deep=0`) always answers `200
-{"status":"ok"}` — the handler consults nothing, so it is a liveness probe. It
-stays `200` while the server drains: a draining process is alive.
+`GET /api/v1/health` always answers `200 {"status":"ok"}` — the handler consults
+nothing, so it is a liveness probe. It stays `200` while the server drains: a
+draining process is alive.
 
-Readiness is the same route with `?deep=1`, not a separate `/api/v1/ready`.
-The query was already specified here, so a probe configuration written against
-it needs no change, and one route keeps the two probes from drifting apart.
-The route is unsigned, so `deep` is no part of any signature; the one other
-query on the surface, a viewer grant's `?grant=` (§Viewer grants), is on
-signed reads, whose canonical target is the path and query together
-(`api/signed.rs`). A `deep` that is not an integer from 0 to 255 is a `400`.
+Readiness is `GET /ready` on the `[server] operator_listen` listener, and is
+not on the public one. It writes to the blob store and queries the database on
+every call, so on the public listener it was an unauthenticated way to make the
+relay do work, which every proxy in front had to remember to refuse. The query
+it used to be, `?deep=1` on the health route, is ignored there. The operator
+listener is not rate limited, is not in the published description, and serves
+only this and `/metrics`; [`self-hosting.md`](./self-hosting.md) §Operator
+surfaces says how to keep it private.
 
-`?deep=1` answers `200` only if all of these pass, and `503` otherwise:
+`/ready` answers `200` only if all of these pass, and `503` otherwise:
 
 | Check | Passes when |
 |---|---|

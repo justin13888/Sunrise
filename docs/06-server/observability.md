@@ -529,7 +529,8 @@ any `crates/*/src/logging` module.
 - `GET /api/v1/health` returns 200 + `{"status":"ok"}`, unconditionally: the
   handler reads no state, so it is liveness only. It stays 200 while the server
   drains, because a draining process is alive.
-- `GET /api/v1/health?deep=1` is the readiness probe. It answers 200 only when
+- `GET /ready`, on the `[server] operator_listen` listener and no other, is
+  the readiness probe. It answers 200 only when
   the server is not draining, the store answers `SELECT 1` within 2 s, the
   blob root takes a probe write within 5 s, and the blob root's filesystem has
   more than 5% of its blocks free; otherwise 503 with `failed` naming the

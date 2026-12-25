@@ -416,7 +416,7 @@ underlying error deliberately not reflected to the caller.
 | Failure | Behavior |
 |---|---|
 | S3 outage during write | The blob request answers `503 RELAY_STORAGE_UNAVAILABLE` after at most 30 s per store request; the client retries the chunk or the finalize |
-| S3 outage during read | The blob download answers the same retryable `503`; `?deep=1` readiness fails its probe |
+| S3 outage during read | The blob download answers the same retryable `503`; readiness fails its probe |
 | Postgres outage | Requests answer `503 RELAY_STORAGE_UNAVAILABLE`, which clients retry; open streams end with a retryable `closed` at their next store read; rate limits admit untracked and log `srv.store.failed` |
 | Push provider outage | Push degrades; clients still pull on next foreground |
 

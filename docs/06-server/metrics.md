@@ -35,8 +35,8 @@ emits it.
    `crates/sunrise-server/tests/metric-label-safety.rs` holds the rest (see §Enforcement).
 4. **Exposure.** `/metrics` on the main listener stays loopback-only
    (`srv.start.metrics_withheld` otherwise). An operator who wants remote scraping puts an
-   authenticated scraper on the host, or sets `[observability] metrics_listen`: a second listener
-   that serves `GET /metrics` and nothing else, from the same registry, for a deployment whose main
+   authenticated scraper on the host, or sets `[server] operator_listen`: a second listener
+   that serves `GET /metrics` and readiness and nothing else, from the same registry, for a deployment whose main
    bind cannot be loopback (a Kubernetes pod scraped on its pod IP). It is unauthenticated like the
    loopback route, so only the scraper may reach it: a named container port no Service route or
    Gateway reaches, behind a network policy. Scrapes on it pass through none of the main listener's
@@ -110,7 +110,7 @@ in the description, so it is driven without anyone adding it to the test.
 |---|---|---|---|---|
 | `sunrise_http_requests_total` | counter | `endpoint`, `method`, `status` | current | Every request that produced a response head, recorded by `api::observe::HttpMetrics`. |
 | `sunrise_http_request_duration_seconds` | histogram (latency buckets) | `endpoint`, `method` | current | Time to the response head. For a buffered response that is the whole request; for the SSE `events` endpoint it is time to the first byte, because the stream is long-lived by design. |
-| `sunrise_http_in_flight_requests` | gauge | — | current | Matched requests inside the handler stack right now, the scrape that reads it included when it came in on the main listener (one on `[observability] metrics_listen` is not). An occupancy (Rule 2) held by `api::observe::RequestMeter` for the request's whole future, so a client that leaves mid-handler releases it when the future is dropped, which no observer hook reports. It ends with the response head, as the duration does: an open event stream is `sunrise_sync_streams_active`. A request no route matched is answered without entering the stack and is not counted. |
+| `sunrise_http_in_flight_requests` | gauge | — | current | Matched requests inside the handler stack right now, the scrape that reads it included when it came in on the main listener (one on `[server] operator_listen` is not). An occupancy (Rule 2) held by `api::observe::RequestMeter` for the request's whole future, so a client that leaves mid-handler releases it when the future is dropped, which no observer hook reports. It ends with the response head, as the duration does: an open event stream is `sunrise_sync_streams_active`. A request no route matched is answered without entering the stack and is not counted. |
 | `sunrise_ratelimit_rejected_total` | counter | `endpoint`, `scope` | current | Requests refused with `429 RATE_LIMITED` under [`api.md`](./api.md) §Rate limits, by the matched route's template and by what the refusal counted against: `ip` for a route group or the failed-auth budget, `device` or `account` for a per-device or per-account budget (`account` also where a caller signed with no device). Recorded by `api::ratelimit`. |
 
 ### Authentication

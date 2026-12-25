@@ -17,7 +17,7 @@ use std::net::IpAddr;
 /// and already bounded by the route table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RouteGroup {
-    /// Liveness, readiness and the scrape: `GET /api/v1/health`, `GET /metrics`.
+    /// Liveness and the scrape: `GET /api/v1/health`, `GET /metrics`.
     Probe,
     /// `GET /api/v1/meta`.
     Meta,

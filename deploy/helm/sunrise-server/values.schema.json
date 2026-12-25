@@ -88,8 +88,7 @@
                     }
                 },
                 "requestTimeout": { "$ref": "#/definitions/duration" },
-                "blobDownloadTimeout": { "$ref": "#/definitions/duration" },
-                "refuseReadinessProbe": { "type": "boolean" }
+                "blobDownloadTimeout": { "$ref": "#/definitions/duration" }
             }
         },
         "storage": {
@@ -280,17 +279,23 @@
                 "type": ["integer", "boolean"]
             }
         },
-        "metrics": {
+        "operator": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "enabled": { "type": "boolean" },
                 "port": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 65535,
                     "not": { "const": 8443 }
-                },
+                }
+            }
+        },
+        "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "enabled": { "type": "boolean" },
                 "serviceMonitor": {
                     "type": "object",
                     "additionalProperties": false,
@@ -311,7 +316,7 @@
                 "required": ["serviceMonitor"]
             },
             "then": {
-                "description": "A ServiceMonitor scrapes the metrics listener, which metrics.enabled turns on.",
+                "description": "A ServiceMonitor scrapes the metrics Service, which metrics.enabled renders.",
                 "properties": { "enabled": { "const": true } },
                 "required": ["enabled"]
             }
@@ -442,7 +447,7 @@
             }
         },
         {
-            "description": "With the CiliumNetworkPolicy on, only networkPolicy.cilium.metricsFrom may reach the metrics port, so a ServiceMonitor needs its scraper listed there or it can never scrape.",
+            "description": "With the CiliumNetworkPolicy on, only networkPolicy.cilium.metricsFrom may scrape the operator port, so a ServiceMonitor needs its scraper listed there or it can never scrape.",
             "if": {
                 "properties": {
                     "metrics": {

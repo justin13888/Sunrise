@@ -151,6 +151,18 @@ pub struct ServerConfig {
     /// listener without passing the proxies can write the header themselves.
     #[serde(default)]
     pub trusted_proxy_hops: u8,
+    /// The address of a second listener for the operator: `GET /ready` and
+    /// `GET /metrics`, and nothing else. `[server] operator_listen`, such as
+    /// `"127.0.0.1:9464"` behind a proxy on the same host, or
+    /// `"0.0.0.0:9464"` for a Kubernetes pod whose kubelet and Prometheus
+    /// reach it on the pod IP. Unset, there is no such listener and readiness
+    /// is not served at all: the main listener is public, whether it binds a
+    /// routable address or sits on loopback behind a proxy.
+    ///
+    /// It carries no authentication, so only the operator may reach it, which
+    /// is the network's job. It must not be the main listener's address.
+    #[serde(default)]
+    pub operator_listen: Option<String>,
     /// The `[limits]` table: every rate limit the relay enforces.
     #[serde(default)]
     pub limits: super::limits::LimitsConfig,
@@ -158,11 +170,9 @@ pub struct ServerConfig {
     /// no push at all; see `docs/06-server/push-notifications.md`.
     #[serde(default)]
     pub push: super::push::PushConfig,
-    /// The `[observability]` table: OpenTelemetry trace export and the
-    /// dedicated `/metrics` listener. Absent — the default — exports nothing,
-    /// starts no exporter and opens no second listener; see
-    /// `docs/06-server/observability.md` §Tracing and
-    /// `docs/06-server/metrics.md`.
+    /// The `[observability]` table: OpenTelemetry trace export. Absent — the
+    /// default — exports nothing and starts no exporter; see
+    /// `docs/06-server/observability.md` §Tracing.
     #[serde(default)]
     pub observability: Option<super::observability::ObservabilityConfig>,
     /// Days between `DELETE /api/v1/accounts/me` and the maintenance pass
@@ -312,6 +322,19 @@ pub enum ConfigError {
          `enabled = false` to turn the limits off"
     )]
     ZeroLimit(&'static str),
+    /// An `operator_listen` that is the main listener's address: two listeners
+    /// cannot bind one address, and keeping readiness and metrics off the
+    /// public one is what the second exists for.
+    #[error(
+        "[server] operator_listen {operator_listen:?} is the listen address {listen:?}; give the \
+         operator listener its own port"
+    )]
+    OperatorListenIsListen {
+        /// The `operator_listen` written.
+        operator_listen: String,
+        /// The main listener's address.
+        listen: String,
+    },
     /// A `[push.apns]` key that cannot be what Apple issued.
     #[error(
         "[push.apns] {0} is not a 10-character Apple identifier (uppercase letters and digits), \
@@ -383,6 +406,14 @@ impl ServerConfig {
         if self.recovery_max_auth_age_secs == 0 {
             return Err(ConfigError::ZeroRecoveryAuthAge);
         }
+        if let Some(operator_listen) = &self.operator_listen {
+            if same_address(operator_listen, &self.bind) {
+                return Err(ConfigError::OperatorListenIsListen {
+                    operator_listen: operator_listen.clone(),
+                    listen: self.bind.clone(),
+                });
+            }
+        }
         // Checked even with the limits off, so turning them back on cannot
         // be what reveals a value that never worked.
         if let Some(key) = self.limits.first_zero() {
@@ -410,7 +441,7 @@ impl ServerConfig {
             }
         }
         if let Some(obs) = &self.observability {
-            obs.validate(&self.bind)?;
+            obs.validate()?;
         }
         self.validate_backend()?;
         self.blobs.validate()?;
@@ -498,6 +529,30 @@ pub struct Retention {
     pub device_active_window_ms: u64,
 }
 
+/// Whether two listener addresses name the same socket, so the second bind
+/// would fail or land on the first one's port.
+///
+/// The same text is the same address. Two that parse as socket addresses
+/// are the same where their ports match (a port of `0` is the kernel's choice
+/// and never collides) and their hosts match or either is the unspecified
+/// address, which already holds the port on every interface.
+fn same_address(a: &str, b: &str) -> bool {
+    if a.trim().eq_ignore_ascii_case(b.trim()) {
+        return true;
+    }
+    match (
+        a.trim().parse::<std::net::SocketAddr>(),
+        b.trim().parse::<std::net::SocketAddr>(),
+    ) {
+        (Ok(a), Ok(b)) => {
+            a.port() != 0
+                && a.port() == b.port()
+                && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
+        }
+        _ => false,
+    }
+}
+
 /// Whether `bind` keeps the listener on the local host only.
 pub(crate) fn binds_loopback(bind: &str) -> bool {
     let host = bind.rsplit_once(':').map_or(bind, |(h, _)| h);
@@ -541,6 +596,7 @@ impl Default for ServerConfig {
             max_body_bytes: default_max_body_bytes(),
             shutdown_grace_secs: default_shutdown_grace_secs(),
             trusted_proxy_hops: 0,
+            operator_listen: None,
             limits: super::limits::LimitsConfig::default(),
             push: super::push::PushConfig::default(),
             observability: None,
@@ -734,6 +790,35 @@ mod tests {
             c.validate(true),
             Err(ConfigError::ZeroMaintenance("maintenance_interval_secs"))
         );
+    }
+
+    /// The main listener is `127.0.0.1:8443` by default; every spelling of
+    /// that socket is refused, and any other port is not.
+    #[test]
+    fn an_operator_listener_on_the_main_address_is_refused() {
+        let with = |bind: &str, operator: &str| {
+            let mut c = cfg(bind);
+            c.operator_listen = Some(operator.into());
+            c.validate(false)
+        };
+        for same in ["127.0.0.1:8443", " 127.0.0.1:8443", "0.0.0.0:8443"] {
+            assert_eq!(
+                with("127.0.0.1:8443", same),
+                Err(ConfigError::OperatorListenIsListen {
+                    operator_listen: same.into(),
+                    listen: "127.0.0.1:8443".into(),
+                }),
+                "{same:?}"
+            );
+        }
+        for other in ["127.0.0.1:9464", "127.0.0.2:9464", "127.0.0.1:0"] {
+            assert_eq!(with("127.0.0.1:8443", other), Ok(()), "{other:?}");
+        }
+        // The main listener on every interface holds its port everywhere.
+        assert!(with("0.0.0.0:8443", "10.0.0.5:8443").is_err());
+        assert_eq!(with("0.0.0.0:8443", "0.0.0.0:9464"), Ok(()));
+        // Hostnames are compared as written.
+        assert!(with("localhost:8443", "LOCALHOST:8443").is_err());
     }
 
     /// The safe default is to believe no forwarding header and to enforce

@@ -16,7 +16,8 @@
 #   * The sync event stream is passed through unbuffered.
 #   * No timeout cuts a quiet event stream: the relay sends a keep-alive
 #     comment every 15 s, and the stream's read timeout is an hour.
-#   * /metrics is never served to the public listener.
+#   * /metrics is never served to the public listener. Readiness is not on
+#     the relay's public port at all.
 #
 # A template for the official nginx image, which renders
 # /etc/nginx/templates/*.template into /etc/nginx/conf.d/ with the

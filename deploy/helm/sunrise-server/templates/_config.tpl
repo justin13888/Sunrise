@@ -14,6 +14,8 @@ TOML basic string, so no value can break out of its quotes.
 # IP. Accepted because an OIDC issuer is configured below.
 listen = "0.0.0.0:8443"
 trusted_proxy_hops = {{ int $v.server.trustedProxyHops }}
+# Readiness and metrics, on a port no HTTPRoute reaches.
+operator_listen = {{ printf "0.0.0.0:%d" (int $v.operator.port) | toJson }}
 shutdown_grace_secs = {{ int $v.server.shutdownGraceSecs }}
 {{- with $v.server.allowedOrigins }}
 allowed_origins = {{ . | toJson }}
@@ -70,18 +72,13 @@ team_id = {{ $v.push.apns.teamId | toJson }}
 topic = {{ $v.push.apns.topic | toJson }}
 environment = {{ $v.push.apns.environment | toJson }}
 {{- end }}
-{{- if or $v.metrics.enabled $v.tracing.endpoint }}
+{{- if $v.tracing.endpoint }}
 
 [observability]
-{{- if $v.metrics.enabled }}
-metrics_listen = {{ printf "0.0.0.0:%d" (int $v.metrics.port) | toJson }}
-{{- end }}
-{{- if $v.tracing.endpoint }}
 endpoint = {{ $v.tracing.endpoint | toJson }}
 sample_ratio = {{ $v.tracing.sampleRatio | toJson }}
 {{- with $v.tracing.deployment }}
 deployment = {{ . | toJson }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
