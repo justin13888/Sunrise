@@ -174,7 +174,6 @@ async fn the_old_checks_refuse(core: &Core, task: EntityRef) {
         core.apply_remote(b"not an envelope").await.map(|_| ()),
     );
     refused("missing_features", core.missing_features());
-    refused("enable_field_ops", core.enable_field_ops(false));
     refused(
         "devices_lacking_feature",
         core.devices_lacking_feature("field_ops"),

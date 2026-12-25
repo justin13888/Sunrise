@@ -122,7 +122,9 @@ pub(super) use register::{class_of, kept_registers, refolding, Member};
 pub(super) use rows::index_all_rows as index_search_rows;
 #[cfg(test)]
 pub(super) use rows::reindex_tasks_of;
-pub(super) use snapshot::{dump_compacted_base, dump_stream_state, join_stream_state};
+pub(super) use snapshot::{
+    dump_compacted_base, dump_stream_state, join_stream_state, refuse_newer_doc_state,
+};
 pub(super) use state::{dec as decode_value, enc as encode_value, stamp_cols as stamp_of_columns};
 
 /// The heads of entity `id` as this replica has applied them, in the wire

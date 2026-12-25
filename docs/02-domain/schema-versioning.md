@@ -179,11 +179,10 @@ Each field has a CRDT type, declared in the entity registry
   name.
 
 *Today:* every entity merges field by field, and every command writes the
-`Patch` of the fields it changed once the vault requires `core.field_ops`
-([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) §7). A vault one
-of whose devices lacks the feature stays on full-state ops, under which a
-concurrent edit to a different field, a set addition or a counter increment
-can still be lost to a later full-state write.
+`Patch` of the fields it changed
+([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) §7). Every vault
+requires `core.field_ops` from its first open, and a build without the feature
+refuses to edit ([ADR-0083](../11-adr/0083-one-write-format.md) §1).
 
 ## Compatibility rules
 
@@ -377,8 +376,11 @@ gating. Nothing else is allowed.
   property test: a pinned baseline commit, in its own process, and `HEAD`. The
   baseline creates the account, and `HEAD` opens one of its vaults, which is
   the upgrade. A newer-build writer adds what only a newer build writes: an
-  unknown field, an unknown enum value, an unknown nested `SunriseTime` kind
-  and an unknown op kind, handed to either side first.
+  unknown field, an unknown enum value, an unknown nested `SunriseTime` kind,
+  an unknown op kind and an op of a newer schema whose payload does not decode,
+  handed to either side first. Fixed scenarios beside the property run two
+  devices editing different fields of one task, and a stream snapshot and a
+  compaction crossing the two builds, both ways.
   - *No break:* `HEAD` opens the vault the baseline wrote, the baseline never
     logs a warning or an error, neither replica refuses a newer op, logs an op
     as corruption or fails a command, and A is still live at the end. Only a
@@ -391,12 +393,13 @@ gating. Nothing else is allowed.
     reproduce which of two concurrent writes wins. The same property runs
     `HEAD` against `HEAD` in the ordinary suite to keep that reference honest.
   - The baselines are the builds the invariant binds: the
-    [ADR-0042](../11-adr/0042-v0-forever.md) floor, `d9566ade`, and anything
-    after it. `v0.1.0-rc.1` predates the withdrawn licence, and `HEAD` does
-    not open a vault it wrote (`CRYPTO_SUITE_V` 3 to 5).
+    [ADR-0042](../11-adr/0042-v0-forever.md) floor, `core-v0.2.0`, and each
+    core release after it, which joins as the last step of releasing it
+    ([ADR-0083](../11-adr/0083-one-write-format.md) §2).
   - Known violations are expected failures that name their issue, listed in
-    `crates/sunrise-e2e/src/cross_version/gaps.rs`. Against the floor they are
-    #319, #320, #321, #322 and #324. A fix at `HEAD` does not clear an entry
+    `crates/sunrise-e2e/src/cross_version/gaps.rs`. Against
+    `core-v0.2.0` there is one: it refuses a newer schema's op it cannot decode
+    (#1463). A fix at `HEAD` does not clear an entry
     scoped to an older baseline, because that build never changes; the entry
     leaves when the matrix moves past it.
   - How to run it: [`../10-cross-cutting/testing.md`](../10-cross-cutting/testing.md)

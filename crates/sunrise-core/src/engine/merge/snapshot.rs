@@ -723,6 +723,32 @@ fn malformed(what: &str) -> EngineError {
     EngineError::Invalid(format!("snapshot doc_state: {what}"))
 }
 
+/// Refuse a `doc_state` a newer build wrote that this one cannot read: a
+/// newer version of the document, or an entity of a kind this build does not
+/// merge. Joining the rest would raise the stream's floors over state that was
+/// never merged, and the relay would not send it again (ADR-0083 §4).
+///
+/// Anything else unreadable is left for [`join_stream_state`] to call
+/// malformed.
+pub(in crate::engine) fn refuse_newer_doc_state(doc: &Value) -> Result<(), EngineError> {
+    let Some(top) = doc.as_map() else {
+        return Ok(());
+    };
+    if get(top, "v").and_then(as_u64) > Some(DOC_STATE_V) {
+        return Err(EngineError::NewerBuild("doc_state version"));
+    }
+    let unmerged = get(top, "entities")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| get(e.as_map()?, "kind")?.as_text())
+        .any(|tag| kind_of_tag(tag).and_then(merged_spec).is_none());
+    if unmerged {
+        return Err(EngineError::NewerBuild("entity kind"));
+    }
+    Ok(())
+}
+
 /// One entity read back out of `doc_state`.
 struct Entity<'a> {
     target: EntityRef,

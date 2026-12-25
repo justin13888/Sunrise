@@ -51,6 +51,7 @@ final class ParkedOpsModel {
     nonisolated static func label(forReason reason: String) -> String {
         switch reason {
         case "unknown_kind": "From a newer version of Sunrise"
+        case "newer_schema": "Written in a newer format"
         case "replay_refused": "Refused after an update"
         case "schema_fp_mismatch": "Read differently by this version of Sunrise"
         case "too_deep": "Nested deeper than this version of Sunrise reads"

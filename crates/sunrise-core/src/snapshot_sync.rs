@@ -158,6 +158,9 @@ pub(crate) enum Recovery {
     /// Not now, but it may work later: the record needs a key or a cert that
     /// another stream's catch-up brings, or the relay could not be reached.
     Deferred(&'static str),
+    /// A newer build wrote the record: this build catches the stream up once
+    /// it is updated (ADR-0083 §4).
+    NeedsUpdate,
     /// Nothing this session can do: the relay pins no record, the one it
     /// pins adds nothing, or it was refused.
     Failed(&'static str),
@@ -192,6 +195,7 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
         Ok(SnapshotApplied::NoKey) => Recovery::Deferred("no_key"),
         Ok(SnapshotApplied::Pending { .. }) => Recovery::Deferred("pending"),
         Err(CoreError::Engine(EngineError::UnknownDevice)) => Recovery::Deferred("unknown_device"),
+        Err(CoreError::Engine(EngineError::NewerBuild(_))) => Recovery::NeedsUpdate,
         Err(_) => Recovery::Failed("rejected"),
     };
     match outcome {
@@ -208,7 +212,7 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
             reason,
             "a stream's snapshot record cannot be applied yet; the next gap report tries again"
         ),
-        Recovery::Failed(_) => {}
+        Recovery::NeedsUpdate | Recovery::Failed(_) => {}
     }
     outcome
 }
@@ -249,6 +253,7 @@ pub(crate) async fn recover_shared<T: Transport + ?Sized>(
         Ok(SnapshotApplied::NoKey) => Recovery::Deferred("no_key"),
         Ok(SnapshotApplied::Pending { .. }) => Recovery::Deferred("pending"),
         Err(CoreError::Engine(EngineError::UnknownDevice)) => Recovery::Deferred("unknown_device"),
+        Err(CoreError::Engine(EngineError::NewerBuild(_))) => Recovery::NeedsUpdate,
         Err(_) => Recovery::Failed("rejected"),
     };
     match outcome {
@@ -265,7 +270,7 @@ pub(crate) async fn recover_shared<T: Transport + ?Sized>(
             reason,
             "a shared Stream's snapshot record cannot be applied in its replica yet; the next gap report tries again"
         ),
-        Recovery::Failed(_) => {}
+        Recovery::NeedsUpdate | Recovery::Failed(_) => {}
     }
     outcome
 }
@@ -273,6 +278,23 @@ pub(crate) async fn recover_shared<T: Transport + ?Sized>(
 /// Whether `e` is the relay refusing the grant a read named.
 fn is_grant_refusal(e: &TransportError) -> bool {
     matches!(e, TransportError::Server { code, .. } if *code == ErrorCode::RelayGrantRevoked.as_str())
+}
+
+/// The gap reason of a stream whose record a newer build wrote.
+const NEWER_BUILD: &str = "newer_build";
+
+/// Say that one of the account's own streams stays behind, and why.
+fn note_own_gap(stream: &[u8; 16], reason: &'static str) {
+    tracing::warn!(
+        ev = "sync.gap",
+        err_code = %ErrorCode::SyncCursorGap,
+        err_kind = "permanent",
+        retryable = false,
+        result = "degraded",
+        stream_h = hex_short(stream),
+        reason,
+        "relay cannot supply ops this device never received, and no snapshot covers them"
+    );
 }
 
 /// What catching gapped streams up from their snapshot records came to in
@@ -331,6 +353,11 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
                     resubscribe = true;
                 }
                 Recovery::Deferred(reason) => note_gap(&stream, reason),
+                Recovery::NeedsUpdate => {
+                    recovery.shared_done.insert(stream);
+                    note_gap(&stream, NEWER_BUILD);
+                    shared.mark_needs_update(stream, Some(granter));
+                }
                 Recovery::Failed(reason) => {
                     recovery.shared_done.insert(stream);
                     note_gap(&stream, reason);
@@ -343,7 +370,9 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
         } else if recovery.failed.contains(&stream) {
             // Already reported and latched; asking the relay again cannot
             // change the answer inside this session.
-            shared.mark_degraded();
+            if !shared.own_needs_update(&stream) {
+                shared.mark_degraded();
+            }
             continue;
         } else {
             recover(core, transport, stream).await
@@ -379,18 +408,14 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
                     }
                 }
             }
+            Recovery::NeedsUpdate => {
+                recovery.failed.insert(stream);
+                note_own_gap(&stream, NEWER_BUILD);
+                shared.mark_needs_update(stream, None);
+            }
             Recovery::Failed(reason) => {
                 recovery.failed.insert(stream);
-                tracing::warn!(
-                    ev = "sync.gap",
-                    err_code = %ErrorCode::SyncCursorGap,
-                    err_kind = "permanent",
-                    retryable = false,
-                    result = "degraded",
-                    stream_h = hex_short(&stream),
-                    reason,
-                    "relay cannot supply ops this device never received, and no snapshot covers them"
-                );
+                note_own_gap(&stream, reason);
                 shared.mark_degraded();
             }
         }
@@ -398,11 +423,12 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
     if !resubscribe {
         return;
     }
-    if recovery.failed.is_empty()
-        && recovery.deferred.is_empty()
-        && shared.current_state() == SyncState::Degraded
-    {
-        shared.set_state(SyncState::CatchingUp);
+    if recovery.deferred.is_empty() && shared.current_state() == SyncState::Degraded {
+        if recovery.failed.is_empty() {
+            shared.set_state(SyncState::CatchingUp);
+        } else if recovery.failed.iter().all(|s| shared.own_needs_update(s)) {
+            shared.clear_other_gaps();
+        }
     }
     // Every stream, with the cursors the records raised. A record of the
     // vault-meta stream can name streams this device never subscribed to.

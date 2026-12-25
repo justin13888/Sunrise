@@ -32,6 +32,7 @@ use crate::engine::EngineError;
 use crate::inner_op::{decode_inner_op, InnerOp, InnerOpError};
 use crate::keychain::{held_shares, HeldShare, HoldShareKey, KeychainError};
 use std::collections::BTreeMap;
+use sunrise_cbor::version::DOC_SCHEMA_V;
 use sunrise_crypto::{
     decode_envelope, decode_share_grant, identity_id_from_pub, open_envelope_unverified,
     verify_envelope, DeviceCert, IdentityChain, OpEnvelope, ShareGrantError,
@@ -308,8 +309,10 @@ impl Core {
             open_envelope_unverified(&env, &key).map_err(|e| invalid(format!("open: {e}")))?;
         let inner = match decode_inner_op(&inner_cbor) {
             Ok(inner) => Some(inner),
-            // A newer build's family: reported once its writer verifies.
-            Err(InnerOpError::UnknownKind(_)) => None,
+            // A newer build's family, or its payload, or one nested deeper
+            // than this build reads: reported once its writer verifies.
+            Err(InnerOpError::UnknownKind(_) | InnerOpError::TooDeep(_)) => None,
+            Err(_) if env.doc_schema_v > u32::from(DOC_SCHEMA_V) => None,
             Err(e) => return Err(invalid(format!("inner op: {e}"))),
         };
         // A cert or a grant copy that reads is returned opened too, so a

@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn create_block_round_trips_and_lands_on_the_day_grid() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let res = e
         .apply(
@@ -394,7 +394,7 @@ fn a_patch_that_inverts_the_range_is_rejected() {
 #[test]
 fn deleting_a_block_clears_it_from_the_grid_and_from_its_tasks() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let task = new_task(&e, &mut db, "Write the report");
     let block = e
@@ -445,7 +445,9 @@ fn a_block_delete_that_wins_lww_replaces_the_whole_row() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb.clone());
     let mut dba = db_root(ROOT);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
     trust(&ea, &mut dba, &eb);
 
@@ -519,9 +521,9 @@ fn a_block_delete_that_overtakes_its_create_still_lands_as_a_tombstone() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb);
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let block = ea
@@ -718,7 +720,7 @@ fn a_re_import_preserves_created_at_and_moves_updated_at() {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
     let e = engine_seeded(ROOT, [1u8; 32], clock.clone());
     let mut db = db_root(ROOT);
-    legacy_peer(&db);
+    write_full_state(&db);
     let id = e
         .apply(
             &mut db,
@@ -789,7 +791,7 @@ fn a_re_import_keeps_a_task_the_user_bound() {
 #[test]
 fn the_first_import_emits_a_create_and_the_second_an_update() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let first = e
         .apply(
@@ -928,7 +930,7 @@ fn an_import_writes_the_items_fields_and_a_re_import_restates_them() {
 fn an_imported_series_waits_for_every_device_to_support_it() {
     let mut db = db();
     let e = engine();
-    legacy_peer(&db);
+    featureless_peer(&db);
     let ops = op_count(&db);
     let err = e
         .apply(

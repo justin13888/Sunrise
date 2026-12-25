@@ -1,10 +1,9 @@
 //! Groups: a commit of several entity ops that every replica folds whole or
 //! not at all (ADR-0065 §6, clarifications D8 and D13, PR 6).
 //!
-//! The commits here are the two commands that write one: `MergeBlocks` and
-//! `BulkTasks`, whose members are full-state ops marked with
-//! [`FULL_STATE_GROUP_KEY`], and `Patch` versions naming a `group`, sealed
-//! the way a build that writes them will.
+//! The commits here are the commands that write one, `MergeBlocks` and
+//! `BulkTasks`, whose members are `Patch`es naming a `group`, and the
+//! full-state ops marked with [`FULL_STATE_GROUP_KEY`] an older build wrote.
 
 use super::field_merge::{emit_patch, set, task_at, text};
 use super::*;
@@ -145,11 +144,35 @@ fn complete_all(ids: &[EntityRef]) -> Command {
 
 // ---- local groups ----
 
-/// A merge is one group of three full-state ops, each marked with its own
-/// op-ref, and its writer folds all of them in the command's transaction.
+/// A merge is one group of three `Patch`es naming it, and its writer folds all
+/// of them in the command's transaction.
 #[test]
 fn a_merge_is_one_group_folded_where_it_is_written() {
     let mut p = pair();
+    let (a, b, union) = merged_on_a(&mut p);
+    assert_eq!(block_state(&p.dba, union), Some(false));
+    assert_eq!(block_state(&p.dba, a), Some(true));
+    assert_eq!(block_state(&p.dba, b), Some(true));
+    assert_eq!(group_rows(&p.dba), vec![(1, 3)]);
+
+    let mut ids = BTreeSet::new();
+    for env in member_envs(&p.dba) {
+        let InnerOp::Patch(patch) = decode_inner_op(&p.ea.keychain.open_op(&env).unwrap()).unwrap()
+        else {
+            panic!("a member is a `Patch`");
+        };
+        let group = patch.group.expect("a member names its group");
+        assert_eq!(group.size, 3);
+        ids.insert(group.id);
+    }
+    assert_eq!(ids.len(), 1, "one group id");
+}
+
+/// A group an older build logged, whose members are full-state ops marked with
+/// their own op-refs, is still held until it is whole and folded at once.
+#[test]
+fn a_group_of_full_state_ops_is_folded_whole() {
+    let mut p = full_state_pair();
     let (a, b, union) = merged_on_a(&mut p);
     assert_eq!(block_state(&p.dba, union), Some(false));
     assert_eq!(block_state(&p.dba, a), Some(true));
@@ -184,13 +207,23 @@ fn a_merge_is_one_group_folded_where_it_is_written() {
         ids.insert(get("id").as_bytes().unwrap().clone());
     }
     assert_eq!(ids.len(), 1, "one group id");
+
+    let members = member_envs(&p.dba);
+    deliver_all(&p.eb, &mut p.dbb, &members[..2]);
+    assert_eq!(group_rows(&p.dbb), vec![(0, 2)]);
+    assert_eq!(block_state(&p.dbb, a), Some(false), "held, not folded");
+    deliver_all(&p.eb, &mut p.dbb, &members[2..]);
+    assert_eq!(group_rows(&p.dbb), vec![(1, 3)]);
+    assert_eq!(block_state(&p.dbb, union), Some(false));
+    assert_eq!(block_state(&p.dbb, a), Some(true));
+    assert_eq!(block_state(&p.dbb, b), Some(true));
 }
 
 /// The mark is the op's, not the entity's: no register, row or `Unknowns`
 /// holds it.
 #[test]
 fn the_mark_is_never_folded_as_a_field() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let (_, _, union) = merged_on_a(&mut p);
     deliver_all(&p.eb, &mut p.dbb, &member_envs(&p.dba));
     for db in [&p.dba, &p.dbb] {
@@ -360,9 +393,9 @@ fn a_bulk_completion_counts_every_occurrence_of_one_routine() {
     let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
     let e = engine_seeded(ROOT, [1u8; 32], clock.clone());
     let mut db = db_root(ROOT);
-    legacy_peer(&db);
     let (rid, occ) = seed_routine(&e, &mut db);
-    set_clock(&clock, (occ[1].1 + 3_600_000).cast_unsigned());
+    // Within the grace of both: the first is 23 hours old, the second due in one.
+    set_clock(&clock, (occ[1].1 - 3_600_000).cast_unsigned());
     let before = routine_op_count(&db);
     e.apply(&mut db, complete_all(&[occ[0].0, occ[1].0]))
         .unwrap();

@@ -9,22 +9,19 @@ status: accepted
 > amends it.** Where this page and those records disagree, they win. The
 > comparison key and the HLC rules below are unchanged.
 >
-> **What a device writes.** Once the vault requires `core.field_ops`
-> (ADR-0065 §7), a command writes a `Patch` of the fields it changed, naming
-> the heads it had applied as its `parents`; until then it writes a full-state
-> op (clarification D9), and of two concurrent full-state edits the later
-> one's whole state wins. When and how a vault comes to require the feature,
-> and what each mode writes, is in
+> **What a device writes.** A command writes a `Patch` of the fields it changed,
+> naming the heads it had applied as its `parents` (ADR-0065 §7). Of two
+> concurrent full-state edits, which only an older build wrote, the later one's
+> whole state wins. What each command writes is in
 > [`crdt-design.md` §What a command writes](./crdt-design.md#what-a-command-writes).
 >
 > **Conflicts** (ADR-0065 §3–§4) are folded, kept, listed and settled: every
 > register keeps the concurrent writes that lost, the field's class picks the
 > one shown, and `sunrise conflicts` (`Query::Conflicts`) lists them. Two
-> full-state ops never make a conflict (clarification D4), so a vault still in
-> legacy mode shows none between its own devices; two `Patch`es naming their
-> parents do. §Seeing and settling a conflict below.
+> full-state ops never make a conflict (clarification D4), so history an
+> older build wrote shows none; two `Patch`es naming their parents do. §Seeing and settling a conflict below.
 
-The merge layer resolves every concurrent edit deterministically, with no user prompt. This spec documents the *deliberate* policy choices. In a vault that requires `core.field_ops` a device's own writes exercise every one of them; in one still in legacy mode, a device's full-state edit writes every field it carries (the table's last row).
+The merge layer resolves every concurrent edit deterministically, with no user prompt. This spec documents the *deliberate* policy choices. A device's own writes exercise every one of them. A full-state op an older build logged writes every field it carries (the table's last row).
 
 ## Default policies
 
@@ -105,9 +102,8 @@ A and B both transition a task on the same op-window:
 | `done` | `done` | Same value: no conflict (ADR-0065 D5). `completed_at` is quiet and takes the later stamp. |
 | `done` | `in_progress` | Terminal over open: `done` wins whatever the stamps, and `in_progress` is kept and reported, so the user can make it win in one action. A reopen written *after* seeing the completion is an ordinary later write and wins. |
 
-This is the outcome for `Patch` versions, which every command writes once
-the vault requires `core.field_ops`. Two full-state ops, which a vault in
-legacy mode writes, are decided by stamp alone and keep no loser (ADR-0065
+This is the outcome for `Patch` versions, which every command writes. Two
+full-state ops, which only an older build wrote, are decided by stamp alone and keep no loser (ADR-0065
 D4), exactly as before.
 
 ### Concurrent deadline edits
@@ -115,15 +111,13 @@ D4), exactly as before.
 Both set `hard_due_at` (on the wire, `due_at`, ADR-0047 C1). Each write is a `Patch`
 of that one register, and it is a tracked field: the later stamp wins, the
 other is kept and reported as a conflict on it, and a concurrent edit to any
-*other* field on either side survives. In a vault still in legacy mode the
-later full-state write wins the whole entity and nothing is kept.
+*other* field on either side survives.
 
 ### Concurrent task moves across streams
 
 **A move is not delete-plus-create — it is one op.** `Task.stream_id`
 (`crates/sunrise-domain/src/task.rs`) is a field on the entity, and moving a
-task writes one `Patch` of `stream_id` (in legacy mode, one `TaskUpdate`
-carrying the whole task with its new `stream_id`). There is no `TaskMove`
+task writes one `Patch` of `stream_id`. There is no `TaskMove`
 variant and no delete/create pair in `crates/sunrise-core/src/inner_op.rs`.
 
 So two concurrent moves are just two concurrent writes to one register, and
@@ -157,7 +151,7 @@ Two devices complete occurrence O of a routine R at nearly the same time:
 
 - Both emit `complete(occurrence_id)` op with the same `occurrence_id` (deterministically derived from `routine_id || occurrence_date`).
 - Receivers see both, and both add the same occurrence key to the routine's `streak_keys` OR-set, which counts it once. The streak is derived from `streak_keys` and `skipped_keys` (ADR-0044 §3), so it advances once rather than twice. Two devices completing **different** occurrences add two keys, and both count.
-- In a vault that requires `core.field_ops`, the first completion of an occurrence is one group of two `Patch`es: the task's `state` and `completed_at`, and the routine's `streak_keys` add of the occurrence's key when it was completed within its grace window. `project` derives the streak from the keys (ADR-0065 D17), so no replica shows the completion without its key, and two concurrent completions of different occurrences both count. A late completion adds no key, which is what makes it a miss. In a vault still in legacy mode, the streak is a register written with the routine's full state by the device that recorded the completion, and of two concurrent completions one key survives ([#331](https://github.com/justin13888/Sunrise/issues/331)).
+- The first completion of an occurrence is one group of two `Patch`es: the task's `state` and `completed_at`, and the routine's `streak_keys` add of the occurrence's key when it was completed within its grace window. `project` derives the streak from the keys (ADR-0065 D17), so no replica shows the completion without its key, and two concurrent completions of different occurrences both count. A late completion adds no key, which is what makes it a miss.
 
 ### Concurrent dependency cycles
 
@@ -165,7 +159,7 @@ Two devices can each add a `blocked_by` edge that passes the local cycle check, 
 
 ### Concurrent list reorders
 
-Each entity's position is its own `sort_order` register (ADR-0044 §3), so concurrent moves of the same item produce one final position, the later write's, deterministic across replicas, and moves of different items both survive. A move writes a `Patch` of `sort_order` alone, so a concurrent edit of the moved task's other fields survives too; in a vault still in legacy mode the later writer's whole state wins on the moved entity.
+Each entity's position is its own `sort_order` register (ADR-0044 §3), so concurrent moves of the same item produce one final position, the later write's, deterministic across replicas, and moves of different items both survive. A move writes a `Patch` of `sort_order` alone, so a concurrent edit of the moved task's other fields survives too.
 
 ### Concurrent share-then-revoke
 
@@ -196,20 +190,13 @@ delete also reports the branches that edited the entity without seeing it.
   (`sunrise restore <id>`), which also clears a tombstone conflict. Undo of a
   delete is a restore.
 
-In a vault that requires `core.field_ops`, both commands write one `Patch`
+Both commands write one `Patch`
 of the one field, naming every head of the entity as its parents (ADR-0065
 §4). It descends from every kept write of the field, and a restore from every
 branch edited while deleted, so it settles that field alone, everywhere it is
 applied; a resolution to the value the winner already holds is still written,
 since the write is what settles the set.
 
-In a vault still in legacy mode, both commands write what every command
-writes there, a full-state op (clarification D11): the entity as this device
-projects it, with the one field set, stamped after every version the device
-has applied. It becomes the entity's newest full-state op, so every kept
-write below it leaves its register (D4), on every replica that applies it.
-That settles every field of the entity at once, on the values this device
-shows, which is what any edit in that mode already does.
 
 ## No merge history
 

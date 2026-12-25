@@ -47,10 +47,8 @@
 //!   self-describing field op, and every field merges by its own CRDT type.
 //!   See `PatchPayload` and [`crate::engine`]'s `merge` module.
 //!
-//! This build applies both. It emits an entity `Patch` only into a vault
-//! whose `vault_requires` lists `core.field_ops` (ADR-0044 §9, ADR-0065 §7),
-//! and once one does, nothing else (`engine::write`); into any other it
-//! emits the full-state ops (clarification D9).
+//! This build applies both and emits only `Patch` (`engine::write`). Every
+//! vault requires `core.field_ops` from its first open (ADR-0083 §1).
 
 use crate::control_op::{
     DeviceFeaturesPayload, DeviceReadBoundPayload, DeviceRevokeByIdentityPayload,
@@ -576,7 +574,9 @@ impl InnerOp {
         })
     }
 
-    /// [`Self::full_state_unknowns`], to write.
+    /// [`Self::full_state_unknowns`], to write. Test only: no command writes a
+    /// full-state op.
+    #[cfg(test)]
     pub(crate) fn full_state_unknowns_mut(&mut self) -> Option<&mut Unknowns> {
         Some(match self {
             Self::TaskCreate(t) | Self::TaskUpdate(t) | Self::TaskDelete(t) => &mut t.unknown,

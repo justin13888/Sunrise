@@ -146,27 +146,6 @@ fn concurrent_defers_count_twice() {
         .all(|c| c.field != "scheduled_at"));
 }
 
-/// Until every paired device has said it folds field ops, a defer is the
-/// full-state op every build reads (clarification D9). A vault with no peer
-/// requires `core.field_ops` at its first write, and defers by `Patch`.
-#[test]
-fn a_defer_is_a_full_state_op_while_a_peer_lacks_field_ops() {
-    let mut p = peers(false);
-    let task = new_task(&p.ea, &mut p.dba, "t");
-    defer(&p.ea, &mut p.dba, task, NOW + DAY_MS);
-    assert_eq!(
-        kinds_logged(&p.dba, task).last().map(String::as_str),
-        Some("task.update")
-    );
-
-    let clock = Arc::new(FakeClock(PLMutex::new(T0)));
-    let (solo, mut db) = (engine_clocked(clock), db());
-    let task = new_task(&solo, &mut db, "t");
-    defer(&solo, &mut db, task, NOW + DAY_MS);
-    assert_eq!(kinds_logged(&db, task), ["task.patch", "task.patch"]);
-    assert_eq!(task_of(&db, task).deferred_count, 1);
-}
-
 // ---- #331: streaks ----
 
 /// Two devices complete two different occurrences of one routine without
@@ -240,13 +219,30 @@ fn a_legacy_streak_is_kept_until_a_patch_writes_the_keys() {
     let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
     let e = engine_clocked(clock.clone());
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let (rid, occ) = seed_routine(&e, &mut db);
-    set_clock(&clock, (occ[0].1 + 3_600_000).cast_unsigned());
-    e.apply(&mut db, Command::CompleteTask(occ[0].0)).unwrap();
-    // 25 hours late: the completion rule forgives it rather than counting it.
+    e.require_features(&mut db, &["routine.civil_times"], true)
+        .unwrap();
+    // An older build's completion rule: the first counted, and the second, 25
+    // hours late, was forgiven rather than counted.
     set_clock(&clock, (occ[1].1 + 25 * 3_600_000).cast_unsigned());
-    e.apply(&mut db, Command::CompleteTask(occ[1].0)).unwrap();
+    let mut written = stored_routine(&db, rid);
+    for (task, due) in &occ[..2] {
+        let key = written
+            .occurrence_key_of(task, ms_to_ts(*due))
+            .expect("the occurrence's key");
+        written.streak_keys.push(key);
+    }
+    written.streak_counter = 1;
+    written.forgivenesses_in_window = 1;
+    written.last_completed_at = Some(ms_to_ts(occ[0].1).into());
+    written.streak_started_at = Some(ms_to_ts(occ[0].1));
+    emit_patch(
+        &e,
+        &mut db,
+        &META_STREAM,
+        &InnerOp::RoutineUpdate(Box::new(written)),
+    );
     let legacy = stored_routine(&db, rid);
     assert_eq!(
         (legacy.streak_counter, legacy.forgivenesses_in_window),
@@ -700,21 +696,4 @@ fn a_patch_replays_each_field_op_onto_the_task_before_it() {
         &patch(id, false, vec![("deleted", set(Value::Bool(false)))]),
     );
     assert!(matches!(restored, OpPayload::TaskUpdated(_)));
-}
-
-/// A build without `core.field_ops` writes defers as full-state ops, even
-/// when every paired device has the feature: it cannot require it.
-#[test]
-fn a_build_lacking_the_feature_never_writes_field_ops() {
-    // Another feature, so the test is not about an empty list.
-    let others = &crate::feature::FEATURES[..1];
-    assert_ne!(others[0].id, crate::feature::FIELD_OPS_FEATURE);
-    let mut p = peers(true);
-    let lacking = engine_seeded(ROOT, [1u8; 32], p.ca.clone()).with_features(others);
-    let task = new_task(&lacking, &mut p.dba, "t");
-    defer(&lacking, &mut p.dba, task, NOW + DAY_MS);
-    assert_eq!(
-        kinds_logged(&p.dba, task).last().map(String::as_str),
-        Some("task.update")
-    );
 }

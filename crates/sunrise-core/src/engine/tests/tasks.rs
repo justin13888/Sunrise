@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn create_task_seals_a_valid_envelope() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let res = e
         .apply(
@@ -82,7 +82,7 @@ fn per_device_seq_is_independent() {
 #[test]
 fn submit_enqueues_outbox_row() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let res = e
         .apply(
@@ -223,7 +223,9 @@ fn a_task_delete_that_wins_lww_replaces_the_whole_row() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb.clone());
     let mut dba = db_root(ROOT);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
     trust(&ea, &mut dba, &eb);
 
@@ -293,7 +295,9 @@ fn a_task_update_that_wins_lww_replaces_a_delete_it_raced() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb.clone());
     let mut dba = db_root(ROOT);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
     trust(&ea, &mut dba, &eb);
 

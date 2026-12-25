@@ -6,7 +6,7 @@ Why this gate exists
 
 `Engine::apply_remote_all` opens one transaction, inserts the op row, and
 checks `tx.changes()`: that is its idempotence gate. Everything below it -- the
-control dispatch into `apply_control_op` (and from there
+control dispatch into `try_control_op` (and from there
 `apply_device_revoke`) and the entity materialization in `lww.rs` -- runs
 inside the same `with_tx`.
 
@@ -27,7 +27,7 @@ gate is what goes red instead (issue #298).
 What it reads
 -------------
 
-`SPANS` below: the bodies of `apply_control_op` and `apply_device_revoke`, and
+`SPANS` below: the bodies of `try_control_op` and `apply_device_revoke`, and
 the whole of `lww.rs`. Comments and the contents of string and char literals
 are blanked first, so prose that names `Err(` is not code that returns one.
 
@@ -60,7 +60,7 @@ What it does not see
 --------------------
 
 A refusal minted *inside* a classified callee, or in a callee reached as a
-tail expression rather than through `?` (`apply_control_op`'s
+tail expression rather than through `?` (`try_control_op`'s
 `DeviceRevoke` arm reaches `apply_device_revoke` that way, which is why that
 function is a span of its own). `materialize_remote` in `lww.rs` tail-returns
 into two such callees that no span reads: `materialize_focus_remote`
@@ -98,7 +98,7 @@ ENGINE = Path("crates/sunrise-core/src/engine")
 
 # (file under ENGINE, function name or None for the whole file).
 SPANS: tuple[tuple[str, str | None], ...] = (
-    ("sync.rs", "apply_control_op"),
+    ("sync.rs", "try_control_op"),
     ("revocation.rs", "apply_device_revoke"),
     ("lww.rs", None),
 )

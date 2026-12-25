@@ -7,7 +7,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::{broadcast, Notify};
 
-use crate::events::SyncStatus;
+use crate::events::{StreamNeedsUpdate, SyncStatus};
 use sunrise_sync::SyncState;
 
 #[derive(Debug)]
@@ -30,6 +30,11 @@ struct SharedState {
     /// Shares left out of a `Subscribe` because one of the account's own
     /// streams has their id, already said once for this driver.
     collisions_reported: HashSet<([u8; 16], [u8; 16])>,
+    /// Streams this session found a newer build's snapshot of, each with the
+    /// identity that shares it (ADR-0083 §4).
+    needs_update: Vec<StreamNeedsUpdate>,
+    /// Whether `Degraded` stands for a gap that is not one of those.
+    other_gaps: bool,
 }
 
 /// A session's catch-up, counted in ops (#459).
@@ -78,6 +83,8 @@ impl SyncShared {
                 last_refusal: None,
                 granted: HashMap::new(),
                 collisions_reported: HashSet::new(),
+                needs_update: Vec::new(),
+                other_gaps: false,
             }),
             sync_tx,
             submit: Notify::new(),
@@ -96,6 +103,8 @@ impl SyncShared {
             last_sync_ms: s.last_sync_ms,
             replay_applied: s.replay.applied,
             replay_remaining: Self::remaining_of(s),
+            needs_update: s.needs_update.clone(),
+            other_gaps: s.other_gaps,
         }
     }
 
@@ -112,9 +121,64 @@ impl SyncShared {
         Some(s.replay.remaining.values().sum())
     }
 
-    /// A fresh session: nothing applied, nothing stated.
+    /// A fresh session: nothing applied, nothing stated, and every gap to be
+    /// asked about again.
     pub(super) fn reset_replay(&self) {
-        self.inner.lock().replay = ReplayLedger::default();
+        let mut s = self.inner.lock();
+        s.replay = ReplayLedger::default();
+        s.needs_update.clear();
+    }
+
+    /// `stream`'s snapshot is a newer build's (ADR-0083 §4). One of the
+    /// account's own latches [`SyncState::Degraded`], as any gap does; one
+    /// `granter` shares does not, since the account's own data is whole.
+    pub(crate) fn mark_needs_update(&self, stream: [u8; 16], granter: Option<[u8; 16]>) {
+        let mut s = self.inner.lock();
+        if granter.is_none() {
+            s.state = SyncState::Degraded;
+        }
+        if !s
+            .needs_update
+            .iter()
+            .any(|n| n.stream_id == stream && n.granter_identity_id == granter)
+        {
+            s.needs_update.push(StreamNeedsUpdate {
+                stream_id: stream,
+                granter_identity_id: granter,
+                name: None,
+            });
+        }
+        let snap = Self::status_of(&s);
+        drop(s);
+        let _ = self.sync_tx.send(snap);
+    }
+
+    /// `(needs_update, other_gaps)`, served to `Core::query(SyncStatus)`
+    /// beside [`Self::status_fields`].
+    pub(crate) fn gap_fields(&self) -> (Vec<StreamNeedsUpdate>, bool) {
+        let s = self.inner.lock();
+        (s.needs_update.clone(), s.other_gaps)
+    }
+
+    /// Whether the account's own `stream` waits only for an update.
+    pub(crate) fn own_needs_update(&self, stream: &[u8; 16]) -> bool {
+        self.inner
+            .lock()
+            .needs_update
+            .iter()
+            .any(|n| n.stream_id == *stream && n.granter_identity_id.is_none())
+    }
+
+    /// Every gap still open is one an update fills.
+    pub(crate) fn clear_other_gaps(&self) {
+        let mut s = self.inner.lock();
+        if !s.other_gaps {
+            return;
+        }
+        s.other_gaps = false;
+        let snap = Self::status_of(&s);
+        drop(s);
+        let _ = self.sync_tx.send(snap);
     }
 
     /// The relay stated that `stream`'s replay will deliver `ops`.
@@ -153,6 +217,9 @@ impl SyncShared {
             return;
         }
         s.state = new;
+        if new != SyncState::Degraded {
+            s.other_gaps = false;
+        }
         let snap = Self::status_of(&s);
         drop(s);
         let _ = self.sync_tx.send(snap);
@@ -169,10 +236,11 @@ impl SyncShared {
     /// servable the state was correctly transient.
     pub(crate) fn mark_degraded(&self) {
         let mut s = self.inner.lock();
-        if s.state == SyncState::Degraded {
+        if s.state == SyncState::Degraded && s.other_gaps {
             return;
         }
         s.state = SyncState::Degraded;
+        s.other_gaps = true;
         let snap = Self::status_of(&s);
         drop(s);
         let _ = self.sync_tx.send(snap);

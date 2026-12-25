@@ -223,7 +223,7 @@ fn concurrent_adds_to_a_set_both_survive() {
     for c in [home, work] {
         p.eb.apply_remote(
             &mut p.dbb,
-            &env_for_kind(&p.dba, c.bytes(), "context.create"),
+            &env_for_kind(&p.dba, c.bytes(), "context.patch"),
         )
         .unwrap();
     }
@@ -263,7 +263,7 @@ fn a_remove_takes_only_the_adds_its_writer_observed() {
     let home = new_context(&p.ea, &mut p.dba, "home");
     p.eb.apply_remote(
         &mut p.dbb,
-        &env_for_kind(&p.dba, home.bytes(), "context.create"),
+        &env_for_kind(&p.dba, home.bytes(), "context.patch"),
     )
     .unwrap();
     let task = shared_task(
@@ -396,7 +396,7 @@ fn concurrent_writes_to_different_map_keys_both_survive() {
 /// whichever order they saw the two in.
 #[test]
 fn a_later_full_state_op_writes_every_field_it_carries() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let task = shared_task(
         &mut p,
         TaskDraft {
@@ -442,7 +442,7 @@ fn a_later_full_state_op_writes_every_field_it_carries() {
 /// last-writer-wins did: the newest op's whole state, sets included.
 #[test]
 fn full_state_ops_alone_reproduce_entity_level_lww() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let home = new_context(&p.ea, &mut p.dba, "home");
     let work = new_context(&p.ea, &mut p.dba, "work");
     for c in [home, work] {
@@ -519,7 +519,7 @@ fn orset_adds(db: &Db, id: EntityRef) -> i64 {
 /// ops wrote it, in any delivery order.
 #[test]
 fn full_state_ops_keep_one_add_per_element() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let home = new_context(&p.ea, &mut p.dba, "home");
     let work = new_context(&p.ea, &mut p.dba, "work");
     for c in [home, work] {
@@ -637,7 +637,7 @@ fn a_generated_occurrence_is_generated_on_every_replica() {
         .dba
         .conn()
         .query_row(
-            "SELECT target_id FROM ops WHERE inner_kind = 'task.create' LIMIT 1",
+            "SELECT target_id FROM ops WHERE inner_kind = 'task.patch' LIMIT 1",
             [],
             |r| r.get(0),
         )
@@ -829,7 +829,7 @@ fn a_restored_context_shows_again_on_its_tasks() {
     let home = new_context(&p.ea, &mut p.dba, "home");
     p.eb.apply_remote(
         &mut p.dbb,
-        &env_for_kind(&p.dba, home.bytes(), "context.create"),
+        &env_for_kind(&p.dba, home.bytes(), "context.patch"),
     )
     .unwrap();
     let task = shared_task(
@@ -845,7 +845,7 @@ fn a_restored_context_shows_again_on_its_tasks() {
         .unwrap();
     p.eb.apply_remote(
         &mut p.dbb,
-        &env_for_kind(&p.dba, home.bytes(), "context.delete"),
+        &env_for_kind(&p.dba, home.bytes(), "context.patch"),
     )
     .unwrap();
     assert!(
@@ -1350,6 +1350,8 @@ proptest! {
             .map(|i| engine_seeded(ROOT, [i + 1; 32], clocks[usize::from(i)].clone()))
             .collect();
         let mut dbs: Vec<Db> = (0..3).map(|_| db_root(ROOT)).collect();
+        // The renames from the command path are an older build's full-state ops.
+        dbs.iter().for_each(write_full_state);
         for (i, e) in devices.iter().enumerate() {
             for (j, other) in devices.iter().enumerate() {
                 if i != j {

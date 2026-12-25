@@ -269,12 +269,11 @@ impl Engine {
         stream.updated_at = now;
         let stream = self.stream_op_form(db, &stream)?;
         let done = in_tx(db, |tx| {
-            let mode = self.write_mode(tx, now_ms)?;
             let mut all: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(members.len() + 1);
             // The tombstone first, so the command's own result is its op.
             all.push((InnerOp::StreamDelete(stream.clone()), META_STREAM));
             for w in &tasks {
-                all.extend(w.op_in(self, tx, mode)?);
+                all.extend(w.op_in(self, tx)?);
             }
             all.extend(members.iter().cloned());
             Ok(self.append_and_fold_group(tx, all, now_ms)?)

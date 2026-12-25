@@ -60,7 +60,11 @@ fn lww_earlier_remote_update_loses_to_later_local() {
     assert!(matches!(ev, Some(DomainEvent::Updated(_))));
     assert_eq!(read_task_t(&eb, &dbb, res.entity).title, "B-late");
     // The losing op is still recorded in the op log.
-    assert_eq!(op_count(&dbb), 3, "create + local update + remote update");
+    assert_eq!(
+        op_count(&dbb),
+        4,
+        "create + B's requirement of core.field_ops + local update + remote update"
+    );
 }
 
 /// **A remote write that loses LWW keeps its op row, and the cursor counts it.**
@@ -477,28 +481,26 @@ fn a_two_op_command_stamps_each_row_with_its_own_ops_stamp() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb.clone());
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let (rid, occ) = seed_routine(&ea, &mut dba);
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.create"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
     eb.apply_remote(&mut dbb, &create_env_for(&dba, occ[0].0.bytes()))
         .unwrap();
 
     set_clock(&ca, (occ[0].1 + 3_600_000).cast_unsigned());
     set_clock(&cb, (occ[0].1 + 3_600_000).cast_unsigned());
-    // One command, two ops: a task.update and the routine.update carrying
+    // One command, two ops: a task.patch and the routine.patch carrying
     // the streak advance.
     ea.apply(&mut dba, Command::CompleteTask(occ[0].0)).unwrap();
     eb.apply_remote(
         &mut dbb,
-        &env_for_kind(&dba, occ[0].0.bytes(), "task.update"),
+        &env_for_kind(&dba, occ[0].0.bytes(), "task.patch"),
     )
     .unwrap();
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.update"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
 
     assert_eq!(
@@ -522,9 +524,9 @@ fn skipping_an_occurrence_stamps_the_task_row_with_the_task_ops_stamp() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca);
     let eb = engine_seeded(ROOT, [2u8; 32], cb);
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let (rid, occ) = seed_routine(&ea, &mut dba);

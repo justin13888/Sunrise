@@ -220,7 +220,10 @@ fn the_first_vault_write_requires_the_feature_and_creates_the_singleton() {
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(required, [PREFERENCES_FEATURE]);
+    assert_eq!(
+        required,
+        [crate::feature::FIELD_OPS_FEATURE, PREFERENCES_FEATURE]
+    );
 
     let ops = patches_of(&e, &db);
     assert_eq!(ops.len(), 2);

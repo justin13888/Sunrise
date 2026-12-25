@@ -576,28 +576,24 @@ fully apply, is **parked**. The reasons are:
 
 - an unknown op kind
 - an unknown field-op kind
-- a decode failure at a newer schema
+- an op of a newer schema this build cannot read: its payload does not decode,
+  its `Patch` is ill-typed here, or it is a control op refused for what it holds
+  ([ADR-0083](../11-adr/0083-one-write-format.md) §3)
+- an inner op nested deeper than `MAX_DOC_DEPTH` (§2.1)
 - a fingerprint mismatch
-- a decode failure at a known version whose fingerprint matches. That is a
-  writer bug; it is parked all the same, because the invariant does not exempt
-  bugs, and it is logged at `error` (ADR-0045 §4)
+
+A decode failure at this build's own schema or an older one is refused as
+corruption: no update would read it either.
 
 A parked op is stored in `ops` with a parked marker and no TTL. It advances the
 `(stream, device)` cursor, so the relay does not re-send it forever. It is not
 loss evidence and does not trigger a resync. After an upgrade it is replayed
 through the full apply path, in `(hlc, device_id, seq)` order.
 
-Only envelope-level failures are corruption: a bad magic, non-canonical CBOR, a
-failed signature, or a failed AEAD tag. *Today:* the first reason parks
-([#320](https://github.com/justin13888/Sunrise/issues/320)): `parked_ops`
-marks the op, `Engine::replay_parked_ops` retries it from `Core::open`, and
-`crates/sunrise-core/src/sync_driver.rs#is_corruption` never sees it. A
-fingerprint mismatch parks too
-([#438](https://github.com/justin13888/Sunrise/issues/438)), under reason
-`schema_fp_mismatch`, and so does an inner op nested deeper than
-`MAX_DOC_DEPTH` (§2.1), under reason `too_deep`. The others do not exist yet. A field-op kind arrives
-with ADR-0044, and until then every other inner decode failure is still
-`RemoteOpInvalid` and dropped as corruption.
+`parked_ops` marks the op with its reason (`unknown_kind`, `newer_schema`,
+`too_deep` or `schema_fp_mismatch`), `Engine::replay_parked_ops` retries it from
+`Core::open`, and `crates/sunrise-core/src/sync_driver.rs#is_corruption` never
+sees it.
 
 ### 7.3 Unknown map keys round-trip unchanged, at every level
 

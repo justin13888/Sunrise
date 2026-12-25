@@ -27,7 +27,8 @@
 //!   account's devices or Stream keys. The same keys open the replica's log
 //!   when it is rebuilt (`Engine::rebuild_if_stale_with`).
 //! - An op this build parks (a field-op kind it cannot merge, a schema
-//!   fingerprint it disagrees with) is not applied and not logged, so a
+//!   fingerprint it disagrees with, a newer schema's `Patch` it cannot read)
+//!   is not applied and not logged, so a
 //!   later build that reads it applies it when it arrives again.
 
 use super::chain::{check_covered, check_links};
@@ -35,7 +36,7 @@ use super::groups::{event_of, Folded};
 use super::lww::{remap_legacy_inbox, LwwStamp};
 use super::merge::{check_patch, PatchProblem};
 use super::oplog::{remote_op_id, upsert_sync_cursor};
-use super::park::schema_fp_mismatch;
+use super::park::{newer_schema, schema_fp_mismatch};
 use super::snapshot::in_tx;
 use super::sync::oplog_to_sqlite;
 use super::{Engine, EngineError, LogKeys, ShareKeys};
@@ -84,6 +85,9 @@ impl Engine {
             match check_patch(p) {
                 Ok(_) => {}
                 Err(PatchProblem::Park(_)) => return Ok(ReplicaApply::Skipped),
+                Err(PatchProblem::Invalid(_)) if newer_schema(env) => {
+                    return Ok(ReplicaApply::Skipped)
+                }
                 Err(PatchProblem::Invalid(why)) => {
                     return Err(EngineError::RemoteOpInvalid(format!("patch: {why}")));
                 }

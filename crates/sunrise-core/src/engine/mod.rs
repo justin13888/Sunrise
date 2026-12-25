@@ -184,6 +184,11 @@ pub enum EngineError {
     /// Invalid state transition or policy violation.
     #[error("invalid: {0}")]
     Invalid(String),
+    /// A stream snapshot a newer build wrote holds what this build cannot
+    /// read, so all of it was refused (ADR-0083 §4). Updating Sunrise reads
+    /// it.
+    #[error("a newer version of Sunrise wrote this stream's snapshot ({0})")]
+    NewerBuild(&'static str),
     /// A remote op envelope was malformed, failed verification, or failed to
     /// decrypt (bad magic / signature / AEAD / non-canonical inner CBOR).
     ///

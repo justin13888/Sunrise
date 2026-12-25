@@ -660,11 +660,11 @@ fn compaction_keeps_parked_append_only_and_unsent_ops() {
     assert_eq!(
         kinds(&dbb, &INBOX),
         [
-            "task.create",
+            "task.patch",
             "focus.start",
             "unknown",
-            "task.create",
-            "task.create",
+            "task.patch",
+            "task.patch",
             "stream.digest",
             "stream.digest"
         ]
@@ -733,7 +733,7 @@ fn a_defer_is_compacted_like_any_other_task_edit() {
             .into_iter()
             .filter(|k| k != "stream.digest")
             .collect::<Vec<_>>(),
-        ["task.update"],
+        ["task.patch"],
         "only A's tip is left of its task ops"
     );
     assert_eq!(projection(&dba), before);

@@ -1,7 +1,9 @@
 //! `sync` and `rebuild`: the vault's plumbing.
 
 use sunrise_cli::i18n::strings;
+use sunrise_client_core::sync_status::status_badge;
 use sunrise_core::Core;
+use sunrise_id::{EntityKind, EntityRef};
 
 use super::CmdResult;
 
@@ -69,15 +71,35 @@ pub(super) async fn sync(ctx: &super::Ctx<'_>, rest: &[String]) -> CmdResult {
     watch_loop(core, rounds).await
 }
 
-/// The badge for this vault's sync state, as the client layer reads it
-/// ([`sunrise_client_core::sync_status::sync_badge`]).
-async fn badge(core: &Core) -> CmdResult<sunrise_client_core::sync_status::SyncBadge> {
+/// This vault's sync status now, which the client layer reads as a badge
+/// ([`status_badge`]).
+async fn sync_status(core: &Core) -> CmdResult<sunrise_core::SyncStatus> {
     match core.query(sunrise_core::Query::SyncStatus).await? {
-        sunrise_core::QueryResult::SyncStatus(s) => Ok(
-            sunrise_client_core::sync_status::sync_badge(s.state, s.outbox_pending),
-        ),
+        sunrise_core::QueryResult::SyncStatus(s) => Ok(s),
         _ => Err(strings::general::unexpected_result().into()),
     }
+}
+
+/// What to call a stream that needs an update: its name here, or what it is.
+fn stream_label(stream: &sunrise_core::StreamNeedsUpdate) -> String {
+    if stream.granter_identity_id.is_none() && stream.stream_id == sunrise_domain::META_DOMAIN_BYTES
+    {
+        return strings::sync::account_records();
+    }
+    stream
+        .name
+        .clone()
+        .unwrap_or_else(|| EntityRef::new(EntityKind::Stream, stream.stream_id).to_str())
+}
+
+/// One line per stream whose changes wait for an update of Sunrise
+/// (ADR-0083 §4).
+fn update_lines(status: &sunrise_core::SyncStatus) -> Vec<String> {
+    status
+        .needs_update
+        .iter()
+        .map(|s| strings::sync::needs_update(&stream_label(s)))
+        .collect()
 }
 
 /// The badge kind as a stable code.
@@ -90,24 +112,42 @@ const fn badge_code(kind: sunrise_client_core::sync_status::SyncBadgeKind) -> &'
         K::CatchingUp => "catching_up",
         K::Offline => "offline",
         K::ChangesMissing => "changes_missing",
+        K::UpdateNeeded => "update_needed",
         K::Stopped => "stopped",
     }
 }
 
-/// `sync status` — this vault's sync badge and outbox depth, offline or not.
+/// `sync status` — this vault's sync badge and outbox depth, offline or not,
+/// and the streams that need an update of Sunrise.
 async fn status(ctx: &super::Ctx<'_>) -> CmdResult {
-    let b = badge(ctx.core).await?;
+    let status = sync_status(ctx.core).await?;
+    let b = status_badge(&status);
     if ctx.json {
+        let needs_update: Vec<_> = status
+            .needs_update
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "stream": EntityRef::new(EntityKind::Stream, s.stream_id).to_str(),
+                    "name": s.name,
+                    "shared": s.granter_identity_id.is_some(),
+                })
+            })
+            .collect();
         sunrise_cli::json::print(&serde_json::json!({
             "badge": badge_code(b.kind),
             "pending": b.pending,
             "known_incomplete": b.known_incomplete,
+            "needs_update": needs_update,
         }));
     } else {
         println!(
             "{}",
             strings::sync::status(badge_code(b.kind), i64::from(b.pending))
         );
+        for line in update_lines(&status) {
+            println!("{line}");
+        }
     }
     Ok(())
 }
@@ -141,8 +181,16 @@ async fn watch_loop(core: &Core, rounds: Option<u32>) -> CmdResult {
                 Ok(Ok(())) => Round::Live,
                 // The badge says what kind of not-live it is: offline
                 // retries on its own, stopped and changes-missing do not.
-                Ok(Err(_)) => Round::Failed(match badge(core).await {
-                    Ok(b) => strings::sync::not_live(badge_code(b.kind), i64::from(b.pending)),
+                Ok(Err(_)) => Round::Failed(match sync_status(core).await {
+                    Ok(s) => {
+                        let b = status_badge(&s);
+                        let mut reason = vec![strings::sync::not_live(
+                            badge_code(b.kind),
+                            i64::from(b.pending),
+                        )];
+                        reason.extend(update_lines(&s));
+                        reason.join("; ")
+                    }
                     Err(e) => e.to_string(),
                 }),
                 Err(e) => Round::Failed(e.to_string()),
@@ -188,6 +236,10 @@ async fn once(core: &Core) -> CmdResult {
     match waited {
         Ok(()) => {
             println!("{}", strings::sync::live());
+            // A shared stream's does not hold the account's own sync back.
+            for line in update_lines(&sync_status(core).await?) {
+                println!("{line}");
+            }
             Ok(())
         }
         Err(last) => Err(not_caught_up(&last, core.sync_last_refusal()).into()),
@@ -203,8 +255,13 @@ async fn once(core: &Core) -> CmdResult {
 pub(super) fn not_caught_up(last: &sunrise_core::SyncStatus, refusal: Option<&str>) -> String {
     let seconds = i64::try_from(DEADLINE_MS / 1000).unwrap_or(i64::MAX);
     if sunrise_client_core::sync::ends_the_wait(last.state) {
-        let b = sunrise_client_core::sync_status::sync_badge(last.state, last.outbox_pending);
-        strings::sync::ended(badge_code(b.kind), i64::from(b.pending))
+        let b = status_badge(last);
+        let mut out = vec![strings::sync::ended(
+            badge_code(b.kind),
+            i64::from(b.pending),
+        )];
+        out.extend(update_lines(last));
+        out.join("\n")
     } else if let Some(code) = refusal {
         strings::sync::refused(code, seconds)
     } else {
@@ -225,6 +282,8 @@ mod tests {
             last_sync_ms: None,
             replay_applied: 0,
             replay_remaining: None,
+            needs_update: Vec::new(),
+            other_gaps: false,
         }
     }
 
@@ -251,6 +310,34 @@ mod tests {
                 "{state:?}"
             );
         }
+    }
+
+    /// A wait ended by a newer build's snapshot names each stream an update
+    /// brings the changes of (ADR-0083 §4).
+    #[test]
+    fn a_stream_that_needs_an_update_is_named() {
+        let stream =
+            |id, granter_identity_id, name: Option<&str>| sunrise_core::StreamNeedsUpdate {
+                stream_id: id,
+                granter_identity_id,
+                name: name.map(str::to_owned),
+            };
+        let mut last = status(SyncState::Degraded, 0);
+        last.needs_update = vec![
+            stream([1; 16], None, Some("Garden")),
+            stream(sunrise_domain::META_DOMAIN_BYTES, None, None),
+            stream([2; 16], Some([9; 16]), None),
+        ];
+        let unnamed = EntityRef::new(EntityKind::Stream, [2; 16]).to_str();
+        assert_eq!(
+            not_caught_up(&last, None),
+            format!(
+                "sync: update_needed, so the outbox cannot drain; 0 changes waiting\n\
+                 sync: update Sunrise to receive changes to Garden, which a newer version wrote\n\
+                 sync: update Sunrise to receive changes to your account's records, which a newer version wrote\n\
+                 sync: update Sunrise to receive changes to {unnamed}, which a newer version wrote"
+            )
+        );
     }
 
     /// A wait that ran out its deadline after the relay refused the session

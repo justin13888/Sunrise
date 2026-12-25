@@ -25,43 +25,32 @@
 //!
 //! # How a conflict is settled
 //!
-//! A write that descends from every member of a field's set clears it. In a
-//! vault that requires `core.field_ops` both commands write that: one `Patch`
-//! of the field, whose parents are all the entity's heads (§4), and which
-//! settles that field alone.
-//!
-//! Until the vault requires the feature, commands write full-state ops
-//! (clarification D9), and so do both commands here (D11): the op is the
-//! entity as it projects, with the one field set, stamped after every version
-//! this device has applied. It becomes the entity's legacy floor, so every
-//! write below it leaves its antichain (D4), on every replica that applies
-//! it. That settles every field of the entity at once, on the values this
-//! device shows, which is what any edit in that mode already does.
+//! A write that descends from every member of a field's set clears it. Both
+//! commands write that: one `Patch` of the field, whose parents are all the
+//! entity's heads (§4), and which settles that field alone.
 //!
 //! [`Command::ResolveConflict`]: crate::Command::ResolveConflict
 //! [`Command::Restore`]: crate::Command::Restore
 
-use super::ids::{domain_bytes, home_of, ms_to_ts};
+use super::ids::domain_bytes;
 use super::merge::Stamp;
 use super::merge::{
-    check_register_set, class_of, kept_registers, legacy_floor, projected, set_field,
-    unmerged_heads, Member, GENERATED,
+    check_register_set, class_of, kept_registers, legacy_floor, projected, unmerged_heads, Member,
+    GENERATED,
 };
 use super::snapshot::in_tx;
 use super::stream::rooted_streams;
 use super::task::resolved_dependencies;
-use super::write::{PatchBuilder, WriteMode};
+use super::write::PatchBuilder;
 use super::{Engine, EngineError, META_STREAM};
 use crate::commands::CommandResult;
 use crate::conflicts::{
     ConflictClass, ConflictWrite, DeletedEdit, EntityConflict, VersionRef, WriteOrigin,
 };
-use crate::inner_op::InnerOp;
 use crate::queries::QueryResult;
 use ciborium::value::Value;
 use rusqlite::{params, Transaction};
 use sunrise_cbor::CborValue;
-use sunrise_domain::{Block, Context, Routine, Stream, Task};
 use sunrise_id::registry::Conflict;
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
@@ -269,50 +258,8 @@ fn cycle_conflicts(
     Ok(out)
 }
 
-/// The full-state update op of `kind` carrying `value`, and the stream it
-/// is sealed in: the entity's own stream for a task or block, the meta
-/// stream otherwise.
-fn full_state_update(
-    kind: EntityKind,
-    value: &Value,
-    field: &str,
-) -> Result<(InnerOp, [u8; 16]), EngineError> {
-    let unfit = |_| EngineError::Invalid(format!("`{field}` cannot hold that value"));
-    Ok(match kind {
-        EntityKind::Task => {
-            let t: Task = value.deserialized().map_err(unfit)?;
-            home_of(t.stream_id)?;
-            let stream = domain_bytes(t.stream_id);
-            (InnerOp::TaskUpdate(t), stream)
-        }
-        EntityKind::Stream => {
-            let s: Stream = value.deserialized().map_err(unfit)?;
-            (InnerOp::StreamUpdate(s), META_STREAM)
-        }
-        EntityKind::Context => {
-            let c: Context = value.deserialized().map_err(unfit)?;
-            (InnerOp::ContextUpdate(c), META_STREAM)
-        }
-        EntityKind::Routine => {
-            let r: Routine = value.deserialized().map_err(unfit)?;
-            (InnerOp::RoutineUpdate(Box::new(r)), META_STREAM)
-        }
-        EntityKind::Block => {
-            let b: Block = value.deserialized().map_err(unfit)?;
-            let stream = domain_bytes(b.stream_id);
-            (InnerOp::BlockUpdate(Box::new(b)), stream)
-        }
-        other => {
-            return Err(EngineError::Invalid(format!(
-                "a {} is not restored or resolved",
-                other.tag()
-            )))
-        }
-    })
-}
-
 impl Engine {
-    /// ADR-0065 §4's settle, in a field-ops vault: one `Patch` setting
+    /// ADR-0065 §4's settle: one `Patch` setting
     /// `field` to `value`, whose parents are every head of `entity`, so it
     /// descends from every write the field's unresolved set holds and clears
     /// it on every replica that applies it. A restore is the same `Patch` of
@@ -401,8 +348,8 @@ impl Engine {
         self.settle(db, entity, "deleted", Value::Bool(false), Settle::Restore)
     }
 
-    /// Write `value` to `field` of `entity` as a full-state op of the entity
-    /// as it projects (the module docs, §How a conflict is settled).
+    /// Write `value` to `field` of `entity` as one `Patch` over every head
+    /// (the module docs, §How a conflict is settled).
     fn settle(
         &self,
         db: &mut Db,
@@ -426,7 +373,7 @@ impl Engine {
         }
         let now_ms = self.clock.now_ms();
         in_tx(db, |tx| {
-            let Some(Value::Map(mut entries)) = projected(tx, entity)? else {
+            let Some(Value::Map(entries)) = projected(tx, entity)? else {
                 return Err(EngineError::NotFound(format!("{} {entity}", kind.tag())));
             };
             let deleted = entries
@@ -435,20 +382,7 @@ impl Engine {
             if how == Settle::Restore && !deleted {
                 return Err(EngineError::Invalid(format!("{entity} is not deleted")));
             }
-            if self.write_mode(tx, now_ms)? == WriteMode::Patch {
-                return self.settle_with_patch(tx, entity, field, value, now_ms);
-            }
-            set_field(kind, &mut entries, field, value);
-            let now = Value::serialized(&ms_to_ts(i64::try_from(now_ms).unwrap_or(i64::MAX)))
-                .map_err(|e| EngineError::Cbor(e.to_string()))?;
-            set_field(kind, &mut entries, "updated_at", now);
-            let (op, stream) = full_state_update(kind, &Value::Map(entries), field)?;
-            let state = match &op {
-                InnerOp::TaskUpdate(t) => Some(t.state.clone()),
-                _ => None,
-            };
-            let done = self.append_and_fold(tx, &op, &stream, now_ms)?;
-            Ok(CommandResult::new(entity, state, done.op_id, done.seq))
+            self.settle_with_patch(tx, entity, field, value, now_ms)
         })
     }
 }

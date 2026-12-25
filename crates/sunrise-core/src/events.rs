@@ -50,6 +50,30 @@ pub struct SyncStatus {
     /// show, only [`Self::replay_applied`].
     #[serde(default)]
     pub replay_remaining: Option<u64>,
+    /// Streams this session could not catch up because a newer build of
+    /// Sunrise wrote their snapshot (ADR-0083 §4). Updating brings their
+    /// changes. Emptied when a session starts, which asks again.
+    #[serde(default)]
+    pub needs_update: Vec<StreamNeedsUpdate>,
+    /// Whether [`SyncState::Degraded`] stands for a gap besides the ones in
+    /// [`Self::needs_update`], which no update fills.
+    #[serde(default)]
+    pub other_gaps: bool,
+}
+
+/// A stream whose snapshot a newer build wrote, so this build cannot catch it
+/// up ([`SyncStatus::needs_update`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamNeedsUpdate {
+    /// The stream.
+    pub stream_id: [u8; 16],
+    /// The identity that shares it with this account, or `None` for one of
+    /// the account's own.
+    pub granter_identity_id: Option<[u8; 16]>,
+    /// Its name. `Core::query` reads it from the vault; the status broadcast
+    /// leaves it `None`. Also `None` for the account's own records (the
+    /// vault-meta stream) and for a stream this device has not received.
+    pub name: Option<String>,
 }
 
 /// How one attachment's bytes stand on **this** device.

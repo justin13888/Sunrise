@@ -1,8 +1,9 @@
 //! Parked ops: the remote ops this build keeps without applying them.
 //!
 //! An op that verified and opened but that this build cannot read, because
-//! its inner kind is unknown here or its schema fingerprint disagrees with
-//! this build's registry (ADR-0045 §3, §4), goes into `ops` under
+//! its inner kind is unknown here, its schema fingerprint disagrees with this
+//! build's registry, or a newer schema wrote what it holds (ADR-0045 §3, §4),
+//! goes into `ops` under
 //! [`PARKED_KIND`] with a `parked_ops` marker, and is retried through the
 //! apply path when a build with a different `DOC_SCHEMA_V` opens the vault.
 //! Everything that writes, re-reasons or replays a marker is here; deciding
@@ -54,6 +55,18 @@ const fn storage_class(e: &EngineError) -> &'static str {
 /// mismatches: there is nothing here to compare it with.
 pub(super) fn schema_fp_mismatch(env: &sunrise_crypto::OpEnvelope) -> bool {
     doc_schema_fp_prefix(env.doc_schema_v).is_some_and(|want| env.schema_fp != Some(want))
+}
+
+/// The `(stream_id, epoch)` pairs a control op brought keys for, whose parked
+/// ops can now be drained.
+pub(super) type LearnedKeys = Vec<([u8; 16], u32)>;
+
+/// Whether `env` was written at a document schema newer than this build's. An
+/// op of one that this build cannot read is parked; one of this build's own
+/// schema or an older one is refused, because no update would read it
+/// (ADR-0083 §3).
+pub(super) const fn newer_schema(env: &sunrise_crypto::OpEnvelope) -> bool {
+    env.doc_schema_v > DOC_SCHEMA_V as u32
 }
 
 /// The variant name an inner op's bytes are tagged with, read without
@@ -111,8 +124,7 @@ impl Engine {
         )
     }
 
-    /// [`Self::park_op`] for any first-delivery reason: an unknown kind, or a
-    /// schema-fingerprint mismatch (ADR-0045 §3).
+    /// [`Self::park_op`] for any first-delivery reason.
     ///
     /// A re-delivery of an op that is already parked, with the same bytes,
     /// writes no new row, and replaces the row's reason with `reason`: it is

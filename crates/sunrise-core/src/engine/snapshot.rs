@@ -68,7 +68,7 @@ use sunrise_storage::{Db, DbError};
 use super::chain::{fold_chain, frontier, held_op_hash, root_at, settle_below_floor};
 use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Floor};
 use super::groups::event_of;
-use super::merge::{dump_stream_state, join_stream_state, to_sql};
+use super::merge::{dump_stream_state, join_stream_state, refuse_newer_doc_state, to_sql};
 use super::oplog::upsert_sync_cursor;
 use super::{Engine, EngineError, LogKeys, ShareKeys};
 use crate::bytes::hex_short;
@@ -222,6 +222,12 @@ fn parse(record: &[u8]) -> Result<Record, EngineError> {
     let magic = decode_prefix(record).map_err(|_| invalid("bad magic"))?;
     if magic.kind != MagicKind::Snapshot {
         return Err(invalid("not a snapshot record"));
+    }
+    // Said before the signature is checked, because a newer format may sign
+    // differently. A relay that forges the version buys only the message that
+    // an update is needed (ADR-0083 §4).
+    if magic.version > SNAPSHOT_FORMAT_V {
+        return Err(EngineError::NewerBuild("record format"));
     }
     if magic.version != SNAPSHOT_FORMAT_V {
         return Err(invalid("unknown format version"));
@@ -587,6 +593,8 @@ impl Engine {
     /// # Errors
     /// [`EngineError::Invalid`] for a record that is malformed, forged, from a
     /// revoked writer, or of a history that disagrees with this replica's;
+    /// [`EngineError::NewerBuild`] for one a newer build wrote that this build
+    /// cannot read, of which nothing was applied;
     /// [`EngineError::UnknownDevice`] when a carried op's writer has no cert
     /// here yet, in which case no floor rose and the record can be applied
     /// again; an error a carried op met on the receive path; storage failures.
@@ -616,6 +624,8 @@ impl Engine {
         if !in_tx(db, |tx| adds(tx, &rec, now_ms))? {
             return Ok((SnapshotApplied::Covered, Vec::new()));
         }
+        // Before any op it carries is applied: a record is refused whole.
+        refuse_newer_doc_state(&doc_state)?;
         if let Some(max) = rec.entries.iter().map(|e| e.floor.hlc).max() {
             self.hlc
                 .observe(max)
@@ -756,6 +766,8 @@ impl Engine {
             return Ok(None);
         };
         let (doc_state, retained) = rec.open_body(std::slice::from_ref(key))?;
+        // As in `apply_snapshot`, before the caller applies any op it carries.
+        refuse_newer_doc_state(&doc_state)?;
         Ok(Some(SharedSnapshot {
             rec,
             doc_state,
@@ -912,6 +924,46 @@ fn store(
 /// so it is held to: every input yields a record or [`EngineError::Invalid`],
 /// and nothing panics.
 #[cfg(test)]
+impl Engine {
+    /// `record`, one this engine wrote, with its `doc_state` changed by
+    /// `change`, sealed and signed again: what a build that writes another
+    /// `doc_state` would have published.
+    pub(crate) fn resealed_snapshot(
+        &self,
+        record: &[u8],
+        change: impl FnOnce(&mut Vec<(Value, Value)>),
+    ) -> Vec<u8> {
+        let rec = parse(record).unwrap();
+        let keys = self.keychain.stream_keys_at(&rec.stream_id, rec.epoch);
+        let (mut doc, retained) = rec.open_body(&keys).unwrap();
+        change(doc.as_map_mut().unwrap());
+        let body = encode(&Value::Map(vec![
+            (key(1), doc),
+            (
+                key(2),
+                Value::Array(retained.into_iter().map(Value::Bytes).collect()),
+            ),
+        ]))
+        .unwrap();
+        let mut fields = rec.through(8);
+        let aad = bound(AAD_CONTEXT, &fields).unwrap();
+        let sealed = keys
+            .iter()
+            .find(|k| aead_open_xchacha(&body_key(k), &rec.nonce, &rec.body, &aad).is_ok())
+            .map(|k| aead_seal_xchacha(&body_key(k), &rec.nonce, &body, &aad).unwrap())
+            .unwrap();
+        fields.push((key(9), Value::Bytes(sealed)));
+        let sig = self
+            .keychain
+            .sign_device(&bound(SIG_CONTEXT, &fields).unwrap());
+        fields.push((key(10), Value::Bytes(sig.to_vec())));
+        let mut out = prefix().to_vec();
+        out.extend_from_slice(&encode(&Value::Map(fields)).unwrap());
+        out
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
@@ -949,6 +1001,23 @@ mod tests {
         let mut out = prefix().to_vec();
         out.extend_from_slice(&encode(&Value::Map(fields)).unwrap());
         out
+    }
+
+    /// The outer format's version decides who can read a record: a greater one
+    /// is a newer build's, and an update reads it; a lesser one never was.
+    #[test]
+    fn only_a_greater_format_version_is_a_newer_builds() {
+        let at = |v| {
+            let mut out = record(fields());
+            write_prefix(&mut out, MagicKind::Snapshot, v);
+            parse(&out)
+        };
+        assert!(at(SNAPSHOT_FORMAT_V).is_ok());
+        assert!(matches!(
+            at(SNAPSHOT_FORMAT_V + 1),
+            Err(EngineError::NewerBuild(_))
+        ));
+        assert!(is_invalid(&at(SNAPSHOT_FORMAT_V - 1)));
     }
 
     fn is_invalid<T>(r: &Result<T, EngineError>) -> bool {
@@ -1012,7 +1081,10 @@ mod tests {
             } else {
                 input[i] = byte;
                 let r = parse(&input);
-                prop_assert!(r.is_ok() || is_invalid(&r));
+                // The version is in the magic prefix; a greater one is a newer
+                // build's (ADR-0083 §4).
+                let newer = i < MAGIC_LEN && matches!(r, Err(EngineError::NewerBuild(_)));
+                prop_assert!(r.is_ok() || newer || is_invalid(&r));
             }
         }
     }

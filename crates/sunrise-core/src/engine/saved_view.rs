@@ -10,9 +10,7 @@
 //! heads as this device has applied them (ADR-0065 §2). An edit of the name
 //! on one device and of the filter on another are two writes to two
 //! registers, and both survive; two concurrent writes of one field are a
-//! conflict the registers keep (§3, §4). Like Preferences, it is outside
-//! ADR-0065 D9's full-state rule: no build has a full-state op that could
-//! overwrite it whole.
+//! conflict the registers keep (§3, §4).
 //!
 //! # The gate
 //!

@@ -247,6 +247,39 @@ pub struct SyncSnapshot {
     pub peer_devices: u32,
     /// Last successful sync (epoch ms).
     pub last_sync_ms: Option<u64>,
+    /// Streams whose changes only an update of this app brings (ADR-0083 §4).
+    #[uniffi(default = [])]
+    pub needs_update: Vec<StreamNeedsUpdate>,
+    /// Whether the session also misses changes no update brings.
+    #[uniffi(default = false)]
+    pub other_gaps: bool,
+}
+
+/// A stream whose snapshot a newer build wrote, so this build cannot read it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StreamNeedsUpdate {
+    /// The stream, `str_…`.
+    pub stream: EntityRef,
+    /// Its name, or `None` where this device has none for it.
+    pub name: Option<String>,
+    /// The identity that shares it with this account (hex), or `None` for one
+    /// of the account's own.
+    pub granter_identity_id: Option<String>,
+    /// Whether it is the account's own records (the vault-meta stream) rather
+    /// than a Stream anyone named.
+    pub is_account_records: bool,
+}
+
+impl From<&sunrise_core::StreamNeedsUpdate> for StreamNeedsUpdate {
+    fn from(s: &sunrise_core::StreamNeedsUpdate) -> Self {
+        Self {
+            stream: EntityRef::new(EntityKind::Stream, s.stream_id),
+            name: s.name.clone(),
+            granter_identity_id: s.granter_identity_id.as_ref().map(hex16),
+            is_account_records: s.granter_identity_id.is_none()
+                && s.stream_id == sunrise_domain::META_DOMAIN_BYTES,
+        }
+    }
 }
 
 impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
@@ -256,18 +289,20 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
             outbox_pending,
             peer_devices,
             last_sync_ms,
-            // Not carried: a field on this record would change its generated
-            // initializer, and the seam changes additively only. A restore
-            // reads the replay's progress through `ReplayListener` instead
-            // (`recovery.rs`).
+            // Not carried: a restore reads the replay's progress through
+            // `ReplayListener` instead (`recovery.rs`).
             replay_applied: _,
             replay_remaining: _,
+            needs_update,
+            other_gaps,
         } = s;
         Self {
             state: *state,
             outbox_pending: *outbox_pending,
             peer_devices: *peer_devices,
             last_sync_ms: *last_sync_ms,
+            needs_update: needs_update.iter().map(Into::into).collect(),
+            other_gaps: *other_gaps,
         }
     }
 }
@@ -275,7 +310,8 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
 /// How many ops are parked under one reason (ADR-0045 §4, "Visibility").
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ParkedReasonCount {
-    /// The stored reason, e.g. `unknown_kind` (a newer device wrote a kind
+    /// The stored reason, e.g. `newer_schema` (a newer device wrote an op this
+    /// build cannot read), `unknown_kind` (a newer device wrote a kind
     /// this build does not know) or `replay_refused`. A string, not an enum:
     /// a vault opened by an older build than the one that parked into it can
     /// hold a reason this build has no name for, and the count still counts.

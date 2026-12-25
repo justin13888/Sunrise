@@ -371,9 +371,6 @@ that already exist:
   the user edited in any field keeps every field as it is. A propagation is
   written as a generated `Patch` of the fields it changes, so it yields to a
   concurrent user edit and leaves the occurrence untouched for the next one.
-  In a vault that still writes full-state ops (ADR-0065 D9) a propagation is a
-  full-state `task.update`, which the fold reads as a user's write: an
-  occurrence is reached once there, and is touched after.
 - The fields it writes are the template's (`title`, `body`, `stream_id`,
   `contexts`, `priority`, `energy`, `estimated_duration_s`) and the
   constraint list, and it re-evaluates the hard-constraint flag.
