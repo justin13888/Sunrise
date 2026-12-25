@@ -320,9 +320,10 @@ shape, and each gap is tracked:
   `Query::Lateness`, search and saved views; the order of the three times is
   `CommandResult::ordering_warnings`. `DeferTaskTo` writes the `SunriseTime`
   it is given, of any kind (`crates/sunrise-core/src/engine/task.rs#defer_task`,
-  [ADR-0066](../11-adr/0066-times-survive-travel.md) §4); `DeferTask` is kept
-  beside it for the callers that send epoch milliseconds, the CLI and the
-  UniFFI command, and still writes an `Instant`. The triage queue is
+  [ADR-0066](../11-adr/0066-times-survive-travel.md) §4), and is the only defer
+  command: a client takes the value from the seam's `defer_time_value` or
+  `snooze_time_value`, which move the day and keep the kind and the time. The
+  triage queue is
   `Query::Triage` and its actions `Command::Triage`
   (`crates/sunrise-core/src/engine/triage.rs`, `DOC_SCHEMA_V` 21,
   [#335](https://github.com/justin13888/Sunrise/issues/335)); the queue leaves

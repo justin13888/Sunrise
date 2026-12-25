@@ -12,12 +12,20 @@ final class CaptureModel {
     }
 
     private(set) var preview: CapturePreview?
+    /// The line ``preview`` is of, which lags ``text`` by the debounce.
+    private var previewed: String?
+
+    /// Why the last line was not saved, said beside the field that has it
+    /// back. Until the next line is sent.
+    private(set) var failure: String?
 
     /// Whether the line is worth committing. An empty title is rejected by the
     /// core's own validation, so the button is disabled rather than the error
-    /// shown.
+    /// shown. A line not parsed yet counts as worth it: it is parsed when it is
+    /// sent.
     var canCommit: Bool {
-        !(preview?.draft.title.trimmed.isEmpty ?? true)
+        guard previewed == text, let preview else { return !text.trimmed.isEmpty }
+        return !preview.draft.title.trimmed.isEmpty
     }
 
     /// Tokens the parser could not apply. Their text is still in the title, so
@@ -33,19 +41,44 @@ final class CaptureModel {
         self.debounce = debounce
     }
 
-    /// Take the parsed draft and clear the field.
-    func takeDraft() -> TaskDraftIn? {
-        guard let draft = preview?.draft, !draft.title.trimmed.isEmpty else { return nil }
-        pending?.cancel()
-        text = ""
-        preview = nil
-        return draft
+    /// Take the line and clear the field, at the keystroke that sends it, so
+    /// the next line can be typed while this one is written. `nil` when there
+    /// is nothing to send.
+    func takeLine() -> String? {
+        let line = text
+        guard canCommit else { return nil }
+        clear()
+        return line
+    }
+
+    /// Parse a taken line and hand the draft to `save`, which answers whether
+    /// it was written.
+    ///
+    /// Parsed here rather than taken from ``preview``, which is a debounce
+    /// behind the field: a Return right after the last word used to save the
+    /// line as it stood before it. A line that is not saved goes back in the
+    /// field, in front of anything typed since: the user's words are the one
+    /// thing a capture may not lose.
+    func send(_ line: String, to save: (TaskDraftIn) async -> Bool) async {
+        do {
+            let parsed = try await bridge.previewCapture(line, timeZone: TimeZone.current.identifier)
+            if !parsed.draft.title.trimmed.isEmpty, await save(parsed.draft) { return }
+        } catch {
+            fail(error)
+        }
+        text = text.trimmed.isEmpty ? line : "\(line) \(text)"
+    }
+
+    /// Say why a line could not be saved.
+    func fail(_ error: Error) {
+        failure = L10n.Capture.notSaved(reason: error.localizedDescription)
     }
 
     func clear() {
         pending?.cancel()
         text = ""
         preview = nil
+        failure = nil
     }
 
     private func schedulePreview() {
@@ -62,7 +95,10 @@ final class CaptureModel {
             guard !Task.isCancelled else { return }
             // A late answer for a line the user has already moved on from must
             // not overwrite a newer one.
-            if line == text { preview = parsed }
+            if line == text {
+                preview = parsed
+                previewed = line
+            }
         }
     }
 }

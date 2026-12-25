@@ -108,6 +108,11 @@ pub(super) fn db() -> Db {
     db_root([0xab; 32])
 }
 
+/// The instant `ms` past the epoch, as a time to defer to.
+pub(super) fn at_ms(ms: impl TryInto<i64>) -> SunriseTime {
+    SunriseTime::instant(ms_to_ts(ms.try_into().ok().expect("epoch ms fit an i64")))
+}
+
 pub(super) fn context_rows(e: &Engine, db: &Db) -> Vec<ContextRow> {
     match e.query(db, Query::Contexts).unwrap() {
         QueryResult::Contexts(rows) => rows,

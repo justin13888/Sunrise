@@ -286,7 +286,7 @@ class SunriseUITestCase: XCTestCase {
     /// show — `^tomorrow` typed into Today, which holds today's and overdue
     /// tasks only. It waits only for the field to clear and Add to disable,
     /// which proves the line was submitted, not that it was written:
-    /// `CaptureModel.takeDraft` clears the field when Add is tapped, before
+    /// `CaptureModel.takeLine` clears the field when Add is tapped, before
     /// the commit runs, so a failed write passes this wait too.
     func capture(
         _ text: String,

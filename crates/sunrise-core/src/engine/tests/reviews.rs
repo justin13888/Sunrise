@@ -23,9 +23,9 @@ fn the_weekly_review_counts_the_week_it_covers_and_nothing_else() {
     e.apply(&mut db, Command::CompleteTask(done)).unwrap();
     e.apply(
         &mut db,
-        Command::DeferTask {
+        Command::DeferTaskTo {
             id: deferred,
-            to_ms: REVIEW_MON + 6 * REVIEW_DAY,
+            to: at_ms(REVIEW_MON + 6 * REVIEW_DAY),
         },
     )
     .unwrap();

@@ -369,7 +369,7 @@ fn edit_refuses_a_line_with_a_bad_token_and_changes_nothing() {
     assert!(!run(dir.path(), &["edit"]).status.success());
 }
 
-/// `defer` is `Command::DeferTask`, not `edit ^when`: it bumps the task's
+/// `defer` is `Command::DeferTaskTo`, not `edit ^when`: it bumps the task's
 /// `deferred_count`, and that counter is what the weekly review reports.
 #[test]
 fn defer_moves_the_task_and_the_review_counts_the_deferral() {

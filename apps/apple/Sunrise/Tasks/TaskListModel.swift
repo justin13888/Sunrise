@@ -42,13 +42,20 @@ final class TaskListModel {
     private(set) var names = NameBook()
     private(set) var nowMs: UInt64 = 0
     private(set) var errorMessage: String?
+    /// Where the last capture went, when it is not on this screen: a line
+    /// typed here that says another day or another stream is saved there, and
+    /// would otherwise just vanish. Gone at the next action or list.
+    private(set) var captureNote: String?
     /// Open tasks whose `hard` place requirement evaluates `Violated` now,
     /// read with every refresh. A status, never a filter: the rows stay.
     private(set) var notActionableHere: Set<EntityRef> = []
 
     /// The device's zone, resolved once per refresh so two rows in one list
     /// cannot disagree about what "today" is.
-    private(set) var timeZone: String = TimeZone.current.identifier
+    private(set) var timeZone: String
+    /// Where the device is. Read again at every refresh and every write, so a
+    /// plan made after landing is made there; a test names its own.
+    private let currentZone: @MainActor () -> String
 
     /// The bridge, for the panes a task editor opens over one row —
     /// attachments and the activity timeline. Exposed rather than proxied: both
@@ -75,9 +82,12 @@ final class TaskListModel {
         kind: TaskListKind = .todayAll,
         orderImport: ListOrderImport = ListOrderImport(),
         focusFilter: FocusFilterStore = .shared,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        currentZone: @escaping @MainActor () -> String = { TimeZone.current.identifier }
     ) {
         self.bridge = bridge
+        self.currentZone = currentZone
+        timeZone = currentZone()
         self.kind = kind
         self.orderImport = orderImport
         self.focusFilter = focusFilter
@@ -96,13 +106,14 @@ final class TaskListModel {
 
     func show(_ kind: TaskListKind) async {
         if kind != self.kind { unplanned = UnplannedLane() }
+        captureNote = nil
         self.kind = kind
         await refresh()
     }
 
     /// Re-run the query behind this list.
     func refresh() async {
-        timeZone = TimeZone.current.identifier
+        timeZone = currentZone()
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
         // Advisory: a read that fails shows no row as not actionable rather
@@ -286,51 +297,24 @@ final class TaskListModel {
 
     // MARK: - Mutations
 
-    func complete(_ task: TaskItem) async {
-        await run(.completeTask(id: task.id))
-    }
+    func complete(_ task: TaskItem) async { await write(.complete, to: [task]) }
 
-    /// Undo a completion. A mis-click on a checkbox must not be irreversible,
-    /// and `Command::CompleteTask` has no inverse of its own.
-    func reopen(_ task: TaskItem) async {
-        var edit = TaskEdit()
-        edit.state = .todo
-        await run(.updateTask(id: task.id, edit: edit))
-    }
+    /// Undo a completion by hand: a mis-click on a checkbox must not be
+    /// irreversible, however much was done since.
+    func reopen(_ task: TaskItem) async { await write(.reopen, to: [task]) }
 
-    func delete(_ task: TaskItem) async {
-        await run(.deleteTask(id: task.id))
-    }
+    func delete(_ task: TaskItem) async { await write(.delete, to: [task]) }
 
-    /// Push a task out by whole days, keeping its time of day.
-    func defer_(_ task: TaskItem, byDays days: Int) async {
-        let now = await bridge.nowMs()
-        let target = now &+ UInt64(max(1, days)) &* 24 &* 60 &* 60 &* 1000
-        await run(.deferTask(id: task.id, toMs: target))
-    }
+    /// Push a task out to `days` days from today, keeping its time of day and
+    /// the kind of its plan.
+    func defer_(_ task: TaskItem, byDays days: Int) async { await defer_([task], byDays: days) }
 
-    func apply(_ edit: TaskEdit, to task: TaskItem) async {
-        await run(.updateTask(id: task.id, edit: edit))
-    }
-
-    /// Give a task a scheduled time. Distinct from ``defer_(_:byDays:)``:
-    /// deferring bumps the deferral count, because being pushed out four times
-    /// is a fact about a task worth surfacing, and picking a date for the first
-    /// time is not a deferral.
-    func schedule(_ task: TaskItem, at date: Date) async {
-        var edit = TaskEdit()
-        edit.setScheduledAt = .instant(at: Int64(date.timeIntervalSince1970 * 1000))
-        await run(.updateTask(id: task.id, edit: edit))
-    }
-
-    func move(_ task: TaskItem, toStream stream: EntityRef) async {
-        await run(.promoteToStream(id: task.id, stream: stream))
-    }
+    func apply(_ edit: TaskEdit, to task: TaskItem) async { await write(.edit(edit), to: [task]) }
 
     /// Bind a task to a time block, which is what a drop onto the grid does
     /// from the other direction.
     func bind(_ task: EntityRef, to block: EntityRef) async {
-        await run(.bindTask(block: block, task: task))
+        await run(.bindTask(block: block, task: task), label: L10n.Calendar.undoBindTask)
     }
 
     /// **Calendar block → Task**: a block dropped on a task row binds the
@@ -340,9 +324,12 @@ final class TaskListModel {
     /// block: the row knows the block, not which of its events was dragged.
     func toggleBinding(_ task: TaskItem, block: EntityRef) async {
         if task.blocks.contains(block) {
-            await run(.unbindTask(block: block, task: task.id, occurrenceKey: nil))
+            await run(
+                .unbindTask(block: block, task: task.id, occurrenceKey: nil),
+                label: L10n.Calendar.undoUnbindTask
+            )
         } else {
-            await run(.bindTask(block: block, task: task.id))
+            await bind(task.id, to: block)
         }
     }
 
@@ -375,8 +362,7 @@ final class TaskListModel {
     @discardableResult
     func reorder(_ moved: [EntityRef], before target: EntityRef) async -> Bool {
         guard let command = reorderCommand(moved, before: target) else { return false }
-        let orderImport = orderImport
-        await runAll([command]) { orderImport.recordPlaced($0) }
+        await place(command)
         return true
     }
 
@@ -389,9 +375,12 @@ final class TaskListModel {
     func move(from source: IndexSet, to destination: Int) async -> Bool {
         guard kind.acceptsReordering,
               let command = ListOrder.move(from: source, to: destination, in: tasks) else { return false }
-        let orderImport = orderImport
-        await runAll([command]) { orderImport.recordPlaced($0) }
+        await place(command)
         return true
+    }
+
+    private func place(_ command: CoreCommand) async {
+        await run(command, label: L10n.Undo.reorderTasks) { orderImport.recordPlaced(command) }
     }
 
     /// Whether a row in this list can be dragged onto another to move it.
@@ -402,43 +391,37 @@ final class TaskListModel {
     /// defaults `FocusView` starts with, so `F` on a row and picking that row
     /// in Focus produce the same session.
     func startFocus(_ task: TaskItem) async {
-        await run(.startFocus(
-            taskId: task.id,
-            kind: .work,
-            length: .onePomodoro,
-            energy: nil
-        ))
+        // Not a step to undo: a session is ended, not taken back.
+        await commit {
+            _ = try await bridge.submit(.startFocus(
+                taskId: task.id,
+                kind: .work,
+                length: .onePomodoro,
+                energy: nil
+            ))
+        }
     }
 
     // MARK: - The same, over a selection
 
-    /// Run a mutation over several rows.
-    ///
-    /// Sequential, and re-querying only once at the end. Twenty completions
-    /// that each refreshed would be twenty full re-reads of a list that is
-    /// changing under them — and nineteen of the answers would be thrown away.
-    func complete(_ tasks: [TaskItem]) async {
-        await runAll(tasks.map { .completeTask(id: $0.id) })
-    }
+    /// One command, so the core takes the whole selection or none of it, and
+    /// one step on the undo stack. See ``TaskChange``.
+    func complete(_ tasks: [TaskItem]) async { await write(.complete, to: tasks) }
 
-    func delete(_ tasks: [TaskItem]) async {
-        await runAll(tasks.map { .deleteTask(id: $0.id) })
-    }
+    func delete(_ tasks: [TaskItem]) async { await write(.delete, to: tasks) }
 
     func defer_(_ tasks: [TaskItem], byDays days: Int) async {
-        let now = await bridge.nowMs()
-        let target = now &+ UInt64(max(1, days)) &* 24 &* 60 &* 60 &* 1000
-        await runAll(tasks.map { .deferTask(id: $0.id, toMs: target) })
+        await write(.postpone(days: days), to: tasks)
     }
 
-    func schedule(_ tasks: [TaskItem], at date: Date) async {
-        var edit = TaskEdit()
-        edit.setScheduledAt = .instant(at: Int64(date.timeIntervalSince1970 * 1000))
-        await runAll(tasks.map { .updateTask(id: $0.id, edit: edit) })
+    /// Plan the rows for `date`: at its time, or, with no time picked, for the
+    /// day.
+    func schedule(_ tasks: [TaskItem], at date: Date, hasTime: Bool) async {
+        await write(.schedule(date, hasTime: hasTime), to: tasks)
     }
 
     func move(_ tasks: [TaskItem], toStream stream: EntityRef) async {
-        await runAll(tasks.map { .promoteToStream(id: $0.id, stream: stream) })
+        await write(.move(stream: stream), to: tasks)
     }
 
     /// Commit a parsed capture. The draft comes from `previewCapture`, so what
@@ -453,67 +436,72 @@ final class TaskListModel {
     /// carries no stream, so it is written to the Inbox; `Query::Today` returns
     /// only tasks that carry a date. Without a date supplied here, a line typed
     /// into the bar at the top of Today was written correctly and then vanished
-    /// off the screen it was typed on — no row, no error, nothing to say where
-    /// it had gone. A list that offers capture has to show what it captured.
-    func create(_ draft: TaskDraftIn) async {
+    /// off the screen it was typed on. The plan is the day and not this
+    /// minute, and only a line that says nothing about when gets one: a target
+    /// or a deadline is an answer, and Today does not overrule it. A line that
+    /// leaves the screen for its own reasons is named in ``captureNote``.
+    ///
+    /// `false` when nothing was written, and ``errorMessage`` says why: the
+    /// bar then puts the line back.
+    @discardableResult
+    func create(_ draft: TaskDraftIn) async -> Bool {
         var draft = draft
         if case let .stream(id, _) = kind, draft.streamId == nil {
             draft.streamId = id
         }
-        // The clock is read here rather than taken from `nowMs`, which is only
-        // refreshed by a query: in a session left open overnight the cached
-        // value would date this capture into yesterday and file it as overdue.
-        if case .today = kind, draft.scheduledAt == nil, draft.dueAt == nil {
-            draft.scheduledAt = .instant(at: Int64(await bridge.nowMs()))
-        }
         // Undoable, as every user-made create is
         // (`docs/07-clients/interaction-patterns.md` §Undo): the core records
         // the delete of the task it mints, so ⌘Z takes a capture back.
-        do {
-            _ = try await bridge.submitUndoable(
+        var created: EntityRef?
+        await commit {
+            // The clock is read here rather than taken from `nowMs`, which is
+            // only refreshed by a query: in a session left open overnight the
+            // cached value would file this capture under yesterday.
+            if case .today = kind, draft.scheduledAt == nil, draft.targetAt == nil, draft.dueAt == nil {
+                draft.scheduledAt = try todayCaptureScheduledAt(
+                    nowMs: await bridge.nowMs(), tz: currentZone()
+                )
+            }
+            created = try await bridge.submitUndoable(
                 .createTask(draft: draft),
                 label: L10n.Undo.captureTask(title: draft.title)
-            )
-            await refresh()
-        } catch {
-            await refresh()
-            errorMessage = error.localizedDescription
+            ).outcome.entity
+        }
+        guard let created else { return false }
+        if !(ordered + tasks).contains(where: { $0.id == created }) {
+            captureNote = await whereabouts(of: created)
+        }
+        return true
+    }
+
+    private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
+        guard !tasks.isEmpty else { return }
+        await commit { try await bridge.apply(change, to: tasks, timeZone: currentZone()) }
+    }
+
+    /// `accepted` runs once the core has taken the command and before the
+    /// re-read, so whatever it records is in place when that re-read runs.
+    private func run(_ command: CoreCommand, label: String, accepted: () -> Void = {}) async {
+        await commit {
+            _ = try await bridge.submitUndoable(command, label: label)
+            accepted()
         }
     }
 
-    private func run(_ command: CoreCommand) async {
-        await runAll([command])
-    }
-
-    /// Submit every command, then re-read once.
+    /// Write, then re-read.
     ///
-    /// The first failure stops the batch and is reported. Carrying on would
-    /// leave a selection half-applied with nothing on screen to say which half
-    /// — and the core takes each command in its own transaction, so what
-    /// already landed has landed either way.
-    ///
-    /// `accepted` sees each command the core took, before the re-read, so
-    /// whatever it records is in place when that re-read runs.
-    private func runAll(
-        _ commands: [CoreCommand],
-        accepted: (CoreCommand) -> Void = { _ in }
-    ) async {
-        guard !commands.isEmpty else { return }
+    /// The change stream will also fire; refreshing here means the row updates
+    /// on the click rather than one broadcast hop later. It runs after a
+    /// failure too, and the message is set afterwards, because a successful
+    /// re-read clears it.
+    private func commit(_ body: () async throws -> Void) async {
+        captureNote = nil
         var failure: String?
-        for command in commands {
-            do {
-                _ = try await bridge.submit(command)
-            } catch {
-                failure = error.localizedDescription
-                break
-            }
-            accepted(command)
+        do {
+            try await body()
+        } catch {
+            failure = error.localizedDescription
         }
-        // The change stream will also fire; refreshing here means the row
-        // updates on the click rather than one broadcast hop later. It runs
-        // after a failure too — the commands before the failing one landed —
-        // and the message is set afterwards, because a successful re-read
-        // clears it.
         await refresh()
         if let failure { errorMessage = failure }
     }

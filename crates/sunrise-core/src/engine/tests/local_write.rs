@@ -106,9 +106,9 @@ fn a_local_write_and_its_replay_project_identical_rows() {
     apply(
         &w,
         &mut dbw,
-        Command::DeferTask {
+        Command::DeferTaskTo {
             id: a,
-            to_ms: (NOW + DAY_MS) as u64,
+            to: at_ms(NOW + DAY_MS),
         },
     );
     apply(
@@ -273,9 +273,9 @@ fn a_defer_is_logged_as_the_update_it_is() {
     let res = e
         .apply(
             &mut db,
-            Command::DeferTask {
+            Command::DeferTaskTo {
                 id: task,
-                to_ms: T0 + 86_400_000,
+                to: at_ms(T0 + 86_400_000),
             },
         )
         .unwrap();

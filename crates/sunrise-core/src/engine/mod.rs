@@ -477,10 +477,6 @@ impl Engine {
             } => self.import_task(db, &source, &external_id, draft),
             Command::UpdateTask { id, patch } => self.update_task(db, id, patch),
             Command::CompleteTask(id) => self.complete_task(db, id),
-            Command::DeferTask { id, to_ms } => {
-                let to = sunrise_domain::SunriseTime::instant(ids::ms_to_ts(to_ms.cast_signed()));
-                self.defer_task(db, id, to)
-            }
             Command::DeferTaskTo { id, to } => self.defer_task(db, id, to),
             Command::DeleteTask(id) => self.delete_task(db, id),
             Command::BulkTasks(items) => self.bulk_tasks(db, items),

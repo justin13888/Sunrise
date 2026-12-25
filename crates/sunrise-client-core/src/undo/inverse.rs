@@ -27,7 +27,7 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
                 },
             })
         }
-        Command::DeferTask { id, .. } | Command::DeferTaskTo { id, .. } => {
+        Command::DeferTaskTo { id, .. } => {
             // The date comes back; `deferred_count` is a PN-counter and keeps
             // its history on purpose.
             let prev = task(state, *id)?.planned_at.clone();

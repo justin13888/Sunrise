@@ -54,20 +54,6 @@ pub enum Command {
     },
     /// Set Task state to `Done`.
     CompleteTask(EntityRef),
-    /// Defer a Task to an instant: [`Command::DeferTaskTo`] with
-    /// `to = instant(to_ms)`. Moves `planned_at` only.
-    ///
-    /// Kept so the callers that speak epoch milliseconds (the UniFFI
-    /// `CoreCommand::DeferTask`, the CLI) keep working unchanged. An instant
-    /// does not follow the user, so a client deferring "tomorrow" sends
-    /// [`Command::DeferTaskTo`] with the kind it means
-    /// (`docs/11-adr/0066-times-survive-travel.md` §4).
-    DeferTask {
-        /// Target task.
-        id: EntityRef,
-        /// New `planned_at`.
-        to_ms: u64,
-    },
     /// Defer a Task: set `planned_at` to `to`, keeping the kind it was
     /// given, and add one to `deferred_count` (ADR-0047 §1). It never writes
     /// either deadline.

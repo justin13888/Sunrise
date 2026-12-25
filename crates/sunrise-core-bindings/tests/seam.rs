@@ -1321,11 +1321,12 @@ async fn undoing_a_defer_restores_the_date_but_not_the_counter() {
         .await
         .expect("create");
 
-    let to = core.now_ms() + 86_400_000;
+    let to = sunrise_core_bindings::editing::defer_time_value(None, 1, core.now_ms(), "UTC".into())
+        .expect("a day on");
     core.submit_undoable(
-        CoreCommand::DeferTask {
+        CoreCommand::DeferTaskTo {
             id: created.entity,
-            to_ms: to,
+            to,
         },
         "defer".into(),
     )
@@ -2176,24 +2177,32 @@ async fn the_account_tag_is_normalized_and_not_the_address() {
 
 /// The action buttons on every reminder, and the reason two of them are not
 /// arithmetic: New York springs forward on 2026-03-08, so 09:00 to 09:00 is 23
-/// hours. A client adding a day of milliseconds would fire an hour late.
+/// hours. A client adding a day of milliseconds would fire an hour late. With
+/// no plan to keep, the moment is what a notification is posted again at.
 #[test]
 fn a_snooze_until_tomorrow_keeps_its_wall_clock_across_a_dst_boundary() {
-    use sunrise_core_bindings::vocab::snooze_target_ms;
+    use sunrise_core_bindings::editing::snooze_time_value;
+    use sunrise_core_bindings::vocab::time_value_ms;
     use sunrise_domain::SnoozeSpan;
 
     let ny = "America/New_York";
     let saturday_nine = ms_at(2026, 3, 7, 9, ny);
+    let snoozed_ms = |from, span, tz: String| {
+        time_value_ms(
+            snooze_time_value(None, span, from, tz.clone()).expect("a target"),
+            tz,
+        )
+    };
     assert_eq!(
-        snooze_target_ms(saturday_nine, SnoozeSpan::Tomorrow, ny.into()),
+        snoozed_ms(saturday_nine, SnoozeSpan::Tomorrow, ny.into()),
         i64::try_from(ms_at(2026, 3, 8, 9, ny)).expect("ms"),
     );
     assert_eq!(
-        snooze_target_ms(saturday_nine, SnoozeSpan::OneHour, ny.into()),
+        snoozed_ms(saturday_nine, SnoozeSpan::OneHour, ny.into()),
         i64::try_from(saturday_nine + 60 * 60 * 1000).expect("ms"),
     );
     assert_eq!(
-        snooze_target_ms(saturday_nine, SnoozeSpan::NextWeek, ny.into()),
+        snoozed_ms(saturday_nine, SnoozeSpan::NextWeek, ny.into()),
         i64::try_from(ms_at(2026, 3, 14, 9, ny)).expect("ms"),
     );
 }

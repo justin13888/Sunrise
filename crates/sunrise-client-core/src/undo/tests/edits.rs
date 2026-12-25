@@ -538,9 +538,9 @@ fn a_defer_restores_the_date_and_leaves_the_counter_alone() {
     let rows = rows_with(t);
     let back = invert(
         &rows,
-        &[Command::DeferTask {
+        &[Command::DeferTaskTo {
             id: tid(1),
-            to_ms: 1,
+            to: sunrise_domain::SunriseTime::all_day(jiff::civil::date(2026, 6, 2)),
         }],
     )
     .expect("invertible");

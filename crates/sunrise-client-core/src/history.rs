@@ -172,7 +172,6 @@ fn wanted(cmds: &[Command]) -> Wanted {
     for cmd in cmds {
         match cmd {
             Command::CompleteTask(id)
-            | Command::DeferTask { id, .. }
             | Command::DeferTaskTo { id, .. }
             | Command::UpdateTask { id, .. }
             | Command::PromoteToStream { id, .. } => wanted.tasks.push(*id),

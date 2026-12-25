@@ -74,6 +74,19 @@ final class PadKeyboardUITests: SunriseUITestCase {
         )
     }
 
+    /// A capture leaves the keyboard in the field, ready for the next line;
+    /// the view keys still move to another view from there.
+    func testAViewKeyWorksRightAfterACapture() throws {
+        createVault()
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 10), "⌘2 showed the Inbox")
+        capture("Renew passport")
+
+        app.typeKey("3", modifierFlags: .command)
+
+        XCTAssertTrue(app.buttons["14 days"].waitForExistence(timeout: 10), "⌘3 showed Upcoming")
+    }
+
     /// ⌘/ is the menu's way to the same sheet, from anywhere.
     func testCommandSlashOpensTheCheatSheet() throws {
         createVault()
