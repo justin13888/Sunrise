@@ -283,7 +283,9 @@ focused) the browser keeps the binding.
 
 - **An iPad with an attached keyboard runs the desktop set**, as
   [Rule 3](#3-desktop-parity) requires. The row-scoped bindings and the vim
-  subset come from `onKeyChord` on the shared `TaskListView`. The `⌘` bindings
+  subset come from `onKeyChord` on the shared `TaskListView`, but for `?`: iOS
+  reports that key to `onKeyPress` without its Shift, so on an iPad the rows
+  answer it as a key command, live only while they have the keyboard. The `⌘` bindings
   come from `KeyCommandMenus` (`apps/apple/Sunrise/Keyboard/KeyboardCommands.swift`),
   attached to the iOS scene: SwiftUI turns each into a `UIKeyCommand`, listed in
   the ⌘-hold overlay and the iPadOS menu bar, and each hands its action to the

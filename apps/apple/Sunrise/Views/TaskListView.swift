@@ -138,7 +138,7 @@ struct TaskRows: View {
             // they wrote, so the drag that gets them there is allowed to mean
             // it. Inert on macOS, which has no software keyboard to dismiss.
             .scrollDismissesKeyboard(.interactively)
-            .focused(focus, equals: .rows)
+            .holdsRowFocus(focus, asList: !model.kind.isUpcoming, cheatSheet: escapes.openCheatSheet)
             // Every row-scoped binding in `docs/08-features/keyboard.md`
             // arrives here, and only here: a focused capture field consumes
             // its own keystrokes before the list ever sees them, which is what

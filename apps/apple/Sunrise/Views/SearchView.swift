@@ -215,11 +215,11 @@ private struct SearchFieldKeys: ViewModifier {
             // the row keys live. Without it, search is the one list you
             // cannot reach from the keyboard.
             .onKeyPress(.downArrow) {
-                focus.wrappedValue = .rows
+                focus.handToRows()
                 return .handled
             }
             .onKeyPress(.return) {
-                focus.wrappedValue = .rows
+                focus.handToRows()
                 return .handled
             }
             .onKeyPress(Keymap.acceptSuggestion.keyEquivalent) {

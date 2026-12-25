@@ -74,7 +74,7 @@ extension TaskRows {
             select: { task in
                 tapped(task)
                 // The keys go where the click was, as a `List` takes them.
-                focus.wrappedValue = .rows
+                if focus.wrappedValue != .rows { focus.handToRows() }
             },
             lend: { id in
                 planner.beginDrag([id])

@@ -55,7 +55,7 @@ struct CaptureBar: View {
                     // hit ⌘N by mistake is one key from the list again rather than
                     // reaching for the mouse.
                     .onKeyPress(.escape) {
-                        focus.wrappedValue = .rows
+                        focus.handToRows()
                         return .handled
                     }
                 }

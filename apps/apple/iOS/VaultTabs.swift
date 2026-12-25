@@ -349,6 +349,7 @@ struct VaultTabs: View {
     }
 
     @FocusState private var pane: PaneFocus?
+    @State private var handOff: Task<Void, Never>?
     @Environment(\.horizontalSizeClass) private var sizeClass
 }
 
@@ -370,6 +371,7 @@ extension VaultTabs {
 
     /// Run an action from a key command, the palette, a list key or a link.
     private func perform(_ action: AppAction) {
+        handOff?.cancel() // the keyboard is this action's to place now
         if navigate(action) || present(action) { return }
         _ = ListCommand.perform(action, list: activeList, selection: rows, sheets: sheets, escapes: escapes)
     }
@@ -378,7 +380,7 @@ extension VaultTabs {
         switch action {
         case .today, .inbox, .upcoming: // and the keyboard to the rows, as the Mac does: `?` and `X` answer
             show(.list(action == .today ? .todayAll : action == .inbox ? .inbox : .upcomingDefault))
-            pane = .rows
+            handOff = $pane.handToRows()
         case .morningSummary: show(.morning)
         case .endOfDay: show(.evening)
         // ⌘F keeps the query, ⌘K starts afresh; both land in the field, as the Mac does.
