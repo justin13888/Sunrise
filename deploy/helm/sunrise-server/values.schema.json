@@ -88,8 +88,7 @@
                     }
                 },
                 "requestTimeout": { "$ref": "#/definitions/duration" },
-                "blobDownloadTimeout": { "$ref": "#/definitions/duration" },
-                "refuseReadinessProbe": { "type": "boolean" }
+                "blobDownloadTimeout": { "$ref": "#/definitions/duration" }
             }
         },
         "storage": {
@@ -254,14 +253,13 @@
         "server": {
             "type": "object",
             "additionalProperties": false,
+            "required": ["trustedProxyHops"],
             "properties": {
-                "trustedProxies": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "not": { "pattern": "/0$" }
-                    }
+                "trustedProxyHops": {
+                    "description": "How many proxies between a client and the pod add an entry to X-Forwarded-For: 1 for the Gateway alone. Required.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
                 },
                 "allowedOrigins": {
                     "type": "array",
@@ -281,17 +279,23 @@
                 "type": ["integer", "boolean"]
             }
         },
-        "metrics": {
+        "operator": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "enabled": { "type": "boolean" },
                 "port": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 65535,
                     "not": { "const": 8443 }
-                },
+                }
+            }
+        },
+        "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "enabled": { "type": "boolean" },
                 "serviceMonitor": {
                     "type": "object",
                     "additionalProperties": false,
@@ -299,6 +303,23 @@
                         "enabled": { "type": "boolean" },
                         "interval": { "$ref": "#/definitions/duration" },
                         "labels": { "type": "object" }
+                    }
+                },
+                "prometheusRule": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "labels": { "type": "object" }
+                    }
+                },
+                "dashboard": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "labels": { "type": "object" },
+                        "annotations": { "type": "object" }
                     }
                 }
             },
@@ -312,7 +333,7 @@
                 "required": ["serviceMonitor"]
             },
             "then": {
-                "description": "A ServiceMonitor scrapes the metrics listener, which metrics.enabled turns on.",
+                "description": "A ServiceMonitor scrapes the metrics Service, which metrics.enabled renders.",
                 "properties": { "enabled": { "const": true } },
                 "required": ["enabled"]
             }
@@ -443,7 +464,7 @@
             }
         },
         {
-            "description": "With the CiliumNetworkPolicy on, only networkPolicy.cilium.metricsFrom may reach the metrics port, so a ServiceMonitor needs its scraper listed there or it can never scrape.",
+            "description": "With the CiliumNetworkPolicy on, only networkPolicy.cilium.metricsFrom may scrape the operator port, so a ServiceMonitor needs its scraper listed there or it can never scrape.",
             "if": {
                 "properties": {
                     "metrics": {

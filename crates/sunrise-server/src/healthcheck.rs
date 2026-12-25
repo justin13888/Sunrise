@@ -1,4 +1,4 @@
-//! `sunrise-server healthcheck`: probe this server's own listener.
+//! `sunrise-server healthcheck`: probe this server's own listeners.
 //!
 //! The runtime image carries no `curl` or `wget`, and adding one for a
 //! `HEALTHCHECK` would put an HTTP client into every deployment to serve one
@@ -6,7 +6,8 @@
 //! probes that itself: one HTTP/1.1 `GET` over a plain socket, read to the
 //! status line.
 //!
-//! It probes the address the config binds. An unspecified address (`0.0.0.0`,
+//! Liveness is asked of the main listener and readiness (`--deep`) of the
+//! operator listener, each at the address the config binds. An unspecified address (`0.0.0.0`,
 //! `[::]`) is not something to connect to, so it becomes the loopback of the
 //! same family, which a wildcard listener also answers on.
 
@@ -57,14 +58,31 @@ pub enum ProbeError {
     },
 }
 
-/// Probe `bind`'s health route; `deep` asks for readiness rather than
-/// liveness.
+/// What to ask, which is also which listener the address must name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// `GET /api/v1/health`, of the main listener.
+    Liveness,
+    /// `GET /ready`, of the operator listener.
+    Readiness,
+}
+
+impl Ask {
+    const fn path(self) -> &'static str {
+        match self {
+            Self::Liveness => "/api/v1/health",
+            Self::Readiness => "/ready",
+        }
+    }
+}
+
+/// Probe the listener bound at `bind`.
 ///
 /// # Errors
 /// [`ProbeError`] naming why the server is not healthy.
-pub async fn probe(bind: &str, deep: bool) -> Result<(), ProbeError> {
+pub async fn probe(bind: &str, ask: Ask) -> Result<(), ProbeError> {
     let addr = target(bind).await?;
-    match tokio::time::timeout(DEADLINE, exchange(addr, deep)).await {
+    match tokio::time::timeout(DEADLINE, exchange(addr, ask)).await {
         Ok(result) => result,
         Err(_) => Err(ProbeError::TimedOut { addr }),
     }
@@ -95,16 +113,12 @@ fn connectable(mut addr: SocketAddr) -> SocketAddr {
     addr
 }
 
-async fn exchange(addr: SocketAddr, deep: bool) -> Result<(), ProbeError> {
+async fn exchange(addr: SocketAddr, ask: Ask) -> Result<(), ProbeError> {
     let unreachable = |cause| ProbeError::Unreachable { addr, cause };
     let mut socket = tokio::net::TcpStream::connect(addr)
         .await
         .map_err(unreachable)?;
-    let path = if deep {
-        "/api/v1/health?deep=1"
-    } else {
-        "/api/v1/health"
-    };
+    let path = ask.path();
     let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     socket
         .write_all(request.as_bytes())
@@ -166,7 +180,7 @@ mod tests {
         assert!(!is_ok_status_line("SSH-2.0-OpenSSH"));
     }
 
-    /// Against a real listener: liveness passes, readiness passes until the
+    /// Against real listeners: liveness passes, readiness passes until the
     /// drain begins, and a port nothing listens on fails. The blob store's disk
     /// reports half its space free, so readiness does not depend on how full
     /// the host's filesystem is.
@@ -175,6 +189,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let bind = listener.local_addr().unwrap().to_string();
+        let operator = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let operator_bind = operator.local_addr().unwrap().to_string();
         let root = dir.path().join("blobs");
         let blobs = crate::blob::FsBlobs::new(&root).with_disk_space(|_| {
             Ok(Some(crate::blob::DiskSpace {
@@ -189,26 +205,40 @@ mod tests {
         })
         .with_blob_backend(std::sync::Arc::new(blobs));
         let drain = state.drain.clone();
-        let server = tokio::spawn(crate::serve(state, listener));
+        let server = tokio::spawn(crate::serve(state.clone(), listener));
+        let operator = tokio::spawn(crate::serve_operator_until(
+            state,
+            operator,
+            std::future::pending(),
+        ));
 
-        probe(&bind, false).await.expect("liveness");
-        probe(&bind, true).await.expect("readiness");
+        probe(&bind, Ask::Liveness).await.expect("liveness");
+        probe(&operator_bind, Ask::Readiness)
+            .await
+            .expect("readiness");
+        assert!(
+            probe(&bind, Ask::Readiness).await.is_err(),
+            "the public listener serves no readiness"
+        );
 
         drain.begin();
-        let err = probe(&bind, true).await.expect_err("draining is not ready");
+        let err = probe(&operator_bind, Ask::Readiness)
+            .await
+            .expect_err("draining is not ready");
         assert!(
             matches!(&err, ProbeError::Unhealthy { status, .. } if status.contains("503")),
             "{err}"
         );
-        probe(&bind, false)
+        probe(&bind, Ask::Liveness)
             .await
             .expect("a draining server is alive");
         server.abort();
+        operator.abort();
 
         let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let gone = closed.local_addr().unwrap().to_string();
         drop(closed);
-        let err = probe(&gone, false)
+        let err = probe(&gone, Ask::Liveness)
             .await
             .expect_err("nothing listens there");
         assert!(matches!(err, ProbeError::Unreachable { .. }), "{err}");

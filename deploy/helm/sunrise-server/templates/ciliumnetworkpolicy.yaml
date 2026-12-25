@@ -13,7 +13,7 @@ spec:
       {{- include "sunrise-server.selectorLabels" . | nindent 6 }}
   ingress:
     # Cilium's Gateway (its Envoy carries the reserved `ingress` identity),
-    # and the kubelet's probes from the node itself.
+    # and the kubelet's liveness probe from the node itself.
     - fromEntities:
         - ingress
         - host
@@ -21,12 +21,19 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+    # The kubelet's readiness probe.
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: {{ .Values.operator.port | quote }}
+              protocol: TCP
     {{- if and .Values.metrics.enabled .Values.networkPolicy.cilium.metricsFrom }}
     - fromEndpoints:
         {{- toYaml .Values.networkPolicy.cilium.metricsFrom | nindent 8 }}
       toPorts:
         - ports:
-            - port: {{ .Values.metrics.port | quote }}
+            - port: {{ .Values.operator.port | quote }}
               protocol: TCP
     {{- end }}
 {{- end }}

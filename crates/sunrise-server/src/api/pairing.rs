@@ -86,22 +86,19 @@
 //!   `pair_id`; a pairing by code carries no `n_static_pub`, and the SAS is its
 //!   whole authentication (§Out-of-band channel security).
 
+use crate::api::client_address::ClientAddress;
 use crate::api::error::{codes, ApiError};
 use crate::api::ratelimit::policy::address_key;
-use crate::api::ratelimit::{RateLimited, Throttled};
-use crate::api::signed::SignedBootstrap;
+use crate::api::ratelimit::{refuse_with, Scope, Throttled, Who};
+use crate::api::signed::{Caller, SignedBootstrap};
 use crate::state::ServerState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use kynos::di::inject::Inject;
 use kynos::extract::body::json::Json;
-use kynos::extract::describe::Describe;
-use kynos::extract::FromRequestParts;
-use kynos::http::forwarded::Forwarded;
-use kynos::http::Parts;
 use kynos::response::status::NoContent;
-use kynos::router::operation::OperationCx;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 
 /// Largest message one role may buffer, decoded: the spec's 64 KiB.
 pub const MAX_PAIR_MESSAGE: usize = 64 * 1024;
@@ -279,7 +276,12 @@ pub async fn send(
             expires_at_ms: sent.expires_at_ms,
             code: sent.code.map(code_text),
         })),
-        Err(refusal) => Err(refused(refusal)),
+        Err(refusal) => Err(refused(
+            &state,
+            ("/api/v1/pairing/send", "pair_attempts"),
+            (&caller, client),
+            refusal,
+        )),
     }
 }
 
@@ -315,7 +317,12 @@ pub async fn receive(
                     .metrics
                     .incr_with("sunrise_pairing_total", &[("result", label)]);
             }
-            Err(refused(refusal))
+            Err(refused(
+                &state,
+                ("/api/v1/pairing/receive", "pair_attempts"),
+                (&caller, None),
+                refusal,
+            ))
         }
     }
 }
@@ -390,7 +397,12 @@ pub async fn resolve(
             "no pairing is waiting under that code; check the digits, or start again from a new code",
         )
         .into()),
-        Err(refusal) => Err(refused(refusal)),
+        Err(refusal) => Err(refused(
+            &state,
+            ("/api/v1/pairing/resolve", "pair_lookups"),
+            (&caller, client),
+            refusal,
+        )),
     }
 }
 
@@ -413,15 +425,27 @@ fn pair_id_of(text: &str) -> Result<[u8; 16], ApiError> {
         .ok_or_else(|| ApiError::validation(format!("pair_id must match {PAIR_ID_PATTERN}")))
 }
 
-fn refused(refusal: Refusal) -> Throttled {
+/// The answer to `caller`, at the address `client`, for a `refusal` at
+/// `endpoint`, whose attempt windows are named `windows` in the metric.
+fn refused(
+    state: &ServerState,
+    (endpoint, windows): (&'static str, &'static str),
+    (caller, client): (&Caller, Option<IpAddr>),
+    refusal: Refusal,
+) -> Throttled {
     match refusal {
         Refusal::Gone => ApiError::not_found(
             codes::RELAY_PAIR_SESSION_GONE,
             "no live pairing session under that id; start again from a new code",
         )
         .into(),
-        Refusal::Limited { retry_after_ms } => {
-            RateLimited::after_secs(retry_after_ms.div_ceil(1000)).into()
+        Refusal::Limited { retry_after_ms, by } => {
+            let (counted, who) = match by {
+                LimitedBy::Account => ((Scope::Account, windows), Who::Caller(caller)),
+                LimitedBy::Address => ((Scope::Ip, windows), Who::Address(client)),
+                LimitedBy::Sessions => ((Scope::Relay, "pair_sessions"), Who::Caller(caller)),
+            };
+            refuse_with(state, endpoint, counted, who, retry_after_ms).into()
         }
         Refusal::Unavailable => unavailable().into(),
     }
@@ -462,40 +486,13 @@ fn record_expiries(state: &ServerState, expired: usize) {
     }
 }
 
-/// The client address, as the router's trusted-proxy policy resolved it.
-///
-/// The same resolution the per-address admission limiter keys on, so the two
-/// limits agree about who a client is.
-#[derive(Debug, Clone, Copy)]
-pub struct ClientAddress(pub Option<std::net::IpAddr>);
-
-impl FromRequestParts<ServerState> for ClientAddress {
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        context: &ServerState,
-    ) -> Result<Self, Self::Rejection> {
-        // kynos's own extractor for what the router resolved, infallible.
-        let forwarded = Forwarded::from_request_parts(parts, context).await?;
-        Ok(Self(forwarded.client()))
-    }
-}
-
-impl Describe for ClientAddress {
-    /// Nothing to describe: the address is the transport's, not a parameter.
-    fn describe(operation: &mut OperationCx<'_>) {
-        let _ = operation;
-    }
-}
-
 #[path = "pairing_rendezvous.rs"]
 mod rendezvous;
 #[cfg(test)]
 pub(crate) use rendezvous::conformance::run as rendezvous_conformance;
 pub use rendezvous::{
-    admit_both, free_code, MemoryRendezvous, Received, Refusal, Rendezvous, Resolved, Sent,
-    Session, MAX_SESSIONS,
+    admit_both, free_code, LimitedBy, MemoryRendezvous, PairLimits, Received, Refusal, Rendezvous,
+    Resolved, Sent, Session, MAX_SESSIONS,
 };
 
 #[cfg(test)]

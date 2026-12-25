@@ -13,9 +13,9 @@
 //! what the doc already tells them to do.
 //!
 //! A deployment whose main listener cannot be loopback, such as a Kubernetes
-//! pod bound to `0.0.0.0`, sets `[observability] metrics_listen` instead: a
-//! second listener that serves this route and nothing else
-//! ([`crate::api::metrics_router`]), on a port the operator keeps off the
+//! pod bound to `0.0.0.0`, sets `[server] operator_listen` instead: a second
+//! listener that serves this route and readiness, and nothing else
+//! ([`crate::api::operator_router`]), on a port the operator keeps off the
 //! routed network. The main listener still withholds it.
 //!
 //! Conditional mounting rather than a runtime check is deliberate: an operation
@@ -31,7 +31,7 @@ use kynos::extract::body::text::Text;
 /// The counter registry, in the Prometheus text exposition format.
 ///
 /// Unauthenticated, and mounted only on a loopback main listener or the
-/// dedicated metrics listener — see the module docs for why.
+/// operator listener — see the module docs for why.
 #[kynos::get("/metrics", operation_id = "metrics")]
 pub async fn metrics(Inject(state): Inject<ServerState>) -> Result<Text, ApiError> {
     sample_gauges(&state).await;
@@ -125,6 +125,20 @@ async fn sample_counts(state: &ServerState) {
     );
     m.set_gauge("sunrise_relay_log_bytes", &[], n(stats.relay_bytes));
     m.set_gauge("sunrise_blob_storage_bytes", &[], n(stats.blob_bytes));
+    // No series before the first success: a zero would read as a backup taken
+    // in 1970, and an absence is something a dashboard can say.
+    if let Some(backup) = stats.last_backup {
+        m.set_gauge(
+            "sunrise_backup_last_success_timestamp_seconds",
+            &[],
+            n(backup.finished_at_ms) / 1000.0,
+        );
+        m.set_gauge(
+            "sunrise_backup_last_duration_seconds",
+            &[],
+            n(backup.duration_ms) / 1000.0,
+        );
+    }
 }
 
 #[cfg(test)]

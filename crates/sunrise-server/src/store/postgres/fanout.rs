@@ -42,7 +42,7 @@ use std::time::Duration;
 
 use super::relay_log::parse_notice;
 use super::PgStore;
-use crate::relay::{LiveFeed, RelayHub, StreamKey};
+use crate::relay::{FanoutClock, LiveFeed, RelayHub, StreamKey};
 use crate::store::MetadataError;
 
 /// The first wait before reconnecting a lost listener, doubled per failure.
@@ -61,19 +61,22 @@ pub struct PgFanout {
 struct Inner {
     store: PgStore,
     hub: RelayHub,
+    metrics: crate::Metrics,
     /// The last id published into the hub, per channel with live receivers.
     marks: tokio::sync::Mutex<HashMap<StreamKey, u64>>,
     task: parking_lot::Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl PgFanout {
-    /// Start listening, publishing into `hub`. The hub to serve is
+    /// Start listening, publishing into `hub` and timing what it delivers in
+    /// `metrics`. The hub to serve is
     /// `hub.with_feed(Arc::new(feed))`.
     #[must_use]
-    pub fn spawn(store: PgStore, hub: RelayHub) -> Self {
+    pub fn spawn(store: PgStore, hub: RelayHub, metrics: crate::Metrics) -> Self {
         let inner = Arc::new(Inner {
             store,
             hub,
+            metrics,
             marks: tokio::sync::Mutex::new(HashMap::new()),
             task: parking_lot::Mutex::new(None),
         });
@@ -105,24 +108,35 @@ impl LiveFeed for PgFanout {
 
 impl Inner {
     /// Publish `key`'s frames after its mark, moving the mark past them.
+    ///
+    /// `received` is when the notice that asked for them arrived, which each
+    /// frame's fan-out is timed from. A read after a reconnect has none: the
+    /// notice was lost, so how long the frames waited is not known here.
     async fn catch_up(
         &self,
         marks: &mut HashMap<StreamKey, u64>,
         key: StreamKey,
         mark: u64,
+        received: Option<tokio::time::Instant>,
     ) -> Result<(), MetadataError> {
         let frames = self.store.relay_frames_after(key, mark).await?;
         let mut last = mark;
-        for frame in frames {
+        for mut frame in frames {
             last = last.max(frame.id);
+            frame.fanout = received.map(|at| FanoutClock::start_from_bus(at, self.metrics.clone()));
             self.hub.publish(key, frame);
         }
         marks.insert(key, last);
         Ok(())
     }
 
-    /// A notice that frame `id` committed on `key`.
-    async fn notice(&self, key: StreamKey, id: u64) -> Result<(), MetadataError> {
+    /// A notice, received at `received`, that frame `id` committed on `key`.
+    async fn notice(
+        &self,
+        key: StreamKey,
+        id: u64,
+        received: tokio::time::Instant,
+    ) -> Result<(), MetadataError> {
         let mut marks = self.marks.lock().await;
         if self.hub.live_receivers(key) == 0 {
             marks.remove(&key);
@@ -135,7 +149,7 @@ impl Inner {
         if id <= mark {
             return Ok(());
         }
-        self.catch_up(&mut marks, key, mark).await
+        self.catch_up(&mut marks, key, mark, Some(received)).await
     }
 
     /// Every live channel, after its mark: what a (re)connected listener does
@@ -147,7 +161,7 @@ impl Inner {
             if self.hub.live_receivers(key) == 0 {
                 marks.remove(&key);
             } else {
-                self.catch_up(&mut marks, key, mark).await?;
+                self.catch_up(&mut marks, key, mark, None).await?;
             }
         }
         Ok(())
@@ -184,12 +198,15 @@ async fn listen_once(inner: &Inner, wait: &mut Duration) -> Result<(), String> {
     // either in it or announced after it.
     inner.catch_up_all().await.map_err(|e| e.to_string())?;
     *wait = RECONNECT_FIRST;
-    while let Some(n) = rx.recv().await {
+    while let Some((received, n)) = rx.recv().await {
         if n.channel() != channel {
             continue;
         }
         if let Some((key, id)) = parse_notice(n.payload()) {
-            inner.notice(key, id).await.map_err(|e| e.to_string())?;
+            inner
+                .notice(key, id, received)
+                .await
+                .map_err(|e| e.to_string())?;
         }
     }
     Ok(())

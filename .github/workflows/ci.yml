@@ -1953,14 +1953,14 @@ jobs:
         # client address and immune to a forged forwarding header, an
         # unbuffered event stream that outlives the keep-alive, an oversize
         # body refused at the proxy with the relay's own 413, and no public
-        # `/metrics`. This boots each one unchanged in its official image and
+        # `/metrics` or readiness. This boots each one unchanged in its official image and
         # asserts every claim from client containers with their own addresses.
         run: python3 deploy/test/run.py --server target/debug/sunrise-server
 
   helm-chart:
     name: Helm chart
     runs-on: ubuntu-24.04
-    # Two pinned downloads, then `helm lint`, about forty `helm template`
+    # Three pinned downloads, then `helm lint`, about forty `helm template`
     # runs and `kubeconform` over three renders. No cluster and no build, so
     # it runs on a pull request as well: a chart that does not render is a
     # gate failure, not a test result.
@@ -1970,9 +1970,11 @@ jobs:
       HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
       KUBECONFORM_VERSION: v0.8.0
       KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+      PROMETHEUS_VERSION: 3.17.0
+      PROMETHEUS_SHA256: 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Install helm and kubeconform
+      - name: Install helm, kubeconform and promtool
         # Release binaries checked against the sha256 each project publishes,
         # rather than whatever version the runner image carries this month.
         timeout-minutes: 3
@@ -1989,6 +1991,10 @@ jobs:
           echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
           tar -xzf kubeconform.tgz kubeconform
           install -m 0755 kubeconform "$bin/kubeconform"
+          curl -fsSL --retry 3 -o prometheus.tgz "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          echo "${PROMETHEUS_SHA256}  prometheus.tgz" | sha256sum -c -
+          tar -xzf prometheus.tgz --strip-components 1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+          install -m 0755 promtool "$bin/promtool"
           echo "$bin" >> "$GITHUB_PATH"
       - name: Lint, render, validate and refuse
         # `helm lint --strict` and `kubeconform -strict` over every example;
@@ -1997,15 +2003,21 @@ jobs:
         # with a message naming it. The script's docstring lists them.
         timeout-minutes: 5
         run: python3 deploy/helm/sunrise-server/tests/render.py
+      - name: Check the alert rules and fire each one
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          promtool check rules deploy/helm/sunrise-server/files/alerts.yaml
+          promtool test rules deploy/helm/sunrise-server/tests/alerts_test.yaml
 
   helm-kind:
     name: Helm chart on kind
     runs-on: ubuntu-24.04
     # Not observed on a runner yet. One debug build of `sunrise-server` on the
     # shared warm cache (`deploy-test`'s figures: under a minute warm, ~4m
-    # cold), a kind cluster (about a minute), then an install and checks that
-    # finish in two or three. Each step below carries its own bound.
-    timeout-minutes: 30
+    # cold), a kind cluster (about a minute), a Gateway controller, then an
+    # install, checks and a restore. Each step below carries its own bound.
+    timeout-minutes: 40
     # Off the pull-request path (#1117), with `deploy-test`'s condition.
     if: >-
       github.event_name == 'schedule'
@@ -2016,8 +2028,8 @@ jobs:
       HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
       KIND_VERSION: v0.33.0
       KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-      GATEWAY_API_VERSION: v1.7.0
-      GATEWAY_API_SHA256: 4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1
+      ENVOY_GATEWAY_VERSION: v1.10.1
+      ENVOY_GATEWAY_SHA256: fee298f4b50aecf1e61a356ca89df7efa12b07e897ed1e1a86f57e9fbe0ffb70
       RELEASE: sunrise-server
       NAMESPACE: sunrise
     steps:
@@ -2053,8 +2065,9 @@ jobs:
         # The release image's runtime stage around the binary just built:
         # the same uid and gid, working directory and entrypoint. Ubuntu
         # 24.04 rather than the release image's Debian, because the binary
-        # links the runner's glibc. The release image itself is built and
-        # health-checked by docker-image.yml; this job tests the chart.
+        # links the runner's glibc. `socat` is for the Gateway step. The
+        # release image itself is built and health-checked by
+        # docker-image.yml; this job tests the chart.
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -2064,7 +2077,7 @@ jobs:
           cat > "$ctx/Dockerfile" <<'EOF'
           FROM ubuntu:24.04
           RUN apt-get update \
-              && apt-get install --no-install-recommends -y ca-certificates libssl3t64 tzdata \
+              && apt-get install --no-install-recommends -y ca-certificates libssl3t64 socat tzdata \
               && rm -rf /var/lib/apt/lists/*
           RUN groupadd --system --gid 10001 sunrise \
               && useradd --system --uid 10001 --gid sunrise --home-dir /var/lib/sunrise \
@@ -2076,29 +2089,38 @@ jobs:
           ENTRYPOINT ["/usr/local/bin/sunrise-server"]
           EOF
           docker build -q -t sunrise-server:ci "$ctx"
-      - name: Start a kind cluster with the Gateway API CRDs
-        # kind has no Gateway controller, so the routes are accepted by the
-        # API server and served by nothing; the checks below reach the
-        # relay through a port-forward instead.
-        timeout-minutes: 5
+      - name: Start a kind cluster with a Gateway
+        # The clients of `deploy/test/run.py` take addresses of their own on
+        # kind's Docker network, which Docker allows only where the subnet was
+        # given: created here, kind uses it as it finds it. Envoy Gateway's
+        # manifest brings the Gateway API CRDs it was built against.
+        timeout-minutes: 8
         run: |
           set -euo pipefail
+          docker network create --subnet 10.78.0.0/16 kind
           kind create cluster --name sunrise --wait 180s
           kind load docker-image sunrise-server:ci --name sunrise
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gateway-api.yaml" \
-            "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml"
-          echo "${GATEWAY_API_SHA256}  $RUNNER_TEMP/gateway-api.yaml" | sha256sum -c -
-          kubectl apply --server-side -f "$RUNNER_TEMP/gateway-api.yaml"
-          kubectl wait --for=condition=Established --timeout=60s crd/httproutes.gateway.networking.k8s.io
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/envoy-gateway.yaml" \
+            "https://github.com/envoyproxy/gateway/releases/download/${ENVOY_GATEWAY_VERSION}/install.yaml"
+          echo "${ENVOY_GATEWAY_SHA256}  $RUNNER_TEMP/envoy-gateway.yaml" | sha256sum -c -
+          kubectl apply --server-side -f "$RUNNER_TEMP/envoy-gateway.yaml" > /dev/null
+          kubectl -n envoy-gateway-system wait --for=condition=Available --timeout=240s deployment/envoy-gateway
+          kubectl create namespace "$NAMESPACE"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=sunrise.ci.invalid \
+            -addext subjectAltName=DNS:sunrise.ci.invalid \
+            -keyout "$RUNNER_TEMP/tls.key" -out "$RUNNER_TEMP/tls.crt" 2> /dev/null
+          kubectl -n "$NAMESPACE" create secret tls ci-tls --cert "$RUNNER_TEMP/tls.crt" --key "$RUNNER_TEMP/tls.key"
+          kubectl -n "$NAMESPACE" apply -f deploy/helm/sunrise-server/tests/kind-gateway.yaml
+          kubectl -n "$NAMESPACE" wait --for=condition=Programmed --timeout=180s gateway/ci
       - name: Install the chart and wait for Ready
         # `--wait` returns once the Deployment's pod passes its readiness
-        # probe, `GET /api/v1/health?deep=1`: the encrypted database opened
+        # probe, `GET /ready` on the operator port: the encrypted database opened
         # under the key from the chart's Secret (mode 0440 under fsGroup),
         # and the data volume writable as uid 10001 on a read-only root.
         timeout-minutes: 8
         run: |
           helm install "$RELEASE" deploy/helm/sunrise-server \
-            --namespace "$NAMESPACE" --create-namespace \
+            --namespace "$NAMESPACE" \
             -f deploy/helm/sunrise-server/tests/kind-values.yaml \
             --wait --timeout 6m
       - name: Probe health, readiness, meta and metrics through a port-forward
@@ -2110,8 +2132,6 @@ jobs:
           api=http://127.0.0.1:18443
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors "$api/api/v1/health"
           echo
-          curl -fsS "$api/api/v1/health?deep=1"
-          echo
           curl -fsS "$api/api/v1/meta" | tee "$RUNNER_TEMP/meta.json"
           echo
           jq -e '.oidc_issuer == "https://issuer.invalid" and .oidc_client_id == "sunrise-ci"' "$RUNNER_TEMP/meta.json" > /dev/null \
@@ -2121,30 +2141,85 @@ jobs:
             echo "::error::/metrics answered $code on the API port, not 404"
             exit 1
           fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$api/ready")
+          if [[ "$code" != 404 ]]; then
+            echo "::error::/ready answered $code on the API port, not 404"
+            exit 1
+          fi
+          if grep -q checks <<< "$(curl -fsS "$api/api/v1/health?deep=1")"; then
+            echo "::error::the API port ran the readiness checks"
+            exit 1
+          fi
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o "$RUNNER_TEMP/metrics.txt" http://127.0.0.1:19464/metrics
           head -n 5 "$RUNNER_TEMP/metrics.txt"
-      - name: Run the backup job once
-        # The CronJob's own template, now: `admin backup` beside the running
-        # relay, on its node, into the backup volume.
-        timeout-minutes: 4
+          curl -fsS http://127.0.0.1:19464/ready | jq -e '.status == "ok"'
+      - name: Drive the relay through the Gateway from outside the cluster
+        # `deploy/test/run.py`, the checks Caddy and nginx pass: the client
+        # address, a forged one, the event stream, the body limit, and what is
+        # not served. They sign in, and the relay takes an issuer only over TLS
+        # under a public root, so this step runs it single-tenant instead. That
+        # mode binds loopback alone; `socat` in the same pod carries the pod's
+        # port to it and adds no header, so the Gateway is still the one hop.
+        # The rollout is also a restart on the same volume: `Recreate` stops the
+        # old pod, releasing the data directory's lock, before the new one
+        # opens the database.
+        timeout-minutes: 8
         run: |
           set -euo pipefail
+          kubectl -n "$NAMESPACE" get configmap "$RELEASE" -o json \
+            | jq '.data["sunrise.toml"] |= (sub("\nlisten = \"0.0.0.0:8443\""; "\nlisten = \"127.0.0.1:8443\"") | gsub("\noidc_(issuer|client_id) = [^\n]*"; ""))' \
+            | kubectl apply -f - 2> /dev/null
+          kubectl -n "$NAMESPACE" patch deployment "$RELEASE" \
+            --patch-file deploy/helm/sunrise-server/tests/kind-single-tenant.yaml
+          kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=180s
+          node=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+          port=$(kubectl -n envoy-gateway-system get service \
+            -l "gateway.envoyproxy.io/owning-gateway-namespace=$NAMESPACE,gateway.envoyproxy.io/owning-gateway-name=ci" \
+            -o jsonpath='{.items[0].spec.ports[0].nodePort}')
+          python3 deploy/test/run.py --gateway "$node:$port" --namespace "$NAMESPACE" \
+            --domain sunrise.ci.invalid --network kind
+      - name: Back up, lose the data, and restore it
+        # The CronJob's own template, now: `admin backup` beside the running
+        # relay, on its node, into the backup volume. The account the last step
+        # signed in as is then erased, so finding it again proves the relay
+        # serves the backup.
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          admin() { kubectl -n "$NAMESPACE" exec "deployment/$RELEASE" -c sunrise-server -- sunrise-server admin --json "$@"; }
+          accounts() { admin stats | jq .accounts; }
+          [[ "$(accounts)" == 1 ]] || { echo "::error::expected one account before the backup"; admin stats; exit 1; }
+
           kubectl -n "$NAMESPACE" create job backup-now --from="cronjob/$RELEASE-backup"
           kubectl -n "$NAMESPACE" wait --for=condition=complete --timeout=180s job/backup-now
           kubectl -n "$NAMESPACE" logs job/backup-now
-      - name: Restart the relay on the same volume
-        # `Recreate` stops the old pod, releasing the data directory's lock,
-        # before the new one opens the database.
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          kubectl -n "$NAMESPACE" rollout restart "deployment/$RELEASE"
+          kubectl -n "$NAMESPACE" port-forward "deployment/$RELEASE" 29464:9464 > /dev/null &
+          forward=$!
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o "$RUNNER_TEMP/metrics.txt" http://127.0.0.1:29464/metrics
+          kill "$forward"
+          grep '^sunrise_backup_last_success_timestamp_seconds [1-9]' "$RUNNER_TEMP/metrics.txt" \
+            || { echo "::error::the relay does not report the backup"; exit 1; }
+
+          admin account delete "$(admin account list | jq -r '.accounts[0].account_id')" --immediately
+          [[ "$(accounts)" == 0 ]] || { echo "::error::the account was not erased"; exit 1; }
+
+          kubectl -n "$NAMESPACE" scale "deployment/$RELEASE" --replicas=0
+          kubectl -n "$NAMESPACE" wait --for=delete --timeout=120s pod -l app.kubernetes.io/component=server
+          sed 's|image: ghcr.io/.*|image: sunrise-server:ci|' deploy/helm/restore-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
+          kubectl -n "$NAMESPACE" wait --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s pod/sunrise-restore
+          kubectl -n "$NAMESPACE" logs sunrise-restore
+          kubectl -n "$NAMESPACE" delete pod sunrise-restore
+          kubectl -n "$NAMESPACE" scale "deployment/$RELEASE" --replicas=1
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=180s
+          admin doctor | jq -e .ok
+          [[ "$(accounts)" == 1 ]] || { echo "::error::the restored relay does not hold the account"; admin stats; exit 1; }
       - name: Show the cluster state
         if: failure()
         timeout-minutes: 2
         run: |
-          kubectl -n "$NAMESPACE" get all,pvc,httproute -o wide || true
+          kubectl -n "$NAMESPACE" get all,pvc,gateway -o wide || true
+          kubectl -n "$NAMESPACE" get httproute -o yaml || true
+          kubectl -n envoy-gateway-system get pods,services -o wide || true
           kubectl -n "$NAMESPACE" describe pods || true
           kubectl -n "$NAMESPACE" logs --all-containers --prefix --tail=200 -l app.kubernetes.io/instance="$RELEASE" || true
           kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp || true
@@ -2506,7 +2581,7 @@ jobs:
     name: Observability catalogue gate
     runs-on: ubuntu-latest
     # `actions/checkout` and one standard-library Python script that walks
-    # `crates/sunrise-server/src` and one markdown file. No toolchain, nothing
+    # `crates/sunrise-server/src`, two documents, the alert rules and the dashboard. No toolchain, nothing
     # to cache, no network call.
     timeout-minutes: 5
     steps:
