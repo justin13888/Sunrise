@@ -138,7 +138,7 @@ async fn conflicts(device: &Device) -> Value {
 
 /// A delete on one device against an edit on the other, then a restore.
 ///
-/// Both devices write `Patch`es naming their heads (ADR-0065 §7), so the drop
+/// Both devices write `Patch`es naming their heads (ADR-0065 §7), so the delete
 /// and the edit are concurrent versions. The delete wins (§3, tombstone),
 /// and B's edit is kept inside the tombstone as an "edited while deleted"
 /// conflict on `deleted`, which both devices report. `sunrise restore`, a
@@ -150,7 +150,7 @@ async fn a_delete_on_one_device_against_an_edit_on_the_other() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b, task) = two_devices(dir.path(), &format!("http://{addr}")).await;
 
-    a.ok(&["drop", &task]).await;
+    a.ok(&["delete", &task]).await;
     b.ok(&["edit", &task, "!2"]).await;
     settle(&a, &b).await;
 
