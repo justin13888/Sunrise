@@ -43,7 +43,10 @@ The macOS build and UI tests are covered in [`docs/07-clients/desktop.md`](../..
 ## Before merging
 
 CI runs the Apple jobs on a push to `master`, nightly and on `gh workflow run ci.yml --ref <branch>`,
-but **not on a pull request**. Before merging a change that touches anything the apps are built from,
+but **not on a pull request**. That dispatch runs what a push to `master` runs; the nightly-only jobs
+need `-f nightly=true`, and no Apple job is among them.
+
+Before merging a change that touches anything the apps are built from,
 run `mise run apple-app` on a Mac at the pull request's head. That covers `crates/`, `tools/`, `schemas/`,
 any `Cargo.toml`/`Cargo.lock`, a `.rs` file, `rust-toolchain*`, `.cargo/`, `apps/apple/`, `mise.toml`, the
 generated `tokens.swift`, `Strings.swift` or `Localizable.xcstrings`, and the CI workflow and actions.

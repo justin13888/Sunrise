@@ -252,11 +252,12 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
 #### Perf-bench CI integration
 
 - Per-platform baselines live in `bench/baseline.json`, committed to the repo.
-- The suite runs on `schedule` and `workflow_dispatch` only, never on a pull
-  request, and the comparison it prints against that baseline is informational.
+- The suite runs on `schedule`, and on a `workflow_dispatch` with the `nightly`
+  input set, never on a pull request, and the comparison it prints against that
+  baseline is informational.
 - **As specified:** any benchmark regressing >5% blocks merge via a required check, and a nightly job opens a bot PR updating `bench/baseline.json`.
 - **As built:** the `bench-regression` job in `ci.yml` runs on `schedule` and
-  `workflow_dispatch` only — never on a pull request — and carries
+  on a dispatch with `nightly` set — never on a pull request — and carries
   `continue-on-error: true`. It reports; it does not gate. There is no PR
   comment step and no baseline-updating bot PR.
 - **The tolerance it prints against is 60%, not 5%.** The comparison step is
@@ -326,7 +327,9 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
   reaches 500 ms
   ([`performance-budgets.md`](./performance-budgets.md#sync-propagation-commit-on-one-device--applied-on-another)).
   An absolute budget the measured tail sits far below is the kind of check a
-  shared runner can hold. A 40-op run of the same harness is an ordinary test
+  shared runner can hold. The same job times captures beside searches and a
+  sync (`crates/sunrise-e2e/tests/search_capture_latency.rs`), failing above
+  50 ms at p95. A 40-op run of the first harness is an ordinary test
   in the workspace suite, which CI runs on every push to `master`, nightly and
   on dispatch; it asserts that every op is measured, not a
   latency bound.
@@ -1011,8 +1014,9 @@ sunrise-sync=1` — the counts are required, see "Running it" below — in a com
 that says what was added to earn it.
 
 **When it runs, and what that costs.** The `mutants` and `mutants-gate` jobs in
-`ci.yml` are `schedule` (04:00 UTC) and `workflow_dispatch` only — never on a
-pull request, because a full pass is hours and no pull request waits that long.
+`ci.yml` run on `schedule` (04:00 UTC) and on a `workflow_dispatch` with the
+`nightly` input set — never on a pull request, because a full pass is hours and
+no pull request waits that long.
 So this is a nightly ratchet on the trunk, not a merge gate: a pull request that
 deletes the test pinning `Backoff::next_delay` merges green, and the gate says
 so the next morning, against a trunk that already contains it. That is a
@@ -1021,8 +1025,15 @@ but it means the floor is a detector with up to a day of lag, not a barrier. To
 score a branch before merging it rather than after, run the job on demand:
 
 ```bash
-gh workflow run ci.yml --ref <branch>
+gh workflow run ci.yml --ref <branch> -f nightly=true
 ```
+
+That runs every nightly job beside the post-merge ones, up to 47 more, and they
+hold the account's runners for hours. Without `-f nightly=true` a dispatched run
+does what a push to `master` does: the post-merge suites and `Bench A/B`, with
+no mutation testing, no full fuzz run, no `bench-regression` and no
+`Sync latency`. `.github/scripts/test_ci_triggers.py` holds each trigger to its
+jobs.
 
 ### Running it
 
@@ -1082,7 +1093,7 @@ What is wired today, in one place:
 
 | Check | Where | Runs on |
 |---|---|---|
-| Every fuzz target, 30 minutes each | `ci.yml` `fuzz` | nightly and `workflow_dispatch` |
+| Every fuzz target, 30 minutes each | `ci.yml` `fuzz` | nightly, and a `workflow_dispatch` with `nightly` set |
 | The fuzz targets a pull request's changed paths reach, 120 seconds each | `ci.yml` `fuzz-pr-plan` and `fuzz-pr` | a pull request touching `crates/sunrise-cbor/`, `crates/sunrise-crypto/`, `crates/sunrise-wire-protocol/`, `crates/sunrise-pairing/`, `crates/sunrise-core/`, `crates/sunrise-http-sig/`, `crates/sunrise-server/src/auth/` or `fuzz/` |
 | No variable-time `==` over a secret-named value | `ci.yml` `constant-time`, contract in `constant-time-gate-contract` | every trigger |
 | External cryptographic review | [`../03-crypto/audit-scope.md`](../03-crypto/audit-scope.md) | scoped, not yet commissioned |
@@ -1131,7 +1142,7 @@ because a surface only a fuzzer can reach is one no attacker reaches either.
 | `key_bundle` | account key-bundle decode, verify and open (`sunrise-crypto`, ADR-0069): `decode_key_bundle` over the bytes the relay pins and serves to a recovering device, then `KeyBundle::verify` under the frozen identity and the open under the frozen `ID_D_priv`. | Whatever decodes is rebuilt from the returned header and the input's `sealed` and `sig` fields into exactly the input bytes; a bundle that verifies carries the seed's fields one to five, everything the signature covers; a verified bundle that opens yields keys whose manifest is the header's. |
 | `identity_chain` | identity-chain record decode, verify and carry walk (`sunrise-crypto`, ADR-0070): `IdentityChain::decode` over the record the relay serves beside the recovery blob, then `IdentityChain::verify` from the frozen genesis and `IdentityChain::carry_walk` under the frozen `ID_D_priv`. | Whatever decodes encodes back to exactly the input bytes and decodes again to the same chain; a chain that verifies is the genesis alone or the genesis and the one frozen transition, body and signatures exactly; the carry walk from the genesis either reaches the last link or names a link the chain has. |
 | `pairing_messages` | the five pairing decoders that read the other device's or a camera's bytes (`sunrise-pairing`): `decode_pairing_offer`, `decode_pairing_request`, `decode_pairing_grant`, `decode_pairing_payload`, and `decode_qr_payload` on UTF-8 input. Every input goes through all five. | Whatever a decoder accepts, its encoder encodes, the encoding decodes to the same value, and encoding that yields the same bytes. Byte identity with the input is not asserted: each decoder skips unknown keys and none demands canonical input. |
-| `core_snapshot` | the snapshot record reader `Engine::apply_snapshot` (`sunrise-core`, ADR-0059): magic prefix, canonical map and frontier parse, writer lookup and signature check, against one in-memory vault stood up once on a fixed clock and a seeded generator and reused for every input. | Every refusal is `EngineError::Invalid`; a record that is accepted carries the vault's own record's fields one to ten (everything the signature covers, and the signature), and is `Covered`, writing nothing. |
+| `core_snapshot` | the snapshot record reader `Engine::apply_snapshot` (`sunrise-core`, ADR-0059): magic prefix, canonical map and frontier parse, writer lookup and signature check, against one in-memory vault stood up once on a fixed clock and a seeded generator and reused for every input. | Every refusal is `EngineError::Invalid`, or `EngineError::NewerBuild` where the input has a snapshot prefix with a version above `SNAPSHOT_FORMAT_V` and nowhere else (ADR-0083 §4); a record that is accepted carries the vault's own record's fields one to ten (everything the signature covers, and the signature), and is `Covered`, writing nothing. |
 
 No target drives `sunrise-http-sig` (`header_sig_v2`). A pull request touching
 it still runs the fuzz plan, which names no target for it; the external review
@@ -1213,6 +1224,7 @@ Every seed comes from something the tree already had:
 | `identity_chain` | `genesis_only`, `carried`, `retired` | `IdentityChain::encode` over the frozen `identity_transition` identity: the genesis alone, and the genesis with the frozen transition, once carrying the code forward (a share sealed to the frozen `ID_D_pub`) and once retiring it. |
 | `pairing_messages` | `offer`, `offer_rotated`, `request`, `grant`, `payload`, `qr` | Each message type's own encoder over the frozen constants in `crates/sunrise-crypto-test-vectors`: the `identity_transition` identity (and, for `offer_rotated`, its successor in force over the original genesis), the frozen device's `DEVICE_SIGNING_PUBLIC`, `device_cert::DEVICE_ID` and `device_cert::ENCODED`, the `key_envelope` Stream key and recipient, and the `at_rest` vault root. Every seed decodes, so the fuzzer starts past the id-against-key checks rather than at them. `qr` is `encode_qr_payload` over `MAGIC_V1_HEX` and the first `EMAIL_HASH_VECTORS` entry, and carries no `.json` extension so Biome leaves the encoder's exact bytes alone. |
 | `core_snapshot` | `frozen` | The record the harness's own vault writes at setup (`Engine::write_stream_snapshot` over the Inbox, holding one task), byte for byte: the clock is fixed and the generator seeded, so every run writes the same record, and the seed is accepted rather than merely parsed. Changing the harness's root, clock or seed changes the record, and this seed has to be minted again. |
+| `core_snapshot` | `regression_newer_format` | The input that failed the target once a newer record format was refused as `NewerBuild` (issue #1524), as CI uploaded it: the fuzzer's mutation of a record, cut short, whose prefix names format version 0x2e00. The refusal was intended and the target's assertion was out of date, so it is not one of the findings below. |
 
 Any new crash a target finds opens a P1 bug, and the minimized input joins the
 seed corpus. That has happened three times.
@@ -1262,8 +1274,8 @@ budget) and nightly (long budget)", and then withdrew the first half. ADR-0061
 wires a narrower version of it:
 
 - **Nightly — wired.** `.github/workflows/ci.yml`'s `fuzz` job, one matrix leg
-  per target, 30 minutes each, gated to `schedule` and `workflow_dispatch`
-  exactly like the `mutants` job, on the floating `nightly`. A finding uploads
+  per target, 30 minutes each, gated to `schedule` and a dispatch with
+  `nightly` set exactly like the `mutants` job, on the floating `nightly`. A finding uploads
   its reproducer as an artifact. Its timeout is derived rather than measured,
   and the job's comment says so.
 - **A pull request that touches a decoder — wired, path-filtered.**

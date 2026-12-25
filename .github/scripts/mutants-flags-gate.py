@@ -179,7 +179,7 @@ is installed on no Linux job in `ci.yml` — the full set of actions the
 workflow uses is checkout, rust-toolchain, rust-cache, install-action,
 upload-artifact and download-artifact, and mise reaches the three macOS
 jobs by `brew install` — and the whole `mutants` matrix is
-`if: schedule || workflow_dispatch`, so nothing about that change would
+`if: schedule || inputs.nightly`, so nothing about that change would
 report on a pull request. This script and its contract test run on every
 pull request, which is the difference between a guard and a wish.
 
@@ -300,7 +300,7 @@ GITHUB_GLOBS = ("**/*.yml", "**/*.yaml", "**/*.sh")
 # LATENT, not live, and the distinction is worth keeping: today's
 # `ci.yml:911` is `cargo mutants -p ${{ matrix.crate }}`, which holds no
 # operator and is green. It is one operator away — the `mutants` matrix
-# is `if: schedule || workflow_dispatch`, `ci.yml:17` already declares
+# is `if: schedule || inputs.nightly`, `ci.yml:17` already declares
 # `workflow_dispatch`, and giving that dispatch a crate input with a
 # default is the natural next edit on this very line. The shape is
 # already live two files over, at `release.yml:1262` and `:1270`, where

@@ -164,7 +164,8 @@ name = "cross-version"
 command = ["cargo", "test", "-p", "sunrise-e2e", "--test", "cross_version_convergence", "--", "--ignored"]
 group = "cargo"
 
-# sync-latency job (schedule and dispatch only).
+# sync-latency job: in ci.yml, the schedule and a dispatch with `nightly` set;
+# in the trial, the schedule and every dispatch.
 [[repo.command]]
 name = "sync-latency"
 command = ["cargo", "test", "--release", "-p", "sunrise-e2e", "--test", "sync_latency", "--", "--ignored", "--nocapture"]

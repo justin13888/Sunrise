@@ -472,8 +472,10 @@ fn retitle_fixes_a_typo_and_search_finds_the_new_title() {
         stdout(&run(dir.path(), &["search", "passport"])).contains(&id),
         "the new title must be searchable"
     );
+    // Quoted, so exact: the bare word is one letter from the new title and
+    // finds it.
     assert!(
-        !stdout(&run(dir.path(), &["search", "pasport"])).contains(&id),
+        !stdout(&run(dir.path(), &["search", "\"pasport\""])).contains(&id),
         "the old title must not still be indexed"
     );
 }

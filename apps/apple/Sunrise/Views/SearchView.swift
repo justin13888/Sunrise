@@ -184,7 +184,11 @@ struct SearchView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(groups, id: \.kind) { group in
-                        SearchGroupSection(group: group, open: open) { model.showAll(group.kind) }
+                        SearchGroupSection(group: group) { hit in
+                            Task { open(await model.open(hit, in: group.kind)) }
+                        } showAll: {
+                            model.showAll(group.kind)
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -234,7 +238,7 @@ private struct SearchFieldKeys: ViewModifier {
 /// fewer than it found.
 private struct SearchGroupSection: View {
     let group: SearchGroupItem
-    let open: (SearchOpening) -> Void
+    let open: (SearchHitItem) -> Void
     let showAll: () -> Void
 
     var body: some View {
@@ -244,16 +248,12 @@ private struct SearchGroupSection: View {
                 .foregroundStyle(.muted)
                 .accessibilityAddTraits(.isHeader)
             ForEach(group.hits, id: \.entity) { hit in
-                if let opening = SearchModel.opening(hit, in: group.kind) {
-                    Button {
-                        open(opening)
-                    } label: {
-                        label(hit)
-                    }
-                    .buttonStyle(.plain)
-                } else {
+                Button {
+                    open(hit)
+                } label: {
                     label(hit)
                 }
+                .buttonStyle(.plain)
             }
             if SearchModel.isTruncated(group) {
                 Button(L10n.Search.showAll(count: Int(group.total)), action: showAll)

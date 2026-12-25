@@ -740,7 +740,11 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `62` is migration `0062_own_seq_floor.sql` (#1460, ADR-0079):
 /// `own_seq_floor`, the sequence numbers a restore must not hand out again,
 /// which starts empty. No row is otherwise rewritten and no projection moves.
-pub const STORAGE_V: u16 = 62;
+///
+/// `63` is migration `0063_search_terms.sql` (#1492): `search_terms`, the
+/// words search corrects a typo to. It starts empty and is written with both
+/// full-text indexes at the next open, whose layout version changed. Not wire.
+pub const STORAGE_V: u16 = 63;
 
 #[cfg(test)]
 mod tests;

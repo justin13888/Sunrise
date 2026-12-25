@@ -150,9 +150,10 @@ is built from (see [`apps/apple/README.md`](../../apps/apple/README.md#before-me
 upstream, once per run, by the `apple-xcframework` job. Plus a 04:00 UTC
 nightly on `master` alone, since GitHub fires a `schedule` only on the
 repository's default branch, which is `master`. Any other ref builds on demand
-through `workflow_dispatch` — `gh workflow run ci.yml --ref <branch>` — and
-the results appear on that branch's pull request. So a Swift-side break is
-caught, at the latest by the merge that brings it in.
+through `workflow_dispatch` — `gh workflow run ci.yml --ref <branch>`, which
+runs what a push to `master` runs and no nightly-only job — and the results
+appear on that branch's pull request. So a Swift-side break is caught, at the
+latest by the merge that brings it in.
 
 **The UI tests are not run by that job.** `SunriseUITests` is `skipped: true` in
 the `Sunrise` scheme, because a macOS XCUITest takes control of another process

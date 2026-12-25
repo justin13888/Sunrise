@@ -12,8 +12,12 @@
 //! and Criterion does not report: the p95 over a mix of query shapes (a
 //! word, a substring the trigram index answers, a two-character CJK term the
 //! title scan answers, a stream filter with a word, a negation and a state
-//! filter, and a typed prefix), the bytes both indexes occupy, and the
-//! process's peak resident set (Linux; `VmHWM`).
+//! filter, a typed prefix and a mistyped word), the bytes the indexes occupy,
+//! and the process's peak resident set (Linux; `VmHWM`).
+//!
+//! The mistyped word is compared with every word in the vocabulary, and the
+//! seeded text is written from a short list of words. So the vocabulary is
+//! filled first with one made-up word for every two tasks ([`widen_vocabulary`]).
 //!
 //! Sizes come from `SUNRISE_BENCH_FTS_TASKS` (comma-separated task counts)
 //! and default to `10000,100000`. Under `cargo test --all-targets`, with no
@@ -63,12 +67,39 @@ fn search(vault: &BenchVault, text: &str, prefix: bool) {
         .expect("search");
 }
 
-/// The bytes the two indexes and their doc table occupy: their pages, when
+/// Add `words` distinct words of 5 to 12 letters to the vocabulary, beside the
+/// seeded text's own.
+fn widen_vocabulary(vault: &BenchVault, words: usize) {
+    let conn = vault.db.conn();
+    conn.execute_batch("BEGIN").expect("begin");
+    {
+        let mut insert = conn
+            .prepare("INSERT OR IGNORE INTO search_terms (term, written, docs) VALUES (?1, ?1, 1)")
+            .expect("prepare");
+        for i in 0..u32::try_from(words).expect("a word count") {
+            // Letters from a multiplicative hash, so that neighbours in the
+            // count are not neighbours in spelling.
+            let mut bits = u64::from(i + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let word: String = (0..5 + i % 8)
+                .map(|_| {
+                    let letter = u8::try_from(bits % 26).expect("under 26");
+                    bits = (bits / 26) ^ bits.rotate_left(17);
+                    char::from(b'a' + letter)
+                })
+                .collect();
+            insert.execute([word]).expect("insert a word");
+        }
+    }
+    conn.execute_batch("COMMIT").expect("commit");
+}
+
+/// The bytes the indexes, their vocabulary and doc table occupy: their pages, when
 /// this SQLite has `dbstat`, else the text they hold.
 fn index_bytes(vault: &BenchVault) -> (u64, &'static str) {
     let pages: Result<i64, _> = vault.db.conn().query_row(
         "SELECT SUM(pgsize) FROM dbstat
-         WHERE name LIKE 'search_words%' OR name LIKE 'search_tri%' OR name = 'search_docs'",
+         WHERE name LIKE 'search_words%' OR name LIKE 'search_tri%'
+            OR name LIKE 'search_terms%' OR name = 'search_docs'",
         [],
         |r| r.get(0),
     );
@@ -170,7 +201,9 @@ fn bench_fts(c: &mut Criterion) {
             (stream_query.as_str(), false),
             ("budget -report state:open", false),
             ("invo", true),
+            ("invocie", false),
         ];
+        widen_vocabulary(&vault, n / 2);
         let (p95, slowest, slowest_p95) = p95_ms(&vault, &queries, 20);
         let budget = if n <= 10_000 { 100.0 } else { 250.0 };
         let (bytes, measured) = index_bytes(&vault);

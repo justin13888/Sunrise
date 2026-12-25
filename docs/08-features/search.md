@@ -21,11 +21,8 @@ leaves the device — is in
 > switches to the `SavedView` entity
 > ([#341](https://github.com/justin13888/Sunrise/issues/341)).
 >
-> **Not built, though listed below** ([#1492](https://github.com/justin13888/Sunrise/issues/1492)): Places, and a block's notes
-> and location, are not indexed; `place:`, `has:place`, `is:fixed` and
-> `is:flexible` match nothing. The same issue plans typo tolerance and a ranking
-> that favours open and recent items. The Apple apps never set the content
-> language, so their vaults are stemmed as English ([#1488](https://github.com/justin13888/Sunrise/issues/1488)). No figure has
+> **Not built:** the Apple apps never set the content language, so their
+> vaults are stemmed as English ([#1488](https://github.com/justin13888/Sunrise/issues/1488)). No figure has
 > been measured on a phone ([#1502](https://github.com/justin13888/Sunrise/issues/1502)).
 
 ## What is indexed
@@ -55,13 +52,58 @@ Attachment *contents* are never indexed.
 
 Both live in the vault database, are written in the transaction that applies
 the op, and drop a row on its tombstone. A free-text term matches a row if
-either index matches it. Word-index hits rank above trigram-only hits, and
-within each by `bm25` with column weights: title and name 10, location and
-filename 5, body 1.
+either index matches it, or if a word one mistake away from it does
+(§[Typos](#typos)). §[Ranking](#ranking) says in what order.
 
 A term of one or two characters that contains CJK cannot use the trigram
 index. It runs a bounded `LIKE` scan over titles and names only, capped at the
 first 500 matches.
+
+## Typos
+
+A word typed with one mistake finds the word that was meant: `pasport`,
+`passporrt`, `passpirt` and `passprot` all find `passport`.
+
+- One mistake is a letter left out, added or changed, or two neighbouring
+  letters swapped.
+- Only a **bare word** is corrected. A quoted phrase is exact, and a negated
+  word hides only what it names.
+- The word meant has at least **five** letters, and at most 32. A shorter one
+  is a mistake away from too many others. A typed word of four letters, which
+  may be five with one left out, is corrected only when it finds nothing as it
+  stands.
+- A word with a digit or a CJK character in it is never corrected.
+- A corrected hit **always ranks below** every hit that matches what was typed,
+  substrings included, and highlights mark the word that was found.
+
+What a word is compared with is the vault's own vocabulary, `search_terms`:
+every distinct word of 5 to 32 letters in the indexed text, folded and not
+stemmed, in each way it is written, with a count of the entities holding it so.
+The comparison is with the folded word and the lookup with the written one,
+because the word index drops a diacritic from a Latin letter only: `настрйка`
+is one mistake from `настроика`, and finds `Настройка`. It is kept in the
+transaction that writes the indexes, and a word leaves with the last entity
+that holds it.
+A query reads it once, and takes at most 64 corrections per word.
+
+## Ranking
+
+Within a group, hits are ordered by, in turn:
+
+1. everything that matches as typed, then what only a corrected word reaches;
+2. more of the query's words matched by the word index, a substring counting
+   for less than a word;
+3. more of them matched whole rather than as the start of a word being typed;
+4. the text match itself: `bm25` with column weights title and name 10, location
+   and filename 5, body 1;
+5. open tasks before done and cancelled ones;
+6. the most recently changed.
+
+`bm25` differs in some late decimal for almost any two rows, so it is compared
+in **tenths of the group's best score**. Within a tenth the text match counts
+as equal and 5 and 6 decide, so a title a word longer does not put a task
+finished last year above an open one. A query with no text to match (`#work`) is
+ordered by 5 and 6 alone.
 
 ## Query language
 
@@ -122,7 +164,7 @@ bare      = 1*( any char except ws, '"', "(", ")" ) ;
 | `hard` | `hard_due_at` (hard deadline) | `hard<+3d` |
 | `due` | the earlier of `target_at` and `hard_due_at` | `due<friday` |
 | `created`, `done` | `created_at`, `completed_at` | `done:last-week` |
-| `place:` | tasks requiring that Place ([ADR-0051](../11-adr/0051-places.md)) | `place:office` |
+| `place:` | tasks requiring that Place ([ADR-0051](../11-adr/0051-places.md)), by name, or by its `plc_…` reference | `place:office` |
 | `-` | negation of any atom | `-@waiting`, `-"draft"` |
 | `"…"` | exact phrase | `"quarterly report"` |
 | `OR` | either side | `@home OR @errands` |
@@ -239,6 +281,23 @@ is the other case: the indexes are written from the entity rows at open, in
 one transaction, because there is no old index worth answering from. The
 integrity-check trigger is not built.
 
+## Beside a capture
+
+A search runs on a **read-only connection of its own**
+(`crates/sunrise-core/src/core/search.rs`), opened by the first one. The
+vault has one read-write connection, and a commit waits for whatever holds it;
+on that connection a slow search over a large vault would hold up the capture
+of a task. In WAL mode a reader and a writer do not wait for each other. A
+search reads the vault as its last commit left it, the caller's own writes
+included. Where a second connection cannot be opened, in the browser and in a
+snapshot's view, a search shares the one there is.
+
+A snapshot an older build took is read through a migrated temporary copy
+([`../04-storage/snapshots.md`](../04-storage/snapshots.md) §Opening one
+read-only), whose indexes are in that build's layout. The view's first search
+writes them again in the copy, so it finds what a search of the vault would,
+and takes as long as the first open after an upgrade does.
+
 ## Performance and memory
 
 Budgets live in
@@ -256,13 +315,15 @@ Phone constraints this design respects:
 - The rebuild's working set is bounded by its batch, not by vault size.
 - App extensions (share sheet, widgets), whose memory limits are far below the
   app's, never open the search index.
-- SQLite's page cache for the vault connection is not raised for search; FTS5
-  reads through the same cache as everything else.
+- SQLite's page cache is not raised for search. The search connection has a
+  cache of its own at the default size, 2 MB at most, and none until the first
+  search.
 
 ## Honest limits
 
-- **No typo tolerance.** `pasport` does not find `passport`; `pass` and `sport`
-  do.
+- **One mistake, in a word of five letters or more** (§[Typos](#typos)). Two
+  mistakes find nothing, nor does a mistake in the middle of a longer word that
+  was typed only in part.
 - **No search inside attachments.** Filenames only.
 - **No semantic search.**
 - **No stemming outside English.**
@@ -302,19 +363,20 @@ The empty state names the operators most likely to help ("Try `#stream` or
   by `(kind, id)`, and its `doc` is the rowid of its row in `search_words`
   (columns `title`, `aux`, `body`, weighted 10, 5, 1) and `search_tri`
   (`title`, `body`, folded). `aux` holds a task's context names. Both are
-  projections: the fold's row writers in
+  projections, as is `search_terms` (migration 0063), the vocabulary typos are
+  corrected to: the fold's row writers in
   `crates/sunrise-core/src/engine/merge/rows/search.rs` write them in the
   transaction that applies the op, a tombstone removes the entity's row, and
   a projection rebuild clears and refolds them. `search_meta`, the record of
   how they were built, is source.
 - **Kinds indexed:** tasks (title, context names, the note's plain text),
   streams (name, description), contexts (name, description), blocks (their own
-  title; a block that takes its title from its task is found through the
-  task) and attachments (filename). Notes are indexed as the plain text of the
+  title, location and notes; a block that takes its title from its task is
+  found through the task), attachments (filename), places (name, not the
+  address) and saved views (name). Notes are indexed as the plain text of the
   task's or stream's `NoteBody`; a standalone `Note` entity has no projection
-  in this build, so there is no Notes group. Calendar events, places, saved
-  views and people have no entity to index yet; `kind:` accepts their names and
-  finds nothing.
+  in this build, so there is no Notes group. Calendar events and people have no entity to index yet;
+  `kind:` accepts their names and finds nothing.
 - **Parser:** `sunrise_domain::search::parse`, total, with
   `parse(display(q)) == q` held by property tests
   (`crates/sunrise-domain/tests/search_proptest.rs`). Unknown operators,
@@ -323,8 +385,9 @@ The empty state names the operators most likely to help ("Try `#stream` or
 - **Query:** `Query::SearchGrouped { text, now_ms, prefix, per_group }` returns
   `QueryResult::Search(SearchResults)`, and
   `Query::Search { text, limit, prefix }` answers the Tasks group of the same query as `QueryResult::Tasks`. Every
-  operator evaluates except `place:`, `has:place`, `is:fixed` and
-  `is:flexible`, which match nothing and raise an `unsupported` notice.
+  operator evaluates. `is:fixed` and `is:flexible` read what a block is acted
+  on as, so an imported event is fixed. `has:place` holds for a requirement on
+  a place since deleted; `place:` names live places only.
   `is:late`, `is:late-hard` and `is:stale` read each task's lateness through
   `sunrise_domain::lateness` for the reader at the query's `now_ms`, with the
   day schedule and the `stale_after_days` preference
@@ -355,10 +418,10 @@ The empty state names the operators most likely to help ("Try `#stream` or
   500. Both queries run with the typing prefix, so the rows and the
   groups answer the same query and `sl` finds `sleep` in both. When no
   task matches and another group has hits, the task rows and their empty state give way to the groups.
-  Activating a stream or a context opens its list; a saved view is listed
-  but inert, because the Apple clients do not read the vault's saved views
-  and so have no recall to hand it to; any other hit is revealed where it
-  lives, as a `sunrise://entity/` link is. The field autocompletes, with a localized description per
+  Activating a stream or a context opens its list, a place the open tasks
+  that need it, and a saved view its own rows (`Query::SavedView`), or its
+  screen when it is of one that holds no list, such as the calendar; any
+  other hit is revealed where it lives, as a `sunrise://entity/` link is. The field autocompletes, with a localized description per
   suggestion; Tab takes the first. ⌘S saves the canonical text as a saved
   search in the client's saved-view store (`views.toml`, which the Views
   menu reads and the one-time import carries into the `SavedView` entity),

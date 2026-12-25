@@ -612,3 +612,77 @@ fn a_stray_paren_alone_is_noted_once() {
         }]
     );
 }
+
+/// One letter left out, added, swapped for another, or two neighbours typed
+/// in the wrong order, wherever in the word it happens; nothing further.
+#[test]
+fn one_mistake_apart_is_one_edit_and_not_two() {
+    for typed in [
+        "pasport",   // left out
+        "assport",   // the first letter
+        "passpor",   // the last
+        "passsport", // added
+        "xpassport",
+        "passportx",
+        "pazsport", // swapped for another
+        "xassport",
+        "passporx",
+        "passprot", // neighbours reversed
+        "apssport",
+        "passpotr",
+    ] {
+        assert!(one_typo_apart(typed, "passport"), "{typed}");
+        assert!(one_typo_apart("passport", typed), "{typed}, reversed");
+    }
+    for far in [
+        "passport", "paspot", "pssprt", "sapsport", "pxssporx", "pass", "",
+    ] {
+        assert!(!one_typo_apart(far, "passport"), "{far}");
+        assert!(!one_typo_apart("passport", far), "{far}, reversed");
+    }
+    assert!(one_typo_apart("", "a") && one_typo_apart("a", ""));
+    assert!(!one_typo_apart("", "") && !one_typo_apart("", "ab"));
+    // Scalars, not bytes.
+    assert!(one_typo_apart("жзизнь", "жизнь"));
+}
+
+#[test]
+fn a_word_a_typo_is_looked_past_in_keeps_the_spelling_it_was_written_in() {
+    let words: Vec<(String, String)> =
+        typo_words("RÉSUMÉ Настройка настройка Настро\u{438}\u{306}ка مُدَرِّسَة passport PASSPORT")
+            .into_iter()
+            .map(|w| (w.folded, w.written))
+            .collect();
+    let want = [
+        ("passport", "passport"),
+        ("resume", "rÉsumÉ"),
+        ("настроика", "Настро\u{438}\u{306}ка"),
+        ("настроика", "Настройка"),
+        ("настроика", "настройка"),
+        ("مدرسة", "مُدَرِّسَة"),
+    ];
+    assert_eq!(words, want.map(|(f, w)| (f.to_owned(), w.to_owned())));
+}
+
+#[test]
+fn the_words_a_typo_is_looked_past_in_are_five_letters_or_more() {
+    let words: Vec<String> =
+        typo_words("Pack the Café, re-NEW passports: IMG4821 東京出張の準備 happy")
+            .into_iter()
+            .map(|w| w.folded)
+            .collect();
+    assert_eq!(words, ["happy", "passports"]);
+    let long = "a".repeat(TYPO_MAX_LETTERS);
+    assert_eq!(typo_words(&long).len(), 1);
+    assert!(typo_words(&format!("{long}a")).is_empty());
+
+    assert!(may_be_typo("hapy"), "a letter short of `happy`");
+    assert!(
+        may_be_typo(&format!("{long}a")),
+        "a letter past the longest"
+    );
+    assert!(!may_be_typo(&format!("{long}aa")));
+    for not in ["hap", "", "24680", "co-op", "two words", "東京出張の"] {
+        assert!(!may_be_typo(not), "{not}");
+    }
+}

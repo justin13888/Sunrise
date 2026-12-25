@@ -110,7 +110,9 @@ a `Core` beside the live vault:
 - every `Command`, and sync, compaction, rebuilds and attachment writes, fail
   with `CoreError::ReadOnlySnapshot`;
 - a snapshot from an older build is migrated in a temporary copy, deleted when
-  the view closes; one from a newer build is refused with `StorageVTooNew`.
+  the view closes; one from a newer build is refused with `StorageVTooNew`. If
+  the search indexes changed layout since, the first search writes them again
+  in that copy.
 
 ## Restoring
 
