@@ -103,7 +103,7 @@ pub enum ConfigError {
 
 /// Why a config file could not be turned into a [`ServerConfig`].
 ///
-/// Separate from [`ConfigError`](super::ConfigError), which is about a config
+/// Separate from [`ConfigError`], which is about a config
 /// that parsed but does not describe a safe server. This one is about not
 /// getting that far.
 #[derive(Debug, thiserror::Error)]
