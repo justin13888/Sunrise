@@ -147,13 +147,15 @@ async fn a_snapshot_view_searches_on_its_own_connection() {
 }
 
 /// The snapshot at `path`, taken back to what a build before migration 0063
-/// left: no vocabulary, no place indexed, and the older layout on record.
+/// left: no vocabulary, no place indexed, the older layout on record, and
+/// nothing a later migration added.
 fn age(path: &std::path::Path) {
     let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
     db.conn()
         .execute_batch(
             "DROP TABLE search_terms;
-             DELETE FROM schema_history WHERE storage_v = 63;
+             ALTER TABLE tasks DROP COLUMN never_stale;
+             DELETE FROM schema_history WHERE storage_v >= 63;
              UPDATE schema_meta SET storage_v = 62;
              UPDATE search_meta SET index_v = 1;
              DELETE FROM search_words WHERE rowid IN

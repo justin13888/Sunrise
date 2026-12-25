@@ -149,6 +149,9 @@ pub struct TriageRowItem {
     /// Whether its plan breaks a `hard` scheduling constraint for the reader
     /// now, recomputed on every read in the reader's zone (#1084).
     pub hard_violation: bool,
+    /// Whether `TriageActionIn.NeverStale` can take it out of the queue: it
+    /// has no target and no deadline.
+    pub can_exempt: bool,
 }
 
 impl From<&TriageRow> for TriageRowItem {
@@ -157,6 +160,7 @@ impl From<&TriageRow> for TriageRowItem {
             task: TaskItem::from(&r.task),
             lateness: LatenessItem::from(&r.lateness),
             hard_violation: r.hard_violation,
+            can_exempt: sunrise_domain::can_exempt(&r.task),
         }
     }
 }
@@ -183,6 +187,10 @@ pub enum TriageActionIn {
     },
     /// Keep as it is until the next lateness transition.
     Keep,
+    /// Never ask about it for lying untouched again (#1473). Refused for a
+    /// task with a target or a deadline: offer it where
+    /// [`TriageRowItem::can_exempt`] says so.
+    NeverStale,
 }
 
 impl From<TriageActionIn> for TriageAction {
@@ -199,6 +207,7 @@ impl From<TriageActionIn> for TriageAction {
             },
             TriageActionIn::Drop { reason } => Self::Drop { reason },
             TriageActionIn::Keep => Self::Keep,
+            TriageActionIn::NeverStale => Self::NeverStale,
         }
     }
 }

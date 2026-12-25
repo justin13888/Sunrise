@@ -174,6 +174,7 @@ pub fn task_patch_is_empty(patch: &TaskPatch) -> bool {
         archived,
         sort_order,
         late_acknowledged_at,
+        never_stale,
         completed_at,
         cancel_reason,
     } = patch;
@@ -195,6 +196,7 @@ pub fn task_patch_is_empty(patch: &TaskPatch) -> bool {
         && archived.is_none()
         && sort_order.is_none()
         && late_acknowledged_at.is_none()
+        && never_stale.is_none()
         && completed_at.is_none()
         && cancel_reason.is_none()
 }

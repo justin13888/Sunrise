@@ -45,6 +45,7 @@ fn timed(planned_at: SunriseTime, hard_due_at: SunriseTime) -> Task {
         triaged_at: None,
         cancel_reason: None,
         late_acknowledged_at: None,
+        never_stale: false,
         archived: false,
         deleted: false,
         unknown: Unknowns::new(),

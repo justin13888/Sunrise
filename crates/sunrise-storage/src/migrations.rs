@@ -287,6 +287,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "search_terms",
         sql: include_str!("../migrations/0063_search_terms.sql"),
     },
+    Migration {
+        id: 64,
+        name: "task_never_stale",
+        sql: include_str!("../migrations/0064_task_never_stale.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

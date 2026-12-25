@@ -141,7 +141,11 @@ fn task_patch() -> impl Strategy<Value = TaskPatch> {
             clearable("[A-Z]{1,4}"),
             clearable(instant()),
         ),
-        (clearable(time()), clearable(any::<String>())),
+        (
+            clearable(time()),
+            clearable(any::<String>()),
+            of(any::<bool>()),
+        ),
     )
         .prop_map(|(a, b, c)| TaskPatch {
             title: a.0,
@@ -164,6 +168,7 @@ fn task_patch() -> impl Strategy<Value = TaskPatch> {
             late_acknowledged_at: b.9,
             completed_at: c.0,
             cancel_reason: c.1,
+            never_stale: c.2,
         })
 }
 
@@ -321,6 +326,7 @@ fn triage_action() -> impl Strategy<Value = TriageAction> {
         time().prop_map(|completed_at| TriageAction::AlreadyDone { completed_at }),
         of(any::<String>()).prop_map(|reason| TriageAction::Drop { reason }),
         Just(TriageAction::Keep),
+        Just(TriageAction::NeverStale),
     ]
 }
 

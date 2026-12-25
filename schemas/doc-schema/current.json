@@ -1519,6 +1519,12 @@
                         {
                             "conflict": "quiet",
                             "crdt": "register",
+                            "name": "never_stale",
+                            "type": "bool"
+                        },
+                        {
+                            "conflict": "quiet",
+                            "crdt": "register",
                             "name": "priority",
                             "type": "Option<u8>"
                         },

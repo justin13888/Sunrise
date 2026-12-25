@@ -257,6 +257,19 @@ fn regressions() -> Vec<(&'static str, Vec<Step>)> {
             opened(vec![future(FutureWrite::NestedKind, Side::A)]),
         ),
         (
+            "#1473: a later edit does not erase `never_stale`",
+            opened(vec![
+                future(FutureWrite::NeverStale, Side::B),
+                Step::Settle,
+                Step::SetPriority {
+                    on: Side::A,
+                    task: 0,
+                    priority: Some(2),
+                },
+                Step::Settle,
+            ]),
+        ),
+        (
             "#324: a later edit does not erase a newer value",
             opened(vec![
                 future(FutureWrite::EnumValue, Side::B),

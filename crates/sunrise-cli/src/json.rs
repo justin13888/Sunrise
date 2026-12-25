@@ -79,6 +79,7 @@ pub fn task(t: &Task, reader: &TimeZone) -> Value {
         "sort_order": t.sort_order,
         "cancel_reason": t.drop_reason(),
         "late_acknowledged_at_ms": t.late_acknowledged_at.map(jiff::Timestamp::as_millisecond),
+        "never_stale": t.never_stale,
         "routine": t.routine_id.map(|r| r.to_str()),
         "hard_constraint_violated": t.hard_constraint_violated,
     })
@@ -475,6 +476,7 @@ mod tests {
             "sort_order",
             "cancel_reason",
             "late_acknowledged_at_ms",
+            "never_stale",
             "routine",
             "hard_constraint_violated",
         ]);
@@ -567,6 +569,7 @@ mod tests {
             triaged_at: None,
             cancel_reason: None,
             late_acknowledged_at: None,
+            never_stale: false,
             archived: false,
             deleted: false,
             unknown: sunrise_domain::Unknowns::new(),

@@ -640,7 +640,7 @@ fn documented_keys(group: &str) -> BTreeSet<String> {
 
 const TASK: &str = "{id, title, state, stream, contexts, priority, energy, estimate_s, \
                     scheduled_at, due_at, target_at, completed_at, deferred_count, blocked_by, \
-                    note, updated_at_ms, sort_order, cancel_reason, late_acknowledged_at_ms, \
+                    note, updated_at_ms, sort_order, cancel_reason, late_acknowledged_at_ms, never_stale, \
                     routine, hard_constraint_violated}";
 const TIME: &str = "{kind, value, zone, at_ms}";
 const LATENESS: &str = "{state, since_ms}";

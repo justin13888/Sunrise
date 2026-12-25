@@ -1,4 +1,4 @@
-//! The triage queue and its four actions (ADR-0047 §3–§4, issue #335).
+//! The triage queue and its actions (ADR-0047 §3–§4, issue #335).
 //!
 //! `Query::Triage` is derived on every read from each open task's lateness
 //! for the reader now (`engine::lateness`), its Keep and its stream's pause,
@@ -21,8 +21,8 @@ use crate::commands::CommandResult;
 use crate::queries::{QueryResult, TriageRow};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::{
-    cancel_reason, check_completion, in_triage, starts_at, triage_order, DeferTarget, Stream,
-    SunriseTime, Task, TaskPatch, TaskState, TriageAction,
+    can_exempt, cancel_reason, check_completion, in_triage, starts_at, triage_order, DeferTarget,
+    Stream, SunriseTime, Task, TaskPatch, TaskState, TriageAction,
 };
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
@@ -141,6 +141,18 @@ impl Engine {
                     let mut w = self.plan_update(conn, *id, patch, now_ms)?;
                     w.task.cancel_reason.clone_from(&reason);
                     w
+                }
+                TriageAction::NeverStale => {
+                    if !can_exempt(&task) {
+                        return Err(EngineError::Invalid(format!(
+                            "{id} has a deadline, which decides when it is late"
+                        )));
+                    }
+                    let patch = TaskPatch {
+                        never_stale: Some(true),
+                        ..Default::default()
+                    };
+                    self.plan_update(conn, *id, patch, now_ms)?
                 }
                 TriageAction::Keep => {
                     let mut t = task;

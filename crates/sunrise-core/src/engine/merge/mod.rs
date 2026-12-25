@@ -179,8 +179,9 @@ pub(super) use versions::{heads, precedes};
 /// (migration 0049, #1147), where a build before it kept them in `extra`.
 /// `11` projects a Block's `occurrence_tasks` into `block_tasks`, each with
 /// its `occurrence_key` (migration 0051, #1162), where a build before it
-/// kept them in `extra`.
-pub(crate) const FOLD_V: u32 = 11;
+/// kept them in `extra`. `12` projects `Task.never_stale` into its column
+/// (migration 0064, #1473), where a build before it kept it in `extra`.
+pub(crate) const FOLD_V: u32 = 12;
 
 use super::ids::blob16;
 use super::lww::LwwStamp;

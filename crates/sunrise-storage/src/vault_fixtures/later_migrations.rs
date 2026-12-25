@@ -628,3 +628,19 @@ fn a_v54_vault_gains_an_empty_reinstatement_queue_beside_its_revocation_queue() 
         .unwrap();
     assert_eq!((attempts, refused), (0, None));
 }
+
+/// Migration 0064 (#1473) over a real v63 vault: every task the fixture held
+/// survives, and none of them is exempt from going stale.
+#[test]
+fn a_v63_vault_gains_tasks_that_can_go_stale() {
+    let (_dir, db) = open_migrated(&fixture_name(63));
+    let tasks = row_count(&db, "tasks");
+    assert!(tasks > 0, "the fixture's tasks survive");
+    let exempt: i64 = db
+        .conn()
+        .query_row("SELECT count(*) FROM tasks WHERE never_stale", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(exempt, 0);
+}

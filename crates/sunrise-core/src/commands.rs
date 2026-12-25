@@ -106,7 +106,7 @@ pub enum Command {
     /// Apply one action to each of several Tasks, all or nothing: the
     /// "bulk is atomic" rule of ADR-0047 §Triage
     /// (`docs/11-adr/0047-deadlines-and-lateness.md`, #335), over the actions
-    /// this build has; [`Self::Triage`] is ADR-0047's own four actions.
+    /// this build has; [`Self::Triage`] is ADR-0047's own.
     ///
     /// Every item is validated against the vault as it stands before any is
     /// written, exactly as the single command it names would be, and one
@@ -121,9 +121,11 @@ pub enum Command {
     /// (ADR-0047 §4, issue #335): Defer (`planned_at` and one more
     /// `deferred_count`, to a time or to the next free slot), Already done
     /// (`done` with a backdated `completed_at`, not after now and not before
-    /// the task was created), Drop (`cancelled`, with an optional reason) or
+    /// the task was created), Drop (`cancelled`, with an optional reason),
     /// Keep (`late_acknowledged_at` set to now, so the task leaves the queue
-    /// until its next lateness transition).
+    /// until its next lateness transition) or Never stale (`never_stale` set,
+    /// so a task with no deadline leaves it for good; refused for one with a
+    /// deadline).
     ///
     /// Any selection, not only the queue's. Every id is checked and every
     /// write planned before any is logged: an empty batch, a repeated,

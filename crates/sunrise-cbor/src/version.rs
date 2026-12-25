@@ -347,7 +347,10 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 ///
 /// `36` adds `unplanned` to `ViewKind` (#1416), unknown to v35, which keeps
 /// such a view verbatim and evaluates it to no tasks: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 36;
+///
+/// `37` adds `Task.never_stale` (#1473), omitted when false. A v36 build keeps
+/// it as an unknown field and still calls the task stale: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 37;
 
 mod fingerprint;
 #[cfg(test)]
@@ -744,7 +747,10 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `63` is migration `0063_search_terms.sql` (#1492): `search_terms`, the
 /// words search corrects a typo to. It starts empty and is written with both
 /// full-text indexes at the next open, whose layout version changed. Not wire.
-pub const STORAGE_V: u16 = 63;
+///
+/// `64` is migration `0064_task_never_stale.sql` (#1473): `tasks.never_stale`,
+/// 0 for every existing row. The rebuild `FOLD_V` 12 forces fills it.
+pub const STORAGE_V: u16 = 64;
 
 #[cfg(test)]
 mod tests;

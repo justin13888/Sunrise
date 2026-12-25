@@ -153,6 +153,7 @@ impl Run {
 fn project_future(write: FutureWrite, n: u32) -> Option<String> {
     match write {
         FutureWrite::Field => Some(format!("note {n}")),
+        FutureWrite::NeverStale => Some("true".to_owned()),
         FutureWrite::EnumValue => Some(future::FUTURE_STATE.to_owned()),
         FutureWrite::NestedKind => Some(future::FUTURE_TIME_KIND.to_owned()),
         FutureWrite::OpKind | FutureWrite::Unreadable => None,

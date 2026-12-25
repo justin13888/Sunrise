@@ -1,0 +1,21 @@
+-- 0064: a task that is never stale (issue #1473, ADR-0047 §2).
+--
+-- Why
+-- ---
+--
+-- A task the user means to leave lying about, held to no date, still turned
+-- stale and came back to triage. `tasks.never_stale` holds `Task.never_stale`,
+-- which exempts it. 0 for every existing task: none was exempted.
+--
+-- How
+-- ---
+--
+-- One column appended with `ALTER TABLE … ADD COLUMN`; no row is rewritten.
+-- `tasks` is a projection of the op log (ADR-0065 §5). A row a build before
+-- this one folded from a newer device's op holds the field in `extra`, as an
+-- unknown field, which SQL cannot move out of the CBOR blob. This build's
+-- FOLD_V differs from the one `projection_rebuild` records, so the first
+-- `Core::open` after this migration rebuilds every row from the ops, which
+-- puts it in its column.
+
+ALTER TABLE tasks ADD COLUMN never_stale INTEGER NOT NULL DEFAULT 0;

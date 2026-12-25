@@ -113,7 +113,7 @@ impl LatenessState {
 /// |---|---|---|
 /// | `LateHard` | `hard_due_at` is set and `now ≥ due(hard_due_at)` | `due(hard_due_at)` |
 /// | `LateSoft` | `target_at` is set and `now ≥ due(target_at)` | `due(target_at)` |
-/// | `Stale` | neither deadline is set, `stale_after_days > 0`, and the planner date of `now` is at least `stale_after_days` after the planner date of `updated_at` | start of that planner day |
+/// | `Stale` | neither deadline is set, `never_stale` is not, `stale_after_days > 0`, and the planner date of `now` is at least `stale_after_days` after the planner date of `updated_at` | start of that planner day |
 /// | `OnTrack` | otherwise | — |
 ///
 /// `due()` is [`deadline_at`]: an all-day deadline is missed at the END of
@@ -152,7 +152,8 @@ pub fn lateness(
             since: Some(since),
         };
     }
-    if task.has_deadline() || stale_after_days == 0 {
+    // `never_stale` is read after both deadlines, which override it.
+    if task.has_deadline() || task.never_stale || stale_after_days == 0 {
         return LatenessState::ON_TRACK;
     }
     match stale_since(task.updated_at, now, tz, schedule, stale_after_days) {

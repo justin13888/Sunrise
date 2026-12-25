@@ -255,6 +255,9 @@ impl Engine {
         if let Some(ack) = patch.late_acknowledged_at {
             task.late_acknowledged_at = ack;
         }
+        if let Some(never) = patch.never_stale {
+            task.never_stale = never;
+        }
         // Re-check the structural invariants on the patched Task (an invalid
         // constraint list would otherwise pass silently). The order of the
         // three times is reported, never refused (ADR-0047 §1), and only
@@ -1025,7 +1028,7 @@ pub(super) fn read_task(
                     planned_at_civil, hard_due_at_civil, completed_at_civil, sort_order,
                     triaged_at_ms, target_at_ms, target_at_kind, target_at_tz, target_at_civil,
                     cancel_reason, late_acknowledged_at_ms,
-                    hard_constraint_violated
+                    hard_constraint_violated, never_stale
              FROM tasks WHERE id = ?",
             params![id_blob],
             |r| {
@@ -1071,6 +1074,7 @@ pub(super) fn read_task(
                     (
                         r.get::<_, Option<String>>(35)?,
                         r.get::<_, Option<i64>>(36)?,
+                        r.get::<_, i64>(38)?,
                     ),
                 ))
             },
@@ -1141,6 +1145,7 @@ pub(super) fn read_task(
         triaged_at: t.30.map(ms_to_ts),
         cancel_reason: t.32 .0,
         late_acknowledged_at: t.32 .1.map(ms_to_ts),
+        never_stale: t.32 .2 != 0,
         archived: t.10 != 0,
         deleted: t.11 != 0,
         unknown: decode_unknowns(t.24),

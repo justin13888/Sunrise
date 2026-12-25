@@ -7,6 +7,7 @@ use super::*;
 use crate::day_schedule::DayWindow;
 use crate::task::TaskState;
 use crate::time::SunriseTime;
+use crate::triage::can_exempt;
 use crate::unknown::Unknowns;
 use jiff::civil::{date, time, DateTime};
 use std::collections::BTreeSet;
@@ -56,6 +57,7 @@ fn task(hard: Option<SunriseTime>, target: Option<SunriseTime>, touched: Timesta
         triaged_at: None,
         cancel_reason: None,
         late_acknowledged_at: None,
+        never_stale: false,
         archived: false,
         deleted: false,
         unknown: Unknowns::new(),
@@ -549,4 +551,30 @@ fn deadline_and_start_reduce_to_the_civil_rules_with_no_schedule() {
             );
         }
     }
+}
+
+/// The flag stops a task going stale and nothing else: a target or a deadline
+/// overrides it when read, so a pair of concurrent edits that leave a task
+/// with both still answers by the date.
+#[test]
+fn never_stale_exempts_only_a_task_with_no_date() {
+    let ny = "America/New_York";
+    let touched = at(ny, date(2026, 1, 5).at(9, 0, 0, 0));
+    let now = at(ny, date(2026, 3, 10).at(9, 0, 0, 0));
+    let read = |t: &Task| lateness(t, now, &tz(ny), &DaySchedule::default(), 14).state;
+    let day = |d| Some(SunriseTime::AllDay { date: d });
+    let with = |hard, target| Task {
+        never_stale: true,
+        ..task(hard, target, touched)
+    };
+
+    assert_eq!(read(&task(None, None, touched)), Lateness::Stale);
+    assert_eq!(read(&with(None, None)), Lateness::OnTrack);
+    assert!(can_exempt(&with(None, None)));
+
+    let past = date(2026, 3, 1);
+    assert_eq!(read(&with(day(past), None)), Lateness::LateHard);
+    assert_eq!(read(&with(None, day(past))), Lateness::LateSoft);
+    assert!(!can_exempt(&with(day(past), None)));
+    assert!(!can_exempt(&with(None, day(past))));
 }

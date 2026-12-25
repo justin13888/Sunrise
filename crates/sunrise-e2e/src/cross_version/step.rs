@@ -141,6 +141,7 @@ impl Run {
                                 (Field::State, Some("todo".into())),
                                 (Field::DueKind, None),
                                 (Field::Note, None),
+                                (Field::NeverStale, Some("false".into())),
                                 (Field::Stream, None),
                             ],
                         );
