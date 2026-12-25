@@ -45,7 +45,9 @@ privacy argument and the alternatives are
 >   requirement and its limits, the Place editor's write, the monitoring
 >   state, what each region event does, the region plan, and what an arrival
 >   says and when it may be posted.
-> - Not yet: search does not index places, and no Apple task editor can
+> - Search finds a place by its name, and `place:` and `has:place` the tasks
+>   that need one ([`../08-features/search.md`](../08-features/search.md)).
+> - Not yet: no Apple task editor can
 >   require a place ([#1347](https://github.com/justin13888/Sunrise/issues/1347)).
 
 ## Fields

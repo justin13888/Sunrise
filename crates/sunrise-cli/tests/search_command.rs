@@ -109,3 +109,58 @@ fn search_groups_every_kind_and_reads_operators() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("nothing is named “nowhere”"), "{err:?}");
 }
+
+/// One wrong letter still finds the task, below what matches as typed, and a
+/// finished one comes after an open one (issue #1492).
+#[test]
+fn search_reads_past_a_typo_and_puts_open_tasks_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let filed = stdout(&run(v, &["capture", "File the passport"]));
+    run(v, &["capture", "Renew the passport"]);
+    let id = filed
+        .split_whitespace()
+        .find(|w| w.starts_with("tsk_"))
+        .expect("capture prints the task's id")
+        .to_owned();
+    assert!(run(v, &["done", &id]).status.success());
+    let order = |query: &str| {
+        let out = stdout(&run(v, &["search", query]));
+        let at = |title: &str| {
+            out.find(title)
+                .unwrap_or_else(|| panic!("{title}: {out:?}"))
+        };
+        (at("Renew the passport"), at("File the passport"))
+    };
+    let (open, done) = order("pasport");
+    assert!(open < done);
+    let (open, done) = order("passport");
+    assert!(open < done);
+}
+
+/// An imported event is a fixed block, found by its location and its notes.
+#[test]
+fn search_finds_a_block_by_its_location_and_by_is_fixed() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let ics = v.join("dentist.ics");
+    std::fs::write(
+        &ics,
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\nBEGIN:VEVENT\r\n\
+         UID:dentist@example.com\r\nDTSTAMP:20261001T080000Z\r\n\
+         DTSTART:20261005T090000Z\r\nDTEND:20261005T100000Z\r\nSUMMARY:Checkup\r\n\
+         LOCATION:Riverside clinic\r\nDESCRIPTION:Bring the referral\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n",
+    )
+    .unwrap();
+    assert!(run(v, &["ical", "import", ics.to_str().unwrap()])
+        .status
+        .success());
+    for query in ["riverside", "referral", "referal", "is:fixed"] {
+        let out = run(v, &["search", query]);
+        assert!(stdout(&out).contains("Checkup"), "{query}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!err.contains("not available"), "{query}: {err:?}");
+    }
+    assert!(!stdout(&run(v, &["search", "is:flexible"])).contains("Checkup"));
+}

@@ -699,6 +699,33 @@ impl Db {
             created: false,
         })
     }
+
+    /// Let `write` change the temporary copy an older snapshot is read
+    /// through ([`Self::open_read_only`]), and make the handle read-only again
+    /// after it. For what a migration leaves the next open of a vault to
+    /// write. `None`, and `write` never runs, on any other handle: the
+    /// snapshot itself is never written.
+    ///
+    /// # Errors
+    /// Whatever `write` fails with, and [`DbError::Sqlite`] when the handle
+    /// cannot be switched.
+    pub fn write_temp_copy<T, E: From<DbError>>(
+        &mut self,
+        write: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        if self.temp_copy.is_none() {
+            return Ok(None);
+        }
+        let query_only = |db: &Self, on: bool| {
+            db.conn
+                .pragma_update(None, "query_only", on)
+                .map_err(DbError::from)
+        };
+        query_only(self, false)?;
+        let wrote = write(self);
+        query_only(self, true)?;
+        wrote.map(Some)
+    }
 }
 
 #[cfg(test)]

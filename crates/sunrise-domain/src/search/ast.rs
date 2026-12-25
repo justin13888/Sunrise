@@ -173,9 +173,9 @@ pub enum IsValue {
     /// `inbox`: a task in the Inbox view: open, with no stream, no plan, no
     /// deadline and no `triaged_at` (ADR-0046 §3).
     Inbox,
-    /// `fixed`: a block that does not move. Not available yet.
+    /// `fixed`: a block that does not move.
     Fixed,
-    /// `flexible`: a block that may move. Not available yet.
+    /// `flexible`: a block that may move.
     Flexible,
 }
 
@@ -190,7 +190,7 @@ pub enum HasValue {
     Estimate,
     /// `deadline`: a deadline.
     Deadline,
-    /// `place`: a required place. Not available yet.
+    /// `place`: a required place.
     Place,
     /// `dependency`: at least one blocker.
     Dependency,
@@ -413,7 +413,8 @@ pub enum NoticeKind {
     /// the query runs.
     AmbiguousName,
     /// An operator this build parses but cannot evaluate yet, which matches
-    /// nothing. Raised when the query runs.
+    /// nothing. Raised when the query runs; every operator evaluates today,
+    /// so nothing raises it.
     Unsupported,
 }
 

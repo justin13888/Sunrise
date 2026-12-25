@@ -107,8 +107,10 @@ fn open_read_only_refuses_writes_and_leaves_the_file_as_it_was() {
     let mtime = fs::metadata(&snap.path).unwrap().modified().unwrap();
     let names_before = names_in(&snap.path.parent().unwrap().to_path_buf());
 
-    let ro = Db::open_read_only(&snap.path, &key()).unwrap();
+    let mut ro = Db::open_read_only(&snap.path, &key()).unwrap();
     assert_eq!(stream_names(&ro).len(), 2);
+    let wrote = ro.write_temp_copy(|_| -> Result<(), DbError> { panic!("it has no copy") });
+    assert_eq!(wrote.unwrap(), None);
     let err = ro
         .conn()
         .execute(
@@ -243,7 +245,7 @@ fn an_older_snapshot_opens_through_a_migrated_temporary_copy() {
     drop(db);
     let before = fs::read(&old).unwrap();
 
-    let ro = Db::open_read_only(&old, &key()).unwrap();
+    let mut ro = Db::open_read_only(&old, &key()).unwrap();
     assert_eq!(stream_names(&ro), ["From before"]);
     let v: u32 = ro
         .conn()
@@ -252,6 +254,18 @@ fn an_older_snapshot_opens_through_a_migrated_temporary_copy() {
     assert_eq!(v, u32::from(STORAGE_V));
     let temp = ro.temp_copy.as_ref().unwrap().0.clone();
     assert!(temp.exists());
+    assert!(ro.conn().execute_batch("DELETE FROM streams").is_err());
+    // The copy takes what the caller writes through this alone, and the
+    // handle is read-only again after it, whether or not that worked.
+    let wrote = ro.write_temp_copy(|db| {
+        add_stream(db, 2, "Written later");
+        Ok::<_, DbError>(7)
+    });
+    assert_eq!(wrote.unwrap(), Some(7));
+    assert_eq!(stream_names(&ro).len(), 2);
+    let failed: Result<Option<()>, DbError> =
+        ro.write_temp_copy(|db| Ok(db.conn().execute_batch("no such statement")?));
+    assert!(failed.is_err());
     assert!(ro.conn().execute_batch("DELETE FROM streams").is_err());
     drop(ro);
     assert!(!temp.exists(), "the temporary copy goes with the handle");

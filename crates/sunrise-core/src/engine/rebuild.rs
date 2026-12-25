@@ -142,6 +142,7 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("search_docs", Projection),
         ("search_words", Projection),
         ("search_tri", Projection),
+        ("search_terms", Projection),
         ("task_contexts", Projection),
         ("task_blockers", Projection),
         ("block_tasks", Projection),

@@ -38,7 +38,10 @@ pub use complete::{
 };
 pub use date::{DateSpan, DateValue, DayOfWeek, Days, OffsetUnit, MAX_OFFSET};
 pub use parse::Parsed;
-pub use text::{fold, highlight, is_cjk, match_ranges, snippet, Highlighted, SNIPPET_LEN};
+pub use text::{
+    fold, highlight, is_cjk, match_ranges, may_be_typo, one_typo_apart, snippet, typo_words,
+    Highlighted, TypoWord, SNIPPET_LEN, TYPO_MAX_LETTERS, TYPO_MIN_LETTERS,
+};
 
 /// The query text budget, in Unicode scalars: what the terms, phrases and
 /// operators of one query may spell between them. Past it, the rest of the
