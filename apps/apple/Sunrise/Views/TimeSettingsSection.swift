@@ -173,7 +173,7 @@ struct ChoiceRow: View {
     }
 
     private var list: some View {
-        ChoiceList(title: title, selection: selection, groups: sections(), save: save)
+        ChoiceList(title: title, selection: selection, sections: sections, save: save)
     }
 }
 
@@ -193,10 +193,14 @@ struct ChoiceList: View {
 
     let title: String
     let selection: String?
-    /// Built once, by the row, not on every keystroke.
-    let groups: [Group]
+    /// Builds the choices. Called once, when the list appears: naming and
+    /// sorting every zone takes tens of milliseconds, and the row behind
+    /// makes this view each time it is drawn.
+    let sections: () -> [Group]
     let save: (String?) async -> Void
 
+    /// `nil` until the list appears.
+    @State private var groups: [Group]?
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
@@ -220,7 +224,7 @@ struct ChoiceList: View {
 
     private var list: some View {
         List {
-            ForEach(groups, id: \.self) { group in
+            ForEach(groups ?? [], id: \.self) { group in
                 let shown = group.choices.filter(matches)
                 if !shown.isEmpty {
                     Section(group.title ?? "") {
@@ -230,10 +234,11 @@ struct ChoiceList: View {
             }
         }
         .overlay {
-            if !groups.contains(where: { $0.choices.contains(where: matches) }) {
+            if let groups, !groups.contains(where: { $0.choices.contains(where: matches) }) {
                 ContentUnavailableView.search(text: query)
             }
         }
+        .onAppear { if groups == nil { groups = sections() } }
     }
 
     private func matches(_ choice: Choice) -> Bool {

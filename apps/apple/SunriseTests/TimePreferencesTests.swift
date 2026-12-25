@@ -80,6 +80,19 @@ struct TimePreferencesTests {
         #expect(TimePreferences.staleChoices(including: 10) == [0, 7, 10, 14, 21, 30, 60, 90])
     }
 
+    /// The row makes its list each time it is drawn; the choices are not
+    /// built until the list appears.
+    @Test
+    func aListOfZonesIsNotBuiltByTheRowThatOpensIt() {
+        var built = 0
+        let list = ChoiceList(title: "Zone", selection: nil, sections: {
+            built += 1
+            return []
+        }, save: { _ in })
+        _ = list.body
+        #expect(built == 0)
+    }
+
     @Test
     func aZoneIsNamedByItsCity() {
         #expect(ZoneName.city("America/New_York") == "New York")
