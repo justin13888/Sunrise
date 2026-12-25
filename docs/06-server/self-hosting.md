@@ -306,9 +306,27 @@ kubectl -n sunrise create job --from=cronjob/sunrise-server-backup pre-upgrade
 ```
 
 The backup claim lives in the cluster beside the data: copy it off the
-cluster as well. To restore, scale the Deployment to 0, run a pod that mounts
-both `sunrise-server-data` and `sunrise-server-backup`, follow "Restore" below
-inside it, and scale back to 1.
+cluster as well.
+
+To restore the newest one, stop the relay, run
+[`restore-pod.yaml`](../../deploy/helm/restore-pod.yaml), which does what
+"Restore" below says inside a pod that mounts both claims, and start the relay
+again. Set the pod's image to your version first:
+
+```sh
+kubectl -n sunrise scale deployment/sunrise-server --replicas=0
+kubectl -n sunrise wait --for=delete pod -l app.kubernetes.io/component=server --timeout=120s
+kubectl -n sunrise apply -f deploy/helm/restore-pod.yaml
+kubectl -n sunrise wait --for=jsonpath='{.status.phase}'=Succeeded pod/sunrise-restore --timeout=30m
+kubectl -n sunrise logs sunrise-restore
+kubectl -n sunrise delete pod sunrise-restore
+kubectl -n sunrise scale deployment/sunrise-server --replicas=1
+kubectl -n sunrise exec deployment/sunrise-server -- sunrise-server admin doctor
+```
+
+The log names the backup it restored and the directory in the data volume that
+holds what was there before; delete that directory once the relay is verified.
+CI runs these steps on kind.
 
 ### Upgrading the chart
 
@@ -593,7 +611,8 @@ behind a reverse proxy that terminates TLS. Two tested configurations ship in
 and [`deploy/nginx/sunrise.conf.template`](../../deploy/nginx/sunrise.conf.template).
 The `Deploy test` CI job boots each one unchanged in its official image, in
 front of a real relay, and checks every property listed below from client
-containers with addresses of their own (`deploy/test/run.py`). Start from one of
+containers with addresses of their own (`deploy/test/run.py`). The Helm chart's
+CI job runs the same checks through a Gateway. Start from one of
 them rather than from a blank file.
 
 ### 1. Run the relay on loopback
@@ -1152,6 +1171,140 @@ between backups is the relay history you accept losing.
 - A relay running as several nodes over Postgres restarts node by node, and
   upgrades that way across a release that adds no Postgres migration; see
   "Several nodes over Postgres" §Rolling restart.
+
+## Checking a deployment
+
+Run these once after an install, and again after changing the proxy, the
+Gateway or `trusted_proxy_hops`. Each has one expected answer; a different one
+is a fault to fix before anyone else uses the relay. On Kubernetes, run the
+`admin` commands with `kubectl -n sunrise exec deployment/sunrise-server --`,
+read the log with `kubectl -n sunrise logs deployment/sunrise-server`, and reach
+the operator listener with `kubectl -n sunrise port-forward
+deployment/sunrise-server 9464`.
+
+Steps 2 to 7 run on a machine **outside** the relay's host and network, because
+they check what a stranger sees:
+
+```sh
+R=https://relay.example.com     # your server URL
+```
+
+1. **The install is sound.** On the relay's host:
+
+   ```sh
+   sunrise-server admin doctor
+   ```
+
+   The last line is `ok: true`. No check says `fail`; `encryption`, `push` and
+   `tls` may say `skipped`, and `encryption` should not once the database holds
+   real accounts.
+
+2. **The relay answers through the proxy.**
+
+   ```sh
+   curl -s $R/api/v1/health
+   ```
+
+   `{"status":"ok"}`, with no certificate error.
+
+3. **Clients are told the right issuer.**
+
+   ```sh
+   curl -s $R/api/v1/meta
+   ```
+
+   `oidc_issuer` and `oidc_client_id` are yours, and `device_binding_required`
+   is `true`.
+
+4. **Nothing private is public.**
+
+   ```sh
+   for p in metrics ready; do curl -s -o /dev/null -w "$p %{http_code}\n" $R/$p; done
+   ```
+
+   `metrics 404` and `ready 404`. Then try the relay's own ports past the
+   proxy, with the host's name or address:
+
+   ```sh
+   curl -m 5 http://relay.example.com:8443/api/v1/health
+   curl -m 5 http://relay.example.com:9464/ready
+   ```
+
+   Both fail to connect. An answer from the first means anyone can write
+   `X-Forwarded-For` themselves, and step 5 cannot be trusted.
+
+5. **The relay sees each client's own address, and a forged one changes
+   nothing.** This spends the `meta` limit of your address, 60 a minute by
+   default, while claiming a new address each time:
+
+   ```sh
+   for i in $(seq 1 70); do
+     curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 203.0.113.$i" $R/api/v1/meta
+   done | sort | uniq -c
+   ```
+
+   About `60 200` and `10 429`. Seventy `200`s mean the forged addresses were
+   believed: `trusted_proxy_hops` is too high. Now find the refusals in the
+   relay's log:
+
+   ```sh
+   grep srv.ratelimit.rejected relay.log | tail -n 1
+   ```
+
+   `client_net` is the network of the machine you ran this on: its public IPv4
+   address with the last number as `0/24`, or the first three groups of its IPv6
+   address as a `/48`. If it is the proxy's or a load
+   balancer's, `trusted_proxy_hops` is too low and every user shares one limit.
+   At once, from a second network (a phone's hotspot), `curl -s -o /dev/null -w
+   '%{http_code}\n' $R/api/v1/meta` still says `200`.
+
+6. **An oversize body is refused.**
+
+   ```sh
+   head -c 3000000 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' --data-binary @- $R/api/v1/sync/ops
+   ```
+
+   `413`.
+
+7. **The event stream stays open.** Sign in from an app and leave it open for
+   two minutes, then read the relay's log:
+
+   ```sh
+   grep srv.sync.stream_ relay.log | tail -n 1
+   ```
+
+   It is the `srv.sync.stream_open` from when you opened the app, with no
+   `srv.sync.stream_closed` after it. Streams that open and close every 30 or 60 seconds mean a
+   timeout in the proxy or in front of it. A task added on a second device shows
+   on this one within a second; one that arrives late, in a batch with others,
+   means a proxy is buffering the stream.
+
+8. **Readiness and metrics answer the operator.** On the relay's host:
+
+   ```sh
+   curl -s http://127.0.0.1:9464/ready
+   curl -s http://127.0.0.1:9464/metrics | grep sunrise_build_info
+   ```
+
+   `{"status":"ok","checks":{"accepting":true,"store":true,"blob_root":true,"disk":true}}`,
+   and one line with the version you installed.
+
+9. **A backup works, and the relay knows.** Run your scheduled backup once
+   (`sunrise-server admin backup <new directory>`, or the CronJob as in
+   "Backups on Kubernetes"):
+
+   ```sh
+   curl -s http://127.0.0.1:9464/metrics | grep sunrise_backup_last_success_timestamp_seconds
+   date +%s
+   ```
+
+   The command prints `recorded: true`, and the two times are close. Then
+   restore it somewhere, once, before you need to ("Restore"). On Postgres there
+   is no such line; check your own backup tool instead.
+
+10. **The alerts are loaded.** In Prometheus, **Alerts** lists the
+    `sunrise-server` group with thirteen rules and none firing, and **Targets**
+    shows the relay `UP`.
 
 ## Testing the install
 
