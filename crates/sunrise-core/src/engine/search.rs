@@ -1586,7 +1586,11 @@ fn match_typos(conn: &Connection, atoms: &mut [Atom]) -> rusqlite::Result<()> {
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let term = r.get_ref(0)?.as_str()?;
-        let letters = term.chars().count();
+        let letters = if term.is_ascii() {
+            term.len()
+        } else {
+            term.chars().count()
+        };
         for (atom, word, len) in &mut typed {
             if len.abs_diff(letters) <= 1
                 && atom.corrections.len() < MAX_CORRECTIONS

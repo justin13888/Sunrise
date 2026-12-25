@@ -147,6 +147,8 @@ bounded search the other two gestures do not run.
 
 - p95 ≤100 ms over 10k tasks on all platforms, and ≤ 250 ms over 100k tasks on Baseline A and B,
   across every indexed entity kind ([`../08-features/search.md`](../08-features/search.md)).
+- A search MUST NOT push a capture past its own budget, a commit within 50 ms at p95, while a sync
+  runs.
 - The index's memory, resident while searching, counts against the ceilings below. A 100k-task
   vault MUST NOT push iOS past its 200 MB ceiling.
 
@@ -154,7 +156,8 @@ bounded search the other two gestures do not run.
 path: a third of the tasks carry a note, one block per twenty tasks, one stream per thousand, and
 1% of titles and notes carry the rare word and a CJK phrase. It runs `Query::SearchGrouped` for a
 rare word, a substring, a two-character CJK term, a stream filter with a word, a negation with a
-state filter and a typed prefix, 20 rounds each, and prints the p95 over all of them, the bytes the
+state filter, a typed prefix and a mistyped word, which is compared with a vocabulary widened
+by one made-up word for every two tasks, 20 rounds each, and prints the p95 over all of them, the bytes the
 indexes occupy (`dbstat`) and the process's peak RSS. Nightly, at 10k only
 (`SUNRISE_BENCH_FTS_TASKS`); it does not gate.
 
@@ -170,6 +173,32 @@ Both sizes are inside the budget. The slowest shape is a word in about a quarter
 with a state filter, which reads every candidate task's row; a rare word is an order of magnitude
 cheaper. The RSS is the whole bench process, the seeded vault's
 connection included, at the default page cache.
+
+Measured again with typo correction, the open-and-recent order and the mistyped shape in the mix
+([#1492](https://github.com/justin13888/Sunrise/issues/1492)), on a shared Apple M3 Pro at a
+load average of 8 to 18, release build. The hosts differ, so the two tables do not compare:
+
+| Tasks | p95, the query mix | Slowest shape, its p95 | Rare-word query, Criterion median | Index bytes |
+|---|---|---|---|---|
+| 10k | 13 ms | `budget -report state:open`, 13 ms | 1.1 ms | 4.1 MiB |
+| 100k | 125 ms | `budget -report state:open`, 141 ms | 27 ms | 41.1 MiB |
+
+A run at 100k beside a heavier build measured 191 ms, still inside the budget.
+
+**A capture beside a search.** Searches run on a read-only connection of their own, so a commit does
+not wait for one ([`../08-features/search.md`](../08-features/search.md#beside-a-capture)).
+`crates/sunrise-e2e/tests/search_capture_latency.rs` measures that in a release build, nightly in
+the `Sync latency` job, and gates at 50 ms: a device holding 10k tasks captures twenty a second
+while another device's ops arrive through a real relay at up to forty a second, first with no search
+running and then with searches back to back. On the same Mac, at a load average of 14 to 25:
+
+| 300 captures | p50 | p95 | Max |
+|---|---|---|---|
+| no search running | 1.3 ms | 3.2 ms | 5.1 ms |
+| beside 1 723 searches (p50 7.6 ms, p95 17.6 ms) | 1.6 ms | 3.8 ms | 32.3 ms |
+
+The second connection keeps a page cache of its own, 2 MB at most. None of this is measured on a
+phone yet ([#1502](https://github.com/justin13888/Sunrise/issues/1502)).
 
 ## Memory ceiling (steady-state)
 

@@ -210,20 +210,28 @@ fn of_letters(word: &str, long: RangeInclusive<usize>) -> bool {
 /// order. Equal words are no mistake apart.
 #[must_use]
 pub fn one_typo_apart(a: &str, b: &str) -> bool {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let (a, b) = (&a[start..], &b[start..]);
-    match (a, b) {
-        ([], [_]) | ([_], []) => true,
-        ([], _) | (_, []) => false,
-        ([x, rest_a @ ..], [y, rest_b @ ..]) => {
-            rest_a == rest_b
-                || rest_a == b
-                || a == rest_b
-                || matches!(
-                    (rest_a, rest_b),
-                    ([x2, tail_a @ ..], [y2, tail_b @ ..]) if x == y2 && y == x2 && tail_a == tail_b
-                )
+    // What is left between the longest start and the longest end the two
+    // share. No allocation: a search asks this of every word in the vault.
+    let same = |x: &mut std::str::Chars<'_>, y: &mut std::str::Chars<'_>, back: bool| loop {
+        let (was_x, was_y) = (x.clone(), y.clone());
+        let next = if back {
+            (x.next_back(), y.next_back())
+        } else {
+            (x.next(), y.next())
+        };
+        if !matches!(next, (Some(p), Some(q)) if p == q) {
+            (*x, *y) = (was_x, was_y);
+            return;
         }
+    };
+    let (mut a, mut b) = (a.chars(), b.chars());
+    same(&mut a, &mut b, false);
+    same(&mut a, &mut b, true);
+    let left = [a.next(), a.next(), a.next()];
+    let right = [b.next(), b.next(), b.next()];
+    if left[1].is_none() && right[1].is_none() {
+        // At most a letter on each side: none at all is the same word.
+        return left[0].is_some() || right[0].is_some();
     }
+    left[2].is_none() && right[2].is_none() && left[0] == right[1] && left[1] == right[0]
 }
