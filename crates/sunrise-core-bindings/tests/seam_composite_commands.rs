@@ -167,9 +167,13 @@ async fn a_change_a_task_already_has_records_no_step() {
     let again = schedule(task_of(&core, id).await).await.expect("no error");
     assert!(!again.recorded);
     assert_eq!(again.not_undoable, None, "and no refusal");
+    let state = core.undo_state();
+    assert_eq!((state.undo_steps, state.redo_steps), (1, 0));
     core.undo().await.expect("undo");
     assert!(task_of(&core, id).await.scheduled_at.is_none());
-    assert_eq!(core.undo_state().undo_label, None);
+    let state = core.undo_state();
+    assert_eq!(state.undo_label, None);
+    assert_eq!((state.undo_steps, state.redo_steps), (0, 1));
     core.shutdown().await;
 }
 

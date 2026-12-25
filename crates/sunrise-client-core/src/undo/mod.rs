@@ -16,8 +16,10 @@
 //!
 //! * It is a **new write**, not a rollback. Undo of a completion is a re-open
 //!   op, and it converges like any other. Two devices undoing the same thing
-//!   is idempotent; a device undoing what another has since changed loses the
-//!   LWW tie exactly as a manual edit would. That is the honest behaviour.
+//!   is idempotent; a device undoing what another has since changed writes
+//!   over it, as a manual edit would. That is the honest behaviour. A row that
+//!   can no longer move back, or that the step never changed, is left out when
+//!   the step is replayed ([`crate::history`]).
 //! * A **create is undone by deleting what it minted** ([`invert_create`]).
 //!   That inverse is the one that cannot be built by [`invert`]: the id to
 //!   delete does not exist until the core has minted it, so it is read off

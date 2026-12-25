@@ -31,8 +31,13 @@ extension CoreBridge {
                 skipped: undone.skipped.count
             )
         case .command?, nil:
+            let redoable = core.undoState().redoSteps
             do {
-                return try await core.undo().map { UndoneStep(label: $0, restored: 0, skipped: 0) }
+                let label = try await core.undo()
+                // Every row had been moved on by another device: the step is
+                // spent and left nothing to redo.
+                if step != nil, core.undoState().redoSteps <= redoable { journal.redoSpent() }
+                return label.map { UndoneStep(label: $0, restored: 0, skipped: 0) }
             } catch {
                 if let step { journal.undoFailed(step) }
                 throw error
@@ -44,8 +49,11 @@ extension CoreBridge {
     /// redo (``UndoJournal``), so after one there is nothing to replay.
     func redo() async throws -> String? {
         guard journal.canRedo else { return nil }
+        let undoable = core.undoState().undoSteps
         let label = try await core.redo()
-        if label != nil { journal.redid() }
+        if label != nil {
+            if core.undoState().undoSteps > undoable { journal.redid() } else { journal.redoSpent() }
+        }
         return label
     }
 

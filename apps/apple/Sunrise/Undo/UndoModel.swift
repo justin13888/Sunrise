@@ -146,10 +146,19 @@ struct UndoJournal: Equatable, Sendable {
         return step
     }
 
-    /// The core's undo failed: the step is gone from both stacks, and the
+    /// The core's undo failed and kept its step, so this keeps it too, and the
     /// redo side never got it.
     mutating func undoFailed(_ step: Step) {
-        if step == .command { redoCount = max(0, redoCount - 1) }
+        if step == .command { redoSpent() }
+        undoSteps.append(step)
+        trim()
+    }
+
+    /// A step left the redo side and none took its place: other devices had
+    /// already changed everything it would write, so the core kept nothing to
+    /// replay the other way.
+    mutating func redoSpent() {
+        redoCount = max(0, redoCount - 1)
     }
 
     /// Whether a redo would replay a command step. False after a planner

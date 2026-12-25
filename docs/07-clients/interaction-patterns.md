@@ -101,7 +101,12 @@ they cannot honour.
 - **Undoable**: any user-initiated CRUD on entities; explicit user actions in views.
 - A row's complete, reopen, defer, schedule, move, edit and delete are each one step, named after the task. The same action on a selection is one `Command::BulkTasks`: every row changes or none does, and one undo takes all of it back (`crates/sunrise-client-core/src/task_change.rs#TaskChange`).
 - Undoing a reopen gives the task back the ending it had: done, with the time it was completed, or cancelled, with its reason.
-- An action that changes nothing (a move to the stream a task is in) succeeds and is not a step, so undo and redo stand as they were. An undo takes one step: when another device has already reversed it, it changes nothing and the step before it stays.
+- An action that changes nothing (a move to the stream a task is in) succeeds and is not a step, so undo and redo stand as they were. When it changes some of a selection, the step covers those rows and no others: undoing "complete" over an open task and a done one reopens the first only.
+- An undo or a redo takes one step, and respects what another device has done since (`crates/sunrise-client-core/src/history/reconcile.rs`):
+  - A task whose state can no longer move to the one being put back (cancelled where the step says done, or the reverse) keeps its state, completion time and reason. The step's other fields, and its other rows, still go back.
+  - Something already restored is not restored again, and something already deleted is not deleted again.
+  - A row left out of an undo, or already as the undo would leave it, is left out of its redo too, and the same the other way round. When that is every row, the step is spent, it changes nothing, and the step before it stays.
+- An undo or a redo that is refused for any other reason says why and keeps its step, so it can be tried again.
 - **Not undoable**: sync receipts (other-device ops), background routine generation, server-initiated ops.
 - Time-bound: undo within 5 min is one-tap. > 5 min: confirmation modal `"Undo this change from <Nm ago>?"`.
 - Per-device undo stack, 64 entries; not synced.

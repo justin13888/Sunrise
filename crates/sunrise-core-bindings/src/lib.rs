@@ -346,15 +346,14 @@ impl SunriseCore {
     /// when there is nothing to undo.
     ///
     /// This is a **new write**, not a rollback: it converges like any other
-    /// op, and a device undoing what another has since changed loses the LWW
-    /// tie exactly as a manual edit would.
+    /// op. The rows another device has since moved on in a way the vault will
+    /// not take back are left out of it, and of its redo.
     ///
     /// # Errors
     ///
     /// [`BindingError::FeatureMissing`] or [`BindingError::Core`], as
     /// [`SunriseCore::submit`] raises them for the reversing write. The step
-    /// does not go back on either stack: it may have half applied, and
-    /// replaying it is not known to be safe.
+    /// stays where it was, to be tried again.
     pub async fn undo(&self) -> Result<Option<String>, BindingError> {
         Ok(self.undo.undo(&self.inner).await?)
     }
@@ -373,7 +372,7 @@ impl SunriseCore {
     /// Sync: it reads two labels off a mutex and touches nothing else.
     #[must_use]
     pub fn undo_state(&self) -> client::UndoState {
-        self.undo.labels().into()
+        (&self.undo).into()
     }
 
     /// Parse one capture line (`#stream @context ^when !priority ~duration`)

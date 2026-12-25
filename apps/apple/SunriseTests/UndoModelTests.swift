@@ -48,6 +48,22 @@ struct UndoJournalTests {
         #expect(journal.takeUndo() == .command)
     }
 
+    /// The core keeps the step of an undo it refused, so the journal does too,
+    /// still in front of the older planner commit.
+    @Test
+    func aRefusedUndoKeepsItsPlace() {
+        var journal = UndoJournal()
+        journal.recordPlan(commitId: "c1", label: "move")
+        journal.recordCommand()
+        let step = journal.takeUndo()
+
+        journal.undoFailed(.command)
+
+        #expect(step == .command)
+        #expect(!journal.canRedo)
+        #expect(journal.undoSteps == [.plan(commitId: "c1", label: "move"), .command])
+    }
+
     /// The journal holds as many steps as the core's stack does.
     @Test
     func theJournalIsBoundedLikeTheStack() {
@@ -146,6 +162,32 @@ struct UndoModelTests {
         await browse.refresh()
 
         #expect(browse.visibleStreams.contains { $0.name == "Trips" })
+        await vault.bridge.shutdown()
+    }
+
+    /// A replay that finds its task already as it would leave it is spent, and
+    /// the journal counts no step for it on the other side.
+    @Test
+    func aReplayWithNothingLeftToChangeLeavesNoStepBehind() async throws {
+        let vault = try await TestVault()
+        let bridge = vault.bridge
+        let task = try await SystemSurfaceFixture.task("Renew passport", in: bridge)
+        var reopen = TaskEdit()
+        reopen.state = .todo
+
+        _ = try await bridge.submitUndoable(.completeTask(id: task), label: "complete")
+        // Past the journal, as a synced write is.
+        _ = try await bridge.submit(.updateTask(id: task, edit: reopen))
+        #expect(try await bridge.undo()?.label == "complete")
+        #expect(await !bridge.journal.canRedo)
+
+        _ = try await bridge.submitUndoable(.completeTask(id: task), label: "complete")
+        _ = try await bridge.undo()
+        #expect(await bridge.journal.canRedo)
+        _ = try await bridge.submit(.completeTask(id: task))
+        #expect(try await bridge.redo() == "complete")
+        #expect(await bridge.journal.undoSteps.isEmpty)
+        #expect(await !bridge.journal.canRedo)
         await vault.bridge.shutdown()
     }
 

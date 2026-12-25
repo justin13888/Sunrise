@@ -31,7 +31,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sunrise_client_core::history::UndoLabels;
+use sunrise_client_core::history::{UndoHistory, UndoLabels};
 use sunrise_client_core::undo::NotUndoable;
 use sunrise_client_core::views;
 use sunrise_client_core::views::View;
@@ -143,13 +143,26 @@ pub struct UndoState {
     pub undo_label: Option<String>,
     /// Label of the step `redo` would replay, if there is one.
     pub redo_label: Option<String>,
+    /// How many steps can be undone. A client that keeps its own order of
+    /// steps reads the two counts before and after a replay: an undo leaves
+    /// no redo, and a redo no undo, when other devices had left it nothing
+    /// to change.
+    #[uniffi(default = 0)]
+    pub undo_steps: u32,
+    /// How many steps can be redone.
+    #[uniffi(default = 0)]
+    pub redo_steps: u32,
 }
 
-impl From<UndoLabels> for UndoState {
-    fn from(l: UndoLabels) -> Self {
+impl From<&UndoHistory> for UndoState {
+    fn from(h: &UndoHistory) -> Self {
+        let UndoLabels { undo, redo } = h.labels();
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
-            undo_label: l.undo,
-            redo_label: l.redo,
+            undo_label: undo,
+            redo_label: redo,
+            undo_steps: count(h.undo_steps()),
+            redo_steps: count(h.redo_steps()),
         }
     }
 }
