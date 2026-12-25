@@ -31,6 +31,10 @@ storage:
 secrets:
   existingSecret: sunrise-secrets
 
+server:
+  # The Gateway, and nothing in front of it.
+  trustedProxyHops: 1
+
 replicaCount: 3
 
 push:

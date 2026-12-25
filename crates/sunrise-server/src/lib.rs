@@ -94,23 +94,23 @@ pub fn build_service(state: ServerState) -> kynos::Result<Service<ServerState>> 
     api::router(&config, &state.metrics).build(state)
 }
 
-/// Serve `GET /metrics`, and nothing else, on `listener` until `shutdown`
-/// resolves: the `[observability] metrics_listen` listener.
+/// Serve `GET /ready` and `GET /metrics`, and nothing else, on `listener`
+/// until `shutdown` resolves: the `[server] operator_listen` listener.
 ///
 /// It shares `state`, so it reads the registry the main listener records
-/// into. Its stop waits at most a second for a scrape in flight, rather than
-/// `[server] shutdown_grace_secs`: a scrape takes milliseconds, one cut short
-/// is retried at the next interval, and nothing else is in flight on it.
+/// into and sees its drain. Its stop waits at most a second for a request in
+/// flight, rather than `[server] shutdown_grace_secs`: a scrape cut short is
+/// retried at the next interval, and nothing else is in flight on it.
 ///
 /// # Errors
 /// Returns kynos's error if the surface cannot be built or the listener fails
 /// terminally.
-pub async fn serve_metrics_until(
+pub async fn serve_operator_until(
     state: ServerState,
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> kynos::Result<()> {
-    kynos::server::Server::new(api::metrics_router().build(state)?)
+    kynos::server::Server::new(api::operator_router().build(state)?)
         .listener(listener)
         .graceful_shutdown(kynos::server::shutdown::Shutdown::on(shutdown))
         .shutdown_timeout(std::time::Duration::from_secs(1))
@@ -138,8 +138,7 @@ pub async fn serve(state: ServerState, listener: tokio::net::TcpListener) -> kyn
 ///
 /// When `shutdown` resolves, in this order:
 ///
-/// 1. [`ServerState::drain`] is set, so `GET /api/v1/health?deep=1` answers
-///    `503` and every open SSE stream sends a retryable `closed` event and
+/// 1. [`ServerState::drain`] is set, so `GET /ready` answers `503` and every open SSE stream sends a retryable `closed` event and
 ///    ends (`api::sync::stream`).
 /// 2. kynos stops accepting and waits up to
 ///    [`ServerConfig::shutdown_grace_secs`] for in-flight requests.

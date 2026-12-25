@@ -1,0 +1,20 @@
+# What the `helm-kind` job adds to the relay's pod to drive it single-tenant:
+# that mode binds loopback alone, and this carries the pod's port to it. A
+# plain TCP forwarder adds no header, so the Gateway is still the one hop.
+spec:
+  template:
+    spec:
+      containers:
+        - name: sunrise-server
+        - name: edge
+          image: sunrise-server:ci
+          imagePullPolicy: Never
+          command:
+            - /bin/sh
+            - -c
+            - exec socat "TCP-LISTEN:8443,bind=$POD_IP,fork,reuseaddr" TCP:127.0.0.1:8443
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP

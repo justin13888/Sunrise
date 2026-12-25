@@ -22,6 +22,7 @@
 //! both directions.
 
 mod fs;
+mod metered;
 mod s3;
 
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub(crate) mod conformance;
 use std::path::Path;
 
 pub use fs::FsBlobs;
+pub use metered::MeteredBlobs;
 pub use s3::{S3Blobs, S3Credentials, S3OpenError};
 
 /// The account hash every blob key is filed under.

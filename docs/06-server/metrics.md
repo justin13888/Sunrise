@@ -35,8 +35,8 @@ emits it.
    `crates/sunrise-server/tests/metric-label-safety.rs` holds the rest (see §Enforcement).
 4. **Exposure.** `/metrics` on the main listener stays loopback-only
    (`srv.start.metrics_withheld` otherwise). An operator who wants remote scraping puts an
-   authenticated scraper on the host, or sets `[observability] metrics_listen`: a second listener
-   that serves `GET /metrics` and nothing else, from the same registry, for a deployment whose main
+   authenticated scraper on the host, or sets `[server] operator_listen`: a second listener
+   that serves `GET /metrics` and readiness and nothing else, from the same registry, for a deployment whose main
    bind cannot be loopback (a Kubernetes pod scraped on its pod IP). It is unauthenticated like the
    loopback route, so only the scraper may reach it: a named container port no Service route or
    Gateway reaches, behind a network policy. Scrapes on it pass through none of the main listener's
@@ -68,11 +68,11 @@ they diverge.
 | `endpoint` | The matched operation's OpenAPI path template in its `{param}` spelling, e.g. `/api/v1/devices/{device_id}`; `unmatched` for a request no operation matched | the route table (40 operations at the time of writing), plus one |
 | `method` | The matched operation's HTTP verb; `-` for `unmatched` | 6 |
 | `status` | HTTP status code actually returned, as three digits | ~15 |
-| `kind` | frame or op-batch kind | the wire enum |
+| `kind` | the sort of call made on the attachment store: `write`, `read`, `delete`, `list`, `probe`, `backup` | 6 |
 | `provider` | `apns`, `fcm`, `web` | 3 |
 | `result` | `ok`, `failed`, `rejected`, `rate_limited`, `timeout`, `dropped`; and on `sunrise_pairing_total`, `opened`, `relayed`, `gone`, `aborted`, `expired` | 11 |
 | `reason` | The typed error code (`crates/sunrise-error/codes.toml`), or the closed enum the metric's own row names where every failure shares one code | the code registry, or the row's enum |
-| `scope` | `ip`, `account`, `device` | 3 |
+| `scope` | `ip`, `account`, `device`, `relay` | 4 |
 | `direction` | `upload`, `download` | 2 |
 | `state` | `active`, `revoked` | 2 |
 | `version`, `commit` | build metadata, on `sunrise_build_info` only | 1 series per process |
@@ -110,8 +110,9 @@ in the description, so it is driven without anyone adding it to the test.
 |---|---|---|---|---|
 | `sunrise_http_requests_total` | counter | `endpoint`, `method`, `status` | current | Every request that produced a response head, recorded by `api::observe::HttpMetrics`. |
 | `sunrise_http_request_duration_seconds` | histogram (latency buckets) | `endpoint`, `method` | current | Time to the response head. For a buffered response that is the whole request; for the SSE `events` endpoint it is time to the first byte, because the stream is long-lived by design. |
-| `sunrise_http_in_flight_requests` | gauge | — | current | Matched requests inside the handler stack right now, the scrape that reads it included when it came in on the main listener (one on `[observability] metrics_listen` is not). An occupancy (Rule 2) held by `api::observe::RequestMeter` for the request's whole future, so a client that leaves mid-handler releases it when the future is dropped, which no observer hook reports. It ends with the response head, as the duration does: an open event stream is `sunrise_sync_streams_active`. A request no route matched is answered without entering the stack and is not counted. |
-| `sunrise_ratelimit_rejected_total` | counter | `endpoint`, `scope` | current | Requests refused with `429 RATE_LIMITED` under [`api.md`](./api.md) §Rate limits, by the matched route's template and by what the refusal counted against: `ip` for a route group or the failed-auth budget, `device` or `account` for a per-device or per-account budget (`account` also where a caller signed with no device). Recorded by `api::ratelimit`. |
+| `sunrise_http_in_flight_requests` | gauge | — | current | Matched requests inside the handler stack right now, the scrape that reads it included when it came in on the main listener (one on `[server] operator_listen` is not). An occupancy (Rule 2) held by `api::observe::RequestMeter` for the request's whole future, so a client that leaves mid-handler releases it when the future is dropped, which no observer hook reports. It ends with the response head, as the duration does: an open event stream is `sunrise_sync_streams_active`. A request no route matched is answered without entering the stack and is not counted. |
+| `sunrise_ratelimit_rejected_total` | counter | `endpoint`, `scope`, `reason` | current | Requests refused with `429 RATE_LIMITED` under [`api.md`](./api.md) §Rate limits, by the matched route's template, by what the refusal counted against, and by which budget it was. `scope` is `ip` for a client address, `device` or `account` for a budget charged after authentication (`account` also where a caller signed with no device), and `relay` for a table that is full whoever asks. `reason` is the route group (`probe`, `meta`, `bootstrap`, `account`, `blob`, `sync`, `pairing`), `failed_auth`, or the budget: `sync_requests`, `ops`, `blob_up`, `blob_down`, `sessions`, `streams`, `open_uploads`, `pair_attempts`, `pair_lookups`, `pair_sessions`. Recorded by `api::ratelimit`. |
+| `sunrise_ratelimit_unenforced_total` | counter | `reason` | current | Rate decisions that admitted a request because the limiter could not decide: `store_failed`, the shared Postgres store did not answer; `table_full`, the in-process table held 65,536 keys still in use. One request makes up to four decisions. |
 
 ### Authentication
 
@@ -154,6 +155,8 @@ in the description, so it is driven without anyone adding it to the test.
 | `sunrise_sync_ops_delivered_total` | counter | — | current | Ops handed to subscriber streams, by the durable replay a stream opens with and by the live fan-out after it, counted once the event is queued for the response body. A stream's own batch, which it skips, is not counted. The count rides with the frame (`RelayFrame::n_ops`, `relay_frames.n_ops`), so no delivery decodes one. |
 | `sunrise_sync_batch_ops` | histogram (count buckets) | — | current | Ops per fresh batch, observed beside `sunrise_sync_ops_received_total`. |
 | `sunrise_sync_fanout_latency_seconds` | histogram (latency buckets) | — | current | From accepting a batch to handing it to the last live subscriber's event stream. The clock starts in `POST /sync/ops` once the signed body has been read and verified, so the rate charge and the durable append are inside it; it stops when the last stream that `relay::RelayHub::publish` reached has queued the event for its response body (`relay::FanoutClock`). The socket write after that belongs to the HTTP stack and is not seen. One observation per fresh batch that was delivered to at least one live stream: a batch with no stream open is not a fan-out and is not observed, nor is one that only its author's own stream received (that stream skips its own batch, and a skip closes its copy without counting as a delivery), and neither is one whose receiving stream ended or lagged past the broadcast buffer before delivering it. This is the server's share of the end-to-end sync budget in [`performance-budgets.md`](../10-cross-cutting/performance-budgets.md). |
+| `sunrise_sync_bus_fanout_latency_seconds` | histogram (latency buckets) | — | current | The same fan-out on a relay that runs over Postgres, measured on each node that delivers: from this node's connection receiving the bus's notice to handing the frame to its last live subscriber here, the read of the frame included. It leaves out the accepting node's append and the notice's travel, because timing those would compare two machines' clocks. Such a relay reports nothing under `sunrise_sync_fanout_latency_seconds`. A frame read after the bus reconnected has no notice to time from and is not observed. |
+| `sunrise_sync_stream_lagged_total` | counter | — | current | Event streams ended because they fell a whole live buffer (256 batches) behind and the relay dropped batches they had not read. The stream closes with a retryable `SYNC_NETWORK_UNAVAILABLE`, and the client resumes from the last batch it was sent. A slow client, or a relay short of CPU. |
 | `sunrise_relay_append_failed_total` | counter | — | current | |
 | `sunrise_relay_batch_duplicate_total` | counter | — | current | See [`observability.md`](./observability.md). |
 | `sunrise_relay_batch_overlap_total` | counter | — | current | |
@@ -166,10 +169,11 @@ in the description, so it is driven without anyone adding it to the test.
 | Metric | Type | Labels | Status | Meaning |
 |---|---|---|---|---|
 | `sunrise_snapshot_pin_total` | counter | — | current | Stream snapshot records pinned through `PUT /api/v1/snapshots/{stream_id}` ([ADR-0068](../11-adr/0068-a-streams-snapshot-travels-as-a-pinned-blob.md)). |
-| `sunrise_blob_init_total`, `_chunk_total`, `_finalize_total`, `_fetch_total` | counter | — | current | |
+| `sunrise_blob_init_total`, `sunrise_blob_chunk_total`, `sunrise_blob_finalize_total`, `sunrise_blob_fetch_total` | counter | — | current | |
 | `sunrise_blob_hash_mismatch_total` | counter | — | current | |
 | `sunrise_blob_bytes_total` | counter | `direction` | current | Ciphertext bytes moved: `upload` as each chunk is stored, `download` as each chunk is read for a fetch, so an abandoned fetch counts what was read for it. |
 | `sunrise_blob_storage_bytes` | gauge | — | current | Ciphertext bytes at rest: the sum of the committed-blob ledger (`committed_blobs`, one row per readable blob, `crates/sunrise-server/src/store/blob_ledger.rs`), read at scrape time. `finalize` writes the row once the manifest exists, the maintenance pass's collection removes it, and an account's erasure cascades it. A tombstoned blob counts until it is collected. A blob the ledger does not hold (committed before migration 0005, or a finalize interrupted between its manifest and its row) is backfilled from its manifest by the next maintenance pass. |
+| `sunrise_blob_store_duration_seconds` | histogram (latency buckets) | `kind`, `result` | current | One call to the store that holds attachments, the filesystem or S3, by what kind of call it was: `write` and `read` move chunks and manifests, `delete` and `list` are mostly the maintenance pass, `probe` is the readiness check, `backup` is `admin backup`'s copy and appears only in that process. `failed` is the store's own failure, an unreachable bucket or a full disk; a chunk sent for an upload that is not open is an answer and counts as `ok`. Timed by `blob::MeteredBlobs`, which wraps every backend. |
 | `sunrise_blob_upload_duration_seconds` | histogram (transfer buckets) | — | current | From `init` to a successful `finalize`, on the relay's clock. The open time is kept in the upload's pending area (`opened`), so it does not depend on `[limits]`. An upload whose open time cannot be read is not sampled. |
 | `sunrise_blob_gc_deleted_total` | counter | — | current | Tombstoned blobs reclaimed by the maintenance pass, once `[storage] gc_grace_days` had passed and every active device had acknowledged the tombstone. Blobs removed with an erased account are not counted here. |
 
@@ -193,7 +197,17 @@ in the description, so it is driven without anyone adding it to the test.
 |---|---|---|---|---|
 | `sunrise_db_query_duration_seconds` | histogram (latency buckets) | `endpoint` | current | Time one request spent in the store, summed over every store operation it took (`Store::tx`), the wait for the connection included, by the matched route's template; one observation per request that took the store at all, recorded by `api::observe::RequestMeter`. An event stream's replay reads run in its own task after the response head and are not part of its request. Per-statement labels are forbidden: an unbounded set in disguise. |
 | `sunrise_db_busy_total` | counter | — | current | Store statements that failed with `SQLITE_BUSY` once the [#358](https://github.com/justin13888/Sunrise/issues/358) `busy_timeout` had run out: another connection (an `admin` command, a backup) held the database longer than the operator allowed. SQLite's own retries inside the timeout are not visible and not counted. Process-wide, counted where a SQLite error becomes a `StoreError` and copied in at scrape time. |
+| `sunrise_db_pool_wait_seconds` | histogram (latency buckets) | `result` | current | How long a caller waited for a connection from the Postgres pool: `ok`, `timeout` (every connection stayed in use for the pool's whole wait) or `failed` (the database refused a new one). No series on SQLite, which has no pool. |
 | `sunrise_db_size_bytes` | gauge | — | current | The main database file plus its WAL, sampled at scrape time. An in-memory store has no series. |
+
+### Upkeep
+
+| Metric | Type | Labels | Status | Meaning |
+|---|---|---|---|---|
+| `sunrise_backup_last_success_timestamp_seconds` | gauge | — | current | Unix time the last `sunrise-server admin backup` finished. The command writes it into the live database, and the relay reads it at scrape time, so it survives a restart of either. No series before the first backup, nor on Postgres, whose backups are Postgres's own tools'. |
+| `sunrise_backup_last_duration_seconds` | gauge | — | current | How long that backup took. |
+| `sunrise_maintenance_last_success_timestamp_seconds` | gauge | — | current | Unix time this process last finished a maintenance pass with nothing left behind. A pass that failed, or that skipped an item it could not erase, does not move it. No series until the first clean pass after a start. On Postgres one node leads each pass, so take the `max` over the nodes. |
+| `sunrise_maintenance_last_duration_seconds` | gauge | — | current | How long that pass took. |
 
 ## What became of the counter-only names
 
@@ -208,13 +222,7 @@ counters. Each is kept, gained a label, folded, or deleted:
 | `sunrise_push_apns_total`, `sunrise_push_fcm_total`, `sunrise_push_web_total` | Deleted. They were reachable only through `LoggingProvider`, which nothing constructed and which [#362](https://github.com/justin13888/Sunrise/issues/362) removed; `sunrise_push_dispatch_total{provider,result}` supersedes them. |
 | Every other name | Kept unchanged, as an unlabelled counter. |
 
-## Not measured yet
-
-[#1497](https://github.com/justin13888/Sunrise/issues/1497) adds these: fan-out latency when the relay runs on Postgres
-(`sunrise_sync_fanout_latency_seconds` covers the single-node relay only), the last success and
-duration of backup and maintenance, blob-store errors and latency, Postgres pool waits, lagging
-subscribers, requests admitted because the limiter's store failed, and which budget a `429` came
-from. Until its gate exists, nothing checks this page against the code.
+## Reading a relay of several nodes
 
 On Postgres each replica reports the row-count gauges (`sunrise_accounts`, `sunrise_devices`,
 `sunrise_relay_log_bytes`, `sunrise_blob_storage_bytes`) for the shared store. Aggregate them with
@@ -232,16 +240,24 @@ These are `metrics::LATENCY_BUCKETS`, `TRANSFER_BUCKETS` and `COUNT_BUCKETS`. Th
 places a bound at the 0.5 s p99 sync target, so that SLO can be read straight from
 `_bucket{le="0.5"}`.
 
-## Alerts this catalogue exists to feed
+## Alerts
 
-These are the minimum alert rules the self-hosting guide should ship. None ships yet, and there is
-no dashboard ([#1496](https://github.com/justin13888/Sunrise/issues/1496)):
+[`alerts.yaml`](../../deploy/helm/sunrise-server/files/alerts.yaml) holds one Prometheus rule for
+each of these, and [`dashboard.json`](../../deploy/helm/sunrise-server/files/dashboard.json) is a
+Grafana dashboard over the same metrics. The chart installs both, and
+[`self-hosting.md`](./self-hosting.md) §Alerts and dashboard says how to load them without it.
 
-- `sunrise_sync_fanout_latency_seconds` p99 > 0.1 s for 10 min. That is the relay's leg of the 500 ms
-  end-to-end budget, so a breach here spends headroom before users feel it.
-- A 5xx ratio on `sunrise_http_requests_total` above 1 % for 5 min.
-- `sunrise_ratelimit_rejected_total` rising with `scope="account"`. That means a client is looping, not an attack.
-- `sunrise_relay_cursor_gap_total` increasing at all, since a gap is data a device will never receive from the relay.
-- `sunrise_blob_hash_mismatch_total` increasing at all.
-- `sunrise_db_busy_total` increasing at all, since each one is a request the store refused.
-- `sunrise_metrics_series_dropped_total` increasing at all.
+| Alert | Fires when | What it means |
+|---|---|---|
+| `SunriseFanoutSlow`, `SunriseBusFanoutSlow` | p99 of `sunrise_sync_fanout_latency_seconds`, or of `sunrise_sync_bus_fanout_latency_seconds` on a relay of several nodes, is over 0.1 s for 10 min | That is the relay's leg of the 500 ms end-to-end budget, so a breach spends headroom before users feel it. |
+| `SunriseServerErrors` | over 1 % of `sunrise_http_requests_total` is 5xx for 5 min | |
+| `SunriseClientLooping` | `sunrise_ratelimit_rejected_total` keeps rising for 15 min with `scope` `device` or `account` | One signed-in client is looping. A device's own signature is what it is refused under, so `account` alone would miss every signed client. An attack from outside shows as `ip`, and is not this alert. |
+| `SunriseCursorGap` | `sunrise_relay_cursor_gap_total` rises at all | A device will never receive that data from the relay. |
+| `SunriseBlobHashMismatch` | `sunrise_blob_hash_mismatch_total` rises at all | An upload's bytes were not what its client named. |
+| `SunriseDatabaseBusy` | `sunrise_db_busy_total` rises at all | Each one is a request the store refused. |
+| `SunriseMetricsDropped` | `sunrise_metrics_series_dropped_total` rises at all | A defect in the relay, and the other alerts may be blind. |
+| `SunriseBackupStale` | no `admin backup` has succeeded for two days | Fires only once a first backup exists: the relay cannot tell a backup that never ran from one taken by other means, as every Postgres install's is. |
+| `SunriseMaintenanceStale` | no maintenance pass has succeeded for a day | Accounts past their grace period are not being erased. |
+| `SunriseBlobStoreFailing` | calls to the attachment store fail for 5 min | |
+| `SunriseDatabasePoolExhausted` | callers fail to get a Postgres connection for 5 min | |
+| `SunriseRateLimitsUnenforced` | the limiter admits what it cannot decide for 5 min | The relay stays up, without its rate limits. |

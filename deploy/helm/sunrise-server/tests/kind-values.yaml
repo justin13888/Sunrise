@@ -1,12 +1,11 @@
 # The `helm-kind` CI job's install: the SQLite default with every optional
 # part that runs without a cluster add-on turned on (encryption at rest, the
-# backup job, the metrics listener), on an image the job built and loaded
+# backup job, the metrics Service), on an image the job built and loaded
 # into kind.
 #
 # The issuer is never contacted: the relay fetches discovery on the first
-# authenticated request, and the job sends none. kind has no Gateway
-# controller, so the job installs the Gateway API CRDs for the routes to be
-# accepted and reaches the relay with a port-forward.
+# authenticated request, and the job sends none in this posture. The Gateway the
+# routes attach to is kind-gateway.yaml.
 
 image:
   repository: sunrise-server
@@ -43,4 +42,9 @@ metrics:
   enabled: true
 
 server:
+  trustedProxyHops: 1
   logLevel: debug
+
+limits:
+  # `META_LIMIT` in deploy/test/run.py: low enough to trip in a few requests.
+  meta_per_min: 5

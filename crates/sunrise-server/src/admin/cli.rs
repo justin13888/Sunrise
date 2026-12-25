@@ -385,6 +385,7 @@ async fn backup(state: &ServerState, dest: &Path) -> Outcome {
             format!("{} already exists; name a new directory", dest.display()),
         ));
     }
+    let started = tokio::time::Instant::now();
     std::fs::create_dir_all(dest).map_err(failure)?;
     let database = dest.join("sunrise.db");
     db.backup_to(&database).map_err(failure)?;
@@ -393,7 +394,18 @@ async fn backup(state: &ServerState, dest: &Path) -> Outcome {
         .backup_to(&dest.join("blobs"))
         .await
         .map_err(failure)?;
+    // Into the live database, where the relay's next scrape reads it. The
+    // backup itself is whole by now, so a record that cannot be written is
+    // reported and does not fail the command; the stale time it leaves is what
+    // the backup alert watches.
+    let recorded = db
+        .record_backup(&crate::store::LastBackup {
+            finished_at_ms: state.clock.now_ms(),
+            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        })
+        .is_ok();
     Ok(json!({
+        "recorded": recorded,
         "database": database.display().to_string(),
         "encrypted": db.is_encrypted(),
         "blob_files": copied.files,
