@@ -287,4 +287,34 @@ mod tests {
             .unwrap();
         }
     }
+
+    #[test]
+    fn a_name_normalizes_to_its_trimmed_lowercase() {
+        assert_eq!(Context::normalize_name("  @Errands "), "@errands");
+    }
+
+    #[test]
+    fn a_description_may_be_exactly_the_longest_allowed() {
+        let longest = "d".repeat(MAX_CONTEXT_DESCRIPTION_LEN);
+        assert_eq!(
+            Context::validate_description(Some(&longest)),
+            Ok(Some(longest))
+        );
+    }
+
+    #[test]
+    fn every_energy_word_names_its_level() {
+        for (word, level) in [
+            ("low", Energy::Low),
+            ("med", Energy::Med),
+            ("medium", Energy::Med),
+            ("High", Energy::High),
+        ] {
+            assert_eq!(
+                Context::facet(&format!("{ENERGY_PREFIX}{word}")),
+                ContextFacet::Energy(level),
+                "{word}"
+            );
+        }
+    }
 }

@@ -425,6 +425,9 @@ run = "cargo test --workspace --doc"
 
 [tasks.rust-doc]
 description = "Build the rustdoc for the workspace and fuzz/, every rustdoc warning denied"
+# In the pre-push hook: CI builds the docs only after the merge, so a broken
+# link used to be first seen on `master`.
+#
 # The third documentation gate, and the one a compiler decides. `cargo build`,
 # `cargo clippy` and `cargo test` are all blind to a broken intra-doc link:
 # `[`Foo`]` that resolves to nothing renders as literal text for exactly the
@@ -824,6 +827,9 @@ run = ".github/scripts/citation-gate.py"
 #   swiftlint            on PATH, at the version [tools] pins
 #   rust-targets         the iOS slices installed on the pinned toolchain
 #   sim                  the `ios_sim` simulator exists
+#
+# It also warns, without failing, when the local Xcode's major version is not
+# the one CI builds with.
 [tasks.apple-preflight]
 description = "Fail fast unless this machine can run the Apple tasks: macOS, Xcode, and the named needs"
 hide = true
@@ -837,6 +843,15 @@ missing() { echo "apple-preflight: $1" >&2; exit 1; }
   || missing "the Apple tasks build for Apple platforms and run on macOS only (this is $(uname -s))"
 xcodebuild -version >/dev/null 2>&1 \
   || missing "xcodebuild cannot run; install Xcode and select it: sudo xcode-select -s /Applications/Xcode.app"
+# A warning and not a refusal: two Xcode majors disagree about what compiles
+# (26 rejected a call that 27 only warns about, found by a release build), so
+# a pass here is no promise of one in CI. CI's major is its runner label's,
+# because a `macos-N` image selects Xcode N and no job there selects another.
+have_xcode="$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p')"
+ci_xcode="$(sed -n 's/^ *runs-on: macos-\([0-9][0-9]*\)$/\1/p' .github/workflows/ci.yml | sort -un | tail -1)"
+if [ -n "$ci_xcode" ] && [ "$have_xcode" != "$ci_xcode" ]; then
+  echo "apple-preflight: warning: this machine builds with Xcode $have_xcode and CI with Xcode $ci_xcode; what compiles here can fail there" >&2
+fi
 for need in ${usage_need:-}; do
   case "$need" in
     xcodegen)
@@ -1728,9 +1743,12 @@ description = "Mutation-test one core crate (cargo-mutants). Slow by nature; see
 shell = "bash -c"
 # `--shard k/n` splits one crate across runs. CI uses it to fan out; locally it
 # is how you get a signal from `sunrise-domain` without giving up an afternoon.
+# `--base <commit>` mutates only the crate's lines changed since that commit,
+# which is how CI runs `sunrise-core`: whole, it is days of machine time.
 usage = '''
 arg "<crate>" default="sunrise-sync"
 flag "--shard <shard>" default=""
+flag "--base <base>" default="" help="mutate only the lines changed since this commit"
 '''
 run = """
 set -euo pipefail
@@ -1768,6 +1786,13 @@ if [ -n "$usage_shard" ]; then
   # up to the same verdict as CI's.
   slug="$slug-$(printf '%s' "$usage_shard" | tr / -)"
 fi
+diff_arg=""
+if [ -n "$usage_base" ]; then
+  slug="$slug-changed"
+  mkdir -p out/mutants
+  git diff "$usage_base" -- "crates/$usage_crate" > "out/mutants/$slug.diff"
+  diff_arg="--in-diff out/mutants/$slug.diff"
+fi
 # cargo-mutants creates its own `mutants.out` but not the parent it was told
 # to put it in, and `out/` is gitignored so a fresh clone has none.
 mkdir -p "out/mutants/$slug"
@@ -1785,19 +1810,26 @@ mkdir -p "out/mutants/$slug"
 # what makes a recorded floor's `sha` and `date` mean the measurement
 # rather than the recording.
 #
-# They are not the same revision and the gap is the point. A sunrise-core
-# pass is about five hours and a sunrise-domain pass about two; the tests
+# They are not the same revision and the gap is the point. A sunrise-domain
+# pass is hours; the tests
 # that motivated the run get committed while it is going, and
 # `mutants-baseline` may not be run until the next day. A floor stamped
 # with HEAD at recording time names a revision that does not produce the
 # number beside it — verbatim the defect #246 section 2 cites.
 #
 # Captured first rather than after because HEAD can move under a run that
-# long, and the answer wanted is the tree that was mutated. cargo-mutants
-# renames an existing `mutants.out` out of the way, so the stamp waits
+# long, and the answer wanted is the tree that was mutated. The stamp waits
 # outside the output directory until the run has created it.
 staged_revision="out/mutants/$slug.revision.json"
 .github/scripts/mutants-gate.py --record-revision "$staged_revision"
+
+# An earlier run's `mutants.out` goes aside here, to the name cargo-mutants
+# would give it. A run with no mutants creates no directory and moves none, so
+# the earlier one would be stamped with this revision and reported as this run.
+if [ -d "out/mutants/$slug/mutants.out" ]; then
+  rm -rf "out/mutants/$slug/mutants.out.old"
+  mv "out/mutants/$slug/mutants.out" "out/mutants/$slug/mutants.out.old"
+fi
 
 rc=0
 # `--all-features`, and this line is the other one to read before changing it.
@@ -1828,15 +1860,22 @@ rc=0
 # behaviour would have started under-reporting again with nothing to say so.
 # If a crate ever gains mutually exclusive features this fails the build
 # loudly, which is the right direction to fail in.
-cargo mutants -p "$usage_crate" --all-features --jobs 1 $shard_arg --output "out/mutants/$slug" || rc=$?
+cargo mutants -p "$usage_crate" --all-features --jobs 1 $shard_arg $diff_arg --output "out/mutants/$slug" || rc=$?
 case "$rc" in
   0 | 2 | 3) ;;
   *) exit "$rc" ;;
 esac
+if [ ! -d "out/mutants/$slug/mutants.out" ]; then
+  rm -f "$staged_revision"
+  echo "nothing to mutate"
+  exit 0
+fi
 mv "$staged_revision" "out/mutants/$slug/mutants.out/revision.json"
 echo
 echo "surviving mutants: out/mutants/$slug/mutants.out/missed.txt"
-echo "score this run:    .github/scripts/mutants-gate.py out/mutants/$slug/mutants.out/outcomes.json"
+if [ -z "$usage_base" ]; then
+  echo "score this run:    .github/scripts/mutants-gate.py out/mutants/$slug/mutants.out/outcomes.json"
+fi
 """
 
 [tasks.mutants-baseline]
@@ -2016,6 +2055,7 @@ run = [
   "mise run typecheck",
   "mise run rust-fmt-check",
   "mise run rust-clippy-workspace",
+  "mise run rust-doc",
   "mise run test",
   "mise run rust-test",
 ]

@@ -96,7 +96,7 @@ jobs:
     # That is the full run; on a pull request it stops after clippy.
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # One job, one check name, split by cost rather than into two jobs
       # (#1117): on a pull request it runs the toolchain assertion, fmt and
       # both clippy halves; on a push to `master`, nightly and on dispatch it
@@ -156,7 +156,7 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: ./.github/actions/rust-checks
 
   # The portable core on Windows (#369): the crates a Windows desktop client
@@ -204,11 +204,11 @@ jobs:
         run: |
           git config --global core.autocrlf false
           git config --global core.eol lf
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           shared-key: rust-windows
           # As in the `rust` gate: only `master` writes, so a pull request
@@ -262,11 +262,11 @@ jobs:
       # clippy step holds the workspace's own warnings.
       RUSTFLAGS: ""
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: |
             .
@@ -275,7 +275,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # The runner image's default JDK is what runs the compiler and the
       # program; the task fails naming it if there is none.
-      - uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca  # v5.1.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01  # v5.6.2
         with:
           install: false
           cache: false
@@ -315,12 +315,12 @@ jobs:
       # own warning discipline is enforced by the `rust` job's clippy step.
       RUSTFLAGS: ""
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # The toolchain file names `stable`, which rustup resolves on first use.
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # `macos-app` and `ios-app` each used to keep their own copy of this
           # entry — two 496 MiB caches of one dependency graph — because
@@ -384,7 +384,7 @@ jobs:
       # Info.plist, with no symlink and no executable bit, so a zip round trip
       # loses nothing.
       - name: Upload the framework and the bindings
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: apple-xcframework
           path: |
@@ -413,7 +413,7 @@ jobs:
       # need no relay, does not download it. The zip round trip drops the
       # executable bit; `ios-app` restores it.
       - name: Upload the UI-test relay
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: apple-ui-test-relay
           path: out/ui-test-relay/sunrise-server
@@ -477,9 +477,9 @@ jobs:
         run: |
           echo "::error::apple-xcframework did not succeed (result: ${{ needs.apple-xcframework.result }}); there is no framework to download."
           exit 1
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Download the framework and the bindings
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: apple-xcframework
           path: out
@@ -577,15 +577,15 @@ jobs:
         run: |
           echo "::error::apple-xcframework did not succeed (result: ${{ needs.apple-xcframework.result }}); there is no framework to download."
           exit 1
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Download the framework and the bindings
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: apple-xcframework
           path: out
       # The zip round trip drops the executable bit, so it is set again here.
       - name: Download the UI-test relay
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: apple-ui-test-relay
           path: out/ui-test-relay
@@ -711,7 +711,7 @@ jobs:
       # half of that evidence arrived first.
       - name: Keep the result bundle a failed or cancelled run leaves behind
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ios-xcresult-${{ github.run_attempt }}
           path: out/test-results
@@ -727,14 +727,14 @@ jobs:
     # binary reading manifests.
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # `rust-version: stable` makes the action's entrypoint run `rustup
       # default stable` before anything else. Its image ships only the numbered
       # toolchain it was built on, and rust-toolchain.toml names `stable`
       # (ADR-0077), so without this the entrypoint's `rustup show` stops with
       # "override toolchain 'stable-x86_64-unknown-linux-musl' is not
       # installed" before its fallback installs one.
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25  # v2.1.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
         with:
           command: check
           arguments: --all-features
@@ -761,15 +761,15 @@ jobs:
     # margin the other Rust jobs carry.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
       - name: Add the wasm target to the pinned toolchain
         # Inside the checkout, so `rust-toolchain.toml` selects the toolchain
         # the target is added to.
         run: rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           shared-key: wasm-core
           # As in the `rust` gate: only `master` writes, so a pull request
@@ -805,11 +805,11 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           shared-key: storage-fixtures
       - name: Run every fixture through every later migration
@@ -861,11 +861,11 @@ jobs:
             # expected failures to it.
             ref: d9566ade714bf49714ea1b034625a5b6a1792984
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           shared-key: cross-version
       - name: Fetch the baseline commit
@@ -888,7 +888,7 @@ jobs:
         # proptest-persistence gate expects it to be committed; this is how it
         # leaves the runner.
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: cross-version-regressions-${{ strategy.job-index }}-${{ github.run_attempt }}
           path: crates/sunrise-e2e/proptest-regressions/
@@ -900,10 +900,10 @@ jobs:
     # Measured max 19s across those twelve runs, `bun install` included.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -917,10 +917,10 @@ jobs:
     # Measured max 21s across those twelve runs, `bun install` included.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -942,10 +942,10 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -953,7 +953,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Run tests with coverage
         run: bun run test:coverage
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
           name: coverage-report
@@ -978,10 +978,10 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -1015,13 +1015,13 @@ jobs:
     # download on a cold cache and a few seconds of specs.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
       - name: Add the wasm target to the pinned toolchain
         run: rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # Not `wasm-core`'s entry: that one holds a check build, this one a
           # release build and the `wasm-bindgen-cli` under `target/tools/`.
@@ -1044,7 +1044,7 @@ jobs:
             target/wasm32-unknown-unknown/release/sunrise_core_wasm.wasm
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -1052,7 +1052,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Cache Playwright's browsers
         id: playwright-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           # The Chromium revision is fixed by the exact `@playwright/test`
@@ -1073,7 +1073,7 @@ jobs:
         run: bun run e2e
       - name: Keep the traces of a failed spec
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: web-e2e-results
           path: apps/web/node_modules/.cache/playwright-results
@@ -1131,11 +1131,11 @@ jobs:
     # not noise.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # Reads the `rust` gate's entry rather than keeping one of its own.
           # Same runner image and the same workflow-level `RUSTFLAGS`, so the
@@ -1225,14 +1225,14 @@ jobs:
       # tolerance testing.md derives from it, and the job gates.
       BENCH_AB_TOLERANCE_PCT: ""
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # The base is any earlier commit, so the whole history.
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # A reader of the `rust` gate's entry, as `bench-regression` is, and
           # for the same reasons.
@@ -1321,11 +1321,11 @@ jobs:
     timeout-minutes: 45
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # A reader of the `rust` gate's entry, as `bench-regression` is, and
           # for the same reasons. That entry is a debug build, so the release
@@ -1340,114 +1340,30 @@ jobs:
   mutants:
     name: Mutation coverage
     runs-on: ubuntu-latest
-    # Measured on a runner, at last (#497). The scheduled nightly 38044938836
-    # ran this matrix on 2026-10-10 at `5948c54`, the first with #403's fix
-    # (every mutant built without `-D warnings`, so body replacements are
-    # tested rather than scored unviable). Wall clock per shard, whole job:
+    # Sized from the nightlies of 2026-12-08 to 2026-12-24. A shard is one
+    # unmutated build and test, then an incremental rebuild and a test run a
+    # mutant, and a mutant that hangs costs five times the unmutated test run:
     #
-    #   sunrise-domain   6 shards   1447 mutants   24-33 min each
-    #   sunrise-crypto   2 shards    548 mutants   10-13 min each
-    #   sunrise-sync     1 shard     171 mutants   61 min
-    #   sunrise-core     4 shards   2502 mutants   all four cancelled at 120
+    #   sunrise-domain  12 shards  3390 mutants  48-78 min each
+    #   sunrise-crypto   2 shards   823 mutants  25-33 min each
+    #   sunrise-sync     3 shards   266 mutants  not yet run at this split
+    #   sunrise-cbor     1 shard    134 mutants  3 min
+    #   sunrise-id       1 shard    109 mutants  2 min
     #
-    # `sunrise-core` is what sets this bound, and on that run it broke it.
-    # Its population was 2502 at `5948c54` (626, 626, 626 and 624 per shard,
-    # from each shard's "Found N mutants to test"), not the 1313 nightly
-    # 35978884844 counted at `d9566ad`: the crate nearly doubled in sixteen
-    # days. The four shards got through 197, 168, 187 and 214 mutants before
-    # the cancel, at 35.8, 42.1, 37.7 and 33.1 s a mutant after the baseline
-    # (a 76-102 s build plus a 26-33 s test, unmutated, once per shard). A
-    # mutant that builds pays an incremental rebuild of about 13 s and a
-    # 26-33 s test run; with `-D warnings` gone, most of them now build, which
-    # is why this is so far above the ~15.4 s laptop figure this comment used
-    # to work from. At those rates a 626-mutant shard is 6.1-7.3 hours, past
-    # the 6-hour ceiling GitHub puts on any hosted job, so no bound fixes four
-    # shards. The job around the run is small: checkout, toolchain, cache
-    # restore and the cargo-mutants install took about 20 s before the
-    # baseline started.
+    # `sunrise-sync` never finished whole on those nights: a mutant exhausted
+    # the runner's memory (the `mutants-shard` action's test-process bound, and
+    # why, is recorded there). Bounding that is not enough on its own, because
+    # its mutants cost about 22 s each, so 266 of them plus their timeouts are
+    # past this limit in one shard and about 45 minutes in three.
     #
-    # So the shard count moved, not this number, as the lever this comment
-    # always named said it should: `sunrise-core` now runs in 24 shards. At
-    # 2514 mutants (`cargo mutants --list -p sunrise-core --all-features` at
-    # `9d9451c`) that is 105 a shard, which is 74 minutes at the slowest
-    # observed 42.1 s plus about 2.5 minutes of baseline and setup — roughly
-    # 1.5x of headroom under 120. Each split pays one more baseline, about
-    # 2 minutes of runner time, which is small beside the mutants themselves.
-    # The other three crates' longest shard is 61 minutes and needs nothing.
-    # sunrise-cbor (134 mutants) and sunrise-id (109) joined the matrix after
-    # that nightly and have no runner wall clock yet; each runs whole, and at
-    # sunrise-core's 42.1 s rate 134 mutants would be 94 minutes, so neither
-    # can set this bound past 120 at its present size.
-    #
-    # The 42.1 s figure is stale, and the 24-shard arithmetic with it (#1122).
-    # The scheduled nightly 42365516288 at `3f0b348` (2026-11-07) cancelled
-    # all 24 `sunrise-core` shards at 120 minutes: the unmutated test run had
-    # grown to 346-622 s (baseline phase 398-742 s), a mutant cost 165-655 s,
-    # and a shard finished 9-39 mutants. Taking the cheap Argon2id set into
-    # sunrise-core's tests and comparing equal rebuild-identity dumps in one
-    # pass did not bring it back. At `231b4d2`, the unit-test binary alone
-    # (debug, as cargo-mutants builds it) ran past a 560 s cutoff on a 12-core
-    # M3 Pro with 1043 of its 1049 tests done and 5,751 s of per-test time.
-    # Most of that is a fresh in-memory vault migrated from version 0 for
-    # every proptest case: 68% of one sampled test. #1203 made the engine
-    # tests copy one migrated vault per root instead. Measured on the same
-    # 12-core M3 Pro at `aa1629b` and at #1203's head with
-    # `cargo test -p sunrise-core --all-features`, the unit-test binary went
-    # from 609 s to 151 s (141 s under `SUNRISE_PROPTEST_DEPTH=full`, as this
-    # workflow runs it: depth is not what costs). That was still far above
-    # about 60 s a mutant, rebuild included, which a shard of about 105
-    # mutants needs to finish under 120 minutes. What was left was the
-    # rebuild-identity check after every write, 64% of a sampled run's
-    # test-thread time and quadratic in a test's log length (one 200-write
-    # test alone was 34-38 s), and the threads waiting beneath it on the
-    # mutex SQLite's memory statistics take on every allocation. #1279 checks
-    # a long test setup once at its end instead of after each write (that
-    # test is now 0.9 s), and builds the bundled SQLite with
-    # `SQLITE_DEFAULT_MEMSTATUS=0` (`.cargo/config.toml`). Measured on the
-    # same M3 Pro under `SUNRISE_PROPTEST_DEPTH=full`, the unit-test binary
-    # went from 199 s at `5fbcfc6` to 39-52 s over two runs, and its system
-    # time from 491 s to 3-5 s, with other builds loading the machine
-    # throughout. The run cannot end sooner than its slowest test alone, and
-    # the task-order property test, whose every write stays checked, takes
-    # about 28 s. With the ~13 s incremental rebuild a mutant is 52-65 s
-    # here, about the 60 s budget, and a runner has fewer cores than this
-    # laptop: no runner has measured it yet. Read the
-    # next nightly's baseline phase before trusting the 24-shard split, and
-    # raise the shard count if it is still over.
-    #
-    # The rates are shard averages over the first third of each slice, not
-    # over the whole crate: cargo-mutants' default `slice` sharding gives each
-    # shard a contiguous run of files, so a slice whose files have slower tests
-    # costs more. And the headroom goes with the population: at 42.1 s, a shard
-    # crosses 120 minutes at about 165 mutants, which this split reaches when
-    # the crate passes about 3,950. Re-count when it grows, and raise the
-    # shard count before then rather than this bound — a larger bound only
-    # lets a slow shard cost more. A shard that does time out is not harmless:
-    # the upload step below still publishes its partial outcomes, and before
-    # #546 the gate counted it as an arrived shard — nightly 38044938836
-    # passed `sunrise-core` on 766 of its 2502 mutants that way (#517). The
-    # gate now reads the missing `end_time` and leaves the crate unscored, so
-    # one timed-out shard costs its whole crate that night's comparison.
-    #
-    # The scheduled nightly 47651119142 at `fa84717` (2026-12-06) cancelled
-    # every `sunrise-core` shard at 120 minutes again, and four of the six
-    # `sunrise-domain` shards with it. `sunrise-core` had grown to 5,110
-    # mutants at 96-265 s each, about 226 runner-hours a pass, which no
-    # nightly matrix can hold: it now runs weekly in a workflow of its own,
-    # `.github/workflows/mutation-core.yml`, whose comment carries the
-    # arithmetic, under a concurrency group of its own so it never queues a
-    # push to `master` behind it. What stays here finishes inside this
-    # bound: `sunrise-domain` (3,390 mutants, 565 a shard, 10-16 s each)
-    # went from 6 to 12 shards, about 283 mutants and 50-75 minutes each,
-    # and `sunrise-sync` whole took 61 minutes at `5948c54`.
+    # When a crate grows, raise its shard count (and the gate's
+    # `--expect-shards`) rather than this number. A shard that times out is not
+    # harmless: it still uploads its partial outcomes, the gate reads their
+    # missing `end_time`, and the whole crate goes unscored that night.
     timeout-minutes: 120
-    # Nightly and on demand, never on a pull request: five of the six scoped
-    # crates, `sunrise-core` running weekly in mutation-core.yml. The six
-    # generate 4,911 mutants — the sum of the six populations recorded on
-    # the matrix below — and each one is an incremental rebuild plus a test
-    # run; a full pass is hours, which is exactly why
-    # docs/10-cross-cutting/testing.md scopes this to release candidates rather
-    # than to every commit.
+    # Nightly and on demand, never on a pull request: a full pass is hours,
+    # which is why docs/10-cross-cutting/testing.md scopes it so. Five of the
+    # six scoped crates; `mutants-core-changed` below has the sixth.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       # Not fail-fast: a regression in one crate should not hide the scores of
@@ -1457,21 +1373,8 @@ jobs:
       matrix:
         # Sharded by crate rather than one shard-space across the workspace,
         # because the gate scores per crate and a shard that straddles two
-        # crates makes a partial denominator. Populations as nightly
-        # 38044938836 counted them at `5948c54`: sunrise-domain 1447,
-        # sunrise-core 2502, sunrise-crypto 548, sunrise-sync 171; the
-        # earlier figures here, 1356/1259/519/135 at `1d4b484`, had drifted
-        # with the crates. sunrise-cbor 134 and sunrise-id 109 joined the
-        # scope after that nightly, counted with
-        # `cargo mutants --list -p <crate> --all-features` at `b94bcd5`.
-        #
-        # Shard counts are not proportional to those populations, and should
-        # not be: per-mutant cost differs across the crates, so the population
-        # is not the cost. The wall clocks above are what they balance against —
-        # sunrise-domain at 12 is about 283 at 10-16 s; sunrise-sync whole
-        # took 61 minutes at `5948c54`. The populations above are older than
-        # the `timeout-minutes` comment's, which supersede them for
-        # sunrise-domain. sunrise-core's shards are in mutation-core.yml.
+        # crates makes a partial denominator. The counts balance wall clock,
+        # not population: what a mutant costs differs across the crates.
         #
         # `--shard k/n` is zero-based: cargo-mutants requires k < n and rejects
         # n/n outright ("shard k must be less than n"). So a crate split n ways
@@ -1491,13 +1394,15 @@ jobs:
           - { crate: sunrise-domain, shard: 11/12 }
           - { crate: sunrise-crypto, shard: 0/2 }
           - { crate: sunrise-crypto, shard: 1/2 }
-          - { crate: sunrise-sync, shard: 0/1 }
+          - { crate: sunrise-sync, shard: 0/3 }
+          - { crate: sunrise-sync, shard: 1/3 }
+          - { crate: sunrise-sync, shard: 2/3 }
           - { crate: sunrise-cbor, shard: 0/1 }
           - { crate: sunrise-id, shard: 0/1 }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # Toolchain, cache, cargo-mutants and the run, shared with
-      # mutation-core.yml so the two matrices cannot measure differently.
+      # `mutants-core-changed` so the two cannot measure differently.
       - uses: ./.github/actions/mutants-shard
         with:
           crate: ${{ matrix.crate }}
@@ -1508,7 +1413,7 @@ jobs:
         # `end_time` and reports the crate as unfinished rather than
         # scoring it, which says more than a shard that is merely missing.
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: mutants-${{ matrix.crate }}-${{ strategy.job-index }}
           # Both files, and they have to travel together: the gate looks
@@ -1524,7 +1429,7 @@ jobs:
   mutants-gate:
     name: Mutation coverage gate
     runs-on: ubuntu-latest
-    # Downloads seventeen small artefacts and runs one Python script over them.
+    # Downloads nineteen small artefacts and runs one Python script over them.
     # Seconds of work; the artefact download is the only part that can stall.
     timeout-minutes: 10
     needs: mutants
@@ -1533,8 +1438,8 @@ jobs:
     # will say so, which is the honest outcome — silence would not be.
     if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: mutants-*
           path: outcomes
@@ -1543,16 +1448,91 @@ jobs:
         # it. Without it a shard whose runner died is silently a crate that
         # scores low, and the gate blames the tests for a dead runner. With it,
         # a short crate is reported as a broken run and left unscored.
-        # `sunrise-core` is not here: mutation-core.yml scores it weekly, and
-        # a crate in the baseline that a run does not measure is left alone.
+        # `sunrise-core` is not here and has no floor: `mutants-core-changed`
+        # below tests its changed lines and scores nothing.
         run: |
           .github/scripts/mutants-gate.py outcomes/*/outcomes.json \
-            --expect-shards sunrise-domain=12,sunrise-crypto=2,sunrise-sync=1,sunrise-cbor=1,sunrise-id=1
+            --expect-shards sunrise-domain=12,sunrise-crypto=2,sunrise-sync=3,sunrise-cbor=1,sunrise-id=1
+
+  # `sunrise-core` by its changed lines, because it cannot be run whole: over
+  # 5,000 mutants at two to four minutes each is about 200 runner-hours, and the
+  # weekly pass that tried never once completed. There is no floor. A rate over
+  # one day's diff compares with nothing, so the survivors are listed for
+  # whoever made the change to read, and none of them fails the job. It is red
+  # only when the crate could not be measured.
+  mutants-core-changed-plan:
+    name: Changed core lines
+    runs-on: ubuntu-latest
+    # A checkout with history, an API read a nightly looked at, one `git diff`.
+    timeout-minutes: 10
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # `actions: read` lists this workflow's earlier runs and their jobs.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+      changed: ${{ steps.base.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Choose the base
+        id: base
+        # On `master`, the head of the last nightly that tested its own changed
+        # lines, so one whose shards failed leaves its commits to the next.
+        # The rule and its other cases: the script's docstring.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REF: ${{ github.ref }}
+        run: .github/scripts/mutants-core-base.py >> "$GITHUB_OUTPUT"
+
+  mutants-core-changed:
+    name: Mutation of changed core lines (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    needs: mutants-core-changed-plan
+    if: needs.mutants-core-changed-plan.outputs.changed == 'true'
+    # Above the shard's own `time-limit`, which is what ends a long one: about
+    # ten minutes of setup and unmutated build on either side of it.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fixed rather than counted from the diff. A busy day has been about
+        # 170 mutants, 28 a shard; round-robin sharding makes what a larger
+        # day leaves untested a sample of the whole diff rather than its last
+        # files, and a shard past the end of a small one finishes at once.
+        shard: [0/6, 1/6, 2/6, 3/6, 4/6, 5/6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/mutants-shard
+        with:
+          crate: sunrise-core
+          shard: ${{ matrix.shard }}
+          base: ${{ needs.mutants-core-changed-plan.outputs.base }}
+          time-limit: 100m
+      - name: List the survivors
+        run: |
+          out=out/mutants/mutants.out
+          if [ ! -d "$out" ]; then
+            echo "No mutants in this shard." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "Caught $(wc -l < "$out/caught.txt"), missed $(wc -l < "$out/missed.txt"), timed out $(wc -l < "$out/timeout.txt"), did not build $(wc -l < "$out/unviable.txt")."
+            echo '```'
+            cat "$out/missed.txt" "$out/timeout.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   mutants-gate-contract:
     name: Mutation gate contract
     runs-on: ubuntu-latest
-    # One Python script over fixtures it synthesises itself: no toolchain, no
+    # Python scripts over fixtures they synthesise themselves: no toolchain, no
     # cargo, no network past the checkout. Seconds of work.
     timeout-minutes: 5
     # Deliberately not inside the nightly `Mutation coverage gate` job above,
@@ -1560,9 +1540,26 @@ jobs:
     # workflow has, pull requests included. Why: the docstring of
     # `test_mutants_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_mutants_gate.py
+      - name: Shard verdict contract
+        run: python3 .github/scripts/test_mutants_shard.py
+      - name: Changed-core base contract
+        run: python3 .github/scripts/test_mutants_core_base.py
+
+  apple-preflight-contract:
+    name: Apple preflight contract
+    runs-on: ubuntu-latest
+    # One Python script that runs the task's shell with a Mac's tools faked.
+    # Seconds.
+    timeout-minutes: 5
+    # Without an `if:`, because the label it reads is changed in this file on a
+    # pull request. Why: the docstring of `test_apple_preflight.py`.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Xcode warning contract
+        run: python3 .github/scripts/test_apple_preflight.py
 
   mutants-flags-gate:
     name: Mutation flag gate
@@ -1584,7 +1581,7 @@ jobs:
     # 04:00, by which time a floor has already been compared against a
     # population that was measured differently.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Every cargo-mutants invocation carries --all-features
         run: python3 .github/scripts/mutants-flags-gate.py
 
@@ -1597,7 +1594,7 @@ jobs:
     # synthesises, with the exceptions its docstring names. Why both are
     # needed: the docstring of `test_mutants_flags_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_mutants_flags_gate.py
 
@@ -1612,7 +1609,7 @@ jobs:
     # below runs the gate; this one asserts the gate is a check. Why: the
     # docstring of `test_core_filesystem_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code and coverage contract
         run: python3 .github/scripts/test_core_filesystem_gate.py
 
@@ -1622,7 +1619,7 @@ jobs:
     # Checkout plus one grep. Measured max 7s across those twelve runs.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject ambient RNG in core crates
         run: |
           # docs/01-architecture/shared-core.md §determinism-rules — randomness
@@ -1663,7 +1660,7 @@ jobs:
     # gate here is its own check for the same reason -- orphan-crate-gate,
     # proptest-persistence, doc-comment, docs-link.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject a file that grew past its package's threshold
         # No file in this repository had a bound until engine.rs reached 18,568
         # lines -- six impl blocks, ninety free functions and a ten-thousand-line
@@ -1692,7 +1689,7 @@ jobs:
     # No `if:`, like the other gate contracts, so it runs on pull requests. Why:
     # the docstring of `test_file_size_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_file_size_gate.py
 
@@ -1705,7 +1702,7 @@ jobs:
     # No `if:`, like the other gate contracts, so it runs on pull requests. Why:
     # the docstring of `test_appcast.py`, and ADR-0038.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Appcast rules
         run: python3 .github/scripts/test_appcast.py
 
@@ -1721,7 +1718,7 @@ jobs:
     # `release` job, after the image and chart are published (#1412). Why: the
     # docstring of `test_release_notes.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Release body fits under the size limit
         run: python3 .github/scripts/test_release_notes.py
 
@@ -1731,7 +1728,7 @@ jobs:
     # Checkout plus one grep. Measured max 8s across those twelve runs.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject .expose() in logging/telemetry/observability surfaces
         run: |
           # docs/10-cross-cutting/logging.md §6.3 — no Plain<T>::expose() inside
@@ -1787,7 +1784,7 @@ jobs:
     # Checkout plus one grep over four source trees, like the two gates above.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject a variable-time comparison over a secret-named value
         # ADR-0061. `subtle::ConstantTimeEq` is how sunrise-crypto,
         # sunrise-pairing, sunrise-http-sig and sunrise-server::auth compare a
@@ -1807,7 +1804,7 @@ jobs:
     # No `if:`, like the other gate contracts. Why: the docstring of
     # `test_constant_time_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_constant_time_gate.py
 
@@ -1818,10 +1815,10 @@ jobs:
     # `cargo metadata`, which resolves features without compiling.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # `cargo metadata` resolves features without compiling anything, so this
       # job needs a cargo on PATH and takes seconds.
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
       - name: Reject any escape hatch that would make the description opaque
@@ -1846,8 +1843,8 @@ jobs:
     # Deliberately without an `if:`, like the other gate contracts, so it runs
     # on pull requests. Why: the docstring of `test_kynos_waiver_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
       - name: Exit-code contract
@@ -1865,11 +1862,11 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # Reads the `rust` gate's entry rather than keeping one of its own.
           # Same runner image and the same workflow-level `RUSTFLAGS`, so the
@@ -1914,11 +1911,11 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # A reader of the `rust` gate's entry, for the reason
           # `openapi-current` gives: this job builds one package, and an entry
@@ -1951,7 +1948,7 @@ jobs:
       KUBECONFORM_VERSION: v0.8.0
       KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Install helm and kubeconform
         # Release binaries checked against the sha256 each project publishes,
         # rather than whatever version the runner image carries this month.
@@ -2001,11 +1998,11 @@ jobs:
       RELEASE: sunrise-server
       NAMESPACE: sunrise
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # A reader of the `rust` gate's entry, for the reason
           # `openapi-current` gives.
@@ -2161,11 +2158,11 @@ jobs:
       # database fails them rather than skipping them.
       SUNRISE_TEST_POSTGRES_URL: postgres://postgres:sunrise@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # A reader of the `rust` gate's entry, for the reason
           # `openapi-current` gives.
@@ -2206,11 +2203,11 @@ jobs:
       # them rather than skipping them.
       SUNRISE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           # A reader of the `rust` gate's entry, for the reason
           # `openapi-current` gives.
@@ -2239,14 +2236,14 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
           components: rustfmt
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -2281,10 +2278,10 @@ jobs:
     # one TOML file — `bun-typecheck`'s 21s, measured, with room.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -2317,10 +2314,10 @@ jobs:
       matrix:
         locale: [en, pl, ar]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -2340,10 +2337,10 @@ jobs:
     # Measured at 5s locally for 166 pages, plus `bun install`.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
       - uses: ./.github/actions/pinned-node
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -2358,11 +2355,11 @@ jobs:
     # `cargo metadata --no-deps`, which reads manifests and nothing else.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # `cargo metadata --no-deps` reads the workspace manifests and nothing
       # else — no resolution, no registry, no compilation — so this job needs a
       # cargo on PATH and takes seconds. Nothing to cache.
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
       - name: Reject crates unreachable from every shipping binary
@@ -2385,8 +2382,8 @@ jobs:
     # Deliberately without an `if:`, like the other gate contracts, so it runs
     # on pull requests. Why: the docstring of `test_orphan_crate_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
       - name: Exit-code contract
@@ -2400,7 +2397,7 @@ jobs:
     # sources a Linux runner can make. Seconds of work.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject non-view logic in Swift that is not on the allowlist
         # The logic the Apple app decides in Swift is moving into
         # `sunrise-client-core`, where every client links it and Linux tests
@@ -2417,7 +2414,7 @@ jobs:
     # Without an `if:`, like the other gate contracts, so it runs on pull
     # requests. Why: the docstring of `test_swift_logic_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_swift_logic_gate.py
 
@@ -2432,7 +2429,7 @@ jobs:
     # work, so `ci.yml`'s floor for a job whose real cost is the checkout.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject anything publishable, and an app train that disagrees with itself
         # ADR-0064: nothing in this repository publishes to a registry, and the
         # app train has one version, the root package.json's. Every crate with
@@ -2456,7 +2453,7 @@ jobs:
     # Deliberately without an `if:`, like the other gate contracts, so it runs
     # on pull requests. Why: the docstring of `test_publish_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_publish_gate.py
 
@@ -2470,7 +2467,7 @@ jobs:
     # which is why it needs the checkout and nothing else.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject a tests/ proptest that does not set failure_persistence
         # A shrunken counterexample is the one output of a property test that
         # cannot be regenerated on demand, so #118 made these files tracked and
@@ -2490,7 +2487,7 @@ jobs:
     # to cache, no network call.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # Full history, because the gate resolves each block's
           # `Last extracted:` marker to a commit. Under the default shallow
@@ -2518,7 +2515,7 @@ jobs:
     # a second locally.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject a doc comment mangled into a shape rustdoc misreads
         # `cargo fmt` does not reflow comments — rustfmt says so deliberately —
         # and clippy has no rule for comment shape, so a doc comment folded onto
@@ -2539,7 +2536,7 @@ jobs:
     # and it runs in well under a second locally.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # `python3` is preinstalled on ubuntu-latest and the script imports only
       # the standard library, so there is no setup step and no dependency to
       # pin. The script shells out to `git ls-files`, which is why it needs the
@@ -2565,7 +2562,7 @@ jobs:
     # cache. Well under a second locally.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject a backticked path:line#symbol citation that points at nothing
         # This repository cites its own source in inline code spans —
         # `crates/sunrise-sync/src/backoff.rs:31-63` — close to a thousand of
@@ -2638,7 +2635,7 @@ jobs:
     # Deliberately without an `if:`, like the other gate contracts, so it runs
     # on pull requests. Why: the docstring of `test_citation_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code and discrimination contract
         run: python3 .github/scripts/test_citation_gate.py
 
@@ -2652,7 +2649,7 @@ jobs:
     # on pull requests. Why the gate's own `--self-test` is not enough: the
     # docstring of `test_doc_comment_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_doc_comment_gate.py
 
@@ -2666,7 +2663,7 @@ jobs:
     # on pull requests. Why the gate's own `--self-test` is not enough: the
     # docstring of `test_docs_link_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_docs_link_gate.py
 
@@ -2682,7 +2679,7 @@ jobs:
     # on pull requests. Why the gate's own `--self-test` is not enough: the
     # docstring of `test_observability_catalog_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_observability_catalog_gate.py
 
@@ -2696,7 +2693,7 @@ jobs:
     # on pull requests. Why the gate's own `--self-test` is not enough: the
     # docstring of `test_proptest_persistence_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_proptest_persistence_gate.py
 
@@ -2707,7 +2704,7 @@ jobs:
     # files in `crates/sunrise-core/src/engine`. No toolchain, nothing to cache.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject a refusal below the idempotence gate that raises
         # #298. `upsert_sync_cursor`'s doc says a refusal below
         # `apply_remote_all`'s op-row insert declines a register write, a hint
@@ -2725,7 +2722,7 @@ jobs:
     # Deliberately without an `if:`, like the other gate contracts. Why: the
     # docstring of `test_apply_refusal_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_apply_refusal_gate.py
 
@@ -2735,7 +2732,7 @@ jobs:
     # One Python script over three YAML files, stdlib only. Under a second.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Reject an unpinned action or an unscoped workflow
         # Two rules that rot the same way if nothing holds them. Every `uses:`
         # ref must be a commit sha, because a tag or a branch is a name its
@@ -2759,7 +2756,7 @@ jobs:
     # Deliberately without an `if:`, like the other gate contracts, so it runs
     # on pull requests. Why: the docstring of `test_workflow_hardening_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_workflow_hardening_gate.py
 
@@ -2774,7 +2771,7 @@ jobs:
     # gate contracts and without an `if:`. Why: the docstring of
     # `test_reverses_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_reverses_gate.py
 
@@ -2789,7 +2786,7 @@ jobs:
     # answers 0 without checking turns all three off at once. Why: the
     # docstring of `test_grep_gate.py`.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_grep_gate.py
 
@@ -2810,7 +2807,7 @@ jobs:
       # stable up to date and add its components first.
       RUSTUP_TOOLCHAIN: stable
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Name every fuzz target
         id: plan
         # A name that is not `[A-Za-z0-9_]+`, or an empty list, fails the plan
@@ -2870,14 +2867,14 @@ jobs:
       # one `cargo fuzz` actually uses.
       RUSTUP_TOOLCHAIN: nightly
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de  # v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: nightly
           # `-Zbuild-std` compiles the standard library from source, which is
           # what makes the sanitizer see inside it.
           components: rust-src
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6  # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: fuzz
           # `fuzz` is the literal job id, which is what rust-cache uses when no
@@ -2922,7 +2919,7 @@ jobs:
         # this step the finding is a stack trace in a log and the input that
         # caused it is gone with the runner.
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}
@@ -2949,7 +2946,7 @@ jobs:
     outputs:
       targets: ${{ steps.plan.outputs.targets }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # Depth 2 reaches HEAD's first parent, so `HEAD^1..HEAD` is what the
           # head commit changed: the whole pull request for the squash or
@@ -3031,7 +3028,7 @@ jobs:
       RUSTUP_TOOLCHAIN: nightly
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # The next three steps can fail for reasons that are facts about the
       # toolchain rather than about the change: a nightly that no longer
       # installs, a `cargo-fuzz` that no longer builds on it, a sanitizer build
@@ -3071,7 +3068,7 @@ jobs:
             -- -max_total_time=120 -rss_limit_mb=4096 -malloc_limit_mb=2048
       - name: Upload the input a finding left behind
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: fuzz-pr-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}

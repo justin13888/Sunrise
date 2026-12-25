@@ -7,17 +7,17 @@
 # nobody is told about. This file is the compensating control, and the pinning
 # change should not be read without it.
 #
-# Grouped into one pull request per ecosystem entry rather than one per action.
+# Grouped into one pull request per entry rather than one per action.
 # A pull request here costs a full CI run — every required context, three of
 # them on a runner class that bills at 10x — so ten separate bumps would cost
 # ten of those to deliver the same week's updates.
 #
-# Two entries, because `github-actions` resolves `directory` literally. `/`
-# reaches `.github/workflows/` and nothing else; a composite action is only
-# scanned when an entry names the directory its `action.yml` sits in. Without
-# the second entry the two refs in `rust-checks` would be pinned by the gate
-# and updated by nobody — the exact silence this file exists to prevent. A new
-# composite action under `.github/actions/` needs its own entry here.
+# Two entries, because `/` reaches `.github/workflows/` and nothing else: a
+# composite action is only scanned when an entry names the directory its
+# `action.yml` sits in. The second entry's glob names every one of them, so a
+# new action under `.github/actions/` is watched from the day it lands, and one
+# pull request moves the refs of all of them. An entry that named `rust-checks`
+# alone left the refs in the other two pinned by the gate and moved by nobody.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -33,7 +33,8 @@ updates:
     open-pull-requests-limit: 1
 
   - package-ecosystem: github-actions
-    directory: "/.github/actions/rust-checks"
+    directories:
+      - "/.github/actions/*"
     schedule:
       interval: weekly
       day: monday

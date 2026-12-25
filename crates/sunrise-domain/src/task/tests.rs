@@ -237,3 +237,40 @@ fn draft_rejects_priority_out_of_range() {
         })
     ));
 }
+
+/// Every pair of the four states: only a finished task cannot go straight to
+/// the other finished state.
+#[test]
+fn only_done_and_cancelled_cannot_become_each_other() {
+    use TaskState::{Cancelled, Done, InProgress, Todo};
+    for from in [Todo, InProgress, Done, Cancelled] {
+        for to in [Todo, InProgress, Done, Cancelled] {
+            let refused = matches!((&from, &to), (Done, Cancelled) | (Cancelled, Done));
+            assert_eq!(from.can_transition_to(&to), !refused, "{from:?} -> {to:?}");
+        }
+    }
+}
+
+#[test]
+fn a_patch_checks_the_priority_it_writes() {
+    let patch = |p| {
+        TaskPatch {
+            priority: Some(p),
+            ..TaskPatch::default()
+        }
+        .validate()
+    };
+    for allowed in [None, Some(1), Some(5)] {
+        assert_eq!(patch(allowed), Ok(()), "{allowed:?}");
+    }
+    for refused in [Some(0), Some(6)] {
+        assert_eq!(
+            patch(refused),
+            Err(ValidationError::Field {
+                field: "task.priority",
+                constraint: "range_1_5",
+            }),
+            "{refused:?}"
+        );
+    }
+}

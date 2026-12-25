@@ -602,3 +602,39 @@ fn normalize_title_matches_the_spec() {
         "the dedup key must collapse case and spacing"
     );
 }
+
+/// Every spelling of every weekday, from the Friday `NOW` is.
+#[test]
+fn every_weekday_spelling_names_its_day() {
+    let cases: [(&[&str], &str); 7] = [
+        (&["sat", "saturday"], "2026-08-22 00:00"),
+        (&["sun", "sunday"], "2026-08-23 00:00"),
+        (&["mon", "monday"], "2026-08-24 00:00"),
+        (&["tue", "tues", "tuesday"], "2026-08-25 00:00"),
+        (&["wed", "weds", "wednesday"], "2026-08-26 00:00"),
+        (&["thu", "thur", "thurs", "thursday"], "2026-08-27 00:00"),
+        (&["fri", "friday"], "2026-08-28 00:00"),
+    ];
+    for (spellings, want) in cases {
+        for input in spellings {
+            let ts =
+                parse_when(input, now(), &utc()).unwrap_or_else(|| panic!("{input} should parse"));
+            assert_eq!(civil(&ts.into()), want, "for {input}");
+        }
+    }
+}
+
+#[test]
+fn every_energy_word_parses_to_its_level() {
+    use sunrise_domain::capture::parse_energy;
+    use sunrise_domain::Energy;
+    for (word, level) in [
+        ("low", Some(Energy::Low)),
+        ("med", Some(Energy::Med)),
+        ("medium", Some(Energy::Med)),
+        ("high", Some(Energy::High)),
+        ("extreme", None),
+    ] {
+        assert_eq!(parse_energy(word), level, "{word}");
+    }
+}
