@@ -1716,11 +1716,25 @@ cellular_message = "You are on a cellular network."
 cellular_download = "Download {size}"
 # Second line of a row, after the file size and " · ".
 status_downloading = "downloading…"
+# The same while it is known how far the transfer is. {percent} is a whole
+# number from 0 to 100.
+status_downloading_part = "downloading, {percent}%"
+status_uploading_part = "uploading, {percent}%"
 status_interrupted = "download interrupted"
 status_absent = "not on this device"
 # The file is on this device and has not reached the sync server, so no other
 # device can open it yet.
 status_not_uploaded = "not uploaded yet"
+# The same, when the sync server said why. It limits how much an account sends
+# in a minute, and the upload goes on by itself; or it refused the file, and
+# the app offers it again now and then.
+status_upload_limited = "not uploaded yet: the sync server is limiting uploads"
+status_upload_refused = "not uploaded: the sync server refused it"
+# A row's download failed for good: the attachment was deleted, its file was
+# erased 30 days later, and it was restored after that.
+erased = "This file was erased before the attachment was restored."
+# The spoken name of a row's progress bar. {filename} is the file's name.
+progress = "Transfer of {filename}"
 # "Download" names the row's button.
 not_local = "{filename} is not on this device yet. Use Download."
 
@@ -3577,8 +3591,12 @@ cancel_usage = "usage: attachment cancel <id>"
 here = "here"
 # On this device, and not on the relay, so no other device can open it yet.
 here_not_uploaded = "here, not uploaded yet"
+# The same, when the relay said why: it limits how much an account sends in a
+# minute and the upload goes on by itself, or it refused the file.
+here_upload_limited = "here, not uploaded yet (the relay is limiting uploads)"
+here_upload_refused = "here, not uploaded (the relay refused it)"
 downloading = "downloading"
-partial = "partial (interrupted; `attachment get` restarts it)"
+partial = "partial (interrupted; `attachment get` goes on with it)"
 fetchable = "not here (`attachment get` fetches it)"
 never_uploaded = "not here, and never uploaded"
 # {seconds} is how long `attachment get` waited.
@@ -3587,6 +3605,12 @@ deadline = "the download did not finish within {seconds, plural, one {#s} other 
 written = "{count, plural, one {# byte written to {path}} other {# bytes written to {path}}}"
 # stderr, after the attachment's id.
 cancelled = "download cancelled; marked partial"
+# stderr while a file moves, on one line that is written over. {percent} is a
+# whole number from 0 to 100, and {filename} the file's name.
+downloading_part = "downloading {filename}: {percent}%"
+uploading_part = "uploading {filename}: {percent}%"
+# `sync --once` ran out of time with files still to send or fetch.
+transfers_unfinished = "attachments are still on their way: `sunrise sync --once` goes on with them"
 
 [cli.sync]
 live = "sync: live, outbox empty"

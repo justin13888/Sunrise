@@ -1,22 +1,82 @@
 //! Attachments: list, attach, detach, download, cancel.
 
 use sunrise_cli::i18n::strings;
-use sunrise_core::{AttachmentFetchState, Command, Core, Query, QueryResult};
+use sunrise_core::{
+    AttachError, AttachPreview, AttachmentFetchState, Command, Core, Query, QueryResult,
+    TransferDirection, UploadHold,
+};
 use sunrise_id::EntityKind;
 
 use super::{flag_value, id_of, positionals, task_id, CmdResult, Ctx};
 
 /// How long `attachment get` waits before handing the request back to the next
-/// session.
+/// session, and `sync --once` for the attachments still on their way.
 ///
-/// Ten times `sync --once`'s deadline, because they are waiting for different
-/// things: that one drains an outbox of small ops, and this one may be moving
-/// 100 MB. `Core::fetch_attachment` itself has no deadline — a GUI caller holds
+/// Ten times the deadline `sync --once` has for the outbox, because they are
+/// waiting for different things: that is small ops, and this may be 100 MB. `Core::fetch_attachment` itself has no deadline — a GUI caller holds
 /// a Cancel button and a person — so the CLI supplies its own, and supplies it
 /// as a *report* rather than a failure: the request row is durable, so a
 /// download that outlasts this is still a download, and the next
 /// `sunrise sync --once` finishes it.
-const DOWNLOAD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+pub(super) const TRANSFER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// How often a transfer's line is written again.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Await `work`, and while it runs say on stderr how far each attachment on
+/// its way is. Only on a terminal: the line is written over itself, which a
+/// file or a pipe would keep every copy of.
+pub(super) async fn showing_transfers<T>(
+    core: &Core,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    use std::io::{IsTerminal as _, Write as _};
+    let mut work = std::pin::pin!(work);
+    let mut err = std::io::stderr();
+    if !err.is_terminal() {
+        return work.await;
+    }
+    let mut shown = false;
+    let done = loop {
+        tokio::select! {
+            biased;
+            done = &mut work => break done,
+            () = tokio::time::sleep(PROGRESS_EVERY) => {
+                if let Some(line) = transfer_line(core).await {
+                    // Back to the start, the line, and clear what the last
+                    // one left past its end.
+                    let _ = write!(err, "\r{line}\x1b[K");
+                    let _ = err.flush();
+                    shown = true;
+                }
+            }
+        }
+    };
+    if shown {
+        let _ = write!(err, "\r\x1b[K");
+        let _ = err.flush();
+    }
+    done
+}
+
+/// Every running transfer on one line, or `None` when nothing moves.
+async fn transfer_line(core: &Core) -> Option<String> {
+    let mut parts = Vec::new();
+    for t in core.attachment_transfers() {
+        let name = match core.query(Query::EntityById(t.attachment)).await {
+            Ok(QueryResult::Attachments(rows)) => rows.into_iter().next().map(|a| a.filename),
+            _ => None,
+        }
+        .unwrap_or_else(|| t.attachment.to_str());
+        let percent = (t.done_bytes * 100 / t.total_bytes.max(1)).to_string();
+        parts.push(match t.direction {
+            TransferDirection::Download => strings::attachments::downloading_part(&name, &percent),
+            TransferDirection::Upload => strings::attachments::uploading_part(&name, &percent),
+        });
+    }
+    parts.sort();
+    (!parts.is_empty()).then(|| parts.join("  "))
+}
 
 /// `attachments <task-id>` — one task's attachments and where their bytes are.
 pub(super) async fn attachments(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
@@ -36,6 +96,10 @@ pub(super) async fn attachments(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                 "size_bytes": att.size_bytes,
                 "state": state_code(core, att)?,
                 "upload_pending": core.attachment_upload_pending(att)?,
+                "upload_hold": core.attachment_upload_hold(att)?.map(|hold| match hold {
+                    UploadHold::RelayLimit => "relay_limit",
+                    UploadHold::Refused => "refused",
+                }),
             }));
         }
         sunrise_cli::json::print(&serde_json::Value::Array(out));
@@ -65,7 +129,11 @@ pub(super) fn where_the_bytes_are(
 ) -> CmdResult<String> {
     if core.attachment_is_local(att)? {
         if core.attachment_upload_pending(att)? {
-            return Ok(strings::attachments::here_not_uploaded());
+            return Ok(match core.attachment_upload_hold(att)? {
+                None => strings::attachments::here_not_uploaded(),
+                Some(UploadHold::RelayLimit) => strings::attachments::here_upload_limited(),
+                Some(UploadHold::Refused) => strings::attachments::here_upload_refused(),
+            });
         }
         return Ok(strings::attachments::here());
     }
@@ -130,8 +198,8 @@ fn mime_of(path: &std::path::Path) -> &'static str {
 /// attach a file.
 ///
 /// The bytes are sealed and stored in this vault first, then the metadata op
-/// is written ([`sunrise_core::Core::attach_file`]); the upload to the relay
-/// is the sync driver's, so this works offline and the next `sync --once`
+/// is written with them ([`sunrise_core::Core::attach_from`]); the upload to
+/// the relay is the sync driver's, so this works offline and the next `sync --once`
 /// sends it.
 async fn attach(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     let words = positionals(args, &["--name", "--mime"], &[]);
@@ -140,16 +208,21 @@ async fn attach(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     };
     let task = task_id(task)?;
     let p = std::path::Path::new(path);
-    let bytes = std::fs::read(p).map_err(|e| format!("{path}: {e}"))?;
     let name = flag_value(args, "--name").unwrap_or_else(|| {
         p.file_name()
             .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned())
     });
     let mime = flag_value(args, "--mime").unwrap_or_else(|| mime_of(p).to_owned());
-    let att = ctx
-        .core
-        .attach_file(task, name.clone(), mime, &bytes)
-        .await?;
+    let att = sunrise_client_core::attachment_files::attach_path(
+        ctx.core,
+        task,
+        p,
+        Some(name.clone()),
+        mime,
+        AttachPreview::default(),
+    )
+    .await
+    .map_err(|e| named(path, e))?;
     println!("{}  {name}", att.id.to_str());
     Ok(())
 }
@@ -170,40 +243,57 @@ async fn detach(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
 ///
 /// The bytes go to `path`, or to stdout when none is given, so
 /// `sunrise attachment get att_… > scan.png` works the way `ical export`
-/// already does. Written with `write_all` rather than printed: this is the one
-/// output in the CLI that is not text.
+/// already does. Written rather than printed: this is the one output in the CLI
+/// that is not text. To stdout a chunk goes out as soon as it is checked, so a
+/// file whose last check fails has been written by then, and the exit code is
+/// what says it is not to be used.
 async fn attachment_get(core: &Core, rest: &[String]) -> CmdResult {
-    use std::io::Write as _;
     let raw = rest.first().ok_or_else(strings::attachments::get_usage)?;
     let id = sunrise_id::EntityRef::parse(raw, EntityKind::Attachment)
         .map_err(|e| strings::general::not_an_attachment_id(raw, &e.to_string()))?;
 
-    match tokio::time::timeout(DOWNLOAD_DEADLINE, core.fetch_attachment(id)).await {
+    let fetch = tokio::time::timeout(TRANSFER_DEADLINE, core.fetch_attachment(id));
+    match showing_transfers(core, fetch).await {
         Ok(r) => r?,
         // Not an error. The row is durable and still says what this device
         // wants, so the honest report is that the work outlived the command.
         Err(_) => {
             return Err(strings::attachments::deadline(
-                i64::try_from(DOWNLOAD_DEADLINE.as_secs()).unwrap_or(i64::MAX),
+                i64::try_from(TRANSFER_DEADLINE.as_secs()).unwrap_or(i64::MAX),
             )
             .into())
         }
     }
 
-    let bytes = core.attachment_bytes(id).await?;
     match rest.get(1) {
         Some(path) => {
-            std::fs::write(path, &bytes).map_err(|e| format!("{path}: {e}"))?;
+            let n = sunrise_client_core::attachment_files::save_to_path(
+                core,
+                id,
+                std::path::Path::new(path),
+            )
+            .await
+            .map_err(|e| named(path, e))?;
             // stdout carries the bytes when there is no path, so the note
             // about them always goes to stderr.
             eprintln!(
                 "{}",
-                strings::attachments::written(i64::try_from(bytes.len()).unwrap_or(i64::MAX), path)
+                strings::attachments::written(i64::try_from(n).unwrap_or(i64::MAX), path)
             );
         }
-        None => std::io::stdout().write_all(&bytes)?,
+        None => {
+            core.write_attachment_to(id, &mut std::io::stdout()).await?;
+        }
     }
     Ok(())
+}
+
+/// `e`, naming the file when it is about one.
+fn named(path: &str, e: AttachError) -> Box<dyn std::error::Error> {
+    match e {
+        AttachError::File(io) => format!("{path}: {io}").into(),
+        e => e.into(),
+    }
 }
 
 /// `attachment cancel <attachment-id>` — stop a download this vault has

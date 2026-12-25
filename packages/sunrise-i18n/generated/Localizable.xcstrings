@@ -1376,6 +1376,17 @@
         }
       }
     },
+    "apple.attachments.erased": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file was erased before the attachment was restored."
+          }
+        }
+      }
+    },
     "apple.attachments.not_local": {
       "extractionState": "manual",
       "localizations": {
@@ -1394,6 +1405,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open in…"
+          }
+        }
+      }
+    },
+    "apple.attachments.progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transfer of %1$@"
           }
         }
       }
@@ -1420,6 +1442,17 @@
         }
       }
     },
+    "apple.attachments.status_downloading_part": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "downloading, %1$@%%"
+          }
+        }
+      }
+    },
     "apple.attachments.status_interrupted": {
       "extractionState": "manual",
       "localizations": {
@@ -1438,6 +1471,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "not uploaded yet"
+          }
+        }
+      }
+    },
+    "apple.attachments.status_upload_limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "not uploaded yet: the sync server is limiting uploads"
+          }
+        }
+      }
+    },
+    "apple.attachments.status_upload_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "not uploaded: the sync server refused it"
+          }
+        }
+      }
+    },
+    "apple.attachments.status_uploading_part": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uploading, %1$@%%"
           }
         }
       }

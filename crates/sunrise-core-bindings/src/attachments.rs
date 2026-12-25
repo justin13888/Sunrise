@@ -5,7 +5,12 @@
 //! ordinary query path. What is here is the byte path, which needs a vault
 //! method per step because each step can wait on a blob store or a relay.
 
-use sunrise_core::{AttachmentFetchState, NetworkClass};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use sunrise_core::{
+    AttachError, AttachmentFetchState, NetworkClass, TransferDirection, UploadHold,
+};
 use sunrise_id::EntityRef;
 
 use crate::{dto, BindingError, SunriseCore};
@@ -29,6 +34,20 @@ pub enum NetworkClass {
     Constrained,
 }
 
+/// See [`sunrise_core::TransferDirection`].
+#[uniffi::remote(Enum)]
+pub enum TransferDirection {
+    Upload,
+    Download,
+}
+
+/// See [`sunrise_core::UploadHold`].
+#[uniffi::remote(Enum)]
+pub enum UploadHold {
+    RelayLimit,
+    Refused,
+}
+
 impl From<sunrise_core::AttachError> for BindingError {
     fn from(e: sunrise_core::AttachError) -> Self {
         match e {
@@ -38,20 +57,42 @@ impl From<sunrise_core::AttachError> for BindingError {
             sunrise_core::AttachError::FetchCancelled { id } => {
                 Self::AttachmentDownloadCancelled { id: id.to_str() }
             }
+            sunrise_core::AttachError::Erased { id } => Self::AttachmentErased { id: id.to_str() },
             other => Self::Attachment(other.to_string()),
         }
     }
 }
 
+impl SunriseCore {
+    /// Run `work`, which reads or writes a file, on the seam's own runtime:
+    /// the thread that awaits the call may be the app's main one.
+    async fn off_the_caller<T, F>(&self, work: F) -> Result<T, BindingError>
+    where
+        T: Send + 'static,
+        F: std::future::Future<Output = Result<T, AttachError>> + Send + 'static,
+    {
+        self.rt
+            .spawn(work)
+            .await
+            .map_err(|e| BindingError::Attachment(e.to_string()))?
+            .map_err(BindingError::from)
+    }
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl SunriseCore {
-    /// Attach a file to a task: seal the bytes, store them, record the
-    /// metadata, and return the row that describes them.
+    /// Attach the file at `path` to a task: seal it, store it, record the
+    /// metadata, and return the row that describes it.
     ///
-    /// The bytes cross the seam whole rather than as a path. The core would
-    /// otherwise have to open a file the app chose, and on macOS an
-    /// app-chosen file arrives with a security scope the Rust side cannot
-    /// hold — so the app reads it and hands over what it read.
+    /// The one call for a file, whatever its size: it is read a chunk at a
+    /// time, on the seam's own runtime. Whole or not at all, so a failure
+    /// leaves nothing to clean up. One call per file; several may run at once.
+    ///
+    /// The app holds the file's security scope until this returns. The scope
+    /// is the process's, so holding it in Swift lets the core open the path.
+    ///
+    /// `filename` is what the attachment is called; `None` takes the file's
+    /// own name.
     ///
     /// `mime_type` is the caller's: the platform's own type database is what
     /// knows that `.heic` is `image/heic`, and reimplementing that in the core
@@ -64,9 +105,92 @@ impl SunriseCore {
     ///
     /// # Errors
     ///
-    /// [`BindingError::Attachment`] for an empty or oversized file, a
-    /// thumbnail that is not a JPEG or PNG of one chunk, an unknown parent
-    /// task, or a blob store that could not be written.
+    /// [`BindingError::Attachment`] for a file that could not be read or
+    /// changed while it was, an empty or oversized one, a thumbnail that is
+    /// not a JPEG or PNG of one chunk, an unknown parent task, or a blob store
+    /// that could not be written.
+    pub async fn attach_file_at(
+        &self,
+        task: EntityRef,
+        path: String,
+        filename: Option<String>,
+        mime_type: String,
+        preview: dto::AttachPreviewIn,
+    ) -> Result<dto::AttachmentItem, BindingError> {
+        let core = Arc::clone(&self.inner);
+        let att = self
+            .off_the_caller(async move {
+                sunrise_client_core::attachment_files::attach_path(
+                    &core,
+                    task,
+                    &PathBuf::from(path),
+                    filename,
+                    mime_type,
+                    preview.into(),
+                )
+                .await
+            })
+            .await?;
+        Ok(dto::AttachmentItem::from(&att))
+    }
+
+    /// Write one attachment's plaintext to `path`, a chunk at a time, and
+    /// return its size.
+    ///
+    /// `path` holds the whole, checked file or what it held before: the bytes
+    /// are written to a file beside it that takes its name at the end. So it
+    /// names a file in a directory the app may write to, such as its temporary
+    /// one, and not one a save panel granted alone.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::AttachmentNotHere`] when the bytes are not on this
+    /// device. Everything else is [`BindingError::Attachment`].
+    pub async fn save_attachment(&self, id: EntityRef, path: String) -> Result<u64, BindingError> {
+        let core = Arc::clone(&self.inner);
+        self.off_the_caller(async move {
+            sunrise_client_core::attachment_files::save_to_path(&core, id, &PathBuf::from(path))
+                .await
+        })
+        .await
+    }
+
+    /// Every attachment transfer running now, uploads and downloads.
+    ///
+    /// The change feed names an attachment when its transfer starts and when
+    /// it ends. Between the two, a client that draws progress asks this as
+    /// often as it draws.
+    #[must_use]
+    pub fn attachment_transfers(&self) -> Vec<dto::AttachmentTransferItem> {
+        self.inner
+            .attachment_transfers()
+            .into_iter()
+            .map(dto::AttachmentTransferItem::from)
+            .collect()
+    }
+
+    /// What the relay said about the last attempt to upload `attachment`, for
+    /// one that [`SunriseCore::attachment_upload_pending`] says is still only
+    /// here. `None` when it said nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Attachment`] if the vault could not be read.
+    pub fn attachment_upload_hold(
+        &self,
+        attachment: dto::AttachmentItem,
+    ) -> Result<Option<UploadHold>, BindingError> {
+        Ok(self
+            .inner
+            .attachment_upload_hold(&attachment.to_domain()?)?)
+    }
+
+    /// [`SunriseCore::attach_file_at`] for bytes that are not in a file, such
+    /// as an image on the pasteboard.
+    ///
+    /// # Errors
+    ///
+    /// As [`SunriseCore::attach_file_at`].
     pub async fn attach_file(
         &self,
         task: EntityRef,
@@ -153,7 +277,8 @@ impl SunriseCore {
         Ok(self.inner.enforce_attachment_cache()?)
     }
 
-    /// One attachment's plaintext, reassembled and verified.
+    /// One attachment's plaintext in memory, reassembled and verified: for an
+    /// image to draw. [`SunriseCore::save_attachment`] is the call for a file.
     ///
     /// # Errors
     ///
@@ -207,9 +332,9 @@ impl SunriseCore {
     /// this — the sync driver fetches those unasked — and above it this is the
     /// only route to the bytes at all.
     ///
-    /// `async` because it is `GET /blobs/{id}` over however many 256 KiB
-    /// chunks, and because the whole point is that the caller can draw a
-    /// spinner beside it. It does **not** time out: the caller has the better
+    /// `async` because it is one request for each 256 KiB chunk, and because
+    /// the caller can draw how far it is
+    /// ([`SunriseCore::attachment_transfers`]). It does **not** time out: the caller has the better
     /// instrument, which is a Cancel button and a person looking at it. Call
     /// [`SunriseCore::cancel_attachment_fetch`] to end it — cancelling the
     /// foreign `Task` will not, since a UniFFI async call carries no
@@ -221,7 +346,9 @@ impl SunriseCore {
     /// # Errors
     ///
     /// [`BindingError::AttachmentDownloadCancelled`] when the user cancelled,
-    /// which is not a failure to report. Everything else is
+    /// which is not a failure to report, and
+    /// [`BindingError::AttachmentErased`] for a file restored after every copy
+    /// had been erased. Everything else is
     /// [`BindingError::Attachment`], carrying wording that distinguishes an
     /// attachment nothing ever uploaded, a vault with no sync session, and a
     /// relay that would not serve the blob.
@@ -248,7 +375,7 @@ impl SunriseCore {
     /// Read beside [`SunriseCore::attachment_is_local`] to choose what to draw:
     /// `Idle` with no local bytes is the placeholder and its Download button,
     /// `Requested` is the transfer and its Cancel button, and `Partial` is the
-    /// interrupted transfer that restarts from byte 0 when asked again.
+    /// interrupted transfer that goes on from where it was when asked again.
     ///
     /// Durable, so a row still reads `Partial` after the app is relaunched —
     /// which is the point of it being a cache state rather than a view state.
@@ -295,6 +422,12 @@ mod tests {
             cancelled.to_string(),
             AttachError::FetchCancelled { id }.to_string(),
             "the message is unchanged"
+        );
+
+        let erased = BindingError::from(AttachError::Erased { id });
+        assert!(
+            matches!(&erased, BindingError::AttachmentErased { id: i } if *i == id.to_str()),
+            "{erased:?}"
         );
 
         for other in [

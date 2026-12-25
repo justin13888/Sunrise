@@ -32,6 +32,8 @@
 //!   read off the core's `Preferences`.
 //! * [`focus`] — what an OS Focus filter lets through, for Today and for the
 //!   reminder schedule alike.
+//! * [`attachment_files`] — a file on disk as an attachment and back, a chunk
+//!   at a time.
 //! * [`brief`] — the morning and evening briefs' sections and headlines.
 //! * [`review`] — the daily glance's civil window, the review snapshot, and
 //!   an export's file name.
@@ -102,6 +104,7 @@
 pub mod account;
 #[cfg(feature = "relay")]
 pub mod account_session;
+pub mod attachment_files;
 pub mod brief;
 pub mod calendar;
 pub mod civil;

@@ -530,6 +530,10 @@ fn a_file_is_attached_and_removed() {
         &["attachment", "add", &task, file.to_str().unwrap()],
     ));
     assert!(ok(v, &["attachments", &task]).contains("lease.txt"));
+    let copy = v.join("copy.txt");
+    ok(v, &["attachment", "get", &att, copy.to_str().unwrap()]);
+    assert_eq!(std::fs::read(&copy).unwrap(), b"the lease");
+    assert_eq!(ok(v, &["attachment", "get", &att]), "the lease");
     ok(v, &["attachment", "remove", &att]);
     assert!(!ok(v, &["attachments", &task]).contains("lease.txt"));
 }
@@ -856,7 +860,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["attachments", FIRST],
         "/0",
-        "{id, filename, mime_type, size_bytes, state, upload_pending}",
+        "{id, filename, mime_type, size_bytes, state, upload_hold, upload_pending}",
         PLAIN,
     ),
     (

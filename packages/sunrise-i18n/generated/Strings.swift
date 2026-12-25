@@ -2300,12 +2300,30 @@ enum L10n {
         }
         /// downloading…
         static var statusDownloading: String { L10n.tr("apple.attachments.status_downloading") }
+        /// downloading, {percent}%
+        static func statusDownloadingPart(percent: String) -> String {
+            L10n.tr("apple.attachments.status_downloading_part", percent)
+        }
+        /// uploading, {percent}%
+        static func statusUploadingPart(percent: String) -> String {
+            L10n.tr("apple.attachments.status_uploading_part", percent)
+        }
         /// download interrupted
         static var statusInterrupted: String { L10n.tr("apple.attachments.status_interrupted") }
         /// not on this device
         static var statusAbsent: String { L10n.tr("apple.attachments.status_absent") }
         /// not uploaded yet
         static var statusNotUploaded: String { L10n.tr("apple.attachments.status_not_uploaded") }
+        /// not uploaded yet: the sync server is limiting uploads
+        static var statusUploadLimited: String { L10n.tr("apple.attachments.status_upload_limited") }
+        /// not uploaded: the sync server refused it
+        static var statusUploadRefused: String { L10n.tr("apple.attachments.status_upload_refused") }
+        /// This file was erased before the attachment was restored.
+        static var erased: String { L10n.tr("apple.attachments.erased") }
+        /// Transfer of {filename}
+        static func progress(filename: String) -> String {
+            L10n.tr("apple.attachments.progress", filename)
+        }
         /// {filename} is not on this device yet. Use Download.
         static func notLocal(filename: String) -> String {
             L10n.tr("apple.attachments.not_local", filename)

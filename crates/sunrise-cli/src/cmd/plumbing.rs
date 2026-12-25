@@ -236,6 +236,17 @@ async fn once(core: &Core) -> CmdResult {
     match waited {
         Ok(()) => {
             println!("{}", strings::sync::live());
+            // Attachments move beside the session, and exiting ends it.
+            let transfers = tokio::time::timeout(
+                super::files::TRANSFER_DEADLINE,
+                core.attachment_transfers_settled(),
+            );
+            if super::files::showing_transfers(core, transfers)
+                .await
+                .is_err()
+            {
+                eprintln!("{}", strings::attachments::transfers_unfinished());
+            }
             // A shared stream's does not hold the account's own sync back.
             for line in update_lines(&sync_status(core).await?) {
                 println!("{line}");
