@@ -622,7 +622,7 @@ fn grant_transport(relay: &Relay) -> GrantTransport {
 /// relay refuses on the pin read, fails with that reason and reads no blob.
 #[tokio::test]
 async fn a_shared_gap_with_no_pin_or_a_refused_grant_fails_with_its_reason() {
-    use crate::snapshot_sync::{recover_shared, Recovery};
+    use crate::snapshot_sync::{recover_shared, Recovery, TriedPins};
     let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let owner = owner(da.path()).await;
     let recipient = open_arc(db.path()).await;
@@ -631,7 +631,14 @@ async fn a_shared_gap_with_no_pin_or_a_refused_grant_fails_with_its_reason() {
     let granter = owner.identity_id();
 
     assert_eq!(
-        recover_shared(&recipient, &mut grant_transport(&relay), granter, s).await,
+        recover_shared(
+            &recipient,
+            &mut grant_transport(&relay),
+            granter,
+            s,
+            &mut TriedPins::new()
+        )
+        .await,
         Recovery::Failed("no_snapshot")
     );
     assert_eq!(relay.lock().granted_reads, [GRANT_A], "the pin alone");
@@ -639,7 +646,14 @@ async fn a_shared_gap_with_no_pin_or_a_refused_grant_fails_with_its_reason() {
     relay.lock().snapshots.insert(s, owner_record(&owner, s));
     relay.lock().withdrawn.insert(GRANT_A);
     assert_eq!(
-        recover_shared(&recipient, &mut grant_transport(&relay), granter, s).await,
+        recover_shared(
+            &recipient,
+            &mut grant_transport(&relay),
+            granter,
+            s,
+            &mut TriedPins::new()
+        )
+        .await,
         Recovery::Failed("grant_revoked")
     );
     assert_eq!(
@@ -699,11 +713,33 @@ async fn a_second_shared_gap_in_a_session_is_not_fetched_again() {
     .await;
     assert_eq!(
         relay.lock().granted_reads.len(),
-        reads,
-        "nothing is fetched again"
+        reads + 1,
+        "the pin alone: the record is not fetched again"
     );
     assert_eq!(sends.len(), 1, "no second re-subscribe");
     assert_ne!(shared.current_state(), SyncState::Degraded);
+
+    // The owner pins a newer record, and the replica is caught up from it in
+    // the same session.
+    task_in(
+        &owner,
+        sunrise_id::EntityRef::new(sunrise_id::EntityKind::Stream, s),
+        "Garden: later",
+    )
+    .await;
+    relay.lock().snapshots.insert(s, owner_record(&owner, s));
+    recover_gaps(
+        &recipient,
+        &shared,
+        &mut transport,
+        &mut vec![s],
+        &mut recovery,
+        &mut sends,
+        &mut subscribed,
+    )
+    .await;
+    assert_eq!(titles(&recipient, &owner, s).len(), 3);
+    assert_eq!(sends.len(), 2, "and re-subscribed");
 }
 
 /// An attachment of the owner's in a shared Stream has its bytes fetched by

@@ -349,9 +349,10 @@ frontier. It then re-subscribes every stream from its cursors, and the relay
 replays only what lies above them. This runs before another frame is read, so
 the replay the gap preceded lands on the raised floors.
 
-- **Applied.** The stream is caught up. A second gap on it in the same session
-  means the record's frontier is still below what the relay evicted, and the
-  session latches `Degraded`.
+- **Applied.** The stream is caught up, and the session is `Live` again once
+  the replay past the record's frontier has ended. Another gap on it while the
+  relay pins the same record means that frontier is still below what the relay
+  evicted, and the session latches `Degraded`.
 - **Deferred.** The record cannot be applied yet (`NoKey`, `Pending`, a writer
   whose cert has not arrived), or the relay could not be reached. The session
   latches `Degraded`, and the stream is tried again after any other record
@@ -360,6 +361,14 @@ the replay the gap preceded lands on the raised floors.
   the state goes back to catching up.
 - **Failed.** No record is pinned, the one pinned adds nothing (`Covered`), or
   it is refused. The session latches `Degraded`, as every gap did before.
+
+A gap stays open until one of two things closes it, in this session or a later
+one. Each re-subscribe has the relay report every gap that stands, and each
+report reads the stream's pin: a record the session has not tried is fetched
+and applied, whatever the last one came to, and one it has tried is not
+fetched again. And a replay the relay ends without reporting a gap closes the
+gap, however the ops arrived. What the state then does is in
+[`../05-sync/overview.md`](../05-sync/overview.md) §`Degraded`.
 
 A new device needs nothing extra: its empty cursors draw a gap on every stream
 whose early ops were trimmed, and the vault-meta stream's record brings the

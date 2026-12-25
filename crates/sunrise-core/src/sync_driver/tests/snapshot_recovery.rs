@@ -1,6 +1,7 @@
 //! A snapshot record is the blob its pin names (issue #604).
 
 use super::*;
+use crate::snapshot_sync::{GapRecovery, TriedPins};
 
 /// This vault's own inbox snapshot record, written by compacting
 /// everything it holds.
@@ -42,7 +43,7 @@ async fn a_snapshot_whose_bytes_are_not_the_pinned_blob_is_rejected() {
 
     let mut honest = serving(record.clone(), None);
     assert_eq!(
-        crate::snapshot_sync::recover(&core, &mut honest, stream).await,
+        crate::snapshot_sync::recover(&core, &mut honest, stream, &mut TriedPins::new()).await,
         crate::snapshot_sync::Recovery::Failed("covered")
     );
 
@@ -50,7 +51,7 @@ async fn a_snapshot_whose_bytes_are_not_the_pinned_blob_is_rejected() {
     wrong[0] ^= 0x01;
     let mut mismatched = serving(record, Some(wrong));
     assert_eq!(
-        crate::snapshot_sync::recover(&core, &mut mismatched, stream).await,
+        crate::snapshot_sync::recover(&core, &mut mismatched, stream, &mut TriedPins::new()).await,
         crate::snapshot_sync::Recovery::Failed("rejected")
     );
 }
@@ -92,11 +93,18 @@ fn newer_records(core: &Core, record: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
 
 /// Another device of `writer`'s account, which holds none of its ops.
 async fn behind(writer: &Core, dir: &Path) -> Core {
+    behind_with(writer, dir, crate::sync_driver::DEFAULT_RESYNC_INTERVAL).await
+}
+
+/// [`behind`], re-subscribing every `resync`.
+async fn behind_with(writer: &Core, dir: &Path, resync: Duration) -> Core {
     let payload = writer
         .pair_device_in_process("behind".into(), "test".into(), [3; 32], [4; 32])
         .unwrap();
+    let mut cfg = make_cfg(dir);
+    cfg.sync = Some(SyncConfig::new("ws://unused/sync").with_resync_interval(resync));
     Core::open(
-        make_cfg(dir),
+        cfg,
         crate::Unlock::DevicePaired {
             root: sunrise_crypto::keys::VaultRootKey::from_bytes(payload.vault_root),
             paired: Some(Box::new(payload)),
@@ -111,7 +119,7 @@ async fn behind(writer: &Core, dir: &Path) -> Core {
 /// session asks again. A gap no update fills is still told apart.
 #[tokio::test]
 async fn a_newer_builds_snapshot_names_the_stream_that_needs_an_update() {
-    use crate::snapshot_sync::{recover_gaps, GapRecovery};
+    use crate::snapshot_sync::recover_gaps;
     let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let writer = open_arc(dw.path()).await;
     let stream = sunrise_domain::INBOX_STREAM_BYTES;
@@ -155,7 +163,13 @@ async fn a_newer_builds_snapshot_names_the_stream_that_needs_an_update() {
     // The control: sealed again unchanged, the record applies.
     let same = writer.resealed_snapshot(&record, |_| {});
     assert_eq!(
-        crate::snapshot_sync::recover(&core, &mut serving(same, None), stream).await,
+        crate::snapshot_sync::recover(
+            &core,
+            &mut serving(same, None),
+            stream,
+            &mut TriedPins::new()
+        )
+        .await,
         crate::snapshot_sync::Recovery::Applied
     );
 
@@ -172,7 +186,7 @@ async fn a_newer_builds_snapshot_names_the_stream_that_needs_an_update() {
 /// stream for.
 #[tokio::test]
 async fn a_deferred_stream_that_needs_an_update_is_not_reported_as_lost() {
-    use crate::snapshot_sync::{recover_gaps, GapRecovery};
+    use crate::snapshot_sync::recover_gaps;
     let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let writer = open_arc(dw.path()).await;
     let core = behind(&writer, dir.path()).await;
@@ -229,4 +243,351 @@ async fn a_deferred_stream_that_needs_an_update_is_not_reported_as_lost() {
         }
         assert!(sends.is_empty(), "nothing was applied to subscribe from");
     }
+}
+
+/// A session's gap recovery over a relay whose pin a test changes, counting
+/// what it fetched.
+struct Gapped<'a> {
+    core: &'a Core,
+    recovery: GapRecovery,
+    sends: Vec<crate::sync_driver::Outgoing>,
+    transport: ChannelTransport,
+}
+
+impl<'a> Gapped<'a> {
+    fn new(core: &'a Core, pinned: Option<Vec<u8>>) -> Self {
+        let mut transport = serving(Vec::new(), None);
+        transport.pinned = pinned;
+        core.sync_shared().set_state(SyncState::CatchingUp);
+        Self {
+            core,
+            recovery: GapRecovery::default(),
+            sends: Vec::new(),
+            transport,
+        }
+    }
+
+    /// The relay reports a gap on `streams`. Returns whether the session
+    /// re-subscribed.
+    async fn gap(&mut self, streams: &[[u8; 16]]) -> bool {
+        crate::snapshot_sync::recover_gaps(
+            self.core,
+            self.core.sync_shared(),
+            &mut self.transport,
+            &mut streams.to_vec(),
+            &mut self.recovery,
+            &mut self.sends,
+            &mut HashSet::new(),
+        )
+        .await
+    }
+
+    /// The relay ends its replay of `stream`.
+    fn caught_up(&mut self, stream: [u8; 16]) {
+        self.recovery.replay_ended(self.core.sync_shared(), stream);
+    }
+
+    fn state(&self) -> SyncState {
+        self.core.sync_shared().current_state()
+    }
+}
+
+/// #1530: a gap whose record failed is not given up for the session. Each
+/// report of it asks for the pin, a record already tried is not fetched
+/// again, and one pinned since is, whatever the last attempt came to.
+#[tokio::test]
+async fn a_failed_gap_is_recovered_once_the_relay_pins_another_record() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let stream = sunrise_domain::INBOX_STREAM_BYTES;
+    let core = behind(&writer, dir.path()).await;
+    let first = own_inbox_record(&writer).await;
+    let (_, newer_build) = newer_records(&writer, &first).swap_remove(0);
+    let second = own_inbox_record(&writer).await;
+    // The first record's frontier under another blob id.
+    let covered = writer.resealed_snapshot(&first, |doc| {
+        doc.retain(|(k, _)| k.as_text() != Some("entities"));
+    });
+    let mut session = Gapped::new(&core, None);
+
+    // (what is pinned, whether it applies, the blobs fetched so far)
+    for (what, pinned, applies, fetched) in [
+        ("no_snapshot", None, false, 0),
+        (
+            "rejected",
+            Some(b"SR\x04\x00\x01not a record".to_vec()),
+            false,
+            1,
+        ),
+        ("a newer build's", Some(newer_build), false, 2),
+        ("the first record", Some(first.clone()), true, 3),
+        ("covered", Some(covered), false, 4),
+        ("the second record", Some(second.clone()), true, 5),
+    ] {
+        session.transport.pinned = pinned;
+        assert_eq!(session.gap(&[stream]).await, applies, "{what}");
+        let state = if applies {
+            SyncState::CatchingUp
+        } else {
+            SyncState::Degraded
+        };
+        assert_eq!(session.state(), state, "{what}");
+        assert_eq!(session.transport.blob_fetches, fetched, "{what}");
+        let needs_update = core.sync_shared().own_needs_update(&stream);
+        assert_eq!(needs_update, what == "a newer build's", "{what}");
+
+        // The same gap over the same pin: the record is not fetched again,
+        // and one that applied is now known to be below what the relay keeps.
+        for _ in 0..2 {
+            assert!(!session.gap(&[stream]).await, "{what}");
+            assert_eq!(session.state(), SyncState::Degraded, "{what}");
+            assert_eq!(session.transport.blob_fetches, fetched, "{what}");
+        }
+    }
+    assert_eq!(inbox_len(&core).await, 2);
+    assert_eq!(
+        session.sends.len(),
+        2,
+        "one re-subscribe per record applied"
+    );
+}
+
+/// #1530: a gap that ordinary replay closes, here because the record's key
+/// came or another device's ops did, is closed for the session too: a replay
+/// that ends with no gap reported takes `Degraded` back, for a deferred stream
+/// and for a failed one, and only once every gap has closed.
+#[tokio::test]
+async fn a_replay_without_a_gap_closes_the_gap() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let core = behind(&writer, dir.path()).await;
+    let made = writer
+        .submit(Command::CreateStream(sunrise_domain::StreamDraft {
+            name: "Later".into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .entity;
+    writer
+        .submit(Command::CreateTask(TaskDraft {
+            title: "Not readable yet".into(),
+            stream_id: Some(made),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    own_inbox_record(&writer).await;
+    let no_key = writer.stream_snapshot(*made.bytes()).unwrap().unwrap();
+    let (deferred, failed) = (*made.bytes(), [0x2b; 16]);
+
+    let mut session = Gapped::new(&core, Some(no_key));
+    session.gap(&[deferred]).await;
+    session.transport.pinned = None;
+    session.gap(&[failed]).await;
+    // The replays the gaps were reported in end, and close nothing.
+    session.caught_up(deferred);
+    session.caught_up(failed);
+    assert_eq!(session.state(), SyncState::Degraded);
+
+    session.caught_up(deferred);
+    assert_eq!(session.state(), SyncState::Degraded, "one is still open");
+    session.caught_up(failed);
+    assert_eq!(session.state(), SyncState::CatchingUp);
+
+    // A gap the relay named no stream for is closed by neither.
+    core.sync_shared().mark_unnamed_gap();
+    session.gap(&[failed]).await;
+    session.caught_up(failed);
+    session.caught_up(failed);
+    assert_eq!(session.state(), SyncState::Degraded);
+}
+
+/// A relay that has evicted ops of the Inbox, and pins what a test tells it
+/// to. As the SSE transport does, a `Subscribe` drops what was still to be
+/// read of the replay before it.
+#[derive(Default)]
+struct EvictingRelay {
+    inbound: VecDeque<Vec<u8>>,
+    /// The device and `seq` through which the Inbox's ops are gone.
+    evicted: Option<([u8; 16], u64)>,
+    pinned: Option<Vec<u8>>,
+    /// Never finish an Inbox replay.
+    hold_inbox: bool,
+    connects: u32,
+}
+
+struct EvictingTransport(Arc<parking_lot::Mutex<EvictingRelay>>);
+
+#[async_trait]
+impl Transport for EvictingTransport {
+    async fn send_frame(&mut self, bytes: Vec<u8>) -> Result<(), TransportError> {
+        let (h, payload) = decode_frame(&bytes).unwrap();
+        let frame = |kind, payload: &[u8]| encode_frame(kind, FrameFlags::EMPTY, payload).unwrap();
+        let mut relay = self.0.lock();
+        match h.msg_kind {
+            MsgKind::Hello => {
+                let ack = HelloAck {
+                    server_app_v: "evicting".into(),
+                    wire_proto: 1,
+                    crypto_suite: 1,
+                    doc_schema_floor: 1,
+                    capabilities: 0,
+                    server_time_ms: T0,
+                };
+                let mut buf = Vec::new();
+                ciborium::ser::into_writer(&ack, &mut buf).unwrap();
+                relay.inbound.push_back(frame(MsgKind::HelloAck, &buf));
+            }
+            MsgKind::Subscribe => {
+                relay
+                    .inbound
+                    .retain(|f| decode_frame(f).unwrap().0.msg_kind == MsgKind::Ack);
+                for entry in SubscribePayload::decode(&payload).unwrap().streams {
+                    let inbox = entry.stream_id == sunrise_domain::INBOX_STREAM_BYTES;
+                    let gapped = relay.evicted.is_some_and(|(device, through)| {
+                        let held = entry.cursors.iter().find(|c| c.device_id == device);
+                        inbox && held.map_or(0, |c| c.last_applied_seq) < through
+                    });
+                    if gapped {
+                        let gap = ErrorPayload {
+                            code: ErrorCode::SyncCursorGap,
+                            reason: "evicted".into(),
+                            stream_id: Some(entry.stream_id),
+                        };
+                        let gap = frame(MsgKind::Error, &gap.encode().unwrap());
+                        relay.inbound.push_back(gap);
+                    }
+                    if inbox && relay.hold_inbox {
+                        continue;
+                    }
+                    let stream_id = entry.stream_id;
+                    let done = CaughtUpPayload { stream_id }.encode().unwrap();
+                    relay.inbound.push_back(frame(MsgKind::StreamUpdate, &done));
+                }
+            }
+            MsgKind::OpBatch => {
+                let batch = OpBatchPayload::decode(&payload).unwrap();
+                let ack = AckPayload {
+                    batch_id: batch.batch_id,
+                    stream_id: batch.stream_id,
+                    server_first_seen_ms: T0,
+                };
+                let ack = frame(MsgKind::Ack, &ack.encode().unwrap());
+                relay.inbound.push_back(ack);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        loop {
+            if let Some(f) = self.0.lock().inbound.pop_front() {
+                return Ok(Some(f));
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    async fn close(&mut self) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    async fn snapshot_latest(
+        &mut self,
+        stream_id: &[u8; 16],
+    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
+        let relay = self.0.lock();
+        let record = relay
+            .pinned
+            .as_ref()
+            .filter(|_| *stream_id == sunrise_domain::INBOX_STREAM_BYTES);
+        Ok(record.map(|r| sunrise_sync::SnapshotPin {
+            blob_id: crate::snapshot_sync::blob_id_of(r),
+            size_bytes: r.len() as u64,
+        }))
+    }
+
+    async fn blob_fetch(&mut self, _: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
+        Ok(self.0.lock().pinned.clone())
+    }
+}
+
+/// A device behind `writer`, syncing with an [`EvictingRelay`] every 100 ms.
+async fn syncing(
+    writer: &Core,
+    dir: &Path,
+    relay: EvictingRelay,
+) -> (Arc<Core>, Arc<parking_lot::Mutex<EvictingRelay>>) {
+    let core = Arc::new(behind_with(writer, dir, Duration::from_millis(100)).await);
+    let relay = Arc::new(parking_lot::Mutex::new(relay));
+    let served = Arc::clone(&relay);
+    let factory: TransportFactory = Arc::new(move |_: CredentialRead| {
+        served.lock().connects += 1;
+        let t = EvictingTransport(Arc::clone(&served));
+        Box::pin(async move { Ok(Box::new(t) as BoxTransport) }) as ConnectFuture
+    });
+    core.start_sync(factory).unwrap();
+    (core, relay)
+}
+
+/// #1530: the record a gap needs is pinned after the gap was reported, while
+/// the session is `Degraded` or already `Live`. The same session catches up
+/// from it, and is not `Live` again until the replay past the record's
+/// frontier has ended.
+#[tokio::test(start_paused = true)]
+async fn a_record_pinned_later_is_applied_in_the_session_and_live_waits_for_the_tail() {
+    let dw = tempfile::tempdir().unwrap();
+    let writer = open_arc(dw.path()).await;
+    let record = own_inbox_record(&writer).await;
+    let evicted = Some((writer.device_id(), 1));
+    for was in [SyncState::Degraded, SyncState::Live] {
+        let dir = tempfile::tempdir().unwrap();
+        let first = EvictingRelay {
+            evicted: evicted.filter(|_| was == SyncState::Degraded),
+            ..EvictingRelay::default()
+        };
+        let (core, relay) = syncing(&writer, dir.path(), first).await;
+        wait_state(&core, was).await;
+        assert_eq!(inbox_len(&core).await, 0);
+        // Every stream has caught up once by now, the Inbox with its gap.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(sync_state(&core).await, was);
+
+        {
+            let mut relay = relay.lock();
+            relay.evicted = evicted;
+            relay.pinned = Some(record.clone());
+            relay.hold_inbox = true;
+        }
+        wait_inbox_len(&core, 1).await;
+        for _ in 0..10 {
+            assert_eq!(sync_state(&core).await, SyncState::CatchingUp, "{was:?}");
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        relay.lock().hold_inbox = false;
+        wait_state(&core, SyncState::Live).await;
+        assert_eq!(relay.lock().connects, 1, "in the one session");
+        core.shutdown().await;
+    }
+}
+
+/// #1530: a gap the relay stops reporting, because the ops came another way,
+/// leaves the session `Live` rather than `Degraded` until the next one.
+#[tokio::test(start_paused = true)]
+async fn a_gap_the_relay_stops_reporting_does_not_leave_the_session_degraded() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let gapped = EvictingRelay {
+        evicted: Some((writer.device_id(), 1)),
+        ..EvictingRelay::default()
+    };
+    let (core, relay) = syncing(&writer, dir.path(), gapped).await;
+    wait_state(&core, SyncState::Degraded).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(sync_state(&core).await, SyncState::Degraded);
+    relay.lock().evicted = None;
+    wait_state(&core, SyncState::Live).await;
+    assert_eq!(relay.lock().connects, 1, "in the one session");
 }

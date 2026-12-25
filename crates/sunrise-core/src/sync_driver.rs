@@ -1081,6 +1081,7 @@ async fn session(
                     &mut pending_sends,
                     &mut deadlines,
                     &mut gaps,
+                    &mut recovery,
                     &mut regrant,
                 )
                 .await
@@ -1101,8 +1102,8 @@ async fn session(
                 // A gap the relay named a stream for is caught up from that
                 // stream's snapshot record before the next frame is read, so
                 // the replay behind the gap lands on the floors it raised.
-                if !gaps.is_empty() {
-                    recover_gaps(
+                if !gaps.is_empty()
+                    && recover_gaps(
                         core,
                         shared,
                         transport.as_mut(),
@@ -1111,7 +1112,12 @@ async fn session(
                         &mut pending_sends,
                         &mut subscribed,
                     )
-                    .await;
+                    .await
+                {
+                    // What was caught up before the records applied says
+                    // nothing about the replay they ask for: `Live` waits for
+                    // that one.
+                    caught_up.clear();
                 }
                 // A frame that told this vault of an op it does not hold is
                 // loss evidence that names the loss: re-subscribe now rather
@@ -1262,6 +1268,7 @@ async fn handle_frame(
     pending_sends: &mut Vec<Outgoing>,
     deadlines: &mut Deadlines,
     gaps: &mut Vec<[u8; 16]>,
+    recovery: &mut GapRecovery,
     regrant: &mut bool,
 ) -> Result<(), SessionEnd> {
     let Ok((header, payload)) = decode_frame(bytes) else {
@@ -1341,6 +1348,7 @@ async fn handle_frame(
             } else if let Ok(cu) = CaughtUpPayload::decode(&payload) {
                 shared.note_stream_caught_up(cu.stream_id);
                 caught_up.insert(cu.stream_id);
+                recovery.replay_ended(shared, cu.stream_id);
             } else {
                 deadlines.note_loss(LossEvidence::UndecodableFrame);
             }
