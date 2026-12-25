@@ -20,8 +20,8 @@
 //! constraint can still be dragged.
 
 use super::ids::require_kind;
+use super::snapshot::in_tx;
 use super::task::{read_task, TaskWrite};
-use super::write::Appended;
 use super::{Engine, EngineError};
 use crate::commands::CommandResult;
 use std::collections::BTreeSet;
@@ -82,13 +82,12 @@ impl Engine {
             let write = writes.pop().expect("one write");
             return Ok(write.result(done));
         }
-        let members = writes.iter().map(TaskWrite::op).collect();
-        let done = db.with_tx(|tx| self.append_and_fold_group(tx, members, now_ms))?;
+        let (done, unchanged) = in_tx(db, |tx| self.append_writes(tx, &writes, &[], now_ms))?;
         let first = writes
             .into_iter()
             .next()
             .ok_or_else(|| EngineError::Invalid("a move needs at least one task".into()))?;
-        Ok(first.result(Appended::first_of(&done)))
+        Ok(first.result(done).with_unchanged(unchanged))
     }
 }
 
