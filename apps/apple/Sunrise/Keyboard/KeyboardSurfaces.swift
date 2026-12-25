@@ -34,9 +34,7 @@ struct KeyboardSurfaces: ViewModifier {
                 )
             }
             .sheet(item: $sheets.scheduling) { batch in
-                ScheduleSheet(tasks: batch.tasks, now: list.nowMs) { date, hasTime in
-                    await list.schedule(batch.tasks, at: date, hasTime: hasTime)
-                }
+                ScheduleSheet(tasks: batch.tasks, list: list)
             }
             .sheet(item: $sheets.moving) { batch in
                 MoveToStreamSheet(count: batch.tasks.count, streams: list.streamChoices) { stream in

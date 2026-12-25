@@ -2,6 +2,28 @@ import SwiftUI
 
 /// `S`: give the selection a day, and a time when it needs one.
 struct ScheduleSheet: View {
+    let tasks: [TaskItem]
+    let list: TaskListModel
+
+    /// What the sheet opens on, once the core's clock has been read for it.
+    @State private var pick: SchedulePick?
+
+    var body: some View {
+        Group {
+            if let pick {
+                ScheduleForm(count: tasks.count, pick: pick) { date, hasTime in
+                    await list.schedule(tasks, at: date, hasTime: hasTime)
+                }
+            } else {
+                ProgressView().frame(minHeight: 360)
+            }
+        }
+        .frame(width: 412)
+        .task { pick = await list.schedulePick(for: tasks) }
+    }
+}
+
+private struct ScheduleForm: View {
     let count: Int
     let commit: (Date, _ hasTime: Bool) async -> Void
 
@@ -9,13 +31,11 @@ struct ScheduleSheet: View {
     @State private var date: Date
     @State private var hasTime: Bool
 
-    init(tasks: [TaskItem], now: UInt64, commit: @escaping (Date, _ hasTime: Bool) async -> Void) {
-        count = tasks.count
+    init(count: Int, pick: SchedulePick, commit: @escaping (Date, _ hasTime: Bool) async -> Void) {
+        self.count = count
         self.commit = commit
-        let pick = try? schedulePick(tasks: tasks, nowMs: now, tz: TimeZone.current.identifier)
-        let ms = pick?.atMs ?? Int64(clamping: now)
-        _date = State(initialValue: Date(timeIntervalSince1970: Double(ms) / 1000))
-        _hasTime = State(initialValue: pick?.hasTime ?? false)
+        _date = State(initialValue: Date(timeIntervalSince1970: Double(pick.atMs) / 1000))
+        _hasTime = State(initialValue: pick.hasTime)
     }
 
     var body: some View {
@@ -45,6 +65,5 @@ struct ScheduleSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 380)
     }
 }

@@ -149,6 +149,24 @@ struct ListActionTests {
         await vault.bridge.shutdown()
     }
 
+    /// The sheet opens on the day it is when it opens. A list that has not
+    /// read the clock since stands in for one left open overnight.
+    @Test
+    func theScheduleSheetOpensOnTheDayItIsNow() async throws {
+        let vault = try await TestVault()
+        let device = Device()
+        let filled = await list([("Renew passport", nil)], in: vault, on: device)
+        let stale = TaskListModel(bridge: vault.bridge, kind: .noStream, currentZone: { device.zone })
+        #expect(stale.nowMs == 0)
+
+        let before = Int64(await vault.bridge.nowMs())
+        let pick = await stale.schedulePick(for: filled.tasks)
+
+        #expect(pick.atMs >= before)
+        #expect(!pick.hasTime)
+        await vault.bridge.shutdown()
+    }
+
     // MARK: - Undo
 
     /// ⌘Z takes back the row action just made, by name, and not the capture

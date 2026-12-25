@@ -413,6 +413,14 @@ final class TaskListModel {
         await write(.deferBy(days: Int32(clamping: days)), to: tasks)
     }
 
+    /// What a "Schedule…" sheet opens on for `tasks`. The clock is read here,
+    /// as ``create(_:)`` reads it: `nowMs` is yesterday's in a list left open.
+    func schedulePick(for tasks: [TaskItem]) async -> SchedulePick {
+        let now = await bridge.nowMs()
+        let pick = try? Sunrise.schedulePick(tasks: tasks, nowMs: now, tz: currentZone())
+        return pick ?? SchedulePick(atMs: Int64(clamping: now), hasTime: false)
+    }
+
     /// Plan the rows for `date`: at its time, or, with no time picked, for the
     /// day.
     func schedule(_ tasks: [TaskItem], at date: Date, hasTime: Bool) async {

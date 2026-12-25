@@ -65,6 +65,14 @@ final class TriageModel {
         }
     }
 
+    /// The moment Already done opens on, and the latest its picker offers.
+    /// Read when the picker opens: a queue left open since yesterday would
+    /// otherwise offer nothing later than its last read.
+    func openDonePicker() async -> Date {
+        nowMs = await bridge.nowMs()
+        return now
+    }
+
     func selectAll() {
         selection = Set(rows.map(\.task.id))
     }
