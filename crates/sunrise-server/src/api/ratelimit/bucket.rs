@@ -172,13 +172,14 @@ impl Outcome {
     }
 
     /// A refusal decided outside a bucket: a full gate, ledger or window.
+    /// `first_refusal` is its caller's to know, since there is no cell.
     #[must_use]
-    pub const fn refused(retry_after_ms: u64) -> Self {
+    pub const fn refused(retry_after_ms: u64, first_refusal: bool) -> Self {
         Self {
             allowed: false,
             retry_after_ms,
             remaining: 0,
-            first_refusal: true,
+            first_refusal,
             unenforced: None,
         }
     }

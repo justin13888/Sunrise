@@ -29,6 +29,7 @@
 
 pub mod bucket;
 pub mod policy;
+pub mod runs;
 pub mod store;
 
 #[cfg(test)]
@@ -48,6 +49,7 @@ use kynos::openapi::{Header, RefOr, Schema};
 use kynos::response::{IntoResponse, Responses, ShortCircuit};
 use kynos::schema::registry::Registry;
 use policy::{address_key, address_net, failed_auth_quota, route_group, Budget, UNLISTED};
+use runs::Runs;
 use std::net::IpAddr;
 use std::sync::Arc;
 use store::{Gate, LimiterStore, MemoryStore, Permit, UploadLedger};
@@ -87,6 +89,7 @@ pub struct Limiter {
     store: Arc<dyn LimiterStore>,
     streams: Gate,
     uploads: UploadLedger,
+    runs: Arc<Runs>,
 }
 
 impl Default for Limiter {
@@ -96,8 +99,11 @@ impl Default for Limiter {
 }
 
 /// A refusal's subject, for the log line.
-enum Who<'a> {
+#[derive(Debug, Clone, Copy)]
+pub enum Who<'a> {
+    /// A client address, logged as its network.
     Address(Option<IpAddr>),
+    /// An authenticated caller, logged as its account's hash.
     Caller(&'a Caller),
 }
 
@@ -109,6 +115,7 @@ impl Limiter {
             store,
             streams: Gate::new(),
             uploads: UploadLedger::new(),
+            runs: Arc::default(),
         }
     }
 
@@ -176,16 +183,15 @@ impl Limiter {
         let key = format!("{}:{subject}", scope.as_str());
         match self.streams.acquire(&key, limits.streams) {
             Some(permit) => Ok(Some(permit)),
-            None => Err(refuse(
+            None => Err(refuse_with(
                 state,
                 endpoint,
-                scope,
-                "streams",
-                &Who::Caller(caller),
+                (scope, "streams"),
+                Who::Caller(caller),
                 // A slot frees the moment another stream ends, which nothing
                 // here can predict; the keep-alive interval is how long a
                 // client that left uncleanly takes to be noticed.
-                Outcome::refused(crate::api::sync::KEEP_ALIVE_SECS * 1_000),
+                crate::api::sync::KEEP_ALIVE_SECS * 1_000,
             )),
         }
     }
@@ -211,13 +217,12 @@ impl Limiter {
         self.uploads
             .open(account, upload, limits.open_uploads, now_ms)
             .map_err(|wait_ms| {
-                refuse(
+                refuse_with(
                     state,
                     endpoint,
-                    Scope::Account,
-                    "open_uploads",
-                    &Who::Caller(caller),
-                    Outcome::refused(wait_ms),
+                    (Scope::Account, "open_uploads"),
+                    Who::Caller(caller),
+                    wait_ms,
                 )
             })
     }
@@ -245,21 +250,31 @@ impl Limiter {
 }
 
 /// The refusal for a limit something other than a bucket keeps, counted and
-/// logged as every other: the pairing rendezvous's windows and session table.
+/// logged as every other: the stream slots, the open uploads, and the pairing
+/// rendezvous's windows and session table.
 pub fn refuse_with(
     state: &ServerState,
     endpoint: &'static str,
     (scope, reason): (Scope, &'static str),
-    caller: &Caller,
+    who: Who<'_>,
     retry_after_ms: u64,
 ) -> RateLimited {
+    let subject = match (scope, who) {
+        (Scope::Relay, _) => String::new(),
+        (_, Who::Address(client)) => address_key(client),
+        (Scope::Device, Who::Caller(caller)) => subject_of(caller).1.to_owned(),
+        (_, Who::Caller(caller)) => caller.principal.account.account_id.clone(),
+    };
+    let key = format!("{reason}|{}:{subject}", scope.as_str());
+    let now_ms = state.clock.now_ms();
+    let first = state.limiter.runs.begins(key, retry_after_ms, now_ms);
     refuse(
         state,
         endpoint,
         scope,
         reason,
-        &Who::Caller(caller),
-        Outcome::refused(retry_after_ms),
+        &who,
+        Outcome::refused(retry_after_ms, first),
     )
 }
 

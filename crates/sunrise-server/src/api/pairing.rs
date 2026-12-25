@@ -89,7 +89,7 @@
 use crate::api::client_address::ClientAddress;
 use crate::api::error::{codes, ApiError};
 use crate::api::ratelimit::policy::address_key;
-use crate::api::ratelimit::{refuse_with, Scope, Throttled};
+use crate::api::ratelimit::{refuse_with, Scope, Throttled, Who};
 use crate::api::signed::{Caller, SignedBootstrap};
 use crate::state::ServerState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -98,6 +98,7 @@ use kynos::di::inject::Inject;
 use kynos::extract::body::json::Json;
 use kynos::response::status::NoContent;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 
 /// Largest message one role may buffer, decoded: the spec's 64 KiB.
 pub const MAX_PAIR_MESSAGE: usize = 64 * 1024;
@@ -278,7 +279,7 @@ pub async fn send(
         Err(refusal) => Err(refused(
             &state,
             ("/api/v1/pairing/send", "pair_attempts"),
-            &caller,
+            (&caller, client),
             refusal,
         )),
     }
@@ -319,7 +320,7 @@ pub async fn receive(
             Err(refused(
                 &state,
                 ("/api/v1/pairing/receive", "pair_attempts"),
-                &caller,
+                (&caller, None),
                 refusal,
             ))
         }
@@ -399,7 +400,7 @@ pub async fn resolve(
         Err(refusal) => Err(refused(
             &state,
             ("/api/v1/pairing/resolve", "pair_lookups"),
-            &caller,
+            (&caller, client),
             refusal,
         )),
     }
@@ -424,12 +425,12 @@ fn pair_id_of(text: &str) -> Result<[u8; 16], ApiError> {
         .ok_or_else(|| ApiError::validation(format!("pair_id must match {PAIR_ID_PATTERN}")))
 }
 
-/// The answer to `caller` for a `refusal` at `endpoint`, whose attempt windows
-/// are named `windows` in the metric.
+/// The answer to `caller`, at the address `client`, for a `refusal` at
+/// `endpoint`, whose attempt windows are named `windows` in the metric.
 fn refused(
     state: &ServerState,
     (endpoint, windows): (&'static str, &'static str),
-    caller: &Caller,
+    (caller, client): (&Caller, Option<IpAddr>),
     refusal: Refusal,
 ) -> Throttled {
     match refusal {
@@ -439,12 +440,12 @@ fn refused(
         )
         .into(),
         Refusal::Limited { retry_after_ms, by } => {
-            let counted = match by {
-                LimitedBy::Account => (Scope::Account, windows),
-                LimitedBy::Address => (Scope::Ip, windows),
-                LimitedBy::Sessions => (Scope::Relay, "pair_sessions"),
+            let (counted, who) = match by {
+                LimitedBy::Account => ((Scope::Account, windows), Who::Caller(caller)),
+                LimitedBy::Address => ((Scope::Ip, windows), Who::Address(client)),
+                LimitedBy::Sessions => ((Scope::Relay, "pair_sessions"), Who::Caller(caller)),
             };
-            refuse_with(state, endpoint, counted, caller, retry_after_ms).into()
+            refuse_with(state, endpoint, counted, who, retry_after_ms).into()
         }
         Refusal::Unavailable => unavailable().into(),
     }
