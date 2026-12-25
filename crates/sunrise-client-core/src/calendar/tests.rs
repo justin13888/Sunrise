@@ -30,6 +30,14 @@ fn utc_day() -> CalendarDay {
     }
 }
 
+/// The same day as the stretch a column covers.
+fn utc_window() -> GridRange {
+    GridRange {
+        start_ms: DAY_START,
+        end_ms: DAY_START + 24 * HOUR,
+    }
+}
+
 fn at(hour: i64, minute: i64) -> i64 {
     DAY_START + hour * HOUR + minute * MINUTE
 }
@@ -128,6 +136,53 @@ fn transitively_overlapping_blocks_all_share_the_width() {
     let lane = |n| placed.iter().find(|p| p.id == id(n)).unwrap().lane;
     assert_ne!(lane(1), lane(2));
     assert_eq!(lane(3), lane(1));
+}
+
+/// Blocks and planned tasks are one kind of thing to the packer, so a task
+/// has the column to itself unless something is on at the same time (#1449).
+#[test]
+fn a_block_and_a_task_share_the_width_only_where_they_overlap() {
+    let span = |key: &'static str, start_ms: i64, end_ms: i64| GridSpan {
+        key,
+        start_ms,
+        end_ms,
+    };
+    let placed = place_spans(
+        [
+            span("task:dentist", at(17, 30), at(18, 30)),
+            span("block:focus", at(9, 0), at(11, 0)),
+            span("task:call", at(10, 0), at(10, 30)),
+            span("task:late", at(23, 45), at(24, 15)),
+        ],
+        utc_window(),
+    );
+    let lanes: Vec<_> = placed
+        .iter()
+        .map(|p| (p.key, p.lane, p.lane_count))
+        .collect();
+    assert_eq!(
+        lanes,
+        [
+            ("block:focus", 0, 2),
+            ("task:call", 1, 2),
+            ("task:dentist", 0, 1),
+            ("task:late", 0, 1),
+        ]
+    );
+    assert_eq!(placed[3].end_ms, utc_window().end_ms, "clamped at midnight");
+}
+
+/// Two that start together keep their lanes however the query ordered them.
+#[test]
+fn spans_that_start_together_are_ordered_by_key() {
+    let span = |key: u8| GridSpan {
+        key,
+        start_ms: at(9, 0),
+        end_ms: at(10, 0),
+    };
+    let there = place_spans([span(2), span(1)], utc_window());
+    assert_eq!(there, place_spans([span(1), span(2)], utc_window()));
+    assert_eq!((there[0].key, there[0].lane), (1, 0));
 }
 
 #[test]

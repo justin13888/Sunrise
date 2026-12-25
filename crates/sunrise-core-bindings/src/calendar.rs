@@ -212,6 +212,61 @@ pub fn lay_out_blocks(
     )
 }
 
+/// Something with a time on the grid: a block, a planned task or a preview
+/// of either. See [`sunrise_client_core::calendar::GridSpan`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GridSpanItem {
+    /// What the caller knows it by, unique among the spans of one call. Two
+    /// that start together are ordered by it.
+    pub key: String,
+    /// Start, epoch milliseconds.
+    pub start_ms: i64,
+    /// End.
+    pub end_ms: i64,
+}
+
+/// One [`GridSpanItem`] placed on a day's column. See
+/// [`sunrise_client_core::calendar::PlacedSpan`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GridPlacement {
+    /// The span's key.
+    pub key: String,
+    /// Start, clamped to the column.
+    pub start_ms: i64,
+    /// End, clamped to the column.
+    pub end_ms: i64,
+    /// Its lane among what it overlaps, from 0.
+    pub lane: u32,
+    /// How many lanes that run needs; one when nothing overlaps it.
+    pub lane_count: u32,
+}
+
+/// Where everything timed goes on the column covering `day`, blocks and tasks
+/// in one set of lanes.
+#[uniffi::export]
+#[must_use]
+pub fn place_on_grid(spans: Vec<GridSpanItem>, day: BlockBounds) -> Vec<GridPlacement> {
+    let spans = spans.into_iter().map(|s| calendar::GridSpan {
+        key: s.key,
+        start_ms: s.start_ms,
+        end_ms: s.end_ms,
+    });
+    let day = GridRange {
+        start_ms: day.start_ms,
+        end_ms: day.end_ms,
+    };
+    calendar::place_spans(spans, day)
+        .into_iter()
+        .map(|p| GridPlacement {
+            key: p.key,
+            start_ms: p.start_ms,
+            end_ms: p.end_ms,
+            lane: p.lane,
+            lane_count: p.lane_count,
+        })
+        .collect()
+}
+
 /// `ms` snapped to the nearest `minutes` step of the day starting at
 /// `day_start_ms`.
 #[uniffi::export]

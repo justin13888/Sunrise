@@ -292,70 +292,128 @@ pub struct PlacedBlock {
     pub lane_count: u32,
 }
 
-/// Where `blocks` go on the column `day`.
+/// Where `blocks` go on the column `day`: [`place_spans`] with each bound
+/// resolved in `reader`.
 ///
-/// Each bound is resolved in `reader`; a block with a bound that has no
-/// instant there cannot be drawn and is left out, rather than drawn at a
-/// stand-in time. A block is on the column when it overlaps it (half-open,
-/// so one ending at midnight is not on the next day) and is clamped to it,
-/// so one running in from yesterday is drawn from the top.
-///
-/// Overlapping blocks share the width: blocks are split into runs that
-/// overlap **transitively** (A overlaps B and B overlaps C puts all three in
-/// one run, even when A and C do not touch), and each takes the first column
-/// whose last occupant has finished, so back-to-back blocks reuse a column.
-/// Ordered by start, then id.
+/// A block with a bound that has no instant there cannot be drawn and is left
+/// out, rather than drawn at a stand-in time.
 #[must_use]
 pub fn place_blocks(blocks: &[Block], day: &CalendarDay, reader: &TimeZone) -> Vec<PlacedBlock> {
-    let mut items: Vec<(EntityRef, i64, i64)> = blocks
-        .iter()
-        .filter_map(|b| {
-            let start = b.starts_at.resolve_in(reader)?.as_millisecond();
-            let end = b.ends_at.resolve_in(reader)?.as_millisecond();
-            (end > day.start_ms && start < day.end_ms)
-                .then(|| (b.id, start.max(day.start_ms), end.min(day.end_ms)))
+    let spans = blocks.iter().filter_map(|b| {
+        Some(GridSpan {
+            key: b.id,
+            start_ms: b.starts_at.resolve_in(reader)?.as_millisecond(),
+            end_ms: b.ends_at.resolve_in(reader)?.as_millisecond(),
+        })
+    });
+    let window = GridRange {
+        start_ms: day.start_ms,
+        end_ms: day.end_ms,
+    };
+    place_spans(spans, window)
+        .into_iter()
+        .map(|p| PlacedBlock {
+            id: p.key,
+            start_ms: p.start_ms,
+            end_ms: p.end_ms,
+            lane: p.lane,
+            lane_count: p.lane_count,
+        })
+        .collect()
+}
+
+/// Something with a time on the grid, before it has a place: a block, a
+/// planned task, a plan's preview of either.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GridSpan<K> {
+    /// What the caller knows it by. Two spans that start together are ordered
+    /// by it, so it must not depend on the order a query answered in.
+    pub key: K,
+    /// Start, epoch milliseconds.
+    pub start_ms: i64,
+    /// End.
+    pub end_ms: i64,
+}
+
+/// One [`GridSpan`] placed on one day's column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedSpan<K> {
+    /// The span's key.
+    pub key: K,
+    /// Its start, clamped to the column, epoch milliseconds.
+    pub start_ms: i64,
+    /// Its end, clamped to the column.
+    pub end_ms: i64,
+    /// Which lane it takes among what it overlaps, from 0.
+    pub lane: u32,
+    /// How many lanes its cluster needs: it is drawn `1 / lane_count` of the
+    /// column wide.
+    pub lane_count: u32,
+}
+
+/// Where everything timed goes on the column covering `day`, blocks and
+/// planned tasks alike, in one set of lanes.
+///
+/// A span is on the column when it overlaps it (half-open, so one ending at
+/// midnight is not on the next day) and is clamped to it, so one running in
+/// from yesterday is drawn from the top.
+///
+/// Overlapping spans share the width and nothing else does: they are split
+/// into runs that overlap **transitively** (A overlaps B and B overlaps C
+/// puts all three in one run, even when A and C do not touch), and each takes
+/// the first lane whose last occupant has finished, so back-to-back spans
+/// reuse a lane. A span nothing overlaps is alone in its run and has the
+/// column to itself. Ordered by start, then key.
+#[must_use]
+pub fn place_spans<K: Ord>(
+    spans: impl IntoIterator<Item = GridSpan<K>>,
+    day: GridRange,
+) -> Vec<PlacedSpan<K>> {
+    let mut spans: Vec<GridSpan<K>> = spans
+        .into_iter()
+        .filter(|s| s.end_ms > day.start_ms && s.start_ms < day.end_ms)
+        .map(|s| GridSpan {
+            start_ms: s.start_ms.max(day.start_ms),
+            end_ms: s.end_ms.min(day.end_ms),
+            ..s
         })
         .collect();
-    items.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    spans.sort_by(|a, b| a.start_ms.cmp(&b.start_ms).then_with(|| a.key.cmp(&b.key)));
 
-    let mut placed = Vec::with_capacity(items.len());
-    let mut cluster: Vec<(EntityRef, i64, i64)> = Vec::new();
+    let mut placed = Vec::with_capacity(spans.len());
+    let mut cluster: Vec<GridSpan<K>> = Vec::new();
     let mut cluster_end = i64::MIN;
-    for item in items {
-        if !cluster.is_empty() && item.1 >= cluster_end {
-            pack(&cluster, &mut placed);
-            cluster.clear();
+    for span in spans {
+        if !cluster.is_empty() && span.start_ms >= cluster_end {
+            pack(std::mem::take(&mut cluster), &mut placed);
+            cluster_end = i64::MIN;
         }
-        cluster_end = if cluster.is_empty() {
-            item.2
-        } else {
-            cluster_end.max(item.2)
-        };
-        cluster.push(item);
+        cluster_end = cluster_end.max(span.end_ms);
+        cluster.push(span);
     }
-    pack(&cluster, &mut placed);
+    pack(cluster, &mut placed);
     placed
 }
 
-/// Greedy column packing of one transitively-overlapping run.
-fn pack(cluster: &[(EntityRef, i64, i64)], out: &mut Vec<PlacedBlock>) {
-    let mut column_ends: Vec<i64> = Vec::new();
+/// Greedy lane packing of one transitively-overlapping run.
+fn pack<K>(cluster: Vec<GridSpan<K>>, out: &mut Vec<PlacedSpan<K>>) {
+    let mut lane_ends: Vec<i64> = Vec::new();
     let mut lanes = Vec::with_capacity(cluster.len());
-    for &(_, start, end) in cluster {
-        if let Some(free) = column_ends.iter().position(|e| *e <= start) {
-            column_ends[free] = end;
+    for span in &cluster {
+        if let Some(free) = lane_ends.iter().position(|e| *e <= span.start_ms) {
+            lane_ends[free] = span.end_ms;
             lanes.push(free);
         } else {
-            column_ends.push(end);
-            lanes.push(column_ends.len() - 1);
+            lane_ends.push(span.end_ms);
+            lanes.push(lane_ends.len() - 1);
         }
     }
-    let lane_count = u32::try_from(column_ends.len()).unwrap_or(u32::MAX);
-    for (&(id, start_ms, end_ms), lane) in cluster.iter().zip(lanes) {
-        out.push(PlacedBlock {
-            id,
-            start_ms,
-            end_ms,
+    let lane_count = u32::try_from(lane_ends.len()).unwrap_or(u32::MAX);
+    for (span, lane) in cluster.into_iter().zip(lanes) {
+        out.push(PlacedSpan {
+            key: span.key,
+            start_ms: span.start_ms,
+            end_ms: span.end_ms,
             lane: u32::try_from(lane).unwrap_or(u32::MAX),
             lane_count,
         });

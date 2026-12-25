@@ -136,6 +136,9 @@ pub struct Core {
     /// The periodic routine-materialization task, if
     /// [`Core::start_routine_timer`] has run. Aborted alongside the driver.
     routine_handle: Mutex<Option<JoinHandle<()>>>,
+    /// The task keeping the word index in the content language, if
+    /// [`Core::start_search_upkeep`] has run. Aborted alongside the timer.
+    search_upkeep: Mutex<Option<JoinHandle<()>>>,
     /// The live half of on-demand attachment fetches: which downloads have been
     /// cancelled, and who is waiting to hear how one ended.
     ///
@@ -415,6 +418,7 @@ impl Core {
             sync_credential,
             sync_handle: Mutex::new(None),
             routine_handle: Mutex::new(None),
+            search_upkeep: Mutex::new(None),
             blob_fetch: Arc::new(crate::blob_fetch::BlobFetchSignals::new()),
             cache: crate::blob_cache::CacheSignals::default(),
             compaction_policy: Mutex::new(crate::engine::CompactionPolicy::default()),
@@ -841,7 +845,8 @@ impl Core {
             let _ = h.await;
         }
         let routine = self.routine_handle.lock().take();
-        if let Some(h) = routine {
+        let search = self.search_upkeep.lock().take();
+        for h in routine.into_iter().chain(search) {
             h.abort();
             let _ = h.await;
         }
