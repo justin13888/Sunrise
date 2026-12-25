@@ -233,3 +233,21 @@ fn wire_int(n: u64) -> Result<i64, TransportError> {
 fn reply_int<T: TryFrom<i64>>(n: i64, what: &str) -> Result<T, TransportError> {
     T::try_from(n).map_err(|_| TransportError::Protocol(format!("{what} is out of range: {n}")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The size and chunk count `blob_init` sends are the caller's own, and
+    /// one the wire's `i64` cannot hold is refused rather than sent wrong.
+    #[test]
+    fn an_unsigned_count_goes_out_unchanged_or_not_at_all() {
+        for n in [0, 1, 2, 4096] {
+            assert_eq!(wire_int(n).ok(), i64::try_from(n).ok(), "{n}");
+        }
+        assert!(matches!(
+            wire_int(u64::MAX),
+            Err(TransportError::Protocol(_))
+        ));
+    }
+}

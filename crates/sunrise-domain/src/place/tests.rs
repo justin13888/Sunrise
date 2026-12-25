@@ -357,3 +357,27 @@ fn only_a_hard_requirement_known_violated_is_not_actionable_here() {
     assert_eq!(hard.evaluate(&presence), PlaceEval::Satisfied);
     assert!(!hard.not_actionable_here(&presence));
 }
+
+#[test]
+fn presence_counts_the_places_it_knows_about() {
+    let mut p = Presence::new();
+    assert!(p.is_empty());
+    assert_eq!(p.len(), 0);
+    p.set(id(1), true);
+    p.set(id(2), false);
+    assert!(!p.is_empty());
+    assert_eq!(p.len(), 2);
+}
+
+/// Two points either side of the antimeridian are as close as the same two
+/// points either side of Greenwich, whichever one is named first.
+#[test]
+fn distance_wraps_at_the_antimeridian() {
+    let deg = |d: i32| d * 10_000_000;
+    let greenwich = distance_key((0, deg(-1)), (0, deg(1)));
+    let (east, west) = ((0, deg(179)), (0, deg(-179)));
+    for (a, b) in [(east, west), (west, east)] {
+        let got = distance_key(a, b);
+        assert!((got - greenwich).abs() < 1.0, "{got} != {greenwich}");
+    }
+}

@@ -7,7 +7,8 @@
 # `docs/10-cross-cutting/testing.md` §Mutation testing scopes this to
 # `sunrise-core`, `sunrise-crypto`, `sunrise-sync`, `sunrise-domain`,
 # `sunrise-cbor` and `sunrise-id`, and to release candidates rather than pull
-# requests. The scoping is a cost decision and it is the right one: those six
+# requests, with `sunrise-core` mutated only where it changed. The scoping is a
+# cost decision and it is the right one: those six
 # crates alone generate 3,512 mutants — the 3,269 the campaign recorded below
 # for the first four, plus 134 and 109 for the two wire-format crates counted at
 # `b94bcd5` — and each one is an incremental rebuild plus a test run. The

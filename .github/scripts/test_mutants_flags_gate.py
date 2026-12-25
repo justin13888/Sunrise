@@ -113,7 +113,7 @@ GATE = pathlib.Path(__file__).resolve().parent / "mutants-flags-gate.py"
 # test that keeps its own copy asserts that the two copies agree instead
 # of asserting anything about the tree.
 # Where the gate's CI role lives (`REQUIRED_ROLES`): the composite action
-# both CI mutation matrices run. A default-set fixture writes its CI
+# both CI mutation jobs run. A default-set fixture writes its CI
 # invocation here, as the real tree does.
 CI_ROLE = ".github/actions/mutants-shard/action.yml"
 EXPECTED_INVOCATIONS = int(re.search(

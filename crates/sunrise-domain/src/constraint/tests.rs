@@ -596,3 +596,34 @@ fn at_place_is_absent_on_the_wire_when_empty_and_round_trips_when_set() {
     let back: ScheduleConstraint = serde_json::from_value(j).unwrap();
     assert_eq!(back, set, "the refs keep their order");
 }
+
+/// 2026-03-02 is a Monday, so the week it opens names each day in turn.
+#[test]
+fn every_weekday_admits_its_own_date_and_no_other() {
+    let days = [
+        Weekday::Mo,
+        Weekday::Tu,
+        Weekday::We,
+        Weekday::Th,
+        Weekday::Fr,
+        Weekday::Sa,
+        Weekday::Su,
+    ];
+    for (i, day) in days.iter().enumerate() {
+        let only = ScheduleConstraint {
+            time_of_day: None,
+            days_of_week: WeekdaySet::from_days([day.clone()]),
+            date_range: None,
+            at_place: Vec::new(),
+            severity: ConstraintSeverity::Hard,
+            unknown: Unknowns::new(),
+        };
+        for (j, d) in (2..9).enumerate() {
+            assert_eq!(
+                only.is_satisfied_at(&zoned(2026, 3, d, 12, 0)),
+                i == j,
+                "{day:?} on March {d}"
+            );
+        }
+    }
+}

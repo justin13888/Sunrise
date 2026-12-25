@@ -265,4 +265,24 @@ mod tests {
             None
         );
     }
+
+    /// A window inside one day holds its start and not its end, as a wrapping
+    /// one does.
+    #[test]
+    fn a_window_inside_one_day_is_half_open() {
+        let q = QuietHours {
+            start: civil::time(13, 0, 0, 0),
+            end: civil::time(14, 0, 0, 0),
+            policy: QuietHoursPolicy::Queue,
+        };
+        for (h, m, inside) in [
+            (12, 59, false),
+            (13, 0, true),
+            (13, 59, true),
+            (14, 0, false),
+            (23, 0, false),
+        ] {
+            assert_eq!(q.contains(civil::time(h, m, 0, 0)), inside, "{h}:{m:02}");
+        }
+    }
 }
