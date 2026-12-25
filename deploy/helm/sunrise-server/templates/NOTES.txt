@@ -35,6 +35,5 @@ No backup is scheduled. Set backup.enabled=true for a nightly
 {{- end }}
 {{- end }}
 
-Rate limits key on the client address the Gateway forwards, believed only from
-server.trustedProxies ({{ join ", " .Values.server.trustedProxies }}). Set it to
-your cluster's pod CIDR.
+Rate limits key on the client address read from X-Forwarded-For, behind
+{{ .Values.server.trustedProxyHops }} proxy hop(s). Only the Gateway may reach the pods' API port.

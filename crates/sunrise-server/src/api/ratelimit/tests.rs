@@ -9,7 +9,8 @@ use crate::api::testing::{code_of, Client, Res, BEARER};
 use crate::config::LimitsConfig;
 use crate::state::{Clock, ServerState};
 use crate::{ServerConfig, StaticVerifier, Subject};
-use kynos::http::{Method, StatusCode};
+use kynos::http::body::Body;
+use kynos::http::{HeaderName, HeaderValue, Method, Request, StatusCode};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -38,11 +39,12 @@ fn peer(addr: &str) -> Option<SocketAddr> {
     Some(SocketAddr::new(addr.parse().expect("an address"), 40_000))
 }
 
-/// A client with a hand-moved clock, the given proxies, and `limits`.
-fn client_with(proxies: &[&str], limits: LimitsConfig) -> (Client, Arc<TestClock>) {
+/// A client with a hand-moved clock, `hops` trusted
+/// proxies, and `limits`.
+fn client_with(hops: u8, limits: LimitsConfig) -> (Client, Arc<TestClock>) {
     let clock = Arc::new(TestClock(AtomicU64::new(T0_MS)));
     let config = ServerConfig {
-        trusted_proxies: proxies.iter().map(|p| (*p).to_owned()).collect(),
+        trusted_proxy_hops: hops,
         limits,
         ..ServerConfig::default()
     };
@@ -64,6 +66,26 @@ async fn meta_from(client: &Client, from: Option<SocketAddr>, headers: &[(&str, 
     client
         .send_from(from, Method::GET, "/api/v1/meta", None, None, headers)
         .await
+}
+
+/// `GET /api/v1/meta` from a proxy at `127.0.0.1` that sent these raw
+/// `X-Forwarded-For` lines.
+async fn meta_via_proxy(client: &Client, lines: &[&[u8]]) -> kynos::http::Response {
+    let mut request = Request::new(Body::empty());
+    *request.uri_mut() = "/api/v1/meta".parse().unwrap();
+    for line in lines {
+        request.headers_mut().append(
+            HeaderName::from_static("x-forwarded-for"),
+            HeaderValue::from_bytes(line).unwrap(),
+        );
+    }
+    request
+        .extensions_mut()
+        .insert(kynos::extract::connection::Connection::from_peer(
+            SocketAddr::from(([127, 0, 0, 1], 40_000)),
+            SocketAddr::from(([127, 0, 0, 1], 8443)),
+        ));
+    client.call(request).await
 }
 
 /// Admissions until the first refusal, from `from`.
@@ -92,7 +114,7 @@ fn retry_after(res: &Res) -> u64 {
 /// contract: `429`, `RATE_LIMITED`, and a `Retry-After` in whole seconds.
 #[tokio::test]
 async fn a_group_trips_at_its_threshold_with_the_documented_refusal() {
-    let (client, _) = client_with(&[], tight());
+    let (client, _) = client_with(0, tight());
     let a = peer("198.51.100.1");
     for _ in 0..3 {
         meta_from(&client, a, &[])
@@ -116,7 +138,7 @@ async fn a_group_trips_at_its_threshold_with_the_documented_refusal() {
 /// Waiting exactly `Retry-After` is admitted; a moment less is not.
 #[tokio::test]
 async fn retry_after_is_honest() {
-    let (client, clock) = client_with(&[], tight());
+    let (client, clock) = client_with(0, tight());
     let a = peer("198.51.100.1");
     for _ in 0..3 {
         meta_from(&client, a, &[]).await;
@@ -137,7 +159,7 @@ async fn retry_after_is_honest() {
 /// Two clients, two buckets; two groups, two buckets.
 #[tokio::test]
 async fn addresses_and_groups_are_independent() {
-    let (client, _) = client_with(&[], tight());
+    let (client, _) = client_with(0, tight());
     assert_eq!(admitted_from(&client, peer("198.51.100.1"), &[]).await, 3);
     assert_eq!(
         admitted_from(&client, peer("198.51.100.2"), &[]).await,
@@ -161,12 +183,16 @@ async fn addresses_and_groups_are_independent() {
 /// scope, never the address.
 #[tokio::test]
 async fn a_refusal_is_counted_by_endpoint_and_scope() {
-    let (client, _) = client_with(&[], tight());
+    let (client, _) = client_with(0, tight());
     admitted_from(&client, peer("198.51.100.1"), &[]).await;
     assert_eq!(
         client.metrics.get_with(
             "sunrise_ratelimit_rejected_total",
-            &[("endpoint", "/api/v1/meta"), ("scope", "ip")]
+            &[
+                ("endpoint", "/api/v1/meta"),
+                ("scope", "ip"),
+                ("reason", "meta")
+            ]
         ),
         1
     );
@@ -181,7 +207,7 @@ async fn a_refusal_is_counted_by_endpoint_and_scope() {
 /// socket address.
 #[tokio::test]
 async fn a_spoofed_forwarding_header_from_an_untrusted_peer_is_ignored() {
-    let (client, _) = client_with(&[], tight());
+    let (client, _) = client_with(0, tight());
     let a = peer("198.51.100.1");
     for i in 0..3 {
         let xff = format!("203.0.113.{i}");
@@ -199,10 +225,10 @@ async fn a_spoofed_forwarding_header_from_an_untrusted_peer_is_ignored() {
 
 /// **A trusted chain resolves to the client.** Two clients behind one trusted
 /// proxy get two buckets, and a client prepending its own forged hop does not
-/// move to a third: the right-most untrusted address is the client.
+/// move to a third: the address the proxy wrote is the client.
 #[tokio::test]
 async fn a_trusted_proxy_chain_resolves_to_the_client() {
-    let (client, _) = client_with(&["127.0.0.1/32", "10.0.0.0/8"], tight());
+    let (client, _) = client_with(1, tight());
     let proxy = peer("127.0.0.1");
 
     assert_eq!(
@@ -214,11 +240,10 @@ async fn a_trusted_proxy_chain_resolves_to_the_client() {
         3,
         "the second client is not the proxy's bucket"
     );
-    // Two trusted hops deep, with a forged hop in front.
     meta_from(
         &client,
         proxy,
-        &[("x-forwarded-for", "203.0.113.7, 198.51.100.1, 10.1.2.3")],
+        &[("x-forwarded-for", "203.0.113.7, 198.51.100.1")],
     )
     .await
     .assert_status(StatusCode::TOO_MANY_REQUESTS);
@@ -231,12 +256,98 @@ async fn a_trusted_proxy_chain_resolves_to_the_client() {
         .assert_status(StatusCode::OK);
 }
 
+/// Two proxies deep, the client is the entry the outer one wrote: the inner
+/// one's entry is the outer proxy, and anything further left is the client's.
+#[tokio::test]
+async fn a_second_proxy_is_a_second_hop() {
+    let (client, _) = client_with(2, tight());
+    let inner = peer("10.0.0.7");
+    let from = |forged: &str, client: &str| format!("{forged}, {client}, 10.0.0.6");
+    for i in 0..3 {
+        let xff = from(&format!("203.0.113.{i}"), "198.51.100.1");
+        meta_from(&client, inner, &[("x-forwarded-for", &xff)])
+            .await
+            .assert_status(StatusCode::OK);
+    }
+    let xff = from("203.0.113.99", "198.51.100.1");
+    meta_from(&client, inner, &[("x-forwarded-for", &xff)])
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    let xff = from("203.0.113.99", "198.51.100.2");
+    meta_from(&client, inner, &[("x-forwarded-for", &xff)])
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+/// **A client on a private address cannot forge another one.** The proxy and
+/// the client are both in `10.0.0.0/8`, as a pod, a VPN peer and a LAN client
+/// behind a Gateway are. Trusting that range by address made the client's own
+/// entry look like one more proxy, so the entry it forged in front of it was
+/// believed and it chose its own bucket on every request. Hops are counted, so
+/// only the entry the proxy itself wrote is read.
+#[tokio::test]
+async fn a_client_on_a_private_address_cannot_forge_another_one() {
+    let (client, _) = client_with(1, tight());
+    let proxy = peer("10.0.0.7");
+    for i in 0..3 {
+        let xff = format!("203.0.113.{i}, 10.9.9.9");
+        meta_from(&client, proxy, &[("x-forwarded-for", &xff)])
+            .await
+            .assert_status(StatusCode::OK);
+    }
+    meta_from(
+        &client,
+        proxy,
+        &[("x-forwarded-for", "203.0.113.99, 10.9.9.9")],
+    )
+    .await
+    .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        admitted_from(&client, proxy, &[("x-forwarded-for", "10.9.9.10")]).await,
+        3,
+        "the next client behind the proxy has a bucket of its own"
+    );
+}
+
+/// **An unreadable byte does not hide the proxy's entry.** The two shapes that
+/// once did: joined to the client's line, as nginx joins it, which counted the
+/// client as the proxy; and with a clean line in front, which counted it as
+/// whatever address that line named.
+#[tokio::test]
+async fn an_unreadable_byte_does_not_hide_the_proxys_entry() {
+    let (client, _) = client_with(1, tight());
+    let shapes: [&[&[u8]]; 3] = [
+        &[b"198.51.100.1"],
+        &[b"\xe9, 198.51.100.1"],
+        &[b"203.0.113.9", b"\xe9, 198.51.100.1"],
+    ];
+    // One admission each: the three share the client's bucket, and spend it.
+    for lines in shapes {
+        assert_eq!(
+            meta_via_proxy(&client, lines).await.status(),
+            StatusCode::OK
+        );
+    }
+    for lines in shapes {
+        assert_eq!(
+            meta_via_proxy(&client, lines).await.status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+    for untouched in [b"127.0.0.1".as_slice(), b"203.0.113.9"] {
+        assert_eq!(
+            meta_via_proxy(&client, &[untouched]).await.status(),
+            StatusCode::OK
+        );
+    }
+}
+
 /// Past its failed-auth budget an address is refused on authenticated routes
 /// before its bearer is verified — a good bearer included — while other
 /// addresses and the unauthenticated routes are untouched.
 #[tokio::test]
 async fn failed_auth_is_refused_before_the_verifier_runs() {
-    let (client, _) = client_with(&[], tight());
+    let (client, _) = client_with(0, tight());
     let a = peer("198.51.100.1");
     let me = |from, bearer| {
         let client = &client;
@@ -268,7 +379,11 @@ async fn failed_auth_is_refused_before_the_verifier_runs() {
     assert_eq!(
         client.metrics.get_with(
             "sunrise_ratelimit_rejected_total",
-            &[("endpoint", "/api/v1/accounts/me"), ("scope", "ip")]
+            &[
+                ("endpoint", "/api/v1/accounts/me"),
+                ("scope", "ip"),
+                ("reason", "failed_auth")
+            ]
         ),
         1
     );
@@ -344,7 +459,7 @@ async fn an_unreachable_issuer_is_a_503_that_charges_no_failed_auth() {
 #[tokio::test]
 async fn disabled_limits_refuse_nothing() {
     let (client, _) = client_with(
-        &[],
+        0,
         LimitsConfig {
             enabled: false,
             ..tight()

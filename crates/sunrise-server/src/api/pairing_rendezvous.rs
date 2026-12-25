@@ -39,10 +39,57 @@ pub enum Refusal {
     Limited {
         /// Milliseconds until a retry would be admitted, at least 1.
         retry_after_ms: u64,
+        /// What was full.
+        by: LimitedBy,
     },
     /// The shared store did not answer, and nothing was changed. The cause is
     /// logged where it happened; the client retries.
     Unavailable,
+}
+
+/// What a [`Refusal::Limited`] was over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitedBy {
+    /// The account's window.
+    Account,
+    /// The client address's window.
+    Address,
+    /// The relay's table of live sessions, whoever asks.
+    Sessions,
+}
+
+/// The two attempt limits a rendezvous holds its callers to, for sessions
+/// opened and, in ledgers of their own, for codes looked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairLimits {
+    /// Per account.
+    pub account: AttemptLimit,
+    /// Per client address.
+    pub address: AttemptLimit,
+}
+
+impl Default for PairLimits {
+    fn default() -> Self {
+        Self {
+            account: AttemptLimit::PER_ACCOUNT,
+            address: AttemptLimit::PER_ADDRESS,
+        }
+    }
+}
+
+impl From<&crate::config::LimitsConfig> for PairLimits {
+    fn from(limits: &crate::config::LimitsConfig) -> Self {
+        Self {
+            account: AttemptLimit {
+                per_hour: limits.pair_attempts_per_hour,
+                per_day: Some(limits.pair_attempts_per_day),
+            },
+            address: AttemptLimit {
+                per_hour: limits.pair_attempts_per_address_per_hour,
+                per_day: None,
+            },
+        }
+    }
 }
 
 impl Refusal {
@@ -276,6 +323,7 @@ pub fn free_code<S: std::hash::BuildHasher>(taken: &HashSet<u32, S>, pair_id: [u
 #[derive(Debug, Clone, Default)]
 pub struct MemoryRendezvous {
     inner: Arc<Mutex<Inner>>,
+    limits: PairLimits,
 }
 
 #[derive(Debug, Default)]
@@ -288,10 +336,19 @@ struct Inner {
 }
 
 impl MemoryRendezvous {
-    /// An empty rendezvous.
+    /// An empty rendezvous under the default limits.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An empty rendezvous under `limits`.
+    #[must_use]
+    pub fn with_limits(limits: PairLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
     }
 
     /// Sessions currently live, expired ones included until the next call.
@@ -328,10 +385,11 @@ impl Rendezvous for MemoryRendezvous {
             if inner.sessions.len() >= MAX_SESSIONS {
                 return Err(Refusal::Limited {
                     retry_after_ms: inner.next_expiry(now_ms),
+                    by: LimitedBy::Sessions,
                 });
             }
             if let Some(address) = address {
-                inner.admit(account_id, address, now_ms)?;
+                inner.admit(account_id, address, self.limits, now_ms)?;
             }
             let taken: HashSet<u32> = inner
                 .sessions
@@ -368,7 +426,7 @@ impl Rendezvous for MemoryRendezvous {
         let mut inner = self.inner.lock();
         let expired = inner.reap(now_ms);
         if let Some(address) = address {
-            if let Err(refusal) = inner.admit_lookup(account_id, address, now_ms) {
+            if let Err(refusal) = inner.admit_lookup(account_id, address, self.limits, now_ms) {
                 return Resolved {
                     result: Err(refusal),
                     expired,
@@ -442,12 +500,18 @@ impl Inner {
 
     /// Charge one pair attempt to both ledgers, or refuse it with the longer
     /// of the two waits. Neither is charged on a refusal.
-    fn admit(&mut self, account_id: &str, address: &str, now_ms: u64) -> Result<(), Refusal> {
+    fn admit(
+        &mut self,
+        account_id: &str,
+        address: &str,
+        limits: PairLimits,
+        now_ms: u64,
+    ) -> Result<(), Refusal> {
         admit(
             &mut self.by_account,
             &mut self.by_address,
-            account_id,
-            address,
+            (account_id, address),
+            limits,
             now_ms,
         )
     }
@@ -459,13 +523,14 @@ impl Inner {
         &mut self,
         account_id: &str,
         address: &str,
+        limits: PairLimits,
         now_ms: u64,
     ) -> Result<(), Refusal> {
         admit(
             &mut self.lookups_by_account,
             &mut self.lookups_by_address,
-            account_id,
-            address,
+            (account_id, address),
+            limits,
             now_ms,
         )
     }
@@ -480,15 +545,26 @@ impl Inner {
 pub fn admit_both(
     account: &mut AttemptWindow,
     client: &mut AttemptWindow,
+    limits: PairLimits,
     now_ms: u64,
 ) -> Result<(), Refusal> {
     let (mut a, mut c) = (account.clone(), client.clone());
     let waits = [
-        a.try_admit(AttemptLimit::PER_ACCOUNT, now_ms).err(),
-        c.try_admit(AttemptLimit::PER_ADDRESS, now_ms).err(),
+        (
+            c.try_admit(limits.address, now_ms).err(),
+            LimitedBy::Address,
+        ),
+        (
+            a.try_admit(limits.account, now_ms).err(),
+            LimitedBy::Account,
+        ),
     ];
-    if let Some(retry_after_ms) = waits.into_iter().flatten().max() {
-        return Err(Refusal::Limited { retry_after_ms });
+    if let Some((retry_after_ms, by)) = waits
+        .into_iter()
+        .filter_map(|(wait, by)| wait.map(|w| (w, by)))
+        .max_by_key(|(wait, _)| *wait)
+    {
+        return Err(Refusal::Limited { retry_after_ms, by });
     }
     *account = a;
     *client = c;
@@ -500,15 +576,15 @@ pub fn admit_both(
 fn admit(
     by_account: &mut HashMap<String, AttemptWindow>,
     by_address: &mut HashMap<String, AttemptWindow>,
-    account_id: &str,
-    address: &str,
+    (account_id, address): (&str, &str),
+    limits: PairLimits,
     now_ms: u64,
 ) -> Result<(), Refusal> {
     sweep(by_account, now_ms);
     sweep(by_address, now_ms);
     let mut account = by_account.get(account_id).cloned().unwrap_or_default();
     let mut client = by_address.get(address).cloned().unwrap_or_default();
-    admit_both(&mut account, &mut client, now_ms)?;
+    admit_both(&mut account, &mut client, limits, now_ms)?;
     by_account.insert(account_id.to_owned(), account);
     by_address.insert(address.to_owned(), client);
     Ok(())
@@ -705,7 +781,7 @@ pub(crate) mod conformance {
             .send("carol", Some("ip:b"), id(120), NEW, 0, vec![1], t + 1)
             .await;
         assert!(
-            matches!(refused, Err(Refusal::Limited { retry_after_ms }) if retry_after_ms > 0),
+            matches!(refused, Err(Refusal::Limited { retry_after_ms, .. }) if retry_after_ms > 0),
             "{refused:?}"
         );
         assert_eq!(

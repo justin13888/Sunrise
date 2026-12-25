@@ -34,9 +34,8 @@ secrets:
   existingSecret: sunrise-secrets
 
 server:
-  # The cluster's pod CIDR, which Cilium's Gateway connects from.
-  trustedProxies:
-    - 10.0.0.0/8
+  # Cilium's Gateway is the one proxy that adds to X-Forwarded-For.
+  trustedProxyHops: 1
 
 backup:
   enabled: true
@@ -45,6 +44,10 @@ backup:
 metrics:
   enabled: true
   serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true
+  dashboard:
     enabled: true
 
 networkPolicy:

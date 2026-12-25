@@ -812,7 +812,7 @@ Clients poll `receive`; there is no stream.
 |---|---|---|---|---|
 | GET | `/api/v1/meta` | — | `MetaResponse` (below) | implemented |
 | GET | `/api/v1/health` | — | `200 {"status":"ok"}` | implemented |
-| GET | `/api/v1/health?deep=1` | — | `200` if every readiness check passes; `503` naming the failed ones | implemented |
+| GET | `/ready` | — | `200` if every readiness check passes; `503` naming the failed ones | implemented, on the operator listener only |
 
 `MetaResponse` (`api/meta.rs`) is:
 
@@ -828,19 +828,20 @@ named, and there is no `server_version`, `max_op_size` or `max_blob_size` field.
 `/meta` is deliberately unauthenticated: a client must be able to read the
 issuer before it has a token.
 
-`GET /api/v1/health` without `deep` (or with `deep=0`) always answers `200
-{"status":"ok"}` — the handler consults nothing, so it is a liveness probe. It
-stays `200` while the server drains: a draining process is alive.
+`GET /api/v1/health` always answers `200 {"status":"ok"}` — the handler consults
+nothing, so it is a liveness probe. It stays `200` while the server drains: a
+draining process is alive.
 
-Readiness is the same route with `?deep=1`, not a separate `/api/v1/ready`.
-The query was already specified here, so a probe configuration written against
-it needs no change, and one route keeps the two probes from drifting apart.
-The route is unsigned, so `deep` is no part of any signature; the one other
-query on the surface, a viewer grant's `?grant=` (§Viewer grants), is on
-signed reads, whose canonical target is the path and query together
-(`api/signed.rs`). A `deep` that is not an integer from 0 to 255 is a `400`.
+Readiness is `GET /ready` on the `[server] operator_listen` listener, and is
+not on the public one. It writes to the blob store and queries the database on
+every call, so on the public listener it was an unauthenticated way to make the
+relay do work, which every proxy in front had to remember to refuse. The query
+it used to be, `?deep=1` on the health route, is ignored there. The operator
+listener is not rate limited, is not in the published description, and serves
+only this and `/metrics`; [`self-hosting.md`](./self-hosting.md) §Operator
+surfaces says how to keep it private.
 
-`?deep=1` answers `200` only if all of these pass, and `503` otherwise:
+`/ready` answers `200` only if all of these pass, and `503` otherwise:
 
 | Check | Passes when |
 |---|---|
@@ -904,6 +905,77 @@ this table; every number is a `[limits]` key in `sunrise.toml`
 ([`self-hosting.md`](./self-hosting.md) §Config), and the defaults below are
 what a relay with no `[limits]` table runs.
 
+### Every route
+
+What each route asks for, how much body it takes and what it is counted
+against. `the_route_table_in_the_docs_is_the_routes`
+(`crates/sunrise-server/src/api/ratelimit/policy.rs`) compares this table with
+the generated description, so a route added, moved or removed is a red build
+until its row says so.
+
+- **Authentication.** `bearer+sig` is an access token and a device signature,
+  which `require_device_sig` makes mandatory (the default with an issuer).
+  `bearer` alone is a caller that has no device row yet; a signature it does
+  send is checked. `+session` also needs the caller's own sync session,
+  `+step-up` a recent and strong enough sign-in.
+- **Body.** Nothing larger than `[server] max_body_bytes` (2 MiB) reaches a
+  handler on any route, one that takes no body included. It is refused from its
+  declared length, and what the client still sends, up to 16 MiB, is read and
+  discarded so that the refusal reaches it. A smaller number is the handler's
+  own.
+- **Budgets.** The first is the route's per-address group; the rest are charged
+  after authentication, per device or account. Each is the `reason` a refusal
+  is counted under.
+- **Errors.** Every `4xx` and `5xx` on every route is a problem document (see
+  "Errors"), a `429` with `Retry-After` included.
+
+| Route | Authentication | Body | Budgets |
+|---|---|---|---|
+| `GET /api/v1/health` | none | — | `probe` |
+| `GET /api/v1/meta` | none | — | `meta` |
+| `POST /api/v1/accounts` | bearer | 2 MiB | `bootstrap` |
+| `GET /api/v1/accounts/me` | bearer+sig | — | `account` |
+| `DELETE /api/v1/accounts/me` | bearer+sig +step-up | 2 MiB | `account` |
+| `GET /api/v1/accounts/me/recovery_blob` | bearer+sig +step-up | — | `account` |
+| `PUT /api/v1/accounts/me/recovery_blob` | bearer+sig | 2 MiB | `account` |
+| `POST /api/v1/accounts/me/delete/initiate` | bearer+sig +step-up | — | `account` |
+| `GET /api/v1/devices` | bearer+sig | — | `account` |
+| `POST /api/v1/devices` | bearer | 2 MiB | `bootstrap` |
+| `DELETE /api/v1/devices/{device_id}` | bearer+sig | — | `account` |
+| `DELETE /api/v1/devices/by-vault-id/{vault_device_id}` | bearer+sig | — | `account` |
+| `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate` | bearer+sig | — | `account` |
+| `PUT /api/v1/devices/me/nickname` | bearer+sig | 64-byte name | `account` |
+| `POST /api/v1/devices/push-tokens` | bearer+sig | 2 MiB | `account` |
+| `POST /api/v1/blobs/init` | bearer+sig | 2 MiB | `blob`, `open_uploads` |
+| `POST /api/v1/blobs/finalize` | bearer+sig | 2 MiB | `blob` |
+| `PUT /api/v1/blobs/{upload_id}/{chunk_idx}` | bearer+sig | 1 MiB chunk | `blob`, `blob_up` |
+| `GET /api/v1/blobs/{blob_id}` | bearer+sig | — | `blob`, `blob_down` |
+| `DELETE /api/v1/blobs/{blob_id}` | bearer+sig | 2 MiB | `blob` |
+| `GET /api/v1/snapshots/{stream_id}` | bearer+sig | — | `blob` |
+| `PUT /api/v1/snapshots/{stream_id}` | bearer+sig | 2 MiB | `blob` |
+| `GET /api/v1/accounts/me/key_bundle` | bearer+sig | — | `blob` |
+| `PUT /api/v1/accounts/me/key_bundle` | bearer+sig | 2 MiB | `blob` |
+| `GET /api/v1/accounts/me/identity_chain` | bearer+sig | — | `blob` |
+| `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 2 MiB | `blob` |
+| `POST /api/v1/sync/session` | bearer+sig | 2 MiB | `sync`, `sync_requests`, `sessions` |
+| `POST /api/v1/sync/subscribe` | bearer+sig +session | 2 MiB | `sync`, `sync_requests` |
+| `POST /api/v1/sync/ops` | bearer+sig +session | 2 MiB | `sync`, `sync_requests`, `ops` |
+| `POST /api/v1/sync/session/refresh` | bearer+sig +session | 2 MiB | `sync`, `sync_requests` |
+| `GET /api/v1/sync/events` | bearer+sig +session | — | `sync`, `sync_requests`, `streams` |
+| `GET /api/v1/sync/grants` | bearer+sig | — | `account` |
+| `POST /api/v1/sync/grants` | bearer+sig | 2 MiB | `account` |
+| `POST /api/v1/sync/grants/claim` | bearer+sig | 2 MiB | `account` |
+| `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | — | `account` |
+| `POST /api/v1/pairing/send` | bearer | 64 KiB message | `pairing`, `pair_attempts` |
+| `POST /api/v1/pairing/receive` | bearer | 2 MiB | `pairing` |
+| `POST /api/v1/pairing/abort` | bearer | 2 MiB | `pairing` |
+| `POST /api/v1/pairing/resolve` | bearer | 2 MiB | `pairing`, `pair_lookups` |
+| `GET /metrics` | none | — | `probe` |
+
+`GET /ready`, and `GET /metrics` where the main listener is not loopback, are
+on the operator listener: no authentication and no limit, so the network is
+what guards them.
+
 ### The refusal
 
 A limited request gets **`429 Too Many Requests`**, a problem document with
@@ -913,7 +985,7 @@ seconds, never less than 1. Waiting exactly that long is admitted; retrying
 sooner is refused again. The `429` and its header are in the description of
 every operation, because the limiter covers every operation.
 
-Every refusal increments `sunrise_ratelimit_rejected_total{endpoint,scope}`
+Every refusal increments `sunrise_ratelimit_rejected_total{endpoint,scope,reason}`
 ([`metrics.md`](./metrics.md)); the first refusal of a run on one key logs
 `srv.ratelimit.rejected` ([`log-events.md`](../10-cross-cutting/log-events.md)).
 
@@ -931,10 +1003,11 @@ refills continuously.
 | `bootstrap` | `POST /api/v1/accounts`, `POST /api/v1/devices` | bearer | 10 / min (`bootstrap_per_min`) |
 | `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate`, `PUT /api/v1/devices/me/nickname`, `POST /api/v1/devices/push-tokens`, `POST /api/v1/sync/grants`, `POST /api/v1/sync/grants/claim`, `GET /api/v1/sync/grants`, `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | 60 / min (`account_per_min`) |
 | `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 600 / min (`blob_per_min`) |
-| `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events`; the pairing rendezvous's `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort`, `POST /api/v1/pairing/resolve` | bearer+sig (+session); pairing bearer only | 600 / min (`sync_per_min`) |
+| `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events` | bearer+sig (+session) | 12,000 / min (`sync_per_min`), a backstop: one device is held to `sync_requests_per_min` below |
+| `pairing` | `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort`, `POST /api/v1/pairing/resolve` | bearer | 600 / min (`pairing_per_min`) |
 
 **Failed authentication.** Every `401` an address earns on a `bootstrap`,
-`account`, `blob` or `sync` route is counted, 20 per five minutes
+`account`, `blob`, `sync` or `pairing` route is counted, 20 per five minutes
 (`failed_auth_per_5min`). Past that, the address's requests to those routes are
 refused with `429` *before* the bearer verifier runs, a valid bearer included,
 until the budget refills. `probe` and `meta` verify nothing and are exempt.
@@ -949,13 +1022,21 @@ route added later is a red build until it is given a group there. The test
 reads the code's table, not this one; keep the two in step by hand. At run time an
 unlisted route is held to `bootstrap`, the tightest authenticated group.
 
-**Which address.** The socket peer, unless it is listed in `[server]
-trusted_proxies`; then the right-most address in `X-Forwarded-For` that is
-not itself a listed proxy. RFC 7239 `Forwarded` is never read: a proxy writes
-one field and passes the other through from the client. With the list
-empty — the default — forwarding headers are ignored, because a client can
-write them. IPv6 clients are counted by `/64`, since one subscriber routinely
-holds a whole `/64`; an IPv4-mapped address counts as its IPv4 address.
+**Which address.** The socket peer, unless `[server] trusted_proxy_hops` says
+the relay is behind `n` proxies; then the `n`-th address from the right in
+`X-Forwarded-For`, which is the one the outermost proxy wrote. Hops are counted
+rather than recognised by address, so a client whose own address looks like a
+proxy's — a pod, a VPN peer — still cannot choose its bucket by writing entries
+of its own. They are counted over the raw bytes of every `X-Forwarded-For` line
+in order, and an empty or unreadable entry keeps its place, so nothing a client
+puts in the header hides or moves the proxy's entry. Where a trusted entry names
+no address (`unknown`, say), the next one toward the relay is used, and at the
+end the socket peer: a bucket shared with others, never one the client chose.
+RFC 7239 `Forwarded` is never read: a proxy writes one field and passes the
+other through from the client. At `0` — the default — forwarding headers are
+ignored, because a client can write them. IPv6 clients are counted by `/64`,
+since one subscriber routinely holds a whole `/64`; an IPv4-mapped address
+counts as its IPv4 address.
 
 ### Per device and per account, after authentication
 
@@ -966,13 +1047,15 @@ and its refusals are labelled `scope="account"`.
 
 | Budget | Route | Cost | Default |
 |---|---|---|---|
+| Sync requests | the five `sync` routes | one | 1,200 / min per device (`sync_requests_per_min`) |
 | Op uploads | `POST /api/v1/sync/ops` | ops in the batch | 50 / s per device, bursting to 500 (`ops_per_sec`; the 10 s window [`backpressure-and-quotas.md`](../05-sync/backpressure-and-quotas.md) proposed) |
 | Blob upload | `PUT /api/v1/blobs/{upload_id}/{chunk_idx}` | chunk bytes | 64 MiB / min per device (`blob_upload_bytes_per_min`) |
 | Blob download | `GET /api/v1/blobs/{blob_id}` | the blob's whole size, charged before the first byte | 256 MiB / min per device (`blob_download_bytes_per_min`) |
 | Open uploads | `POST /api/v1/blobs/init` | one per upload, until `finalize` or an hour untouched | 16 at once per account (`open_uploads`) |
 | Session creation | `POST /api/v1/sync/session` | one | 10 per 5 min per device (`sessions_per_5min`) |
 | Event streams | `GET /api/v1/sync/events` | one, held until the stream ends | 4 at once per device (`streams`) |
-| Pair attempts | `POST /api/v1/pairing/send`, the message that opens a session | one | 10 per rolling hour and 30 per rolling day per account, and 60 per rolling hour per client address (`sunrise_pairing::AttemptLimit`; not configurable). Off with `[limits] enabled = false` |
+| Pair attempts | `POST /api/v1/pairing/send`, the message that opens a session | one | 10 per rolling hour and 30 per rolling day per account, and 60 per rolling hour per client address (`pair_attempts_per_hour`, `pair_attempts_per_day`, `pair_attempts_per_address_per_hour`) |
+| Code lookups | `POST /api/v1/pairing/resolve` | one, hit or miss | the pair-attempt limits again, counted apart |
 
 A request whose cost exceeds a whole bucket — a 1,000-op batch, a 100 MB blob
 — is admitted from a full bucket and leaves the key in debt, so the next
@@ -990,9 +1073,14 @@ disconnects.
   counter lives in the relay's memory; on Postgres the replicas share one store
   ([ADR-0062](../11-adr/0062-relay-scale-out-storage-seam.md) §5). Open event
   streams and open uploads are counted per process on both. A limiter store that
-  fails admits the request.
-- **An address is shared.** Everyone behind one NAT draws on the same per-IP
-  buckets, sync and pairing traffic included ([#1495](https://github.com/justin13888/Sunrise/issues/1495)).
+  fails admits the request, since refusing would turn a database outage into a
+  lockout; `sunrise_ratelimit_unenforced_total` counts each one.
+- **An address is shared.** Everyone behind one NAT draws on the same per-address
+  buckets. Sync is budgeted per device, and its address bucket holds ten devices
+  each spending their whole budget, or hundreds at an ordinary rate. The `blob`,
+  `account` and `pairing` groups have only the address bucket for their request
+  count, and the failed-auth budget is the address's too. A deployment whose
+  users share one address raises those keys.
 - **No quota.** These are rates, not allowances: nothing counts storage, total
   ops or devices against a plan. That is
   [`backpressure-and-quotas.md`](../05-sync/backpressure-and-quotas.md), still

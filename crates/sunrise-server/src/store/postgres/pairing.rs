@@ -34,8 +34,8 @@ use tokio_postgres::{GenericClient, Row, Transaction};
 
 use super::{key16, signed, unsigned, PgStore};
 use crate::api::pairing::{
-    admit_both, free_code, PairRole, Received, Refusal, Rendezvous, Resolved, Sent, Session,
-    MAX_SESSIONS,
+    admit_both, free_code, LimitedBy, PairLimits, PairRole, Received, Refusal, Rendezvous,
+    Resolved, Sent, Session, MAX_SESSIONS,
 };
 
 /// The first key of every account's two-key pairing lock: "SRPA". Distinct
@@ -107,13 +107,14 @@ fn session_of(row: &Row) -> Session {
 #[derive(Debug, Clone)]
 pub struct PgRendezvous {
     store: PgStore,
+    limits: PairLimits,
 }
 
 impl PgRendezvous {
-    /// Pairing sessions and ledgers in `store`'s database.
+    /// Pairing sessions and ledgers in `store`'s database, under `limits`.
     #[must_use]
-    pub fn new(store: PgStore) -> Self {
-        Self { store }
+    pub fn new(store: PgStore, limits: PairLimits) -> Self {
+        Self { store, limits }
     }
 
     async fn client(&self) -> Result<deadpool_postgres::Object, Refusal> {
@@ -142,6 +143,7 @@ async fn charge(
     tx: &Transaction<'_>,
     (by_account, account_id): (Ledger, &str),
     (by_address, address): (Ledger, &str),
+    limits: PairLimits,
     now_ms: u64,
 ) -> Result<(), Refusal> {
     // The account's row first, then the address's: every charge locks in
@@ -167,7 +169,7 @@ async fn charge(
     }
     let [mut account, mut client]: [AttemptWindow; 2] =
         windows.try_into().map_err(|_| Refusal::Unavailable)?;
-    admit_both(&mut account, &mut client, now_ms)?;
+    admit_both(&mut account, &mut client, limits, now_ms)?;
     for ((ledger, key), window) in keys.iter().zip([account, client]) {
         let admitted: Vec<i64> = window.admitted().map(signed).collect();
         let idle_at = admitted.last().copied().unwrap_or(0) + signed(DAY_MS);
@@ -211,7 +213,7 @@ async fn open(
     tx: &Transaction<'_>,
     key: &[u8],
     account_id: &str,
-    address: Option<&str>,
+    address: Option<(&str, PairLimits)>,
     pair_id: [u8; 16],
     now_ms: u64,
 ) -> Result<Option<Session>, Refusal> {
@@ -229,13 +231,15 @@ async fn open(
             retry_after_ms: soonest
                 .map_or(1, |at| unsigned(at).saturating_sub(now_ms))
                 .max(1),
+            by: LimitedBy::Sessions,
         });
     }
-    if let Some(address) = address {
+    if let Some((address, limits)) = address {
         charge(
             tx,
             (Ledger::OpenByAccount, account_id),
             (Ledger::OpenByAddress, address),
+            limits,
             now_ms,
         )
         .await?;
@@ -288,6 +292,7 @@ impl Rendezvous for PgRendezvous {
             sweep_ledgers(&**c, now_ms).await?;
         }
         let key = hashed(&[&pair_id[..]]);
+        let limited = address.map(|a| (a, self.limits));
         let tx = c.transaction().await.map_err(failed)?;
         // One a sweep skipped because another call held it.
         expired += usize::try_from(
@@ -317,7 +322,7 @@ impl Rendezvous for PgRendezvous {
             // waited for the lock.
             held = locked(&tx, &key).await?;
             if held.is_none() {
-                held = match open(&tx, &key, account_id, address, pair_id, now_ms).await? {
+                held = match open(&tx, &key, account_id, limited, pair_id, now_ms).await? {
                     Some(session) => {
                         opened = true;
                         Some(session)
@@ -375,6 +380,7 @@ impl Rendezvous for PgRendezvous {
                     &tx,
                     (Ledger::LookupByAccount, account_id),
                     (Ledger::LookupByAddress, address),
+                    self.limits,
                     now_ms,
                 )
                 .await?;
@@ -461,7 +467,12 @@ mod tests {
         let connect = isolated(&url).await;
         let a = PgStore::open(connect.clone()).await.unwrap();
         let b = PgStore::open(connect).await.unwrap();
-        Some((PgRendezvous::new(a.clone()), PgRendezvous::new(b), a))
+        let limits = crate::api::pairing::PairLimits::default();
+        Some((
+            PgRendezvous::new(a.clone(), limits),
+            PgRendezvous::new(b, limits),
+            a,
+        ))
     }
 
     /// The contract every rendezvous owes, each step on alternating nodes.

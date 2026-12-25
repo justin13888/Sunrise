@@ -105,7 +105,7 @@ pub async fn relay_answers(relay_url: &str) -> bool {
         return false;
     };
     matches!(
-        tokio::time::timeout(PROBE_TIMEOUT, client.health(None)).await,
+        tokio::time::timeout(PROBE_TIMEOUT, client.health()).await,
         Ok(Ok(_))
     )
 }

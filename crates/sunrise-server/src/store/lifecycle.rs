@@ -133,6 +133,9 @@ pub struct StoreStats {
     /// Ciphertext bytes of every readable blob, from the committed-blob
     /// ledger (`store::blob_ledger`).
     pub blob_bytes: u64,
+    /// The last `admin backup` that succeeded. `None` before the first, and
+    /// always on Postgres, whose backups are Postgres's own tools'.
+    pub last_backup: Option<super::LastBackup>,
 }
 
 fn signed(v: u64) -> i64 {
@@ -448,7 +451,9 @@ impl Store {
                 (SELECT COUNT(*) FROM devices WHERE revoked = 1),
                 (SELECT COUNT(*) FROM push_tokens),
                 (SELECT COUNT(*) FROM blob_tombstones),
-                (SELECT COALESCE(SUM(size_bytes), 0) FROM committed_blobs)",
+                (SELECT COALESCE(SUM(size_bytes), 0) FROM committed_blobs),
+                (SELECT finished_at_ms FROM last_backup),
+                (SELECT duration_ms FROM last_backup)",
             [],
             |r| {
                 Ok(StoreStats {
@@ -459,6 +464,13 @@ impl Store {
                     push_tokens: count(r, 4)?,
                     blob_tombstones: count(r, 5)?,
                     blob_bytes: count(r, 6)?,
+                    last_backup: r
+                        .get::<_, Option<i64>>(7)?
+                        .zip(r.get::<_, Option<i64>>(8)?)
+                        .map(|(finished, took)| super::LastBackup {
+                            finished_at_ms: unsigned(finished),
+                            duration_ms: unsigned(took),
+                        }),
                     ..StoreStats::default()
                 })
             },

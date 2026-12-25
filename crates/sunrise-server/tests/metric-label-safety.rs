@@ -300,8 +300,11 @@ async fn metric_labels_are_allowlisted_and_bounded() {
                     "dropped",
                 ]
                 .contains(&value.as_str()),
+                "kind" => {
+                    ["write", "read", "delete", "list", "probe", "backup"].contains(&value.as_str())
+                }
                 "direction" => ["upload", "download"].contains(&value.as_str()),
-                "scope" => ["ip", "account", "device"].contains(&value.as_str()),
+                "scope" => ["ip", "account", "device", "relay"].contains(&value.as_str()),
                 "state" => ["active", "revoked"].contains(&value.as_str()),
                 "version" => value == env!("CARGO_PKG_VERSION"),
                 // `SUNRISE_BUILD_COMMIT` at compile time: `unknown`, or a git

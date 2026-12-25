@@ -223,6 +223,9 @@ fn backup_writes_a_database_that_opens_and_holds_the_same_rows() {
     let dest = install.dir.path().join("backup");
     let out = install.json(&["backup", dest.to_str().unwrap()]);
     assert_eq!(out["blob_files"], 1, "{out}");
+    // The live database says when, for the running relay to report.
+    assert_eq!(out["recorded"], true, "{out}");
+    assert!(install.json(&["stats"])["last_backup"]["finished_at_ms"].is_u64());
     let copy = Store::open(Some(&dest.join("sunrise.db"))).unwrap();
     assert!(copy.account_summary(&account).unwrap().is_some());
     assert!(dest.join("blobs/committed/aa/manifests/bb").exists());

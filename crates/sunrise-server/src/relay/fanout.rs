@@ -1,4 +1,5 @@
-//! The live fan-out's latency clock, `sunrise_sync_fanout_latency_seconds`.
+//! The live fan-out's latency clock, `sunrise_sync_fanout_latency_seconds` on
+//! one node and `sunrise_sync_bus_fanout_latency_seconds` across several.
 //!
 //! Its own module because it changes for its own reason: what counts as a
 //! timed fan-out is a metrics question, and the ring and broadcast in
@@ -38,18 +39,35 @@ pub struct FanoutClock {
     /// Whether any receiver delivered its copy rather than skipping it.
     delivered: AtomicBool,
     metrics: crate::Metrics,
+    /// Whether the clock started at a notice from the cluster's bus rather
+    /// than at the accepting handler, and so which histogram it is.
+    from_bus: bool,
 }
 
 impl FanoutClock {
     /// Start timing a frame the relay accepted at `accepted`.
     #[must_use]
     pub fn start(accepted: tokio::time::Instant, metrics: crate::Metrics) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::new(accepted, metrics, false))
+    }
+
+    /// Start timing a frame this node heard of from the bus at `received`.
+    ///
+    /// Its own metric: it leaves out the accepting node's half, which this
+    /// node could only have measured by comparing two machines' clocks.
+    #[must_use]
+    pub fn start_from_bus(received: tokio::time::Instant, metrics: crate::Metrics) -> Arc<Self> {
+        Arc::new(Self::new(received, metrics, true))
+    }
+
+    const fn new(accepted: tokio::time::Instant, metrics: crate::Metrics, from_bus: bool) -> Self {
+        Self {
             accepted,
             outstanding: AtomicI64::new(0),
             delivered: AtomicBool::new(false),
             metrics,
-        })
+            from_bus,
+        }
     }
 
     /// The publisher's half: the send reached `receivers` live subscribers,
@@ -91,8 +109,13 @@ impl FanoutClock {
         if !self.delivered.load(Ordering::Acquire) {
             return;
         }
+        let name = if self.from_bus {
+            "sunrise_sync_bus_fanout_latency_seconds"
+        } else {
+            "sunrise_sync_fanout_latency_seconds"
+        };
         self.metrics.observe(
-            "sunrise_sync_fanout_latency_seconds",
+            name,
             &[],
             crate::metrics::LATENCY_BUCKETS,
             self.accepted.elapsed().as_secs_f64(),
@@ -110,6 +133,21 @@ mod tests {
 
     fn clock(metrics: &crate::Metrics) -> std::sync::Arc<FanoutClock> {
         FanoutClock::start(tokio::time::Instant::now(), metrics.clone())
+    }
+
+    /// A frame the bus announced is timed under the bus's own name, and never
+    /// under the single node's.
+    #[test]
+    fn fanout_from_the_bus_is_its_own_histogram() {
+        let metrics = crate::Metrics::new();
+        let clock = FanoutClock::start_from_bus(tokio::time::Instant::now(), metrics.clone());
+        clock.expect(1);
+        clock.settle();
+        assert_eq!(observed(&metrics), 0);
+        assert_eq!(
+            metrics.histogram_count("sunrise_sync_bus_fanout_latency_seconds", &[]),
+            1
+        );
     }
 
     /// The interleaving the signed count exists for: every subscriber settles

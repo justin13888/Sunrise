@@ -125,10 +125,10 @@ VOLUME ["/var/lib/sunrise"]
 EXPOSE 8443
 
 # The binary probes its own configured listener, so the image needs no curl or
-# wget. `/api/v1/health` is mounted on every listener, loopback or not; it is
-# `/metrics` that is withheld off loopback. Liveness rather than `--deep`:
-# what readiness catches — a wedged store, an unwritable blob root, a drain in
-# progress — is a load balancer's to route around, and a restart cures none of
+# wget. Liveness rather than `--deep`, which asks the operator listener
+# (`[server] operator_listen`) and fails without one: what readiness catches —
+# a wedged store, an unwritable blob root, a drain in progress — is a load
+# balancer's to route around, and a restart cures none of
 # it. The probe resolves the config as the server does — `$SUNRISE_CONFIG`, then
 # `/etc/sunrise/sunrise.toml` — so a config passed with `--config` needs the
 # same path in `$SUNRISE_CONFIG` for the probe to find the port.

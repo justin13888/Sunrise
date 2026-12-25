@@ -470,7 +470,8 @@ async fn a_full_session_table_refuses_until_a_session_expires() {
     assert_eq!(
         open([0xff; 16], T0_MS + 1000).await,
         Err(super::Refusal::Limited {
-            retry_after_ms: SESSION_TTL_MS - 1000
+            retry_after_ms: SESSION_TTL_MS - 1000,
+            by: super::LimitedBy::Sessions,
         })
     );
     let admitted = open([0xff; 16], T0_MS + SESSION_TTL_MS).await.unwrap();

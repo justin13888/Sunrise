@@ -1,0 +1,65 @@
+# Restores the newest backup of a SQLite install of the chart, as a pod that
+# mounts its data and backup volumes. docs/06-server/self-hosting.md §Backups on
+# Kubernetes says when to apply it: the relay must be scaled to 0 first, or it
+# keeps writing to the files this moves away.
+#
+# The names are those of a release called `sunrise-server`. Set the image to the
+# version the relay runs; any that has a shell and `cp` would do.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sunrise-restore
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  # The relay's own user, so that it owns what this writes.
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: restore
+      image: ghcr.io/justin13888/sunrise-server:0.2.0
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sh", "-c"]
+      # What was there is moved aside, not deleted: remove it by hand once the
+      # restored relay is verified.
+      args:
+        - |
+          set -eu
+          backup=$(ls -1d /backup/sunrise-*/ | sort | tail -n 1)
+          backup=${backup%/}
+          aside="/var/lib/sunrise/before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+          mkdir "$aside"
+          for name in sunrise.db sunrise.db-wal sunrise.db-shm blobs; do
+            if [ -e "/var/lib/sunrise/$name" ]; then
+              mv "/var/lib/sunrise/$name" "$aside/"
+            fi
+          done
+          cp "$backup/sunrise.db" /var/lib/sunrise/
+          if [ -d "$backup/blobs" ]; then
+            cp -R "$backup/blobs" /var/lib/sunrise/
+          fi
+          echo "restored $backup; the previous files are in $aside"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: data
+          mountPath: /var/lib/sunrise
+        - name: backup
+          mountPath: /backup
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: sunrise-server-data
+    - name: backup
+      persistentVolumeClaim:
+        claimName: sunrise-server-backup
