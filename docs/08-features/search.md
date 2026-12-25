@@ -292,6 +292,12 @@ search reads the vault as its last commit left it, the caller's own writes
 included. Where a second connection cannot be opened, in the browser and in a
 snapshot's view, a search shares the one there is.
 
+A snapshot an older build took is read through a migrated temporary copy
+([`../04-storage/snapshots.md`](../04-storage/snapshots.md) §Opening one
+read-only), whose indexes are in that build's layout. The view's first search
+writes them again in the copy, so it finds what a search of the vault would,
+and takes as long as the first open after an upgrade does.
+
 ## Performance and memory
 
 Budgets live in

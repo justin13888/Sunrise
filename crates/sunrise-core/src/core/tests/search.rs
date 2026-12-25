@@ -143,7 +143,89 @@ async fn a_snapshot_view_searches_on_its_own_connection() {
         .await
         .unwrap();
     assert_eq!(titles(&view, "passport").await, ["Renew the passport"]);
-    assert_eq!(opened(&view), "unopened");
+    assert_eq!(opened(&view), "unavailable");
+}
+
+/// The snapshot at `path`, taken back to what a build before migration 0063
+/// left: no vocabulary, no place indexed, and the older layout on record.
+fn age(path: &std::path::Path) {
+    let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
+    db.conn()
+        .execute_batch(
+            "DROP TABLE search_terms;
+             DELETE FROM schema_history WHERE storage_v = 63;
+             UPDATE schema_meta SET storage_v = 62;
+             UPDATE search_meta SET index_v = 1;
+             DELETE FROM search_words WHERE rowid IN
+                 (SELECT doc FROM search_docs WHERE kind = 'place');
+             DELETE FROM search_tri WHERE rowid IN
+                 (SELECT doc FROM search_docs WHERE kind = 'place');
+             DELETE FROM search_docs WHERE kind = 'place';
+             PRAGMA journal_mode = DELETE;",
+        )
+        .unwrap();
+}
+
+/// A snapshot an older build took is searched as the vault is: the temporary
+/// copy it is read through is indexed by its first search, and the snapshot
+/// itself is not written.
+#[tokio::test]
+async fn a_snapshot_from_before_the_index_changed_is_indexed_to_be_searched() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    core.submit(Command::CreatePlace(sunrise_domain::PlaceDraft {
+        name: "Passport office".into(),
+        lat_e7: 437_000_000,
+        lon_e7: -794_000_000,
+        radius_m: 150,
+        address_label: None,
+    }))
+    .await
+    .unwrap();
+    let snap = core.create_snapshot().unwrap();
+    age(&snap.path);
+    let before = std::fs::read(&snap.path).unwrap();
+
+    let view = Core::open_snapshot(cfg(dir.path()), unlock(), &snap.id)
+        .await
+        .unwrap();
+    let indexed = |view: &Core| -> i64 {
+        view.db
+            .lock()
+            .conn()
+            .query_row("SELECT count(*) FROM search_terms", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(indexed(&view), 0, "a view nobody searches pays nothing");
+    let found = view
+        .query(Query::SearchGrouped {
+            text: "pasport".into(),
+            now_ms: 1_700_000_000_000,
+            prefix: false,
+            per_group: None,
+        })
+        .await
+        .unwrap();
+    let QueryResult::Search(found) = found else {
+        panic!("{found:?}");
+    };
+    let names: Vec<&str> = found
+        .groups
+        .iter()
+        .flat_map(|g| g.hits.iter().map(|h| h.title.text.as_str()))
+        .collect();
+    assert_eq!(names, ["Renew the passport", "Passport office"]);
+    assert!(indexed(&view) > 0);
+    // Which leaves the view as read-only as it was.
+    assert!(view
+        .db
+        .lock()
+        .conn()
+        .execute_batch("DELETE FROM search_terms")
+        .is_err());
+    view.close().await.unwrap();
+    assert_eq!(std::fs::read(&snap.path).unwrap(), before);
 }
 
 /// `Core::open` writes both search indexes from the rows when the vault has

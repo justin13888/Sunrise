@@ -296,7 +296,7 @@ them until code uses them.
 | `core.restore.note_not_deleted` | warn | The note naming the replaced vault could not be deleted, so the next open reads it again. |
 | `core.snapshot.opened_read_only` | info | A snapshot was opened as a read-only view (`Core::open_snapshot`); `storage_v` (the snapshot's). The view takes no lock and refuses every write. |
 | `core.search.index_built` | info | Both search indexes were written from the entity rows, because `search_meta` had no record of them in this build's layout: the first open after migration 0040 or 0063 ([ADR-0052](../11-adr/0052-search-v2.md)); `n_docs` (entities indexed), `mode` (`stemmed` or `unstemmed`, the word index's tokenizer). |
-| `core.search.index_failed` | warn | Writing the search indexes at open failed and was rolled back; `cause`. The vault opens, search answers from what the indexes hold, and the next open tries again. |
+| `core.search.index_failed` | warn | Writing the search indexes at open failed and was rolled back; `cause`. The vault opens, search answers from what the indexes hold, and the next open tries again. Also said once by a read-only view whose older snapshot could not be indexed again in its temporary copy. |
 | `core.search.reindex_started` | info | The content language changed, and the word index is being re-tokenized in the background into a shadow index; `mode` (the tokenizer it is building). Search answers from the old index until the swap. |
 | `core.search.reindex_progress` | debug | A re-index batch committed; `n_docs` (copied so far), `n_total` (in the index). |
 | `core.search.reindex_done` | info | The re-tokenized word index was swapped in; `n_docs`, `mode`. |

@@ -16,7 +16,7 @@
 //!
 //! It is an optimisation and never a requirement: where it cannot be had, a
 //! search runs on the read-write connection as every other query does. That
-//! is a snapshot's view, which writes nothing a search could hold up; the web
+//! is a snapshot's view, which takes no write a search could hold up; the web
 //! build, whose storage takes one connection and has no WAL; and a vault the
 //! second open fails on, which is logged once.
 
@@ -45,10 +45,17 @@ impl Core {
     /// delivery that committed before it started, and none that commits while
     /// it runs.
     pub(super) fn search_apart(&self, q: &Query) -> Option<Result<QueryResult, EngineError>> {
-        if self.read_only.is_some() || cfg!(target_family = "wasm") {
+        if cfg!(target_family = "wasm") {
             return None;
         }
         let mut reader = self.search_reader.lock();
+        if self.read_only.is_some() {
+            if matches!(*reader, SearchReader::Unopened) {
+                self.index_snapshot_copy();
+                *reader = SearchReader::Unavailable;
+            }
+            return None;
+        }
         if matches!(*reader, SearchReader::Unopened) {
             *reader = self.open_search_reader();
         }
@@ -90,6 +97,22 @@ impl Core {
                 "the word index re-index is part way through"
             );
             tokio::task::yield_now().await;
+        }
+    }
+
+    /// Write the search indexes of the temporary copy this view reads an older
+    /// snapshot through, when a build with another layout wrote them, as
+    /// [`Core::open`] does for the vault. The first search does it rather than
+    /// the open, so a view nobody searches does not pay for it. A failure is
+    /// logged, and searches answer from what the snapshot held.
+    fn index_snapshot_copy(&self) {
+        let mut db = self.db.lock();
+        if let Err(e) = db.write_temp_copy(|db| self.engine.ensure_search_index(db)) {
+            tracing::warn!(
+                ev = "core.search.index_failed",
+                cause = %e,
+                "an older snapshot's search indexes could not be written; searches answer from the ones it holds"
+            );
         }
     }
 
