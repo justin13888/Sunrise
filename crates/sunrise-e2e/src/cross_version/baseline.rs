@@ -42,7 +42,7 @@ fn bytes<const N: usize>(v: &Value, key: &str) -> Result<[u8; N], String> {
     let s = v
         .get(key)
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("init response lacks `{key}`"))?;
+        .ok_or_else(|| format!("response lacks `{key}`"))?;
     hex::decode(s)
         .map_err(|e| e.to_string())?
         .try_into()
@@ -121,6 +121,17 @@ impl BaselineReplica {
             device_b: bytes(&resp, "device_b")?,
             root: bytes(&resp, "root")?,
         })
+    }
+
+    /// Open the vault in `dir`, a device `init` made, and sync it with `relay`.
+    pub(crate) fn open(&mut self, dir: &Path, relay: &str, root: [u8; 32]) -> Result<(), String> {
+        self.call(&json!({
+            "op": "open",
+            "dir": dir.to_string_lossy(),
+            "relay": relay,
+            "root": hex::encode(root),
+        }))
+        .map(drop)
     }
 
     fn submit(&mut self, req: &Value) -> Result<Value, String> {
@@ -230,10 +241,22 @@ impl Replica for BaselineReplica {
         })
     }
 
-    async fn holds_field_ops_of(&mut self, _devices: &[[u8; 16]]) -> bool {
-        // A baseline predates `core.field_ops` and records no advertisement
-        // the harness could ask about. Its own writes are full-state.
-        true
+    async fn holds_field_ops_of(&mut self, devices: &[[u8; 16]]) -> bool {
+        let Ok(resp) = self.call(&json!({ "op": "lacking_field_ops" })) else {
+            return false;
+        };
+        resp.get("devices")
+            .and_then(Value::as_array)
+            .is_some_and(|lacking| {
+                !devices
+                    .iter()
+                    .any(|d| lacking.iter().any(|x| x.as_str() == Some(&hex::encode(d))))
+            })
+    }
+
+    async fn compact(&mut self) -> Result<[u8; 16], String> {
+        let resp = self.call(&json!({ "op": "compact" }))?;
+        bytes(&resp, "blob_id")
     }
 
     async fn take_events(&mut self) -> Vec<LoggedEvent> {

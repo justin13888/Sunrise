@@ -2,6 +2,9 @@
 
 **Status:** accepted
 
+**Amended by** [ADR-0083](./0083-one-write-format.md) §4: a newer build's snapshot of
+a shared Stream is refused as its own outcome.
+
 **Extends** [ADR-0020](./0020-v1-must-demotions.md) §(a) items 4 and 5 and its
 addendum (a read-only grant per Stream, with expiry, revocable by key
 rotation): this is the written threat model §"What would force revisiting this"

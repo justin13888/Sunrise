@@ -22,10 +22,17 @@
 //! A retained op that waits on a cert or on a key that can still arrive (an
 //! epoch above the newest the share holds) holds the join back, as a missing
 //! one does in the vault: raising the floors past it would drop it when it
-//! is released. One that can never read here, an epoch from before the
-//! share or a kind this build does not apply, does not.
+//! is released. One at an epoch from before the share, which can never be
+//! read here, does not.
+//!
+//! One this build cannot read but a newer build may (an unknown kind, a
+//! newer schema's payload, a `Patch` it parks) refuses the whole record as a
+//! newer build's (ADR-0083 §4). The replica logs no such op, so a floor
+//! raised past it would cover it when the updated build is offered it again.
+//! The vault has no such case: it logs the op it parks, and
+//! `Engine::apply_snapshot` joins around the row.
 
-use super::{held_share, load_reader, unreadable, waiting_envelopes, ShareKey};
+use super::{held_share, load_reader, unreadable, waiting_envelopes, Landed, ShareKey};
 use crate::core::{Core, CoreError};
 use crate::engine::{Engine, EngineError, SnapshotApplied};
 use rusqlite::params;
@@ -47,8 +54,10 @@ impl Core {
     /// share of the Stream is held from that granter, its reader was not kept,
     /// it has expired or the relay ended its grant, or the record is
     /// malformed, forged, of another Stream or of a history the replica's
-    /// disagrees with; [`EngineError::UnknownDevice`] when the share believes
-    /// no cert of the record's writer; storage failures.
+    /// disagrees with; [`EngineError::NewerBuild`] where the record, or an op
+    /// it retains, is one only a newer build reads, and nothing was joined;
+    /// [`EngineError::UnknownDevice`] when the share believes no cert of the
+    /// record's writer; storage failures.
     pub fn apply_shared_snapshot(
         &self,
         granter_identity_id: [u8; 16],
@@ -73,19 +82,24 @@ impl Core {
         if snap.stream_id() != stream_id {
             return Err(invalid("the record is of another Stream"));
         }
+        let mut left = Landed::default();
         for envelope in &snap.retained {
             match self.apply_held_envelope(&db, replica, key, &mut reader, &held, envelope, now_ms)
             {
-                Ok(_) => {}
+                Ok((_, landed)) => left.unread.extend(landed.unread),
                 // A retained op is verified on its own; one the share's reader
                 // refuses is the owner's to have sent, and leaves the record's
-                // own state to stand or fall by its signature.
-                Err(e) if super::is_refusal(&e) => tracing::warn!(
-                    ev = "core.share.snapshot_op_refused",
-                    stream_h = crate::bytes::hex_short(&stream_id),
-                    cause = %e,
-                    "an op a shared Stream's snapshot carried was refused"
-                ),
+                // own state to stand or fall by its signature, unless a newer
+                // schema wrote it.
+                Err(e) if super::is_refusal(&e) => {
+                    left.note_refused(envelope);
+                    tracing::warn!(
+                        ev = "core.share.snapshot_op_refused",
+                        stream_h = crate::bytes::hex_short(&stream_id),
+                        cause = %e,
+                        "an op a shared Stream's snapshot carried was refused"
+                    );
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -94,9 +108,18 @@ impl Core {
         // whose writer's cert came in the same record is not.
         let keys = self.share_keys(&db, key, Some(&reader))?;
         let waiting = still_coming(&db, replica, key, &keys, &snap.retained)?;
-        Ok(self
-            .engine
-            .join_shared_snapshot(replica, &keys, &snap, record, waiting)?)
+        // An op released from the queue that the record does not retain is in
+        // its state, or above its frontier.
+        left.unread
+            .retain(|envelope| snap.retained.contains(envelope));
+        Ok(self.engine.join_shared_snapshot(
+            replica,
+            &keys,
+            &snap,
+            record,
+            waiting,
+            &left.unread,
+        )?)
     }
 
     /// The relay grant the share of `stream_id` from `granter_identity_id` is

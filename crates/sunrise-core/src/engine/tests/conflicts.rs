@@ -1,10 +1,9 @@
 //! The register fold with conflict classes, the conflicts query, and the
 //! commands that settle a conflict (ADR-0065 §3–§4, PR 5).
 //!
-//! This build writes full-state ops from its commands (clarification D9),
-//! and two full-state ops never surface a conflict (D4). So the concurrent
-//! writes here are `Patch` versions naming parents, sealed the way a build
-//! that writes them will ([`emit_patch`]), and handed to the other replica.
+//! The concurrent writes here are `Patch` versions naming the parents each
+//! case needs ([`emit_patch`]), handed to the other replica. Two full-state
+//! ops never surface a conflict (D4).
 
 use super::field_merge::{emit_patch, inbox, set, shared_task, task_at, text};
 use super::*;
@@ -668,7 +667,7 @@ fn an_equal_concurrent_value_is_not_a_conflict() {
 /// reported (D4).
 #[test]
 fn a_legacy_loser_is_never_surfaced() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let task = shared_task(&mut p, draft("t"));
     set_clock(&p.ca, T0 + 1_000);
     let legacy =
@@ -705,7 +704,7 @@ fn a_legacy_loser_is_never_surfaced() {
 /// sides: a write below the floor is not a candidate (D4).
 #[test]
 fn the_floor_drops_a_register_its_op_did_not_write() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let task = shared_task(&mut p, draft("t"));
     let (a, _) = write_on(&mut p, 0, 1_000, task, &[("x_note", text("a"))]);
     set_clock(&p.cb, T0 + 2_000);
@@ -742,7 +741,7 @@ fn the_floor_drops_a_register_its_op_did_not_write() {
 /// and keep no loser at all (D4).
 #[test]
 fn legacy_only_history_reports_no_conflicts() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let task = shared_task(&mut p, draft("t"));
     let mut envs = Vec::new();
     for (who, at, title) in [(0, 1_000, "a"), (1, 2_000, "b")] {

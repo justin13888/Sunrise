@@ -98,12 +98,16 @@ extension VaultTabs {
                     session.renewSessionWhileOpen()
                 }
                 .task { await models.sync.poll(from: bridge) }
-                // The read-only state, as on the Mac (ADR-0045 §8): followed
+                // The sync warnings and the read-only state, as on the Mac
+                // (ADR-0083 §4, ADR-0045 §8). The second is followed
                 // from the change feed, shown above every tab, and handed to
                 // the edit actions it disables.
                 .task { await models.editGate.follow(bridge) }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    ReadOnlyBanner(model: models.editGate)
+                    VStack(spacing: 0) {
+                        SyncWarningBanner(presentation: models.sync.presentation)
+                        ReadOnlyBanner(model: models.editGate)
+                    }
                 }
                 .environment(\.editGate, models.editGate)
                 .task { await surfaces.reminders?.follow() }

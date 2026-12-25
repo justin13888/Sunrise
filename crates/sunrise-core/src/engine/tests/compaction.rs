@@ -660,11 +660,11 @@ fn compaction_keeps_parked_append_only_and_unsent_ops() {
     assert_eq!(
         kinds(&dbb, &INBOX),
         [
-            "task.create",
+            "task.patch",
             "focus.start",
             "unknown",
-            "task.create",
-            "task.create",
+            "task.patch",
+            "task.patch",
             "stream.digest",
             "stream.digest"
         ]
@@ -733,7 +733,7 @@ fn a_defer_is_compacted_like_any_other_task_edit() {
             .into_iter()
             .filter(|k| k != "stream.digest")
             .collect::<Vec<_>>(),
-        ["task.update"],
+        ["task.patch"],
         "only A's tip is left of its task ops"
     );
     assert_eq!(projection(&dba), before);
@@ -1006,6 +1006,39 @@ fn a_snapshot_carries_parked_ops_to_the_device_it_bootstraps() {
     // The parked op named its predecessor, which C never held; the floor
     // covers it, so nothing is left wanted.
     assert_eq!(ec.chain_integrity(&dbc).unwrap(), ChainIntegrity::default());
+}
+
+/// An op the vault parked out of a snapshot is in its log, so the floor the
+/// join raises does not cover it: the build that reads it replays it. A
+/// share's replica logs no such op and refuses the record instead
+/// (ADR-0083 §4).
+#[test]
+fn an_op_parked_out_of_a_snapshot_replays_below_the_floor() {
+    let c = clock();
+    let mut r = replicas(3, &c);
+    let (ec, mut dbc) = r.pop().unwrap();
+    let (eb, mut dbb) = r.pop().unwrap();
+    let (ea, mut dba) = r.pop().unwrap();
+    let written = ["one", "two"].map(|title| new_task(&ea, &mut dba, title));
+    {
+        let _older = crate::inner_op::older_build::without("Patch");
+        relay(&dba, &eb, &mut dbb);
+        let record = eb.write_stream_snapshot(&mut dbb, &INBOX).unwrap().unwrap();
+        ec.apply_snapshot(&mut dbc, &record).unwrap();
+    }
+    assert_eq!(super::parked_rows(&dbc).len(), 2);
+    assert_eq!(cursor(&dbc, &INBOX, &ea.keychain.device_id()), 2);
+    assert!(super::live_task_ids(&dbc).is_empty());
+
+    dbc.conn()
+        .execute("UPDATE parked_ops SET parked_under_doc_schema_v = 0", [])
+        .unwrap();
+    ec.replay_parked_ops(&mut dbc);
+    assert!(super::parked_rows(&dbc).is_empty());
+    assert_eq!(
+        super::live_task_ids(&dbc),
+        written.iter().map(|t| *t.bytes()).collect()
+    );
 }
 
 /// A record sealed under a key this replica does not hold is reported, not

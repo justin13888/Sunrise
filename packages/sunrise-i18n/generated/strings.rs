@@ -4443,6 +4443,24 @@ pub mod sync {
         out
     }
 
+    /// sync: update Sunrise to receive changes to {stream}, which a newer version wrote
+    #[must_use]
+    pub fn needs_update(stream: &str) -> String {
+        let mut out = String::new();
+        out.push_str("sync: update Sunrise to receive changes to ");
+        out.push_str(stream);
+        out.push_str(", which a newer version wrote");
+        out
+    }
+
+    /// your account's records
+    #[must_use]
+    pub fn account_records() -> String {
+        let mut out = String::new();
+        out.push_str("your account's records");
+        out
+    }
+
     /// sync: {reason}; retrying in {seconds, plural, one {#s} other {#s}}
     #[must_use]
     pub fn retrying(reason: &str, seconds: i64) -> String {

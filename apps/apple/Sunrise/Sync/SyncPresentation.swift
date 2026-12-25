@@ -20,10 +20,14 @@ struct SyncPresentation: Equatable {
     let tone: Tone
     /// Whether this device is known to be missing data it cannot recover.
     ///
-    /// True for `Degraded` and nothing else. Being offline is not this: an
+    /// True for `Degraded`, unless updating Sunrise fills every gap it stands
+    /// for, and for nothing else. Being offline is not this: an
     /// offline vault is complete as far as it knows and catches up on
     /// reconnect. Degraded has already been told it will not.
     let isKnownIncomplete: Bool
+    /// What updating Sunrise would bring, naming the streams, or `nil` when
+    /// nothing waits for an update (ADR-0083 §4).
+    let updateDetail: String?
 
     enum Tone: Equatable {
         /// Everything through.
@@ -47,15 +51,53 @@ struct SyncPresentation: Equatable {
         )
     }
 
-    init(label: String, detail: String?, symbol: String, tone: Tone, isKnownIncomplete: Bool) {
+    init(
+        label: String,
+        detail: String?,
+        symbol: String,
+        tone: Tone,
+        isKnownIncomplete: Bool,
+        updateDetail: String? = nil
+    ) {
         self.label = label
         self.detail = detail
         self.symbol = symbol
         self.tone = tone
         self.isKnownIncomplete = isKnownIncomplete
+        self.updateDetail = updateDetail
     }
 
+    /// The badge for the connection, or "Update Sunrise" where a connected
+    /// vault misses nothing but what an update brings.
     init(_ snapshot: SyncSnapshot) {
+        let base = SyncPresentation(connection: snapshot)
+        guard !snapshot.needsUpdate.isEmpty else {
+            self = base
+            return
+        }
+        let streams = snapshot.needsUpdate.map(Self.name(of:))
+        let update = L10n.Sync.updateNeededDetail(
+            streams: streams.formatted(.list(type: .and))
+        )
+        let onlyUpdates = snapshot.state == .live
+            || (snapshot.state == .degraded && !snapshot.otherGaps)
+        self.init(
+            label: onlyUpdates ? L10n.Sync.updateNeeded : base.label,
+            detail: onlyUpdates ? update : base.detail,
+            symbol: onlyUpdates ? "arrow.down.circle" : base.symbol,
+            tone: onlyUpdates ? .alert : base.tone,
+            isKnownIncomplete: onlyUpdates ? false : base.isKnownIncomplete,
+            updateDetail: update
+        )
+    }
+
+    /// What to call a stream that needs an update.
+    private static func name(of stream: StreamNeedsUpdate) -> String {
+        if let name = stream.name { return name }
+        return stream.isAccountRecords ? L10n.Sync.accountRecords : L10n.Sync.unnamedStream
+    }
+
+    private init(connection snapshot: SyncSnapshot) {
         let pending = snapshot.outboxPending
         switch snapshot.state {
         case .live:

@@ -34,6 +34,7 @@ pub mod gaps;
 pub mod model;
 pub mod projection;
 mod replica;
+mod snapshot;
 mod step;
 pub mod violation;
 
@@ -56,6 +57,7 @@ use self::model::Model;
 use self::projection::project;
 pub use self::replica::Applied;
 use self::replica::{Closed, HeadReplica, Replica};
+pub use self::snapshot::snapshot_crossing;
 pub use self::step::{Mode, Side, Step};
 use self::violation::{Classified, Violation, Who};
 
@@ -100,7 +102,6 @@ impl Report {
 
 struct Run {
     a: Box<dyn Replica>,
-    a_is_baseline: bool,
     /// The vault root A is reopened under at the upgrade.
     root: [u8; 32],
     b: HeadReplica,
@@ -161,7 +162,7 @@ pub async fn run_with_stamp_lead(mode: &Mode, steps: &[Step], lead_ms: u64) -> R
         // this point can run, and this is the whole report.
         Err((baseline_ref, refusal)) => {
             relay.abort();
-            let violations = Model::default().classify(baseline_ref.as_deref(), vec![refusal]);
+            let violations = gaps::classify(baseline_ref.as_deref(), vec![refusal]);
             return Report {
                 baseline: baseline_ref,
                 violations,
@@ -173,7 +174,6 @@ pub async fn run_with_stamp_lead(mode: &Mode, steps: &[Step], lead_ms: u64) -> R
 
     let mut run = Run {
         a,
-        a_is_baseline: baseline_ref.is_some(),
         root,
         b: HeadReplica(b),
         devices: [device_a, device_b, c.device_id()],
@@ -200,7 +200,6 @@ pub async fn run_with_stamp_lead(mode: &Mode, steps: &[Step], lead_ms: u64) -> R
         a,
         b,
         c,
-        model,
         violations,
         ..
     } = run;
@@ -209,7 +208,7 @@ pub async fn run_with_stamp_lead(mode: &Mode, steps: &[Step], lead_ms: u64) -> R
     c.shutdown().await;
     relay.abort();
 
-    let violations = model.classify(baseline_ref.as_deref(), violations);
+    let violations = gaps::classify(baseline_ref.as_deref(), violations);
     Report {
         baseline: baseline_ref,
         violations,
@@ -348,25 +347,18 @@ impl Run {
     /// Wait for a synced three-device account. A baseline that never gets
     /// there has stopped syncing before the scenario began.
     ///
-    /// Each `HEAD` side also waits for the `DeviceFeatures` of every other
-    /// `HEAD` device, so its first write already knows which write mode the
-    /// vault is in (ADR-0065 §7): `Patch` in a `HEAD`-only run, where every
-    /// device advertises `core.field_ops`, and full-state against a baseline,
-    /// which never advertises it.
+    /// Each side also waits until it holds the `DeviceFeatures` of every other
+    /// device, so the vault requires `core.field_ops` before the scenario's
+    /// first write and every write in it is a `Patch`, on both builds.
     async fn setup(&mut self) -> bool {
         let deadline = tokio::time::Instant::now() + SETUP_TIMEOUT;
         let others_of_a = [self.devices[1], self.devices[2]];
         let others_of_b = [self.devices[0], self.devices[2]];
-        let head_others_of_b: Vec<[u8; 16]> = if self.a_is_baseline {
-            vec![self.devices[2]]
-        } else {
-            others_of_b.to_vec()
-        };
         loop {
             let a_ok =
                 self.a.knows(&others_of_a).await && self.a.holds_field_ops_of(&others_of_a).await;
-            let b_ok = self.b.knows(&others_of_b).await
-                && self.b.holds_field_ops_of(&head_others_of_b).await;
+            let b_ok =
+                self.b.knows(&others_of_b).await && self.b.holds_field_ops_of(&others_of_b).await;
             let c_ok = matches!(HeadReplica(Arc::clone(&self.c)).status().await, Ok((_, 0)));
             if a_ok && b_ok && c_ok && self.pending_zero().await {
                 // From here on C is the newer build, whose ops only the
@@ -425,11 +417,10 @@ impl Run {
         }
         // The `HEAD` cores share this process's log, so a corruption there is
         // attributed to `HEAD` as a whole, which `Who::B` stands for.
-        let head = take_head_events();
-        if head.iter().any(LoggedEvent::is_unparkable_kind_published) {
-            self.model.published_unparkable_kind();
-        }
-        for e in head.into_iter().filter(LoggedEvent::is_corrupt_op) {
+        for e in take_head_events()
+            .into_iter()
+            .filter(LoggedEvent::is_corrupt_op)
+        {
             self.violations.push(Violation::LoggedCorruption {
                 who: Who::B,
                 message: e.message,
@@ -452,7 +443,6 @@ impl Run {
         };
         if let Some(core) = &upgraded {
             self.a = Box::new(HeadReplica(Arc::clone(core)));
-            self.a_is_baseline = false;
             self.settle().await;
         }
 

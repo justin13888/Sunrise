@@ -175,7 +175,7 @@ fn a_devices_own_versions_are_ordered() {
 /// is ordered only after its own device's earlier versions (ADR-0065 §2).
 #[test]
 fn versions_without_parents_from_two_devices_are_concurrent() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let task = shared_task(
         &mut p,
         TaskDraft {
@@ -421,7 +421,7 @@ fn heads_are_the_maximal_versions() {
 /// The version row records what the op said about itself.
 #[test]
 fn a_version_records_its_kind_origin_create_parents_and_fields() {
-    let mut p = pair();
+    let mut p = full_state_pair();
     let task = shared_task(
         &mut p,
         TaskDraft {
@@ -521,7 +521,7 @@ fn open_rebuilds_once_per_fold_version() {
 fn a_failed_rebuild_at_open_is_tried_again() {
     let e = engine();
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let task = new_task(&e, &mut db, "kept");
     let env = create_env_for(&db, task.bytes());
     db.conn()

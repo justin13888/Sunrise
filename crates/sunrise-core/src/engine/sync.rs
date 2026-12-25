@@ -19,7 +19,7 @@ use super::identity::{SiblingRank, MAX_ROSTER_ENTRIES};
 use super::lww::{remap_legacy_inbox, LwwStamp};
 use super::merge::{check_patch, to_sql, PatchProblem};
 use super::oplog::{record_envelope_recipient, remote_op_id, upsert_sync_cursor};
-use super::park::{diagnostic_kind, schema_fp_mismatch};
+use super::park::{diagnostic_kind, newer_schema, schema_fp_mismatch, LearnedKeys};
 use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::hex_short;
 use crate::commands::CommandResult;
@@ -254,7 +254,11 @@ impl Engine {
     ///    opened, so it is a newer build's family, and `Engine::park_op` keeps
     ///    it in `ops` and `parked_ops`, counts it toward the cursor, and
     ///    returns `Ok(vec![])`. [`Self::replay_parked_ops`] applies it once a
-    ///    build that knows the kind opens the vault.
+    ///    build that knows the kind opens the vault. So is an op written at a
+    ///    newer `doc_schema_v` whose payload this build cannot read, a control
+    ///    op it refuses for what it holds included, with reason
+    ///    `newer_schema` (ADR-0083 §3); one of this build's own schema or an
+    ///    older one is refused.
     /// 5. Clock gate: the envelope's `hlc` is observed into this device's HLC.
     ///    A reading beyond `MAX_DRIFT_MS` in the future is refused outright —
     ///    see [`sunrise_cbor::hlc`].
@@ -448,19 +452,27 @@ impl Engine {
                 )?;
                 return Ok(Vec::new());
             }
+            Err(_) if newer_schema(&env) => {
+                return self.park_unread(db, envelope_bytes, &env, &inner_cbor)
+            }
             Err(e) => return Err(EngineError::RemoteOpInvalid(format!("inner op: {e}"))),
         };
         remap_legacy_inbox(&mut inner);
         //    A `Patch` is checked against the registry before anything is
         //    written. One that uses a field-op kind this build cannot merge is
-        //    parked whole, never applied in part (ADR-0044 §8); one that is
-        //    malformed or ill-typed is refused like any other damaged op.
+        //    parked whole, never applied in part (ADR-0044 §8). One that is
+        //    malformed or ill-typed is refused like any other damaged op,
+        //    unless a newer schema wrote it: what is ill-typed here may be
+        //    what that schema means.
         if let InnerOp::Patch(p) = &inner {
             match check_patch(p) {
                 Ok(_) => {}
                 Err(PatchProblem::Park(kind)) => {
                     self.park_op(db, envelope_bytes, &env, &kind, DOC_SCHEMA_V)?;
                     return Ok(Vec::new());
+                }
+                Err(PatchProblem::Invalid(_)) if newer_schema(&env) => {
+                    return self.park_unread(db, envelope_bytes, &env, &inner_cbor);
                 }
                 Err(PatchProblem::Invalid(why)) => {
                     return Err(EngineError::RemoteOpInvalid(format!("patch: {why}")));
@@ -494,9 +506,12 @@ impl Engine {
         let target_kind = inner.target_kind();
 
         let mut applied = false;
-        let mut absorbed: Vec<([u8; 16], u32)> = Vec::new();
+        let mut absorbed: LearnedKeys = Vec::new();
         let mut folded: Vec<Folded> = Vec::new();
-        db.with_tx(|tx| -> rusqlite::Result<()> {
+        // A control op of a newer schema that this build refuses for what it
+        // holds. The transaction rolls back, and the op is parked instead.
+        let mut unread = false;
+        let committed = db.with_tx(|tx| -> rusqlite::Result<()> {
             // e0. A position a compaction floor covers is an op this replica
             //     folded and deleted: a duplicate, not a new op (ADR-0059). A
             //     different op at the floor itself is kept as fork evidence.
@@ -566,8 +581,14 @@ impl Engine {
                 //     state. They have no row and no LWW contest; routing one
                 //     into `materialize_remote` would file it under `tasks`,
                 //     because that function's kind table ends in a `_ =>` arm.
-                absorbed =
-                    self.apply_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)?;
+                match self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)? {
+                    Some(learned) => absorbed = learned,
+                    None if newer_schema(&env) => {
+                        unread = true;
+                        return Err(rusqlite::Error::InvalidQuery);
+                    }
+                    None => {}
+                }
             } else {
                 // f. Merge the op into its entity's field state, or write its
                 //    append-only record. A member of a group is held until
@@ -587,7 +608,11 @@ impl Engine {
             // g. Advance the sync cursor to the end of the contiguous prefix.
             upsert_sync_cursor(tx, &env.stream_id, &env.device_id, now_ms)?;
             Ok(())
-        })?;
+        });
+        if unread {
+            return self.park_unread(db, envelope_bytes, &env, &inner_cbor);
+        }
+        committed?;
 
         if !applied {
             return Ok(Vec::new());
@@ -612,6 +637,26 @@ impl Engine {
             events.extend(self.drain_deferred(db, &stream_id, epoch)?);
         }
         Ok(events)
+    }
+
+    /// Park `env`, an op of a newer schema this build cannot read (ADR-0083
+    /// §3). It produces no event.
+    fn park_unread(
+        &self,
+        db: &mut Db,
+        envelope_bytes: &[u8],
+        env: &sunrise_crypto::OpEnvelope,
+        inner_cbor: &[u8],
+    ) -> Result<Vec<DomainEvent>, EngineError> {
+        self.park_op_as(
+            db,
+            envelope_bytes,
+            env,
+            ParkReason::NewerSchema,
+            &diagnostic_kind(inner_cbor),
+            DOC_SCHEMA_V,
+        )?;
+        Ok(Vec::new())
     }
 
     /// Recover the signing key for an op from a device this vault has never
@@ -680,8 +725,30 @@ impl Engine {
         Err(EngineError::UnknownDevice)
     }
 
+    /// [`Self::try_control_op`], for a caller that does nothing about a
+    /// refusal.
+    pub(super) fn apply_control_op(
+        &self,
+        tx: &Transaction<'_>,
+        inner: &InnerOp,
+        sender: &[u8; 16],
+        hlc: Hlc,
+        now_ms: u64,
+        meta_epoch: u32,
+    ) -> rusqlite::Result<LearnedKeys> {
+        Ok(self
+            .try_control_op(tx, inner, sender, hlc, now_ms, meta_epoch)?
+            .unwrap_or_default())
+    }
+
     /// Apply one control op. Returns the `(stream_id, epoch)` pairs whose keys
-    /// this device newly learned, so the caller can drain their parked ops.
+    /// this device newly learned, so the caller can drain their parked ops, or
+    /// `None` where this build refused the op for what its payload holds: a
+    /// cert that does not decode, a key envelope that does not open. A newer
+    /// schema may mean something by it that this build does not know, so the
+    /// receive path parks such an op of one (ADR-0083 §3). A refusal for who
+    /// sent the op, or for the place it ranks at, is not one: no update
+    /// changes it.
     ///
     /// `meta_epoch` is the vault-meta epoch the op was **sealed under** —
     /// `env.epoch` on the receive side. Only the `IdentityTransition` arm reads
@@ -695,7 +762,7 @@ impl Engine {
         clippy::too_many_lines,
         reason = "one arm per control op kind; the length is the number of kinds"
     )]
-    pub(super) fn apply_control_op(
+    pub(super) fn try_control_op(
         &self,
         tx: &Transaction<'_>,
         inner: &InnerOp,
@@ -703,7 +770,7 @@ impl Engine {
         hlc: Hlc,
         now_ms: u64,
         meta_epoch: u32,
-    ) -> rusqlite::Result<Vec<([u8; 16], u32)>> {
+    ) -> rusqlite::Result<Option<LearnedKeys>> {
         match inner {
             InnerOp::KeyEnvelope(p) => {
                 // The epoch bound runs first, ahead of the recipient match,
@@ -735,7 +802,7 @@ impl Engine {
                         live_epoch = live,
                         "a key envelope names an epoch too far above this vault's own"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 }
                 let recipient = match p.recipient {
                     Recipient::Device(id) if id == self.keychain.device_id() => {
@@ -829,10 +896,10 @@ impl Engine {
                                 "a read-bounded device claimed to have sealed this epoch \
                                  to another device; the claim is not recorded"
                             );
-                            return Ok(Vec::new());
+                            return Ok(Some(Vec::new()));
                         }
                         record_envelope_recipient(tx, &p.stream_id, p.epoch, &other, now_ms)?;
-                        return Ok(Vec::new());
+                        return Ok(Some(Vec::new()));
                     }
                 };
                 let Ok(key) = self.keychain.open_key_envelope(
@@ -841,14 +908,16 @@ impl Engine {
                     p.epoch,
                     &p.hpke_ciphertext,
                 ) else {
-                    return Ok(Vec::new());
+                    // The identity's copy is not for a device that does not
+                    // hold `ID_D_priv`; its own copy is for it.
+                    return Ok(matches!(p.recipient, Recipient::Identity(_)).then(Vec::new));
                 };
                 // The `key_id` is a routing hint, so it is re-derived from the
                 // opened key rather than trusted. A mismatch means the sender
                 // is confused or hostile; either way the key itself is what
                 // opens ops, and it is filed under its real id.
                 if stream_key_id(&key) != p.key_id {
-                    return Ok(Vec::new());
+                    return Ok(None);
                 }
                 let learned = self.keychain.absorb_stream_key(
                     tx,
@@ -891,25 +960,27 @@ impl Engine {
                 if learned {
                     self.backfill_share_grants(tx, &p.stream_id, now_ms)?;
                 }
-                Ok(if learned {
+                Ok(Some(if learned {
                     vec![(p.stream_id, p.epoch)]
                 } else {
                     Vec::new()
-                })
+                }))
             }
-            InnerOp::DeviceRevoke(p) => self.apply_device_revoke(tx, p, sender, hlc, now_ms),
-            InnerOp::DeviceRevokeByIdentity(p) => {
-                self.apply_device_revoke(tx, p, sender, hlc, now_ms)
-            }
-            InnerOp::DeviceRevokeWithdraw(p) => {
-                self.apply_device_revoke_withdraw(tx, p, sender, hlc, now_ms)
-            }
-            InnerOp::DeviceRevokeWithdrawByIdentity(p) => {
-                self.apply_device_revoke_withdraw(tx, p, sender, hlc, now_ms)
-            }
+            InnerOp::DeviceRevoke(p) => self
+                .apply_device_revoke(tx, p, sender, hlc, now_ms)
+                .map(Some),
+            InnerOp::DeviceRevokeByIdentity(p) => self
+                .apply_device_revoke(tx, p, sender, hlc, now_ms)
+                .map(Some),
+            InnerOp::DeviceRevokeWithdraw(p) => self
+                .apply_device_revoke_withdraw(tx, p, sender, hlc, now_ms)
+                .map(Some),
+            InnerOp::DeviceRevokeWithdrawByIdentity(p) => self
+                .apply_device_revoke_withdraw(tx, p, sender, hlc, now_ms)
+                .map(Some),
             InnerOp::DeviceReadBound(p) => {
                 self.apply_device_read_bound(tx, p, sender, hlc, now_ms)?;
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             // The feature folds (ADR-0045 §7). Neither refuses: a malformed id
             // is skipped and logged, and the rest of the op still counts.
@@ -924,7 +995,7 @@ impl Engine {
                 if !was && self.vault_requires(tx, READ_BOUND_FEATURE)? {
                     self.refold_device_revocations(tx)?;
                 }
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             InnerOp::DeviceFeatures(p) => {
                 Self::apply_device_features(tx, p, sender, hlc, now_ms)?;
@@ -933,20 +1004,20 @@ impl Engine {
                 {
                     self.refold_device_revocations(tx)?;
                 }
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             // Kept as it came; the share fold decides what it counts for.
             InnerOp::ShareGrant(p) => {
                 self.apply_share_grant(tx, p, sender, now_ms)?;
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             InnerOp::ShareRevoke(_) | InnerOp::ShareDecline(_) => {
                 self.apply_share_end(tx, sender)?;
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             InnerOp::ShareResealRequest(p) => {
                 self.apply_share_reseal_request(tx, p, sender, now_ms)?;
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             InnerOp::DeviceCertPublish(cert_cbor) => {
                 // Verified in `self_authenticating_signer` before we ever got
@@ -970,7 +1041,7 @@ impl Engine {
                         sender_h = hex_short(sender),
                         "a published device cert did not decode"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 };
                 // A cert is published by the device it names, and by no one
                 // else. Without this, any member could rebind a sibling's
@@ -988,7 +1059,7 @@ impl Engine {
                         subject_h = hex_short(&cert.body.device_id),
                         "a device published a cert naming another device"
                     );
-                    return Ok(Vec::new());
+                    return Ok(Some(Vec::new()));
                 }
                 // Which identity on the chain issued it — the head, a
                 // superseded one, or none. `None` is the only rejection; a
@@ -1009,7 +1080,7 @@ impl Engine {
                         "a published device cert verifies under no identity on this \
                          account's chain"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 };
                 if issuer != head.identity_id {
                     // Disclosed and not gated, exactly like the readmission
@@ -1061,7 +1132,7 @@ impl Engine {
                             "a published device cert carries a different D_D_pub \
                              than the one this vault already holds for that device"
                         );
-                        return Ok(Vec::new());
+                        return Ok(None);
                     }
                 }
                 // A device id nobody has seen before, appearing in an
@@ -1217,7 +1288,7 @@ impl Engine {
                         "could not seal held stream keys to a newly certified device"
                     );
                 }
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             InnerOp::IdentityTransition(p) => {
                 // Every rejection below is logged and dropped, never returned,
@@ -1243,7 +1314,7 @@ impl Engine {
                         "an identity transition names an id that is not the derivation \
                          of its own successor key"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 }
                 // The digests are **recomputed**, not read: they are in the
                 // signed body and the body is not on the wire, so computing
@@ -1268,7 +1339,7 @@ impl Engine {
                         sender_h = hex_short(sender),
                         "an identity transition names more devices than an account may hold"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 }
                 let certs: Vec<&[u8]> = p.roster.iter().map(|e| e.cert.as_slice()).collect();
                 let Ok(roster_digest) = roster_digest(&certs) else {
@@ -1279,7 +1350,7 @@ impl Engine {
                         "an identity transition's roster does not decode, or names a \
                          device twice"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 };
                 let shares: Vec<([u8; 16], &[u8])> = p
                     .device_shares
@@ -1296,7 +1367,7 @@ impl Engine {
                         "an identity transition's shares are the wrong width or name a \
                          device twice"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 };
                 // Every roster cert must verify under the **successor**. This
                 // is what makes the roster a statement by the identity being
@@ -1316,7 +1387,7 @@ impl Engine {
                         "an identity transition's roster holds a cert not issued by its \
                          own successor identity"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 }
 
                 // The **successor** signature, checked here rather than left
@@ -1359,7 +1430,7 @@ impl Engine {
                         sender_h = hex_short(sender),
                         "an identity transition is not signed by the successor it names"
                     );
-                    return Ok(Vec::new());
+                    return Ok(None);
                 }
 
                 // `prev_sig`, **when this replica can already check it**.
@@ -1420,7 +1491,7 @@ impl Engine {
                             "an identity transition is not signed by the predecessor it names, \
                              which this replica has already established"
                         );
-                        return Ok(Vec::new());
+                        return Ok(None);
                     }
                     // Sweep before counting, not after. A predecessor
                     // established between two deliveries can be holding rows
@@ -1449,11 +1520,11 @@ impl Engine {
                         "an identity already has as many recorded successors as the fold \
                          will verify, and every one of them outranks this transition"
                     );
-                    return Ok(Vec::new());
+                    return Ok(Some(Vec::new()));
                 }
 
                 let Ok(payload) = encode_inner_op(inner) else {
-                    return Ok(Vec::new());
+                    return Ok(Some(Vec::new()));
                 };
                 // `INSERT OR IGNORE`, keyed on `to_identity_id`: re-delivery of
                 // the same transition is a no-op, and two transitions cannot
@@ -1543,13 +1614,13 @@ impl Engine {
                 if self.current_identity(tx)?.identity_id == p.to_identity_id {
                     Self::apply_roster(tx, &p.roster, &p.to_identity_id)?;
                 }
-                Ok(Vec::new())
+                Ok(Some(Vec::new()))
             }
             // Among the rest, `StreamWriterCert` and `StreamShareGrant`: a
             // shared Stream's copies for its recipients (ADR-0076). The
             // account's own replicas know their devices and grants from the
             // vault-meta log, and store nothing from either.
-            _ => Ok(Vec::new()),
+            _ => Ok(Some(Vec::new())),
         }
     }
 

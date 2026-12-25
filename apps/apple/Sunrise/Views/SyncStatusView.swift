@@ -28,32 +28,45 @@ struct SyncStatusView: View {
     }
 }
 
-/// The banner an incomplete vault gets, on top of the badge.
+/// The banners an incomplete vault gets, on top of the badge: one for changes
+/// that will not arrive, one naming the streams an update of Sunrise brings.
 ///
-/// A badge alone is not enough for `Degraded`: the user has to be told that
-/// edits exist which this Mac will not receive, and a tooltip is not telling
-/// them.
+/// A badge alone is not enough for either: the user has to be told that edits
+/// exist which this device does not have, and a tooltip is not telling them.
 struct SyncWarningBanner: View {
     let presentation: SyncPresentation
 
     var body: some View {
         if presentation.isKnownIncomplete {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: presentation.symbol)
-                    .foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(presentation.label).font(.headline)
-                    if let detail = presentation.detail {
-                        Text(detail).font(.callout).foregroundStyle(.muted)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(12)
-            .background(.orange.opacity(0.12), in: .rect(cornerRadius: 8))
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            banner(
+                symbol: presentation.symbol,
+                title: presentation.label,
+                detail: presentation.detail
+            )
         }
+        if let update = presentation.updateDetail {
+            banner(symbol: "arrow.down.circle", title: L10n.Sync.updateNeeded, detail: update)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("sync-update-banner")
+        }
+    }
+
+    private func banner(symbol: String, title: String, detail: String?) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                if let detail {
+                    Text(detail).font(.callout).foregroundStyle(.muted)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(.orange.opacity(0.12), in: .rect(cornerRadius: 8))
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 }
 

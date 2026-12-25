@@ -33,7 +33,7 @@ use sunrise_core::{Clock, Command, Core, SystemClock};
 use sunrise_domain::{TaskDraft, TaskPatch};
 use sunrise_e2e::{
     assert_task_converged, canonical_task_by_id, open_paired_core, open_synced_core, spawn_relay,
-    wait_field_ops, wait_live, wait_pending_zero, wait_task_converges, wait_tasks_converge,
+    wait_live, wait_pending_zero, wait_task_converges, wait_tasks_converge,
 };
 use sunrise_id::EntityRef;
 
@@ -115,10 +115,7 @@ async fn a_delete_replicates_as_a_tombstone() {
 ///
 /// Both replicas converge, and the delete wins whichever op the clocks order
 /// last: `deleted` is a tombstone register (ADR-0065 §3). The rename is kept
-/// inside the tombstone, and a restore brings the task back with it. Under the
-/// entity-level LWW of the full-state ops this build writes into a vault an
-/// older device shares (clarification D9), the later op's whole state would
-/// win instead.
+/// inside the tombstone, and a restore brings the task back with it.
 ///
 /// # Why this shape, and what it used to catch
 ///
@@ -161,7 +158,6 @@ async fn concurrent_delete_and_update_converge() {
     wait_live(&a, TIMEOUT).await;
     wait_live(&b, TIMEOUT).await;
 
-    wait_field_ops(&[&a, &b], TIMEOUT).await;
     let contested = create_task(&a, "contested").await;
     wait_tasks_converge(&a, &b, 1, TIMEOUT).await;
 

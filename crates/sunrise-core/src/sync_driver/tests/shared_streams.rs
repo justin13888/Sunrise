@@ -794,3 +794,54 @@ async fn a_share_with_the_id_of_an_own_stream_is_left_out() {
     assert!(set.shares.is_empty(), "the share is left out");
     assert_eq!(names(&set.own, s).map(|e| e.grant), Some(None));
 }
+
+/// ADR-0083 §4: a shared Stream whose owner's record a newer build wrote is
+/// named in the status, with its name and who shares it, and leaves the
+/// account's own sync state as it was.
+#[tokio::test]
+async fn a_shared_stream_from_a_newer_build_is_named_and_latches_nothing() {
+    use crate::snapshot_sync::{recover_gaps, GapRecovery};
+    use ciborium::value::Value;
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = owner(da.path()).await;
+    let recipient = open_arc(db.path()).await;
+    let (s, _) = shared_stream(&owner, &recipient, "Garden", GRANT_A).await;
+    let record = owner_record(&owner, s);
+    let newer = owner.resealed_snapshot(&record, |top| {
+        for (k, v) in top.iter_mut() {
+            if k.as_text() == Some("v") {
+                *v = Value::Integer(99.into());
+            }
+        }
+    });
+    let relay: Relay = Arc::default();
+    relay.lock().snapshots.insert(s, newer);
+    let shared = recipient.sync_shared();
+    shared.set_granted([(s, owner.identity_id())]);
+    recover_gaps(
+        &recipient,
+        shared,
+        &mut grant_transport(&relay),
+        &mut vec![s],
+        &mut GapRecovery::default(),
+        &mut Vec::new(),
+        &mut HashSet::new(),
+    )
+    .await;
+    let crate::QueryResult::SyncStatus(status) =
+        recipient.query(crate::Query::SyncStatus).await.unwrap()
+    else {
+        panic!("a sync status");
+    };
+    assert_eq!(
+        status.needs_update,
+        [crate::StreamNeedsUpdate {
+            stream_id: s,
+            granter_identity_id: Some(owner.identity_id()),
+            name: Some("Garden".into()),
+        }]
+    );
+    assert_ne!(status.state, SyncState::Degraded);
+    assert!(!status.other_gaps);
+    assert!(titles(&recipient, &owner, s).is_empty());
+}

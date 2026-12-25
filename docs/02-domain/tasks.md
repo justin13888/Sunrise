@@ -329,17 +329,10 @@ shape, and each gap is tracked:
   out a lapsed routine occurrence, and a next-free-slot defer is the next
   planner day until the planner
   ([#343](https://github.com/justin13888/Sunrise/issues/343)) lands.
-- A legacy vault merges the whole Task as one full-state LWW unit, so
-  `contexts`, `blocked_by` and `deferred_count` lose concurrent edits there; a
-  `core.field_ops` vault merges per field, as §Merge mapping says.
 - Undo of a delete is `Command::Restore`, a later write of `deleted = false`
-  (`crates/sunrise-client-core/src/undo/inverse.rs`, ADR-0065 §3). In a vault that
-  requires `core.field_ops` it is a `Patch` of `deleted` naming every head;
-  in one still in legacy mode, a full-state op of the task as it projects, so
-  it also settles every other field on this device's values (ADR-0065 D11).
-- `sort_order` is written by a `Patch` of `sort_order` alone, or, in a vault
-  still in legacy mode, by a full-state `task.update` like every other task
-  edit there (ADR-0065 §7, D9). It is one quiet register, so concurrent moves
+  (`crates/sunrise-client-core/src/undo/inverse.rs`, ADR-0065 §3). It is a
+  `Patch` of `deleted` naming every head.
+- `sort_order` is written by a `Patch` of `sort_order` alone. It is one quiet register, so concurrent moves
   of different tasks both survive and concurrent moves of one task converge
   on one key. A build before
   `DOC_SCHEMA_V` 16 keeps the key as an unknown field and writes it back, so

@@ -1355,18 +1355,17 @@ async fn identity_persists_and_outbox_hydrates_across_reopen() {
         pending_before_close = core.sync_pending().unwrap();
         device_id_first = match core.query(Query::SyncStatus).await.unwrap() {
             QueryResult::SyncStatus(s) => {
-                // Two more: the task, and the `VaultRequires` of
-                // `core.field_ops` its write makes first, as the vault's
-                // first entity write with no device lacking the feature
-                // (ADR-0065 §7). No key envelope: the Inbox's key is minted
+                // One more: the task. The `VaultRequires` of
+                // `core.field_ops` was queued at open (ADR-0065 §7).
+                // No key envelope: the Inbox's key is minted
                 // at open along with the vault-meta one, so the first task
                 // in it finds a key already there. It was one more while the
                 // Inbox epoch was minted lazily by whatever first wrote to
                 // that stream.
                 assert_eq!(
                     u64::from(s.outbox_pending),
-                    announced + 2,
-                    "only the task and the vault's requirement are newly pending"
+                    announced + 1,
+                    "only the task is newly pending"
                 );
                 // Read the device id straight from the vault for comparison.
                 let db = core.db.lock();
@@ -1536,10 +1535,10 @@ async fn both_observer_channels_deliver_to_their_subscribers() {
         core.sync_pending().unwrap(),
         "the query path reads outbox depth from the database"
     );
-    // Two rows: the task, and the vault's requirement of `core.field_ops`
-    // that its write, the vault's first, makes (ADR-0065 §7).
+    // One row: the task. The vault's requirement of `core.field_ops` was
+    // queued at open (ADR-0065 §7).
     assert_eq!(
-        u64::from(snapshot.outbox_pending) + 2,
+        u64::from(snapshot.outbox_pending) + 1,
         u64::from(from_query.outbox_pending),
         "and the broadcast snapshot is behind it by the one submit, because \
          nothing off the driver path republishes the depth"

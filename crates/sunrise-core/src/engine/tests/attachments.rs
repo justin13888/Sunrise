@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn an_attached_file_round_trips_with_its_key() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let task = new_task(&e, &mut db, "File the expenses");
     let res = e
@@ -101,7 +101,7 @@ fn an_invalid_draft_is_rejected_before_any_op_is_written() {
 #[test]
 fn detaching_tombstones_the_metadata_and_hides_it_from_the_task() {
     let mut db = db();
-    legacy_peer(&db);
+    write_full_state(&db);
     let e = engine();
     let task = new_task(&e, &mut db, "File the expenses");
     let att = e
@@ -129,9 +129,9 @@ fn an_attachment_delete_that_overtakes_its_create_still_lands_as_a_tombstone() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb);
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let task = new_task(&ea, &mut dba, "File the expenses");
@@ -238,9 +238,9 @@ fn an_attachment_op_that_overtakes_its_task_still_materializes() {
     let ea = engine_seeded(ROOT, [1u8; 32], clock_a);
     let eb = engine_seeded(ROOT, [2u8; 32], clock_b);
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let task = new_task(&ea, &mut dba, "File the expenses");

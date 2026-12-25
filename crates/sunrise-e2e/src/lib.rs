@@ -42,6 +42,5 @@ pub use relay::{
     spawn_relay_with, toxic_ws_factory, ws_factory, UploadRefusal,
 };
 pub use wait::{
-    wait_field_ops, wait_live, wait_pending_zero, wait_streams_converge, wait_task_converges,
-    wait_tasks_converge,
+    wait_live, wait_pending_zero, wait_streams_converge, wait_task_converges, wait_tasks_converge,
 };

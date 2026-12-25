@@ -14,8 +14,8 @@ status: accepted
 > [ADR-0003](../11-adr/0003-crdt-loro-vs-automerge.md) as history.
 >
 > **Status: accepted, and in effect.** The merge is built, and every command
-> writes `Patch` once a vault requires `core.field_ops`
-> ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) §7, which closed
+> writes `Patch` ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) §7
+> and [ADR-0083](../11-adr/0083-one-write-format.md) §1, which closed
 > [#319](https://github.com/justin13888/Sunrise/issues/319) and
 > [#447](https://github.com/justin13888/Sunrise/issues/447)).
 >
@@ -26,9 +26,8 @@ status: accepted
 > 8, with `parents` and `group` from 14) and the full-state ops every earlier
 > build wrote. Every field type in the table below is implemented for Task,
 > Stream, Context, Routine, Block and Attachment. A command writes the `Patch`
-> of the fields it changed in a vault that requires `core.field_ops`
-> (`DOC_SCHEMA_V` 18), and a full-state op while a paired device lacks it
-> (§What a command writes). `loro` appears in no `Cargo.toml` in the
+> of the fields it changed, and nothing else: every vault requires
+> `core.field_ops` from its first open (§What a command writes). `loro` appears in no `Cargo.toml` in the
 > workspace.
 >
 > What is not built yet:
@@ -181,23 +180,14 @@ equal creates of one deterministic id, which fold to one with no conflict
 ### What a command writes
 
 A command describes its write as the whole entity it leaves behind, the
-full-state op of ADR-0044 §7, and `engine/write.rs` decides, inside the
-command's transaction, what reaches the log (`Engine::write_mode`, ADR-0065
-§7):
+full-state op of ADR-0044 §7. This build never logs that op: every vault
+requires `core.field_ops` from its first open, a new one included
+([ADR-0083](../11-adr/0083-one-write-format.md) §1), and a build without the
+feature refuses to edit (ADR-0045 §8). The fold still reads the full-state ops
+older builds logged.
 
-- **Legacy mode**, while this build or a paired device lacks
-  `core.field_ops` (clarification D9): the full-state op itself, and a group's
-  members carry the `op_group` mark (D13). A device that has never advertised
-  its features lacks every one, so a vault shared with a build before
-  `DOC_SCHEMA_V` 18 stays here.
-- **Patch mode**, once the vault requires `core.field_ops`. A device makes it
-  require the feature itself, sealing the `VaultRequires` in the transaction
-  of its first entity write, once no other non-revoked device lacks it;
-  `Core::enable_field_ops(confirmed)` requires it over one that does, which
-  then refuses to edit (ADR-0045 §8). From then on no full-state entity op is
-  written by this build.
-
-In Patch mode the full-state op is rewritten as the `Patch` of the fields that
+`engine/write.rs` rewrites the full-state op, inside the command's
+transaction, as the `Patch` of the fields that
 differ from the entity as the command read it (the projection, read by the
 same reader inside the transaction), naming the entity's heads as `parents`
 (`write::as_patch`, `write::PatchBuilder`):
@@ -221,14 +211,13 @@ plan the task held, since a defer is a statement of the plan. A write that
 changes no field writes nothing, and the command reports an all-zero op id.
 `ResolveConflict` and `Restore` write the one field whatever it held, as the
 write is what settles the set (ADR-0065 §4). A preferences or saved-view
-`Patch`, which has no full-state form, names its heads in Patch mode too.
+`Patch`, which has no full-state form, names its heads too.
 
 A command whose writes are only correct together writes them as one group of
 `Patch`es carrying `group` (§Groups): a block merge, a bulk task action, a
 manual reorder of several tasks, a completion and its streak key (from a
 command or a focus session), a skip and its occurrence's tombstone, and a
-routine re-key and the tombstones it makes. In legacy mode the last four stay
-the separate ops of one transaction they always were.
+routine re-key and the tombstones it makes.
 
 Two kinds of row were written another way. An entity a vault held before
 migration 0033 has a row and no field state, and a build before ADR-0065's
@@ -308,11 +297,11 @@ account.
 
 Some commands write several entities that are only correct together: merging
 two blocks (`Command::MergeBlocks`), a batch of task actions
-(`Command::BulkTasks`), and, in a field-ops vault, the others §What a command
+(`Command::BulkTasks`), and the others §What a command
 writes lists. Each writes one op per entity, as one **group** (ADR-0065 §6):
-every member names the group's id and size, a `Patch` in its `group` key and,
-in legacy mode, a full-state op in a top-level `op_group` mark that names the
-member's own op-ref (D13). A receiver stores a member and counts it toward the
+every member names the group's id and size, a `Patch` in its `group` key. (A
+full-state member an older build logged carries it in a top-level `op_group`
+mark that names the member's own op-ref.) A receiver stores a member and counts it toward the
 cursor, but holds it out of the fold until at least `size` members of the
 group are present; then it folds every held member in one transaction, and a
 later member at once (D8). So no replica ever shows part of a group, and what
@@ -348,7 +337,7 @@ snapshot or a rebuild's base carries (D14).
 
 | Scenario | Result |
 |---|---|
-| Device A renames a task; device B renames it | As `Patch` versions: the `title` register shows the greater stamp and keeps the other, reported as a tracked conflict. As full-state ops, which a vault in legacy mode writes: the later op wins whole and nothing is kept (D4) |
+| Device A renames a task; device B renames it | As `Patch` versions: the `title` register shows the greater stamp and keeps the other, reported as a tracked conflict. As full-state ops, which only an older build wrote: the later op wins whole and nothing is kept (D4) |
 | Device A completes a task; device B, not having seen it, starts it | As `Patch` versions: `done` wins whatever the stamps, and `in_progress` is kept and reported (state class). A reopen written after seeing the completion is an ordinary later write and wins |
 | Device A renames a task; device B sets its priority | Both survive: they are different registers |
 | Device A adds context X; device B removes context X | The add survives if B had not observed A's add-tag; otherwise X is removed |
@@ -396,7 +385,7 @@ In `crates/sunrise-core/src/engine/tests/field_merge.rs`:
   history of full-state ops alone reproduces entity-level LWW. A `Patch` to an
   entity with no field state keeps the fields its row held.
 
-In `crates/sunrise-core/src/engine/tests/field_ops.rs`, for the write mode:
+In `crates/sunrise-core/src/engine/tests/field_ops.rs`, for what commands write:
 
 - **Commands converge.** `commands_converge_in_any_delivery_order`: three
   current devices run commands on one task (retitle, priority, contexts,
@@ -406,8 +395,7 @@ In `crates/sunrise-core/src/engine/tests/field_ops.rs`, for the write mode:
   the same rows, registers, losers, versions and conflicts, and rebuild to
   exactly that.
 - **What each command writes.** `every_command_writes_only_the_fields_it_changed`,
-  table-driven over the commands, and
-  `no_full_state_op_is_emitted_once_field_ops_is_required`.
+  table-driven over the commands, and `no_command_emits_a_full_state_op`.
 
 Every existing engine test of the full-state merge also runs through this path
 unchanged. The model checks only the `Patch`-only cases. A case with a

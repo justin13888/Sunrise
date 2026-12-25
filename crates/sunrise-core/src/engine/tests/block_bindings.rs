@@ -136,7 +136,7 @@ fn unbinding_with_no_key_a_task_bound_only_to_weeks_is_refused() {
 fn a_reimport_keeps_the_occurrence_bindings_and_moves_them_with_the_anchor() {
     let mut db = db();
     let e = engine();
-    legacy_peer(&db);
+    write_full_state(&db);
     let id = e
         .apply(
             &mut db,

@@ -145,20 +145,19 @@ impl Engine {
         let done = db.with_tx(|tx| -> rusqlite::Result<Appended> {
             let done = self.append_and_fold(tx, &op, &stream, now_ms)?;
             if let Some(c) = completion {
-                let mode = self.write_mode(tx, now_ms)?;
                 let task_stream = domain_bytes(c.task.stream_id);
                 let mut members = vec![(InnerOp::TaskUpdate(c.task), task_stream)];
                 // Same rule as a hand-completed occurrence: the streak advance
                 // rides in the same transaction as the completion that caused
                 // it (`docs/08-features/focus-mode.md`: "a focus session that
                 // completes a routine occurrence increments the routine
-                // streak"), and in a field-ops vault in the same group.
+                // streak"), and in the same group.
                 if let Some(streak) = &c.streak {
-                    if let Some(routine) = streak.op_in(tx, mode)? {
+                    if let Some(routine) = streak.op_in(tx)? {
                         members.push((routine, META_STREAM));
                     }
                 }
-                self.append_and_fold_together(tx, members, now_ms)?;
+                self.append_and_fold_group(tx, members, now_ms)?;
             }
             Ok(done)
         })?;

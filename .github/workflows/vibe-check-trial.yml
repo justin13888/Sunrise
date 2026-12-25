@@ -81,11 +81,11 @@ jobs:
       - name: Wait for MinIO to answer
         if: github.event_name != 'pull_request'
         run: curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:9000/minio/health/live
-      # ci.yml's cross-version job, at its one matrix entry (ADR-0042 floor).
+      # ci.yml's cross-version job, at its one matrix entry (core-v0.2.0).
       - name: Build the cross-version baseline driver
         if: github.event_name != 'pull_request'
         env:
-          BASELINE_REF: d9566ade714bf49714ea1b034625a5b6a1792984
+          BASELINE_REF: 9b89787c39245e858aeb018a80ed92c88171f7e9
         run: |
           set -euo pipefail
           git fetch --depth=1 origin "$BASELINE_REF"

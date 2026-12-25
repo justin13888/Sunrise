@@ -23,7 +23,7 @@ pub(super) fn recur(e: &Engine, db: &mut Db, id: EntityRef, rule: &str) {
 /// A "Standup" every Wednesday 09:00–10:00 (floating) from 2026-03-04, in
 /// a vault that requires `block.recurrence`.
 pub(super) fn weekly(e: &Engine, db: &mut Db) -> EntityRef {
-    legacy_peer(db);
+    write_full_state(db);
     let id = e
         .apply(db, Command::CreateBlock(block_draft(9, 1, Some("Standup"))))
         .unwrap()
@@ -715,7 +715,7 @@ fn a_split_continuation_takes_no_bindings_and_no_import_fields() {
 fn a_split_continuation_keeps_the_title_a_bound_task_lent_the_series() {
     let mut db = db();
     let e = engine();
-    legacy_peer(&db);
+    write_full_state(&db);
     let task = new_task(&e, &mut db, "Write the report");
     let id = e
         .apply(
@@ -846,7 +846,7 @@ fn a_this_and_future_delete_names_the_tombstone_it_wrote() {
 fn a_series_that_cannot_be_expanded_yields_no_rows_and_no_anchor() {
     let mut db = db();
     let e = engine();
-    legacy_peer(&db);
+    write_full_state(&db);
     let utc = jiff::tz::TimeZone::UTC;
     let id = e
         .apply(

@@ -249,7 +249,7 @@ fn a_shift_and_a_policy_wait_for_every_device_to_support_them() {
     let mut db = db();
     let e = engine();
     let rid = daily(&e, &mut db);
-    legacy_peer(&db);
+    featureless_peer(&db);
     let ops = op_count(&db);
     let err = e
         .apply(&mut db, Command::CreateShift(draft("Trip", None, None)))
@@ -319,7 +319,7 @@ fn a_routines_policy_is_set_and_read_back() {
     e.assert_rebuild_identity(&db);
 }
 
-/// The same, on the two replicas of a field-ops vault: a policy set on one
+/// The same, on the two replicas: a policy set on one
 /// and put back to `pause` there reads the same on the other.
 #[test]
 fn a_policy_and_its_return_to_pause_cross_to_the_other_replica() {

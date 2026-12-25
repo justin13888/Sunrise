@@ -1223,3 +1223,296 @@ async fn a_shared_snapshot_waits_for_the_cert_of_a_retained_ops_writer() {
     apply_all(&recipient, &owner, s, last);
     assert_eq!(done(&recipient, &owner, s), 2, "the group is whole");
 }
+
+/// The signing key [`sibling`]'s device was paired with.
+fn sibling_key() -> sunrise_crypto::DeviceSigningKeyPair {
+    sunrise_crypto::DeviceSigningKeyPair::from_secret_bytes(&[0x71; 32])
+}
+
+/// `envelope`, one of the sibling's, holding `inner` at `doc_schema_v`
+/// instead: the same position in the same chain, written by another build.
+fn rewritten(theirs: &Core, envelope: &[u8], inner: Vec<u8>, doc_schema_v: u32) -> Vec<u8> {
+    let mut env = sunrise_crypto::decode_envelope(envelope).unwrap();
+    let key = theirs
+        .engine
+        .keychain()
+        .stream_keys_at(&env.stream_id, env.epoch)
+        .remove(0);
+    env.payload = inner;
+    env.doc_schema_v = doc_schema_v;
+    env.schema_fp = sunrise_cbor::version::doc_schema_fp_prefix(doc_schema_v);
+    sunrise_crypto::seal_envelope(env, Some(&key), &sibling_key()).unwrap()
+}
+
+/// `{name: payload}`, an inner op as a newer build may have written it.
+fn tagged(name: &str, payload: ciborium::value::Value) -> Vec<u8> {
+    use ciborium::value::Value;
+    let mut out = Vec::new();
+    let op = Value::Map(vec![(Value::Text(name.into()), payload)]);
+    ciborium::ser::into_writer(&op, &mut out).unwrap();
+    out
+}
+
+/// A payload this build's `TaskCreate` does not decode.
+fn undecodable() -> Vec<u8> {
+    tagged("TaskCreate", "a task is no longer a map".into())
+}
+
+/// `envelope`'s own op with a field no build knows, nested past the bound
+/// this build reads.
+fn too_deep(theirs: &Core, envelope: &[u8]) -> Vec<u8> {
+    use ciborium::value::Value;
+    let inner = theirs.engine.keychain().open_op(envelope).unwrap();
+    let mut op: Value = ciborium::de::from_reader(inner.as_slice()).unwrap();
+    let nested = (0..sunrise_cbor::MAX_DOC_DEPTH).fold(Value::Null, |v, _| vec![v].into());
+    let (_, payload) = &mut op.as_map_mut().unwrap()[0];
+    payload
+        .as_map_mut()
+        .unwrap()
+        .push(("zz_newer".into(), nested));
+    let mut out = Vec::new();
+    ciborium::ser::into_writer(&op, &mut out).unwrap();
+    out
+}
+
+/// A `Patch` that writes a number over a Task's title.
+fn ill_typed() -> Vec<u8> {
+    use ciborium::value::Value;
+    let set = Value::Map(vec![("set".into(), Value::Integer(7.into()))]);
+    let patch = crate::inner_op::PatchPayload {
+        target: sunrise_id::EntityRef::new(sunrise_id::EntityKind::Task, [0x71; 16]),
+        create: true,
+        origin: None,
+        parents: None,
+        group: None,
+        fields: [("title".to_owned(), sunrise_domain::CborValue(set))].into(),
+        unknown: sunrise_domain::Unknowns::new(),
+    };
+    crate::inner_op::encode_inner_op(&crate::inner_op::InnerOp::Patch(Box::new(patch))).unwrap()
+}
+
+/// `envelope`, a Task the sibling wrote, in each shape a newer build could
+/// have written at its position that this build does not read.
+fn unreadable_here(theirs: &Core, envelope: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    let this = u32::from(sunrise_cbor::version::DOC_SCHEMA_V);
+    let cert =
+        crate::inner_op::InnerOp::StreamWriterCert(crate::control_op::StreamWriterCertPayload {
+            cert: b"a cert of another shape".to_vec(),
+            chain: b"and a chain".to_vec(),
+            unknown: sunrise_domain::Unknowns::new(),
+        });
+    let cert = crate::inner_op::encode_inner_op(&cert).unwrap();
+    [
+        ("an unknown kind", tagged("Hologram", "x".into()), this),
+        ("nested too deep", too_deep(theirs, envelope), this),
+        ("an undecodable payload", undecodable(), this + 1),
+        ("an ill-typed patch", ill_typed(), this + 1),
+        ("a cert that does not read", cert, this + 1),
+    ]
+    .map(|(what, inner, v)| (what, rewritten(theirs, envelope, inner, v)))
+    .into()
+}
+
+/// An owner with a second device that wrote one Task into the shared Stream,
+/// and the recipient, which has read none of the second device's ops.
+struct SiblingWrote {
+    owner: Core,
+    theirs: Core,
+    recipient: Core,
+    s: sunrise_id::EntityRef,
+    /// The second device's writer cert, in the Stream.
+    cert: Vec<u8>,
+    /// Its Task, `edit`.
+    edit: Vec<u8>,
+}
+
+impl SiblingWrote {
+    async fn new(dirs: &[tempfile::TempDir; 3]) -> Self {
+        let owner = account(dirs[0].path()).await;
+        let s = stream(&owner, "Garden").await;
+        // Written before the pairing, so the sibling holds the Stream's key.
+        task(&owner, s, "first").await;
+        let theirs = sibling(&owner, dirs[1].path()).await;
+        let recipient = account(dirs[2].path()).await;
+        share_and_accept(&owner, s, &recipient, None);
+        apply_all(&recipient, &owner, s, &own_in(&owner, s));
+        // Told of the share, the sibling logs its cert at its next write.
+        deliver(&owner, &theirs).await;
+        task(&theirs, s, "edit").await;
+        let [cert, edit] = own_in(&theirs, s).try_into().expect("a cert and a Task");
+        Self {
+            owner,
+            theirs,
+            recipient,
+            s,
+            cert,
+            edit,
+        }
+    }
+
+    /// The owner's record of the Stream once it received `edit` in its log,
+    /// which it cannot read either and so retains.
+    async fn record_retaining(&self, edit: &[u8]) -> Vec<u8> {
+        self.owner.apply_remote(&self.cert).await.unwrap();
+        self.owner.apply_remote(edit).await.unwrap();
+        self.owner
+            .engine
+            .write_stream_snapshot(&mut self.owner.db.lock(), self.s.bytes())
+            .unwrap()
+            .expect("the owner holds the Stream")
+    }
+
+    fn join(&self, record: &[u8]) -> Result<crate::engine::SnapshotApplied, CoreError> {
+        self.recipient
+            .apply_shared_snapshot(self.owner.identity_id(), *self.s.bytes(), record)
+    }
+
+    fn offer(&self, envelope: &[u8]) -> Result<crate::core::SharedApplied, CoreError> {
+        self.recipient
+            .apply_shared_envelope(self.owner.identity_id(), *self.s.bytes(), envelope)
+    }
+
+    fn titles(&self) -> Vec<String> {
+        titles(&self.recipient, &self.owner, self.s)
+    }
+
+    /// How far the replica holds the second device's ops: its cert is 1 and
+    /// `edit` is 2.
+    fn cursor(&self) -> u64 {
+        let device = self.theirs.engine.keychain().device_id();
+        cursors(&self.recipient)
+            .into_iter()
+            .find_map(|(d, seq)| (d == device).then_some(seq))
+            .unwrap_or(0)
+    }
+}
+
+/// A record that retains an op this build cannot read is held back, whatever
+/// makes it unreadable (ADR-0083 §3 and §4): joining would raise the cursor
+/// and the floor past an op the replica never logged, and the build that
+/// reads it would find it covered. Offered in a shape this build reads, as
+/// after the update, it applies.
+#[tokio::test]
+async fn a_shared_snapshot_is_held_back_by_an_op_only_a_newer_build_reads() {
+    for n in 0..5 {
+        let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let t = SiblingWrote::new(&dirs).await;
+        let (what, unread) = unreadable_here(&t.theirs, &t.edit).swap_remove(n);
+        let record = t.record_retaining(&unread).await;
+        for _ in 0..2 {
+            let joined = t.join(&record);
+            assert!(
+                matches!(joined, Err(CoreError::Engine(EngineError::NewerBuild(_)))),
+                "{what}: {joined:?}"
+            );
+            assert_eq!(t.cursor(), 1, "{what}: the cursor stays below the op");
+            assert_eq!(floors(&t.recipient, &t.owner, t.s), 0, "{what}");
+        }
+        assert_eq!(t.titles(), ["first"], "{what}");
+
+        assert_eq!(t.offer(&t.edit).unwrap().applied, 1, "{what}");
+        assert_eq!(t.cursor(), 2, "{what}");
+        assert_eq!(t.titles(), ["edit", "first"], "{what}");
+    }
+}
+
+/// The record a build was held back by joins once that build is updated, and
+/// the op it could not read is in the replica: the same record, the same
+/// bytes, read by a build without the kind and then by one with it.
+#[tokio::test]
+async fn the_record_that_held_an_older_build_back_joins_after_the_update() {
+    use crate::engine::SnapshotApplied;
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let t = SiblingWrote::new(&dirs).await;
+    // In the record's state, and never delivered to the recipient.
+    task(&t.owner, t.s, "folded").await;
+    let record = {
+        // The rebuild a test runs after each write reads the whole log, the
+        // ops this build applied before it forgot the kind included.
+        let _paused = crate::engine::pause_rebuild_check();
+        let _older = crate::inner_op::older_build::without("Patch");
+        let record = t.record_retaining(&t.edit).await;
+        assert!(matches!(
+            t.join(&record),
+            Err(CoreError::Engine(EngineError::NewerBuild(_)))
+        ));
+        assert_eq!((t.cursor(), t.titles()), (1, vec!["first".into()]));
+        record
+    };
+    assert!(matches!(
+        t.join(&record).unwrap(),
+        SnapshotApplied::Applied { .. }
+    ));
+    assert_eq!(t.titles(), ["edit", "first", "folded"]);
+    assert_eq!(t.cursor(), 2);
+    assert_eq!(t.join(&record).unwrap(), SnapshotApplied::Covered);
+}
+
+/// ADR-0083 §3, for one envelope: an op of the owner's that this build cannot
+/// read, but another may, is reported and not logged, so the cursor stays
+/// below it and it is asked for again. The same payload at this build's own
+/// schema is corruption and is refused.
+#[tokio::test]
+async fn an_unreadable_shared_op_is_reported_and_leaves_the_cursor_below_it() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let t = SiblingWrote::new(&dirs).await;
+    t.offer(&t.cert).unwrap();
+    let this = u32::from(sunrise_cbor::version::DOC_SCHEMA_V);
+    for (what, inner, v) in [
+        ("an undecodable payload", undecodable(), this + 1),
+        ("nested too deep", too_deep(&t.theirs, &t.edit), this),
+        (
+            "nested too deep, newer",
+            too_deep(&t.theirs, &t.edit),
+            this + 1,
+        ),
+    ] {
+        let got = t.offer(&rewritten(&t.theirs, &t.edit, inner, v)).unwrap();
+        assert_eq!(
+            got.read,
+            SharedRead::Op {
+                device_id: t.theirs.engine.keychain().device_id(),
+                seq: 2,
+                kind: "unknown",
+            },
+            "{what}"
+        );
+        assert_eq!((got.applied, got.waiting), (0, 0), "{what}");
+        assert_eq!(t.cursor(), 1, "{what}");
+    }
+    let refused = t.offer(&rewritten(&t.theirs, &t.edit, undecodable(), this));
+    assert!(
+        matches!(
+            refused,
+            Err(CoreError::Engine(EngineError::RemoteOpInvalid(_)))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(t.cursor(), 1);
+    // A reported op whose signature does not verify is refused, not reported.
+    let forged = forged(&rewritten(&t.theirs, &t.edit, undecodable(), this + 1));
+    assert!(t.offer(&forged).is_err());
+
+    assert_eq!(t.offer(&t.edit).unwrap().applied, 1, "asked for again");
+    assert_eq!((t.cursor(), t.titles().len()), (2, 2));
+}
+
+/// A retained envelope that does not decode has no position to compare with
+/// the replica's, so the record is refused, as the vault refuses one, rather
+/// than joined past it.
+#[tokio::test]
+async fn a_shared_snapshot_retaining_an_undecodable_envelope_is_refused() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let t = SiblingWrote::new(&dirs).await;
+    let record = t.record_retaining(&t.edit).await;
+    let odd = t.owner.engine.resealed_body(&record, |_, retained| {
+        retained.push(b"an envelope of another format".to_vec());
+    });
+    let joined = t.join(&odd);
+    assert!(
+        matches!(joined, Err(CoreError::Engine(EngineError::Invalid(_)))),
+        "{joined:?}"
+    );
+    assert_eq!(floors(&t.recipient, &t.owner, t.s), 0);
+    assert!(t.join(&record).is_ok());
+}

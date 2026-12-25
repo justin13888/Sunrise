@@ -118,9 +118,9 @@ nothing shared between the devices but the relay.
   any bearer), and device B joins with `sunrise recover` from the 24 words A
   printed. Both then `sync --once` until level.
 - **Concurrent edits** to different fields of one task, made while apart:
-  both devices agree, and both edits survive. Both CLIs are this build and
-  have advertised `core.field_ops`, so their vault requires it and every
-  command writes a `Patch` of the fields it changed (ADR-0065 §7).
+  both devices agree, and both edits survive. Every vault
+  requires `core.field_ops`, so every command writes a `Patch` of the fields
+  it changed (ADR-0083 §1).
 - **Concurrent defers** converge on one plan, which keeps its floating wall
   clock and kind.
 - **Delete on one device, edit on the other**: the delete wins on both, and
@@ -229,18 +229,19 @@ stays at production strength.
 
 The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross_version_convergence.rs`, designed in [ADR-0057](../11-adr/0057-cross-version-merge-harness.md). What it asserts is [`../02-domain/schema-versioning.md`](../02-domain/schema-versioning.md) §Compatibility testing.
 
-- **The control** (`head_and_head_merge_without_loss_or_break`, `head_known_gaps_still_reproduce`) runs `HEAD` against `HEAD` and needs nothing built. It is part of `cargo test --workspace`, so it runs on every push to `master`, nightly and on dispatch (not on a pull request), and in `mise run rust-test`.
-- **The baseline run** (`baseline_and_head_merge_without_loss_or_break`, `baseline_known_gaps_still_reproduce`) is `#[ignore]`d, because it needs the baseline driver, which is built from another tree:
+- **The control** (`head_and_head_merge_without_loss_or_break`, `every_fixed_scenario_runs_clean_between_head_devices`, `a_snapshot_and_a_compaction_cross_head_devices`) runs `HEAD` against `HEAD` and needs nothing built. It is part of `cargo test --workspace`, so it runs on every push to `master`, nightly and on dispatch (not on a pull request), and in `mise run rust-test`.
+- **The baseline run** (`baseline_and_head_merge_without_loss_or_break`, `baseline_regressions_run_clean`, `a_snapshot_and_a_compaction_cross_the_two_builds`, `baseline_known_gaps_still_reproduce`) is `#[ignore]`d, because it needs the baseline driver, which is built from another tree:
 
     ```sh
-    SUNRISE_BASELINE_DRIVER=$(crates/sunrise-e2e/baseline-driver/build-baseline.sh d9566ade714bf49714ea1b034625a5b6a1792984 | tail -n1) \
+    SUNRISE_BASELINE_DRIVER=$(crates/sunrise-e2e/baseline-driver/build-baseline.sh 9b89787c39245e858aeb018a80ed92c88171f7e9 | tail -n1) \
       cargo test -p sunrise-e2e --test cross_version_convergence -- --ignored
     ```
 
   With `SUNRISE_BASELINE_DRIVER` unset, the ignored tests fail and say how to build it. They never pass with nothing run. The `Cross-version merge` CI job runs them on every merge to master, nightly, and on a manual dispatch, once per baseline in its matrix.
 - **Cases:** `SUNRISE_CROSS_VERSION_CASES`, 4 by default and 64 in CI. Every case boots a relay and three vaults, about 0.2 s each locally.
 - **Reproducing a failure:** the same two mechanisms as every other property test (§2). The counterexample is persisted at `proptest-regressions/tests/cross_version_convergence.txt` under `crates/sunrise-e2e/`, which the CI job uploads when it fails, and the run is replayed with `SUNRISE_FUZZ_SEED`.
-- **Expected failures:** a violation listed in `crates/sunrise-e2e/src/cross_version/gaps.rs` is reported against its issue and passes. A violation not listed fails. Each entry has a fixed reproduction in the test file, which fails the day the violation stops happening, and that is when its entry is removed.
+- **Baselines:** `core-v0.2.0` and each core release after it ([ADR-0083](../11-adr/0083-one-write-format.md) §2). A release joins the matrix as its last step ([`../07-clients/releasing.md`](../07-clients/releasing.md)).
+- **Expected failures:** a violation listed in `crates/sunrise-e2e/src/cross_version/gaps.rs` is reported against its issue and passes. A violation not listed fails. Each entry carries a fixed reproduction, which fails the day the violation stops happening, and that is when its entry is removed.
 
 ### 6. Performance tests
 

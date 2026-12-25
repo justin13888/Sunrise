@@ -2,6 +2,9 @@
 
 **Status:** accepted
 
+**Amended by** [ADR-0083](./0083-one-write-format.md) §4: the last parking reason is withdrawn, and which
+newer-schema ops park is spelled out.
+
 **Amended by:** [ADR-0075](./0075-an-editor-writes-a-shared-streams-contents-and-every-replica-is-the-boundary.md)
 §9, decided and not built — §4 gains a parking reason, `editor_authority`,
 and a replay trigger: an attestation, a cut or a writer cert landing in a
@@ -230,7 +233,8 @@ non-canonical encoding, a failed signature, or a failed AEAD tag.
   - The schema fingerprint mismatches (§3).
   - Inner decode fails at a known version whose fingerprint matches. That is a
     writer bug. It is parked all the same, because the invariant does not
-    exempt bugs, and it is logged at `error`.
+    exempt bugs, and it is logged at `error`. *Withdrawn by
+    [ADR-0083](./0083-one-write-format.md) §3, unbuilt: such an op is refused.*
 - **Where a parked op lives.** It is written to `ops` like any applied op, with
   the same `UNIQUE (stream_id, device_id, seq)`, and marked parked. A
   `parked_ops (op_id, reason, doc_schema_v, schema_fp, parked_at_ms)` side

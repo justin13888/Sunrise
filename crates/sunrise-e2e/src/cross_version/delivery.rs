@@ -17,9 +17,8 @@ use super::{Run, POLL};
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long a settle that cannot reach equality waits for nothing to change
-/// before it accepts the difference and moves on. Only tasks a newer op left
-/// the baseline unable to read are allowed to differ; anything else that
-/// differs is reported by the final check.
+/// before it accepts the difference and moves on, for the final check to
+/// report.
 const SETTLE_QUIET: Duration = Duration::from_millis(1_500);
 
 /// Every task's projection on A and on B, in model order.
@@ -31,8 +30,6 @@ pub(super) struct Delivery {
     to: Side,
     task: EntityRef,
     write: FutureWrite,
-    /// What the op sets its field to, as [`project`] reads it back.
-    value: Option<String>,
     envelope: Vec<u8>,
 }
 
@@ -63,10 +60,9 @@ impl Run {
         while self.c.now_ms() <= stamped {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        let value = project_future(write, self.future_count);
         let fields: Vec<(Field, Option<String>)> = write
             .field()
-            .map(|f| (f, value.clone()))
+            .map(|f| (f, project_future(write, self.future_count)))
             .into_iter()
             .collect();
         self.model.record(Writer::Future, id, &fields);
@@ -78,7 +74,6 @@ impl Run {
             to: first,
             task: id,
             write,
-            value,
             envelope,
         };
         let later = Delivery {
@@ -91,46 +86,24 @@ impl Run {
 
     /// Hand one newer op to one side, and record what that side made of it.
     ///
-    /// A baseline that accepts the op has not necessarily kept it: a build
-    /// that reads an unknown enum value as its fallback accepts the op and
-    /// stores the fallback. So acceptance is checked against what the baseline
-    /// then holds, and an op it did not keep is recorded the same as one it
-    /// refused.
+    /// Whether a side that accepted the op also kept it is the final check's
+    /// to say.
     async fn deliver(&mut self, d: &Delivery) {
-        let carried = self.model.carried(d.task);
-        match self.side(d.to).apply_remote(&d.envelope).await {
-            Applied::Accepted => {
-                if d.to == Side::B && self.a_is_baseline {
-                    self.model.tainted(d.task, d.write);
-                }
-                if d.to == Side::A && self.a_is_baseline {
-                    if let Some(field) = d.write.field() {
-                        let held = self.a.task(d.task).await.as_ref().map(project);
-                        let kept = held.and_then(|p| p.get(&field).cloned().flatten());
-                        if kept != d.value {
-                            self.model.unkept(d.task, d.write, &carried);
-                        }
-                    }
-                }
-            }
-            Applied::Refused { corruption, error } => {
-                if d.to == Side::A && self.a_is_baseline {
-                    self.model.unkept(d.task, d.write, &carried);
-                }
-                self.violations.push(Violation::Refused {
-                    who: Self::who(d.to),
-                    task: d.task,
-                    write: d.write,
-                    carried,
-                    corruption,
-                    error,
-                });
-            }
+        if let Applied::Refused { corruption, error } =
+            self.side(d.to).apply_remote(&d.envelope).await
+        {
+            self.violations.push(Violation::Refused {
+                who: Self::who(d.to),
+                task: d.task,
+                write: d.write,
+                corruption,
+                error,
+            });
         }
     }
 
     /// Hand every owed newer op over, then wait until A and B have exchanged
-    /// everything: outboxes empty, and every task they can both read equal.
+    /// everything: outboxes empty, and every task equal.
     pub(super) async fn settle(&mut self) {
         for d in std::mem::take(&mut self.owed) {
             self.deliver(&d).await;
@@ -147,10 +120,7 @@ impl Run {
                 let b = self.b.task(*t).await.as_ref().map(project);
                 pairs.push((a, b));
             }
-            let equal = tasks
-                .iter()
-                .zip(&pairs)
-                .all(|(t, (x, y))| !self.model.comparable(*t) || x == y);
+            let equal = pairs.iter().all(|(x, y)| x == y);
             if pending && equal {
                 break;
             }
@@ -185,6 +155,6 @@ fn project_future(write: FutureWrite, n: u32) -> Option<String> {
         FutureWrite::Field => Some(format!("note {n}")),
         FutureWrite::EnumValue => Some(future::FUTURE_STATE.to_owned()),
         FutureWrite::NestedKind => Some(future::FUTURE_TIME_KIND.to_owned()),
-        FutureWrite::OpKind => None,
+        FutureWrite::OpKind | FutureWrite::Unreadable => None,
     }
 }
