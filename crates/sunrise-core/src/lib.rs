@@ -126,8 +126,8 @@ pub use core::{
 pub use engine::{
     BootstrapError, BootstrapPreferences, ChainIntegrity, CompactionPolicy, CompactionReport,
     EndedShare, Engine, EngineError, KeyBundleApplied, PlanCommitId, PlanError, PlanField,
-    PlanUndoSkip, RebuildReport, SearchReindex, ShareEnd, SnapshotApplied, StreamShare,
-    BOOTSTRAP_FILE, PLAN_UNDO_HISTORY, SNAPSHOT_FORMAT_V,
+    PlanUndoSkip, RebuildReport, SearchReindex, ShareEnd, SnapshotApplied, SnapshotRefusal,
+    StreamShare, BOOTSTRAP_FILE, PLAN_UNDO_HISTORY, SNAPSHOT_FORMAT_V,
 };
 pub use events::{
     AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, StreamNeedsUpdate, SyncStatus,

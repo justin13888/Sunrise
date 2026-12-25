@@ -96,12 +96,20 @@ async fn behind(writer: &Core, dir: &Path) -> Core {
     behind_with(writer, dir, crate::sync_driver::DEFAULT_RESYNC_INTERVAL).await
 }
 
-/// [`behind`], re-subscribing every `resync`.
+/// [`behind`], re-subscribing every `resync`. Its clock is ahead of `writer`'s,
+/// so that `own_inbox_record`'s one millisecond window leaves it the compactor
+/// whatever it has read.
 async fn behind_with(writer: &Core, dir: &Path, resync: Duration) -> Core {
+    behind_at(writer, dir, resync, T0 + 60_000).await
+}
+
+/// [`behind_with`], on a clock that says `now_ms`.
+async fn behind_at(writer: &Core, dir: &Path, resync: Duration, now_ms: u64) -> Core {
     let payload = writer
         .pair_device_in_process("behind".into(), "test".into(), [3; 32], [4; 32])
         .unwrap();
     let mut cfg = make_cfg(dir);
+    cfg.clock = Arc::new(TestClock(now_ms));
     cfg.sync = Some(SyncConfig::new("ws://unused/sync").with_resync_interval(resync));
     Core::open(
         cfg,
@@ -416,6 +424,9 @@ struct EvictingRelay {
     hold_inbox: bool,
     /// Do not report the Inbox's gap: it is still on its way.
     silent_gap: bool,
+    /// A record another device pins while an upload is under way, and one it
+    /// pins just before the pin that follows.
+    raced: [Option<Vec<u8>>; 2],
     /// The chunks of each upload, whose id is its index here.
     uploads: Vec<Vec<u8>>,
     connects: u32,
@@ -544,7 +555,11 @@ impl Transport for EvictingTransport {
         chunks: &[[u8; 32]],
     ) -> Result<sunrise_sync::BlobCommit, TransportError> {
         let upload: usize = upload.parse().unwrap();
-        let bytes = &self.0.lock().uploads[upload];
+        let mut relay = self.0.lock();
+        if let Some(theirs) = relay.raced[0].take() {
+            relay.pinned = Some(theirs);
+        }
+        let bytes = &relay.uploads[upload];
         Ok(sunrise_sync::BlobCommit {
             blob_id: crate::snapshot_sync::blob_id_of(bytes),
             size_bytes: bytes.len() as u64,
@@ -556,18 +571,25 @@ impl Transport for EvictingTransport {
         &mut self,
         stream_id: &[u8; 16],
         blob_id: &[u8; 16],
-    ) -> Result<sunrise_sync::SnapshotPin, TransportError> {
+        replaces: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::SnapshotPinned, TransportError> {
         let mut relay = self.0.lock();
         let named = |b: &&Vec<u8>| crate::snapshot_sync::blob_id_of(b) == *blob_id;
         let bytes = relay.uploads.iter().find(named).unwrap().clone();
-        let size_bytes = bytes.len() as u64;
         if *stream_id == sunrise_domain::INBOX_STREAM_BYTES {
+            if let Some(theirs) = relay.raced[1].take() {
+                relay.pinned = Some(theirs);
+            }
+            let before = relay
+                .pinned
+                .as_deref()
+                .map(crate::snapshot_sync::blob_id_of);
+            if before.as_ref() != replaces {
+                return Ok(sunrise_sync::SnapshotPinned::Superseded);
+            }
             relay.pinned = Some(bytes);
         }
-        Ok(sunrise_sync::SnapshotPin {
-            blob_id: *blob_id,
-            size_bytes,
-        })
+        Ok(sunrise_sync::SnapshotPinned::Pinned)
     }
 }
 
@@ -636,11 +658,11 @@ async fn a_record_pinned_later_is_applied_in_the_session_and_live_waits_for_the_
 }
 
 /// #1530: a device back from an absence, which elects itself compactor and has
-/// a record of its own, ticks before it has read what it missed. It leaves
-/// alone the pinned record that covers those ops, and is caught up from it.
-/// Replacing it would delete the relay's only copy of them.
+/// a record of its own, ticks before it has read what it missed. Replacing the
+/// pinned record would delete the relay's only copy of those ops, so it applies
+/// that one and pins one that covers both, before any gap was reported.
 #[tokio::test(start_paused = true)]
-async fn a_returning_compactor_does_not_replace_a_record_that_covers_more() {
+async fn a_returning_compactor_applies_a_record_that_covers_more_and_pins_both() {
     let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let writer = open_arc(dw.path()).await;
     let core = Arc::new(behind_with(&writer, dir.path(), Duration::from_millis(100)).await);
@@ -654,68 +676,391 @@ async fn a_returning_compactor_does_not_replace_a_record_that_covers_more() {
         ..EvictingRelay::default()
     }));
     connect(&core, &relay);
-    // Several ticks pass before the gap report arrives.
+    // Several ticks pass, and no gap report arrives.
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(inbox_len(&core).await, 1, "it has not caught up yet");
+    assert_eq!(inbox_len(&core).await, 2, "it read the record");
+    assert_eq!(sync_state(&core).await, SyncState::CatchingUp);
     {
         let mut relay = relay.lock();
-        assert_eq!(relay.pinned.as_ref(), Some(&record), "the pin stands");
-        // The first tick's compaction wrote the one it holds now.
-        assert_eq!(relay.fetches, 1, "compared once, and not on every tick");
+        assert_covers(relay.pinned.as_ref(), &[&record, &stale]);
+        assert_eq!(relay.fetches, 1, "read once, and not on every tick");
         relay.hold_inbox = false;
         relay.silent_gap = false;
     }
     wait_state(&core, SyncState::Live).await;
-    assert_eq!(inbox_len(&core).await, 2, "nothing was lost");
-    assert_ne!(relay.lock().pinned, Some(stale));
     core.shutdown().await;
 }
 
-/// #1530: what a pinned record may be replaced with. One that covers it, or
-/// anything where it is not a record, but never one that reaches less far, nor
-/// any where only a newer build can tell.
+/// Assert that the relay pins a record that covers each of `records`.
+#[track_caller]
+fn assert_covers(pinned: Option<&Vec<u8>>, records: &[&Vec<u8>]) {
+    for record in records {
+        assert!(crate::engine::covers(pinned.unwrap(), record));
+    }
+}
+
+/// `core`'s publish leg over an [`EvictingRelay`], one tick at a time.
+struct Publisher<'a> {
+    core: &'a Core,
+    relay: Arc<parking_lot::Mutex<EvictingRelay>>,
+    withheld: crate::snapshot_sync::Withheld,
+}
+
+impl<'a> Publisher<'a> {
+    /// The relay pins `pinned`, and `core` runs as a process that has
+    /// published nothing yet.
+    fn new(core: &'a Core, pinned: Option<Vec<u8>>) -> Self {
+        core.note_snapshot_published(sunrise_domain::INBOX_STREAM_BYTES, [0; 16]);
+        Self {
+            core,
+            relay: Arc::new(parking_lot::Mutex::new(EvictingRelay {
+                pinned,
+                ..EvictingRelay::default()
+            })),
+            withheld: crate::snapshot_sync::Withheld::new(),
+        }
+    }
+
+    /// One tick, in a session that has or has not read all of the vault-meta
+    /// stream. Returns whether the vault learned anything.
+    async fn tick(&mut self, meta_replayed: bool) -> bool {
+        let mut transport = EvictingTransport(Arc::clone(&self.relay));
+        crate::snapshot_sync::publish(self.core, &mut transport, &mut self.withheld, meta_replayed)
+            .await
+    }
+
+    fn pinned(&self) -> Option<Vec<u8>> {
+        self.relay.lock().pinned.clone()
+    }
+
+    fn fetches(&self) -> u32 {
+        self.relay.lock().fetches
+    }
+}
+
+/// The relay acknowledges everything `core` has written.
+fn acknowledged(core: &Core) {
+    let sent: Vec<[u8; 16]> = core
+        .sync_outbox_grouped(&HashSet::new())
+        .unwrap()
+        .into_iter()
+        .flat_map(|(_, ops)| ops.into_iter().map(|(id, _)| id))
+        .collect();
+    core.sync_mark_acked(&sent).unwrap();
+}
+
+/// `to` reads every vault-meta op `from` has written, whatever order they
+/// arrive in.
+async fn read_meta(from: &Core, to: &Core) {
+    let mut ops: Vec<Vec<u8>> = from
+        .sync_outbox_grouped(&HashSet::new())
+        .unwrap()
+        .into_iter()
+        .filter(|(stream, _)| *stream == crate::engine::META_STREAM)
+        .flat_map(|(_, ops)| ops.into_iter().map(|(_, envelope)| envelope))
+        .collect();
+    while !ops.is_empty() {
+        let before = ops.len();
+        let mut left = Vec::new();
+        for envelope in ops {
+            if to.apply_remote_all(&envelope).await.is_err() {
+                left.push(envelope);
+            }
+        }
+        assert!(left.len() < before, "{before} ops do not apply");
+        ops = left;
+    }
+}
+
+/// #1530: what a pinned record is replaced with. One this device can read is
+/// read, unless its own covers it, and the new pin covers both. One no device
+/// can ever learn from is replaced by the device's own.
 #[tokio::test]
-async fn a_pin_is_replaced_only_by_a_record_that_covers_it() {
+async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
     let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let writer = open_arc(dw.path()).await;
     let core = behind(&writer, dir.path()).await;
     let theirs = own_inbox_record(&writer).await;
+    let meta = writer
+        .stream_snapshot(crate::engine::META_STREAM)
+        .unwrap()
+        .unwrap();
     let older = own_inbox_record(&core).await;
     let own = own_inbox_record(&core).await;
-    let (_, newer_build) = newer_records(&core, &older).swap_remove(0);
-    let own_id = crate::snapshot_sync::blob_id_of(&own);
-
-    for (what, pinned, replaced) in [
-        ("nothing", None, true),
-        ("its own older record", Some(older), true),
-        ("not a record", Some(b"not a record".to_vec()), true),
-        ("another device's ops", Some(theirs), false),
-        ("a newer build's", Some(newer_build), false),
-    ] {
-        // As a process that has published nothing yet sees it.
-        core.note_snapshot_published(sunrise_domain::INBOX_STREAM_BYTES, [0; 16]);
-        let relay = Arc::new(parking_lot::Mutex::new(EvictingRelay {
-            pinned: pinned.clone(),
-            ..EvictingRelay::default()
-        }));
-        let mut withheld = crate::snapshot_sync::Withheld::new();
-        for _ in 0..3 {
-            crate::snapshot_sync::publish(
-                &core,
-                &mut EvictingTransport(Arc::clone(&relay)),
-                &mut withheld,
-            )
-            .await;
+    acknowledged(&core);
+    // A member's, over a chain of this device's that is not the one it wrote.
+    let me = core.device_id();
+    let dt = tempfile::tempdir().unwrap();
+    let every = crate::sync_driver::DEFAULT_RESYNC_INTERVAL;
+    let third = behind_at(&writer, dt.path(), every, T0 + 120_000).await;
+    third.apply_stream_snapshot(&older).unwrap();
+    let both = own_inbox_record(&third).await;
+    let other_history = third.reclaimed_snapshot(&both, 1, |device, _, root| {
+        if *device == me {
+            root[0] ^= 1;
         }
-        let relay = relay.lock();
-        let now = relay
-            .pinned
-            .as_deref()
-            .map(crate::snapshot_sync::blob_id_of);
-        assert_eq!(now == Some(own_id), replaced, "{what}");
-        assert_eq!(relay.pinned == pinned, !replaced, "{what}");
-        assert_eq!(relay.fetches, u32::from(pinned.is_some()), "{what}");
+    });
+    let mut forged = theirs.clone();
+    *forged.last_mut().unwrap() ^= 1;
+
+    // (what is pinned, whether it is fetched, whether the vault learns)
+    for (what, pinned, fetches, learns) in [
+        ("nothing", None, 0, false),
+        ("its own older record", Some(older), 1, false),
+        ("not a record", Some(b"not a record".to_vec()), 1, false),
+        ("another stream's", Some(meta), 1, false),
+        ("a bad signature", Some(forged), 1, false),
+        ("another history", Some(other_history), 1, false),
+        ("another device's ops", Some(theirs.clone()), 1, true),
+    ] {
+        let mut publisher = Publisher::new(&core, pinned.clone());
+        assert_eq!(publisher.tick(true).await, learns, "{what}");
+        let now = publisher.pinned();
+        assert_eq!(now.as_ref() == Some(&own), !learns, "{what}");
+        assert_covers(now.as_ref(), &[&own]);
+        if learns {
+            assert_covers(now.as_ref(), &[&theirs]);
+        }
+        for _ in 0..2 {
+            assert!(!publisher.tick(true).await, "{what}");
+        }
+        assert_eq!(publisher.pinned(), now, "{what}");
+        assert_eq!(publisher.fetches(), fetches, "{what}");
     }
+    assert_eq!(inbox_len(&core).await, 3);
+}
+
+/// #1530: a device revoked before it wrote its record counts for nothing,
+/// however far the record says it reaches, and whether or not this device holds
+/// the key it names. Its pin does not stop the stream.
+#[tokio::test]
+async fn a_revoked_writers_pin_is_replaced_however_far_it_claims_to_reach() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = open_arc(dir.path()).await;
+    let writer = behind(&core, dw.path()).await;
+    read_meta(&writer, &core).await;
+    core.submit(Command::RevokeDevice {
+        device_id: sunrise_id::EntityRef::new(sunrise_id::EntityKind::Device, writer.device_id()),
+        reason: crate::RevokeReason::Lost,
+    })
+    .await
+    .unwrap();
+    let theirs = own_inbox_record(&writer).await;
+    let own = own_inbox_record(&core).await;
+    acknowledged(&core);
+    for epoch in [1, 99] {
+        let huge = writer.reclaimed_snapshot(&theirs, epoch, |_, seq, _| *seq = u64::MAX >> 2);
+        let mut publisher = Publisher::new(&core, Some(huge));
+        assert!(!publisher.tick(false).await, "it taught nothing");
+        assert_eq!(publisher.pinned().as_ref(), Some(&own), "epoch {epoch}");
+    }
+}
+
+/// #1530: a pin this device may come to read is kept, is not fetched again
+/// while nothing has changed, and is read once its key has arrived. What was
+/// withheld is published then, in a record that covers both.
+#[tokio::test]
+async fn a_pin_waiting_for_its_key_is_kept_until_the_key_arrives() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let core = behind(&writer, dir.path()).await;
+    // Away for a rotation of the Inbox's key, and for what was sealed since.
+    writer
+        .submit(Command::RotateStreamKey {
+            stream: sunrise_id::EntityRef::new(
+                sunrise_id::EntityKind::Stream,
+                sunrise_domain::PRIVATE_DOMAIN_BYTES,
+            ),
+        })
+        .await
+        .unwrap();
+    let theirs = own_inbox_record(&writer).await;
+    let own = own_inbox_record(&core).await;
+    // The writer seals its keys to a device once it has read its cert.
+    read_meta(&core, &writer).await;
+    acknowledged(&core);
+
+    let mut publisher = Publisher::new(&core, Some(theirs.clone()));
+    for _ in 0..3 {
+        assert!(!publisher.tick(true).await);
+    }
+    assert_eq!(publisher.pinned().as_ref(), Some(&theirs), "it is kept");
+    assert_eq!(publisher.fetches(), 1);
+
+    read_meta(&writer, &core).await;
+    assert!(publisher.tick(true).await, "the key came with the ops");
+    assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
+    assert_eq!(publisher.fetches(), 2);
+    assert_eq!(inbox_len(&core).await, 2);
+}
+
+/// #1530: a pin a newer build wrote is kept for as long as this build cannot
+/// read it, and is fetched once.
+#[tokio::test]
+async fn a_newer_builds_pin_is_kept() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let core = behind(&writer, dir.path()).await;
+    let theirs = own_inbox_record(&writer).await;
+    own_inbox_record(&core).await;
+    acknowledged(&core);
+    for (what, newer) in newer_records(&writer, &theirs) {
+        let mut publisher = Publisher::new(&core, Some(newer.clone()));
+        for _ in 0..3 {
+            assert!(!publisher.tick(true).await, "{what}");
+        }
+        assert_eq!(publisher.pinned(), Some(newer), "{what}");
+        assert_eq!(publisher.fetches(), 1, "{what}");
+    }
+}
+
+/// #1530: a writer whose cert verifies under no identity here may be one an
+/// identity this device has not heard of yet admitted, so its pin is kept until
+/// the session has the whole vault-meta stream, and one look more. After that
+/// it is a stranger's.
+#[tokio::test]
+async fn an_unverified_writers_pin_is_replaced_only_once_nothing_is_still_to_come() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = open_arc(dir.path()).await;
+    let stranger = Core::open(
+        make_cfg(dw.path()),
+        Unlock::DevicePaired {
+            root: VaultRootKey::from_bytes([0x77; 32]),
+            paired: None,
+        },
+    )
+    .await
+    .unwrap();
+    let theirs = own_inbox_record(&stranger).await;
+    let own = own_inbox_record(&core).await;
+    acknowledged(&core);
+    assert_eq!(
+        core.read_pinned_snapshot(&theirs).unwrap(),
+        crate::core::PinRead::Unverified
+    );
+
+    // (whether the vault-meta stream is all here, whether the pin stands)
+    for (first, ticks) in [
+        (false, vec![(false, true), (false, true), (true, false)]),
+        (true, vec![(true, true), (true, false)]),
+    ] {
+        let mut publisher = Publisher::new(&core, Some(theirs.clone()));
+        for (n, (meta_replayed, stands)) in ticks.into_iter().enumerate() {
+            publisher.tick(meta_replayed).await;
+            let pinned = publisher.pinned();
+            let expected = if stands { &theirs } else { &own };
+            assert_eq!(pinned.as_ref(), Some(expected), "{first}, tick {n}");
+        }
+        assert_eq!(publisher.fetches(), 2);
+    }
+}
+
+/// #1530: a record is not pinned while it covers an op of its writer's that the
+/// relay has not acknowledged, such as the digest the same tick wrote. Were the
+/// device never to return, no other could cover that record.
+#[tokio::test]
+async fn a_record_waits_for_the_relay_to_have_its_writers_own_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_arc(dir.path()).await;
+    own_inbox_record(&core).await;
+    acknowledged(&core);
+    // A tick: the digest is written, the record covers it, nothing is sent.
+    assert!(core.sync_publish_due_digests() > 0);
+    core.compact_op_log().unwrap();
+    let record = core
+        .stream_snapshot(sunrise_domain::INBOX_STREAM_BYTES)
+        .unwrap()
+        .unwrap();
+    let mut publisher = Publisher::new(&core, None);
+    publisher.tick(true).await;
+    assert_eq!(publisher.pinned(), None);
+    acknowledged(&core);
+    publisher.tick(true).await;
+    assert_eq!(publisher.pinned(), Some(record));
+}
+
+/// #1530: released builds do pin such a record. When its writer never returns,
+/// its successor lacks the digest op and so does the relay, and the stream's
+/// snapshots go on all the same: the successor learns the op from the record.
+#[tokio::test]
+async fn a_pin_that_covers_an_op_its_writer_never_sent_does_not_stop_the_stream() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let gone = open_arc(dw.path()).await;
+    let core = behind(&gone, dir.path()).await;
+    let sent = own_inbox_record(&gone).await;
+    // `core` holds everything `gone` ever sent.
+    core.apply_stream_snapshot(&sent).unwrap();
+    assert!(gone.sync_publish_due_digests() > 0);
+    gone.compact_op_log().unwrap();
+    let pinned = gone
+        .stream_snapshot(sunrise_domain::INBOX_STREAM_BYTES)
+        .unwrap()
+        .unwrap();
+
+    let own = own_inbox_record(&core).await;
+    assert!(!crate::engine::covers(&own, &pinned), "the digest op");
+    acknowledged(&core);
+    let mut publisher = Publisher::new(&core, Some(pinned.clone()));
+    assert!(publisher.tick(true).await);
+    assert_covers(publisher.pinned().as_ref(), &[&pinned, &own]);
+}
+
+/// #1530: a record another device pins during this one's upload, or between
+/// its last look and its pin, is not deleted unread.
+#[tokio::test]
+async fn a_record_pinned_during_the_upload_is_read_and_not_replaced() {
+    for at in 0..2 {
+        let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let writer = open_arc(dw.path()).await;
+        let core = behind(&writer, dir.path()).await;
+        let theirs = own_inbox_record(&writer).await;
+        let own = own_inbox_record(&core).await;
+        acknowledged(&core);
+        let mut publisher = Publisher::new(&core, None);
+        publisher.relay.lock().raced[at] = Some(theirs.clone());
+        assert!(publisher.tick(true).await, "race {at}");
+        assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
+    }
+}
+
+/// #1530: a stream the vault no longer lists, here an empty one deleted while
+/// the session is up, leaves the session's set with the re-subscribe that a
+/// record asks for. The relay says nothing more of it, so a session that waited
+/// for it would never be `Live` again.
+#[tokio::test(start_paused = true)]
+async fn a_session_does_not_wait_for_a_stream_it_no_longer_asks_for() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let theirs = own_inbox_record(&writer).await;
+    let core = Arc::new(behind_with(&writer, dir.path(), Duration::from_millis(100)).await);
+    let made = core
+        .submit(Command::CreateStream(sunrise_domain::StreamDraft {
+            name: "Empty".into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .entity;
+    let relay = Arc::new(parking_lot::Mutex::new(EvictingRelay::default()));
+    connect(&core, &relay);
+    wait_state(&core, SyncState::Live).await;
+    core.submit(Command::DeleteStream {
+        id: made,
+        disposition: sunrise_domain::Disposition::Detach,
+    })
+    .await
+    .unwrap();
+    let listed = core.sync_subscribe_entries().unwrap();
+    assert!(listed.iter().all(|e| e.stream_id != *made.bytes()));
+    {
+        let mut relay = relay.lock();
+        relay.evicted = Some((writer.device_id(), 1));
+        relay.pinned = Some(theirs);
+    }
+    wait_inbox_len(&core, 1).await;
+    wait_state(&core, SyncState::Live).await;
+    assert_eq!(relay.lock().connects, 1, "in the one session");
+    core.shutdown().await;
 }
 
 /// #1530: a gap the relay stops reporting, because the ops came another way,

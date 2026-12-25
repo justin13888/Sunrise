@@ -8,8 +8,8 @@
 //! - **Publish.** The stream's compactor uploads its latest record through the
 //!   blob routes, chunked at the relay's chunk ceiling, and pins it as the
 //!   stream's latest. A record is a blob and not a frame because it outgrows
-//!   the 4 MiB frame cap past a few thousand tasks. It never replaces a pinned
-//!   record that covers an op its own does not ([`covers`]).
+//!   the 4 MiB frame cap past a few thousand tasks. A pinned record that states
+//!   more than its own is applied first ([`replace_pin`]).
 //! - **Recover.** A device the relay answers with `SYNC_CURSOR_GAP` — one
 //!   offline past the relay's op retention, or a new device joining an old
 //!   account, whose empty cursors are below everything retained — fetches the
@@ -29,14 +29,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ciborium::value::Value;
-use sunrise_cbor::magic::{decode_prefix, MagicKind, MAGIC_LEN};
 use sunrise_error::ErrorCode;
-use sunrise_sync::{SnapshotPin, SyncState, Transport, TransportError};
+use sunrise_sync::{SnapshotPin, SnapshotPinned, SyncState, Transport, TransportError};
 
 use crate::bytes::hex_short;
-use crate::core::{Core, CoreError};
-use crate::engine::{EngineError, SnapshotApplied, SNAPSHOT_FORMAT_V};
+use crate::core::{Core, CoreError, PinRead, PinReadiness};
+use crate::engine::{covers, EngineError, SnapshotApplied, SnapshotRefusal, META_STREAM};
 use crate::sync_driver::{encode_subscribe_all, note_shared_gap as note_gap, Outgoing, SyncShared};
 
 /// The largest chunk a record is uploaded in: the relay's per-chunk ceiling
@@ -64,39 +62,31 @@ pub(crate) fn blob_id_of(record: &[u8]) -> [u8; 16] {
 }
 
 /// Publish every snapshot record this replica should (see
-/// [`Core::snapshots_to_publish`]).
+/// [`Core::snapshots_to_publish`]). Returns whether reading a pinned record
+/// taught this vault anything: its cursors moved, so the session has to
+/// re-subscribe.
 ///
-/// Failures are logged and left for the next tick, which asks again: nothing
-/// is queued, because the record itself is the durable state and the relay's
-/// pin is what says whether it arrived.
+/// `meta_replayed` is whether the relay has replayed the whole vault-meta
+/// stream to this session. Failures are logged and left for the next tick,
+/// which asks again: nothing is queued, because the record itself is the
+/// durable state and the relay's pin is what says whether it arrived.
 pub(crate) async fn publish<T: Transport + ?Sized>(
     core: &Core,
     transport: &mut T,
     withheld: &mut Withheld,
-) {
+    meta_replayed: bool,
+) -> bool {
     let Ok(due) = core.snapshots_to_publish() else {
-        return;
+        return false;
     };
-    for Publishable {
-        stream,
-        blob_id,
-        record,
-    } in due
-    {
-        match publish_one(transport, &stream, &blob_id, &record, withheld).await {
-            Ok(Published::Uploaded) => {
-                core.note_snapshot_published(stream, blob_id);
-                tracing::info!(
-                    ev = "sync.snapshot.published",
-                    stream_h = hex_short(&stream),
-                    blob_h = hex_short(&blob_id),
-                    n_bytes = record.len() as u64,
-                    "this stream's snapshot record is pinned on the relay for devices that need it"
-                );
-            }
-            Ok(Published::AlreadyPinned) => core.note_snapshot_published(stream, blob_id),
-            Ok(Published::Withheld) => {}
-            Err(TransportError::Unsupported) => return,
+    let mut learned = false;
+    for own in due {
+        let stream = own.stream;
+        let outcome =
+            replace_pin(core, transport, own, meta_replayed, withheld, &mut learned).await;
+        match outcome {
+            Ok(()) => {}
+            Err(TransportError::Unsupported) => break,
             Err(e) => tracing::warn!(
                 ev = "sync.snapshot.publish_failed",
                 err_code = "SYNC_NETWORK_UNAVAILABLE",
@@ -108,117 +98,220 @@ pub(crate) async fn publish<T: Transport + ?Sized>(
             ),
         }
     }
+    learned
 }
 
-/// The records a session kept back, by stream: this replica's blob id, and
-/// that of the pinned record it does not cover. Neither changes under its id,
-/// so the pinned one is downloaded once for each such pair.
-pub(crate) type Withheld = HashMap<[u8; 16], ([u8; 16], [u8; 16])>;
-
-/// What publishing one record came to.
+/// A record a session kept back, because the relay pins one it could not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Published {
-    /// It is pinned now.
-    Uploaded,
-    /// The relay already pinned it.
-    AlreadyPinned,
-    /// The relay pins a record that covers ops this one does not.
-    Withheld,
+pub(crate) struct Held {
+    /// This replica's record, and the pinned one it does not cover. Neither
+    /// changes under its id.
+    own: [u8; 16],
+    pinned: [u8; 16],
+    /// What this vault held when it last read the pin. The same pair is
+    /// fetched again only once that has changed.
+    readiness: PinReadiness,
+    /// Whether the pin failed a check that being behind on the vault-meta
+    /// stream explains ([`PinRead::Unverified`]).
+    unverified: bool,
 }
 
-/// Upload and pin one record, unless that would replace one that covers more.
+/// The records a session kept back, by stream.
+pub(crate) type Withheld = HashMap<[u8; 16], Held>;
+
+/// How often [`replace_pin`] starts over because the pin changed under it. The
+/// next tick goes on from there.
+const PIN_ROUNDS: u32 = 3;
+
+/// Make `own` its stream's pinned record, without losing what the one it
+/// replaces holds. Sets `learned` when that one was applied here.
 ///
 /// A device back from an absence elects itself compactor again if its id is the
 /// least, and writes a record on its first tick, which can come before it has
 /// read what it missed. The relay deletes the blob a new pin replaces, so
 /// pinning that record would destroy the only copy of ops the relay no longer
-/// keeps, for this device and for every other behind it (#1530).
-async fn publish_one<T: Transport + ?Sized>(
+/// keeps, for this device and for every other behind it (#1530). So a pin `own`
+/// does not cover is read first:
+///
+/// - one this vault can apply, or holds already, is applied, and the record
+///   published is a new one that covers both;
+/// - one no device can ever learn from is replaced;
+/// - one that may be read later stays, and is read again once something it may
+///   wait for has changed ([`PinReadiness`]).
+///
+/// It does not ask who the stream's compactor is.
+async fn replace_pin<T: Transport + ?Sized>(
+    core: &Core,
     transport: &mut T,
-    stream: &[u8; 16],
-    blob_id: &[u8; 16],
-    record: &[u8],
+    mut own: Publishable,
+    meta_replayed: bool,
     withheld: &mut Withheld,
-) -> Result<Published, TransportError> {
-    if let Some(pin) = transport.snapshot_latest(stream).await? {
-        if pin.blob_id == *blob_id {
-            return Ok(Published::AlreadyPinned);
+    learned: &mut bool,
+) -> Result<(), TransportError> {
+    let stream = own.stream;
+    // The pin `own` was written again to cover.
+    let mut covered = None;
+    for _ in 0..PIN_ROUNDS {
+        let pin = transport.snapshot_latest(&stream).await?.map(|p| p.blob_id);
+        if pin == Some(own.blob_id) {
+            core.note_snapshot_published(stream, own.blob_id);
+            return Ok(());
         }
-        let pair = (*blob_id, pin.blob_id);
-        if withheld.get(stream) == Some(&pair) {
-            return Ok(Published::Withheld);
-        }
-        match transport.blob_fetch(&pin.blob_id).await? {
-            Some(pinned) if blob_id_of(&pinned) == pin.blob_id && !covers(record, &pinned) => {
-                withheld.insert(*stream, pair);
-                tracing::info!(
-                    ev = "sync.snapshot.withheld",
-                    stream_h = hex_short(stream),
-                    blob_h = hex_short(&pin.blob_id),
-                    "the relay pins a snapshot record that covers ops this device's does not, so it was not replaced"
-                );
-                return Ok(Published::Withheld);
+        if let Some(pinned) = pin.filter(|p| covered != Some(*p)) {
+            let readiness = core.pin_readiness(meta_replayed).map_err(local)?;
+            let before = withheld.get(&stream).filter(|h| h.pinned == pinned);
+            if before.is_some_and(|h| {
+                h.own == own.blob_id
+                    && h.readiness == readiness
+                    && !(h.unverified && readiness.meta_current)
+            }) {
+                return Ok(());
             }
-            Some(_) => {}
-            // Replaced between the two reads: the next tick compares with the
-            // record that replaced it. A blob that is gone while its pin
-            // stands helps no device, and is replaced.
-            None => {
-                if transport.snapshot_latest(stream).await? != Some(pin) {
-                    return Ok(Published::Withheld);
+            let seen_unverified = before.is_some_and(|h| h.unverified);
+            match weigh(core, transport, &own, &pinned).await? {
+                Weighed::Replace => {}
+                Weighed::Moved => continue,
+                Weighed::Read(read) => {
+                    let mut hold = |reason, unverified| {
+                        withheld.insert(
+                            stream,
+                            Held {
+                                own: own.blob_id,
+                                pinned,
+                                readiness,
+                                unverified,
+                            },
+                        );
+                        tracing::info!(
+                            ev = "sync.snapshot.withheld",
+                            stream_h = hex_short(&stream),
+                            blob_h = hex_short(&pinned),
+                            reason,
+                            "the relay pins a snapshot record this device's cannot replace yet, so it stays"
+                        );
+                    };
+                    match read {
+                        PinRead::Applied | PinRead::Held => {
+                            *learned |= read == PinRead::Applied;
+                            let Some(both) = core.rewrite_snapshot(stream).map_err(local)? else {
+                                hold("gap", false);
+                                return Ok(());
+                            };
+                            // This vault's own unsent op is in it: the tick
+                            // after the relay has that op publishes it.
+                            if core.covers_unsent(&both).map_err(local)? {
+                                return Ok(());
+                            }
+                            own = both;
+                            covered = Some(pinned);
+                            continue;
+                        }
+                        PinRead::Refused(kind) => note_refused(&stream, &pinned, kind),
+                        // Seen twice, the second time by a vault that has the
+                        // whole vault-meta stream: nothing is still to come
+                        // that it could be checked against.
+                        PinRead::Unverified if seen_unverified && readiness.meta_current => {
+                            note_refused(&stream, &pinned, SnapshotRefusal::Unverified);
+                        }
+                        PinRead::Unverified => {
+                            hold("unverified", true);
+                            return Ok(());
+                        }
+                        PinRead::NotYet(reason) => {
+                            hold(reason, false);
+                            return Ok(());
+                        }
+                    }
                 }
             }
         }
+        let committed = upload(transport, &stream, &own.record).await?;
+        // A relay that knows no `replaces` pins whatever it is sent, so the
+        // upload is not left between the comparison and the pin.
+        if transport.snapshot_latest(&stream).await?.map(|p| p.blob_id) != pin {
+            continue;
+        }
+        match transport
+            .snapshot_pin(&stream, &committed, pin.as_ref())
+            .await?
+        {
+            SnapshotPinned::Pinned => {
+                withheld.remove(&stream);
+                core.note_snapshot_published(stream, own.blob_id);
+                tracing::info!(
+                    ev = "sync.snapshot.published",
+                    stream_h = hex_short(&stream),
+                    blob_h = hex_short(&own.blob_id),
+                    n_bytes = own.record.len() as u64,
+                    "this stream's snapshot record is pinned on the relay for devices that need it"
+                );
+                return Ok(());
+            }
+            // Another device pinned first: its record is weighed like any other.
+            SnapshotPinned::Superseded => {}
+        }
     }
-    let committed = upload(transport, stream, record).await?;
-    transport.snapshot_pin(stream, &committed).await?;
-    Ok(Published::Uploaded)
+    Ok(())
 }
 
-/// Whether the record `own` reaches at least as far as `pinned` for every
-/// device in its frontier, so that replacing `pinned` with it loses nothing.
-///
-/// A record's frontier travels in clear, so this needs no key. A record a
-/// newer build wrote is never covered, since this build cannot say what it
-/// holds; one that is no record at all always is, since no device can apply it.
-fn covers(own: &[u8], pinned: &[u8]) -> bool {
-    let newer = decode_prefix(pinned)
-        .is_ok_and(|m| m.kind == MagicKind::Snapshot && m.version > SNAPSHOT_FORMAT_V);
-    if newer {
-        return false;
-    }
-    let Some(pinned) = frontier(pinned) else {
-        return true;
-    };
-    let Some(own) = frontier(own) else {
-        return false;
-    };
-    pinned
-        .iter()
-        .all(|(device, seq)| own.get(device).is_some_and(|held| held >= seq))
+/// What a pinned record means for the one that would replace it.
+enum Weighed {
+    /// It holds nothing the other lacks, or nothing at all.
+    Replace,
+    /// It states more than the other does, and was read.
+    Read(PinRead),
+    /// It is not the pin any more.
+    Moved,
 }
 
-/// The `seq` a snapshot record covers each device through: its field 5
-/// (`docs/04-storage/compaction.md` §Snapshot record). `None` for bytes that
-/// are not a record.
-fn frontier(record: &[u8]) -> Option<HashMap<Vec<u8>, u64>> {
-    let body = record.get(MAGIC_LEN..)?;
-    let map: Value =
-        sunrise_cbor::decode_canonical_within(body, sunrise_cbor::MAX_VALUE_DEPTH).ok()?;
-    let (_, entries) = map
-        .as_map()?
-        .iter()
-        .find(|(k, _)| k.as_integer() == Some(5.into()))?;
-    entries
-        .as_array()?
-        .iter()
-        .map(|entry| {
-            let entry = entry.as_array()?;
-            let device = entry.first()?.as_bytes()?.clone();
-            let seq = entry.get(1)?.as_integer()?.try_into().ok()?;
-            Some((device, seq))
-        })
-        .collect()
+/// Fetch the record the relay pins as `pinned`, and read it if `own` does not
+/// cover it.
+async fn weigh<T: Transport + ?Sized>(
+    core: &Core,
+    transport: &mut T,
+    own: &Publishable,
+    pinned: &[u8; 16],
+) -> Result<Weighed, TransportError> {
+    // Twice, so that one damaged transfer does not cost the record.
+    for _ in 0..2 {
+        match transport.blob_fetch(pinned).await? {
+            Some(record) if blob_id_of(&record) == *pinned => {
+                return if covers(&own.record, &record) {
+                    Ok(Weighed::Replace)
+                } else {
+                    core.read_pinned_snapshot(&record)
+                        .map(Weighed::Read)
+                        .map_err(local)
+                };
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    // Its pin stands over a blob that is gone, or is not the one it names: it
+    // helps no device.
+    let now = transport.snapshot_latest(&own.stream).await?;
+    if now.is_some_and(|p| p.blob_id == *pinned) {
+        Ok(Weighed::Replace)
+    } else {
+        Ok(Weighed::Moved)
+    }
+}
+
+/// Say that a pin counts for nothing, and is about to be replaced.
+fn note_refused(stream: &[u8; 16], pinned: &[u8; 16], kind: SnapshotRefusal) {
+    tracing::warn!(
+        ev = "sync.snapshot.replaced_refused",
+        stream_h = hex_short(stream),
+        blob_h = hex_short(pinned),
+        reason = kind.reason(),
+        "the relay pins a snapshot record no device of this account can apply; replacing it"
+    );
+}
+
+/// A failure of this vault's own while it published: the next tick tries again.
+fn local(e: impl std::fmt::Display) -> TransportError {
+    TransportError::Protocol(e.to_string())
 }
 
 /// Upload `bytes` through the blob routes in chunks of at most the relay's
@@ -476,6 +569,21 @@ pub(crate) struct GapRecovery {
 }
 
 impl GapRecovery {
+    /// Whether a gap is open on the vault-meta stream, or on a stream the relay
+    /// did not name.
+    pub(crate) fn meta_gap(&self, shared: &SyncShared) -> bool {
+        shared.has_unnamed_gap()
+            || [&self.gapped, &self.deferred, &self.failed]
+                .iter()
+                .any(|open| open.contains(&META_STREAM))
+    }
+
+    /// Every stream is about to be asked for again: each replay starts over,
+    /// and says again whether it has a gap.
+    pub(crate) fn resubscribed(&mut self) {
+        self.gapped.clear();
+    }
+
     /// The relay finished replaying `stream`. A replay it reported no gap in
     /// brought everything past this device's cursors, so whatever gap was open
     /// on the stream is closed: the ops came another way, such as a key that
@@ -614,16 +722,11 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
     }
     // Every stream, with the cursors the records raised. A record of the
     // vault-meta stream can name streams this device never subscribed to.
-    if let Ok(entries) = core.sync_subscribe_entries() {
-        subscribed.extend(entries.iter().map(|e| e.stream_id));
-    }
-    match encode_subscribe_all(core) {
+    match encode_subscribe_all(core, subscribed) {
         Ok(frame) => pending_sends.push(Outgoing::Frame(frame)),
         Err(()) => shared.mark_degraded(),
     }
-    // The re-subscribe replays every stream from the start, and says again
-    // which of them have a gap.
-    recovery.gapped.clear();
+    recovery.resubscribed();
     true
 }
 

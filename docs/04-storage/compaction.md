@@ -335,14 +335,55 @@ published is remembered in memory per process, so a record is uploaded once,
 and the first publish after a restart asks the relay what it pins before
 uploading.
 
-A pin deletes the blob it replaces, so a record is published only over one it
-covers: before replacing a pin, the driver fetches the pinned record and
-compares the two frontiers, which travel in clear. If the pinned one reaches
-further for any device, or a newer build wrote it, it stays and
-`sync.snapshot.withheld` is logged. Without that rule a returning device with
-the least id, which is the compactor again and writes a record on its first
-tick, could replace the only copy of the ops it had missed. What it withholds
-it publishes once a later compaction has written a record that covers the pin.
+A record is not published while it covers an op of its writer's that the relay
+has not acknowledged, such as the stream digest the same tick wrote. No other
+device can hold that op, so if its writer never returned, no other record could
+cover that one again. The next tick publishes it.
+
+**Replacing a pin.** A pin deletes the blob it replaces, and a returning device
+with the least id is the compactor again and writes a record on its first tick,
+before it has read what it missed. So a device never discards a record it could
+still learn from, and never lets one it cannot use stop the stream
+(`crates/sunrise-core/src/snapshot_sync.rs#replace_pin`). Before it replaces a
+pin, it fetches the pinned record and compares the two frontiers, which travel
+in clear. One its own record covers is replaced. The frontier is only a claim
+until the signature is checked, so one that reaches further is applied, with
+every check of §Applying a snapshot, and what that comes to decides:
+
+| The pinned record | What the device does |
+|---|---|
+| applied, or already held here in full | writes its own record again, which now covers both, and publishes that one |
+| malformed, forged, by a writer this replica holds as revoked, or of a history that disagrees with its own chain; not a record of this stream; a pin whose blob is gone or is another | replaces it with its own, and logs `sync.snapshot.replaced_refused` where the record was refused |
+| `NoKey`, `Pending`, `UnknownDevice`, no key at its epoch that opens it, a newer build's, or a stamp too far ahead of this device's clock | keeps it, and logs `sync.snapshot.withheld` |
+| by a writer whose cert verifies under no identity on this account's chain, or carrying an op the receive path refuses | keeps it, until this session has the whole vault-meta stream and a second look finds the same; then it is replaced |
+
+The last row is apart because the vault-meta stream brings the identities and
+certs the check is made against: a device behind on it cannot tell a stranger's
+record from one by a device admitted since. The engine names the check that
+failed (`crates/sunrise-core/src/engine/snapshot.rs#SnapshotRefusal`), and
+`Core::read_pinned_snapshot` places every outcome on one side by name, so a new
+one does not compile until it is placed. A failure of the device's own, such as
+storage, decides nothing, and the next tick asks again.
+
+A kept pin is fetched again only once something it may wait for has changed:
+the keys, certs, identities, revocations or waiting ops this vault holds, or
+the hour (the backstop for a clock, and for whatever is not counted). What was
+withheld is published then. A record that taught the device something also moved
+its cursors, so the session re-subscribes, and is `Live` once that replay ends.
+
+The device names the pin it read when it pins (`?replaces=`), and the relay
+refuses if another record is there by then, so one pinned during the upload is
+read like any other. The upload that lost stays on the relay unreferenced, as a
+key bundle's does. A relay from before that condition ignores it. The device
+reads the pin once more after its upload, which leaves the time between that
+read and the pin: a record pinned in it, by a device racing this one over such
+a relay, is still replaced unread.
+
+Two things follow that are not repaired here. A record by a writer revoked
+since it wrote is refused as any of that writer's is, so ops only it covered are
+gone from the relay with it. And only the stream's compactor publishes: a pin
+that an older build's compactor put over a better one stays until that device
+catches up (#1538).
 
 **What the relay keeps.** One record per stream, the last one pinned: a new pin
 deletes the blob the old one named. Pins are not op retention's, so a record

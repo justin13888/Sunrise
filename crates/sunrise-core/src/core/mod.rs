@@ -1726,6 +1726,7 @@ mod share_records;
 mod shared_read;
 mod shared_replica;
 mod snapshot;
+pub(crate) use snapshot::{PinRead, PinReadiness};
 mod vault_card;
 mod vault_snapshot;
 
