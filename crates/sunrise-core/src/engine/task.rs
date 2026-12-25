@@ -506,22 +506,31 @@ impl Engine {
         let now_ms = self.clock.now_ms();
         let mut writes = Vec::with_capacity(items.len());
         for item in items {
-            let conn = db.conn();
-            writes.push(match item.action {
-                BulkTaskAction::Complete => {
-                    let patch = TaskPatch {
-                        state: Some(TaskState::Done),
-                        ..Default::default()
-                    };
-                    self.plan_update(conn, item.id, patch, now_ms)?
-                }
-                BulkTaskAction::DeferTo(to) => self.plan_defer(conn, item.id, to, now_ms)?,
-                BulkTaskAction::Update(patch) => self.plan_update(conn, item.id, *patch, now_ms)?,
-                BulkTaskAction::Delete => Self::plan_tombstone(conn, item.id, true, now_ms)?,
-                BulkTaskAction::Restore => Self::plan_tombstone(conn, item.id, false, now_ms)?,
-            });
+            writes.push(self.plan_item(db.conn(), item, now_ms)?);
         }
         self.commit_task_writes(db, writes, now_ms)
+    }
+
+    /// The write one item of a bulk command makes, not yet logged.
+    pub(super) fn plan_item(
+        &self,
+        conn: &rusqlite::Connection,
+        item: BulkTaskItem,
+        now_ms: u64,
+    ) -> Result<TaskWrite, EngineError> {
+        match item.action {
+            BulkTaskAction::Complete => {
+                let patch = TaskPatch {
+                    state: Some(TaskState::Done),
+                    ..Default::default()
+                };
+                self.plan_update(conn, item.id, patch, now_ms)
+            }
+            BulkTaskAction::DeferTo(to) => self.plan_defer(conn, item.id, to, now_ms),
+            BulkTaskAction::Update(patch) => self.plan_update(conn, item.id, *patch, now_ms),
+            BulkTaskAction::Delete => Self::plan_tombstone(conn, item.id, true, now_ms),
+            BulkTaskAction::Restore => Self::plan_tombstone(conn, item.id, false, now_ms),
+        }
     }
 
     /// Append `writes`, already planned and validated, and the streak
