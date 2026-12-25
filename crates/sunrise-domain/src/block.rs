@@ -26,10 +26,12 @@
 
 mod binding;
 mod conflict;
+mod kind;
 mod series;
 
 pub use binding::{OccurrenceBinding, StrandedBinding};
 pub use conflict::{merge_blocks, overlaps, BlockOverlap};
+pub use kind::{BlockKind, BlockSource};
 pub use series::{
     expand_block, split_block_id, BlockException, BlockOccurrence, BlockSeries, BlockSeriesError,
     BlockSeriesSplit, StrandedException,
@@ -38,7 +40,7 @@ pub use series::{
 use crate::common::NoteBody;
 use crate::rrule::RRule;
 use crate::time::SunriseTime;
-use crate::unknown::{UnknownVariant, Unknowns};
+use crate::unknown::Unknowns;
 use crate::validation::{
     validate_title, ValidationError, MAX_BLOCK_LOCATION_LEN, MAX_BLOCK_TITLE_LEN,
 };
@@ -47,47 +49,6 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_id::EntityRef;
-
-/// Whether the planner may move a Block (`docs/02-domain/time-blocks.md`
-/// §Fixed and flexible, ADR-0048).
-///
-/// An unrecognised kind reads as [`BlockKind::Fixed`], the safe answer, and
-/// is written back verbatim: a kind this build does not know must not let
-/// the planner move a block somebody committed to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BlockKind {
-    /// A commitment with other people or the world; only the user moves it.
-    Fixed,
-    /// Time the user reserved for themselves; the planner may move it.
-    Flexible,
-    /// A kind this build does not know, kept verbatim (ADR-0045 §6).
-    Unknown(UnknownVariant),
-}
-
-crate::unknown::lossy_enum!(BlockKind, fallback = Fixed, {
-    Fixed => "fixed",
-    Flexible => "flexible",
-});
-
-/// Where a Block came from (`docs/02-domain/time-blocks.md` §Fields).
-///
-/// An unrecognised source is kept verbatim. It has no fallback: the only
-/// thing a source decides is the kind an absent `kind` reads as, and
-/// [`Block::effective_kind`] reads every source but `sunrise` as fixed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BlockSource {
-    /// Created in Sunrise.
-    Sunrise,
-    /// Imported from a one-shot `.ics` file.
-    ImportIcs,
-    /// A source this build does not know, kept verbatim (ADR-0045 §6).
-    Unknown(UnknownVariant),
-}
-
-crate::unknown::lossy_enum!(BlockSource, {
-    Sunrise => "sunrise",
-    ImportIcs => "import:ics",
-});
 
 /// Persisted Block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,11 +144,7 @@ impl Block {
     /// other source.
     #[must_use]
     pub fn effective_kind(&self) -> BlockKind {
-        match (&self.kind, &self.source) {
-            (Some(kind), _) => kind.effective(),
-            (None, None | Some(BlockSource::Sunrise)) => BlockKind::Flexible,
-            (None, Some(_)) => BlockKind::Fixed,
-        }
+        BlockKind::acted_on(self.kind.as_ref(), self.source.as_ref())
     }
 
     /// The series a recurring block holds: its anchor range, rule and

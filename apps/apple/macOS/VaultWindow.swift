@@ -475,8 +475,8 @@ extension VaultWindow {
         return true
     }
 
-    /// A search hit other than a task: a stream or a context opens its list,
-    /// anything else is shown where it lives, through the reveal a
+    /// A search hit other than a task: a stream, a context, a place or a saved
+    /// view opens its list, anything else is shown where it lives, through the reveal a
     /// `sunrise://entity/` link takes.
     private func openSearchHit(_ opening: SearchOpening) {
         opening.route(show: { selection = $0 }, reveal: { surfaces.open(.entity($0)) })

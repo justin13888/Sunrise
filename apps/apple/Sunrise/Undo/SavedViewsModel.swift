@@ -167,6 +167,9 @@ extension Destination {
     /// ([#1229](https://github.com/justin13888/Sunrise/issues/1229)). Every
     /// Upcoming span is the one `.upcoming` view: the span is device-local,
     /// so it is not saved with the view.
+    ///
+    /// `nil` for a place's list and for a vault saved view, which this
+    /// device's file has no word for.
     var primary: PrimaryView? {
         switch self {
         case let .list(kind):
@@ -177,6 +180,7 @@ extension Destination {
             case .search: .search
             case .upcoming: .upcoming
             case .unplanned: .unplanned
+            case .place, .savedView: nil
             }
         case .search: .search
         case .calendar: .calendar
@@ -193,6 +197,16 @@ extension Destination {
 }
 
 extension PrimaryView {
+    /// Whether a vault saved view of this kind evaluates to a list of tasks
+    /// (`Query::SavedView`). The rest are saved views of a screen, which hold
+    /// no rows, so opening one opens the screen.
+    var listsTasks: Bool {
+        switch self {
+        case .today, .inbox, .stream, .search, .unplanned: true
+        case .calendar, .upcoming, .focus, .routines, .review, .morning, .evening: false
+        }
+    }
+
     /// Where this view opens with no context filter: Today and a browse view
     /// that name no context both recall as Today, as `browse` does.
     ///

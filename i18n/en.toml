@@ -1334,6 +1334,10 @@ empty_today_filtered = "Nothing in those contexts is scheduled or due today."
 empty_inbox = "Your Inbox is empty."
 empty_stream = "Nothing in {name} yet."
 empty_context = "Nothing carries @{name}."
+# {name} is a place the user named, such as "Office".
+empty_place = "No open task needs {name}."
+# {name} is a saved view the user named.
+empty_saved_view = "Nothing matches {name} now."
 empty_search_blank = "Type to search titles and notes."
 # {text} is what the user searched for.
 empty_search = "Nothing matches “{text}”."

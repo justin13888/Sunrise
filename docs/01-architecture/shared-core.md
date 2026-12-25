@@ -241,7 +241,7 @@ Exactly **one** `Core` instance per vault path per process. Multiple processes a
 - There is no core daemon and no second process. The macOS app holds the vault lock for as long as it runs; `sunrise` is one-shot and releases it on exit. Two long-lived writers against one vault would need a daemon, which is a whole subsystem to buy something neither client needs.
 - On crash, the OS releases the lock; recovery is a normal unclean-shutdown reopen.
 
-Within a single `Core` there is **one writer lock**: the `Mutex<Db>` in `crates/sunrise-core/src/core/mod.rs`. `submit` holds it across `engine.apply`, and applying a remote batch holds it the same way, so writes are serialised whatever entity they touch and commit in the order they take the lock; reads take the same lock. The LWW comparison key is carried on each op, so convergence does not depend on that order.
+Within a single `Core` there is **one writer lock**: the `Mutex<Db>` in `crates/sunrise-core/src/core/mod.rs`. `submit` holds it across `engine.apply`, and applying a remote batch holds it the same way, so writes are serialised whatever entity they touch and commit in the order they take the lock; reads take the same lock, except searches, which run on a read-only connection of their own ([`../08-features/search.md`](../08-features/search.md#beside-a-capture)). The LWW comparison key is carried on each op, so convergence does not depend on that order.
 
 ## Errors
 

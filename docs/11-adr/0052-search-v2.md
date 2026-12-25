@@ -15,6 +15,16 @@ specification.
 §Search. **Tracked by** [#345](https://github.com/justin13888/Sunrise/issues/345). Saved searches ride on the `SavedView` entity
 of [#341](https://github.com/justin13888/Sunrise/issues/341).
 
+**Amended (2026-12):** the first limit in decision 8, no typo tolerance, no
+longer stands; the second of the revisiting triggers has happened
+([#1492](https://github.com/justin13888/Sunrise/issues/1492)). A word one
+mistake from what was typed is found in a vocabulary of the vault's own words,
+`search_terms`, which is one row for each distinct word rather than another
+index of the text. Ranking also puts open and recent items first where the text
+matches equally, and a search runs on a read-only connection of its own.
+[`../08-features/search.md`](../08-features/search.md) §Typos, §Ranking and
+§Beside a capture have the rules.
+
 ## Context
 
 Before this decision was built, what shipped was free-text search over tasks,

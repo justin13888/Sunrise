@@ -1,0 +1,369 @@
+//! Search through the core: it runs beside the writes and never holds them up
+//! (issue #1492), and its indexes are built at open and re-tokenized when the
+//! content language changes.
+
+use super::*;
+use crate::core::search::SearchReader;
+use sunrise_domain::TaskDraft;
+
+async fn capture(core: &Core, title: &str) -> sunrise_id::EntityRef {
+    core.submit(Command::CreateTask(TaskDraft {
+        title: title.into(),
+        ..Default::default()
+    }))
+    .await
+    .unwrap()
+    .entity
+}
+
+async fn titles(core: &Core, text: &str) -> Vec<String> {
+    let q = Query::Search {
+        text: text.into(),
+        limit: 10,
+        prefix: false,
+    };
+    match core.query(q).await.unwrap() {
+        QueryResult::Tasks(t) => t.into_iter().map(|t| t.title).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn opened(core: &Core) -> &'static str {
+    match *core.search_reader.lock() {
+        SearchReader::Unopened => "unopened",
+        SearchReader::Open(_) => "open",
+        SearchReader::Unavailable => "unavailable",
+    }
+}
+
+/// The vault's connection is held by the test itself while it searches, on the
+/// same thread: a search that needed it would never return.
+#[tokio::test]
+// The guard is the point: the searches below run while the vault is held.
+#[allow(clippy::await_holding_lock)]
+async fn a_search_answers_while_a_write_holds_the_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    let view = core
+        .submit(Command::CreateSavedView(sunrise_domain::SavedViewDraft {
+            name: "Papers".into(),
+            view: sunrise_domain::ViewKind::Search,
+            filter: sunrise_domain::ViewFilter {
+                text: "passport".into(),
+                ..Default::default()
+            },
+            sort: sunrise_domain::ViewSort::Default,
+        }))
+        .await
+        .unwrap()
+        .entity;
+    assert_eq!(opened(&core), "unopened", "nothing has searched");
+
+    let mut held = core.db.lock();
+    // Part way through a write, whose row no search may see yet.
+    let tx = held.conn_mut().transaction().unwrap();
+    tx.execute("DELETE FROM search_docs", []).unwrap();
+    assert_eq!(titles(&core, "passport").await, ["Renew the passport"]);
+    let grouped = core
+        .query(Query::SearchGrouped {
+            text: "pasport".into(),
+            now_ms: 1_700_000_000_000,
+            prefix: true,
+            per_group: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(grouped, QueryResult::Search(r) if r.groups[0].total == 1));
+    let saved = core.query(Query::SavedView(view)).await.unwrap();
+    assert!(matches!(saved, QueryResult::SavedView(r) if r.tasks.len() == 1));
+    drop(tx);
+    drop(held);
+    assert_eq!(opened(&core), "open");
+
+    // And a write goes through while a search holds the other connection.
+    let searching = core.search_reader.lock();
+    capture(&core, "Post the passport form").await;
+    drop(searching);
+    // Which the next search finds.
+    let mut found = titles(&core, "passport").await;
+    found.sort();
+    assert_eq!(found, ["Post the passport form", "Renew the passport"]);
+    core.close().await.unwrap();
+}
+
+/// The read-only connection never outlives the read-write one, which folds
+/// the `-wal` into the vault as it closes, and it goes at shutdown.
+#[tokio::test]
+async fn closing_the_vault_closes_the_search_connection_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    assert_eq!(titles(&core, "passport").await.len(), 1);
+    drop(core);
+    assert!(!dir.path().join("vault.db-wal").exists());
+
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    assert_eq!(titles(&core, "passport").await.len(), 1);
+    core.shutdown().await;
+    assert_eq!(opened(&core), "unavailable");
+}
+
+/// A re-index swaps the word index's table; a connection opened before the
+/// swap reads the new one.
+#[tokio::test]
+async fn a_search_connection_follows_a_reindex() {
+    use sunrise_domain::{PrefTarget, PrefValue};
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "running shoes").await;
+    assert_eq!(titles(&core, "runs").await.len(), 1, "English stems");
+    core.submit(Command::SetPreference {
+        key: "search.content_language".into(),
+        value: PrefValue::Text("ko".into()),
+        target: PrefTarget::Vault,
+    })
+    .await
+    .unwrap();
+    assert!(core.reindex_search().await.unwrap().finished);
+    assert!(titles(&core, "runs").await.is_empty(), "Korean does not");
+    assert_eq!(titles(&core, "running").await.len(), 1);
+    core.close().await.unwrap();
+}
+
+/// A snapshot's view writes nothing a search could hold up, so it searches
+/// on the connection it has.
+#[tokio::test]
+async fn a_snapshot_view_searches_on_its_own_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    let id = core.create_snapshot().unwrap().id;
+    let view = Core::open_snapshot(cfg(dir.path()), unlock(), &id)
+        .await
+        .unwrap();
+    assert_eq!(titles(&view, "passport").await, ["Renew the passport"]);
+    assert_eq!(opened(&view), "unavailable");
+}
+
+/// The snapshot at `path`, taken back to what a build before migration 0063
+/// left: no vocabulary, no place indexed, and the older layout on record.
+fn age(path: &std::path::Path) {
+    let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
+    db.conn()
+        .execute_batch(
+            "DROP TABLE search_terms;
+             DELETE FROM schema_history WHERE storage_v = 63;
+             UPDATE schema_meta SET storage_v = 62;
+             UPDATE search_meta SET index_v = 1;
+             DELETE FROM search_words WHERE rowid IN
+                 (SELECT doc FROM search_docs WHERE kind = 'place');
+             DELETE FROM search_tri WHERE rowid IN
+                 (SELECT doc FROM search_docs WHERE kind = 'place');
+             DELETE FROM search_docs WHERE kind = 'place';
+             PRAGMA journal_mode = DELETE;",
+        )
+        .unwrap();
+}
+
+/// A snapshot an older build took is searched as the vault is: the temporary
+/// copy it is read through is indexed by its first search, and the snapshot
+/// itself is not written.
+#[tokio::test]
+async fn a_snapshot_from_before_the_index_changed_is_indexed_to_be_searched() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    core.submit(Command::CreatePlace(sunrise_domain::PlaceDraft {
+        name: "Passport office".into(),
+        lat_e7: 437_000_000,
+        lon_e7: -794_000_000,
+        radius_m: 150,
+        address_label: None,
+    }))
+    .await
+    .unwrap();
+    let snap = core.create_snapshot().unwrap();
+    age(&snap.path);
+    let before = std::fs::read(&snap.path).unwrap();
+
+    let view = Core::open_snapshot(cfg(dir.path()), unlock(), &snap.id)
+        .await
+        .unwrap();
+    let indexed = |view: &Core| -> i64 {
+        view.db
+            .lock()
+            .conn()
+            .query_row("SELECT count(*) FROM search_terms", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(indexed(&view), 0, "a view nobody searches pays nothing");
+    let found = view
+        .query(Query::SearchGrouped {
+            text: "pasport".into(),
+            now_ms: 1_700_000_000_000,
+            prefix: false,
+            per_group: None,
+        })
+        .await
+        .unwrap();
+    let QueryResult::Search(found) = found else {
+        panic!("{found:?}");
+    };
+    let names: Vec<&str> = found
+        .groups
+        .iter()
+        .flat_map(|g| g.hits.iter().map(|h| h.title.text.as_str()))
+        .collect();
+    assert_eq!(names, ["Renew the passport", "Passport office"]);
+    assert!(indexed(&view) > 0);
+    // Which leaves the view as read-only as it was.
+    assert!(view
+        .db
+        .lock()
+        .conn()
+        .execute_batch("DELETE FROM search_terms")
+        .is_err());
+    view.close().await.unwrap();
+    assert_eq!(std::fs::read(&snap.path).unwrap(), before);
+}
+
+/// Every `ev` field the events emitted on this thread carried, while the
+/// guard lives.
+#[derive(Clone, Default)]
+struct EvLog(Arc<PLMutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EvLog {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Ev<'a>(&'a mut Vec<String>);
+        impl tracing::field::Visit for Ev<'_> {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                if field.name() == "ev" {
+                    self.0.push(value.to_owned());
+                }
+            }
+            fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+        }
+        event.record(&mut Ev(&mut self.0.lock()));
+    }
+}
+
+/// Search `core` twice, writing between, and return how many times it logged
+/// that the second connection could not be opened.
+async fn failures_logged_by_two_searches(core: &Core) -> usize {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    let log = EvLog::default();
+    let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(log.clone()));
+    assert_eq!(titles(core, "pasport").await, ["Renew the passport"]);
+    assert_eq!(opened(core), "unavailable");
+    capture(core, "Post the passport form").await;
+    assert_eq!(titles(core, "passport").await.len(), 2);
+    assert_eq!(opened(core), "unavailable", "not tried again");
+    drop(guard);
+    let n = log
+        .0
+        .lock()
+        .iter()
+        .filter(|ev| *ev == "core.search.reader_failed")
+        .count();
+    n
+}
+
+/// A vault whose file does not open a second time is still searched, on the
+/// connection it has, and says so once.
+#[tokio::test]
+async fn a_search_answers_where_a_second_connection_cannot_be_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    core.cfg.vault_dir = dir.path().join("nothing-here");
+    assert_eq!(failures_logged_by_two_searches(&core).await, 1);
+}
+
+/// Out of WAL mode a second connection would wait for the writes, so there is
+/// none. That is no failure, and nothing is logged.
+#[tokio::test]
+async fn a_search_shares_the_connection_of_a_vault_not_in_wal_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    let mode: String = core
+        .db
+        .lock()
+        .conn()
+        .query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
+    assert_eq!(failures_logged_by_two_searches(&core).await, 0);
+    core.close().await.unwrap();
+}
+
+/// `Core::open` writes both search indexes from the rows when the vault has
+/// no record of them, as the first open after migration 0040 finds it, and
+/// `Core::reindex_search` re-tokenizes the word index when the content
+/// language changes (ADR-0052 §6).
+#[tokio::test]
+async fn open_builds_the_search_indexes_and_a_language_change_reindexes_them() {
+    use sunrise_domain::{PrefTarget, PrefValue, TaskDraft};
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    for title in ["running shoes", "東京出張"] {
+        core.submit(Command::CreateTask(TaskDraft {
+            title: title.into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    }
+    core.close().await.unwrap();
+    // What an open after migration 0040 finds: empty indexes, no record.
+    {
+        let db = Db::open(
+            &dir.path().join("vault.db"),
+            &VaultRootKey::from_bytes([1u8; 32]),
+        )
+        .unwrap();
+        db.conn()
+            .execute_batch(
+                "DELETE FROM search_meta; DELETE FROM search_docs;
+                 DELETE FROM search_words; DELETE FROM search_tri;
+                 DELETE FROM search_terms;",
+            )
+            .unwrap();
+    }
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    let found = |core: &Core, q: &str| {
+        let db = core.db.lock();
+        match core
+            .engine
+            .query(
+                &db,
+                Query::Search {
+                    text: q.into(),
+                    limit: 10,
+                    prefix: false,
+                },
+            )
+            .unwrap()
+        {
+            QueryResult::Tasks(t) => t.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(found(&core, "東京"), 1, "rebuilt from the rows at open");
+    assert_eq!(found(&core, "runs"), 1, "English stems");
+    let step = core.reindex_search().await.unwrap();
+    assert!(step.finished && step.copied == 2, "{step:?}");
+    core.submit(Command::SetPreference {
+        key: "search.content_language".into(),
+        value: PrefValue::Text("ko".into()),
+        target: PrefTarget::Vault,
+    })
+    .await
+    .unwrap();
+    let step = core.reindex_search().await.unwrap();
+    assert!(step.finished, "{step:?}");
+    assert_eq!(found(&core, "runs"), 0, "Korean does not stem");
+    assert_eq!(found(&core, "東京"), 1);
+    core.close().await.unwrap();
+}

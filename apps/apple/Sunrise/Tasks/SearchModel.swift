@@ -2,7 +2,8 @@ import SwiftUI
 
 /// What activating a search hit does.
 enum SearchOpening: Equatable {
-    /// Go to a screen: a stream's or a context's list.
+    /// Go to a screen: the list of a stream, a context, a place or a saved
+    /// view, or the screen a saved view is of.
     case destination(Destination)
     /// Show an entity where it lives: a task in its editor, a block on its
     /// day in the calendar, an attachment's task.
@@ -243,20 +244,31 @@ extension SearchModel {
         }
     }
 
-    /// What activating `hit` in a group of `kind` opens, or `nil` when it
-    /// opens nothing. A stream or a context is a list of its own; a saved
-    /// view is listed but inert, because the vault's saved views are not read
-    /// by this client (its Views menu is the device's `views.toml`), so there
-    /// is no recall to hand it to and a reveal would land on Today with
-    /// nothing open. Everything else is shown where it lives, through the
-    /// same reveal a `sunrise://entity/` link takes.
-    static func opening(_ hit: SearchHitItem, in kind: SearchKindItem) -> SearchOpening? {
+    /// What activating `hit` in a group of `kind` opens. A stream, a context,
+    /// a place and a saved view are lists of their own; everything else is
+    /// shown where it lives, through the same reveal a `sunrise://entity/`
+    /// link takes. ``open(_:in:)`` settles a saved view whose screen is not a
+    /// list.
+    static func opening(_ hit: SearchHitItem, in kind: SearchKindItem) -> SearchOpening {
         switch kind {
         case .stream: .destination(.list(.stream(id: hit.opens, name: hit.title.text)))
         case .context: .destination(.list(.context(id: hit.opens, name: hit.title.text)))
-        case .view: nil
+        case .place: .destination(.list(.place(id: hit.opens, name: hit.title.text)))
+        case .view: .destination(.list(.savedView(id: hit.opens, name: hit.title.text)))
         default: .reveal(hit.opens)
         }
+    }
+
+    /// ``opening(_:in:)``, with a saved view of a screen that holds no list
+    /// (the calendar, Focus, a brief) opening that screen. A hit names the
+    /// view and not what it is of, so this asks the vault.
+    func open(_ hit: SearchHitItem, in kind: SearchKindItem) async -> SearchOpening {
+        if kind == .view,
+           case let .savedView(evaluated)? = try? await bridge.query(.savedView(id: hit.opens)),
+           let screen = evaluated.view.primary, !screen.listsTasks {
+            return .destination(screen.unfiltered)
+        }
+        return Self.opening(hit, in: kind)
     }
 
     /// A group's heading: "Streams (3)".

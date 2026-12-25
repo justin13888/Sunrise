@@ -2355,6 +2355,28 @@
         }
       }
     },
+    "apple.browse.empty_place": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No open task needs %1$@."
+          }
+        }
+      }
+    },
+    "apple.browse.empty_saved_view": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing matches %1$@ now."
+          }
+        }
+      }
+    },
     "apple.browse.empty_search": {
       "extractionState": "manual",
       "localizations": {

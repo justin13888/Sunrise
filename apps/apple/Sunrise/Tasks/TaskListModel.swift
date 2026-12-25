@@ -138,8 +138,7 @@ final class TaskListModel {
                 return
             }
             upcoming = []
-            if case let .unplanned(report) = result { result = .tasks(tasks: report.tasks) }
-            guard case let .tasks(queried) = result else {
+            guard let queried = result.taskRows else {
                 tasks = []
                 groups = []
                 return
