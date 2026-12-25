@@ -132,8 +132,17 @@ Rejected:
 
 ## Consequences
 
-- Two devices that edit different fields of one record never lose an edit, whoever
-  else is paired.
+- Two devices that each write `Patch` never lose an edit to different fields of
+  one record, whoever else is paired.
+- **There is a transition window in which an edit can still be lost.** A
+  `core-v0.2.0` device whose vault is in legacy mode keeps writing full-state ops
+  until, at the latest, it receives the `VaultRequires` this build emits. A
+  full-state op writes every field at its own stamp
+  ([ADR-0065](./0065-copy-on-write-entity-versions.md) D4), so one written in
+  that window erases a concurrent `Patch` with a lower stamp, and the lost value
+  is not shown as a conflict. The window closes for each such device when it
+  syncs that op, and for the vault once every one of them has. A vault that
+  `core-v0.2.0` had already switched to `Patch` has no window.
 - A vault that `core-v0.2.0` left in legacy mode requires the feature at its next
   open by any build from this record on. A device older than the feature can then
   read and sync, and cannot edit until it updates.

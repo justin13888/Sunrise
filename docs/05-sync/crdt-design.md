@@ -180,7 +180,7 @@ equal creates of one deterministic id, which fold to one with no conflict
 ### What a command writes
 
 A command describes its write as the whole entity it leaves behind, the
-full-state op of ADR-0044 §7. No build writes that op to the log: every vault
+full-state op of ADR-0044 §7. This build never logs that op: every vault
 requires `core.field_ops` from its first open, a new one included
 ([ADR-0083](../11-adr/0083-one-write-format.md) §1), and a build without the
 feature refuses to edit (ADR-0045 §8). The fold still reads the full-state ops
