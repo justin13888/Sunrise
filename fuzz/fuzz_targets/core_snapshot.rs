@@ -11,10 +11,14 @@
 //!
 //! # What is asserted
 //!
-//! 1. **Every refusal is [`EngineError::Invalid`].** A record that is not
-//!    the vault's own is malformed or unsigned, and the reader says so; it
-//!    never reaches storage or the receive path, so no other error is
-//!    reachable without a signature.
+//! 1. **Every refusal is [`EngineError::Invalid`], except of a newer format.**
+//!    A record that is not the vault's own is malformed or unsigned, and the
+//!    reader says so; it never reaches storage or the receive path. The one
+//!    other error reachable without a signature is
+//!    [`EngineError::NewerBuild`], for a snapshot prefix whose version is above
+//!    [`SNAPSHOT_FORMAT_V`]: the version is read first, because a newer format
+//!    may sign differently (ADR-0083 §4). The reader's other `NewerBuild`
+//!    answers come after the signature, so on any other input it is a failure.
 //! 2. **No forged record.** A record the reader accepts carries the setup
 //!    record's fields one to ten, which are everything the signature covers
 //!    and the signature itself. Fields above ten are not signed and are
@@ -24,9 +28,10 @@
 //!    record is [`SnapshotApplied::Covered`] and writes nothing. Every input
 //!    therefore meets the same vault.
 //!
-//! The seed is the setup record, byte for byte: the generator is seeded and
-//! the clock fixed, so the vault this harness stands up writes the same record
-//! every run.
+//! The `frozen` seed is the setup record, byte for byte: the generator is
+//! seeded and the clock fixed, so the vault this harness stands up writes the
+//! same record every run. `regression_newer_format` is the fuzzer's
+//! mutation of a record, cut short, whose prefix names a newer format.
 
 #![no_main]
 
@@ -35,8 +40,10 @@ use std::sync::{Arc, Mutex};
 
 use ciborium::value::Value;
 use libfuzzer_sys::fuzz_target;
+use sunrise_cbor::MagicKind;
 use sunrise_core::{
     Clock, Command, Engine, EngineError, IdentitySeed, Keychain, Rng, SnapshotApplied,
+    SNAPSHOT_FORMAT_V,
 };
 use sunrise_crypto::VaultRootKey;
 use sunrise_domain::{TaskDraft, INBOX_STREAM_BYTES};
@@ -129,6 +136,13 @@ fn signed_fields(record: &[u8]) -> Option<Vec<(Value, Value)>> {
     Some(out)
 }
 
+/// Whether `record` starts with a snapshot prefix of a format this build does
+/// not read yet.
+fn is_newer_format(record: &[u8]) -> bool {
+    sunrise_cbor::decode_prefix(record)
+        .is_ok_and(|p| p.kind == MagicKind::Snapshot && p.version > SNAPSHOT_FORMAT_V)
+}
+
 thread_local! {
     static VAULT: RefCell<Vault> = RefCell::new(vault());
 }
@@ -138,7 +152,8 @@ fuzz_target!(|data: &[u8]| {
         match v.engine.apply_snapshot(&mut v.db, data) {
             // 1.
             Err(EngineError::Invalid(_)) => {}
-            Err(other) => panic!("a refusal that is not Invalid: {other:?}"),
+            Err(EngineError::NewerBuild(_)) if is_newer_format(data) => {}
+            Err(other) => panic!("an unexpected refusal: {other:?}"),
             Ok((applied, events)) => {
                 // 2.
                 assert_eq!(
