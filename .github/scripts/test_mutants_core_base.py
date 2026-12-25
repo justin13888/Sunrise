@@ -31,16 +31,26 @@ base = importlib.util.module_from_spec(SPEC)
 sys.modules["mutants_core_base"] = base
 SPEC.loader.exec_module(base)
 
-# Answers `gh api ... PATH` with the fixture named after the path's last part
-# before the query, or fails as `gh` does when it has none.
+# Answers `gh api ... PATH` with the fixture named after the path before the
+# query, or fails as `gh` does when it has none. The run listing is filtered and
+# paged by its query, as GitHub does it, so a filter the script drops lets in the
+# runs that filter keeps out.
 GH = """#!/usr/bin/env python3
 import json, os, sys
-path = sys.argv[-1].split("?")[0]
+from urllib.parse import parse_qsl
+path, _, query = sys.argv[-1].partition("?")
+query = dict(parse_qsl(query))
 answers = json.load(open(os.environ["GH_ANSWERS"]))
 if path not in answers:
     sys.exit("gh: Not Found (HTTP 404)")
 pages = answers[path]
-print(json.dumps(pages if "--slurp" in sys.argv else pages[0]))
+if path.endswith("/ci.yml/runs"):
+    size, page = int(query.pop("per_page", 30)), int(query.pop("page", 1))
+    fields = {"branch": "head_branch", "event": "event", "status": "status"}
+    runs = [r for r in pages if all(r[fields[k]] == v for k, v in query.items())]
+    print(json.dumps({"workflow_runs": runs[(page - 1) * size : page * size]}))
+else:
+    print(json.dumps(pages if "--slurp" in sys.argv else pages[0]))
 """
 
 THIS_RUN = 999
@@ -72,7 +82,13 @@ class ChoosesTheBase(unittest.TestCase):
             f.write(GH)
         os.chmod(gh, 0o755)
         self.git("init", "-q", "-b", "master")
-        # c[0] is the root; each later commit changes the core.
+        # Every commit changes the core; those in `c` also have the script.
+        self.old = [self.commit(f"{base.SOURCES}/lib.rs", f"old {i}") for i in range(3)]
+        script = os.path.join(self.repo, base.SCRIPT)
+        os.makedirs(os.path.dirname(script))
+        with open(script, "w"):
+            pass
+        self.git("add", base.SCRIPT)
         self.c = [self.commit(f"{base.SOURCES}/lib.rs", str(i)) for i in range(5)]
 
     def git(self, *argv: str) -> str:
@@ -90,14 +106,23 @@ class ChoosesTheBase(unittest.TestCase):
 
     def script(self, nightlies: list[tuple], ref: str = "refs/heads/master", answers: dict | None = None):
         """Run the script after `nightlies`, newest first: (sha, run conclusion, jobs)."""
-        runs = [{"id": THIS_RUN, "head_sha": self.c[-1], "conclusion": None}]
-        # Were this run read as an earlier one, it would pass for a good base.
-        pages = {f"repos/o/r/actions/runs/{THIS_RUN}/jobs": [{"jobs": nightly_jobs("success", OK)}]}
+        head = self.git("rev-parse", "HEAD")
+        nightly = {"head_branch": "master", "event": "schedule", "status": "completed"}
+        # None of these is an earlier finished nightly on master. Were one read
+        # as that, it would pass for a good base, and the base would be HEAD.
+        runs = [
+            {**nightly, "id": THIS_RUN},
+            {**nightly, "id": 1001, "head_branch": "feat/x"},
+            {**nightly, "id": 1002, "event": "push"},
+            {**nightly, "id": 1003, "status": "in_progress"},
+        ]
+        runs = [{**r, "head_sha": head, "conclusion": "success"} for r in runs]
+        pages = {f"repos/o/r/actions/runs/{r['id']}/jobs": [{"jobs": nightly_jobs("success", OK)}] for r in runs}
         for i, (sha, conclusion, listed) in enumerate(nightlies):
-            runs.append({"id": i, "head_sha": sha, "conclusion": conclusion})
+            runs.append({**nightly, "id": i, "head_sha": sha, "conclusion": conclusion})
             # Two pages, the jobs on the second, as a run of over 100 jobs is.
             pages[f"repos/o/r/actions/runs/{i}/jobs"] = [{"jobs": []}, {"jobs": listed}]
-        pages["repos/o/r/actions/workflows/ci.yml/runs"] = [{"workflow_runs": runs}]
+        pages["repos/o/r/actions/workflows/ci.yml/runs"] = runs
         with open(self.answers, "w") as f:
             json.dump(pages if answers is None else answers, f)
         env = dict(os.environ, REPO="o/r", RUN_ID=str(THIS_RUN), REF=ref, GH_ANSWERS=self.answers)
@@ -131,7 +156,7 @@ class ChoosesTheBase(unittest.TestCase):
             ("cancelled before the shards", "cancelled", nightly_jobs("success", ["skipped"])),
             ("a shard has no conclusion", "failure", nightly_jobs("success", [*OK[:5], None])),
             ("no shard is listed", "failure", nightly_jobs("success", [])),
-            ("older than these jobs", "success", nightly_jobs(None, [])),
+            ("the plan is not listed", "failure", nightly_jobs(None, [])),
         ]:
             with self.subTest(why):
                 self.assert_base(self.c[1], [(self.c[3], conclusion, listed), good])
@@ -140,16 +165,30 @@ class ChoosesTheBase(unittest.TestCase):
         good = nightly_jobs("success", OK)
         self.assert_base(self.c[2], [("0" * 40, "success", good), (self.c[2], "success", good)])
 
-    def test_when_none_covered_them_the_oldest_attempt_is_included(self):
+    def test_the_first_night_starts_at_the_last_nightly_before_the_script(self):
+        old = nightly_jobs(None, [])
+        self.assert_base(self.old[1], [(self.old[1], "failure", old), (self.old[0], "failure", old)])
+
+    def test_until_a_night_covers_its_lines_each_starts_where_the_first_did(self):
         bad = nightly_jobs("success", ["failure"] * 6)
         old = nightly_jobs(None, [])
-        self.assert_base(
-            self.c[1], [(self.c[3], "failure", bad), (self.c[2], "failure", bad), (self.c[1], "failure", old)]
-        )
+        tried = [(self.c[3], "failure", bad), (self.c[2], "failure", bad)]
+        self.assert_base(self.old[1], [*tried, (self.old[1], "failure", old), (self.old[0], "failure", old)])
 
-    def test_with_no_earlier_nightly_the_parent_commit(self):
-        """And never this run's own head, though a re-run is listed too."""
-        self.assert_base(self.c[3], [])
+    def test_failed_nights_that_fill_a_page_do_not_hide_the_last_covered_one(self):
+        bad = (self.c[3], "failure", nightly_jobs("success", ["failure"] * 6))
+        good = (self.c[1], "success", nightly_jobs("success", OK))
+        self.assert_base(self.c[1], [bad] * (base.PER_PAGE + 1) + [good])
+
+    def test_a_base_with_nothing_earlier_to_go_by_states_the_loss(self):
+        bad = nightly_jobs("success", ["failure"] * 6)
+        for why, want, nightlies in [
+            ("only failures are listed", self.c[1], [(self.c[3], "failure", bad), (self.c[2], "failure", bad)]),
+            ("no nightly is listed", self.c[3], []),
+        ]:
+            with self.subTest(why):
+                self.assert_base(want, nightlies)
+                self.assertIn("may never have been mutated", self.script(nightlies).stderr)
 
     def test_no_change_to_the_core_since_the_base(self):
         self.commit("README.md", "docs only")
@@ -174,6 +213,10 @@ class NamesTheWorkflowsJobs(unittest.TestCase):
 
     def test_the_plan_job(self):
         self.assertIn(base.PLAN_JOB, self.names)
+
+    def test_the_script(self):
+        """`SCRIPT` dates the older nightlies, so moving the file has to reach it."""
+        self.assertTrue(os.path.samefile(SCRIPT, os.path.join(HERE, "..", "..", base.SCRIPT)))
 
     def test_the_shard_job(self):
         self.assertIn(base.SHARD_JOB + "${{ matrix.shard }})", self.names)

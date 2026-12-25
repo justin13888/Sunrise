@@ -15,10 +15,16 @@ Which commit
   skipped because nothing had changed. A nightly whose shards failed, lost
   their runner or were cancelled is passed over, so its commits stay in the
   next night's diff.
-- Where no nightly listed covered its lines, the parent of the oldest one that
-  tried, which keeps every commit those attempts left behind.
-- Where none has tried, the parent commit.
+- Where none has yet, the head of the newest nightly from before `master` had
+  this script. That is where the first night starts, and where each later one
+  starts again until a night covers its lines.
+- Where GitHub lists neither, the parent of the oldest nightly listed, or of
+  `HEAD` if there is none. Earlier commits may be left out, and the notice says
+  so.
 - On any other branch, dispatched by hand, the commit where it left `master`.
+
+The nightlies are listed page by page until one of the first two is found, so
+no number of failed nights moves the base forward.
 
 What the rest of the run concluded does not matter: another job's failure takes
 nothing away from what these shards tested.
@@ -30,18 +36,23 @@ nightly uncovered and its commits to the next one.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 
 # The `name:` of the two jobs in ci.yml. GitHub lists a matrix job once a shard
 # with the shard in brackets, and once with its unexpanded name when skipped.
 PLAN_JOB = "Changed core lines"
 SHARD_JOB = "Mutation of changed core lines ("
 
-# How far back to look, in nightlies.
-NIGHTLIES = 20
+# This file. A commit without it is from before nightlies tested changed lines.
+SCRIPT = ".github/scripts/mutants-core-base.py"
+
+# How many nightlies to list at a time.
+PER_PAGE = 20
 
 SOURCES = "crates/sunrise-core/src"
 
@@ -56,21 +67,25 @@ def is_ancestor(sha: str) -> bool:
     return subprocess.run(argv, stderr=subprocess.DEVNULL).returncode == 0
 
 
-def nightlies(repo: str, run_id: str) -> list[dict]:
+def predates_script(sha: str) -> bool:
+    return not run("git", "ls-tree", "--full-tree", "--name-only", sha, "--", SCRIPT)
+
+
+def nightlies(repo: str, run_id: str) -> Iterator[dict]:
     """The finished nightlies on `master` other than this run, newest first."""
-    query = f"branch=master&event=schedule&status=completed&per_page={NIGHTLIES}"
-    listed = json.loads(run("gh", "api", f"repos/{repo}/actions/workflows/ci.yml/runs?{query}"))
-    return [r for r in listed["workflow_runs"] if str(r["id"]) != run_id]
+    query = f"branch=master&event=schedule&status=completed&per_page={PER_PAGE}"
+    path = f"repos/{repo}/actions/workflows/ci.yml/runs?{query}"
+    for page in itertools.count(1):
+        listed = json.loads(run("gh", "api", f"{path}&page={page}"))["workflow_runs"]
+        if not listed:
+            return
+        yield from (r for r in listed if str(r["id"]) != run_id)
 
 
 def jobs(repo: str, run_id: int) -> list[dict]:
     path = f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
     pages = json.loads(run("gh", "api", "--paginate", "--slurp", path))
     return [job for page in pages for job in page["jobs"]]
-
-
-def attempted(listed: list[dict]) -> bool:
-    return any(j["name"] == PLAN_JOB for j in listed)
 
 
 def covered(conclusion: str, listed: list[dict]) -> bool:
@@ -92,15 +107,17 @@ def choose(repo: str, run_id: str, ref: str) -> tuple[str, str]:
         sha = nightly["head_sha"]
         if not is_ancestor(sha):
             continue
-        listed = jobs(repo, nightly["id"])
-        if covered(nightly["conclusion"], listed):
+        if predates_script(sha):
+            reason = f"no nightly covered its changed core lines; {nightly['id']} is the last from before they tried"
+            return sha, reason
+        if covered(nightly["conclusion"], jobs(repo, nightly["id"])):
             return sha, f"nightly {nightly['id']} is the newest that covered its changed core lines"
-        if attempted(listed):
-            oldest = nightly
+        oldest = nightly
+    lost = "core commits before this base may never have been mutated"
     if oldest:
-        reason = f"no nightly covered its changed core lines; starting before the oldest that tried, {oldest['id']}"
+        reason = f"no nightly covered its changed core lines; starting before the oldest listed, {oldest['id']}; {lost}"
         return run("git", "rev-parse", f"{oldest['head_sha']}^"), reason
-    return run("git", "rev-parse", "HEAD^"), "no earlier nightly found; comparing with the parent commit"
+    return run("git", "rev-parse", "HEAD^"), f"no earlier nightly found; comparing with the parent commit; {lost}"
 
 
 def main() -> int:
