@@ -118,7 +118,9 @@ fn the_grid_places_blocks_and_tasks_in_one_set_of_lanes() {
             start_ms: day.start_ms,
             end_ms: day.end_ms,
         },
-    );
+        "Asia/Tokyo".into(),
+    )
+    .unwrap();
     let lanes: Vec<_> = placed
         .iter()
         .map(|p| (p.key.as_str(), p.lane, p.lane_count))

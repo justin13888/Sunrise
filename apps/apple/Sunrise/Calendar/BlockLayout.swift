@@ -14,6 +14,8 @@ struct PlacedBlock: Equatable, Identifiable {
     let startMs: Int64
     /// Resolved end, epoch ms.
     let endMs: Int64
+    /// Where the two are drawn down the column.
+    let clock: ClockBounds
     /// Which lane this block sits in, among the blocks and tasks it overlaps.
     let lane: Int
     /// How many lanes that run of overlapping blocks and tasks needs.
@@ -41,12 +43,62 @@ struct PlacedTask: Equatable, Identifiable {
     let startMs: Int64
     /// Resolved end, epoch ms, clamped to the column.
     let endMs: Int64
+    /// Where the two are drawn down the column.
+    let clock: ClockBounds
     /// Which lane it sits in, among the blocks and tasks it overlaps.
     let lane: Int
     /// How many lanes that run of overlapping blocks and tasks needs.
     let laneCount: Int
 
     var id: EntityRef { task.id }
+}
+
+/// One day's column, ruled by the clock: 9:00 is at one height on every day,
+/// the two a year the clocks change included. What that does to the hour they
+/// skip or repeat, and which moment a place on the column is, are the core's
+/// (`sunrise_client_core::calendar::clock`).
+struct DayClock: Equatable {
+    let fromMs: Int64
+    let toMs: Int64
+    let timeZone: String
+
+    private var day: BlockBounds { BlockBounds(startMs: fromMs, endMs: toMs) }
+
+    /// Where `[startMs, endMs)` is drawn, clamped to the column.
+    func place(startMs: Int64, endMs: Int64) -> ClockBounds {
+        (try? clockBounds(range: BlockBounds(startMs: startMs, endMs: endMs), day: day, tz: timeZone))
+            ?? ClockBounds(topMs: 0, bottomMs: 0)
+    }
+
+    /// The hours the clocks skip or repeat on this day.
+    var changes: [ClockChangeItem] { (try? clockChanges(day: day, tz: timeZone)) ?? [] }
+
+    /// The block a drag between two heights draws, snapped.
+    func drawn(from: Int64, to: Int64, snapMinutes: Int) -> GridSpan? {
+        (try? drawnBlockBounds(
+            fromClockMs: from, toClockMs: to, minutes: Int64(snapMinutes), dayStartMs: fromMs, tz: timeZone
+        )).map { GridSpan(startMs: $0.startMs, endMs: $0.endMs) }
+    }
+
+    /// When a task dropped at the height `clockMs` starts, snapped.
+    func dropped(at clockMs: Int64, snapMinutes: Int) -> Int64 {
+        (try? droppedTaskStart(
+            clockMs: clockMs, minutes: Int64(snapMinutes), dayStartMs: fromMs, tz: timeZone
+        )) ?? fromMs
+    }
+
+    /// The moment the edge a drag holds is over once `item` has been dragged
+    /// `delta` down the clock, snapped: its start, or its end for a resize.
+    func dragged(_ mode: BlockDragMode, _ item: GridSpan, by delta: Int64, snapMinutes: Int) -> Int64 {
+        (try? draggedBlockEdge(
+            gesture: mode == .move ? .move : .resizeEnd,
+            bounds: BlockBounds(startMs: item.startMs, endMs: item.endMs),
+            deltaClockMs: delta,
+            minutes: Int64(snapMinutes),
+            dayStartMs: fromMs,
+            tz: timeZone
+        )) ?? (mode == .move ? item.startMs : item.endMs)
+    }
 }
 
 /// A lane as a day column draws it: how far in, and how wide.
@@ -184,15 +236,18 @@ enum BlockLayout {
             )
         } + tasks.map { GridSpanItem(key: Self.key(task: $0.id), startMs: $0.startMs, endMs: $0.endMs) }
         var placed = (blocks: [PlacedBlock](), tasks: [PlacedTask](), extra: [String: GridLane]())
-        for place in placeOnGrid(spans: spans + extra, day: BlockBounds(startMs: fromMs, endMs: toMs)) {
+        let day = BlockBounds(startMs: fromMs, endMs: toMs)
+        for place in (try? placeOnGrid(spans: spans + extra, day: day, tz: timeZone)) ?? [] {
             let (lane, count) = (Int(place.lane), Int(place.laneCount))
             if let row = blocks[place.key] {
                 placed.blocks.append(PlacedBlock(
-                    row: row, startMs: place.startMs, endMs: place.endMs, lane: lane, laneCount: count
+                    row: row, startMs: place.startMs, endMs: place.endMs, clock: place.clock,
+                    lane: lane, laneCount: count
                 ))
             } else if let task = timed[place.key] {
                 placed.tasks.append(PlacedTask(
-                    task: task, startMs: place.startMs, endMs: place.endMs, lane: lane, laneCount: count
+                    task: task, startMs: place.startMs, endMs: place.endMs, clock: place.clock,
+                    lane: lane, laneCount: count
                 ))
             } else {
                 placed.extra[place.key] = GridLane(lane: lane, count: count)

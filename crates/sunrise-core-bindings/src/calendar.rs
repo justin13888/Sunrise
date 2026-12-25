@@ -12,7 +12,9 @@
 //! `tz` is an IANA zone name; an unknown one is [`BindingError::BadTime`],
 //! never UTC (ADR-0066 §3).
 
-use sunrise_client_core::calendar::{self, CalendarDay, CalendarSpan, DragMode, GridRange};
+use sunrise_client_core::calendar::{
+    self, CalendarDay, CalendarSpan, ClockChangeKind, ClockSpan, DragMode, GridRange,
+};
 use sunrise_domain::Weekday;
 use sunrise_id::EntityRef;
 
@@ -108,6 +110,46 @@ impl From<GridRange> for BlockBounds {
     }
 }
 
+impl From<BlockBounds> for GridRange {
+    fn from(b: BlockBounds) -> Self {
+        Self {
+            start_ms: b.start_ms,
+            end_ms: b.end_ms,
+        }
+    }
+}
+
+/// A stretch of a day's column, each end a time on the clock in milliseconds
+/// from midnight, `0` to 24 hours. See
+/// [`sunrise_client_core::calendar::ClockSpan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ClockBounds {
+    /// The upper end.
+    pub top_ms: i64,
+    /// The lower end.
+    pub bottom_ms: i64,
+}
+
+impl From<ClockSpan> for ClockBounds {
+    fn from(c: ClockSpan) -> Self {
+        Self {
+            top_ms: c.top_ms,
+            bottom_ms: c.bottom_ms,
+        }
+    }
+}
+
+/// A stretch of a column the clocks skip or repeat. See
+/// [`sunrise_client_core::calendar::ClockChange`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ClockChangeItem {
+    /// Whether both passes of a repeated hour are drawn here; otherwise no
+    /// moment of the day is.
+    pub repeated: bool,
+    /// The times on the clock it covers.
+    pub clock: ClockBounds,
+}
+
 /// One block placed on a day's column. See
 /// [`sunrise_client_core::calendar::PlacedBlock`].
 #[derive(Debug, Clone, Copy, uniffi::Record)]
@@ -118,6 +160,8 @@ pub struct BlockPlacement {
     pub start_ms: i64,
     /// End, clamped to the column.
     pub end_ms: i64,
+    /// Where the two are drawn down the column.
+    pub clock: ClockBounds,
     /// Its column among the blocks it overlaps, from 0.
     pub lane: u32,
     /// How many columns its overlapping run needs.
@@ -205,6 +249,7 @@ pub fn lay_out_blocks(
                 block: p.id,
                 start_ms: p.start_ms,
                 end_ms: p.end_ms,
+                clock: p.clock.into(),
                 lane: p.lane,
                 lane_count: p.lane_count,
             })
@@ -235,6 +280,8 @@ pub struct GridPlacement {
     pub start_ms: i64,
     /// End, clamped to the column.
     pub end_ms: i64,
+    /// Where the two are drawn down the column.
+    pub clock: ClockBounds,
     /// Its lane among what it overlaps, from 0.
     pub lane: u32,
     /// How many lanes that run needs; one when nothing overlaps it.
@@ -242,76 +289,111 @@ pub struct GridPlacement {
 }
 
 /// Where everything timed goes on the column covering `day`, blocks and tasks
-/// in one set of lanes.
+/// in one set of lanes, by the clock in `tz`.
 #[uniffi::export]
-#[must_use]
-pub fn place_on_grid(spans: Vec<GridSpanItem>, day: BlockBounds) -> Vec<GridPlacement> {
+pub fn place_on_grid(
+    spans: Vec<GridSpanItem>,
+    day: BlockBounds,
+    tz: String,
+) -> Result<Vec<GridPlacement>, BindingError> {
     let spans = spans.into_iter().map(|s| calendar::GridSpan {
         key: s.key,
         start_ms: s.start_ms,
         end_ms: s.end_ms,
     });
-    let day = GridRange {
-        start_ms: day.start_ms,
-        end_ms: day.end_ms,
-    };
-    calendar::place_spans(spans, day)
+    Ok(calendar::place_spans(spans, day.into(), &zone(&tz)?)
         .into_iter()
         .map(|p| GridPlacement {
             key: p.key,
             start_ms: p.start_ms,
             end_ms: p.end_ms,
+            clock: p.clock.into(),
             lane: p.lane,
             lane_count: p.lane_count,
         })
-        .collect()
+        .collect())
 }
 
-/// `ms` snapped to the nearest `minutes` step of the day starting at
-/// `day_start_ms`.
+/// Where `range` is drawn on the column covering `day`, by the clock in `tz`.
 #[uniffi::export]
-#[must_use]
-pub fn snap_to_grid(ms: i64, minutes: i64, day_start_ms: i64) -> i64 {
-    calendar::snap(ms, minutes, day_start_ms)
+pub fn clock_bounds(
+    range: BlockBounds,
+    day: BlockBounds,
+    tz: String,
+) -> Result<ClockBounds, BindingError> {
+    calendar::clock_span(range.into(), day.into(), &zone(&tz)?)
+        .map(ClockBounds::from)
+        .map_err(civil_error)
 }
 
-/// The block a drag from `from_ms` to `to_ms` draws: snapped, ordered, at
-/// least one step.
+/// The stretches of the column covering `day` that the clocks in `tz` skip or
+/// repeat.
 #[uniffi::export]
-#[must_use]
+pub fn clock_changes(day: BlockBounds, tz: String) -> Result<Vec<ClockChangeItem>, BindingError> {
+    Ok(calendar::clock_changes(day.into(), &zone(&tz)?)
+        .map_err(civil_error)?
+        .into_iter()
+        .map(|c| ClockChangeItem {
+            repeated: c.kind == ClockChangeKind::Repeated,
+            clock: c.clock.into(),
+        })
+        .collect())
+}
+
+/// The block a drag between two times on the clock draws on the day starting
+/// at `day_start_ms`: snapped, ordered, at least one step.
+#[uniffi::export]
 pub fn drawn_block_bounds(
-    from_ms: i64,
-    to_ms: i64,
+    from_clock_ms: i64,
+    to_clock_ms: i64,
     minutes: i64,
     day_start_ms: i64,
-) -> BlockBounds {
-    calendar::drawn_range(from_ms, to_ms, minutes, day_start_ms).into()
+    tz: String,
+) -> Result<BlockBounds, BindingError> {
+    calendar::drawn_range(
+        from_clock_ms,
+        to_clock_ms,
+        minutes,
+        day_start_ms,
+        &zone(&tz)?,
+    )
+    .map(BlockBounds::from)
+    .map_err(civil_error)
 }
 
-/// The block a task dropped at `at_ms` makes: one step or 30 minutes,
-/// whichever is longer.
+/// When a task dropped at `clock_ms` on the day starting at `day_start_ms`
+/// starts.
 #[uniffi::export]
-#[must_use]
-pub fn dropped_task_bounds(at_ms: i64, minutes: i64, day_start_ms: i64) -> BlockBounds {
-    calendar::dropped_range(at_ms, minutes, day_start_ms).into()
+pub fn dropped_task_start(
+    clock_ms: i64,
+    minutes: i64,
+    day_start_ms: i64,
+    tz: String,
+) -> Result<i64, BindingError> {
+    calendar::dropped_start(clock_ms, minutes, day_start_ms, &zone(&tz)?).map_err(civil_error)
 }
 
-/// Where a block at `bounds` ends up after a drag of `delta_ms`, snapped and
-/// clamped inside `day` (whose end is the next civil midnight).
+/// The moment the edge a drag holds is over, after dragging what is at
+/// `bounds` by `delta_clock_ms` down the column of the day starting at
+/// `day_start_ms`.
 #[uniffi::export]
-#[must_use]
-pub fn drag_block_bounds(
+pub fn dragged_block_edge(
     gesture: BlockDragGesture,
     bounds: BlockBounds,
-    delta_ms: i64,
+    delta_clock_ms: i64,
     minutes: i64,
-    day: CalendarDayBounds,
-) -> BlockBounds {
-    let range = GridRange {
-        start_ms: bounds.start_ms,
-        end_ms: bounds.end_ms,
-    };
-    calendar::dragged_range(gesture.into(), range, delta_ms, minutes, &day.into()).into()
+    day_start_ms: i64,
+    tz: String,
+) -> Result<i64, BindingError> {
+    calendar::dragged_edge(
+        gesture.into(),
+        bounds.into(),
+        delta_clock_ms,
+        minutes,
+        day_start_ms,
+        &zone(&tz)?,
+    )
+    .map_err(civil_error)
 }
 
 #[uniffi::export(async_runtime = "tokio")]

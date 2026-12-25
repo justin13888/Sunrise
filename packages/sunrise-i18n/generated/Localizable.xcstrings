@@ -2784,6 +2784,28 @@
         }
       }
     },
+    "apple.calendar.clock_repeated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ happens twice: the clocks go back"
+          }
+        }
+      }
+    },
+    "apple.calendar.clock_skipped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is skipped: the clocks go forward"
+          }
+        }
+      }
+    },
     "apple.calendar.edit_ellipsis": {
       "extractionState": "manual",
       "localizations": {
@@ -3730,6 +3752,17 @@
         }
       }
     },
+    "apple.day_schedule.date_has_hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wake and sleep on this date"
+          }
+        }
+      }
+    },
     "apple.day_schedule.date_hours": {
       "extractionState": "manual",
       "localizations": {
@@ -3759,6 +3792,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "No schedule on this date"
+          }
+        }
+      }
+    },
+    "apple.day_schedule.date_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This date now"
           }
         }
       }

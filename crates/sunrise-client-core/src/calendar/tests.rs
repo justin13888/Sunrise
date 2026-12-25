@@ -1,6 +1,6 @@
-//! The grid's days, layout, snapping and drags, ported from the Apple app's
-//! `BlockLayoutTests`, `BlockDragTests` and `CalendarModelTests`, plus the
-//! DST days those could not see.
+//! The grid's days, layout and new blocks, ported from the Apple app's
+//! `BlockLayoutTests` and `CalendarModelTests`. Snapping, drags and the days
+//! the clocks change are in `clock/tests.rs`.
 
 use super::*;
 use crate::civil::reader_zone;
@@ -155,6 +155,7 @@ fn a_block_and_a_task_share_the_width_only_where_they_overlap() {
             span("task:late", at(23, 45), at(24, 15)),
         ],
         utc_window(),
+        &utc(),
     );
     let lanes: Vec<_> = placed
         .iter()
@@ -180,8 +181,8 @@ fn spans_that_start_together_are_ordered_by_key() {
         start_ms: at(9, 0),
         end_ms: at(10, 0),
     };
-    let there = place_spans([span(2), span(1)], utc_window());
-    assert_eq!(there, place_spans([span(1), span(2)], utc_window()));
+    let there = place_spans([span(2), span(1)], utc_window(), &utc());
+    assert_eq!(there, place_spans([span(1), span(2)], utc_window(), &utc()));
     assert_eq!((there[0].key, there[0].lane), (1, 0));
 }
 
@@ -216,124 +217,6 @@ fn a_floating_block_is_placed_in_the_readers_zone() {
     );
     let placed = place_blocks(&[nine], &days[0], &tz);
     assert_eq!(placed[0].start_ms - days[0].start_ms, 9 * HOUR);
-}
-
-#[test]
-fn snapping_rounds_to_the_nearest_slot_of_the_day() {
-    assert_eq!(snap(at(9, 7), 15, DAY_START), at(9, 0));
-    assert_eq!(snap(at(9, 8), 15, DAY_START), at(9, 15));
-    assert_eq!(snap(at(9, 20), 30, DAY_START), at(9, 30));
-    assert_eq!(snap(at(9, 4), 5, DAY_START), at(9, 5));
-    assert_eq!(
-        snap(at(9, 4), 0, DAY_START),
-        at(9, 4),
-        "a step under a minute is one"
-    );
-    // India is UTC+5:30; snapping from the epoch would offer :00 and :45.
-    let half_hour_zone = DAY_START - 30 * MINUTE;
-    assert_eq!(
-        snap(half_hour_zone + 9 * HOUR + MINUTE, 15, half_hour_zone),
-        half_hour_zone + 9 * HOUR
-    );
-}
-
-#[test]
-fn a_drawn_range_is_ordered_snapped_and_at_least_one_step() {
-    assert_eq!(
-        drawn_range(at(11, 2), at(9, 58), 15, DAY_START),
-        GridRange {
-            start_ms: at(10, 0),
-            end_ms: at(11, 0)
-        }
-    );
-    assert_eq!(
-        drawn_range(at(9, 1), at(9, 3), 15, DAY_START),
-        GridRange {
-            start_ms: at(9, 0),
-            end_ms: at(9, 15)
-        }
-    );
-    assert_eq!(
-        dropped_range(at(9, 6), 15, DAY_START),
-        GridRange {
-            start_ms: at(9, 0),
-            end_ms: at(9, 30)
-        }
-    );
-    assert_eq!(dropped_range(at(9, 0), 60, DAY_START).end_ms, at(10, 0));
-}
-
-fn drag(mode: DragMode, start: i64, end: i64, delta: i64, minutes: i64) -> GridRange {
-    dragged_range(
-        mode,
-        GridRange {
-            start_ms: start,
-            end_ms: end,
-        },
-        delta,
-        minutes,
-        &utc_day(),
-    )
-}
-
-#[test]
-fn a_move_keeps_the_length_and_snaps() {
-    let moved = drag(DragMode::Move, at(9, 0), at(10, 0), HOUR, 15);
-    assert_eq!((moved.start_ms, moved.end_ms), (at(10, 0), at(11, 0)));
-    assert_eq!(
-        drag(DragMode::Move, at(9, 0), at(10, 0), 8 * MINUTE, 15).start_ms,
-        at(9, 15)
-    );
-    assert_eq!(
-        drag(DragMode::Move, at(9, 0), at(10, 0), 8 * MINUTE, 5).start_ms,
-        at(9, 10)
-    );
-    let still = drag(DragMode::Move, at(9, 0), at(10, 0), 0, 15);
-    assert_eq!((still.start_ms, still.end_ms), (at(9, 0), at(10, 0)));
-}
-
-#[test]
-fn a_move_stops_at_either_midnight_without_shrinking() {
-    let down = drag(DragMode::Move, at(23, 0), at(24, 0), 5 * HOUR, 15);
-    assert_eq!(down.end_ms, DAY_START + 24 * HOUR);
-    assert_eq!(down.end_ms - down.start_ms, HOUR);
-    let up = drag(DragMode::Move, at(0, 30), at(1, 30), -5 * HOUR, 15);
-    assert_eq!((up.start_ms, up.end_ms - up.start_ms), (DAY_START, HOUR));
-}
-
-#[test]
-fn a_resize_holds_the_start_and_keeps_one_step_and_the_day() {
-    let stretched = drag(DragMode::ResizeEnd, at(9, 0), at(10, 0), 30 * MINUTE, 15);
-    assert_eq!(
-        (stretched.start_ms, stretched.end_ms),
-        (at(9, 0), at(10, 30))
-    );
-    let squashed = drag(DragMode::ResizeEnd, at(9, 0), at(10, 0), -5 * HOUR, 15);
-    assert_eq!(squashed.end_ms, at(9, 15));
-    let late = drag(DragMode::ResizeEnd, at(23, 0), at(23, 30), 5 * HOUR, 15);
-    assert_eq!(late.end_ms, DAY_START + 24 * HOUR);
-}
-
-/// The spring-forward day is 23 hours long, and a drag stops at its real
-/// end: the Apple grid's `start + 24 h` let a block run an hour into the
-/// next day.
-#[test]
-fn the_dst_days_are_23_and_25_hours_and_a_drag_stops_at_the_real_midnight() {
-    let tz = toronto();
-    // Noon on Sunday 2026-03-08 and Sunday 2026-11-01 in Toronto.
-    let spring = calendar_days(1_772_985_600_000, CalendarSpan::Day, &Weekday::Su, &tz).unwrap();
-    let fall = calendar_days(1_793_552_400_000, CalendarSpan::Day, &Weekday::Su, &tz).unwrap();
-    assert_eq!(spring[0].date, date(2026, 3, 8));
-    assert_eq!(spring[0].end_ms - spring[0].start_ms, 23 * HOUR);
-    assert_eq!(fall[0].date, date(2026, 11, 1));
-    assert_eq!(fall[0].end_ms - fall[0].start_ms, 25 * HOUR);
-
-    let late = GridRange {
-        start_ms: spring[0].end_ms - HOUR,
-        end_ms: spring[0].end_ms,
-    };
-    let moved = dragged_range(DragMode::Move, late, 2 * HOUR, 15, &spring[0]);
-    assert_eq!(moved.end_ms, spring[0].end_ms);
 }
 
 #[test]

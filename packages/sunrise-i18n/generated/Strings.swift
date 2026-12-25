@@ -415,6 +415,10 @@ enum L10n {
         static var dateNoSchedule: String { L10n.tr("apple.day_schedule.date_no_schedule") }
         /// Usual schedule
         static var dateUsual: String { L10n.tr("apple.day_schedule.date_usual") }
+        /// This date now
+        static var dateNow: String { L10n.tr("apple.day_schedule.date_now") }
+        /// Wake and sleep on this date
+        static var dateHasHours: String { L10n.tr("apple.day_schedule.date_has_hours") }
         /// Hours for {date}
         static func dateSheetTitle(date: String) -> String {
             L10n.tr("apple.day_schedule.date_sheet_title", date)
@@ -1333,6 +1337,14 @@ enum L10n {
         static var today: String { L10n.tr("apple.calendar.today") }
         /// Next
         static var next: String { L10n.tr("apple.calendar.next") }
+        /// {hours} is skipped: the clocks go forward
+        static func clockSkipped(hours: String) -> String {
+            L10n.tr("apple.calendar.clock_skipped", hours)
+        }
+        /// {hours} happens twice: the clocks go back
+        static func clockRepeated(hours: String) -> String {
+            L10n.tr("apple.calendar.clock_repeated", hours)
+        }
         /// Untitled block
         static var untitledBlock: String { L10n.tr("apple.calendar.untitled_block") }
         /// Edit…

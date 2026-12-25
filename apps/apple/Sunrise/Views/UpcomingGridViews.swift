@@ -245,10 +245,10 @@ private struct UpcomingEventColumn: View {
         })
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
-                HourLines()
+                HourLines(clock: DayClock(fromMs: from, toMs: to, timeZone: timeZone))
                 ForEach(layout.blocks) { block in
-                    let top = metrics.offset(ms: block.startMs, dayStartMs: from)
-                    let bottom = metrics.offset(ms: block.endMs, dayStartMs: from)
+                    let top = metrics.offset(clockMs: block.clock.topMs)
+                    let bottom = metrics.offset(clockMs: block.clock.bottomMs)
                     let lane = LaneFrame(
                         lane: block.lane, of: block.laneCount, columnWidth: proxy.size.width
                     )
@@ -257,8 +257,8 @@ private struct UpcomingEventColumn: View {
                         .offset(x: lane.x, y: top)
                 }
                 ForEach(layout.tasks) { event in
-                    let top = metrics.offset(ms: event.startMs, dayStartMs: from)
-                    let bottom = metrics.offset(ms: event.endMs, dayStartMs: from)
+                    let top = metrics.offset(clockMs: event.clock.topMs)
+                    let bottom = metrics.offset(clockMs: event.clock.bottomMs)
                     let lane = LaneFrame(
                         lane: event.lane, of: event.laneCount, columnWidth: proxy.size.width
                     )

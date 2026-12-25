@@ -339,6 +339,17 @@ the zones' names, so two zones that agree show one time. The Apple apps write
 the home reading under each hour of the calendar and of Upcoming's week grid,
 and beside a `zoned` block's or task's own time.
 
+A day grid is ruled by the clock, not by elapsed time
+(`crates/sunrise-client-core/src/calendar/clock.rs`): every day column is 24
+equal hours, so an item, the hour label beside it and the place a drag lands
+are one time on every day, and the days of a week stay level. An hour the
+clocks skip is drawn empty and marked: an item ending at the change stops above
+it, one starting there starts below it, and anything dropped in it lands on the
+change. An hour that happens twice is one marked row holding both passes, with
+items in different passes side by side. A place in it is the first pass, but a
+moved item stays on its side of the change and an end is never put before its
+start.
+
 In the tree, the entry point is `Core::on_time_zone_changed`
 (`crates/sunrise-core/src/core/mod.rs`), which returns a `TimeZoneChange`
 (`crates/sunrise-core/src/commands.rs`): it is not a `Command`, because it

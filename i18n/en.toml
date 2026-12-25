@@ -437,6 +437,10 @@ date_window = "Wake {wake}, sleep {sleep}"
 date_no_schedule = "No schedule"
 # Calendar menu: a date with no override of its own.
 date_usual = "Usual schedule"
+# In the sheet that sets a date's hours: what the date has now (one of the two
+# above, or its hours), and the switch between hours of its own and none.
+date_now = "This date now"
+date_has_hours = "Wake and sleep on this date"
 # The sheet that sets one date's hours; {date} is the date, written out.
 date_sheet_title = "Hours for {date}"
 # Settings: the heading of the single dates that have hours of their own.
@@ -1061,6 +1065,10 @@ snap_minutes = "{minutes, plural, one {# min} other {# min}}"
 previous = "Previous"
 today = "Today"
 next = "Next"
+# On a day grid, over the hour a clock change skips or repeats; {hours} is the
+# hour, "2am–3am". Must keep whether it is missing or happens twice.
+clock_skipped = "{hours} is skipped: the clocks go forward"
+clock_repeated = "{hours} happens twice: the clocks go back"
 # A time block that has no title and no bound task to take one from.
 untitled_block = "Untitled block"
 # A block's context menu: opens the block editor; the ellipsis says a sheet follows.

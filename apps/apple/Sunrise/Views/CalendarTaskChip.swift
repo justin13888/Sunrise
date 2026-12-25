@@ -20,9 +20,8 @@ struct TaskChip: View {
     @Environment(\.calendarMetrics) private var metrics
 
     var body: some View {
-        let dayStartMs = model.dayStartMs(offset: dayOffset)
-        let top = metrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
-        let bottom = metrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
+        let top = metrics.offset(clockMs: placed.clock.topMs)
+        let bottom = metrics.offset(clockMs: placed.clock.bottomMs)
         let lane = LaneFrame(lane: placed.lane, of: placed.laneCount, columnWidth: columnWidth)
         // The plan on screen moves this task: its ghost is drawn where it
         // goes, so the chip fades to show where it was.
@@ -65,8 +64,12 @@ struct TaskChip: View {
     private func drag(byPoints points: CGFloat, ended: Bool) {
         let zone = model.timeZone
         guard let start = BlockLayout.timedStartMs(of: placed.task, timeZone: zone) else { return }
-        let deltaMs = Int64(points / metrics.hourHeight * 3_600_000)
-        let toMs = model.snap(start + deltaMs, dayOffset: dayOffset)
+        let toMs = model.clock(dayOffset: dayOffset).dragged(
+            .move,
+            GridSpan(startMs: start, endMs: start),
+            by: metrics.clock(across: points),
+            snapMinutes: model.snapMinutes
+        )
         let (planner, task) = (model.planner, placed.task.id)
         guard ended else {
             Task { await planner.previewTask(task, toMs: toMs, timeZone: zone) }
@@ -127,8 +130,8 @@ struct GridTaskDropTarget: ViewModifier {
         content.onDrop(
             of: [.text],
             delegate: Delegate(planner: model.planner, timeZone: model.timeZone) { y in
-                let instant = metrics.instant(at: y, dayStartMs: model.dayStartMs(offset: dayOffset))
-                return model.snap(instant, dayOffset: dayOffset)
+                model.clock(dayOffset: dayOffset)
+                    .dropped(at: metrics.clock(at: y), snapMinutes: model.snapMinutes)
             }
         )
     }

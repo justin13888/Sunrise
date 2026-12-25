@@ -186,13 +186,6 @@ struct BlockLayoutTests {
         #expect(shaded.map(\.id) == ["blk_a|blk_b"])
     }
 
-    @Test
-    func snappingRoundsToTheNearestSlotOfTheDay() {
-        #expect(snapToGrid(ms: at(9, 7), minutes: 15, dayStartMs: Self.dayStart) == at(9))
-        #expect(snapToGrid(ms: at(9, 8), minutes: 15, dayStartMs: Self.dayStart) == at(9, 15))
-        #expect(snapToGrid(ms: at(9, 20), minutes: 30, dayStartMs: Self.dayStart) == at(9, 30))
-    }
-
     // MARK: - Timed tasks
 
     private func task(_ id: String, at start: Int64?, estimateS: UInt64? = nil) -> TaskItem {

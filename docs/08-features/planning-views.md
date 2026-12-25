@@ -135,7 +135,9 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
 > on `week_start`, both as on the calendar. Blocks and time-blocked tasks
 > share one set of lanes there and on the calendar
 > (`crates/sunrise-client-core/src/calendar.rs#place_spans`): an item has the
-> whole width of its day, and shares it only with what overlaps it. Blocks are
+> whole width of its day, and shares it only with what overlaps it. Both grids
+> are ruled by the clock, on the days it changes too
+> ([`time.md`](../10-cross-cutting/time.md) §7). Blocks are
 > drawn, not edited: the calendar edits them. The phone, and an iPad at compact width,
 > keep the agenda, a time-blocked row marked by its time. The Apple app
 > does not draw the report's per-stream no-date lane: the pinned Unplanned

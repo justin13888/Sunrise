@@ -3,18 +3,51 @@ import SwiftUI
 /// The rule at each hour of a day column, as tall as the grid's hour. Shared
 /// by the calendar's day columns and Upcoming's week grid, so the two grids
 /// rule their hours alike.
+///
+/// Every day has the same 24, so a week's columns line up with the gutter and
+/// one another. On a day the clocks change, the hour they skip or repeat is
+/// shaded and says so.
 struct HourLines: View {
+    let clock: DayClock
     @Environment(\.calendarMetrics) private var metrics
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(0..<24, id: \.self) { _ in
-                Divider()
-                Spacer(minLength: 0).frame(height: metrics.hourHeight - 1)
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { _ in
+                    Divider()
+                    Spacer(minLength: 0).frame(height: metrics.hourHeight - 1)
+                }
             }
+            // Rules, not content: the gutter's labels say which hour each is.
+            .accessibilityHidden(true)
+            ForEach(clock.changes, id: \.clock.topMs) { change($0) }
         }
-        // Rules, not content: the gutter's labels say which hour each is.
-        .accessibilityHidden(true)
+    }
+
+    /// The words are drawn where the column has the width for them, and read
+    /// by VoiceOver in either case.
+    private func change(_ change: ClockChangeItem) -> some View {
+        let (top, bottom) = (change.clock.topMs, change.clock.bottomMs)
+        let hours = "\(HomeClock.hour(at: top, in: "UTC"))–\(HomeClock.hour(at: bottom, in: "UTC"))"
+        let words = change.repeated
+            ? L10n.Calendar.clockRepeated(hours: hours)
+            : L10n.Calendar.clockSkipped(hours: hours)
+        return Rectangle()
+            .fill(Color.secondary.opacity(change.repeated ? 0.08 : 0.2))
+            .overlay(alignment: .topTrailing) {
+                ViewThatFits(in: .horizontal) {
+                    Text(words).font(.caption2).fixedSize().padding(4)
+                    Color.clear
+                }
+            }
+            .clipped()
+            .frame(height: metrics.offset(clockMs: bottom - top))
+            .offset(y: metrics.offset(clockMs: top))
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(words)
+            .accessibilityIdentifier("calendar-clock-change")
     }
 }
 

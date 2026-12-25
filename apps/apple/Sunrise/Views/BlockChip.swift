@@ -4,7 +4,6 @@ import SwiftUI
 struct BlockChip: View {
     let placed: PlacedBlock
     let columnWidth: CGFloat
-    let dayStartMs: Int64
     let conflicted: Bool
     /// The stream the block is filed in, by name, for the spoken label; nil
     /// where the name has not loaded.
@@ -30,8 +29,8 @@ struct BlockChip: View {
     @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
-        let top = metrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
-        let bottom = metrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
+        let top = metrics.offset(clockMs: placed.clock.topMs)
+        let bottom = metrics.offset(clockMs: placed.clock.bottomMs)
         let lane = LaneFrame(lane: placed.lane, of: placed.laneCount, columnWidth: columnWidth)
 
         VStack(alignment: .leading, spacing: 2) {
@@ -95,9 +94,7 @@ struct BlockChip: View {
                 startMs: placed.startMs,
                 endMs: placed.endMs,
                 timeZone: TimeZone(identifier: timeZone) ?? .current,
-                home: UpcomingClock.home(
-                    of: placed.row, home: timeSettings.homeZone, timeZone: timeZone
-                ),
+                home: placed.homeSpan(home: timeSettings.homeZone, timeZone: timeZone),
                 stream: streamName
             )
         )
@@ -278,7 +275,7 @@ struct ResolveOption: Identifiable {
 /// each is paired with a glyph so colour is not the only signal.
 struct PlanGhostView: View {
     let placed: PlacedGhost
-    let dayStartMs: Int64
+    let clock: DayClock
     let columnWidth: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
@@ -345,11 +342,12 @@ struct PlanGhostView: View {
     }
 
     private func top(of span: GridSpan) -> CGFloat {
-        metrics.offset(ms: span.startMs, dayStartMs: dayStartMs)
+        metrics.offset(clockMs: clock.place(startMs: span.startMs, endMs: span.endMs).topMs)
     }
 
     private func height(of span: GridSpan) -> CGFloat {
-        max(4, metrics.offset(ms: span.endMs, dayStartMs: dayStartMs) - top(of: span))
+        let place = clock.place(startMs: span.startMs, endMs: span.endMs)
+        return max(4, metrics.offset(clockMs: place.bottomMs - place.topMs))
     }
 }
 

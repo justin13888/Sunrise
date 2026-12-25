@@ -107,9 +107,17 @@ final class CalendarModel {
     let time: TimePreferences
 
     private let bridge: CoreBridge
+    /// What the clock and the device's zone say now. The core's clock and the
+    /// OS's zone; a test's own, to have a day turn or a device travel.
+    private let readClock: () async -> (ms: UInt64, zone: String)
 
-    init(bridge: CoreBridge, time: TimePreferences? = nil) {
+    init(
+        bridge: CoreBridge,
+        time: TimePreferences? = nil,
+        readClock: (() async -> (ms: UInt64, zone: String))? = nil
+    ) {
         self.bridge = bridge
+        self.readClock = readClock ?? { (await bridge.nowMs(), TimeZone.current.identifier) }
         self.time = time ?? TimePreferences(bridge: bridge)
         planner = CalendarPlanner(bridge: bridge)
         planner.afterWrite = { [weak self] in await self?.refresh() }
@@ -119,7 +127,7 @@ final class CalendarModel {
 
     func refresh() async {
         await time.refresh()
-        let (now, zone) = (await bridge.nowMs(), TimeZone.current.identifier)
+        let (now, zone) = await readClock()
         followClock(to: now, zone: zone)
         (nowMs, timeZone) = (now, zone)
         names = await NameBook.load(from: bridge)
@@ -187,7 +195,7 @@ final class CalendarModel {
     }
 
     func goToToday() async {
-        anchorMs = await bridge.nowMs()
+        anchorMs = await readClock().ms
         await refresh()
     }
 
@@ -301,8 +309,13 @@ final class CalendarModel {
         )
     }
 
-    func snap(_ ms: Int64, dayOffset: Int) -> Int64 {
-        snapToGrid(ms: ms, minutes: Int64(snapMinutes), dayStartMs: dayStartMs(offset: dayOffset))
+    /// The clock the `offset`-th day's column is ruled by.
+    func clock(dayOffset: Int) -> DayClock {
+        DayClock(
+            fromMs: dayStartMs(offset: dayOffset),
+            toMs: dayStartMs(offset: dayOffset + 1),
+            timeZone: timeZone
+        )
     }
 
     /// The row for an id, for a Resolve menu that has a conflict and needs its
@@ -484,27 +497,7 @@ final class CalendarModel {
 
     func dismissError() { errorMessage = nil }
 
-    // MARK: - Time values
-
-    /// An instant, expressed in the kind the user chose.
-    ///
-    /// The civil text is this device's calendar rendering of the instant; the
-    /// meaning of that text afterwards is the domain's, which is why the value
-    /// crosses as a `TimeValue` rather than a number.
-    func timeValue(ms: Int64, kind: BlockTimeKind) -> TimeValue {
-        switch kind {
-        case .instant:
-            return .instant(at: ms)
-        case .zoned:
-            return .zoned(civil: civilText(ms: ms), tz: timeZone)
-        case .floating:
-            return .floating(civil: civilText(ms: ms))
-        }
-    }
-
-    private func civilText(ms: Int64) -> String {
-        Self.civilText(ms: ms, tz: timeZone)
-    }
+    // MARK: - Submitting
 
     private func run(_ command: CoreCommand, label: String) async {
         do {

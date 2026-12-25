@@ -410,6 +410,17 @@ enum UpcomingClock {
     }
 }
 
+extension PlacedBlock {
+    /// The span its label reads, on the home clock while the reader is away:
+    /// between the same two moments, so a block cut at midnight says one
+    /// length on both clocks.
+    func homeSpan(home: String?, timeZone: String) -> String? {
+        UpcomingClock.home(
+            row.block.startsAt, fromMs: startMs, toMs: endMs, home: home, timeZone: timeZone
+        )
+    }
+}
+
 extension UpcomingMark {
     /// An event's mark: its time, and its time at home while away.
     init(event: UpcomingEvent, homeZone: String?, timeZone: String) {
