@@ -68,8 +68,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         open("Calendar")
         activate(app.buttons["capture"], named: "Calendar's Capture button")
         let field = app.textFields["quick-capture.field"]
-        activate(field, named: "the capture sheet's field")
-        field.typeText("Someday")
+        enter("Someday", into: field, named: "the capture sheet's field")
         let add = app.buttons["quick-capture.add"]
         XCTAssertTrue(waitUntil(timeout: 10) { add.isEnabled }, "the capture preview enables Add")
         activate(add, named: "the capture sheet's Add button")

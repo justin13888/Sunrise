@@ -73,8 +73,7 @@ final class PlannedDragUITests: SunriseUITestCase {
         start.press(forDuration: 0.6, thenDragTo: end)
 
         let field = app.textFields["block-title"]
-        activate(field, named: "the draft sheet's title field")
-        field.typeText(title)
+        enter(title, into: field, named: "the draft sheet's title field")
         activate(app.buttons["Add block"], named: "the draft sheet's Add block")
         // By the label's title rather than a static text of it: on iOS a
         // block is one element whose label is "title, time range, stream"
