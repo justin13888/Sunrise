@@ -5,7 +5,9 @@
 # It runs what ci.yml runs on the same event, so the two compare like for
 # like: on a pull request, the checks ci.yml's pull-request jobs run; on a push
 # to master, everything ci.yml runs after the merge; on the schedule and on
-# dispatch, everything, sync latency included. The `Select` step below holds
+# dispatch, everything, sync latency included. A dispatch is the one exception
+# to like for like: ci.yml runs sync latency there only with its `nightly`
+# input set, and this workflow has no such input. The `Select` step below holds
 # that split, and vibe-check.toml says which ci.yml job each check mirrors.
 name: vibe-check trial
 

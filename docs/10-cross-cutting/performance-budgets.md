@@ -287,7 +287,13 @@ itself.
   the p99 at any RTT the budget covers reaches 500 ms. An absolute budget with the measured tail far
   below it is not at the mercy of runner noise the way a 5% relative gate is.
   It is still not a pull-request check — it takes minutes — so a regression
-  there turns the nightly run red rather than stopping a merge.
+  there turns the nightly run red rather than stopping a merge. **Before
+  merging a change to sync or the relay, run it yourself:** a default dispatch
+  leaves it out, so use
+  `cargo test --release -p sunrise-e2e --test sync_latency -- --ignored --nocapture`
+  (about 17 minutes once built), or
+  `gh workflow run ci.yml --ref <branch> -f nightly=true`, which also starts
+  every other nightly job.
 - Otherwise a budget regression is something a human notices in the nightly
   report, not something that stops a merge or a release. Tracked in
   [#33](https://github.com/justin13888/Sunrise/issues/33).

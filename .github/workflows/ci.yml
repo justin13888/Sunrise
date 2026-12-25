@@ -1594,7 +1594,7 @@ jobs:
     # now nothing kept them in step. The divergence this guards against
     # gets introduced in a pull request, so it has to be caught in one:
     # the matrix that would notice it for real is `schedule ||
-    # workflow_dispatch` and would not report until the next morning at
+    # inputs.nightly` and would not report until the next morning at
     # 04:00, by which time a floor has already been compared against a
     # population that was measured differently.
     steps:
