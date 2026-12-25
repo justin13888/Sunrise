@@ -99,13 +99,15 @@ jobs:
         run: |
           set -euo pipefail
           # ci.yml's pull-request jobs: rust (fmt, clippy, toolchain),
-          # rust-deny, bun-lint, bun-typecheck, i18n-current, i18n-plurals,
-          # docs-site, and every script gate and contract.
+          # rust-deny, wasm-core, bun-lint, bun-typecheck, i18n-current,
+          # i18n-plurals, docs-site, and every script gate and contract.
+          # web-e2e has no repo.command.
           pr=(
             rust.fmt rust.clippy rust.deny rust.advisories
             js.install js.biome
             repo.freshness.i18n
             repo.command.rust-toolchain
+            repo.command.wasm-core
             repo.command.typecheck
             repo.command.docs-site
             repo.command.plurals-en repo.command.plurals-pl repo.command.plurals-ar
@@ -140,13 +142,13 @@ jobs:
             repo.command.contract-grep-gate
           )
           # What ci.yml adds after the merge: rust's tests and docs,
-          # storage-fixtures, postgres, s3, wasm-core, cross-version,
+          # storage-fixtures, postgres, s3, cross-version,
           # bun-test, web-build, openapi-current and tokens-current.
           master=(
             rust.test
             repo.command.rust-doc repo.command.rust-doc-fuzz
             repo.command.rust-test-extra-targets
-            repo.command.wasm-core repo.command.cross-version
+            repo.command.cross-version
             repo.command.coverage repo.command.web-build
             repo.freshness.openapi repo.freshness.tokens repo.command.tokens-rs
           )

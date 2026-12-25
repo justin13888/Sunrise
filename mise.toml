@@ -192,8 +192,9 @@ run = "cargo check --workspace --all-targets"
 # The web core (ADR-0055): `sunrise-core` compiled for the browser. Builds for
 # `wasm32-unknown-unknown` and lints there, which is what the `WASM core` CI job
 # runs; `--workspace` above covers only the host target, and a change that
-# reaches for `std::fs`, a process id or a tokio socket in the core compiles
-# natively and breaks here.
+# brings a tokio socket feature into the core compiles natively and breaks
+# here. One that reaches for `std::fs` or a process id compiles here too and
+# fails only when it runs, which `web-e2e` is for.
 #
 # SQLite (`sqlite-wasm-rs`) and zstd are C, compiled for wasm32 by `cc`, which
 # needs a clang with the WebAssembly backend. Apple's clang has none; on macOS
