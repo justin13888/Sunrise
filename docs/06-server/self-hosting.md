@@ -434,7 +434,7 @@ meta_per_min         = 60                 #   /meta
 bootstrap_per_min    = 10                 #   POST /accounts, POST /devices
 account_per_min      = 60                 #   account and device management
 blob_per_min         = 600                #   /blobs/*
-sync_per_min         = 6000               #   /sync/*, a backstop for a shared address
+sync_per_min         = 12000              #   /sync/*, a backstop for a shared address
 pairing_per_min      = 600                #   /pairing/*
 failed_auth_per_5min = 20                 # 401s per address before its credentials are
                                           # refused unverified

@@ -31,7 +31,7 @@ pub struct LimitsConfig {
     pub blob_per_min: u32,
     /// The five sync routes, per client address: a backstop, sized for an
     /// office or a carrier NAT behind one address. What bounds one client is
-    /// `sync_requests_per_min`.
+    /// `sync_requests_per_min`; the default is ten devices' worth of it.
     pub sync_per_min: u32,
     /// The four pairing routes, per client address.
     pub pairing_per_min: u32,
@@ -66,6 +66,18 @@ pub struct LimitsConfig {
     pub pair_attempts_per_address_per_hour: u32,
 }
 
+/// The default `sync_requests_per_min`.
+const SYNC_REQUESTS_PER_MIN: u32 = 1_200;
+
+/// How many devices behind one address may each spend their whole sync budget
+/// before the default address backstop refuses any of them.
+///
+/// The backstop is not what keeps a stranger out: a request whose credential
+/// is refused spends `failed_auth_per_5min`, and past that is turned away
+/// before the bearer is verified. It bounds how much one address may ask with
+/// good credentials, which at ten devices is 200 requests a second.
+const DEVICES_PER_ADDRESS: u32 = 10;
+
 impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
@@ -75,10 +87,10 @@ impl Default for LimitsConfig {
             bootstrap_per_min: 10,
             account_per_min: 60,
             blob_per_min: 600,
-            sync_per_min: 6_000,
+            sync_per_min: DEVICES_PER_ADDRESS * SYNC_REQUESTS_PER_MIN,
             pairing_per_min: 600,
             failed_auth_per_5min: 20,
-            sync_requests_per_min: 1_200,
+            sync_requests_per_min: SYNC_REQUESTS_PER_MIN,
             ops_per_sec: 50,
             blob_upload_bytes_per_min: 64 * 1024 * 1024,
             blob_download_bytes_per_min: 256 * 1024 * 1024,
@@ -145,6 +157,39 @@ mod tests {
     #[test]
     fn the_defaults_carry_no_zero() {
         assert_eq!(LimitsConfig::default().first_zero(), None);
+    }
+
+    /// **The address backstop holds the devices the docs say it does**, each
+    /// spending its whole budget, and both pages state the shipped numbers.
+    #[test]
+    fn the_sync_backstop_holds_ten_whole_devices_and_the_docs_say_so() {
+        let limits = LimitsConfig::default();
+        assert_eq!(limits.sync_per_min, 10 * limits.sync_requests_per_min);
+
+        let api = include_str!("../../../../docs/06-server/api.md");
+        assert!(api.contains("its address bucket holds ten devices"));
+        let thousands = |n: u32| format!("{},{:03}", n / 1_000, n % 1_000);
+        for (key, value) in [
+            ("sync_per_min", limits.sync_per_min),
+            ("sync_requests_per_min", limits.sync_requests_per_min),
+        ] {
+            let row = format!("{} / min", thousands(value));
+            assert!(
+                api.lines()
+                    .any(|l| l.contains(&row) && l.contains(&format!("(`{key}`)"))),
+                "api.md §Rate limits does not give {key} as {row}"
+            );
+            let guide = include_str!("../../../../docs/06-server/self-hosting.md");
+            let line = guide
+                .lines()
+                .find(|l| l.split_whitespace().next() == Some(key))
+                .unwrap_or_else(|| panic!("self-hosting.md lists no {key}"));
+            assert_eq!(
+                line.split_whitespace().nth(2),
+                Some(value.to_string().as_str()),
+                "{line}"
+            );
+        }
     }
 
     #[test]
