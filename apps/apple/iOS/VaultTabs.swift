@@ -285,7 +285,9 @@ struct VaultTabs: View {
                 savedViewsButton(for: .list(kind))
                 PrintToolbarItem { printable(.list(kind)) }
             }
-            .task { await models.list.show(kind) }
+            // Keyed: ⌘3 from the Inbox swaps one list for another at the same
+            // depth, which SwiftUI draws in the same view, without a new appearance.
+            .task(id: kind) { await models.list.show(kind) }
         case .calendar:
             CalendarView(model: models.calendar).navigationTitle(L10n.Tabs.calendar)
         case .focus:
