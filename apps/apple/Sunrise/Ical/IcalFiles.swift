@@ -28,12 +28,33 @@ enum IcalFiles {
     /// Latin-1 rather than refused: an `.ics` exported by an old Outlook is
     /// still an `.ics`, and the parser will report anything it cannot read as
     /// a notice.
+    ///
+    /// One byte past the parser's limit is as far as it reads: enough to refuse
+    /// the file, without holding all of a mistaken pick in memory first.
     static func read(_ url: URL) throws -> String {
-        if let text = try? String(contentsOf: url, encoding: .utf8) { return text }
-        return try String(contentsOf: url, encoding: .isoLatin1)
+        let limit = Int(icalMaxDocumentBytes())
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let bytes = try file.read(upToCount: limit + 1) ?? Data()
+        guard bytes.count <= limit else { throw IcalFileError.tooLarge(limitBytes: limit) }
+        guard let text = String(data: bytes, encoding: .utf8)
+            ?? String(data: bytes, encoding: .isoLatin1)
+        else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        return text
     }
 
     static func write(_ text: String, to url: URL) throws {
         try Data(text.utf8).write(to: url, options: .atomic)
+    }
+}
+
+/// Why a picked file was not read.
+enum IcalFileError: LocalizedError, Equatable {
+    case tooLarge(limitBytes: Int)
+
+    var errorDescription: String? {
+        switch self {
+        case let .tooLarge(limit): L10n.Ical.tooLarge(limit: limit / (1024 * 1024))
+        }
     }
 }

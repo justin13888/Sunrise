@@ -120,8 +120,8 @@ user-facing write surface:
 |---|---|
 | `planned_at` | `TaskPatch`, `Command::Triage` with `Defer`, and a planner commit ([ADR-0048](../11-adr/0048-interactive-planner.md)). Always a whole `stime`; the kind given is the kind stored. |
 | `target_at`, `hard_due_at` | `TaskPatch` only. No defer, triage action or planner commit writes them. |
-| `completed_at` | Stamped *now* on a transition to `done`; set to a given past value by `Triage` with `AlreadyDone` (not after now, not before `created_at`); cleared on any transition out of `done`. |
-| `cancel_reason` | `Triage` with `Drop`; cleared on any transition out of `cancelled`. |
+| `completed_at` | Stamped *now* on a transition to `done`; set to a given past value by `Triage` with `AlreadyDone` (not after now, not before `created_at`); cleared on any transition out of `done`. An undo puts back the value it replaced (`TaskPatch.completed_at`), which counts for no streak. |
+| `cancel_reason` | `Triage` with `Drop`; cleared on any transition out of `cancelled`. An undo puts back the value it replaced (`TaskPatch.cancel_reason`). |
 | `deferred_count` | `+1` from each defer. No command resets it. |
 | `triaged_at` | `MarkTriaged` sets it to now; `ReturnToInbox` clears it. |
 | `late_acknowledged_at` | `Triage` with `Keep` sets it to now. |
@@ -320,9 +320,10 @@ shape, and each gap is tracked:
   `Query::Lateness`, search and saved views; the order of the three times is
   `CommandResult::ordering_warnings`. `DeferTaskTo` writes the `SunriseTime`
   it is given, of any kind (`crates/sunrise-core/src/engine/task.rs#defer_task`,
-  [ADR-0066](../11-adr/0066-times-survive-travel.md) §4); `DeferTask` is kept
-  beside it for the callers that send epoch milliseconds, the CLI and the
-  UniFFI command, and still writes an `Instant`. The triage queue is
+  [ADR-0066](../11-adr/0066-times-survive-travel.md) §4), and is the only defer
+  command: a client takes the value from the seam's `defer_time_value` or
+  `snooze_time_value`, which move the day and keep the kind and the time. The
+  triage queue is
   `Query::Triage` and its actions `Command::Triage`
   (`crates/sunrise-core/src/engine/triage.rs`, `DOC_SCHEMA_V` 21,
   [#335](https://github.com/justin13888/Sunrise/issues/335)); the queue leaves

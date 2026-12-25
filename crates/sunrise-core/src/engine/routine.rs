@@ -361,7 +361,7 @@ impl Engine {
                 members.extend(self.generated_update(tx, t)?);
             }
             let done = self.append_and_fold_group(tx, members, now_ms)?;
-            Ok(done.first().copied().unwrap_or(Appended::NOTHING))
+            Ok(Appended::first_of(&done))
         })?;
         let (op_id, seq) = (done.op_id, done.seq);
 
@@ -856,7 +856,7 @@ impl Engine {
                 members.push((InnerOp::TaskDelete(t), stream));
             }
             let done = self.append_and_fold_group(tx, members, now_ms)?;
-            Ok(done.first().copied().unwrap_or(Appended::NOTHING))
+            Ok(Appended::first_of(&done))
         })?;
         let (op_id, seq) = (done.op_id, done.seq);
 

@@ -26,13 +26,14 @@ pub(super) fn touched(p: &TaskPatch) -> Vec<&'static str> {
         archived,
         sort_order,
         late_acknowledged_at,
+        completed_at,
+        cancel_reason,
     } = p;
     [
         ("title", title.is_some()),
         ("body", body.is_some()),
         ("stream_id", stream_id.is_some()),
         ("contexts", contexts.is_some()),
-        ("state", state.is_some()),
         ("priority", priority.is_some()),
         ("energy", energy.is_some()),
         ("estimated_duration_s", estimated_duration_s.is_some()),
@@ -46,6 +47,9 @@ pub(super) fn touched(p: &TaskPatch) -> Vec<&'static str> {
         ("archived", archived.is_some()),
         ("sort_order", sort_order.is_some()),
         ("late_acknowledged_at", late_acknowledged_at.is_some()),
+        ("state", state.is_some()),
+        ("completed_at", completed_at.is_some()),
+        ("cancel_reason", cancel_reason.is_some()),
     ]
     .into_iter()
     .filter_map(|(name, set)| set.then_some(name))
@@ -76,6 +80,8 @@ pub(super) fn apply(t: &Task, p: &TaskPatch) -> Task {
         archived,
         sort_order,
         late_acknowledged_at,
+        completed_at,
+        cancel_reason,
     } = p.clone();
     let mut t = t.clone();
     if let Some(v) = title {
@@ -132,6 +138,12 @@ pub(super) fn apply(t: &Task, p: &TaskPatch) -> Task {
     if let Some(v) = late_acknowledged_at {
         t.late_acknowledged_at = v;
     }
+    if let Some(v) = completed_at {
+        t.completed_at = v;
+    }
+    if let Some(v) = cancel_reason {
+        t.cancel_reason = v;
+    }
     t
 }
 
@@ -177,6 +189,8 @@ fn every_field_held() -> Task {
     t.archived = false;
     t.sort_order = Some("G".into());
     t.late_acknowledged_at = Some(jiff::Timestamp::UNIX_EPOCH);
+    t.completed_at = Some(day(4));
+    t.cancel_reason = Some("before".into());
     t
 }
 
@@ -205,6 +219,8 @@ fn every_field_patch() -> TaskPatch {
         late_acknowledged_at: Some(Some(
             jiff::Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_secs(60),
         )),
+        completed_at: Some(Some(day(14))),
+        cancel_reason: Some(Some("after".into())),
     }
 }
 
@@ -232,6 +248,8 @@ fn every_field_clear() -> TaskPatch {
         archived: None,
         sort_order: Some(None),
         late_acknowledged_at: Some(None),
+        completed_at: Some(None),
+        cancel_reason: Some(None),
     }
 }
 
@@ -271,6 +289,8 @@ fn split(p: &TaskPatch) -> Vec<(&'static str, TaskPatch)> {
         archived,
         sort_order,
         late_acknowledged_at,
+        completed_at,
+        cancel_reason,
     );
     out
 }
@@ -300,11 +320,15 @@ fn the_field_table_covers_every_field_a_patch_can_write() {
     let named: BTreeSet<_> = one_field_patches().into_iter().map(|(n, _)| n).collect();
     let every: BTreeSet<_> = touched(&every_field_patch()).into_iter().collect();
     assert_eq!(named, every);
-    assert_eq!(every.len(), 18, "every TaskPatch field");
+    assert_eq!(every.len(), 20, "every TaskPatch field");
 }
 
+/// The fields that say how a task ended, which one inverse restores together:
+/// a write of `state` changes the other two.
+pub(super) const ENDING: [&str; 3] = ["state", "completed_at", "cancel_reason"];
+
 /// Each field, written on its own, is restored by its inverse, and the
-/// inverse writes that field and no other.
+/// inverse writes that field and no other, but for the three of [`ENDING`].
 #[test]
 fn every_patch_field_is_restored_by_its_inverse() {
     let before = every_field_held();
@@ -314,10 +338,15 @@ fn every_patch_field_is_restored_by_its_inverse() {
         let after = apply(&before, &forward);
         assert_ne!(after, before, "{name}: the row changes the task");
         let back = inverse_of_edit(&rows, forward);
+        let expected = if ENDING.contains(&name) {
+            ENDING.to_vec()
+        } else {
+            vec![name]
+        };
         assert_eq!(
             touched(&back),
-            [name],
-            "{name}: the inverse writes only {name}"
+            expected,
+            "{name}: the inverse writes no more than it must"
         );
         assert_eq!(apply(&after, &back), before, "{name} is restored");
     }

@@ -98,6 +98,7 @@ pub mod settings;
 pub mod shares;
 pub mod shifts;
 pub mod sync_status;
+pub mod task_change;
 pub mod task_order;
 pub mod task_row;
 pub mod types;
@@ -338,10 +339,7 @@ impl SunriseCore {
             .undo
             .submit(&self.inner, cmd.into_core()?, label)
             .await?;
-        Ok(client::UndoableOutcome {
-            outcome: CommandOutcome::from(&res),
-            not_undoable: not_undoable.map(client::UndoRefusal::from),
-        })
+        Ok(client::UndoableOutcome::new(&res, not_undoable))
     }
 
     /// Reverse the most recent recorded step. Returns its label, or `None`

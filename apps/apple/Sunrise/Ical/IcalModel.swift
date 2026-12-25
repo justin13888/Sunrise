@@ -48,7 +48,7 @@ struct IcalImportSummary: Equatable, Sendable {
     /// Fixed rather than derived from the file, so two imports of similar
     /// documents do not reshuffle the sheet under the reader.
     private static let codeOrder: [NoticeCode] = [
-        .skipped, .unsupportedComponent, .badValue, .unknownTimezone, .unmappedProperty
+        .skipped, .unsupportedComponent, .badValue, .unknownTimezone, .conflictingTimezone, .unmappedProperty
     ]
 
     init(report: IcalImportReport) {
@@ -101,7 +101,7 @@ struct IcalImportSummary: Equatable, Sendable {
     private static func isLoss(_ code: NoticeCode) -> Bool {
         switch code {
         case .skipped, .unsupportedComponent: true
-        case .badValue, .unknownTimezone, .unmappedProperty: false
+        case .badValue, .unknownTimezone, .conflictingTimezone, .unmappedProperty: false
         }
     }
 
@@ -111,6 +111,7 @@ struct IcalImportSummary: Equatable, Sendable {
         case .unsupportedComponent: L10n.Ical.headingUnsupportedComponent
         case .badValue: L10n.Ical.headingBadValue
         case .unknownTimezone: L10n.Ical.headingUnknownTimezone
+        case .conflictingTimezone: L10n.Ical.headingConflictingTimezone
         case .unmappedProperty: L10n.Ical.headingUnmappedProperty
         }
     }

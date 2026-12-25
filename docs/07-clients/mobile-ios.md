@@ -356,13 +356,11 @@ Sunrise forward:
 | Get Stream Summary | says how many tasks are open in a stream and names the first three |
 | Start Focus Session / End Focus Session | opens and closes a focus session |
 
-**Defer** sends the same `DeferTask` command as the row's Defer menu and a
-reminder's snooze buttons, so the task's deferral count goes up. The target
-instant is the seam's `snooze_target_ms`, which makes "tomorrow" a date rather
-than 24 hours. The plan-time semantics of
-[ADR-0047](../11-adr/0047-deadlines-and-lateness.md) change this command,
-not the intent ([#334](https://github.com/justin13888/Sunrise/issues/334)). A
-finished task is refused rather than given a date.
+**Defer** sends the same `DeferTaskTo` command as the row's Defer menu and a
+reminder's snooze buttons, so the task's deferral count goes up. The new plan is
+the seam's `snooze_time_value`, which makes "tomorrow" a date rather than 24
+hours and keeps the plan's kind and time of day: an all-day plan stays all day.
+A finished task is refused rather than given a date.
 
 **Stream Summary** takes a `StreamEntity`. Unlike the task picker, the stream
 picker opens the vault to list its streams, because the Focus filter's settings

@@ -313,17 +313,17 @@ final class AppSurfaces {
 
     /// Write one captured line into the vault that is open *now*.
     ///
-    /// Throws rather than swallowing. This used to be `try?` inside the panel,
-    /// which meant a capture the core refused — most sharply, one aimed at a
-    /// vault that had just been switched away from — vanished with no error at
-    /// all. Quick capture is the fastest way in this app to record a thought
-    /// and it was, until this, also the fastest way to lose one.
+    /// Undoable, as a capture into a list is. Throws rather than swallowing: a
+    /// capture the core refuses — most sharply, one aimed at a vault that had
+    /// just been switched away from — must say so, or the fastest way in this
+    /// app to record a thought is also the fastest way to lose one.
     func commitCapture(_ draft: TaskDraftIn) async throws {
         guard let vault else { throw CaptureError.noOpenVault }
         #if DEBUG
         try UITestHarness.refuseQuickCaptureIfAsked()
         #endif
-        _ = try await vault.submit(.createTask(draft: draft))
+        let label = L10n.Undo.captureTask(title: draft.title)
+        _ = try await vault.submitUndoable(.createTask(draft: draft), label: label)
     }
 
     /// Act on a `sunrise://` link, from wherever it came.

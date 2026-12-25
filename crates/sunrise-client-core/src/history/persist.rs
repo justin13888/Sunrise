@@ -151,6 +151,8 @@ enum Cmd {
         patch: TaskPatch,
     },
     CompleteTask(EntityRef),
+    /// Read, never written: a build before the instant-based defer was
+    /// removed kept its steps this way, as `DeferTaskTo` an instant.
     DeferTask {
         id: EntityRef,
         to_ms: u64,
@@ -274,7 +276,6 @@ impl Cmd {
             Command::CreateTask(d) => Self::CreateTask(d),
             Command::UpdateTask { id, patch } => Self::UpdateTask { id, patch },
             Command::CompleteTask(id) => Self::CompleteTask(id),
-            Command::DeferTask { id, to_ms } => Self::DeferTask { id, to_ms },
             Command::DeferTaskTo { id, to } => Self::DeferTaskTo { id, to },
             Command::DeleteTask(id) => Self::DeleteTask(id),
             Command::BulkTasks(items) => {
@@ -332,7 +333,10 @@ impl Cmd {
             Self::CreateTask(d) => Command::CreateTask(d),
             Self::UpdateTask { id, patch } => Command::UpdateTask { id, patch },
             Self::CompleteTask(id) => Command::CompleteTask(id),
-            Self::DeferTask { id, to_ms } => Command::DeferTask { id, to_ms },
+            Self::DeferTask { id, to_ms } => Command::DeferTaskTo {
+                id,
+                to: SunriseTime::instant(sunrise_domain::epoch_ms::from_u64(to_ms)),
+            },
             Self::DeferTaskTo { id, to } => Command::DeferTaskTo { id, to },
             Self::DeleteTask(id) => Command::DeleteTask(id),
             Self::BulkTasks(items) => {
@@ -506,6 +510,10 @@ struct TaskPatchDef {
     sort_order: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]
     late_acknowledged_at: Option<Option<jiff::Timestamp>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]
+    completed_at: Option<Option<SunriseTime>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]
+    cancel_reason: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize)]

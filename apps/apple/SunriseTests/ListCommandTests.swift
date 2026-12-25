@@ -357,7 +357,7 @@ struct ListCommandTests {
         let scene = await fixture(vault.bridge)
         let task = try #require(scene.list.tasks.first)
 
-        await scene.list.schedule(task, at: Date(timeIntervalSince1970: 1_800_000_000))
+        await scene.list.schedule([task], at: Date(timeIntervalSince1970: 1_800_000_000), hasTime: true)
 
         let after = try #require(scene.list.tasks.first { $0.id == task.id })
         #expect(after.scheduledAt != nil)
