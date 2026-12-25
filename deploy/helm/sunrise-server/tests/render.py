@@ -9,7 +9,9 @@ Five checks, none of which needs a cluster:
   publishes and GHCR links the chart's package by;
 - each example rendered and validated by `kubeconform` against the Kubernetes
   schemas and the CRD schemas of the Gateway API, Cilium and the Prometheus
-  operator, strict, so a misspelt field fails;
+  operator, strict, so a misspelt field fails. A schema that does not download
+  is retried for a while, then fails the run by that name; a manifest that
+  breaks its schema fails at once;
 - the properties the chart promises, read from the rendered manifests: one
   replica and `Recreate` on SQLite, the config passed with `--config`, the
   event stream's route without a timeout, no route to `/metrics`, the
@@ -30,17 +32,44 @@ fails, 2 when a tool is missing.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import http.server
+import io
 import json
 import pathlib
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from unittest import mock
 
 CHART = pathlib.Path(__file__).resolve().parent.parent
 # The shipped examples, and the values the `helm-kind` job installs.
 EXAMPLES = sorted((CHART / "examples").glob("*.yaml")) + [CHART / "tests" / "kind-values.yaml"]
 
+# How long the whole run may spend getting schemas, over every example, and the
+# pauses between tries. CI's step stops at five minutes, and the rest of the
+# script needs well under two. One try is cut off at `SCHEMA_TRY_SECS`:
+# kubeconform sets no timeout of its own, so a stalled download would hang.
+SCHEMA_BUDGET_SECS = 180
+SCHEMA_TRY_SECS = 60
+SCHEMA_PAUSES = (5, 10, 20, 40)
+
+# How kubeconform 0.8.0 words a schema that did not arrive. A schema that does
+# not exist reads "could not find schema", and is not worth asking for again.
+DOWNLOAD_FAILED = (
+    "failed downloading schema at",
+    "error while downloading schema at",
+    "failed parsing schema from",
+)
+
+# The Kubernetes schemas, pinned like the CRDs': `default` follows `master`.
+KUBERNETES_SCHEMAS = (
+    "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
+    "d1c4696e4196b30341bd6831f1eaead0585ce936"
+)
 # CRD schemas, pinned to one commit of the catalogue so a run is repeatable.
 CRD_SCHEMAS = (
     "https://raw.githubusercontent.com/datreeio/CRDs-catalog/"
@@ -286,34 +315,188 @@ def chart_metadata(c: Checks) -> None:
     )
 
 
+class Schemas:
+    """Runs kubeconform with one schema cache and one time budget for the run."""
+
+    def __init__(
+        self,
+        binary: str,
+        cache: pathlib.Path,
+        locations: tuple[str, ...] = (KUBERNETES_SCHEMAS, CRD_SCHEMAS),
+        pauses: tuple[float, ...] = SCHEMA_PAUSES,
+    ) -> None:
+        cache.mkdir()
+        self.command = [binary, "-strict", "-summary", "-output", "json"]
+        self.command += ["-kubernetes-version", KUBERNETES_VERSION, "-cache", str(cache)]
+        for location in locations:
+            self.command += ["-schema-location", location]
+        self.command.append("-")
+        self.pauses = pauses
+        self.deadline = time.monotonic() + SCHEMA_BUDGET_SECS
+        self.tries = 0
+
+    def attempt(self, manifest: str) -> tuple[str, str]:
+        """One run: `valid`, `invalid`, `download` or `error`, and the detail."""
+        self.tries += 1
+        limit = min(SCHEMA_TRY_SECS, max(1, self.deadline - time.monotonic()))
+        try:
+            done = subprocess.run(
+                self.command, input=manifest, capture_output=True, text=True, timeout=limit
+            )
+        except subprocess.TimeoutExpired:
+            return "download", f"kubeconform did not finish in {limit:.0f}s, still downloading"
+        try:
+            report = json.loads(done.stdout)
+        except json.JSONDecodeError:
+            return "error", f"exit {done.returncode}: {done.stdout}{done.stderr}".strip()
+        bad = report["resources"] or []
+        detail = "\n".join(f"{r['kind']} {r['name']}: {r['msg']}" for r in bad)
+        if any(r["status"] == "statusInvalid" for r in bad):
+            return "invalid", detail
+        if bad and all(r["msg"].startswith(DOWNLOAD_FAILED) for r in bad):
+            return "download", f"{len(bad)} manifest(s) without a schema, the first {bad[0]['msg']}"
+        if done.returncode != 0 or bad:
+            return "error", detail or done.stderr.strip()
+        return "valid", ", ".join(f"{n} {what}" for what, n in report["summary"].items())
+
+    def validate(self, manifest: str) -> tuple[str, str]:
+        """`attempt`, again after a pause while only downloads failed."""
+        for pause in self.pauses:
+            outcome, detail = self.attempt(manifest)
+            if outcome != "download" or time.monotonic() + pause >= self.deadline:
+                return outcome, detail
+            print(f"a schema did not download, trying again in {pause}s: {detail}", flush=True)
+            time.sleep(pause)
+        return self.attempt(manifest)
+
+
 def kubeconform(c: Checks, binary: str) -> None:
+    schemas = Schemas(binary, c.tmp / "schemas")
     for example in EXAMPLES:
         rendered = c.template("-f", str(example))
         if rendered.returncode != 0:
             c.fail(f"helm template with {example.name}: {rendered.stderr.strip()}")
             continue
-        done = subprocess.run(
-            [
-                binary,
-                "-strict",
-                "-summary",
-                "-kubernetes-version",
-                KUBERNETES_VERSION,
-                "-schema-location",
-                "default",
-                "-schema-location",
-                CRD_SCHEMAS,
-                "-",
-            ],
-            input=rendered.stdout,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        if done.returncode != 0:
-            c.fail(f"kubeconform with {example.name}: {done.stdout}{done.stderr}")
+        outcome, detail = schemas.validate(rendered.stdout)
+        if outcome == "download":
+            # The next example would ask the same server for the same files.
+            c.fail(
+                f"the schemas could not be downloaded, so {example.name} and what "
+                f"follows it were not validated: {detail}"
+            )
+            return
+        if outcome != "valid":
+            c.fail(f"kubeconform with {example.name}: {detail}")
         else:
-            c.ok(f"kubeconform with {example.name}: {done.stdout.strip()}")
+            c.ok(f"kubeconform with {example.name}: {detail}")
+
+    # A misspelt field is refused, by a schema from each of the two sources. The
+    # manifests are the last example's, so their schemas are cached by now.
+    for kind, field in [("Deployment", "replicas"), ("HTTPRoute", "hostnames")]:
+        what = f"kubeconform refuses a misspelt `{field}` in a {kind}"
+        broken = rendered.stdout.replace(f"\n  {field}:", f"\n  {field}x:")
+        outcome, detail = schemas.validate(broken)
+        if outcome == "invalid" and f"'{field}x' not allowed" in detail:
+            c.ok(what)
+        elif outcome == "download":
+            c.fail(f"{what}: the schemas could not be downloaded: {detail}")
+        else:
+            c.fail(f"{what}: {outcome}: {detail}")
+
+
+def schema_downloads(c: Checks, binary: str) -> None:
+    """What is retried, against a local server: a failed download, nothing else."""
+    refusals_left = {"flaky": 1, "down": 1000}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            kind = self.path.strip("/").removesuffix(".json")
+            # 403 rather than 5xx, which kubeconform itself retries, slowly.
+            status = 200
+            if refusals_left.get(kind, 0) > 0:
+                refusals_left[kind] -= 1
+                status = 403
+            elif kind == "missing":
+                status = 404
+            body = b'{"required": ["spec"]}' if kind == "strict" else b"{}"
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    location = f"http://127.0.0.1:{server.server_port}/{{{{.ResourceKind}}}}.json"
+    try:
+        for name, kinds, wanted, tries in [
+            ("a failed download is retried", ["Flaky"], "valid", 2),
+            ("downloads that keep failing fail the run", ["Down"], "download", 3),
+            ("a broken manifest is not retried", ["Strict"], "invalid", 1),
+            ("nor is one beside a failed download", ["Strict", "Down"], "invalid", 1),
+            ("a schema that does not exist is not retried", ["Missing"], "error", 1),
+        ]:
+            cache = c.tmp / f"schemas-{'-'.join(kinds)}"
+            schemas = Schemas(binary, cache, (location,), pauses=(0, 0))
+            manifest = "---\n".join(
+                f"apiVersion: v1\nkind: {kind}\nmetadata:\n  name: a\n" for kind in kinds
+            )
+            outcome, detail = schemas.validate(manifest)
+            if (outcome, schemas.tries) == (wanted, tries):
+                c.ok(f"schemas: {name}")
+            else:
+                c.fail(f"schemas: {name}: {outcome} after {schemas.tries} tries: {detail}")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+class StalledSchemas(Schemas):
+    """`Schemas` with a kubeconform that hangs, as it does on a stalled download."""
+
+    made: list[StalledSchemas] = []
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        # Long past every limit below, but it ends, so a limit that is gone
+        # fails the check instead of hanging it.
+        self.command = [sys.executable, "-c", "import time; time.sleep(20)"]
+        self.made.append(self)
+
+
+def stalled_downloads(c: Checks) -> None:
+    """The limits on a download that hangs, shortened to about a second each."""
+    for name, budget, limit, pauses, tries in [
+        ("a try that times out is a failed download, and retried", 60, 0.2, (0,), 2),
+        ("the budget cuts a try short and ends the retries", 1, 60, (2,), 1),
+    ]:
+        with mock.patch.multiple(__name__, SCHEMA_BUDGET_SECS=budget, SCHEMA_TRY_SECS=limit):
+            schemas = StalledSchemas("", c.tmp / f"schemas-stalled-{tries}", pauses=pauses)
+            outcome, detail = schemas.validate("")
+        if (outcome, schemas.tries) == ("download", tries):
+            c.ok(f"schemas: {name}")
+        else:
+            c.fail(f"schemas: {name}: {outcome} after {schemas.tries} tries: {detail}")
+
+    # The whole pass over the examples, its failures kept apart from this run's.
+    name = "schemas: the first example without its schemas ends the pass"
+    inner = Checks(c.helm)
+    try:
+        with (
+            mock.patch.multiple(__name__, SCHEMA_BUDGET_SECS=1, Schemas=StalledSchemas),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            kubeconform(inner, "")
+    finally:
+        shutil.rmtree(inner.tmp, ignore_errors=True)
+    tries = StalledSchemas.made[-1].tries
+    wanted = f"the schemas could not be downloaded, so {EXAMPLES[0].name} and what"
+    if tries == 1 and len(inner.failures) == 1 and inner.failures[0].startswith(wanted):
+        c.ok(name)
+    else:
+        c.fail(f"{name}: {tries} tries, then {inner.failures}")
 
 
 def rendered_properties(c: Checks) -> None:
@@ -553,6 +736,8 @@ def main() -> int:
         lint(c)
         chart_metadata(c)
         if not args.no_kubeconform:
+            schema_downloads(c, args.kubeconform)
+            stalled_downloads(c)
             kubeconform(c, args.kubeconform)
         try:
             rendered_properties(c)
