@@ -53,7 +53,7 @@ pub struct RoutineDrift {
 /// Measure one Routine's drift over `window`, for a reader in `reader` (where
 /// a floating routine's occurrences fall).
 ///
-/// Pure: the occurrence set comes from [`Routine::series_in`], completion comes from the
+/// Pure: the occurrence set comes from [`crate::Routine::series_in`], completion comes from the
 /// Routine's own `streak_keys` (the idempotency-key set the streak mechanics
 /// already maintain), and explicit skips from `skipped_keys`.
 /// No database, no clock.
