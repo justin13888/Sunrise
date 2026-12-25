@@ -1761,6 +1761,10 @@ mod rename;
 #[cfg(test)]
 mod restored;
 
+/// Searches on a connection of their own, beside the writes (#1492).
+#[cfg(test)]
+mod search_reader;
+
 /// Vault snapshots: daily, manual, verified, viewed and restored.
 #[cfg(test)]
 mod snapshots;

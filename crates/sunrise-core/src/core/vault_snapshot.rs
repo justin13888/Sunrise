@@ -197,6 +197,7 @@ impl Core {
         );
         Ok(Self {
             cfg,
+            search_reader: parking_lot::Mutex::default(),
             db: parking_lot::Mutex::new(db),
             _vault_lock: None,
             read_only: Some(snapshot),

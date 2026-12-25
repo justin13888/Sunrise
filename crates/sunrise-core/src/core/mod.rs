@@ -101,6 +101,11 @@ impl CoreError {
 /// User-facing handle to the local vault.
 pub struct Core {
     cfg: CoreConfig,
+    /// The connection searches run on, so one never holds `db`
+    /// (`search_reader.rs`). Declared before `db` and so closed before it:
+    /// the last connection closed folds the `-wal` back into the vault, and a
+    /// read-only one cannot.
+    search_reader: Mutex<search_reader::SearchReader>,
     db: Mutex<Db>,
     /// `None` only on a snapshot's read-only view, which locks nothing.
     _vault_lock: Option<VaultLock>,
@@ -395,6 +400,7 @@ impl Core {
             .map_or_else(TokenSource::empty, |s| s.credential.clone());
         let core = Self {
             cfg,
+            search_reader: Mutex::default(),
             db: Mutex::new(db),
             _vault_lock: Some(lock),
             read_only: None,
@@ -731,6 +737,9 @@ impl Core {
     }
 
     /// Run a read query.
+    ///
+    /// A search, and a saved view, which may be one, runs on a connection of
+    /// its own, so a write never waits for it (`search_reader.rs`).
     pub async fn query(&self, q: Query) -> Result<QueryResult, CoreError> {
         self.ensure_open()?;
         if matches!(q, Query::SyncStatus) {
@@ -751,6 +760,14 @@ impl Core {
                 replay_applied,
                 replay_remaining,
             }));
+        }
+        if matches!(
+            q,
+            Query::Search { .. } | Query::SearchGrouped { .. } | Query::SavedView(_)
+        ) {
+            if let Some(answer) = self.search_apart(&q) {
+                return Ok(answer?);
+            }
         }
         let db = self.db.lock();
         Ok(self.engine.query(&db, q)?)
@@ -838,6 +855,7 @@ impl Core {
         self.place_presence.lock().clear();
         self.plans.lock().clear();
         self.shared_replicas.lock().clear();
+        *self.search_reader.lock() = search_reader::SearchReader::Unavailable;
         self.sync_shared.request_shutdown();
         let handle = self.sync_handle.lock().take();
         if let Some(h) = handle {
@@ -1759,6 +1777,7 @@ mod place;
 mod planner;
 mod published;
 mod repair;
+mod search_reader;
 mod share;
 mod share_records;
 mod shared_read;

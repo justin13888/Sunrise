@@ -1,0 +1,86 @@
+//! The second, read-only connection a search runs on.
+//!
+//! Every other call into the vault takes the one read-write connection and
+//! holds it while it runs. A search may hold it for as long as its own budget
+//! allows (100 ms over 10k tasks), and a capture committed meanwhile would
+//! wait that long against a budget of 50
+//! (`docs/10-cross-cutting/performance-budgets.md` §Capture commit). The
+//! vault is in WAL mode, where a reader on another connection neither waits
+//! for a writer nor makes one wait, so a search gets a connection of its own.
+//!
+//! It is opened by the first search and kept, so a vault nobody searches pays
+//! nothing for it. Searches queue behind one another on it.
+//!
+//! It is an optimisation and never a requirement: where it cannot be had, a
+//! search runs on the read-write connection as every other query does. That
+//! is a snapshot's view, which writes nothing a search could hold up; the web
+//! build, whose storage takes one connection and has no WAL; and a vault the
+//! second open fails on, which is logged once.
+
+use super::Core;
+use crate::engine::EngineError;
+use crate::queries::{Query, QueryResult};
+use sunrise_storage::Db;
+
+/// The connection, and whether opening it has been tried.
+#[derive(Debug, Default)]
+pub(super) enum SearchReader {
+    /// No search has run yet.
+    #[default]
+    Unopened,
+    /// Open, on the vault's file.
+    Open(Db),
+    /// This vault has none: searches use the read-write connection.
+    Unavailable,
+}
+
+impl Core {
+    /// Answer a search on the connection of its own, or `None` where the
+    /// vault has none and the read-write connection must answer it.
+    ///
+    /// The whole search reads one state of the vault: every command and
+    /// delivery that committed before it started, and none that commits while
+    /// it runs.
+    pub(super) fn search_apart(&self, q: &Query) -> Option<Result<QueryResult, EngineError>> {
+        if self.read_only.is_some() || cfg!(target_family = "wasm") {
+            return None;
+        }
+        let mut reader = self.search_reader.lock();
+        if matches!(*reader, SearchReader::Unopened) {
+            *reader = self.open_search_reader();
+        }
+        let SearchReader::Open(db) = &*reader else {
+            return None;
+        };
+        Some(answer_in_one_read(&self.engine, db, q.clone()))
+    }
+
+    fn open_search_reader(&self) -> SearchReader {
+        let path = self.cfg.vault_dir.join("vault.db");
+        match self.engine.keychain().open_search_reader(&path) {
+            Ok(Some(db)) => SearchReader::Open(db),
+            Ok(None) => SearchReader::Unavailable,
+            Err(e) => {
+                tracing::warn!(
+                    ev = "core.search.reader_failed",
+                    cause = %e,
+                    "searches share the vault's one connection: a second could not be opened"
+                );
+                SearchReader::Unavailable
+            }
+        }
+    }
+}
+
+/// Run `q` inside one read transaction, which only reads and so is dropped
+/// rather than committed.
+fn answer_in_one_read(
+    engine: &crate::engine::Engine,
+    db: &Db,
+    q: Query,
+) -> Result<QueryResult, EngineError> {
+    let read = db.conn().unchecked_transaction()?;
+    let answer = engine.query(db, q);
+    drop(read);
+    answer
+}

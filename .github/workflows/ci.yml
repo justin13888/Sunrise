@@ -1336,6 +1336,11 @@ jobs:
         # A release build, because the debug build's unoptimised SQLCipher
         # would put the vault's cost, not the sync path's, in the tail.
         run: cargo test --release -p sunrise-e2e --test sync_latency -- --ignored --nocapture
+      # A capture's own budget, 50 ms at p95, while searches and a sync run
+      # (docs/10-cross-cutting/performance-budgets.md section Search). After
+      # the step above rather than beside it, so neither times the other.
+      - name: Capture latency beside searches and a sync
+        run: cargo test --release -p sunrise-e2e --test search_capture_latency -- --ignored --nocapture
 
   mutants:
     name: Mutation coverage
