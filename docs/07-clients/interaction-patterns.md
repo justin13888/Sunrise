@@ -102,11 +102,14 @@ they cannot honour.
 - A row's complete, reopen, defer, schedule, move, edit and delete are each one step, named after the task. The same action on a selection is one `Command::BulkTasks`: every row changes or none does, and one undo takes all of it back (`crates/sunrise-client-core/src/task_change.rs#TaskChange`).
 - Undoing a reopen gives the task back the ending it had: done, with the time it was completed, or cancelled, with its reason.
 - An action that changes nothing (a move to the stream a task is in) succeeds and is not a step, so undo and redo stand as they were. When it changes some of a selection, the step covers those rows and no others: undoing "complete" over an open task and a done one reopens the first only.
-- An undo or a redo takes one step, and respects what another device has done since (`crates/sunrise-client-core/src/history/reconcile.rs`):
-  - A task whose state can no longer move to the one being put back (cancelled where the step says done, or the reverse) keeps its state, completion time and reason. The step's other fields, and its other rows, still go back.
-  - Something already restored is not restored again, and something already deleted is not deleted again.
-  - A row left out of an undo, or already as the undo would leave it, is left out of its redo too, and the same the other way round. When that is every row, the step is spent, it changes nothing, and the step before it stays.
-- An undo or a redo that is refused for any other reason says why and keeps its step, so it can be tried again.
+- An undo or a redo takes one step, and takes back only what that step wrote (`crates/sunrise-client-core/src/history/reconcile.rs`):
+  - A task's ending (its state, completion time and reason) and a deletion go back only while the vault still holds the ones this step wrote. The step remembers which write they are, not only how they read, so a later finish or delete stays, from any device, even when it looks the same. The step's other fields, and its other rows, still go back.
+  - Undoing a newer step puts back what an older one wrote, and the older one can then be undone in turn.
+  - Any other field is written over a later value, as a manual edit would.
+  - What the vault refuses because of its present state is left out: an edit of a deleted place, saved view or shift, a context name taken since, a plan that breaks a hard constraint, blockers that would form a cycle. A refused row costs no other row of a selection.
+  - A row left out of an undo, or already as the undo would leave it, is left out of its redo too, and the same the other way round. When that is every row, the step is spent, it changes nothing, and the step before it is next.
+- The user is told how many items were left out, in the apps and in `sunrise undo` and `redo` (`--json`: `left_out`). When nothing was written, no client says "undone" or "redone".
+- A step is kept, to be tried again, only for a failure that may pass, such as a storage error, a closed vault or a build that has to be updated first. The engine says which it was (`EngineError::class` in `crates/sunrise-core/src/engine/replay.rs`); no client reads the error's text.
 - **Not undoable**: sync receipts (other-device ops), background routine generation, server-initiated ops.
 - Time-bound: undo within 5 min is one-tap. > 5 min: confirmation modal `"Undo this change from <Nm ago>?"`.
 - Per-device undo stack, 64 entries; not synced.

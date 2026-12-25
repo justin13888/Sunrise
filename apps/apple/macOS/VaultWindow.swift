@@ -84,7 +84,7 @@ struct VaultWindow: View {
                 if let note = savedViews.recallNote {
                     NoteBanner(text: note) { savedViews.dismissRecallNote() }
                 }
-                if let action = undo.lastAction {
+                if let action = undo.errorMessage ?? undo.lastAction {
                     NoteBanner(text: action) { undo.dismissLastAction() }
                 }
                 if let error = daySchedule.errorMessage {

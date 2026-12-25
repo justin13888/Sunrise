@@ -107,6 +107,10 @@ extension VaultTabs {
                     VStack(spacing: 0) {
                         SyncWarningBanner(presentation: models.sync.presentation)
                         ReadOnlyBanner(model: models.editGate)
+                        if let shortfall = models.undo.shortfall {
+                            NoteBanner(text: shortfall) { models.undo.dismissLastAction() }
+                                .background(.bar)
+                        }
                     }
                 }
                 .environment(\.editGate, models.editGate)

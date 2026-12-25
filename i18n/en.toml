@@ -1966,6 +1966,13 @@ redo_named = "Redo {action}"
 # Status after undoing or redoing: "Undid edit “Travel”".
 undid = "Undid {action}"
 redid = "Redid {action}"
+# In place of those two, when the vault has changed so much since the step
+# that nothing was written. Must not say it was undone or redone.
+not_undone = "Nothing was left to undo of {action}"
+not_redone = "Nothing was left to redo of {action}"
+# After any of the four, as a sentence of its own: how many tasks or other
+# things the step no longer applied to, wholly or in part.
+left_out = "{count, plural, one {# item was left as it is, because the vault has changed since} other {# items were left as they are, because the vault has changed since}}"
 # Action names, inserted as {action} above. {name} is a stream's name; the @
 # before a context's name is capture syntax and must stay attached to it.
 new_stream = "new stream “{name}”"
@@ -3456,6 +3463,14 @@ undid = "undid {action}"
 redid = "redid {action}"
 nothing = "nothing to undo"
 nothing_to_redo = "nothing to redo"
+# stdout, in place of `undid` or `redid`, when the vault has changed so much
+# since the step that nothing was written. {action} is a step name. Must not
+# say it was undone or redone.
+not_undone = "nothing was left to undo of {action}"
+not_redone = "nothing was left to redo of {action}"
+# stdout, the line after any of the four: how many tasks or other things the
+# step no longer applied to, wholly or in part.
+left_out = "{count, plural, one {# item was left as it is, because the vault has changed since} other {# items were left as they are, because the vault has changed since}}"
 # stderr, at open, when the saved history could not be read. {reason} says why.
 discarded = "the undo history could not be read ({reason}); starting a new one"
 # stderr, at exit. {error} says why the history was not written.

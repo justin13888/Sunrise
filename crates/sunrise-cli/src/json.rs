@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use jiff::tz::TimeZone;
 use serde_json::{json, Value};
+use sunrise_client_core::history::ReplayedStep;
 use sunrise_core::queries::{ContextRow, DeviceRow, SearchResults, StreamRow};
 use sunrise_domain::search::Highlighted;
 use sunrise_domain::{Block, RoutineRow, SavedView, SunriseTime, Task};
@@ -409,6 +410,12 @@ pub fn shift_status(
         })
     });
     json!({ "shift": shift, "away": away })
+}
+
+/// What an undo or a redo did: `{action, wrote, left_out}`.
+#[must_use]
+pub fn replayed(step: &ReplayedStep) -> Value {
+    json!({ "action": step.label, "wrote": step.wrote, "left_out": step.left_out })
 }
 
 /// Print `v` as one line on stdout: the whole of a `--json` command's output.

@@ -4,6 +4,11 @@
 //! between the undo and its redo, as a synced write does, and says what the
 //! replay takes back and what it leaves to the other device.
 
+#[path = "history_other_devices/every_command.rs"]
+mod every_command;
+#[path = "history_other_devices/what_a_step_wrote.rs"]
+mod what_a_step_wrote;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -14,7 +19,7 @@ use sunrise_core::{
 };
 use sunrise_crypto::keys::VaultRootKey;
 use sunrise_domain::{
-    BlockDraft, ContextDraft, PlaceDraft, PlacePatch, RRule, RoutineCatchupPolicy, RoutineDraft,
+    BlockDraft, ContextDraft, PlaceDraft, RRule, RoutineCatchupPolicy, RoutineDraft,
     SavedViewDraft, ShiftDraft, StreamDraft, SunriseTime, Task, TaskDraft, TaskPatch, TaskState,
     TaskTemplate, TriageAction, ViewFilter, ViewKind, ViewSort,
 };
@@ -102,16 +107,19 @@ impl Vault {
         self.read(id).await.state
     }
 
-    /// Undo, which must succeed on the step called `label`.
-    async fn undo(&self, label: &str) {
-        let undone = self.history.undo(&self.core).await.unwrap();
-        assert_eq!(undone.as_deref(), Some(label));
+    /// Undo, which must succeed on the step called `label`. Returns whether it
+    /// wrote anything, and how many rows it left out.
+    async fn undo(&self, label: &str) -> (bool, usize) {
+        let step = self.history.undo(&self.core).await.unwrap().unwrap();
+        assert_eq!(step.label, label);
+        (step.wrote, step.left_out)
     }
 
     /// Redo, which must succeed on the step called `label`.
-    async fn redo(&self, label: &str) {
-        let redone = self.history.redo(&self.core).await.unwrap();
-        assert_eq!(redone.as_deref(), Some(label));
+    async fn redo(&self, label: &str) -> (bool, usize) {
+        let step = self.history.redo(&self.core).await.unwrap().unwrap();
+        assert_eq!(step.label, label);
+        (step.wrote, step.left_out)
     }
 
     fn assert_offers(&self, undo: Option<&str>, redo: Option<&str>) {
@@ -120,8 +128,6 @@ impl Vault {
             redo: redo.map(Into::into),
         };
         assert_eq!(self.history.labels(), expected);
-        assert_eq!(self.history.undo_steps(), usize::from(undo.is_some()));
-        assert_eq!(self.history.redo_steps(), usize::from(redo.is_some()));
     }
 }
 
@@ -559,63 +565,4 @@ async fn triage_and_moves_leave_out_the_rows_they_did_not_change() {
     v.redo("reorder").await;
     assert_eq!(v.read(changed).await.sort_order, key);
     assert_eq!(v.read(same).await.sort_order, None, "moved elsewhere since");
-}
-
-/// A replay refused for any other reason is an error that keeps its step,
-/// both ways, so it works once the reason is gone.
-#[tokio::test]
-async fn a_refused_replay_keeps_its_step() {
-    let v = Vault::new().await;
-    let id = v.elsewhere(Command::CreatePlace(office())).await;
-    let patch = PlacePatch {
-        name: Some("Home".into()),
-        ..PlacePatch::default()
-    };
-    v.act(Command::UpdatePlace { id, patch }, "rename").await;
-    let name = || async {
-        match v.core.query(Query::EntityById(id)).await {
-            Ok(QueryResult::Places(p)) => p[0].name.clone(),
-            other => panic!("{other:?}"),
-        }
-    };
-
-    v.elsewhere(Command::DeletePlace(id)).await;
-    assert!(v.history.undo(&v.core).await.is_err());
-    v.assert_offers(Some("rename"), None);
-    v.elsewhere(Command::Restore(id)).await;
-    v.undo("rename").await;
-    assert_eq!(name().await, "Office");
-
-    v.elsewhere(Command::DeletePlace(id)).await;
-    assert!(v.history.redo(&v.core).await.is_err());
-    v.assert_offers(None, Some("rename"));
-    v.elsewhere(Command::Restore(id)).await;
-    v.redo("rename").await;
-    assert_eq!(name().await, "Home");
-}
-
-/// A step of several commands refused part-way is split: what was applied can
-/// be redone, and the rest is still there to undo.
-#[tokio::test]
-async fn a_step_refused_part_way_keeps_both_halves() {
-    use sunrise_client_core::history::UndoStacks;
-    use sunrise_client_core::undo::UndoEntry;
-
-    let v = Vault::new().await;
-    let task = v.task("A").await;
-    v.elsewhere(Command::CompleteTask(task)).await;
-    let missing = EntityRef::new(EntityKind::Place, [7; 16]);
-    let mut stacks = UndoStacks::default();
-    stacks.push(UndoEntry {
-        label: "both".into(),
-        forward: vec![Command::DeletePlace(missing), Command::CompleteTask(task)],
-        backward: vec![set_state(task, TaskState::Todo), Command::Restore(missing)],
-    });
-    let history = UndoHistory::from_stacks(stacks);
-
-    assert!(history.undo(&v.core).await.is_err());
-    assert_eq!(v.state(task).await, TaskState::Todo);
-    assert_eq!((history.undo_steps(), history.redo_steps()), (1, 1));
-    history.redo(&v.core).await.unwrap();
-    assert_eq!(v.state(task).await, TaskState::Done);
 }

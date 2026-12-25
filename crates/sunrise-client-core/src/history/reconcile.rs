@@ -1,29 +1,27 @@
-//! What a recorded step still means, once other devices have written since.
+//! What a recorded step still means, once other devices have written since,
+//! and the replay of what is left of it.
 //!
-//! A step names rows as they were when it was made, and by the time it is
-//! replayed another device may have moved them on. Three kinds of row leave a
-//! step, from the side being replayed and from the side that would reverse
-//! the replay, so neither an undo nor the redo after it takes back something
-//! this device did not do:
+//! A step takes back only what it wrote. It remembers which write each ending
+//! and each deletion it made comes from ([`Held`]), and the vault replays it
+//! only while those are the writes it holds ([`Core::replay`]): a later finish
+//! or delete stays, even when it looks the same. What the vault refuses as it
+//! stands (an edit of a deleted place, a name taken since, a plan that breaks
+//! a hard constraint) is left out too, since trying again would not change
+//! the answer and would keep every older step out of reach.
 //!
-//! * a task whose present state cannot move to the one being put back
-//!   ([`TaskState::can_transition_to`]): it keeps its state, completion time
-//!   and drop reason, and its other fields are still replayed;
-//! * an entity to restore that is not deleted, or to delete that already is;
-//! * a row the write left as it was, which the engine reports
-//!   ([`CommandResult::unchanged`], [`CommandResult::logged_nothing`]).
-//!
-//! The engine's rules get no exception here, and no error text is read: what
-//! leaves is decided from the entity as the vault holds it.
-//!
-//! [`CommandResult::unchanged`]: sunrise_core::CommandResult::unchanged
-//! [`CommandResult::logged_nothing`]: sunrise_core::CommandResult::logged_nothing
+//! What is left out leaves both sides of the step, so the redo after an undo
+//! does not take it back either, and it is counted ([`Replayed::left_out`]) so
+//! the user is told. A failure that is not a refusal keeps the step.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use sunrise_core::{BulkTaskAction, BulkTaskItem, Command, Core, CoreError, Query, QueryResult};
-use sunrise_domain::{TaskPatch, TaskState, TriageAction};
+use sunrise_core::{
+    BulkTaskAction, BulkTaskItem, Command, Core, CoreError, Facet, Mark, Marked, Replay,
+};
+use sunrise_domain::{TaskPatch, TriageAction};
 use sunrise_id::EntityRef;
+
+use crate::undo::{rebind_creates, Held, UndoEntry};
 
 /// How much of a task leaves a step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +41,7 @@ pub(super) struct Pair {
 }
 
 impl Pair {
-    /// The pair without `part` of the tasks `ids`, or `None` when that leaves
+    /// The pair without `part` of the rows `ids`, or `None` when that leaves
     /// nothing to replay or nothing to reverse.
     pub(super) fn without(self, ids: &BTreeSet<EntityRef>, part: Part) -> Option<Self> {
         Some(Self {
@@ -52,46 +50,250 @@ impl Pair {
         })
     }
 
-    /// The pair as it can be replayed on `core` now, or `None` when another
-    /// device has left it nothing to do.
-    pub(super) async fn reconciled(self, core: &Core) -> Result<Option<Self>, CoreError> {
-        let mut superseded = BTreeSet::new();
-        for (id, next) in endings(&self.replayed) {
-            if let QueryResult::Task(t) = core.query(Query::EntityById(id)).await? {
-                if !t.state.can_transition_to(&next) {
-                    superseded.insert(id);
-                }
-            }
+    /// The rows the pair is about. A create names none; the delete that
+    /// reverses it does.
+    fn rows(&self) -> Vec<EntityRef> {
+        let named = rows(&self.replayed);
+        if named.is_empty() {
+            return rows(&self.reverse);
         }
-        let mut settled = BTreeSet::new();
-        for (id, deleted) in tombstones(&self.replayed) {
-            if is_deleted(core, id).await? == Some(deleted) {
-                settled.insert(id);
-            }
-        }
-        // A single tombstone write is the whole command, whatever its kind.
-        if !matches!(self.replayed, Command::BulkTasks(_)) && !settled.is_empty() {
-            return Ok(None);
-        }
-        Ok(self
-            .without(&superseded, Part::Ending)
-            .and_then(|pair| pair.without(&settled, Part::Row)))
+        named
     }
 }
 
-/// The state `cmd` would move each task to, for the tasks it moves.
-fn endings(cmd: &Command) -> Vec<(EntityRef, TaskState)> {
-    let of = |item: &BulkTaskItem| match &item.action {
-        BulkTaskAction::Complete => Some((item.id, TaskState::Done)),
-        BulkTaskAction::Update(patch) => patch.state.clone().map(|s| (item.id, s)),
-        _ => None,
+/// Each command of `backward` with the one of `forward` it reverses, which
+/// sits at the mirrored position ([`crate::undo::invert`]).
+pub(super) fn pairs(backward: Vec<Command>, forward: Vec<Command>) -> Vec<Pair> {
+    let reverse = forward.into_iter().rev();
+    backward
+        .into_iter()
+        .zip(reverse)
+        .map(|(replayed, reverse)| Pair { replayed, reverse })
+        .collect()
+}
+
+/// The step that replays `pairs` in order, or `None` for no pair.
+pub(super) fn entry_of(label: String, pairs: Vec<Pair>, held: Vec<Held>) -> Option<UndoEntry> {
+    if pairs.is_empty() {
+        return None;
+    }
+    let (backward, mut forward): (Vec<_>, Vec<_>) =
+        pairs.into_iter().map(|p| (p.replayed, p.reverse)).unzip();
+    forward.reverse();
+    Some(UndoEntry {
+        label,
+        forward,
+        backward,
+        held,
+    })
+}
+
+/// A facet whose values a replay put back as they were at `from`, now stored
+/// by the write `to`. A step that wrote them at `from` still owns them.
+#[derive(Debug)]
+pub(super) struct Renewed {
+    pub(super) id: EntityRef,
+    pub(super) facet: Facet,
+    pub(super) from: Mark,
+    pub(super) to: Mark,
+}
+
+/// What [`replay`] did with a step.
+#[derive(Debug, Default)]
+pub(super) struct Replayed {
+    /// The part that was applied and changed something, still facing the way
+    /// it was replayed.
+    pub(super) applied: Option<UndoEntry>,
+    /// The part from the first failure on, as it was recorded, and the
+    /// failure.
+    pub(super) failed: Option<(UndoEntry, CoreError)>,
+    /// The rows that were left as they are, in whole or in part.
+    pub(super) left_out: BTreeSet<EntityRef>,
+    /// The facets it wrote back.
+    pub(super) renewed: Vec<Renewed>,
+}
+
+/// The mark each facet a step wrote carries, as its commands are replayed.
+type Marks = BTreeMap<(EntityRef, Facet), Mark>;
+
+/// Submit `entry`'s `backward`, as far as other devices have left it
+/// something to do, stopping at the first failure.
+pub(super) async fn replay(core: &Core, entry: UndoEntry) -> Replayed {
+    let label = entry.label;
+    let mut marks: Marks = entry
+        .held
+        .iter()
+        .map(|h| ((h.id, h.facet), h.wrote.clone()))
+        .collect();
+    let mut out = Replayed::default();
+    let mut applied = Vec::new();
+    let mut minted = Vec::new();
+    let mut rest = pairs(entry.backward, entry.forward).into_iter();
+    while let Some(pair) = rest.next() {
+        match apply(core, pair.clone(), &mut marks, &mut out.left_out).await {
+            Ok(Some((pair, entity))) => {
+                applied.push(pair);
+                minted.push(entity);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let left = std::iter::once(pair).chain(rest).collect();
+                let held = entry
+                    .held
+                    .iter()
+                    .map(|h| Held {
+                        wrote: marks[&(h.id, h.facet)].clone(),
+                        ..h.clone()
+                    })
+                    .collect();
+                out.failed = entry_of(label.clone(), left, held).map(|left| (left, e));
+                break;
+            }
+        }
+    }
+    let Some(mut applied) = entry_of(label, applied, Vec::new()) else {
+        return out;
+    };
+    // Replaying a create makes a *different* entity. The way back out has
+    // to name that one, or the next undo would delete an already
+    // tombstoned id and leave this entity live for ever.
+    rebind_creates(&applied.backward, &mut applied.forward, &minted);
+    for h in entry.held {
+        let wrote = marks[&(h.id, h.facet)].clone();
+        if wrote == h.wrote {
+            continue;
+        }
+        // A create replaced no write, so undoing one puts none back.
+        if h.replaced != h.wrote {
+            out.renewed.push(Renewed {
+                id: h.id,
+                facet: h.facet,
+                from: h.replaced,
+                to: wrote.clone(),
+            });
+        }
+        applied.held.push(Held {
+            wrote,
+            replaced: h.wrote,
+            ..h
+        });
+    }
+    hold_created(core, &mut applied).await;
+    out.applied = Some(applied);
+    out
+}
+
+/// Remember the creates among `entry`'s `backward` as its own: the entity
+/// each minted is deleted again only while no other device has deleted or
+/// restored it. An entity whose mark cannot be read stays unowned, so its
+/// undo leaves it.
+pub(super) async fn hold_created(core: &Core, entry: &mut UndoEntry) {
+    let created: Vec<_> = entry
+        .forward
+        .iter()
+        .zip(entry.backward.iter().rev())
+        .filter(|(_, replayed)| crate::undo::is_create(replayed))
+        .flat_map(|(delete, _)| facets(delete))
+        .collect();
+    if created.is_empty() {
+        return;
+    }
+    for m in core.marks(&created).await.unwrap_or_default() {
+        entry.held.push(Held {
+            id: m.id,
+            facet: m.facet,
+            replaced: m.mark.clone(),
+            wrote: m.mark,
+        });
+    }
+}
+
+/// Submit what is left of one command of a step, and return the pair it
+/// changed something as, with the entity it touched: `None` when there was
+/// nothing left to change. The rows left out are added to `left_out`.
+///
+/// Each round of the loop drops at least one row or ending, or ends it.
+///
+/// The entity matters for exactly one command shape: a create, whose entity
+/// is minted here and nowhere else.
+async fn apply(
+    core: &Core,
+    mut pair: Pair,
+    marks: &mut Marks,
+    left_out: &mut BTreeSet<EntityRef>,
+) -> Result<Option<(Pair, EntityRef)>, CoreError> {
+    loop {
+        let expected: Vec<_> = facets(&pair.replayed)
+            .into_iter()
+            .map(|(id, facet)| Marked {
+                id,
+                facet,
+                mark: marks.get(&(id, facet)).cloned().unwrap_or_default(),
+            })
+            .collect();
+        let left = match core.replay(&pair.replayed, &expected).await? {
+            Replay::Applied { result, marks: now } => {
+                marks.extend(now.into_iter().map(|m| ((m.id, m.facet), m.mark)));
+                if result.logged_nothing() {
+                    left_out.extend(pair.rows());
+                    return Ok(None);
+                }
+                let unchanged = result.unchanged.iter().copied().collect();
+                left_out.extend(&unchanged);
+                let changed = pair.without(&unchanged, Part::Row);
+                return Ok(changed.map(|pair| (pair, result.entity)));
+            }
+            Replay::Superseded(facets) => {
+                left_out.extend(facets.iter().map(|(id, _)| *id));
+                let of = |facet| {
+                    let of = facets.iter().filter(|(_, f)| *f == facet);
+                    of.map(|(id, _)| *id).collect()
+                };
+                pair.without(&of(Facet::Ending), Part::Ending)
+                    .and_then(|pair| pair.without(&of(Facet::Deletion), Part::Row))
+            }
+            Replay::Refused { rows } if rows.is_empty() => {
+                left_out.extend(pair.rows());
+                None
+            }
+            Replay::Refused { rows } => {
+                left_out.extend(&rows);
+                pair.without(&rows.into_iter().collect(), Part::Row)
+            }
+        };
+        match left {
+            Some(left) => pair = left,
+            None => return Ok(None),
+        }
+    }
+}
+
+/// The endings and deletions `cmd` writes.
+pub(super) fn facets(cmd: &Command) -> Vec<(EntityRef, Facet)> {
+    let of = |item: &BulkTaskItem| {
+        let facet = match &item.action {
+            BulkTaskAction::Complete => Facet::Ending,
+            BulkTaskAction::Update(patch) if writes_ending(patch) => Facet::Ending,
+            BulkTaskAction::Delete | BulkTaskAction::Restore => Facet::Deletion,
+            BulkTaskAction::Update(_) | BulkTaskAction::DeferTo(_) => return None,
+        };
+        Some((item.id, facet))
     };
     match cmd {
         Command::BulkTasks(items) => items.iter().filter_map(of).collect(),
-        Command::Triage { ids, action } => match triaged_to(action) {
-            Some(state) => ids.iter().map(|id| (*id, state.clone())).collect(),
-            None => Vec::new(),
-        },
+        Command::Triage { ids, action } if ends(action) => {
+            ids.iter().map(|id| (*id, Facet::Ending)).collect()
+        }
+        Command::Restore(id)
+        | Command::DeleteTask(id)
+        | Command::DeleteStream { id, .. }
+        | Command::DeleteContext(id)
+        | Command::DeleteRoutine(id)
+        | Command::DeleteSavedView(id)
+        | Command::DeletePlace(id)
+        | Command::DeleteShift(id)
+        | Command::DetachFile(id)
+        | Command::DeleteBlock { id, .. } => vec![(*id, Facet::Deletion)],
         _ => BulkTaskItem::of_command(cmd)
             .as_ref()
             .and_then(of)
@@ -100,58 +302,42 @@ fn endings(cmd: &Command) -> Vec<(EntityRef, TaskState)> {
     }
 }
 
-/// The state a triage action moves its tasks to, if it moves them.
-const fn triaged_to(action: &TriageAction) -> Option<TaskState> {
+/// Whether `patch` writes a task's state, or what goes with it.
+const fn writes_ending(patch: &TaskPatch) -> bool {
+    patch.state.is_some() || patch.completed_at.is_some() || patch.cancel_reason.is_some()
+}
+
+/// Whether a triage action finishes or drops its tasks.
+const fn ends(action: &TriageAction) -> bool {
     match action {
-        TriageAction::AlreadyDone { .. } => Some(TaskState::Done),
-        TriageAction::Drop { .. } => Some(TaskState::Cancelled),
-        TriageAction::Defer { .. } | TriageAction::Keep => None,
+        TriageAction::AlreadyDone { .. } | TriageAction::Drop { .. } => true,
+        TriageAction::Defer { .. } | TriageAction::Keep => false,
     }
 }
 
-/// The entities `cmd` deletes (`true`) or restores (`false`).
-fn tombstones(cmd: &Command) -> Vec<(EntityRef, bool)> {
+/// The entities `cmd` names as the ones it changes. None for a create.
+fn rows(cmd: &Command) -> Vec<EntityRef> {
     match cmd {
-        Command::BulkTasks(items) => items
-            .iter()
-            .filter_map(|item| match item.action {
-                BulkTaskAction::Delete => Some((item.id, true)),
-                BulkTaskAction::Restore => Some((item.id, false)),
-                _ => None,
-            })
-            .collect(),
-        Command::Restore(id) => vec![(*id, false)],
-        Command::DeleteTask(id)
-        | Command::DeleteStream { id, .. }
-        | Command::DeleteContext(id)
-        | Command::DeleteRoutine(id)
-        | Command::DeleteSavedView(id)
-        | Command::DeletePlace(id)
-        | Command::DeleteShift(id)
-        | Command::DetachFile(id) => vec![(*id, true)],
-        Command::DeleteBlock { id, scope } if scope.key().is_none() => vec![(*id, true)],
-        _ => Vec::new(),
+        Command::BulkTasks(items) => items.iter().map(|i| i.id).collect(),
+        Command::Triage { ids, .. }
+        | Command::MarkTriaged { ids }
+        | Command::ReturnToInbox { ids }
+        | Command::MoveTasks { ids, .. } => ids.clone(),
+        Command::UpdateStream { id, .. }
+        | Command::UpdateContext { id, .. }
+        | Command::UpdateRoutine { id, .. }
+        | Command::UpdateSavedView { id, .. }
+        | Command::UpdatePlace { id, .. }
+        | Command::UpdateShift { id, .. }
+        | Command::EndShift { id, .. } => vec![*id],
+        _ => match BulkTaskItem::of_command(cmd) {
+            Some(item) => vec![item.id],
+            None => facets(cmd).into_iter().map(|(id, _)| id).collect(),
+        },
     }
 }
 
-/// Whether the vault holds `id` deleted, for the kinds a step deletes or
-/// restores.
-async fn is_deleted(core: &Core, id: EntityRef) -> Result<Option<bool>, CoreError> {
-    Ok(match core.query(Query::EntityById(id)).await? {
-        QueryResult::Task(t) => Some(t.deleted),
-        QueryResult::Stream(s) => Some(s.deleted),
-        QueryResult::Context(c) => Some(c.deleted),
-        QueryResult::Routine(r) => Some(r.deleted),
-        QueryResult::Blocks(b) => b.first().map(|b| b.block.deleted),
-        QueryResult::Attachments(a) => a.first().map(|a| a.deleted),
-        QueryResult::SavedViews(v) => v.first().map(|v| v.deleted),
-        QueryResult::Places(p) => p.first().map(|p| p.deleted),
-        QueryResult::Shifts(s) => s.first().map(|s| s.deleted),
-        _ => None,
-    })
-}
-
-/// `cmd` without `part` of the tasks `ids`, or `None` when nothing is left:
+/// `cmd` without `part` of the rows `ids`, or `None` when nothing is left:
 /// the engine refuses a command over no task.
 fn without(cmd: Command, ids: &BTreeSet<EntityRef>, part: Part) -> Option<Command> {
     if ids.is_empty() {
@@ -170,12 +356,10 @@ fn without(cmd: Command, ids: &BTreeSet<EntityRef>, part: Part) -> Option<Comman
                 .collect();
             (!items.is_empty()).then_some(Command::BulkTasks(items))
         }
-        Command::Triage { ids, action } if whole || triaged_to(&action).is_some() => {
-            Some(Command::Triage {
-                ids: left(ids)?,
-                action,
-            })
-        }
+        Command::Triage { ids, action } if whole || ends(&action) => Some(Command::Triage {
+            ids: left(ids)?,
+            action,
+        }),
         Command::MarkTriaged { ids } if whole => Some(Command::MarkTriaged { ids: left(ids)? }),
         Command::ReturnToInbox { ids } if whole => Some(Command::ReturnToInbox { ids: left(ids)? }),
         Command::MoveTasks { ids, after, before } if whole => Some(Command::MoveTasks {
@@ -183,6 +367,7 @@ fn without(cmd: Command, ids: &BTreeSet<EntityRef>, part: Part) -> Option<Comman
             after,
             before,
         }),
+        cmd if whole => (!rows(&cmd).iter().any(|id| ids.contains(id))).then_some(cmd),
         cmd => match BulkTaskItem::of_command(&cmd) {
             Some(item) if ids.contains(&item.id) => {
                 item_without(item, ids, part).map(|item| item.as_command())

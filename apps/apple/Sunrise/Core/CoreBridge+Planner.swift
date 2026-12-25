@@ -27,17 +27,16 @@ extension CoreBridge {
             let undone = try core.planUndo(commitId: commitId)
             return UndoneStep(
                 label: label,
-                restored: Int(undone.restored),
-                skipped: undone.skipped.count
+                wrote: undone.restored > 0 || undone.skipped.isEmpty,
+                left: .fields(restored: Int(undone.restored), skipped: undone.skipped.count)
             )
         case .command?, nil:
-            let redoable = core.undoState().redoSteps
             do {
-                let label = try await core.undo()
-                // Every row had been moved on by another device: the step is
+                let undone = try await core.undo()
+                // Nothing was left of the step for it to write, so it is
                 // spent and left nothing to redo.
-                if step != nil, core.undoState().redoSteps <= redoable { journal.redoSpent() }
-                return label.map { UndoneStep(label: $0, restored: 0, skipped: 0) }
+                if step != nil, undone?.wrote == false { journal.redoSpent() }
+                return undone.map(UndoneStep.init)
             } catch {
                 if let step { journal.undoFailed(step) }
                 throw error
@@ -47,14 +46,11 @@ extension CoreBridge {
 
     /// Replay the most recently undone command step. A planner commit has no
     /// redo (``UndoJournal``), so after one there is nothing to replay.
-    func redo() async throws -> String? {
+    func redo() async throws -> UndoneStep? {
         guard journal.canRedo else { return nil }
-        let undoable = core.undoState().undoSteps
-        let label = try await core.redo()
-        if label != nil {
-            if core.undoState().undoSteps > undoable { journal.redid() } else { journal.redoSpent() }
-        }
-        return label
+        guard let redone = try await core.redo() else { return nil }
+        if redone.wrote { journal.redid() } else { journal.redoSpent() }
+        return UndoneStep(redone)
     }
 
     /// What the Undo and Redo menu items should say right now: the newest

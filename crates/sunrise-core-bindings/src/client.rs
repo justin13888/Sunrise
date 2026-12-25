@@ -31,7 +31,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sunrise_client_core::history::{UndoHistory, UndoLabels};
+use sunrise_client_core::history::UndoLabels;
 use sunrise_client_core::undo::NotUndoable;
 use sunrise_client_core::views;
 use sunrise_client_core::views::View;
@@ -143,26 +143,37 @@ pub struct UndoState {
     pub undo_label: Option<String>,
     /// Label of the step `redo` would replay, if there is one.
     pub redo_label: Option<String>,
-    /// How many steps can be undone. A client that keeps its own order of
-    /// steps reads the two counts before and after a replay: an undo leaves
-    /// no redo, and a redo no undo, when other devices had left it nothing
-    /// to change.
-    #[uniffi(default = 0)]
-    pub undo_steps: u32,
-    /// How many steps can be redone.
-    #[uniffi(default = 0)]
-    pub redo_steps: u32,
 }
 
-impl From<&UndoHistory> for UndoState {
-    fn from(h: &UndoHistory) -> Self {
-        let UndoLabels { undo, redo } = h.labels();
-        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+impl From<UndoLabels> for UndoState {
+    fn from(l: UndoLabels) -> Self {
         Self {
-            undo_label: undo,
-            redo_label: redo,
-            undo_steps: count(h.undo_steps()),
-            redo_steps: count(h.redo_steps()),
+            undo_label: l.undo,
+            redo_label: l.redo,
+        }
+    }
+}
+
+/// What an undo or a redo did with one step.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReplayedStep {
+    /// The step's label.
+    pub label: String,
+    /// Whether anything was written. When nothing was, the step is spent, it
+    /// left nothing to replay the other way, and a client must not say it was
+    /// undone or redone.
+    pub wrote: bool,
+    /// How many rows were left as they are, in whole or in part, because the
+    /// vault has changed since.
+    pub left_out: u32,
+}
+
+impl From<sunrise_client_core::history::ReplayedStep> for ReplayedStep {
+    fn from(step: sunrise_client_core::history::ReplayedStep) -> Self {
+        Self {
+            label: step.label,
+            wrote: step.wrote,
+            left_out: u32::try_from(step.left_out).unwrap_or(u32::MAX),
         }
     }
 }

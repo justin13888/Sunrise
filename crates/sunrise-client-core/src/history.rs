@@ -9,10 +9,11 @@
 //! # Undo is a new write
 //!
 //! * Undoing a completion is a re-open op. It converges like any other write,
-//!   and a device undoing what another has since changed writes over it, as a
-//!   manual edit would. What it does not do is force a write the engine
-//!   refuses, or take back a row this device did not change: those rows leave
-//!   the step.
+//!   and a device undoing a field another has since changed writes over it, as
+//!   a manual edit would. An ending or a deletion is taken back only while it
+//!   is the one this device wrote, and a write the engine refuses is not
+//!   forced: those rows leave the step, and the user is told how many
+//!   ([`ReplayedStep`]).
 //! * **Undoing a create deletes what it made**, and that step is recorded
 //!   *after* the write rather than before it — the id to delete is the one the
 //!   core just minted, and it does not exist a moment earlier. Redoing it
@@ -39,7 +40,8 @@ use std::sync::{Mutex, PoisonError};
 
 use sunrise_core::queries::{ContextRow, StreamRow};
 use sunrise_core::{
-    BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Query, QueryResult,
+    BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Facet, Query,
+    QueryResult, Submitted,
 };
 use sunrise_domain::{RoutineRow, Task, TaskPatch};
 use sunrise_id::EntityRef;
@@ -47,11 +49,10 @@ use sunrise_id::EntityRef;
 pub mod persist;
 mod reconcile;
 
-use self::reconcile::{Pair, Part};
+use self::reconcile::{entry_of, facets, hold_created, pairs, replay, Part, Renewed, Replayed};
 
 use crate::undo::{
-    invert, invert_create, is_create, rebind_creates, EntityLookup, NotUndoable, UndoEntry,
-    MAX_DEPTH,
+    invert, invert_create, is_create, EntityLookup, Held, NotUndoable, UndoEntry, MAX_DEPTH,
 };
 
 /// The two stacks, and the rule that binds them.
@@ -72,6 +73,21 @@ pub struct UndoLabels {
     pub undo: Option<String>,
     /// Label of the step a redo would replay, if there is one.
     pub redo: Option<String>,
+}
+
+/// What an undo or a redo did with one step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayedStep {
+    /// The step's label.
+    pub label: String,
+    /// Whether anything was written. When nothing was, the step is spent and
+    /// left nothing to replay the other way, and a client must not say it was
+    /// undone.
+    pub wrote: bool,
+    /// How many rows were left as they are, in whole or in part: ended,
+    /// deleted or restored since by another write, already as the step would
+    /// leave them, or refused by the vault as it stands.
+    pub left_out: usize,
 }
 
 impl UndoStacks {
@@ -105,15 +121,34 @@ impl UndoStacks {
         self.push_done(entry.flipped());
     }
 
-    /// A step whose undo was refused, back on top of the undo stack as it
+    /// A step whose undo failed, back on top of the undo stack as it
     /// was, for the user to try again.
     fn put_back_undo(&mut self, entry: UndoEntry) {
         self.push_done(entry);
     }
 
-    /// A step whose redo was refused, back on top of the redo stack.
+    /// A step whose redo failed, back on top of the redo stack.
     fn put_back_redo(&mut self, entry: UndoEntry) {
         self.undone.push(entry);
+    }
+
+    /// Hand the facets a replay wrote back to the steps that wrote those
+    /// values first: undoing a reopen puts back the completion before it, and
+    /// that completion can still be undone.
+    fn renew(&mut self, renewed: &[Renewed]) {
+        let steps = self.done.iter_mut().chain(&mut self.undone);
+        for held in steps.flat_map(|step| &mut step.held) {
+            for r in renewed {
+                if (held.id, held.facet) != (r.id, r.facet) {
+                    continue;
+                }
+                for mark in [&mut held.wrote, &mut held.replaced] {
+                    if *mark == r.from {
+                        mark.clone_from(&r.to);
+                    }
+                }
+            }
+        }
     }
 
     /// The labels of the two tops.
@@ -298,6 +333,7 @@ pub async fn record(
         label,
         forward: cmds,
         backward,
+        held: Vec::new(),
     })
 }
 
@@ -321,6 +357,7 @@ pub fn record_create(
         label,
         forward: vec![cmd],
         backward,
+        held: Vec::new(),
     })
 }
 
@@ -362,88 +399,105 @@ impl UndoHistory {
         // it, and neither order is a preference: an edit's inverse reads the
         // values the write is about to overwrite, and a create's inverse names
         // the entity the write is about to mint.
-        let (res, recorded) = if is_create(&cmd) {
+        let (res, entry) = if is_create(&cmd) {
             let res = core.submit(cmd.clone()).await?;
-            let recorded = record_create(label, cmd, res.entity);
+            let mut recorded = record_create(label, cmd, res.entity);
+            if let Ok(entry) = &mut recorded {
+                // Held as a redo's create is: facing the way it was written.
+                let mut written = entry.clone().flipped();
+                hold_created(core, &mut written).await;
+                entry.held = written.held;
+            }
             (res, recorded)
         } else {
             // Read before write. The order is the whole correctness argument.
             let recorded = record(core, label, vec![cmd.clone()]).await;
-            (core.submit(cmd).await?, recorded)
-        };
-        let entry = match recorded {
-            Ok(_) if res.logged_nothing() => return Ok((res, None)),
-            Ok(entry) => entry_of_changes(core, entry, &res).await,
-            Err(refusal) => Err(refusal),
+            let written = facets(&cmd);
+            let done = core.submit_marked(cmd, &written).await?;
+            if recorded.is_ok() && done.result.logged_nothing() {
+                return Ok((done.result, None));
+            }
+            let entry = match recorded {
+                Ok(entry) => entry_of_changes(core, entry, &done).await,
+                Err(refusal) => Err(refusal),
+            };
+            (done.result, entry)
         };
         let not_undoable = entry.map(|entry| self.lock().push(entry)).err();
         Ok((res, not_undoable))
     }
 
-    /// Reverse the most recent recorded step. Returns its label, or `None`
-    /// when there is nothing to undo.
+    /// Reverse the most recent recorded step, or `None` when there is nothing
+    /// to undo.
     ///
-    /// One call takes one step. A step another device already reversed
-    /// changes nothing and is spent all the same: going on to the step before
-    /// it would take back something the label never named. The rows another
-    /// device has moved on, and the ones this replay did not change, are left
-    /// out of it and of the redo it leaves behind; when that is every row,
-    /// there is nothing to redo.
+    /// One call takes one step. A step other devices have superseded changes
+    /// nothing and is spent all the same: going on to the step before it
+    /// would take back something the label never named. The rows it no longer
+    /// applies to, and the ones this replay did not change, are left out of
+    /// it and of the redo it leaves behind, and counted in the answer; when
+    /// that is every row, there is nothing to redo.
     ///
     /// # Errors
-    /// Whatever a replayed submit raises. What was not applied is put back,
-    /// so the step is still there to try again.
-    pub async fn undo(&self, core: &Core) -> Result<Option<String>, CoreError> {
+    /// A failure that may pass, such as a storage error or a closed vault.
+    /// What was not applied is put back, so the step is still there to try
+    /// again. A write the vault refuses as it stands is no error: it is left
+    /// out.
+    pub async fn undo(&self, core: &Core) -> Result<Option<ReplayedStep>, CoreError> {
         let Some(entry) = self.lock().take_undo() else {
             return Ok(None);
         };
         let label = entry.label.clone();
         let replayed = replay(core, entry).await;
-        let mut stacks = self.lock();
-        if let Some(applied) = replayed.applied {
-            stacks.push_undone(applied);
-        }
-        if let Some((rest, e)) = replayed.refused {
-            stacks.put_back_undo(rest);
-            return Err(e);
-        }
-        Ok(Some(label))
+        self.settle(
+            label,
+            replayed,
+            UndoStacks::push_undone,
+            UndoStacks::put_back_undo,
+        )
     }
 
-    /// Replay the most recently undone step. Returns its label, or `None`.
+    /// Replay the most recently undone step, or `None`.
     ///
     /// # Errors
     /// As [`Self::undo`].
-    pub async fn redo(&self, core: &Core) -> Result<Option<String>, CoreError> {
+    pub async fn redo(&self, core: &Core) -> Result<Option<ReplayedStep>, CoreError> {
         let Some(entry) = self.lock().take_redo() else {
             return Ok(None);
         };
         let label = entry.label.clone();
         let replayed = replay(core, entry).await;
+        self.settle(
+            label,
+            replayed,
+            UndoStacks::push_redone,
+            UndoStacks::put_back_redo,
+        )
+    }
+
+    /// File what a replay left: the applied part on the other side by
+    /// `push`, a failed part where it was by `put_back`.
+    fn settle(
+        &self,
+        label: String,
+        replayed: Replayed,
+        push: fn(&mut UndoStacks, UndoEntry),
+        put_back: fn(&mut UndoStacks, UndoEntry),
+    ) -> Result<Option<ReplayedStep>, CoreError> {
+        let step = ReplayedStep {
+            label,
+            wrote: replayed.applied.is_some(),
+            left_out: replayed.left_out.len(),
+        };
         let mut stacks = self.lock();
+        stacks.renew(&replayed.renewed);
         if let Some(applied) = replayed.applied {
-            stacks.push_redone(applied);
+            push(&mut stacks, applied);
         }
-        if let Some((rest, e)) = replayed.refused {
-            stacks.put_back_redo(rest);
+        if let Some((rest, e)) = replayed.failed {
+            put_back(&mut stacks, rest);
             return Err(e);
         }
-        Ok(Some(label))
-    }
-
-    /// How many steps can be redone. A client that keeps its own order of
-    /// steps compares this around an [`Self::undo`], which leaves nothing to
-    /// redo when another device had moved every row on.
-    #[must_use]
-    pub fn redo_steps(&self) -> usize {
-        self.lock().undone.len()
-    }
-
-    /// How many steps can be undone, for the same comparison around a
-    /// [`Self::redo`].
-    #[must_use]
-    pub fn undo_steps(&self) -> usize {
-        self.lock().done.len()
+        Ok(Some(step))
     }
 
     /// What can be undone or redone right now, for the menu.
@@ -475,8 +529,8 @@ impl UndoHistory {
 }
 
 /// `entry`, recorded before its command was submitted, as the step of what
-/// `res` says the command changed: the rows it left alone are in neither its
-/// undo nor its redo.
+/// `done` says the command changed: the rows it left alone, and an ending it
+/// did not write, are in neither its undo nor its redo.
 ///
 /// # Errors
 /// [`NotUndoable::Unsupported`] when the keys a move wrote cannot be read
@@ -484,7 +538,7 @@ impl UndoHistory {
 async fn entry_of_changes(
     core: &Core,
     mut entry: UndoEntry,
-    res: &CommandResult,
+    done: &Submitted,
 ) -> Result<UndoEntry, NotUndoable> {
     for cmd in &mut entry.forward {
         if let Command::MoveTasks { ids, .. } = cmd {
@@ -493,12 +547,27 @@ async fn entry_of_changes(
                 .map_err(|_| NotUndoable::Unsupported)?;
         }
     }
-    let unchanged: BTreeSet<_> = res.unchanged.iter().copied().collect();
-    let mut kept = Vec::new();
-    for pair in pairs(entry.backward, entry.forward) {
-        kept.extend(pair.without(&unchanged, Part::Row));
+    let unchanged: BTreeSet<_> = done.result.unchanged.iter().copied().collect();
+    let mut kept_endings = BTreeSet::new();
+    let mut held = Vec::new();
+    for (before, after) in done.before.iter().zip(&done.after) {
+        if before.mark != after.mark {
+            held.push(Held {
+                id: after.id,
+                facet: after.facet,
+                wrote: after.mark.clone(),
+                replaced: before.mark.clone(),
+            });
+        } else if after.facet == Facet::Ending {
+            kept_endings.insert(after.id);
+        }
     }
-    entry_of(entry.label, kept).ok_or(NotUndoable::Unsupported)
+    let kept = pairs(entry.backward, entry.forward)
+        .into_iter()
+        .filter_map(|pair| pair.without(&unchanged, Part::Row))
+        .filter_map(|pair| pair.without(&kept_endings, Part::Ending))
+        .collect();
+    entry_of(entry.label, kept, held).ok_or(NotUndoable::Unsupported)
 }
 
 /// The manual-order keys `ids` hold, as the command that writes them: what
@@ -520,92 +589,6 @@ async fn keys_of(core: &Core, ids: &[EntityRef]) -> Result<Command, CoreError> {
     Ok(Command::BulkTasks(items))
 }
 
-/// Each command of `backward` with the one of `forward` it reverses, which
-/// sits at the mirrored position ([`invert`]).
-fn pairs(backward: Vec<Command>, forward: Vec<Command>) -> Vec<Pair> {
-    let reverse = forward.into_iter().rev();
-    backward
-        .into_iter()
-        .zip(reverse)
-        .map(|(replayed, reverse)| Pair { replayed, reverse })
-        .collect()
-}
-
-/// The step that replays `pairs` in order, or `None` for no pair.
-fn entry_of(label: String, pairs: Vec<Pair>) -> Option<UndoEntry> {
-    if pairs.is_empty() {
-        return None;
-    }
-    let (backward, mut forward): (Vec<_>, Vec<_>) =
-        pairs.into_iter().map(|p| (p.replayed, p.reverse)).unzip();
-    forward.reverse();
-    Some(UndoEntry {
-        label,
-        forward,
-        backward,
-    })
-}
-
-/// What [`replay`] did with a step.
-struct Replayed {
-    /// The part that was applied and changed something, still facing the way
-    /// it was replayed.
-    applied: Option<UndoEntry>,
-    /// The part from the first refusal on, as it was recorded, and the
-    /// refusal.
-    refused: Option<(UndoEntry, CoreError)>,
-}
-
-/// Submit `entry`'s `backward`, as far as other devices have left it
-/// something to do ([`reconcile`]), stopping at the first failure.
-async fn replay(core: &Core, entry: UndoEntry) -> Replayed {
-    let label = entry.label;
-    let mut applied = Vec::new();
-    let mut minted = Vec::new();
-    let mut rest = pairs(entry.backward, entry.forward).into_iter();
-    let mut refused = None;
-    while let Some(pair) = rest.next() {
-        match apply(core, pair.clone()).await {
-            Ok(Some((pair, entity))) => {
-                applied.push(pair);
-                minted.push(entity);
-            }
-            Ok(None) => {}
-            Err(e) => {
-                let left = std::iter::once(pair).chain(rest).collect();
-                refused = entry_of(label.clone(), left).map(|left| (left, e));
-                break;
-            }
-        }
-    }
-    let applied = entry_of(label, applied).map(|mut entry| {
-        // Replaying a create makes a *different* entity. The way back out has
-        // to name that one, or the next undo would delete an already
-        // tombstoned id and leave this entity live for ever.
-        rebind_creates(&entry.backward, &mut entry.forward, &minted);
-        entry
-    });
-    Replayed { applied, refused }
-}
-
-/// Submit one command of a step, and return the pair it changed something as,
-/// with the entity it touched: `None` when there was nothing left to change.
-///
-/// The entity matters for exactly one command shape: a create, whose entity
-/// is minted here and nowhere else.
-async fn apply(core: &Core, pair: Pair) -> Result<Option<(Pair, EntityRef)>, CoreError> {
-    let Some(pair) = pair.reconciled(core).await? else {
-        return Ok(None);
-    };
-    let res = core.submit(pair.replayed.clone()).await?;
-    if res.logged_nothing() {
-        return Ok(None);
-    }
-    let unchanged = res.unchanged.iter().copied().collect();
-    let changed = pair.without(&unchanged, Part::Row);
-    Ok(changed.map(|pair| (pair, res.entity)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,6 +599,7 @@ mod tests {
             label: label.to_owned(),
             forward: Vec::new(),
             backward: Vec::new(),
+            held: Vec::new(),
         }
     }
 
@@ -672,6 +656,7 @@ mod tests {
             label: "x".into(),
             forward: vec![Command::CompleteTask(id(1))],
             backward: Vec::new(),
+            held: Vec::new(),
         });
         let e = s.take_undo().unwrap();
         s.push_undone(e);
@@ -733,6 +718,32 @@ mod tests {
         assert_eq!(
             record_create("x".into(), Command::DeleteTask(id(1)), id(1)).unwrap_err(),
             NotUndoable::Unsupported
+        );
+    }
+
+    /// A failure part-way splits the step: what was applied can be redone, and
+    /// the rest is still there to undo.
+    #[test]
+    fn a_failure_part_way_keeps_both_halves() {
+        let history = UndoHistory::new();
+        let replayed = Replayed {
+            applied: Some(entry("step")),
+            failed: Some((entry("step"), CoreError::Closed)),
+            ..Replayed::default()
+        };
+        let step = history.settle(
+            "step".into(),
+            replayed,
+            UndoStacks::push_undone,
+            UndoStacks::put_back_undo,
+        );
+        assert!(matches!(step, Err(CoreError::Closed)));
+        assert_eq!(
+            history.labels(),
+            UndoLabels {
+                undo: Some("step".into()),
+                redo: Some("step".into()),
+            }
         );
     }
 
