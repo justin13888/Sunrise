@@ -65,7 +65,7 @@ pub(super) type LearnedKeys = Vec<([u8; 16], u32)>;
 /// op of one that this build cannot read is parked; one of this build's own
 /// schema or an older one is refused, because no update would read it
 /// (ADR-0083 §3).
-pub(super) const fn newer_schema(env: &sunrise_crypto::OpEnvelope) -> bool {
+pub(crate) const fn newer_schema(env: &sunrise_crypto::OpEnvelope) -> bool {
     env.doc_schema_v > DOC_SCHEMA_V as u32
 }
 

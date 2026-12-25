@@ -205,10 +205,12 @@ refuses to edit ([ADR-0083](../11-adr/0083-one-write-format.md) §1).
   ([#438](https://github.com/justin13888/Sunrise/issues/438)). The replay runs
   at `Core::open` when the `DOC_SCHEMA_V` that parked or last tried an op
   differs from the build's. A `Patch` using a field-op kind this build cannot
-  merge parks too, and so does a payload nested too deep. Any other inner
-  decode failure is still `RemoteOpInvalid`, classed as corruption and
-  dropped, even when the envelope declares a newer schema
-  ([#1463](https://github.com/justin13888/Sunrise/issues/1463)).
+  merge parks too, and so do a payload nested too deep and an op of a newer
+  schema this build cannot read
+  ([ADR-0083](../11-adr/0083-one-write-format.md) §3). Any other inner decode
+  failure is `RemoteOpInvalid`, classed as corruption and dropped. A shared
+  Stream's replica logs none of these: it asks for the op again, and refuses a
+  snapshot that retains one.
 - **Document schema: unknowns are lossless at every level.** Three rules, all
   required:
   1. **Every struct that crosses the wire keeps an unknown map.** That means

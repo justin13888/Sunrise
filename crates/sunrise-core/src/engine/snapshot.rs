@@ -54,14 +54,14 @@
 //! the reason only a current member's snapshot is accepted.
 
 use ciborium::value::Value;
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sunrise_cbor::hlc::Hlc;
 use sunrise_cbor::magic::{decode_prefix, write_prefix, MagicKind, MAGIC_LEN};
 use sunrise_crypto::blake3_kdf::derive_key_32;
 use sunrise_crypto::keys::verify_ed25519;
 use sunrise_crypto::{
     aead_open_xchacha, aead_seal_xchacha, decode_envelope, stream_digest, DeviceCert,
-    FrontierEntry, StreamKey, AEAD_NONCE_LEN,
+    FrontierEntry, OpEnvelope, StreamKey, AEAD_NONCE_LEN,
 };
 use sunrise_storage::{Db, DbError};
 
@@ -660,22 +660,7 @@ impl Engine {
         let mut missing = 0;
         for env in &retained {
             let env = decode_envelope(env).map_err(|_| invalid("retained op"))?;
-            let held: Option<i64> = db
-                .conn()
-                .query_row(
-                    "SELECT 1 FROM ops WHERE stream_id = ?1 AND device_id = ?2 AND seq = ?3",
-                    params![
-                        &env.stream_id[..],
-                        &env.device_id[..],
-                        i64::try_from(env.seq).unwrap_or(i64::MAX)
-                    ],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            // A position this replica's own floor already covers was folded
-            // here, and the receive path dropped it as the duplicate it is.
-            let covered = env.seq <= floor_seq(db.conn(), &env.stream_id, &env.device_id)?;
-            if held.is_none() && !covered {
+            if !held_or_covered(db.conn(), &env)? {
                 missing += 1;
             }
         }
@@ -783,13 +768,16 @@ impl Engine {
     ///
     /// `waiting` is how many of the retained ops the caller could not apply
     /// yet and may still: while any is, nothing is joined and no floor rises
-    /// ([`SnapshotApplied::Pending`]). The owner's clock is not observed and
+    /// ([`SnapshotApplied::Pending`]). `unread` is the retained ops only a
+    /// newer build may read; one the replica neither logged nor covers refuses
+    /// the record, before any wait. The owner's clock is not observed and
     /// nothing is broadcast: the replica is read-only (ADR-0076 §3).
     ///
     /// # Errors
     /// [`EngineError::UnknownDevice`] when the share believes no cert of its
     /// writer; [`EngineError::Invalid`] for a forged record or one of a
-    /// history the replica's disagrees with; storage failures.
+    /// history the replica's disagrees with; [`EngineError::NewerBuild`] for
+    /// one that retains an op only a newer build reads; storage failures.
     pub(crate) fn join_shared_snapshot(
         &self,
         replica: &mut Db,
@@ -797,6 +785,7 @@ impl Engine {
         snap: &SharedSnapshot,
         record: &[u8],
         waiting: usize,
+        unread: &[Vec<u8>],
     ) -> Result<SnapshotApplied, EngineError> {
         let rec = &snap.rec;
         let d_s_pub = keys
@@ -807,6 +796,12 @@ impl Engine {
         let now_ms = self.clock.now_ms();
         if !in_tx(replica, |tx| adds(tx, rec, now_ms))? {
             return Ok(SnapshotApplied::Covered);
+        }
+        for envelope in unread {
+            let env = decode_envelope(envelope).map_err(|_| invalid("retained op"))?;
+            if !held_or_covered(replica.conn(), &env)? {
+                return Err(EngineError::NewerBuild("retained op"));
+            }
         }
         if waiting > 0 {
             return Ok(SnapshotApplied::Pending { missing: waiting });
@@ -842,6 +837,22 @@ impl SharedSnapshot {
     pub(crate) const fn stream_id(&self) -> [u8; 16] {
         self.rec.stream_id
     }
+}
+
+/// Whether the log `conn` reads holds the op at `env`'s position, applied or
+/// parked, or its floor covers it. A position its own floor covers was folded
+/// here, and the receive path drops an op there as the duplicate it is.
+fn held_or_covered(conn: &Connection, env: &OpEnvelope) -> rusqlite::Result<bool> {
+    let held: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ops WHERE stream_id = ?1 AND device_id = ?2 AND seq = ?3)",
+        params![
+            &env.stream_id[..],
+            &env.device_id[..],
+            i64::try_from(env.seq).unwrap_or(i64::MAX)
+        ],
+        |r| r.get(0),
+    )?;
+    Ok(held || env.seq <= floor_seq(conn, &env.stream_id, &env.device_id)?)
 }
 
 /// Step 5 of the module docs: whether `rec` holds anything the vault `tx`
@@ -933,10 +944,20 @@ impl Engine {
         record: &[u8],
         change: impl FnOnce(&mut Vec<(Value, Value)>),
     ) -> Vec<u8> {
+        self.resealed_body(record, |doc, _| change(doc))
+    }
+
+    /// [`Self::resealed_snapshot`], where `change` may also change the
+    /// retained envelopes.
+    pub(crate) fn resealed_body(
+        &self,
+        record: &[u8],
+        change: impl FnOnce(&mut Vec<(Value, Value)>, &mut Vec<Vec<u8>>),
+    ) -> Vec<u8> {
         let rec = parse(record).unwrap();
         let keys = self.keychain.stream_keys_at(&rec.stream_id, rec.epoch);
-        let (mut doc, retained) = rec.open_body(&keys).unwrap();
-        change(doc.as_map_mut().unwrap());
+        let (mut doc, mut retained) = rec.open_body(&keys).unwrap();
+        change(doc.as_map_mut().unwrap(), &mut retained);
         let body = encode(&Value::Map(vec![
             (key(1), doc),
             (

@@ -73,7 +73,8 @@ It counts as received, and it is replayed when a build with another `DOC_SCHEMA_
 opens the vault. A control op refused because of who sent it (a device under a
 read bound, a device naming itself) is not parked: no update changes that answer.
 In a shared Stream's replica the same op is left unlogged and asked for again, as
-every op a replica cannot read is.
+every op a replica cannot read is. Nothing may then raise the replica's cursor or
+floor past it, which is why §4 refuses a snapshot that retains one.
 
 An op of **this build's own schema or an older one** that does not decode is still
 refused, and reported as corruption. No update makes a build read what its own
@@ -87,7 +88,18 @@ version or an entity kind in it is newer than this build. Applying the part this
 build reads would raise the stream's floors over state it never merged, and the
 relay would not send that state again.
 
-The record is checked before any op it carries is applied. The refusal has its own
+A record of a shared Stream is also refused when an op it retains is one this
+build cannot read and a newer one may: an unknown kind, a payload nested too
+deep, or any op §3 parks. The replica did not log that op, so a joined floor
+would cover it, and the updated build would drop it as a duplicate when it is
+offered again. The refused record leaves the replica's floors where they were,
+and the updated build joins the owner's current record. The vault needs no such
+rule. It logs an op it parks out of a snapshot, a logged op is never covered by
+a floor, and the update replays it.
+
+The record's versions and kinds are checked before any op it carries is applied.
+Whether a retained op reads is known only once it has been tried, so a shared
+Stream's replica keeps the retained ops that did read. The refusal has its own
 error (`EngineError::NewerBuild`) and its own outcome. The sync driver keeps the stream in `SyncStatus::needs_update`, with its name and, for
 a Stream shared by someone else, the granter. An owned stream also latches
 `Degraded`, as any gap does. A shared one does not, because the account's own data
@@ -112,6 +124,11 @@ Rejected:
   forever.
 - **Store the record and join it after the update.** The next session's gap
   fetches the current pin anyway, which is at least as new.
+- **Park a shared Stream's unread op in its replica, as the vault does.** The
+  record would join and the rest of the Stream would show at once. It needs a
+  second replay path, under the share's keys and writers, for a read-only copy
+  that can always be fetched again. Holding the join back loses nothing either,
+  at the price that the share waits for the update.
 
 ## Consequences
 

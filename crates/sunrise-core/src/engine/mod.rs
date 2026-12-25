@@ -123,6 +123,7 @@ pub(crate) use self::key_bundle::{KeyBundlePlan, PinnedKeyBundle};
 use self::lww::LwwStamp;
 #[cfg(test)]
 pub(crate) use self::merge::FOLD_V;
+pub(crate) use self::park::newer_schema;
 pub use self::planner::{
     PlanCommitId, PlanError, PlanField, PlanUndoSkip, PlanUndone, PLAN_UNDO_HISTORY,
 };
@@ -130,6 +131,7 @@ pub use self::preferences::{BootstrapError, BootstrapPreferences, BOOTSTRAP_FILE
 #[cfg(test)]
 pub(crate) use self::rebuild::check::{
     disable as stop_checking_the_rebuild, enable as check_rebuild_after_every_write,
+    pause as pause_rebuild_check,
 };
 pub use self::rebuild::RebuildReport;
 pub(crate) use self::revocation::{adopt_sponsor_read_bounds, read_bounds_for_pairing};

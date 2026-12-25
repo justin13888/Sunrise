@@ -29,7 +29,9 @@
 //! - An op this build parks (a field-op kind it cannot merge, a schema
 //!   fingerprint it disagrees with, a newer schema's `Patch` it cannot read)
 //!   is not applied and not logged, so a
-//!   later build that reads it applies it when it arrives again.
+//!   later build that reads it applies it when it arrives again. A snapshot
+//!   that retains one is not joined, because the floor would rise past it
+//!   (`Engine::join_shared_snapshot`).
 
 use super::chain::{check_covered, check_links};
 use super::groups::{event_of, Folded};

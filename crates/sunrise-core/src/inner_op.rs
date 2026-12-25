@@ -683,6 +683,10 @@ pub(crate) fn encode_inner_op(op: &InnerOp) -> Result<Vec<u8>, InnerOpError> {
 /// reported as damage.
 pub(crate) fn decode_inner_op(bytes: &[u8]) -> Result<InnerOp, InnerOpError> {
     use sunrise_cbor::{decode_bounded, ValueDecodeError, MAX_DOC_DEPTH};
+    #[cfg(test)]
+    if let Some(name) = older_build::forgotten(bytes) {
+        return Err(InnerOpError::UnknownKind(name));
+    }
     decode_bounded(&mut &bytes[..], MAX_DOC_DEPTH).map_err(|e| {
         if let Some(name) = unknown_kind(bytes) {
             return InnerOpError::UnknownKind(name);
@@ -694,6 +698,38 @@ pub(crate) fn decode_inner_op(bytes: &[u8]) -> Result<InnerOp, InnerOpError> {
             ValueDecodeError::Malformed(m) => InnerOpError::Cbor(m),
         }
     })
+}
+
+/// Reading ops as a build from before one of their kinds, so a test can hand
+/// the same bytes to that build and then to the one that updates it.
+#[cfg(test)]
+pub(crate) mod older_build {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FORGOTTEN: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    /// While it lives, this thread's builds do not know the kind.
+    pub(crate) struct Older(());
+
+    impl Drop for Older {
+        fn drop(&mut self) {
+            FORGOTTEN.set(None);
+        }
+    }
+
+    /// Read ops as a build that does not know `kind`, until the guard drops.
+    pub(crate) fn without(kind: &'static str) -> Older {
+        FORGOTTEN.set(Some(kind));
+        Older(())
+    }
+
+    /// The name of the op `bytes` hold, where it is the kind not known.
+    pub(super) fn forgotten(bytes: &[u8]) -> Option<String> {
+        let kind = FORGOTTEN.get()?;
+        super::tagged_name(bytes).filter(|name| name == kind)
+    }
 }
 
 /// The variant name of an externally tagged op whose name [`InnerOp`] does
