@@ -673,6 +673,20 @@ fn a_restore_names_the_vault_it_replaced() {
     assert!(Db::replaced_by_restore(&vault).unwrap().is_empty());
 }
 
+/// A note that is there and cannot be read is an error, never "no restore"
+/// (ADR-0079): only the web, which has no files, skips it.
+#[test]
+fn an_unreadable_restore_note_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = vault_with_stream(dir.path(), "restored");
+    let note = sibling(&vault, ".replaced-by-restore");
+    fs::create_dir(&note).unwrap();
+    let e = Db::replaced_by_restore(&vault).unwrap_err();
+    assert_ne!(e.kind(), std::io::ErrorKind::NotFound);
+    fs::remove_dir(&note).unwrap();
+    assert!(Db::replaced_by_restore(&vault).unwrap().is_empty());
+}
+
 /// A restore that finds no vault names one that cannot be read (ADR-0079): the
 /// missing vault may have used positions the copy does not show. A later
 /// restore, of the vault the first one made, is named beside it.

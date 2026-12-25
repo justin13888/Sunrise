@@ -229,6 +229,18 @@ version deletes `<vault>.pre-rebuild.bak` (rule 4), and a replica's
 `.pre-v<N>.bak` an older build left beside the account vault. An in-memory
 vault is not copied.
 
+**The web vault is not copied either**, before a migration or before a rebuild
+(rule 4). It lives in OPFS, which only the SQLite VFS reaches: `std::fs`, which
+places and fsyncs a copy, fails on that target, and the web client has no
+restore to put one back with. Under "no backup, no migration" no web vault
+could ever be upgraded, so on `wasm32-unknown-unknown` alone the open migrates
+without one. What is left is the transaction: a migration or a rebuild that
+fails rolls back and leaves the vault as it was. One that commits a wrong
+result cannot be undone there, and the web client does not sync yet, so no
+relay holds the ops either
+([ADR-0055](../11-adr/0055-web-wasm-core.md)). A web client that syncs or
+restores needs this decided again.
+
 The restore is `Core::restore_vault_backup`
 (`crates/sunrise-core/src/core/repair.rs`), over UniFFI
 `restore_vault_backup`, and in the CLI `sunrise backups restore <file>`;
@@ -357,7 +369,8 @@ rebuild": a copy that cannot be written is `DbError::RebuildBackup`
 (`STORAGE_BACKUP_FAILED`), and nothing is rebuilt. An open that migrated the
 vault already holds a copy from before the migration, which is from before
 the rebuild too, and takes no second one. The rebuild at the first open of a
-new vault takes none: the vault holds nothing yet.
+new vault takes none: the vault holds nothing yet. Nor does any rebuild of the
+web vault (rule 2).
 
 Three things inside the cleared tables are kept, because no op still in the
 log derives them: a placeholder `streams` row no op has stamped (one a focus

@@ -146,3 +146,51 @@ export function writeRootFile(page: Page, bytes: number[]): Promise<void> {
         [ROOT_FILE, bytes] as const,
     );
 }
+
+/**
+ * Where the vault is: the file the pool VFS names `/sunrise/vault.db`
+ * (`VAULT_DIR` in `core.worker.ts`), in the pool's directory
+ * (`POOL_DIRECTORY` in `sunrise-core-wasm`). The pool keeps each SQLite file
+ * in a slot of its own under a random name: a 4096-byte header that starts
+ * with the SQLite name, NUL-terminated, then the file's bytes.
+ */
+const VAULT_SLOT = {
+    path: [".sunrise-sahpool", ".opaque"],
+    name: "/sunrise/vault.db",
+    header: 4096,
+};
+
+/**
+ * Replace the vault's SQLite file in this origin's OPFS with `bytes`. There
+ * must be a vault already, and the page must not be running the core, whose
+ * worker holds every slot: go to another document first.
+ */
+export function writeVaultFile(page: Page, bytes: Buffer): Promise<void> {
+    return page.evaluate(
+        async ([slot, base64]) => {
+            let dir = await navigator.storage.getDirectory();
+            for (const part of slot.path) {
+                dir = await dir.getDirectoryHandle(part);
+            }
+            for await (const handle of dir.values()) {
+                if (!(handle instanceof FileSystemFileHandle)) {
+                    continue;
+                }
+                const head = (await handle.getFile()).slice(0, slot.header);
+                if ((await head.text()).split("\0")[0] !== slot.name) {
+                    continue;
+                }
+                const data = await fetch(
+                    `data:application/octet-stream;base64,${base64}`,
+                );
+                const file = new Blob([head, await data.blob()]);
+                const writable = await handle.createWritable();
+                await writable.write(file);
+                await writable.close();
+                return;
+            }
+            throw new Error(`no ${slot.name} in the pool`);
+        },
+        [VAULT_SLOT, bytes.toString("base64")] as const,
+    );
+}

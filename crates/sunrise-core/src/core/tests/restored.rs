@@ -225,6 +225,28 @@ async fn a_replay_that_fails_is_finished_by_the_next_open() {
     core.close().await.unwrap();
 }
 
+/// A note that cannot be read fails the open: going on without it could sign a
+/// position twice. Once it can be, the vault opens.
+#[tokio::test]
+async fn a_restore_note_that_cannot_be_read_fails_the_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault.db");
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    core.close().await.unwrap();
+
+    let note = dir.path().join("vault.db.replaced-by-restore");
+    std::fs::create_dir(&note).unwrap();
+    let opened = Core::open(cfg(dir.path()), unlock()).await;
+    assert!(matches!(
+        opened,
+        Err(CoreError::Db(DbError::Restore { backup, .. })) if backup == vault
+    ));
+
+    std::fs::remove_dir(&note).unwrap();
+    let core = reopen(dir.path(), 1).await;
+    core.close().await.unwrap();
+}
+
 /// A replaced file damaged part way through gives what comes before the
 /// damage, and the position of what comes after it is still not used again.
 #[tokio::test]
