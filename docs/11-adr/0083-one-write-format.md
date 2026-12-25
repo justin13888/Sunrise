@@ -116,6 +116,12 @@ checked, since a newer format may sign differently. A relay can therefore make a
 device ask for an update by serving a forged version. It could already withhold
 the record, and the message changes nothing in the vault.
 
+For a shared Stream, the `doc_state` version and the entity kinds are also read
+before the signature is checked, though only once the body has opened under the
+Stream key. A relay alone cannot reach that check. Someone who holds the Stream
+key can, with the relay's help, and gains the same message: nothing is joined. In
+the account's own streams those checks come after the signature.
+
 Rejected:
 
 - **Apply the entities this build knows.** The floors would cover the rest.
