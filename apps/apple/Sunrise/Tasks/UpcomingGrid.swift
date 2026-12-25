@@ -23,12 +23,16 @@ enum UpcomingGrid: Equatable, Sendable {
     var cellLimit: Int? { self == .month ? 3 : nil }
 }
 
-/// A time-blocked task on one day of Upcoming: drawn as an event at its time.
+/// A task with a time, on Upcoming's days or the calendar's: drawn as an event
+/// at its time.
 struct UpcomingEvent: Equatable, Identifiable {
     let task: TaskItem
     /// Epoch ms.
     let startMs: Int64
     let endMs: Int64
+    /// The value `startMs` was resolved from, which says whether the time is
+    /// a commitment in a place and so has a time at home (``UpcomingClock``).
+    var startsAt: TimeValue?
 
     var id: EntityRef { task.id }
 }
@@ -62,19 +66,20 @@ enum UpcomingCellItem: Equatable, Identifiable {
 /// never by colour alone: the time it is blocked for, or which deadline falls
 /// that day. A task planned for the day with no time carries no mark.
 enum UpcomingMark: Equatable {
-    /// Time-blocked: the span, written out ("9:00–10:00").
-    case time(String)
+    /// Time-blocked: the span, written out ("9:00–10:00"), and the same span
+    /// on the home clock while the reader is away from it.
+    case time(String, home: String? = nil)
     case due
     case target
 
     /// The mark of `row` on its day, given its event there, if it has one.
-    init?(row: UpcomingRow, time: String?) {
+    init?(row: UpcomingRow, time: UpcomingMark?) {
         switch row.mark {
         case .due: self = .due
         case .target: self = .target
         case .planned:
             guard let time else { return nil }
-            self = .time(time)
+            self = time
         }
     }
 
@@ -88,11 +93,19 @@ enum UpcomingMark: Equatable {
 
     var label: String {
         switch self {
-        case let .time(span): span
+        case let .time(span, _): span
         case .due: L10n.Upcoming.due
         case .target: L10n.Upcoming.target
         }
     }
+
+    /// The span on the home clock, where there is one to write.
+    var home: String? {
+        if case let .time(_, home) = self { home } else { nil }
+    }
+
+    /// The whole mark, for a reader who hears it.
+    var spoken: String { [label, home].compactMap(\.self).joined(separator: ", ") }
 }
 
 /// One day of Upcoming split the way the grids draw it.
@@ -106,6 +119,7 @@ struct UpcomingDayPlan: Equatable {
 /// One day of the week grid: its civil day's hours and what is drawn in them
 /// (``UpcomingLayout/weekColumns(of:plans:timeZone:)``).
 struct UpcomingWeekColumn: Equatable {
+    let date: CivilDate
     /// The column's midnight and the next, epoch ms.
     let fromMs: Int64
     let toMs: Int64
@@ -129,25 +143,36 @@ struct UpcomingWeekColumn: Equatable {
 /// The grids' arithmetic over the report (#1387): pure, so each layout is
 /// tested without a vault or a window.
 extension UpcomingLayout {
-    /// How long a timed task with no estimate is drawn: the planner's
-    /// default slot, `planner.default_task_duration_s`'s own default, which
-    /// the calendar also starts from (`CalendarModel.defaultTaskDurationS`).
-    static let defaultTaskDurationS: UInt64 = 30 * 60
-
     /// Split a day into the tasks drawn as events and the all-day strip.
     ///
     /// A task is time-blocked on a day when it is planned there and either a
     /// block it is bound to (`TaskItem.blocks`) is on that day, which gives
     /// it the block's time, or its plan is a time of day, which gives it the
-    /// planner's slot: from then, as long as its estimate. A task listed on
-    /// its Due or Target day is a deadline, not a time, so it is in the strip.
-    static func plan(of section: UpcomingSection, timeZone: String) -> UpcomingDayPlan {
+    /// planner's slot: from then, as long as its estimate, or
+    /// `defaultDurationS` with none. A task listed on its Due or Target day is
+    /// a deadline, not a time, so it is in the strip.
+    static func plan(
+        of section: UpcomingSection,
+        defaultDurationS: UInt32,
+        timeZone: String
+    ) -> UpcomingDayPlan {
         var events: [UpcomingEvent] = []
         var allDay: [UpcomingRow] = []
         for row in section.rows {
             if row.mark == .planned,
-               let span = eventSpan(of: row.task, blocks: section.blocks, timeZone: timeZone) {
-                events.append(UpcomingEvent(task: row.task, startMs: span.startMs, endMs: span.endMs))
+               let span = eventSpan(
+                   of: row.task,
+                   blocks: section.blocks,
+                   defaultDurationS: defaultDurationS,
+                   timeZone: timeZone
+               ) {
+                let bound = boundBlock(of: row.task, blocks: section.blocks, timeZone: timeZone)
+                events.append(UpcomingEvent(
+                    task: row.task,
+                    startMs: span.startMs,
+                    endMs: span.endMs,
+                    startsAt: bound?.block.startsAt ?? row.task.scheduledAt
+                ))
             } else {
                 allDay.append(row)
             }
@@ -158,27 +183,43 @@ extension UpcomingLayout {
 
     /// When `task` happens on a day holding `blocks`: the earliest of them it
     /// is bound to, else its timed plan; `nil` when it has neither.
-    static func eventSpan(of task: TaskItem, blocks: [BlockGridRow], timeZone: String) -> GridSpan? {
-        let bound = blocks
+    static func eventSpan(
+        of task: TaskItem,
+        blocks: [BlockGridRow],
+        defaultDurationS: UInt32,
+        timeZone: String
+    ) -> GridSpan? {
+        guard let bound = boundBlock(of: task, blocks: blocks, timeZone: timeZone) else {
+            return BlockLayout.taskSpan(of: task, defaultDurationS: defaultDurationS, timeZone: timeZone)
+        }
+        return GridSpan(
+            startMs: timeValueMs(value: bound.block.startsAt, tz: timeZone),
+            endMs: timeValueMs(value: bound.block.endsAt, tz: timeZone)
+        )
+    }
+
+    /// The earliest of `blocks` that `task` is bound to.
+    private static func boundBlock(
+        of task: TaskItem,
+        blocks: [BlockGridRow],
+        timeZone: String
+    ) -> BlockGridRow? {
+        blocks
             .filter { task.blocks.contains($0.block.id) }
-            .map {
-                GridSpan(
-                    startMs: timeValueMs(value: $0.block.startsAt, tz: timeZone),
-                    endMs: timeValueMs(value: $0.block.endsAt, tz: timeZone)
-                )
+            .min {
+                timeValueMs(value: $0.block.startsAt, tz: timeZone)
+                    < timeValueMs(value: $1.block.startsAt, tz: timeZone)
             }
-            .min { $0.startMs < $1.startMs }
-        if let bound { return bound }
-        guard let start = BlockLayout.timedStartMs(of: task, timeZone: timeZone) else { return nil }
-        let seconds = task.estimatedDurationS.flatMap { $0 > 0 ? $0 : nil } ?? defaultTaskDurationS
-        let length = Int64(min(seconds, BlockLayout.maxTaskLengthS)) * 1000
-        return GridSpan(startMs: start, endMs: start + length)
     }
 
     /// A day as a cell of the two-week or month grid lists it: blocks and
     /// time-blocked tasks by start, then the all-day strip.
-    static func cellItems(of section: UpcomingSection, timeZone: String) -> [UpcomingCellItem] {
-        let plan = plan(of: section, timeZone: timeZone)
+    static func cellItems(
+        of section: UpcomingSection,
+        defaultDurationS: UInt32,
+        timeZone: String
+    ) -> [UpcomingCellItem] {
+        let plan = plan(of: section, defaultDurationS: defaultDurationS, timeZone: timeZone)
         let blocks: [(Int64, UpcomingCellItem)] = section.blocks.map { row in
             let start = timeValueMs(value: row.block.startsAt, tz: timeZone)
             let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
@@ -215,13 +256,13 @@ extension UpcomingLayout {
     }
 
     /// The days laid out in weeks for the day grids: seven to a row, each
-    /// row starting on `firstWeekday` (1 is Sunday, as `Calendar` counts),
-    /// with the places before the first day and after the last left empty.
-    static func weeks(of sections: [UpcomingSection], firstWeekday: Int) -> [[UpcomingSection?]] {
+    /// row starting on `weekStart`, the preference the calendar's week starts
+    /// on, with the places before the first day and after the last left empty.
+    static func weeks(of sections: [UpcomingSection], weekStart: Weekday) -> [[UpcomingSection?]] {
         guard let first = sections.first, let weekday = weekday(of: first.date) else {
             return sections.isEmpty ? [] : [sections.map(Optional.some)]
         }
-        let lead = (weekday - firstWeekday + 7) % 7
+        let lead = (weekday - weekStart.calendarWeekday + 7) % 7
         var cells: [UpcomingSection?] = Array(repeating: nil, count: lead) + sections.map(Optional.some)
         cells += Array(repeating: nil, count: (7 - cells.count % 7) % 7)
         return stride(from: 0, to: cells.count, by: 7).map { Array(cells[$0..<$0 + 7]) }
@@ -233,10 +274,10 @@ extension UpcomingLayout {
     }
 
     /// The weekday names over the day grids' columns, starting at
-    /// `firstWeekday`.
-    static func weekdaySymbols(firstWeekday: Int, symbols: [String]) -> [String] {
+    /// `weekStart`.
+    static func weekdaySymbols(weekStart: Weekday, symbols: [String]) -> [String] {
         guard symbols.count == 7 else { return symbols }
-        let start = (firstWeekday - 1 + 7) % 7
+        let start = weekStart.calendarWeekday - 1
         return Array(symbols[start...] + symbols[..<start])
     }
 
@@ -294,6 +335,7 @@ extension UpcomingLayout {
         var strippedBlocks = Set<String>()
         return zip(sections.indices, windows).map { index, window in
             UpcomingWeekColumn(
+                date: sections[index].date,
                 fromMs: window.startMs,
                 toMs: window.endMs,
                 blocks: blocks.filter { row in
@@ -325,5 +367,61 @@ extension UpcomingLayout {
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.setLocalizedDateFormatFromTemplate(template)
         return formatter.string(from: day)
+    }
+}
+
+/// A span of time as Upcoming writes it: "9:00–10:00".
+enum UpcomingClock {
+    static func span(fromMs: Int64, toMs: Int64, timeZone: String) -> String {
+        "\(PrintStamp.time(msSinceEpoch: fromMs, timeZone: timeZone))–"
+            + PrintStamp.time(msSinceEpoch: toMs, timeZone: timeZone)
+    }
+
+    static func span(of row: BlockGridRow, timeZone: String) -> String {
+        let (from, to) = bounds(of: row, timeZone: timeZone)
+        return span(fromMs: from, toMs: to, timeZone: timeZone)
+    }
+
+    /// The same span on the home clock, "20:00–21:00 at home", while the
+    /// reader is away and `value` is a time kept in a place; `nil` otherwise,
+    /// which the core decides (`showsHomeTime`).
+    static func home(
+        _ value: TimeValue?,
+        fromMs: Int64,
+        toMs: Int64,
+        home: String?,
+        timeZone: String
+    ) -> String? {
+        guard let value, let home,
+              (try? showsHomeTime(value: value, home: home, tz: timeZone)) == true else { return nil }
+        return L10n.Time.atHome(time: span(fromMs: fromMs, toMs: toMs, timeZone: home))
+    }
+
+    static func home(of row: BlockGridRow, home zone: String?, timeZone: String) -> String? {
+        let (from, to) = bounds(of: row, timeZone: timeZone)
+        return home(row.block.startsAt, fromMs: from, toMs: to, home: zone, timeZone: timeZone)
+    }
+
+    private static func bounds(of row: BlockGridRow, timeZone: String) -> (Int64, Int64) {
+        (
+            timeValueMs(value: row.block.startsAt, tz: timeZone),
+            timeValueMs(value: row.block.endsAt, tz: timeZone)
+        )
+    }
+}
+
+extension UpcomingMark {
+    /// An event's mark: its time, and its time at home while away.
+    init(event: UpcomingEvent, homeZone: String?, timeZone: String) {
+        self = .time(
+            UpcomingClock.span(fromMs: event.startMs, toMs: event.endMs, timeZone: timeZone),
+            home: UpcomingClock.home(
+                event.startsAt,
+                fromMs: event.startMs,
+                toMs: event.endMs,
+                home: homeZone,
+                timeZone: timeZone
+            )
+        )
     }
 }

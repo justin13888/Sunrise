@@ -3,10 +3,10 @@ import Foundation
 /// Every view model an open vault needs, built once against one bridge.
 ///
 /// Extracted so the two shells are only a *layout* apart. `VaultWindow` on
-/// macOS and `VaultTabs` on iOS present the same twelve models in a sidebar
+/// macOS and `VaultTabs` on iOS present the same models in a sidebar
 /// and in a tab bar respectively; without this they would each declare the
-/// same twelve `@State` properties and the same twelve constructions, and the
-/// day a thirteenth model arrived one of them would quietly not get it.
+/// same `@State` properties and the same constructions, and the
+/// day another model arrived one of them would quietly not get it.
 ///
 /// A class rather than a struct of `@State`s: the models are reference types
 /// with their own observation, the shells hold this in a single `@State`, and
@@ -20,6 +20,9 @@ final class VaultModels {
     let browse: BrowseModel
     let search: SearchModel
     let calendar: CalendarModel
+    /// The time preferences and the day schedule, which the calendar,
+    /// Upcoming and Settings share.
+    let time: TimePreferences
     let focus: FocusModel
     let routines: RoutineModel
     let review: ReviewModel
@@ -61,7 +64,8 @@ final class VaultModels {
         capture = CaptureModel(bridge: bridge)
         browse = BrowseModel(bridge: bridge)
         search = SearchModel(bridge: bridge)
-        calendar = CalendarModel(bridge: bridge)
+        time = TimePreferences(bridge: bridge)
+        calendar = CalendarModel(bridge: bridge, time: time)
         focus = FocusModel(bridge: bridge)
         routines = RoutineModel(bridge: bridge)
         review = ReviewModel(bridge: bridge)

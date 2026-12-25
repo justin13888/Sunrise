@@ -18,9 +18,13 @@ struct HourLines: View {
     }
 }
 
-/// Times down the left-hand side.
+/// Times down the left-hand side; while the reader is away from their home
+/// zone, what the clock at home says under each one.
+///
+/// Under it rather than in a column of its own, because a phone's week has no
+/// width to give a second column, and one gutter keeps one hour in one place.
 struct HourGutter: View {
-    let timeZone: String
+    let home: HomeClock
     /// The space above the first hour: the day columns' headings on the
     /// calendar; nothing where the caller draws its own (Upcoming's week).
     var topInset = CalendarMetrics.headerHeight
@@ -30,8 +34,7 @@ struct HourGutter: View {
         VStack(alignment: .trailing, spacing: 0) {
             Color.clear.frame(height: topInset)
             ForEach(0..<24, id: \.self) { hour in
-                Text(label(hour))
-                    .font(.caption)
+                line(hour)
                     .foregroundStyle(.muted)
                     .fixedSize()
                     .frame(height: metrics.hourHeight, alignment: .top)
@@ -47,12 +50,28 @@ struct HourGutter: View {
         .padding(.trailing, 4)
     }
 
-    private func label(_ hour: Int) -> String {
-        let formatter = DateFormatter()
-        formatter.timeZone = TimeZone(identifier: timeZone)
-        formatter.dateFormat = "ha"
-        let midnight = Calendar(identifier: .gregorian).startOfDay(for: Date())
-        let at = midnight.addingTimeInterval(Double(hour) * 3600)
-        return formatter.string(from: at).lowercased()
+    @ViewBuilder
+    private func line(_ hour: Int) -> some View {
+        let local = HomeClock.hour(at: Int64(hour) * 3_600_000, in: "UTC")
+        let here = Text(local)
+        let there = home.readings(hour)
+        if there.isEmpty {
+            here.font(.caption)
+        } else {
+            VStack(alignment: .trailing, spacing: 0) {
+                here.font(.caption)
+                ForEach(there, id: \.self) { reading in
+                    HStack(spacing: 2) {
+                        Image(systemName: "house.fill").imageScale(.small)
+                        Text(reading)
+                    }
+                    .font(.caption2)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                Text(verbatim: "\(local), \(L10n.Time.atHome(time: there.formatted(.list(type: .or))))")
+            )
+        }
     }
 }

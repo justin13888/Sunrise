@@ -129,9 +129,12 @@ struct CalendarView: View {
     }
 
     private var grid: some View {
-        ScrollView {
+        let home = HomeClock(
+            zone: model.time.settings.homeZone, days: model.days, timeZone: model.timeZone
+        )
+        return ScrollView {
             HStack(alignment: .top, spacing: 0) {
-                HourGutter(timeZone: model.timeZone)
+                HourGutter(home: home)
                 ForEach(0..<model.span.dayCount, id: \.self) { offset in
                     DayColumn(
                         model: model,
@@ -148,7 +151,9 @@ struct CalendarView: View {
             }
             .padding(.bottom, 24)
         }
-        .environment(\.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight))
+        .environment(
+            \.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight, homeLines: home.lines)
+        )
     }
 }
 
@@ -175,9 +180,10 @@ struct CalendarMetrics {
     let hourHeight: CGFloat
     var dayHeight: CGFloat { hourHeight * 24 }
 
-    /// The geometry for an hour label `labelHeight` points tall.
-    init(labelHeight: CGFloat) {
-        self.init(hourHeight: max(44, (labelHeight + 12).rounded()))
+    /// The geometry for an hour label `labelHeight` points tall with
+    /// `homeLines` lines of the home clock under it (``HomeClock/lines``).
+    init(labelHeight: CGFloat, homeLines: Int = 0) {
+        self.init(hourHeight: max(44, (labelHeight * CGFloat(1 + homeLines) + 12).rounded()))
     }
 
     init(hourHeight: CGFloat) {
@@ -248,21 +254,15 @@ private struct DayColumn: View {
 
     private var canvas: some View {
         GeometryReader { proxy in
-            let tasks = model.placedTasks(dayOffset: dayOffset)
-            let ghosts = model.planner.ghosts(
-                fromMs: dayStartMs,
-                toMs: model.dayStartMs(offset: dayOffset + 1),
-                timeZone: model.timeZone
-            )
-            let showsTasks = !tasks.isEmpty || ghosts.contains(where: \.isTask)
-            let track = TaskTrack(width: proxy.size.width, shown: showsTasks)
+            let layout = model.layout(dayOffset: dayOffset)
+            let width = proxy.size.width
             ZStack(alignment: .topLeading) {
                 hourLines
                 shading
-                ForEach(model.placed(dayOffset: dayOffset)) { placed in
+                ForEach(layout.blocks) { placed in
                     BlockChip(
                         placed: placed,
-                        width: track.blockWidth,
+                        columnWidth: width,
                         dayStartMs: dayStartMs,
                         conflicted: isConflicted(placed),
                         streamName: model.names.stream(placed.row.block.streamId),
@@ -283,10 +283,11 @@ private struct DayColumn: View {
                         planKey(chord, on: placed)
                     })
                 }
-                ForEach(tasks) { TaskChip(placed: $0, model: model, dayOffset: dayOffset, track: track) }
-                ForEach(ghosts) { ghost in
-                    PlanGhostView(ghost: ghost, dayStartMs: dayStartMs, width: track.width(of: ghost))
-                        .offset(x: track.x(of: ghost))
+                ForEach(layout.tasks) {
+                    TaskChip(placed: $0, model: model, dayOffset: dayOffset, columnWidth: width)
+                }
+                ForEach(layout.ghosts) {
+                    PlanGhostView(placed: $0, dayStartMs: dayStartMs, columnWidth: width)
                 }
                 if let ghost = ghostRect {
                     RoundedRectangle(cornerRadius: 4)

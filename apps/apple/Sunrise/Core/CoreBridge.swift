@@ -502,6 +502,9 @@ actor CoreBridge {
         }
     }
 
+    /// Tell every screen of a change no write made (``TimeZoneWatch``).
+    func announce(_ change: CoreChange) async { await broadcast.publish(change) }
+
     /// Stop the sync driver, end every change stream and release the vault
     /// lock. Idempotent.
     func shutdown() async {

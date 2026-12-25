@@ -439,6 +439,47 @@ date_no_schedule = "No schedule"
 date_usual = "Usual schedule"
 # The sheet that sets one date's hours; {date} is the date, written out.
 date_sheet_title = "Hours for {date}"
+# Settings: the heading of the single dates that have hours of their own.
+dates = "Dates"
+# Button that adds one; the ellipsis says a sheet follows.
+add_date = "Add a date…"
+# The sheet's date picker, when the date is still to be chosen.
+date = "Date"
+# Caption under the dates: they win over both kinds of default.
+dates_caption = "A date wins over its weekday and its day of the month. You can also set one from the calendar."
+
+[apple.time]
+# Settings: the heading of the time preferences, which sync with the vault.
+title = "Time and calendar"
+# Picker: the first day of every week the app draws.
+week_start = "Week starts on"
+# The time zone the user calls home, and the value when none is chosen.
+home_zone = "Home time zone"
+home_zone_none = "None"
+# Caption under the home time zone.
+home_zone_caption = "While you are away from it, the calendar and Upcoming also show the time at home."
+# Heading of the full list of time zones, under the suggested ones.
+home_zone_all = "All time zones"
+# Switch: the notification sent when this device's time zone changes.
+zone_change = "Notify me when the time zone changes"
+# Picker: how long a task goes untouched before it is marked stale.
+stale_after = "Mark tasks stale after"
+stale_never = "Never"
+stale_days = "{days, plural, one {# day} other {# days}}"
+# Caption under the stale-after picker.
+stale_caption = "A stale task is one you have not touched in that long. It comes up in Triage and the weekly review."
+# The language the vault is written in, which search uses; and its value when
+# none is chosen.
+content_language = "Search language"
+content_language_none = "Not set"
+# Caption under the search language. Must keep that only English matches word
+# endings, and that an unset language is treated as English.
+content_language_caption = "The language you write in. In English, or when not set, a search for “run” also finds “running”; in any other language, words match as written. Changing it re-indexes search on all your devices."
+# Heading of the full list of languages, under the user's own.
+content_language_all = "All languages"
+# A time on the home clock, beside the local one; {time} is a clock time, a
+# span of them, or a short list.
+at_home = "{time} at home"
 
 [apple.sign_in]
 # Settings, Account: starts sign-in in the browser; the ellipsis says more follows.

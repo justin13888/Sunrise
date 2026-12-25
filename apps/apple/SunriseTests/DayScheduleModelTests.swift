@@ -57,6 +57,21 @@ struct DayScheduleModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// Settings lists the dates still to come; one that is past has nothing
+    /// left to change.
+    @Test
+    func settingsListsTheDatesFromTodayOn() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault)
+        let today = model.newDate().date
+        await model.set(.date(date: "2020-01-01"), window: late)
+        await model.set(.date(date: "2199-12-31"), window: nil)
+        await model.set(.date(date: today), window: late)
+        #expect(model.comingDates.map(\.date) == [today, "2199-12-31"])
+        #expect(model.schedule.date.count == 3)
+        await vault.bridge.shutdown()
+    }
+
     /// The calendar's three actions on one date: its own hours, none at all,
     /// and back to the usual schedule.
     @Test

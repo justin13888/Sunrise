@@ -419,6 +419,53 @@ enum L10n {
         static func dateSheetTitle(date: String) -> String {
             L10n.tr("apple.day_schedule.date_sheet_title", date)
         }
+        /// Dates
+        static var dates: String { L10n.tr("apple.day_schedule.dates") }
+        /// Add a date…
+        static var addDate: String { L10n.tr("apple.day_schedule.add_date") }
+        /// Date
+        static var date: String { L10n.tr("apple.day_schedule.date") }
+        /// A date wins over its weekday and its day of the month. You can also set one from the calendar.
+        static var datesCaption: String { L10n.tr("apple.day_schedule.dates_caption") }
+    }
+
+    enum Time {
+        /// Time and calendar
+        static var title: String { L10n.tr("apple.time.title") }
+        /// Week starts on
+        static var weekStart: String { L10n.tr("apple.time.week_start") }
+        /// Home time zone
+        static var homeZone: String { L10n.tr("apple.time.home_zone") }
+        /// None
+        static var homeZoneNone: String { L10n.tr("apple.time.home_zone_none") }
+        /// While you are away from it, the calendar and Upcoming also show the time at home.
+        static var homeZoneCaption: String { L10n.tr("apple.time.home_zone_caption") }
+        /// All time zones
+        static var homeZoneAll: String { L10n.tr("apple.time.home_zone_all") }
+        /// Notify me when the time zone changes
+        static var zoneChange: String { L10n.tr("apple.time.zone_change") }
+        /// Mark tasks stale after
+        static var staleAfter: String { L10n.tr("apple.time.stale_after") }
+        /// Never
+        static var staleNever: String { L10n.tr("apple.time.stale_never") }
+        /// {days, plural, one {# day} other {# days}}
+        static func staleDays(days: Int) -> String {
+            L10n.tr("apple.time.stale_days", days)
+        }
+        /// A stale task is one you have not touched in that long. It comes up in Triage and the weekly review.
+        static var staleCaption: String { L10n.tr("apple.time.stale_caption") }
+        /// Search language
+        static var contentLanguage: String { L10n.tr("apple.time.content_language") }
+        /// Not set
+        static var contentLanguageNone: String { L10n.tr("apple.time.content_language_none") }
+        /// The language you write in. In English, or when not set, a search for “run” also finds “running”; in any other language, words match as written. Changing it re-indexes search on all your devices.
+        static var contentLanguageCaption: String { L10n.tr("apple.time.content_language_caption") }
+        /// All languages
+        static var contentLanguageAll: String { L10n.tr("apple.time.content_language_all") }
+        /// {time} at home
+        static func atHome(time: String) -> String {
+            L10n.tr("apple.time.at_home", time)
+        }
     }
 
     enum SignIn {

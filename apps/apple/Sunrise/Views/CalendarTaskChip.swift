@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One timed task on the grid, in the column's task track (``TaskTrack``).
+/// One timed task on the grid, among the blocks (``LaneFrame``).
 ///
 /// A circle, as a task row draws it, and a plain fill rather than a block's
 /// accent, so a task never reads as a block. **Dragging it along the column
@@ -12,7 +12,7 @@ struct TaskChip: View {
     let placed: PlacedTask
     let model: CalendarModel
     let dayOffset: Int
-    let track: TaskTrack
+    let columnWidth: CGFloat
 
     /// The live offset while a drag is in flight, so the chip follows the
     /// pointer instead of jumping when the write lands.
@@ -23,7 +23,7 @@ struct TaskChip: View {
         let dayStartMs = model.dayStartMs(offset: dayOffset)
         let top = metrics.offset(ms: placed.startMs, dayStartMs: dayStartMs)
         let bottom = metrics.offset(ms: placed.endMs, dayStartMs: dayStartMs)
-        let laneWidth = max(24, track.taskWidth / CGFloat(placed.laneCount))
+        let lane = LaneFrame(lane: placed.lane, of: placed.laneCount, columnWidth: columnWidth)
         // The plan on screen moves this task: its ghost is drawn where it
         // goes, so the chip fades to show where it was.
         let isMoving = model.planner.moves(placed.id)
@@ -39,13 +39,13 @@ struct TaskChip: View {
             Spacer(minLength: 0)
         }
         .padding(4)
-        .frame(width: laneWidth - 2, height: max(14, bottom - top), alignment: .topLeading)
+        .frame(width: lane.width, height: max(14, bottom - top), alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 4)
                 .fill(Color.secondary.opacity(0.14))
                 .stroke(Color.secondary.opacity(0.45), lineWidth: 1)
         )
-        .offset(x: track.taskX + laneWidth * CGFloat(placed.lane) + 1, y: top + offset)
+        .offset(x: lane.x, y: top + offset)
         .opacity(offset == 0 && !isMoving ? 1 : DropHighlight.ghostOpacity)
         .gesture(
             DragGesture(minimumDistance: 4)
