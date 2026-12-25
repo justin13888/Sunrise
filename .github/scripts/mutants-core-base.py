@@ -15,8 +15,8 @@ Which commit
   skipped because nothing had changed. A nightly whose shards failed, lost
   their runner or were cancelled is passed over, so its commits stay in the
   next night's diff.
-- Where none has yet, the head of the newest nightly from before `master` had
-  this script. That is where the first night starts, and where each later one
+- Where none has yet, the head of the newest nightly from before the commit that
+  started this testing. That is where the first night starts, and where each later one
   starts again until a night covers its lines.
 - Where GitHub lists neither, the parent of the oldest nightly listed, or of
   `HEAD` if there is none. Earlier commits may be left out, and the notice says
@@ -48,8 +48,10 @@ from collections.abc import Iterator
 PLAN_JOB = "Changed core lines"
 SHARD_JOB = "Mutation of changed core lines ("
 
-# This file. A commit without it is from before nightlies tested changed lines.
-SCRIPT = ".github/scripts/mutants-core-base.py"
+# The commit on `master` that added this script. A nightly without it in its
+# history is from before nightlies tested changed lines. A commit, not this
+# file's path: after a move, every earlier nightly would lack the new path.
+INTRODUCED = "0f7d38f4c09848787a2546ea628beb2b2a95f384"
 
 # How many nightlies to list at a time.
 PER_PAGE = 20
@@ -68,7 +70,11 @@ def is_ancestor(sha: str) -> bool:
 
 
 def predates_script(sha: str) -> bool:
-    return not run("git", "ls-tree", "--full-tree", "--name-only", sha, "--", SCRIPT)
+    """Whether `sha` is without `INTRODUCED`. Raises if git lacks either commit."""
+    ran = subprocess.run(["git", "merge-base", "--is-ancestor", INTRODUCED, sha])
+    if ran.returncode not in (0, 1):
+        ran.check_returncode()
+    return ran.returncode == 1
 
 
 def nightlies(repo: str, run_id: str) -> Iterator[dict]:

@@ -7,7 +7,8 @@ end without testing its lines is asserted to be passed over.
 
 The cases run the script as the workflow does, in a temporary git repository
 with a `gh` on PATH that answers from fixtures. Two more read this repository's
-ci.yml, because the script finds the jobs by name. Run it directly:
+ci.yml, because the script finds the jobs by name, and one its history, because
+the script dates nightlies by a commit. Run it directly:
 `python3 .github/scripts/test_mutants_core_base.py`.
 """
 
@@ -82,13 +83,9 @@ class ChoosesTheBase(unittest.TestCase):
             f.write(GH)
         os.chmod(gh, 0o755)
         self.git("init", "-q", "-b", "master")
-        # Every commit changes the core; those in `c` also have the script.
+        # Every commit changes the core; those in `c` come after the script.
         self.old = [self.commit(f"{base.SOURCES}/lib.rs", f"old {i}") for i in range(3)]
-        script = os.path.join(self.repo, base.SCRIPT)
-        os.makedirs(os.path.dirname(script))
-        with open(script, "w"):
-            pass
-        self.git("add", base.SCRIPT)
+        self.introduced = self.commit("script.py", "add the script")
         self.c = [self.commit(f"{base.SOURCES}/lib.rs", str(i)) for i in range(5)]
 
     def git(self, *argv: str) -> str:
@@ -103,6 +100,16 @@ class ChoosesTheBase(unittest.TestCase):
         self.git("add", path)
         self.git("commit", "-q", "--no-verify", "-m", text)
         return self.git("rev-parse", "HEAD")
+
+    def copy_of_the_script(self) -> str:
+        """The script, dating nightlies by this repository's commit."""
+        with open(SCRIPT) as f:
+            source = f.read()
+        self.assertEqual(source.count(base.INTRODUCED), 1)
+        copy = os.path.join(self.bin, "mutants-core-base.py")
+        with open(copy, "w") as f:
+            f.write(source.replace(base.INTRODUCED, self.introduced))
+        return copy
 
     def script(self, nightlies: list[tuple], ref: str = "refs/heads/master", answers: dict | None = None):
         """Run the script after `nightlies`, newest first: (sha, run conclusion, jobs)."""
@@ -127,7 +134,8 @@ class ChoosesTheBase(unittest.TestCase):
             json.dump(pages if answers is None else answers, f)
         env = dict(os.environ, REPO="o/r", RUN_ID=str(THIS_RUN), REF=ref, GH_ANSWERS=self.answers)
         env["PATH"] = self.bin + os.pathsep + env["PATH"]
-        return subprocess.run([sys.executable, SCRIPT], cwd=self.repo, env=env, capture_output=True, text=True)
+        argv = [sys.executable, self.copy_of_the_script()]
+        return subprocess.run(argv, cwd=self.repo, env=env, capture_output=True, text=True)
 
     def assert_base(self, want: str, nightlies: list[tuple], changed: str = "true", **kw):
         ran = self.script(nightlies, **kw)
@@ -175,6 +183,19 @@ class ChoosesTheBase(unittest.TestCase):
         tried = [(self.c[3], "failure", bad), (self.c[2], "failure", bad)]
         self.assert_base(self.old[1], [*tried, (self.old[1], "failure", old), (self.old[0], "failure", old)])
 
+    def test_moving_the_script_does_not_make_a_failed_nightly_the_base(self):
+        self.git("mv", "script.py", "moved.py")
+        self.commit(f"{base.SOURCES}/lib.rs", "after the move")
+        bad = (self.c[3], "failure", nightly_jobs("success", ["failure"] * 6))
+        good = (self.c[1], "success", nightly_jobs("success", OK))
+        self.assert_base(self.c[1], [bad, good])
+
+    def test_a_missing_introducing_commit_is_not_a_base(self):
+        self.introduced = "0" * 40
+        ran = self.script([(self.c[3], "success", nightly_jobs("success", OK))])
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(ran.stdout, "")
+
     def test_failed_nights_that_fill_a_page_do_not_hide_the_last_covered_one(self):
         bad = (self.c[3], "failure", nightly_jobs("success", ["failure"] * 6))
         good = (self.c[1], "success", nightly_jobs("success", OK))
@@ -214,12 +235,20 @@ class NamesTheWorkflowsJobs(unittest.TestCase):
     def test_the_plan_job(self):
         self.assertIn(base.PLAN_JOB, self.names)
 
-    def test_the_script(self):
-        """`SCRIPT` dates the older nightlies, so moving the file has to reach it."""
-        self.assertTrue(os.path.samefile(SCRIPT, os.path.join(HERE, "..", "..", base.SCRIPT)))
-
     def test_the_shard_job(self):
         self.assertIn(base.SHARD_JOB + "${{ matrix.shard }})", self.names)
+
+
+class DatesNightliesByTheCommitThatAddedTheScript(unittest.TestCase):
+    def test_the_commit_added_it(self):
+        def git(*argv: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", *argv], cwd=HERE, capture_output=True, text=True)
+
+        if git("cat-file", "-e", f"{base.INTRODUCED}^^{{commit}}").returncode:
+            self.skipTest("a shallow checkout does not have the commit and its parent")
+        added = git("diff", "--name-only", "--diff-filter=A", f"{base.INTRODUCED}^", base.INTRODUCED)
+        # The path it was added at, which a later move does not change.
+        self.assertIn(".github/scripts/mutants-core-base.py", added.stdout.splitlines())
 
 
 if __name__ == "__main__":
