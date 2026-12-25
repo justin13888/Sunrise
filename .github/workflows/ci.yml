@@ -65,8 +65,13 @@ on:
 permissions:
   contents: read
 
+# A pull request's runs share a group, so a new push to it cancels the run it
+# supersedes. Every other run has a group of its own. In a shared one GitHub
+# keeps a single waiting run and cancels it for a newer one, whatever
+# `cancel-in-progress` says, so a push to `master` cancelled a waiting nightly
+# (#1528). `test_ci_triggers.py` holds this.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -664,8 +669,8 @@ jobs:
       # and a step whose condition evaluates true continues to run, bounded by
       # a five-minute cancellation timeout.
       #
-      # What that costs, recorded rather than discovered later: `concurrency`
-      # at `:19-21` sets `cancel-in-progress` for pull requests, so a run
+      # What that costs, recorded rather than discovered later: the
+      # workflow's `concurrency` sets `cancel-in-progress` for pull requests, so a run
       # superseded by a new push now uploads whatever bundle exists at the
       # moment it is killed. That is the price of covering the timeout, and it
       # is bounded — nothing is written until `mise run ios-app` reaches the
@@ -1202,11 +1207,10 @@ jobs:
   # After the merge, never on a pull request (#1117): two full bench runs cost
   # about twice `bench-regression`'s leg, and master is where the slow work runs.
   # On a push the base is the head the last successful `bench-ab` on master
-  # benched, not the commit master moved from: the workflow-level concurrency
-  # group cancels a queued push run whenever a newer one queues, so the commit
-  # master moved from may be one no run ever benched, and the commits it brought
-  # would never be compared. On a dispatch the base is the `bench_ab_base`
-  # input, or the dispatched commit's parent.
+  # benched, not the commit master moved from: that commit's own run may have
+  # failed, been cancelled by hand or still be going, since push runs overlap,
+  # and what it brought might then never pass a comparison. On a dispatch the
+  # base is the `bench_ab_base` input, or the dispatched commit's parent.
   bench-ab:
     name: Bench A/B (base vs head)
     runs-on: ubuntu-latest
@@ -1251,12 +1255,12 @@ jobs:
         id: base
         # On a push: the newest of the last 20 completed, uncancelled push runs
         # on master whose `Bench A/B` job succeeded and whose head is an ancestor of
-        # this one. A queued run the concurrency group cancelled never ran
-        # this job, so it is left out of the 20 and cannot push an earlier run out
-        # of the window, and the commits it carried are
-        # compared here instead of nowhere. A failed comparison is passed over
-        # too, so a range that failed stays under comparison until a run
-        # passes. With no such run in the window (the first run, or twenty
+        # this one. An earlier push's run that is still going is not completed,
+        # so the base is an older head and this comparison covers that push's
+        # commits as well. A cancelled run is left out of the 20, so it cannot
+        # push an earlier run out of the window, and its commits are compared
+        # here too. A failed comparison is passed over as well, so a range that
+        # failed stays under comparison until a run passes. With no such run in the window (the first run, or twenty
         # uncancelled runs in a row that failed or were not ancestors of this
         # head) it falls back to the commit master moved from,
         # and says so.
