@@ -74,7 +74,7 @@ fn widen_vocabulary(vault: &BenchVault, words: usize) {
     conn.execute_batch("BEGIN").expect("begin");
     {
         let mut insert = conn
-            .prepare("INSERT OR IGNORE INTO search_terms (term, docs) VALUES (?, 1)")
+            .prepare("INSERT OR IGNORE INTO search_terms (term, written, docs) VALUES (?1, ?1, 1)")
             .expect("prepare");
         for i in 0..u32::try_from(words).expect("a word count") {
             // Letters from a multiplicative hash, so that neighbours in the

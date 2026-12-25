@@ -582,6 +582,9 @@ struct Atom {
     tri: HashMap<i64, f64>,
     /// The words of the vocabulary one mistake from it.
     corrections: Vec<String>,
+    /// Every way the vault writes one of `corrections`, which is what the
+    /// word index is asked for.
+    written: Vec<String>,
     /// Docs holding one of `corrections` that neither index matched for the
     /// term as typed, with their `bm25`.
     typo: HashMap<i64, f64>,
@@ -1364,6 +1367,7 @@ impl Compiler<'_> {
             whole: None,
             tri: HashMap::new(),
             corrections: Vec::new(),
+            written: Vec::new(),
             typo: HashMap::new(),
             all: HashSet::new(),
         });
@@ -1582,7 +1586,7 @@ fn match_typos(conn: &Connection, atoms: &mut [Atom]) -> rusqlite::Result<()> {
     if typed.is_empty() {
         return Ok(());
     }
-    let mut stmt = conn.prepare("SELECT term FROM search_terms ORDER BY term")?;
+    let mut stmt = conn.prepare("SELECT term, written FROM search_terms ORDER BY term")?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let term = r.get_ref(0)?.as_str()?;
@@ -1592,12 +1596,18 @@ fn match_typos(conn: &Connection, atoms: &mut [Atom]) -> rusqlite::Result<()> {
             term.chars().count()
         };
         for (atom, word, len) in &mut typed {
-            if len.abs_diff(letters) <= 1
-                && atom.corrections.len() < MAX_CORRECTIONS
-                && one_typo_apart(word, term)
-            {
+            if len.abs_diff(letters) > 1 || !one_typo_apart(word, term) {
+                continue;
+            }
+            // A word written in several ways is one correction: its rows come
+            // together.
+            if atom.corrections.last().is_none_or(|last| last != term) {
+                if atom.corrections.len() == MAX_CORRECTIONS {
+                    continue;
+                }
                 atom.corrections.push(term.to_owned());
             }
+            atom.written.push(r.get(1)?);
         }
     }
     let mut stmt = conn.prepare(&format!(
@@ -1607,12 +1617,10 @@ fn match_typos(conn: &Connection, atoms: &mut [Atom]) -> rusqlite::Result<()> {
         if atom.corrections.is_empty() {
             continue;
         }
-        // Words of letters alone, so nothing in one is FTS5 syntax.
-        let any: Vec<String> = atom
-            .corrections
-            .iter()
-            .map(|w| format!("\"{w}\""))
-            .collect();
+        // Letters and their marks alone, so nothing in one is FTS5 syntax. As
+        // written rather than folded: the index folds a query as it folded the
+        // text, and drops a diacritic from a Latin letter only.
+        let any: Vec<String> = atom.written.iter().map(|w| format!("\"{w}\"")).collect();
         let hits = stmt.query_map([any.join(" OR ")], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
         })?;

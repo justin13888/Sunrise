@@ -230,7 +230,10 @@ CREATE VIRTUAL TABLE search_words USING fts5 (
     tokenize = 'porter unicode61 remove_diacritics 2'  -- `porter` only for English
 );
 CREATE VIRTUAL TABLE search_tri USING fts5 (title, body, tokenize = 'trigram');
-CREATE TABLE search_terms (term TEXT PRIMARY KEY, docs INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE search_terms (
+    term TEXT NOT NULL, written TEXT NOT NULL, docs INTEGER NOT NULL,
+    PRIMARY KEY (term, written)
+) WITHOUT ROWID;
 CREATE TABLE search_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     index_v INTEGER NOT NULL, stemmed INTEGER NOT NULL, language TEXT,
@@ -249,9 +252,10 @@ swapping it in. `search_tri` holds text the core folded (NFKD, combining marks
 dropped, lowercased) — titles in full and bodies to their first 4 KiB — because
 the bundled SQLite's `trigram` tokenizer has no `remove_diacritics`.
 `search_terms` (migration 0063, #1492) holds each distinct word of 5 to 32
-letters in the indexed text, folded and unstemmed, and how many entities hold
-it: what a mistyped word is corrected to. `search_meta` records how they were
-built. The first four tables are projections; `search_meta` is source.
+letters in the indexed text, folded and unstemmed (`term`), in each way it is
+written (`written`), and how many entities hold it so: a mistyped word is
+corrected to a `term`, and `search_words` is asked for each `written`.
+`search_meta` records how they were built. The first four tables are projections; `search_meta` is source.
 
 | Search input | Indexed text | Match? | Through |
 |---|---|---|---|

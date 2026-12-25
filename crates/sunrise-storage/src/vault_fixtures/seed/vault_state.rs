@@ -193,7 +193,11 @@ pub(super) const ROWS: &[SeedRow] = &[
     // A word of the seed task (0063).
     SeedRow {
         table: "search_terms",
-        values: &[("term", T(b"migration")), ("docs", I(1))],
+        values: &[
+            ("term", T(b"migration")),
+            ("written", T(b"migration")),
+            ("docs", I(1)),
+        ],
     },
     // How they were built, mid-way through a re-index.
     SeedRow {

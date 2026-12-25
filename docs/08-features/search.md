@@ -78,8 +78,12 @@ A word typed with one mistake finds the word that was meant: `pasport`,
 
 What a word is compared with is the vault's own vocabulary, `search_terms`:
 every distinct word of 5 to 32 letters in the indexed text, folded and not
-stemmed, with a count of the entities holding it. It is kept in the transaction
-that writes the indexes, and a word leaves with the last entity that holds it.
+stemmed, in each way it is written, with a count of the entities holding it so.
+The comparison is with the folded word and the lookup with the written one,
+because the word index drops a diacritic from a Latin letter only: `настрйка`
+is one mistake from `настроика`, and finds `Настройка`. It is kept in the
+transaction that writes the indexes, and a word leaves with the last entity
+that holds it.
 A query reads it once, and takes at most 64 corrections per word.
 
 ## Ranking

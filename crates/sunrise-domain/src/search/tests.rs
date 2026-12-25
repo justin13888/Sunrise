@@ -647,10 +647,29 @@ fn one_mistake_apart_is_one_edit_and_not_two() {
 }
 
 #[test]
+fn a_word_a_typo_is_looked_past_in_keeps_the_spelling_it_was_written_in() {
+    let words: Vec<(String, String)> =
+        typo_words("RÉSUMÉ Настройка настройка Настро\u{438}\u{306}ка مُدَرِّسَة passport PASSPORT")
+            .into_iter()
+            .map(|w| (w.folded, w.written))
+            .collect();
+    let want = [
+        ("passport", "passport"),
+        ("resume", "rÉsumÉ"),
+        ("настроика", "Настро\u{438}\u{306}ка"),
+        ("настроика", "Настройка"),
+        ("настроика", "настройка"),
+        ("مدرسة", "مُدَرِّسَة"),
+    ];
+    assert_eq!(words, want.map(|(f, w)| (f.to_owned(), w.to_owned())));
+}
+
+#[test]
 fn the_words_a_typo_is_looked_past_in_are_five_letters_or_more() {
     let words: Vec<String> =
         typo_words("Pack the Café, re-NEW passports: IMG4821 東京出張の準備 happy")
             .into_iter()
+            .map(|w| w.folded)
             .collect();
     assert_eq!(words, ["happy", "passports"]);
     let long = "a".repeat(TYPO_MAX_LETTERS);

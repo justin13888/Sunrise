@@ -99,6 +99,84 @@ fn one_wrong_letter_still_finds_the_item() {
     );
 }
 
+/// The word index drops a diacritic only from a Latin letter, so a word of
+/// another script is found by the spelling it was written in, whatever part of
+/// a task holds it.
+#[test]
+fn one_wrong_letter_finds_a_word_with_a_precomposed_letter_of_any_script() {
+    for (typed, word) in [
+        ("Настрйка", "Настройка"),
+        ("Елочне", "Ёлочные"),
+        ("ёлочне", "ЁЛОЧНЫЕ"),
+        ("λογαρασμού", "λογαριασμού"),
+        ("λογαρασμου", "Λογαριασμού"),
+        ("أسبوغ", "أسبوع"),
+        ("اسبوغ", "أسبوع"),
+        // Vowel signs, which the word index splits the word at.
+        ("مدرشة", "مُدَرِّسَة"),
+        ("resumw", "résumé"),
+        // Written with a combining mark, as a file name from a Mac is.
+        ("Настрйка", "Настро\u{438}\u{306}ка"),
+    ] {
+        let (e, mut db) = (engine(), db());
+        let title = format!("a {word} b");
+        new_task(&e, &mut db, &title);
+        assert_eq!(hits(&e, &db, typed), [format!("task:{title}")], "{typed}");
+        let r = grouped(&e, &db, typed);
+        let marked = &group(&r, SearchKind::Task).unwrap().hits[0].title.ranges;
+        let end = 2 + u32::try_from(word.chars().count()).unwrap();
+        assert_eq!(*marked, vec![(2, end)], "{typed}");
+
+        // Past what the trigram index holds of a body, and in a context name,
+        // which it does not hold.
+        let (e, mut db) = (engine(), self::db());
+        let far = format!("{} {word}", "x ".repeat(4096));
+        task_with(
+            &e,
+            &mut db,
+            TaskDraft {
+                title: "deep".into(),
+                body: Some(note(&far)),
+                ..Default::default()
+            },
+        );
+        let home = e
+            .apply(
+                &mut db,
+                Command::CreateContext(ContextDraft {
+                    name: word.into(),
+                    ..Default::default()
+                }),
+            )
+            .unwrap()
+            .entity;
+        task_with(
+            &e,
+            &mut db,
+            TaskDraft {
+                title: "carried".into(),
+                contexts: vec![home],
+                ..Default::default()
+            },
+        );
+        let mut found = hits(&e, &db, &format!("{typed} kind:task"));
+        found.sort();
+        assert_eq!(found, ["task:carried", "task:deep"], "{typed}");
+    }
+}
+
+/// One word written in several ways is one correction, and finds every
+/// entity that holds it in any of them.
+#[test]
+fn a_correction_finds_every_spelling_of_the_word() {
+    let (e, mut db) = (engine(), db());
+    for title in ["Настройка", "настройка", "НАСТРОЙКА", "настроика"]
+    {
+        new_task(&e, &mut db, title);
+    }
+    assert_eq!(hits(&e, &db, "настрйка").len(), 4);
+}
+
 /// The English index holds stems, and a mistake in a suffix changes the stem,
 /// so the word is compared as it was written.
 #[test]

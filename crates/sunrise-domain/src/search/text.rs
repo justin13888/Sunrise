@@ -181,17 +181,39 @@ pub const TYPO_MIN_LETTERS: usize = 5;
 /// a pasted blob, which nobody mistypes by one letter.
 pub const TYPO_MAX_LETTERS: usize = 32;
 
-/// The words of `text` a typo is looked past in, folded: the runs of letters
-/// of [`TYPO_MIN_LETTERS`] to [`TYPO_MAX_LETTERS`]. A run that holds a digit
-/// is left out, because one digit off is another number and not a mistake,
-/// and so is one that holds CJK, which is not written in words.
+/// A word a typo is looked past in.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TypoWord {
+    /// The word folded: what a typed word is compared with.
+    pub folded: String,
+    /// The word as it was written, but for the case of ASCII letters: what
+    /// finds it in the word index. That index drops a diacritic from a Latin
+    /// letter only, so it holds no `настроика` where the text says
+    /// `Настройка`.
+    pub written: String,
+}
+
+/// The words of `text` a typo is looked past in: the runs of letters that
+/// fold to [`TYPO_MIN_LETTERS`] to [`TYPO_MAX_LETTERS`] of them. A run that
+/// holds a digit is left out, because one digit off is another number and not
+/// a mistake, and so is one that holds CJK, which is not written in words.
 #[must_use]
-pub fn typo_words(text: &str) -> BTreeSet<String> {
-    fold(text)
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| of_letters(w, TYPO_MIN_LETTERS..=TYPO_MAX_LETTERS))
-        .map(str::to_owned)
-        .collect()
+pub fn typo_words(text: &str) -> BTreeSet<TypoWord> {
+    let mut words = BTreeSet::new();
+    for run in text.split(|c: char| !c.is_alphanumeric() && !is_combining_mark(c)) {
+        // Folding can part a run, as it does a ligature of several words.
+        for folded in fold(run).split(|c: char| !c.is_alphanumeric()) {
+            if of_letters(folded, TYPO_MIN_LETTERS..=TYPO_MAX_LETTERS) {
+                words.insert(TypoWord {
+                    folded: folded.to_owned(),
+                    // ASCII only: how the index folds the case of any other
+                    // letter is its own, and it does so to the query too.
+                    written: run.to_ascii_lowercase(),
+                });
+            }
+        }
+    }
+    words
 }
 
 /// Whether `word`, folded, may be a mistyped word of [`typo_words`]: made of

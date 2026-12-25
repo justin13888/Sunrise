@@ -15,9 +15,9 @@
 //! index cannot write different text.
 //!
 //! Beside the indexes, `search_terms` counts how many entities hold each word
-//! a typo is looked past in ([`typo_words`]): the vocabulary `engine::search`
-//! corrects a misspelt word to. [`index_doc`] and [`unindex`] move the counts
-//! by the words the entity gained and lost.
+//! a typo is looked past in ([`typo_words`]), in each spelling: the vocabulary
+//! `engine::search` corrects a misspelt word to. [`index_doc`] and [`unindex`]
+//! move the counts by the words the entity gained and lost.
 //!
 //! While a background re-index for a new content language runs
 //! (`engine::search`), every write to a doc it has already copied is also
@@ -33,7 +33,7 @@ use crate::engine::task::read_task;
 use crate::engine::EngineError;
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
-use sunrise_domain::search::{fold, typo_words, SearchKind};
+use sunrise_domain::search::{fold, typo_words, SearchKind, TypoWord};
 use sunrise_domain::{
     decode_note_body, note_body_to_plain_text, Attachment, Block, Context, NoteBody, Place,
     SavedView, Stream, Task,
@@ -207,7 +207,7 @@ fn indexed_text(
 }
 
 /// Every word a typo is looked past in, over one entity's text.
-fn words_of(text: Option<&(String, String, String)>) -> BTreeSet<String> {
+fn words_of(text: Option<&(String, String, String)>) -> BTreeSet<TypoWord> {
     text.map_or_else(BTreeSet::new, |(title, aux, body)| {
         let mut words = typo_words(title);
         words.extend(typo_words(aux));
@@ -221,21 +221,23 @@ fn words_of(text: Option<&(String, String, String)>) -> BTreeSet<String> {
 /// an older layout is empty until the next open writes it.
 fn recount(
     tx: &Transaction<'_>,
-    was: &BTreeSet<String>,
-    now: &BTreeSet<String>,
+    was: &BTreeSet<TypoWord>,
+    now: &BTreeSet<TypoWord>,
 ) -> rusqlite::Result<()> {
-    let mut fewer = tx.prepare("UPDATE search_terms SET docs = docs - 1 WHERE term = ?")?;
-    let mut gone = tx.prepare("DELETE FROM search_terms WHERE term = ? AND docs <= 0")?;
+    let mut fewer =
+        tx.prepare("UPDATE search_terms SET docs = docs - 1 WHERE term = ? AND written = ?")?;
+    let mut gone =
+        tx.prepare("DELETE FROM search_terms WHERE term = ? AND written = ? AND docs <= 0")?;
     for word in was.difference(now) {
-        fewer.execute([word])?;
-        gone.execute([word])?;
+        fewer.execute([&word.folded, &word.written])?;
+        gone.execute([&word.folded, &word.written])?;
     }
     let mut more = tx.prepare(
-        "INSERT INTO search_terms (term, docs) VALUES (?, 1)
-         ON CONFLICT (term) DO UPDATE SET docs = docs + 1",
+        "INSERT INTO search_terms (term, written, docs) VALUES (?, ?, 1)
+         ON CONFLICT (term, written) DO UPDATE SET docs = docs + 1",
     )?;
     for word in now.difference(was) {
-        more.execute([word])?;
+        more.execute([&word.folded, &word.written])?;
     }
     Ok(())
 }
