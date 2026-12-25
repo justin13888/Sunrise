@@ -8,6 +8,7 @@
 //! [`STREAM_BUFFER`] are the two bounds a long-lived stream is held to.
 
 use crate::api::error::{codes, ApiError};
+use crate::api::ratelimit::policy::Budget;
 use crate::api::ratelimit::store::Permit;
 use crate::api::ratelimit::Throttled;
 use crate::api::signed::SignedParts;
@@ -53,6 +54,10 @@ const STREAM_BUFFER: usize = 256;
 /// would park every client released before it: a close code a build cannot
 /// read is not retryable there, by design (`sunrise-sync`'s `closed` arm).
 const DRAINING: &str = "relay is shutting down";
+
+/// The `reason` of the `closed` event a subscriber too slow for the live
+/// fan-out is ended with. Retryable, and resumed from the last frame sent.
+const LAGGED: &str = "stream fell behind; reconnect to resume";
 
 /// One event on the sync stream.
 ///
@@ -152,6 +157,16 @@ pub async fn events(
     SignedParts(caller): SignedParts,
 ) -> Result<Sse<EventStream>, Throttled> {
     let now_ms = state.clock.now_ms();
+    state
+        .limiter
+        .charge(
+            &state,
+            "/api/v1/sync/events",
+            Budget::SyncRequests,
+            &caller,
+            1,
+        )
+        .await?;
     let (id, session) = resolve(&state, &header, &caller, now_ms).await?;
     // A grant checked at subscribe can have been withdrawn or have expired
     // since; the replay below must not serve the owner's backlog through it.
@@ -501,6 +516,13 @@ async fn live_loop(
             () = tx.closed() => return "peer_gone",
 
             Some((i, sid, frame)) = next => {
+                let frame = match frame {
+                    Ok(frame) => frame,
+                    Err(missed) => {
+                        end_lagged(&state, &session, &tx, (sid, missed)).await;
+                        return "lagged";
+                    }
+                };
                 // The session's own batches are not echoed back to it: it
                 // already has them, and applying its own op twice is exactly
                 // what the op-log gate then has to undo.
@@ -717,12 +739,45 @@ async fn grant_recheck(
 /// One live receiver per stream of the session, in the session's order.
 type Receivers = Vec<([u8; 16], tokio::sync::broadcast::Receiver<RelayFrame>)>;
 
+/// End a stream that fell a whole live buffer behind, whose `missed` frames
+/// the hub has dropped.
+///
+/// Carrying on would send the next frame with a position past the lost ones,
+/// so a resume would never ask for them. Ended, the client resumes from the
+/// last frame it was sent, and the durable log replays the rest.
+async fn end_lagged(
+    state: &ServerState,
+    session: &Session,
+    tx: &tokio::sync::mpsc::Sender<Event<SyncEvent>>,
+    (stream_id, missed): ([u8; 16], u64),
+) {
+    state.metrics.incr("sunrise_sync_stream_lagged_total");
+    tracing::warn!(
+        ev = "srv.sync.stream_lagged",
+        err_code = %ErrorCode::SyncNetworkUnavailable,
+        err_kind = "transient",
+        retryable = true,
+        account_h = %crate::logging::account_h(&session.account_id),
+        stream_h = %crate::logging::id_h(&stream_id),
+        n_dropped = missed,
+        "subscriber fell behind the live fan-out; ending the stream so it resumes"
+    );
+    let _ = tx
+        .send(closed(ErrorCode::SyncNetworkUnavailable, LAGGED))
+        .await;
+}
+
+/// What one receiver yielded: a frame, or how many the hub dropped because
+/// this receiver had not read them in time.
+type Received = Result<RelayFrame, u64>;
+
 /// Await the first frame from any subscribed stream, with the stream's index
 /// in the session's set and its id.
 async fn recv_first(
     receivers: &mut [([u8; 16], tokio::sync::broadcast::Receiver<RelayFrame>)],
-) -> Option<(usize, [u8; 16], RelayFrame)> {
+) -> Option<(usize, [u8; 16], Received)> {
     use futures_util::future::{select_all, FutureExt as _};
+    use tokio::sync::broadcast::error::RecvError;
     if receivers.is_empty() {
         // Nothing to receive on: park forever rather than spinning, and let the
         // other `select!` arms drive the session.
@@ -734,7 +789,14 @@ async fn recv_first(
         .enumerate()
         .map(|(i, (sid, rx))| {
             let sid = *sid;
-            async move { rx.recv().await.ok().map(|f| (i, sid, f)) }.boxed()
+            async move {
+                match rx.recv().await {
+                    Ok(frame) => Some((i, sid, Ok(frame))),
+                    Err(RecvError::Lagged(missed)) => Some((i, sid, Err(missed))),
+                    Err(RecvError::Closed) => None,
+                }
+            }
+            .boxed()
         })
         .collect();
     let (out, _, _) = select_all(futures).await;

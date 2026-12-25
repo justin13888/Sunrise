@@ -307,6 +307,8 @@ fn open_composes_each_tenants_ddl_in_dependency_order() {
             "viewer_grants",
             "viewer_grants_by_owner",
             "viewer_grants_by_recipient",
+            // migration 0011 — when `admin backup` last succeeded
+            "last_backup",
         ],
         "the DDL `open` composes, in the order it ran"
     );

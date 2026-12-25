@@ -39,6 +39,7 @@ Run it with `python3 .github/scripts/test_observability_catalog_gate.py`.
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import subprocess
@@ -53,6 +54,9 @@ VIOLATION = 1
 COULD_NOT_RUN = 2
 
 DOC = "docs/06-server/observability.md"
+CATALOGUE = "docs/06-server/metrics.md"
+ALERTS = "deploy/helm/sunrise-server/files/alerts.yaml"
+DASHBOARD = "deploy/helm/sunrise-server/files/dashboard.json"
 SOURCE_DIR = "src"
 
 EVENT_MARKER = (
@@ -77,6 +81,32 @@ pub fn start() {
 '''
 
 
+ROW_A = "| `sunrise_a_total` | counter | `scope` | current | A. |"
+ROW_B = "| `sunrise_b_total` | counter | — | current | B. |"
+
+
+def catalogue(*rows: str, alerts: str = "`SunriseA`") -> str:
+    """A `metrics.md` in the shape the real one has."""
+    return (
+        "# Metrics\n\n## Label allowlist\n\n| Label | Values | Bound |\n|---|---|---|\n"
+        "| `scope` | `ip`, `device` | 2 |\n| `status` | three digits | 15 |\n\n"
+        "## Catalogue\n\n| Metric | Type | Labels | Status | Meaning |\n|---|---|---|---|---|\n"
+        + "\n".join(rows)
+        + f"\n\n## Alerts\n\n- {alerts}\n"
+    )
+
+
+def rules(query: str = 'rate(sunrise_a_total{scope=~"ip|device"}[5m]) > 0') -> str:
+    return (
+        "groups:\n  - name: a\n    rules:\n      - alert: SunriseA\n        expr: >-\n"
+        f"          {query}\n        for: 5m\n        annotations:\n          summary: sunrise_not_a_query\n"
+    )
+
+
+def board(query: str = "sum(rate(sunrise_b_total[5m]))") -> str:
+    return json.dumps({"title": "Board", "panels": [{"title": "Panel", "targets": [{"expr": query}]}]})
+
+
 class GateCase(unittest.TestCase):
     """One temp repository per test, holding one document and one source tree."""
 
@@ -91,6 +121,9 @@ class GateCase(unittest.TestCase):
         self._git("config", "user.email", "gate@example.invalid")
         self._git("config", "user.name", "Gate")
         self.write(f"{SOURCE_DIR}/lib.rs", SOURCE)
+        self.write(CATALOGUE, catalogue(ROW_A, ROW_B))
+        self.write(ALERTS, rules())
+        self.write(DASHBOARD, board())
         self._git("commit", "-qm", "fixture")
         self.head = subprocess.run(
             ["git", "-C", str(self.repo), "rev-parse", "HEAD"],
@@ -416,6 +449,95 @@ class CouldNotRun(GateCase):
             COULD_NOT_RUN,
             f"cannot read {DOC}",
         )
+
+
+class Catalogue(GateCase):
+    """`metrics.md` against the source, and the shipped queries against it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.document()
+
+    def refused(self, *phrases: str) -> None:
+        done = self.run_gate()
+        self.assertEqual(done.returncode, VIOLATION, done.stdout + done.stderr)
+        for phrase in phrases:
+            self.assertIn(phrase, done.stdout)
+
+    def test_the_fixture_is_clean(self) -> None:
+        done = self.run_gate()
+        self.assertEqual(done.returncode, CLEAN, done.stdout + done.stderr)
+        self.assertIn("1 alert and 1 panel queries", done.stdout)
+
+    def test_an_emitted_name_missing_from_the_catalogue(self) -> None:
+        self.write(CATALOGUE, catalogue(ROW_A))
+        self.refused("`sunrise_b_total` is in the source and not in the catalogue")
+
+    def test_a_catalogued_name_nothing_emits(self) -> None:
+        self.write(CATALOGUE, catalogue(ROW_A, ROW_B, ROW_B.replace("_b_", "_gone_")))
+        self.refused("`sunrise_gone_total` is catalogued as current and is not in the source")
+
+    def test_a_target_the_source_already_emits(self) -> None:
+        self.write(CATALOGUE, catalogue(ROW_A, ROW_B.replace("current", "target")))
+        self.refused("catalogued as a target, and the source emits it")
+
+    def test_a_target_not_built_yet_is_fine(self) -> None:
+        row = ROW_B.replace("_b_", "_later_").replace("current", "target")
+        self.write(CATALOGUE, catalogue(ROW_A, ROW_B, row))
+        self.assertEqual(self.run_gate().returncode, CLEAN)
+
+    def test_a_process_metric_is_held_too(self) -> None:
+        self.write(f"{SOURCE_DIR}/process.rs", 'fn p() { gauge("process_open_fds"); }')
+        self.refused("`process_open_fds` is in the source and not in the catalogue")
+        row = "| `process_*` | standard | — | current | The collector: `process_open_fds`. |"
+        self.write(CATALOGUE, catalogue(ROW_A, ROW_B, row))
+        self.assertEqual(self.run_gate().returncode, CLEAN)
+
+    def test_a_shortened_name(self) -> None:
+        self.write(CATALOGUE, catalogue(ROW_A, ROW_B.replace("`sunrise_b_total`", "`sunrise_b_total`, `_c_total`")))
+        self.refused("`_c_total` is not a whole metric name")
+
+    def test_an_alert_on_a_metric_that_does_not_exist(self) -> None:
+        self.write(ALERTS, rules("sunrise_typo_total > 0"))
+        self.refused("alerts.yaml: SunriseA: `sunrise_typo_total` is not in the catalogue")
+
+    def test_a_panel_on_a_metric_that_does_not_exist(self) -> None:
+        self.write(DASHBOARD, board("sunrise_typo_total"))
+        self.refused("dashboard.json: Panel: `sunrise_typo_total` is not in the catalogue")
+
+    def test_a_label_the_metric_does_not_have(self) -> None:
+        self.write(ALERTS, rules('sunrise_b_total{scope="ip"} > 0'))
+        self.refused("`sunrise_b_total` has no label `scope`")
+
+    def test_grouping_by_a_label_no_metric_has(self) -> None:
+        self.write(ALERTS, rules("sum by (job, tenant) (sunrise_a_total) > 0"))
+        self.refused("the label `tenant` it groups by")
+
+    def test_a_value_a_closed_label_never_takes(self) -> None:
+        self.write(ALERTS, rules('sunrise_a_total{scope=~"device|user"} > 0'))
+        self.refused("`scope` is never `user`")
+
+    def test_a_histogram_is_read_by_its_series(self) -> None:
+        self.write(f"{SOURCE_DIR}/h.rs", 'fn h() { observe("sunrise_h_seconds"); }')
+        self.document(metric_count="3", metric_names="sunrise_a_total\nsunrise_b_total\nsunrise_h_seconds")
+        row = "| `sunrise_h_seconds` | histogram (latency buckets) | — | current | H. |"
+        self.write(CATALOGUE, catalogue(ROW_A, ROW_B, row))
+        self.write(DASHBOARD, board("sum by (le) (rate(sunrise_h_seconds_bucket[5m]))"))
+        self.assertEqual(self.run_gate().returncode, CLEAN)
+        self.write(DASHBOARD, board("rate(sunrise_h_seconds[5m])"))
+        self.refused("`sunrise_h_seconds` is no series of a histogram")
+
+    def test_an_alert_the_catalogue_does_not_list(self) -> None:
+        self.write(CATALOGUE, catalogue(ROW_A, ROW_B, alerts="`SunriseOther`"))
+        self.refused("the alert `SunriseA` is in", "the alert `SunriseOther` is in")
+
+    def test_a_missing_dashboard(self) -> None:
+        (self.repo / DASHBOARD).unlink()
+        self.refused("cannot be read")
+
+    def test_rules_with_no_query(self) -> None:
+        self.write(ALERTS, "groups: []\n")
+        self.refused("no query was found, so none was checked")
 
 
 if __name__ == "__main__":

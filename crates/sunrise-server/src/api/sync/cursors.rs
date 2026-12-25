@@ -8,6 +8,8 @@
 
 use crate::api::error::ApiError;
 use crate::api::ids::parse_hex16;
+use crate::api::ratelimit::policy::Budget;
+use crate::api::ratelimit::Throttled;
 use crate::api::signed::Signed;
 use crate::state::ServerState;
 use kynos::di::inject::Inject;
@@ -80,8 +82,18 @@ pub async fn subscribe(
         caller,
         value: body,
     }: Signed<SubscribeRequest>,
-) -> Result<kynos::response::status::NoContent, ApiError> {
+) -> Result<kynos::response::status::NoContent, Throttled> {
     let now_ms = state.clock.now_ms();
+    state
+        .limiter
+        .charge(
+            &state,
+            "/api/v1/sync/subscribe",
+            Budget::SyncRequests,
+            &caller,
+            1,
+        )
+        .await?;
     let (id, session) = resolve(&state, &header, &caller, now_ms).await?;
 
     let mut streams = Vec::with_capacity(body.streams.len());
@@ -136,7 +148,8 @@ pub async fn subscribe(
     }) {
         return Err(ApiError::validation(
             "a stream read through a grant may appear only once in the set",
-        ));
+        )
+        .into());
     }
     // The cursors are also this device's acknowledgement of what it has
     // applied, which is what a blob tombstone's quorum is computed from
@@ -159,7 +172,8 @@ pub async fn subscribe(
         state
             .store
             .record_cursors(&device.device_id, &declared, now_ms)
-            .await?;
+            .await
+            .map_err(ApiError::from)?;
     }
     tracing::debug!(
         ev = "srv.sync.subscribe",
@@ -173,7 +187,8 @@ pub async fn subscribe(
             s.shared = shared;
             s.subscribe_unserved = true;
         })
-        .await?;
+        .await
+        .map_err(ApiError::from)?;
 
     Ok(kynos::response::status::NoContent)
 }

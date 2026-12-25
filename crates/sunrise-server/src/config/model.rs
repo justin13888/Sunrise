@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use super::ConfigError;
 use crate::store::{DbKey, StoreError};
 
 /// Server configuration. Read from `sunrise.toml` (production) or built
@@ -132,17 +133,37 @@ pub struct ServerConfig {
     /// every stop would report work cut and exit 1.
     #[serde(default = "default_shutdown_grace_secs")]
     pub shutdown_grace_secs: u64,
-    /// The reverse proxies whose `X-Forwarded-For` may be believed, as
-    /// addresses or CIDR networks. RFC 7239 `Forwarded` is never read.
+    /// How many reverse proxies stand between a client and this server, each
+    /// adding the address it saw to `X-Forwarded-For`. RFC 7239 `Forwarded`
+    /// is never read.
     ///
-    /// Empty — the default — believes nobody: the socket peer is the client,
-    /// and every forwarding header is ignored, because a client can write
-    /// those headers itself. With proxies listed, the client is the right-most
-    /// address in the chain that is not one of them. The per-address rate
-    /// limits key on that client, so behind a proxy this list is what keeps
-    /// every user from sharing the proxy's one bucket.
+    /// `0` — the default — believes nobody: the socket peer is the client, and
+    /// every forwarding header is ignored, because a client can write those
+    /// headers itself. With `n` proxies the client is the `n`-th address from
+    /// the right, the one the outermost proxy wrote, whatever a client put to
+    /// the left of it. A count rather than a list of proxy addresses, because
+    /// a list is a set of peers to believe and a client may be one of them: a
+    /// pod or a VPN peer inside a trusted `10.0.0.0/8` was read as one more
+    /// proxy, and so chose its own address.
+    ///
+    /// The per-address rate limits key on that client, so behind a proxy this
+    /// is what keeps every user from sharing the proxy's one bucket. A count
+    /// is only as good as the network under it: whoever can reach this
+    /// listener without passing the proxies can write the header themselves.
     #[serde(default)]
-    pub trusted_proxies: Vec<String>,
+    pub trusted_proxy_hops: u8,
+    /// The address of a second listener for the operator: `GET /ready` and
+    /// `GET /metrics`, and nothing else. `[server] operator_listen`, such as
+    /// `"127.0.0.1:9464"` behind a proxy on the same host, or
+    /// `"0.0.0.0:9464"` for a Kubernetes pod whose kubelet and Prometheus
+    /// reach it on the pod IP. Unset, there is no such listener and readiness
+    /// is not served at all: the main listener is public, whether it binds a
+    /// routable address or sits on loopback behind a proxy.
+    ///
+    /// It carries no authentication, so only the operator may reach it, which
+    /// is the network's job. It must not be the main listener's address.
+    #[serde(default)]
+    pub operator_listen: Option<String>,
     /// The `[limits]` table: every rate limit the relay enforces.
     #[serde(default)]
     pub limits: super::limits::LimitsConfig,
@@ -150,11 +171,9 @@ pub struct ServerConfig {
     /// no push at all; see `docs/06-server/push-notifications.md`.
     #[serde(default)]
     pub push: super::push::PushConfig,
-    /// The `[observability]` table: OpenTelemetry trace export and the
-    /// dedicated `/metrics` listener. Absent — the default — exports nothing,
-    /// starts no exporter and opens no second listener; see
-    /// `docs/06-server/observability.md` §Tracing and
-    /// `docs/06-server/metrics.md`.
+    /// The `[observability]` table: OpenTelemetry trace export. Absent — the
+    /// default — exports nothing and starts no exporter; see
+    /// `docs/06-server/observability.md` §Tracing.
     #[serde(default)]
     pub observability: Option<super::observability::ObservabilityConfig>,
     /// Days between `DELETE /api/v1/accounts/me` and the maintenance pass
@@ -247,96 +266,6 @@ const fn default_recovery_max_auth_age_secs() -> u64 {
     300
 }
 
-/// Why a [`ServerConfig`] was rejected at startup.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum ConfigError {
-    /// `NullVerifier` maps every caller to one identity, so exposing it off
-    /// loopback publishes one shared vault namespace to the network.
-    #[error(
-        "refusing to bind {bind}: the single-tenant self-host verifier is in use, which maps \
-         every caller to the same account. Bind to loopback, or configure an OIDC issuer."
-    )]
-    SingleTenantOffLoopback {
-        /// The offending bind address.
-        bind: String,
-    },
-    /// A CORS entry that is not a usable origin.
-    #[error(
-        "allowed_origins entry {0:?} is not a scheme-qualified origin (e.g. https://app.example)"
-    )]
-    BadOrigin(String),
-    /// Nonsensical body cap.
-    #[error("max_body_bytes must be greater than zero")]
-    ZeroBodyLimit,
-    /// A drain deadline no drain can meet.
-    #[error(
-        "shutdown_grace_secs is zero: a drain of no length is always reported as timed out, so \
-         every stop would log result = \"timed_out\" and exit 1 even with nothing in flight"
-    )]
-    ZeroShutdownGrace,
-    /// An OIDC issuer without the client id that tokens must be audienced to.
-    #[error(
-        "oidc_issuer is set but oidc_client_id is not: without it there is no `aud` to check, \
-         and any token the issuer minted for any relying party would be accepted here"
-    )]
-    MissingClientId,
-    /// An issuer URL we will not fetch metadata from.
-    #[error(
-        "oidc_issuer {0:?} must be an https:// URL: a JWKS fetched over plaintext is a JWKS an \
-         on-path attacker can replace"
-    )]
-    InsecureIssuer(String),
-    /// A step-up window no authentication can ever satisfy.
-    #[error(
-        "recovery_max_auth_age_secs is zero: no `auth_time` can be inside a window of no width, \
-         so GET /api/v1/accounts/me/recovery_blob would refuse every caller forever"
-    )]
-    ZeroRecoveryAuthAge,
-    /// Device signatures demanded with no way to tell devices apart.
-    #[error(
-        "require_device_sig is set while the single-tenant self-host verifier is in use: every \
-         caller maps to one account, so a device signature binds nothing"
-    )]
-    DeviceSigWithoutOidc,
-    /// A rate limit of zero, which refuses everything it covers.
-    #[error(
-        "[limits] {0} is zero, which refuses every request it covers; raise it, or set \
-         `enabled = false` to turn the limits off"
-    )]
-    ZeroLimit(&'static str),
-    /// A `trusted_proxies` entry that is not an address or a CIDR network.
-    #[error(
-        "trusted_proxies entry {0:?} is not an IP address or CIDR network (e.g. 10.0.0.0/8); \
-         hostnames are not resolved, because a proxy's address is what the socket reports"
-    )]
-    BadTrustedProxy(String),
-    /// A `[push.apns]` key that cannot be what Apple issued.
-    #[error(
-        "[push.apns] {0} is not a 10-character Apple identifier (uppercase letters and digits), \
-         so every token minted with it would be refused by APNs"
-    )]
-    BadApnsId(&'static str),
-    /// An empty `[push.apns] topic`.
-    #[error("[push.apns] topic is empty; it must be the app's bundle id")]
-    EmptyApnsTopic,
-    /// A `[storage]` maintenance setting of zero that would destroy live work
-    /// or spin.
-    #[error(
-        "[storage] {0} is zero: a pending-upload TTL of zero sweeps uploads still in flight, \
-         and a maintenance interval of zero runs the pass in a busy loop"
-    )]
-    ZeroMaintenance(&'static str),
-    /// An `[observability]` table the exporter cannot be built from.
-    #[error(transparent)]
-    Observability(#[from] super::observability::ObservabilityError),
-    /// A `[storage]` backend that cannot be opened as written.
-    #[error(transparent)]
-    Backend(#[from] super::storage::BackendError),
-    /// A `[blobs]` backend that cannot be opened as written.
-    #[error(transparent)]
-    Blobs(#[from] super::blobs::BlobsConfigError),
-}
-
 impl ServerConfig {
     /// Validate before serving.
     ///
@@ -381,12 +310,13 @@ impl ServerConfig {
         if self.recovery_max_auth_age_secs == 0 {
             return Err(ConfigError::ZeroRecoveryAuthAge);
         }
-        if let Some(bad) = self
-            .trusted_proxies
-            .iter()
-            .find(|entry| super::limits::parse_cidr(entry).is_none())
-        {
-            return Err(ConfigError::BadTrustedProxy(bad.clone()));
+        if let Some(operator_listen) = &self.operator_listen {
+            if same_address(operator_listen, &self.bind) {
+                return Err(ConfigError::OperatorListenIsListen {
+                    operator_listen: operator_listen.clone(),
+                    listen: self.bind.clone(),
+                });
+            }
         }
         // Checked even with the limits off, so turning them back on cannot
         // be what reveals a value that never worked.
@@ -415,7 +345,7 @@ impl ServerConfig {
             }
         }
         if let Some(obs) = &self.observability {
-            obs.validate(&self.bind)?;
+            obs.validate()?;
         }
         self.validate_backend()?;
         self.blobs.validate()?;
@@ -435,19 +365,6 @@ impl ServerConfig {
         // no shared blob mount beside it.
         let has_blob_root = self.resolved_blob_root().is_some() || self.blobs.is_object_store();
         self.backend.validate(self.sqlite_encrypt, has_blob_root)
-    }
-
-    /// [`ServerConfig::trusted_proxies`] as the networks the router trusts.
-    ///
-    /// Entries that do not parse are skipped: [`ServerConfig::validate`]
-    /// refuses them before a server starts, so only a config that skipped
-    /// validation — a test — can reach this with one.
-    #[must_use]
-    pub fn trusted_proxy_networks(&self) -> Vec<kynos::http::forwarded::Network> {
-        self.trusted_proxies
-            .iter()
-            .filter_map(|entry| super::limits::parse_cidr(entry))
-            .collect()
     }
 
     /// The maintenance pass's deadlines, in milliseconds.
@@ -516,6 +433,30 @@ pub struct Retention {
     pub device_active_window_ms: u64,
 }
 
+/// Whether two listener addresses name the same socket, so the second bind
+/// would fail or land on the first one's port.
+///
+/// The same text is the same address. Two that parse as socket addresses
+/// are the same where their ports match (a port of `0` is the kernel's choice
+/// and never collides) and their hosts match or either is the unspecified
+/// address, which already holds the port on every interface.
+fn same_address(a: &str, b: &str) -> bool {
+    if a.trim().eq_ignore_ascii_case(b.trim()) {
+        return true;
+    }
+    match (
+        a.trim().parse::<std::net::SocketAddr>(),
+        b.trim().parse::<std::net::SocketAddr>(),
+    ) {
+        (Ok(a), Ok(b)) => {
+            a.port() != 0
+                && a.port() == b.port()
+                && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
+        }
+        _ => false,
+    }
+}
+
 /// Whether `bind` keeps the listener on the local host only.
 pub(crate) fn binds_loopback(bind: &str) -> bool {
     let host = bind.rsplit_once(':').map_or(bind, |(h, _)| h);
@@ -558,7 +499,8 @@ impl Default for ServerConfig {
             allowed_origins: Vec::new(),
             max_body_bytes: default_max_body_bytes(),
             shutdown_grace_secs: default_shutdown_grace_secs(),
-            trusted_proxies: Vec::new(),
+            trusted_proxy_hops: 0,
+            operator_listen: None,
             limits: super::limits::LimitsConfig::default(),
             push: super::push::PushConfig::default(),
             observability: None,
@@ -754,21 +696,33 @@ mod tests {
         );
     }
 
-    /// A proxy entry is an address or a network. A hostname would have to be
-    /// resolved, and the address the socket reports is the only one that
-    /// means anything here.
+    /// The main listener is `127.0.0.1:8443` by default; every spelling of
+    /// that socket is refused, and any other port is not.
     #[test]
-    fn trusted_proxies_must_be_addresses_or_networks() {
-        let mut c = cfg("127.0.0.1:8443");
-        c.trusted_proxies = vec!["127.0.0.1".into(), "10.0.0.0/8".into()];
-        assert!(c.validate(true).is_ok());
-        assert_eq!(c.trusted_proxy_networks().len(), 2);
-
-        c.trusted_proxies.push("proxy.internal".into());
-        assert_eq!(
-            c.validate(true),
-            Err(ConfigError::BadTrustedProxy("proxy.internal".into()))
-        );
+    fn an_operator_listener_on_the_main_address_is_refused() {
+        let with = |bind: &str, operator: &str| {
+            let mut c = cfg(bind);
+            c.operator_listen = Some(operator.into());
+            c.validate(false)
+        };
+        for same in ["127.0.0.1:8443", " 127.0.0.1:8443", "0.0.0.0:8443"] {
+            assert_eq!(
+                with("127.0.0.1:8443", same),
+                Err(ConfigError::OperatorListenIsListen {
+                    operator_listen: same.into(),
+                    listen: "127.0.0.1:8443".into(),
+                }),
+                "{same:?}"
+            );
+        }
+        for other in ["127.0.0.1:9464", "127.0.0.2:9464", "127.0.0.1:0"] {
+            assert_eq!(with("127.0.0.1:8443", other), Ok(()), "{other:?}");
+        }
+        // The main listener on every interface holds its port everywhere.
+        assert!(with("0.0.0.0:8443", "10.0.0.5:8443").is_err());
+        assert_eq!(with("0.0.0.0:8443", "0.0.0.0:9464"), Ok(()));
+        // Hostnames are compared as written.
+        assert!(with("localhost:8443", "LOCALHOST:8443").is_err());
     }
 
     /// The safe default is to believe no forwarding header and to enforce
@@ -776,7 +730,7 @@ mod tests {
     #[test]
     fn by_default_no_proxy_is_trusted_and_the_limits_are_on() {
         let d = ServerConfig::default();
-        assert!(d.trusted_proxies.is_empty());
+        assert_eq!(d.trusted_proxy_hops, 0);
         assert!(d.limits.enabled);
     }
 
