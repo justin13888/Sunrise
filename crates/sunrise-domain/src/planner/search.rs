@@ -311,7 +311,7 @@ impl Search<'_, '_> {
                     any = true;
                     seq += 1;
                     let (s, e) = (c, c + dur);
-                    if overlaps_any(&busy, s - gap, e + gap) {
+                    if overlaps_any(&busy, s - gap, e + gap) || !world.reads_back(i, s, e) {
                         continue;
                     }
                     if blocks_at(world, i, s) {
@@ -411,7 +411,10 @@ pub(crate) fn auto_place(
         let mut found = None;
         while c + dur <= hi {
             let (s, e) = (c, c + dur);
-            if !overlaps_any(&busy, s - world.gap, e + world.gap) && !blocks_at(world, i, s) {
+            if !overlaps_any(&busy, s - world.gap, e + world.gap)
+                && world.reads_back(i, s, e)
+                && !blocks_at(world, i, s)
+            {
                 found = Some((s, e));
                 break;
             }

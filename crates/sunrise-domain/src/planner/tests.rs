@@ -2,6 +2,7 @@ use super::*;
 use crate::constraint::{ConstraintSeverity, TimeOfDayRange};
 use jiff::civil::{date, time, DateTime};
 
+mod clock_changes;
 mod constraints;
 mod occurrences;
 mod properties;

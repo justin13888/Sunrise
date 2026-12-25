@@ -16,6 +16,7 @@
 //! stays inside its own planner day's plannable window; one with no room
 //! there is unscheduled onto that day rather than spilled into another.
 
+mod civil;
 mod encode;
 mod rules;
 mod search;
@@ -32,6 +33,7 @@ use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_id::{EntityKind, EntityRef};
 
+pub use civil::shift_with;
 pub use encode::plan_base;
 pub use rules::{PlanRule, PlanSeverity};
 use world::{Class, Pos, World};
@@ -163,6 +165,16 @@ impl PlanIntent {
             Self::MoveBlock { occurrence, .. } | Self::ResizeBlock { occurrence, .. } => {
                 occurrence.as_ref()
             }
+            _ => None,
+        }
+    }
+
+    /// The edge a block gesture drags, or `None` for one that moves the whole
+    /// item.
+    #[must_use]
+    pub const fn edge(&self) -> Option<Edge> {
+        match self {
+            Self::ResizeBlock { edge, .. } => Some(*edge),
             _ => None,
         }
     }
@@ -499,7 +511,7 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
                         i,
                         PlanPosition::Slot {
                             start: t.clone(),
-                            end: retime(t, e, &inputs.zone),
+                            end: civil::end_at(t, e, &inputs.zone).0,
                         },
                     );
                 }
@@ -510,18 +522,22 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
             }
         }
         PlanIntent::MoveBlock {
-            block, to_start, ..
+            block,
+            occurrence,
+            to_start,
         } => {
             let i = world.subject_index(*block)?;
             let s = resolve(to_start, &inputs.zone)?;
-            let e = s + world.items[i].dur;
-            after[i] = Pos::Slot(s, e);
-            let end_kind = world.items[i].end_kind.clone().unwrap_or(to_start.clone());
+            let (end, e) = world.moved_end(i, to_start, s, occurrence.as_ref());
+            if e <= s {
+                invalid_subject = Some(i);
+            }
+            after[i] = Pos::Slot(s, e.max(s));
             out_after.insert(
                 i,
                 PlanPosition::Slot {
                     start: to_start.clone(),
-                    end: retime(&end_kind, e, &inputs.zone),
+                    end,
                 },
             );
         }
@@ -710,20 +726,4 @@ fn resolve(t: &SunriseTime, zone: &TimeZone) -> Result<i64, PlanIntentError> {
 
 pub(crate) fn to_ts(s: i64) -> Timestamp {
     Timestamp::from_second(s).unwrap_or(Timestamp::MAX)
-}
-
-/// `at`, epoch seconds, written in the kind `template` is: an instant stays
-/// an instant, a zoned time keeps its zone, and a floating time stays
-/// floating in the reader's zone `zone`.
-#[must_use]
-pub fn retime(template: &SunriseTime, at: i64, zone: &TimeZone) -> SunriseTime {
-    let ts = to_ts(at);
-    match template {
-        SunriseTime::Zoned { tz, .. } => {
-            let z = TimeZone::get(tz).unwrap_or_else(|_| zone.clone());
-            SunriseTime::zoned(ts.to_zoned(z).datetime(), tz.clone())
-        }
-        SunriseTime::Floating { .. } => SunriseTime::floating(ts.to_zoned(zone.clone()).datetime()),
-        _ => SunriseTime::instant(ts),
-    }
 }
