@@ -39,37 +39,39 @@ fn attr(span: &SpanData, key: &str) -> Option<String> {
 /// server failing.
 #[tokio::test]
 async fn a_server_error_fails_the_root_and_a_refusal_does_not() {
-    let dir = tempfile::tempdir().unwrap();
-    // A blob root under a regular file cannot be created, so the deep probe
-    // answers 503 whoever runs the test.
-    let file = dir.path().join("not-a-dir");
-    std::fs::write(&file, b"").unwrap();
     let (telemetry, exporter) = recording(1.0);
+    let kept = telemetry.clone();
     let client = Client::from_state(
-        ServerState::new(ServerConfig {
-            blob_root: Some(file.join("blobs")),
-            ..ServerConfig::default()
-        })
-        .with_telemetry(telemetry),
+        ServerState::new(ServerConfig::default())
+            .with_metadata_store(Arc::new(crate::store::conformance::Unreachable::default()))
+            .with_telemetry(telemetry),
     );
 
-    let res = client
-        .send(Method::GET, "/api/v1/health?deep=1", None)
-        .await;
+    let res = client.send(Method::GET, "/api/v1/devices", None).await;
     res.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     let spans = finished(&exporter);
-    let root = only(&spans, "GET /api/v1/health");
+    let root = only(&spans, "GET /api/v1/devices");
     assert_eq!(attr(root, "status").as_deref(), Some("503"));
     assert_eq!(root.status, Status::error("server error"));
 
     exporter.reset();
-    let res = client
-        .send(Method::GET, "/api/v1/health?deep=yes", None)
+    let refused =
+        Client::from_state(ServerState::new(ServerConfig::default()).with_telemetry(kept));
+    let res = refused
+        .send(
+            Method::POST,
+            "/api/v1/devices",
+            Some(&serde_json::json!({})),
+        )
         .await;
-    res.assert_status(StatusCode::BAD_REQUEST);
+    assert!(res.status.is_client_error(), "{}", res.status);
     let spans = finished(&exporter);
-    let root = only(&spans, "GET /api/v1/health");
-    assert_eq!(attr(root, "status").as_deref(), Some("400"));
+    let root = only(&spans, "POST /api/v1/devices");
+    assert_eq!(
+        attr(root, "status").as_deref(),
+        Some(res.status.as_str()),
+        "the refusal's own status is recorded"
+    );
     assert_eq!(root.status, Status::Unset);
 }
 

@@ -77,11 +77,9 @@ spec:
             - name: http
               containerPort: 8443
               protocol: TCP
-            {{- if .Values.metrics.enabled }}
-            - name: metrics
-              containerPort: {{ .Values.metrics.port }}
+            - name: operator
+              containerPort: {{ .Values.operator.port }}
               protocol: TCP
-            {{- end }}
           # Liveness until the first answer: migrations, and the one-way
           # encryption of an existing database, run before the listener
           # opens. Up to 5 minutes.
@@ -103,8 +101,8 @@ spec:
           # the check fails on its own; 10 s covers both.
           readinessProbe:
             httpGet:
-              path: /api/v1/health?deep=1
-              port: http
+              path: /ready
+              port: operator
             periodSeconds: 10
             timeoutSeconds: 10
             failureThreshold: 3

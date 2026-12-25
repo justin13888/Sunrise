@@ -12,8 +12,8 @@ spec:
   type: ClusterIP
   selector:
     {{- include "sunrise-server.selectorLabels" . | nindent 4 }}
-  # The API port only. The metrics port is a Service of its own, so no
-  # HTTPRoute that names this one can reach `/metrics`.
+  # The API port only. The operator port is a Service of its own, so no
+  # HTTPRoute that names this one can reach readiness or `/metrics`.
   ports:
     - name: http
       port: {{ .Values.service.port }}
@@ -35,7 +35,7 @@ spec:
     {{- include "sunrise-server.selectorLabels" . | nindent 4 }}
   ports:
     - name: metrics
-      port: {{ .Values.metrics.port }}
-      targetPort: metrics
+      port: {{ .Values.operator.port }}
+      targetPort: operator
       protocol: TCP
 {{- end }}

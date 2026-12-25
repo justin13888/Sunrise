@@ -16,20 +16,20 @@
 //!   handlers through [`Limiter`], and refused with the same [`RateLimited`].
 //!
 //! A refusal is always `429` with `Retry-After` and code `RATE_LIMITED`, and it
-//! increments `sunrise_ratelimit_rejected_total{endpoint,scope}`. The `429` is
+//! increments `sunrise_ratelimit_rejected_total{endpoint,scope,reason}`. The `429` is
 //! in the description of every operation, because [`Admission`] covers every
 //! operation and its refusal type describes itself.
 //!
 //! # Whose address
 //!
-//! The client address is kynos's [`Forwarded`] resolution under the router's
-//! trusted-proxy list (`[server] trusted_proxies`). With the list empty — the
-//! default — it is the socket peer and every forwarding header is ignored;
-//! with proxies listed, it is the right-most address `X-Forwarded-For` gives
-//! that is not one of them. RFC 7239 `Forwarded` is never read.
+//! [`client_address`] resolves it under `[server] trusted_proxy_hops`. At zero,
+//! the default, it is the socket peer and every forwarding header is ignored;
+//! behind `n` proxies it is the `n`-th entry from the right in
+//! `X-Forwarded-For`, the one the outermost proxy wrote.
 
 pub mod bucket;
 pub mod policy;
+pub mod runs;
 pub mod store;
 
 #[cfg(test)]
@@ -37,11 +37,11 @@ mod budget_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::api::client_address;
 use crate::api::error::{codes, ApiError};
 use crate::api::signed::Caller;
 use crate::state::ServerState;
 use bucket::Outcome;
-use kynos::http::forwarded::Forwarded;
 use kynos::http::{HeaderValue, Request, StatusCode};
 use kynos::middleware::{Continued, Interceptor, Next};
 use kynos::openapi::model::schema::types::SchemaType;
@@ -49,6 +49,7 @@ use kynos::openapi::{Header, RefOr, Schema};
 use kynos::response::{IntoResponse, Responses, ShortCircuit};
 use kynos::schema::registry::Registry;
 use policy::{address_key, address_net, failed_auth_quota, route_group, Budget, UNLISTED};
+use runs::Runs;
 use std::net::IpAddr;
 use std::sync::Arc;
 use store::{Gate, LimiterStore, MemoryStore, Permit, UploadLedger};
@@ -63,6 +64,8 @@ pub enum Scope {
     Account,
     /// A device.
     Device,
+    /// The relay as a whole: a table that is full whoever asks.
+    Relay,
 }
 
 impl Scope {
@@ -73,6 +76,7 @@ impl Scope {
             Self::Ip => "ip",
             Self::Account => "account",
             Self::Device => "device",
+            Self::Relay => "relay",
         }
     }
 }
@@ -85,6 +89,7 @@ pub struct Limiter {
     store: Arc<dyn LimiterStore>,
     streams: Gate,
     uploads: UploadLedger,
+    runs: Arc<Runs>,
 }
 
 impl Default for Limiter {
@@ -94,8 +99,11 @@ impl Default for Limiter {
 }
 
 /// A refusal's subject, for the log line.
-enum Who<'a> {
+#[derive(Debug, Clone, Copy)]
+pub enum Who<'a> {
+    /// A client address, logged as its network.
     Address(Option<IpAddr>),
+    /// An authenticated caller, logged as its account's hash.
     Caller(&'a Caller),
 }
 
@@ -107,6 +115,7 @@ impl Limiter {
             store,
             streams: Gate::new(),
             uploads: UploadLedger::new(),
+            runs: Arc::default(),
         }
     }
 
@@ -141,6 +150,7 @@ impl Limiter {
             .store
             .take(&key, budget.quota(limits), cost, state.clock.now_ms())
             .await;
+        count_unenforced(state, outcome);
         if outcome.allowed {
             return Ok(());
         }
@@ -173,21 +183,15 @@ impl Limiter {
         let key = format!("{}:{subject}", scope.as_str());
         match self.streams.acquire(&key, limits.streams) {
             Some(permit) => Ok(Some(permit)),
-            None => Err(refuse(
+            None => Err(refuse_with(
                 state,
                 endpoint,
-                scope,
-                "streams",
-                &Who::Caller(caller),
+                (scope, "streams"),
+                Who::Caller(caller),
                 // A slot frees the moment another stream ends, which nothing
                 // here can predict; the keep-alive interval is how long a
                 // client that left uncleanly takes to be noticed.
-                Outcome {
-                    allowed: false,
-                    retry_after_ms: crate::api::sync::KEEP_ALIVE_SECS * 1_000,
-                    remaining: 0,
-                    first_refusal: true,
-                },
+                crate::api::sync::KEEP_ALIVE_SECS * 1_000,
             )),
         }
     }
@@ -213,18 +217,12 @@ impl Limiter {
         self.uploads
             .open(account, upload, limits.open_uploads, now_ms)
             .map_err(|wait_ms| {
-                refuse(
+                refuse_with(
                     state,
                     endpoint,
-                    Scope::Account,
-                    "open_uploads",
-                    &Who::Caller(caller),
-                    Outcome {
-                        allowed: false,
-                        retry_after_ms: wait_ms,
-                        remaining: 0,
-                        first_refusal: true,
-                    },
+                    (Scope::Account, "open_uploads"),
+                    Who::Caller(caller),
+                    wait_ms,
                 )
             })
     }
@@ -251,6 +249,46 @@ impl Limiter {
     }
 }
 
+/// The refusal for a limit something other than a bucket keeps, counted and
+/// logged as every other: the stream slots, the open uploads, and the pairing
+/// rendezvous's windows and session table.
+pub fn refuse_with(
+    state: &ServerState,
+    endpoint: &'static str,
+    (scope, reason): (Scope, &'static str),
+    who: Who<'_>,
+    retry_after_ms: u64,
+) -> RateLimited {
+    let subject = match (scope, who) {
+        (Scope::Relay, _) => String::new(),
+        (_, Who::Address(client)) => address_key(client),
+        (Scope::Device, Who::Caller(caller)) => subject_of(caller).1.to_owned(),
+        (_, Who::Caller(caller)) => caller.principal.account.account_id.clone(),
+    };
+    let key = format!("{reason}|{}:{subject}", scope.as_str());
+    let now_ms = state.clock.now_ms();
+    let first = state.limiter.runs.begins(key, retry_after_ms, now_ms);
+    refuse(
+        state,
+        endpoint,
+        scope,
+        reason,
+        &who,
+        Outcome::refused(retry_after_ms, first),
+    )
+}
+
+/// Count an admission the store could not decide. The Postgres store logs the
+/// failure itself, once per call.
+fn count_unenforced(state: &ServerState, outcome: Outcome) {
+    if let Some(why) = outcome.unenforced {
+        state.metrics.incr_with(
+            "sunrise_ratelimit_unenforced_total",
+            &[("reason", why.as_str())],
+        );
+    }
+}
+
 /// The scope and the id a per-device budget is keyed on.
 fn subject_of(caller: &Caller) -> (Scope, &str) {
     caller.device.as_ref().map_or(
@@ -270,7 +308,11 @@ fn refuse(
 ) -> RateLimited {
     state.metrics.incr_with(
         "sunrise_ratelimit_rejected_total",
-        &[("endpoint", endpoint), ("scope", scope.as_str())],
+        &[
+            ("endpoint", endpoint),
+            ("scope", scope.as_str()),
+            ("reason", reason),
+        ],
     );
     let refusal = RateLimited::after_secs(outcome.retry_after_secs());
     // One line per run of refusals, not per request: a flood would otherwise
@@ -335,10 +377,7 @@ impl Interceptor<ServerState> for Admission {
         };
         let endpoint = route.path().to_owned();
         let group = route_group(route.method().as_wire_str(), &endpoint).unwrap_or(UNLISTED);
-        // Through `Forwarded::of`, which reads what the router resolved: the
-        // router no longer stores it as an extension of its own, so a lookup
-        // by type would find nothing and put every client in one bucket.
-        let client = Forwarded::of(&request).and_then(Forwarded::client);
+        let client = client_address::of(&request, state);
         let address = address_key(client);
         let limiter = &state.limiter;
 
@@ -353,6 +392,7 @@ impl Interceptor<ServerState> for Admission {
                     state.clock.now_ms(),
                 )
                 .await;
+            count_unenforced(state, outcome);
             if !outcome.allowed {
                 return Err(refuse(
                     state,
@@ -374,6 +414,7 @@ impl Interceptor<ServerState> for Admission {
                 state.clock.now_ms(),
             )
             .await;
+        count_unenforced(state, outcome);
         if !outcome.allowed {
             return Err(refuse(
                 state,
@@ -391,7 +432,7 @@ impl Interceptor<ServerState> for Admission {
         // not a `401`, so an IdP outage costs a retrying client nothing here
         // and does not become a `429` lockout once the issuer is back.
         if group.authenticates() && continued.status() == StatusCode::UNAUTHORIZED {
-            limiter
+            let outcome = limiter
                 .store
                 .take(
                     &failed_auth_key(&address),
@@ -400,6 +441,7 @@ impl Interceptor<ServerState> for Admission {
                     state.clock.now_ms(),
                 )
                 .await;
+            count_unenforced(state, outcome);
         }
         Ok(continued)
     }

@@ -47,8 +47,8 @@ The Sunrise server is a thin, untrusted-for-content relay. It is an open-source 
 
 ## Process model
 
-A single server binary (`sunrise-server`) listens on one socket (`[server] listen`,
-default `127.0.0.1:8443`), serving:
+A single server binary (`sunrise-server`) listens on one public socket
+(`[server] listen`, default `127.0.0.1:8443`), serving:
 
 - The sync surface under `/api/v1/sync/` — `session`, `subscribe`, `ops` and
   `session/refresh` as typed `POST`s, and `events` as the `text/event-stream`
@@ -60,6 +60,9 @@ default `127.0.0.1:8443`), serving:
 - `/metrics` — Prometheus text exposition, mounted only when the listener is
   loopback; a public bind serves `404` there and logs
   `srv.start.metrics_withheld`.
+
+`[server] operator_listen` adds a second listener with readiness (`/ready`) and
+`/metrics` on it, for the operator alone.
 
 There is no admin HTTP surface: nothing under `/api/v1/admin/` is routed.
 

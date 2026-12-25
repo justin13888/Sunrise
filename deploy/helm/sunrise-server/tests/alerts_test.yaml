@@ -1,0 +1,212 @@
+# `promtool test rules` over files/alerts.yaml: every alert fires on what it is
+# for, and the ones with a threshold or a hold stay quiet below it.
+rule_files:
+  - ../files/alerts.yaml
+evaluation_interval: 1m
+
+tests:
+  # A healthy relay: traffic, fast fan-out, one refused request, a backup and a
+  # maintenance pass within their windows. Nothing fires, for three hours.
+  - name: a healthy relay is quiet
+    interval: 1m
+    input_series:
+      - series: 'sunrise_http_requests_total{job="r",status="200",endpoint="/api/v1/sync/ops",method="POST"}'
+        values: "0+1000x180"
+      - series: 'sunrise_http_requests_total{job="r",status="503",endpoint="/api/v1/sync/ops",method="POST"}'
+        values: "0+5x180"
+      - series: 'sunrise_sync_fanout_latency_seconds_bucket{job="r",le="0.05"}'
+        values: "0+100x180"
+      - series: 'sunrise_sync_fanout_latency_seconds_bucket{job="r",le="0.1"}'
+        values: "0+100x180"
+      - series: 'sunrise_sync_fanout_latency_seconds_bucket{job="r",le="+Inf"}'
+        values: "0+100x180"
+      - series: 'sunrise_ratelimit_rejected_total{job="r",scope="device",reason="ops",endpoint="/api/v1/sync/ops"}'
+        values: "0x20 1x160"
+      - series: 'sunrise_ratelimit_rejected_total{job="r",scope="ip",reason="meta",endpoint="/api/v1/meta"}'
+        values: "0+10x180"
+      - series: 'sunrise_db_busy_total{job="r"}'
+        values: "0x180"
+      - series: 'sunrise_metrics_series_dropped_total{job="r"}'
+        values: "0x180"
+      - series: 'sunrise_backup_last_success_timestamp_seconds{job="r"}'
+        values: "0x180"
+      - series: 'sunrise_maintenance_last_success_timestamp_seconds{job="r"}'
+        values: "0x180"
+      - series: 'sunrise_blob_store_duration_seconds_count{job="r",kind="write",result="ok"}'
+        values: "0+10x180"
+      - series: 'sunrise_db_pool_wait_seconds_count{job="r",result="ok"}'
+        values: "0+10x180"
+    promql_expr_test:
+      - expr: count(ALERTS) or vector(0)
+        eval_time: 30m
+        exp_samples: [{ labels: "{}", value: 0 }]
+      - expr: count(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 3h
+        exp_samples: [{ labels: "{}", value: 0 }]
+
+  - name: slow fan-out, on one node and across several
+    interval: 1m
+    input_series:
+      - series: 'sunrise_sync_fanout_latency_seconds_bucket{job="one",le="0.1"}'
+        values: "0+50x30"
+      - series: 'sunrise_sync_fanout_latency_seconds_bucket{job="one",le="0.25"}'
+        values: "0+100x30"
+      - series: 'sunrise_sync_fanout_latency_seconds_bucket{job="one",le="+Inf"}'
+        values: "0+100x30"
+      - series: 'sunrise_sync_bus_fanout_latency_seconds_bucket{job="many",le="0.1"}'
+        values: "0+50x30"
+      - series: 'sunrise_sync_bus_fanout_latency_seconds_bucket{job="many",le="0.25"}'
+        values: "0+100x30"
+      - series: 'sunrise_sync_bus_fanout_latency_seconds_bucket{job="many",le="+Inf"}'
+        values: "0+100x30"
+    promql_expr_test:
+      # Held for ten minutes before it fires.
+      - expr: count(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 9m
+        exp_samples: [{ labels: "{}", value: 0 }]
+      - expr: count by (alertname, job) (ALERTS{alertstate="firing"})
+        eval_time: 15m
+        exp_samples:
+          - labels: '{alertname="SunriseFanoutSlow", job="one"}'
+            value: 1
+          - labels: '{alertname="SunriseBusFanoutSlow", job="many"}'
+            value: 1
+
+  - name: a 5xx ratio over one percent
+    interval: 1m
+    input_series:
+      - series: 'sunrise_http_requests_total{job="r",status="200"}'
+        values: "0+98x20"
+      - series: 'sunrise_http_requests_total{job="r",status="500"}'
+        values: "0+1x20"
+      - series: 'sunrise_http_requests_total{job="r",status="503"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - alertname: SunriseServerErrors
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels: { job: r, severity: critical }
+            exp_annotations:
+              summary: More than 1% of requests fail with a 5xx
+              description: 2% of requests answered a 5xx.
+
+  # Signed clients are refused under `device`, single-tenant ones under
+  # `account`; an address being refused is not this alert's business.
+  - name: a client looping against its own budget
+    interval: 1m
+    input_series:
+      - series: 'sunrise_ratelimit_rejected_total{job="r",scope="device",reason="ops"}'
+        values: "0+3x40"
+      - series: 'sunrise_ratelimit_rejected_total{job="r",scope="account",reason="sessions"}'
+        values: "0+3x40"
+      - series: 'sunrise_ratelimit_rejected_total{job="r",scope="ip",reason="meta"}'
+        values: "0+3x40"
+    promql_expr_test:
+      - expr: count by (scope) (ALERTS{alertname="SunriseClientLooping",alertstate="firing"})
+        eval_time: 25m
+        exp_samples:
+          - labels: '{scope="account"}'
+            value: 1
+          - labels: '{scope="device"}'
+            value: 1
+
+  # The first occurrence creates the series, at one: no sample before it.
+  - name: the first event of its kind fires at once, and the next one too
+    interval: 1m
+    input_series:
+      - series: 'sunrise_relay_cursor_gap_total{job="r"}'
+        values: "_x20 1x60 2x60"
+      - series: 'sunrise_blob_hash_mismatch_total{job="r"}'
+        values: "_x20 1x60 2x60"
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 15m
+        exp_samples: [{ labels: "{}", value: 0 }]
+      -
+        expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 23m
+        exp_samples:
+          - labels: '{alertname="SunriseBlobHashMismatch"}'
+            value: 1
+          - labels: '{alertname="SunriseCursorGap"}'
+            value: 1
+      - expr: count(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 60m
+        exp_samples: [{ labels: "{}", value: 0 }]
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 85m
+        exp_samples:
+          - labels: '{alertname="SunriseBlobHashMismatch"}'
+            value: 1
+          - labels: '{alertname="SunriseCursorGap"}'
+            value: 1
+
+  - name: counters that are always present fire on any increase
+    interval: 1m
+    input_series:
+      - series: 'sunrise_db_busy_total{job="r"}'
+        values: "0x10 1x30"
+      - series: 'sunrise_metrics_series_dropped_total{job="r"}'
+        values: "0x10 1x30"
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 14m
+        exp_samples:
+          - labels: '{alertname="SunriseDatabaseBusy"}'
+            value: 1
+          - labels: '{alertname="SunriseMetricsDropped"}'
+            value: 1
+
+  # Both succeeded at the epoch and never since. On several nodes one of them
+  # leads each pass, so the newest success is the one that counts.
+  - name: a stale backup and a stale maintenance pass
+    interval: 1m
+    input_series:
+      # Started at the epoch, and no pass has succeeded since: no gauge at all.
+      - series: 'sunrise_start_time_seconds{job="never"}'
+        values: "0x3600"
+      - series: 'sunrise_backup_last_success_timestamp_seconds{job="r"}'
+        values: "0x3600"
+      - series: 'sunrise_maintenance_last_success_timestamp_seconds{job="r"}'
+        values: "0x3600"
+      - series: 'sunrise_maintenance_last_success_timestamp_seconds{job="many",instance="a"}'
+        values: "0x3600"
+      - series: 'sunrise_maintenance_last_success_timestamp_seconds{job="many",instance="b"}'
+        values: "0+60x3600"
+    promql_expr_test:
+      - expr: count by (alertname, job) (ALERTS{alertstate="firing"})
+        eval_time: 26h
+        exp_samples:
+          - labels: '{alertname="SunriseMaintenanceStale", job="r"}'
+            value: 1
+          - labels: '{alertname="SunriseMaintenanceStale", job="never"}'
+            value: 1
+      - expr: count by (alertname, job) (ALERTS{alertstate="firing"})
+        eval_time: 50h
+        exp_samples:
+          - labels: '{alertname="SunriseBackupStale", job="r"}'
+            value: 1
+          - labels: '{alertname="SunriseMaintenanceStale", job="r"}'
+            value: 1
+          - labels: '{alertname="SunriseMaintenanceStale", job="never"}'
+            value: 1
+
+  - name: the stores behind the relay failing
+    interval: 1m
+    input_series:
+      - series: 'sunrise_blob_store_duration_seconds_count{job="r",kind="write",result="failed"}'
+        values: "0+1x20"
+      - series: 'sunrise_db_pool_wait_seconds_count{job="r",result="timeout"}'
+        values: "0+1x20"
+      - series: 'sunrise_ratelimit_unenforced_total{job="r",reason="store_failed"}'
+        values: "0+1x20"
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 12m
+        exp_samples:
+          - labels: '{alertname="SunriseBlobStoreFailing"}'
+            value: 1
+          - labels: '{alertname="SunriseDatabasePoolExhausted"}'
+            value: 1
+          - labels: '{alertname="SunriseRateLimitsUnenforced"}'
+            value: 1

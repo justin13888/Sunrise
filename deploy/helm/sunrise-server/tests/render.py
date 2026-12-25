@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lint the `sunrise-server` chart, render it, and check what it renders.
 
-Five checks, none of which needs a cluster:
+Six checks, none of which needs a cluster:
 
 - `helm lint --strict` over every values file in `examples/`, and the values
   the `helm-kind` job installs;
@@ -14,8 +14,10 @@ Five checks, none of which needs a cluster:
   breaks its schema fails at once;
 - the properties the chart promises, read from the rendered manifests: one
   replica and `Recreate` on SQLite, the config passed with `--config`, the
-  event stream's route without a timeout, no route to `/metrics`, the
+  event stream's route without a timeout, no route to the operator port, the
   security context, the probes;
+- the alert rules and the dashboard rendered whole when asked for, and not
+  otherwise (`promtool` tests the rules themselves, `tests/alerts_test.yaml`);
 - every contradictory or missing value refused by `values.schema.json` at
   `helm template`, with a message naming the value.
 
@@ -78,13 +80,14 @@ CRD_SCHEMAS = (
 )
 KUBERNETES_VERSION = "1.34.0"
 
-# The smallest values that render: the four the chart cannot default.
+# The smallest values that render: the five the chart cannot default.
 REQUIRED = {
     "oidc": {"issuer": "https://auth.example.com", "clientId": "sunrise"},
     "gateway": {
         "hostname": "sunrise.example.com",
         "parentRefs": [{"name": "public", "namespace": "gateway-system"}],
     },
+    "server": {"trustedProxyHops": 1},
 }
 
 POSTGRES = {
@@ -124,7 +127,13 @@ REFUSED: list[tuple[str, dict, list[str]]] = [
     (
         "nothing set",
         {},
-        ["/oidc/issuer", "/oidc/clientId", "/gateway/hostname", "/gateway/parentRefs"],
+        [
+            "/oidc/issuer",
+            "/oidc/clientId",
+            "/gateway/hostname",
+            "/gateway/parentRefs",
+            "trustedProxyHops",
+        ],
     ),
     (
         "a plaintext issuer",
@@ -187,14 +196,14 @@ REFUSED: list[tuple[str, dict, list[str]]] = [
         ["/secrets/dbKey"],
     ),
     (
-        "a ServiceMonitor with no metrics listener",
+        "a ServiceMonitor with no metrics Service",
         merge(REQUIRED, {"metrics": {"serviceMonitor": {"enabled": True}}}),
         ["/metrics/enabled"],
     ),
     (
-        "the metrics port on the API port",
-        merge(REQUIRED, {"metrics": {"enabled": True, "port": 8443}}),
-        ["/metrics/port"],
+        "the operator port on the API port",
+        merge(REQUIRED, {"operator": {"port": 8443}}),
+        ["/operator/port"],
     ),
     (
         "a ServiceMonitor the network policy admits no scraper for",
@@ -221,9 +230,14 @@ REFUSED: list[tuple[str, dict, list[str]]] = [
         ["/secrets/apnsKey"],
     ),
     (
-        "a proxy list that believes everyone",
-        merge(REQUIRED, {"server": {"trustedProxies": ["0.0.0.0/0"]}}),
-        ["/server/trustedProxies/0"],
+        "no stated proxy hop count",
+        {key: value for key, value in REQUIRED.items() if key != "server"},
+        ["trustedProxyHops"],
+    ),
+    (
+        "a list of proxy addresses to believe",
+        merge(REQUIRED, {"server": {"trustedProxies": ["10.0.0.0/8"]}}),
+        ["trustedProxies"],
     ),
     (
         "a misspelt key",
@@ -557,7 +571,8 @@ def rendered_properties(c: Checks) -> None:
         [
             "startupProbe:",
             "livenessProbe:\n            httpGet:\n              path: /api/v1/health\n",
-            "readinessProbe:\n            httpGet:\n              path: /api/v1/health?deep=1\n",
+            "readinessProbe:\n            httpGet:\n              path: /ready\n              port: operator\n",
+            "name: operator\n              containerPort: 9464\n",
             'command: ["/bin/sleep", "5"]',
             "terminationGracePeriodSeconds: 40",
         ],
@@ -584,7 +599,8 @@ def rendered_properties(c: Checks) -> None:
             'key_file = "/etc/sunrise/secrets/db.key"',
             'oidc_issuer = "https://auth.example.com"',
             'oidc_client_id = "sunrise"',
-            'trusted_proxies = ["10.0.0.0/8"]',
+            'trusted_proxy_hops = 1',
+            'operator_listen = "0.0.0.0:9464"',
         ],
         ["backend =", "[blobs]", "[observability]"],
     )
@@ -605,15 +621,14 @@ def rendered_properties(c: Checks) -> None:
 
     routes = c.render(REQUIRED, "httproute.yaml")
     c.expect(
-        "routes: the event stream without a timeout, the API with one, the probe guarded",
+        "routes: the event stream without a timeout, the API with one, no operator port",
         routes,
         [
             "value: /api/v1/sync/events\n      timeouts:\n        request: 0s",
             "type: PathPrefix\n            value: /api\n      timeouts:\n        request: 60s",
-            "name: deep",
             '- "sunrise.example.com"',
         ],
-        ["/metrics", "kind: Ingress"],
+        ["/metrics", "/ready", "9464", "kind: Ingress"],
     )
     blobs = routes.split("name: t-sunrise-server-blobs", 1)[-1].split("---", 1)[0]
     c.expect(
@@ -625,8 +640,6 @@ def rendered_properties(c: Checks) -> None:
         ],
         ["PUT", "POST"],
     )
-    guard = routes.split("name: t-sunrise-server-probe-guard", 1)[-1]
-    c.expect("the probe guard forwards nothing", guard, ["queryParams"], ["backendRefs"])
 
     postgres = merge(
         REQUIRED,
@@ -642,7 +655,7 @@ def rendered_properties(c: Checks) -> None:
     )
     config = c.render(postgres, "configmap.yaml")
     c.expect(
-        "Postgres config: the URL file, the bucket, the metrics listener",
+        "Postgres config: the URL file, the bucket",
         config,
         [
             'backend = "postgres"',
@@ -650,7 +663,6 @@ def rendered_properties(c: Checks) -> None:
             'backend = "s3"',
             's3_bucket = "sunrise-blobs"',
             's3_credentials_file = "/etc/sunrise/secrets/s3.toml"',
-            'metrics_listen = "0.0.0.0:9464"',
         ],
         ["data_dir"],
     )
@@ -662,15 +674,26 @@ def rendered_properties(c: Checks) -> None:
     )
     service = c.render(postgres, "service.yaml")
     c.expect(
-        "the metrics port is a Service of its own",
+        "the operator port is scraped through a Service of its own",
         service,
-        ["name: t-sunrise-server-metrics", "port: 9464"],
+        ["name: t-sunrise-server-metrics", "port: 9464", "targetPort: operator"],
     )
     c.expect(
-        "the API Service has no metrics port",
+        "the API Service has no operator port",
         service.split("name: t-sunrise-server-metrics", 1)[0],
         ["port: 8443"],
         ["9464"],
+    )
+
+    policy = c.render(
+        merge(REQUIRED, {"networkPolicy": {"cilium": {"enabled": True}}}),
+        "ciliumnetworkpolicy.yaml",
+    )
+    c.expect(
+        "the network policy admits the kubelet, and no scraper, to the operator port",
+        policy.split("readiness probe", 1)[-1],
+        ["- host\n", 'port: "9464"'],
+        ["- ingress\n", "fromEndpoints"],
     )
 
     existing = c.render(
@@ -698,6 +721,34 @@ def rendered_properties(c: Checks) -> None:
         toml,
         ['oidc_client_id = "a\\"b\\\\c"', "[limits]", "meta_per_min = 30"],
     )
+
+
+def alerts_and_dashboard(c: Checks) -> None:
+    """Both files reach the cluster whole, and neither unless asked for."""
+    off = c.render(merge(REQUIRED, {"metrics": {"enabled": True}}))
+    c.expect("no alert rules or dashboard by default", off, [], ["PrometheusRule", "grafana_dashboard"])
+
+    values = {
+        "metrics": {
+            "prometheusRule": {"enabled": True, "labels": {"release": "prom"}},
+            "dashboard": {"enabled": True},
+        }
+    }
+    rule = c.render(merge(REQUIRED, values), "prometheusrule.yaml")
+    alerts = (CHART / "files" / "alerts.yaml").read_text()
+    c.expect(
+        "the PrometheusRule carries every alert, and the ruleSelector's label",
+        rule,
+        ["release: prom", "{{ $labels.reason }}"]
+        + [line.strip()[2:] for line in alerts.splitlines() if "- alert:" in line],
+    )
+    board = c.render(merge(REQUIRED, values), "dashboard-configmap.yaml")
+    body = board.split("sunrise-relay.json: |-\n", 1)[-1]
+    wanted = json.loads((CHART / "files" / "dashboard.json").read_text())
+    if 'grafana_dashboard: "1"' in board and json.loads(body) == wanted:
+        c.ok("the dashboard ConfigMap holds the shipped dashboard, labelled for the sidecar")
+    else:
+        c.fail("the dashboard ConfigMap does not hold files/dashboard.json, or lost its label")
 
 
 def refusals(c: Checks) -> None:
@@ -743,6 +794,7 @@ def main() -> int:
             rendered_properties(c)
         except AssertionError as e:
             c.fail(str(e))
+        alerts_and_dashboard(c)
         refusals(c)
     finally:
         shutil.rmtree(c.tmp, ignore_errors=True)

@@ -98,7 +98,8 @@ the relay on the host's loopback, and one of the shipped proxies in front of it
 ```toml
 # /etc/sunrise/sunrise.toml
 [server]
-trusted_proxies = ["127.0.0.1"]       # the proxy on this host
+trusted_proxy_hops = 1                # the proxy on this host
+operator_listen    = "127.0.0.1:9464"  # readiness and metrics; the Caddyfile asks it
 
 [auth]
 oidc_issuer    = "https://sunrise-abc123.zitadel.cloud"
@@ -123,8 +124,8 @@ docker run -d --name sunrise --restart unless-stopped \
 docker exec sunrise sunrise-server admin doctor
 ```
 
-- `--network host` keeps the default `listen`, `127.0.0.1:8443`, reachable by
-  the proxy on the host and by nothing else.
+- `--network host` keeps the default `listen`, `127.0.0.1:8443`, and the
+  operator listener reachable from the host and from nothing else.
 - Every secret file is held to the [secret-file rule](#secret-files), so the
   key is owned by `10001` and mode `600`; a key that fails it exits 78 and names
   the wrong bits.
@@ -194,15 +195,15 @@ secrets:
   existingSecret: sunrise-secrets
 
 server:
-  trustedProxies:
-    - 10.0.0.0/8                                 # your cluster's pod CIDR
+  trustedProxyHops: 1                            # the Gateway, and nothing in front of it
 
 backup:
   enabled: true
 ```
 
 [`examples/sqlite.yaml`](../../deploy/helm/sunrise-server/examples/sqlite.yaml)
-adds metrics, a ServiceMonitor and the network policy;
+adds metrics, a ServiceMonitor, the alerts, the dashboard and the network
+policy;
 [`examples/postgres.yaml`](../../deploy/helm/sunrise-server/examples/postgres.yaml)
 is the scaled topology with APNs.
 [`values.yaml`](../../deploy/helm/sunrise-server/values.yaml) documents every
@@ -226,8 +227,8 @@ capability dropped, with
 `--config /etc/sunrise/sunrise.toml` and `SUNRISE_CONFIG` naming the same file
 so `kubectl exec ... sunrise-server admin` finds it. Probes are startup and
 liveness on `/api/v1/health` (the startup probe allows 5 minutes for
-migrations or a first encryption) and readiness on `/api/v1/health?deep=1`. A
-stop is a 5 s `preStop` sleep, so the Gateway stops routing first, then the
+migrations or a first encryption) and readiness on `/ready` at the operator
+port. A stop is a 5 s `preStop` sleep, so the Gateway stops routing first, then the
 drain; `terminationGracePeriodSeconds` is `server.shutdownGraceSecs` plus 15.
 
 ### Secrets
@@ -252,7 +253,7 @@ every backup of it.
 
 ### Gateway API on Cilium
 
-The chart renders four HTTPRoutes on `gateway.hostname`, all to the Service's
+The chart renders three HTTPRoutes on `gateway.hostname`, all to the Service's
 port `8443`:
 
 | Route | Matches | Request timeout |
@@ -260,26 +261,35 @@ port `8443`:
 | `sunrise-server-events` | `/api/v1/sync/events` | `0s`, none: the event stream stays open, with a keep-alive every 15 s |
 | `sunrise-server-blobs` | `GET /api/v1/blobs` | `gateway.blobDownloadTimeout` (30 m), for a whole attachment in one response |
 | `sunrise-server-api` | `/api` | `gateway.requestTimeout` (60 s) |
-| `sunrise-server-probe-guard` | `/api/v1/health` with a `deep` query | Refused at the Gateway, so the readiness check is the kubelet's alone |
 
-Nothing routes `/metrics`. The probe guard matches the query with a regular
-expression, which Cilium supports; on a Gateway that does not, set
-`gateway.refuseReadinessProbe: false`.
+Nothing routes readiness or `/metrics`: both are on the operator port
+(`operator.port`, `9464`), a container port of its own that this Service does
+not have.
 
-**`server.trustedProxies` must name where the Gateway connects from.** Cilium's
-Envoy reaches the pod from an address in the pod CIDR, and the default,
-`10.0.0.0/8`, is Cilium's default cluster pool. Set your cluster's pod CIDR:
-wrong, the relay sees every user as the Gateway's address and they share one
-rate-limit bucket. With `networkPolicy.cilium.enabled`, a CiliumNetworkPolicy
-admits only the Gateway and the kubelet to the API port, and only
-`networkPolicy.cilium.metricsFrom` to the metrics port.
+**`server.trustedProxyHops` has no default, and the chart does not install
+without it.** It is how many proxies between a client and the pod add an entry
+to `X-Forwarded-For`: `1` for the Gateway alone, `2` with a load balancer in
+front of it that adds its own (a plain TCP load balancer adds none). Too low,
+every user shares one rate-limit bucket; too high, a client can write the
+address the relay counts it by. The count trusts the network, so nothing but
+the Gateway may reach the pods' API port. With `networkPolicy.cilium.enabled`, a
+CiliumNetworkPolicy enforces that: it admits only the Gateway to the API port,
+only `networkPolicy.cilium.metricsFrom` to the operator port, and the kubelet's
+probes to both.
 
 ### Metrics
 
-`metrics.enabled` sets `[observability] metrics_listen` on port `9464`, a
-separate container port and Service that no route reaches (see "Operator
-surfaces"); `metrics.serviceMonitor.enabled` renders a Prometheus Operator
+The operator listener serves `/metrics` on port `9464` in every install (see
+"Operator surfaces"). `metrics.enabled` puts it behind a Service of its own,
+`sunrise-server-metrics`, that no route reaches; `metrics.serviceMonitor.enabled` renders a Prometheus Operator
 ServiceMonitor for it. [`metrics.md`](./metrics.md) lists the series.
+
+`metrics.prometheusRule.enabled` installs the alert rules as a PrometheusRule,
+and `metrics.dashboard.enabled` the Grafana dashboard as a ConfigMap labelled
+`grafana_dashboard: "1"`, which the Grafana chart's dashboard sidecar loads.
+Give both, and the ServiceMonitor, the labels your Prometheus selects on
+(`release: <name>` for kube-prometheus-stack) with their `labels` value. See
+"Alerts and dashboard" for what they hold.
 
 ### Backups on Kubernetes
 
@@ -296,9 +306,27 @@ kubectl -n sunrise create job --from=cronjob/sunrise-server-backup pre-upgrade
 ```
 
 The backup claim lives in the cluster beside the data: copy it off the
-cluster as well. To restore, scale the Deployment to 0, run a pod that mounts
-both `sunrise-server-data` and `sunrise-server-backup`, follow "Restore" below
-inside it, and scale back to 1.
+cluster as well.
+
+To restore the newest one, stop the relay, run
+[`restore-pod.yaml`](../../deploy/helm/restore-pod.yaml), which does what
+"Restore" below says inside a pod that mounts both claims, and start the relay
+again. Set the pod's image to your version first:
+
+```sh
+kubectl -n sunrise scale deployment/sunrise-server --replicas=0
+kubectl -n sunrise wait --for=delete pod -l app.kubernetes.io/component=server --timeout=120s
+kubectl -n sunrise apply -f deploy/helm/restore-pod.yaml
+kubectl -n sunrise wait --for=jsonpath='{.status.phase}'=Succeeded pod/sunrise-restore --timeout=30m
+kubectl -n sunrise logs sunrise-restore
+kubectl -n sunrise delete pod sunrise-restore
+kubectl -n sunrise scale deployment/sunrise-server --replicas=1
+kubectl -n sunrise exec deployment/sunrise-server -- sunrise-server admin doctor
+```
+
+The log names the backup it restored and the directory in the data volume that
+holds what was there before; delete that directory once the relay is verified.
+CI runs these steps on kind.
 
 ### Upgrading the chart
 
@@ -361,8 +389,10 @@ allowed_origins  = ["https://app.example.com"]   # browser origins; must be sche
 max_body_bytes   = 2097152                # default 2 MiB
 shutdown_grace_secs = 25                  # default 25; how long SIGTERM waits for
                                           # in-flight requests; at least 1 (0 is refused)
-trusted_proxies  = ["127.0.0.1"]          # default []; reverse proxies whose X-Forwarded-For
-                                          # is believed; addresses or CIDRs
+trusted_proxy_hops = 1                    # default 0; how many proxies in front of the relay
+                                          # add an address to X-Forwarded-For
+operator_listen  = "127.0.0.1:9464"       # optional; a second listener serving only GET /ready
+                                          # and GET /metrics; never the `listen` address
 
 [auth]
 oidc_issuer        = "https://auth.example.com"  # must be https
@@ -404,15 +434,20 @@ meta_per_min         = 60                 #   /meta
 bootstrap_per_min    = 10                 #   POST /accounts, POST /devices
 account_per_min      = 60                 #   account and device management
 blob_per_min         = 600                #   /blobs/*
-sync_per_min         = 600                #   /sync/*
+sync_per_min         = 12000              #   /sync/*, a backstop for a shared address
+pairing_per_min      = 600                #   /pairing/*
 failed_auth_per_5min = 20                 # 401s per address before its credentials are
                                           # refused unverified
+sync_requests_per_min = 1200              # per device, across /sync/*
 ops_per_sec          = 50                 # per device; bursts to ten seconds' worth
 blob_upload_bytes_per_min   = 67108864    # per device (64 MiB)
 blob_download_bytes_per_min = 268435456   # per device (256 MiB)
 open_uploads         = 16                 # per account, between init and finalize
 sessions_per_5min    = 10                 # per device
 streams              = 4                  # event streams per device at once
+pair_attempts_per_hour = 10               # per account: pairings opened, and codes looked up
+pair_attempts_per_day  = 30
+pair_attempts_per_address_per_hour = 60   # per client address
 
 [push.apns]                               # optional; absent = no wake-up pushes
 key_path    = "/etc/sunrise/AuthKey_ABC123DEFG.p8"   # the .p8 key Apple issued; mode 0600
@@ -421,12 +456,9 @@ team_id     = "DEF123GHIJ"                # 10-character Apple Developer Team ID
 topic       = "net.justinchung.sunrise"           # the app's bundle id, sent as `apns-topic`
 environment = "production"                # "sandbox" for development builds' tokens
 
-[observability]                           # optional; absent = no tracing, no metrics listener
-endpoint     = "http://127.0.0.1:4318/v1/traces"   # optional; the collector's OTLP/HTTP
-                                          # traces URL, used verbatim; http:// or https://;
-                                          # unset = no tracing
-metrics_listen = "0.0.0.0:9464"           # optional; a second listener serving only
-                                          # GET /metrics; never the `listen` address
+[observability]                           # optional; absent = no tracing
+endpoint     = "http://127.0.0.1:4318/v1/traces"   # required; the collector's OTLP/HTTP
+                                          # traces URL, used verbatim; http:// or https://
 sample_ratio = 0.01                       # default 0.01; 0.0 to 1.0, and also the cap on
                                           # what a client's traceparent can ask for
 service_name = "sunrise-server"           # default "sunrise-server"; `service.name`
@@ -437,24 +469,25 @@ deployment   = "production"               # optional; `deployment.environment.na
 streams and push deliveries to a collector over OTLP/HTTP (protobuf bodies),
 redacted by construction: no span carries an id, a token, a path or a body
 ([`observability.md`](./observability.md) §Tracing lists what each span holds).
-`endpoint` turns export on; written without it, the table exports nothing and
-must name `metrics_listen` instead. `sample_ratio` defaults to the 1% production figure; a staging relay that
-wants every trace sets `1.0`. A client's `traceparent` joins its trace to the
+`endpoint` turns export on, and the table is refused without it. `sample_ratio`
+defaults to the 1% production figure; a staging relay that wants every trace
+sets `1.0`. A client's `traceparent` joins its trace to the
 relay's and can lower that ratio, never raise it. Plain `http://` suits a
 collector on the same host; send to one elsewhere over `https://`. The
 exporter also honours the standard `OTEL_EXPORTER_OTLP_TRACES_HEADERS` for a
 collector that wants an authorization header, and the `OTEL_BSP_*` batch
-settings. Without `endpoint` no exporter is built and no span is recorded.
+settings. Without the table no exporter is built and no span is recorded.
 
-`metrics_listen` opens a second listener that serves `GET /metrics` and nothing
-else, for a relay whose `listen` is not loopback and so withholds `/metrics`
-(see "Operator surfaces"): a Kubernetes pod bound to `0.0.0.0`, scraped by
-Prometheus on the pod IP. It reads the same registry as the main listener, has
+`operator_listen` opens a second listener that serves `GET /ready` and
+`GET /metrics` and nothing else (see "Operator surfaces"): on loopback for a
+proxy and a scraper on the same host, or on `0.0.0.0` for a Kubernetes pod the
+kubelet probes and Prometheus scrapes on the pod IP. Unset, readiness is served
+nowhere. It reads the same registry as the main listener, has
 no authentication, rate limit or CORS policy, and is bound before the relay
 serves, so a port already taken stops the start (exit 1, `srv.start.failed`
 naming the address). Keep it off every routed path: expose it as its own
 container port, route only the main port through the Service or Gateway, and
-let a network policy admit the scraper alone. The metrics listener stops when
+let a network policy admit the scraper alone. The operator listener stops when
 the main listener has drained.
 
 `[push.apns]` turns on content-less wake-ups for iOS devices that have no event
@@ -484,7 +517,7 @@ The server exits 78 rather than starting, when:
 | An origin is `*` or not scheme-qualified | Ambiguous CORS |
 | `max_body_bytes = 0` | Rejects every request |
 | A `[limits]` value is `0` (the error names the key) | Refuses everything that limit covers; `enabled = false` is how limits are turned off |
-| A `trusted_proxies` entry is not an address or CIDR network, or is a `/0` | Hostnames are not resolved; the socket reports an address. A `/0` would believe a forwarding header from any client |
+| `trusted_proxies` is set | An unknown key: the relay counts proxies (`trusted_proxy_hops`) and takes no list of addresses, since a client inside a listed range could forge its own |
 | `busy_timeout_ms` above 2147483647 | SQLite holds the timeout in a 32-bit signed integer of milliseconds (about 24 days) |
 | `pending_upload_ttl_hours = 0` or `maintenance_interval_secs = 0` | The first would sweep uploads still in flight; the second would run the maintenance pass in a busy loop. The two grace periods may be `0`. |
 | `encrypt = true` without `key_file`, or `key_file` without `encrypt = true` | Either the database would not be encrypted while the operator believes it is, or there is no key to encrypt it with |
@@ -497,8 +530,8 @@ The server exits 78 rather than starting, when:
 | `[push.apns] key_path` is refused by the [secret-file rule](#secret-files), missing, or not a P-256 `.p8` key | It signs pushes for the whole app; a key that cannot sign would fail every push instead of the start |
 | `[push.apns] key_id` or `team_id` is not 10 uppercase letters and digits, or `topic` is empty | APNs would refuse every provider token or push |
 | `[observability] endpoint` is not an `http://` or `https://` URL with a host, `sample_ratio` is outside `0.0`–`1.0`, or `service_name` is empty | The exporter could not send, or would sample a fraction that is not one |
-| `[observability]` sets neither `endpoint` nor `metrics_listen` | The table would turn nothing on |
-| `[observability] metrics_listen` is the `listen` address (the same text, or the same port where the hosts match or either is `0.0.0.0` / `[::]`) | Two listeners cannot hold one socket, and `/metrics` on the main listener is what the separate one exists to avoid |
+| `[observability]` names no `endpoint` | The table would turn nothing on |
+| `[server] operator_listen` is the `listen` address (the same text, or the same port where the hosts match or either is `0.0.0.0` / `[::]`) | Two listeners cannot hold one socket, and readiness and `/metrics` on the public one is what the separate one exists to avoid |
 
 Unknown keys and unknown tables are **rejected**, not ignored. Writing a
 `[tls]` block and having it silently dropped would serve plaintext while the
@@ -578,7 +611,8 @@ behind a reverse proxy that terminates TLS. Two tested configurations ship in
 and [`deploy/nginx/sunrise.conf.template`](../../deploy/nginx/sunrise.conf.template).
 The `Deploy test` CI job boots each one unchanged in its official image, in
 front of a real relay, and checks every property listed below from client
-containers with addresses of their own (`deploy/test/run.py`). Start from one of
+containers with addresses of their own (`deploy/test/run.py`). The Helm chart's
+CI job runs the same checks through a Gateway. Start from one of
 them rather than from a blank file.
 
 ### 1. Run the relay on loopback
@@ -590,32 +624,40 @@ OIDC issuer configured) may bind elsewhere — a private interface the proxy
 reaches over a container network, say — but keep it off any public interface:
 the proxy is where TLS, the body limit and `/metrics` are handled.
 
-### 2. Tell the relay which proxy to believe
+### 2. Tell the relay how many proxies it is behind
 
 ```toml
 [server]
-trusted_proxies = ["127.0.0.1"]   # the address the proxy connects from
+trusted_proxy_hops = 1   # this proxy, and nothing in front of it
 ```
 
 The per-address rate limits key on the client's address. Behind a proxy the
 socket peer is the proxy, so without this line **every user counts against the
 proxy's one bucket**, and the relay's logs see one client. With it, the relay
-reads `X-Forwarded-For` from that peer and takes the right-most address that
-is not a listed proxy. A header from any other peer is ignored, so a client
-talking to the relay directly cannot pick its own bucket.
+takes the address that proxy wrote, the last one in `X-Forwarded-For`. Whatever
+a client puts in the header itself lands to the left of that one and is never
+read, wherever the client connects from. The proxy must write an IP address, with
+or without a port: for an entry that names none, such as `unknown`, the relay
+falls back to the proxy's own address, and those clients share one bucket.
 
 `X-Forwarded-For` is the only field read. RFC 7239 `Forwarded` is ignored
-from every peer, trusted or not: a proxy appends to one field and passes the
-other through from the client, so believing both would let a client name its
-own address through whichever one its proxy does not write. A proxy that only
-writes `Forwarded` therefore cannot be trusted by this relay.
+always: a proxy appends to one field and passes the other through from the
+client, so believing both would let a client name its own address through
+whichever one its proxy does not write. A proxy that only writes `Forwarded`
+therefore cannot be used with this relay.
 
-List every hop you operate: a CDN or load balancer in front of the proxy goes
-in too, as CIDRs (`["127.0.0.1", "10.0.0.0/8"]`), and each hop must append to
-`X-Forwarded-For` rather than replace it. A `/0` is refused, since it would
-believe a forwarding header from any client. Both shipped files also drop a
-client's own `Forwarded` header, which the relay ignores anyway, so nothing
-behind the proxy is handed a field a client wrote.
+Count every hop you operate that adds its own entry: a load balancer or CDN in
+front of the proxy makes it `2`. The proxy behind it must then *append*, as
+nginx does. Caddy replaces the header unless the hop in front of it is in its
+`trusted_proxies`, so set that in the Caddyfile. A count that is too low gives
+every user one bucket; one that is too high lets a client write the address the
+relay reads, so `Checking a deployment` below proves the number.
+
+A count says nothing about who connected, so **only the proxies may reach the
+relay's port**. On loopback that holds already; elsewhere it is a firewall or
+network-policy rule. Both shipped files also drop a client's own `Forwarded`
+header, which the relay ignores anyway, so nothing behind the proxy is handed a
+field a client wrote.
 
 ### 3. Point the proxy at the relay
 
@@ -626,7 +668,12 @@ three environment variables for the Caddy service:
 SUNRISE_DOMAIN=relay.example.com
 SUNRISE_TLS=admin@example.com     # ACME account email; certificates are automatic
 SUNRISE_UPSTREAM=127.0.0.1:8443   # optional; this is the default
+SUNRISE_OPERATOR_PORT=9464        # optional; this is the default
 ```
+
+The Caddyfile checks readiness on the relay's operator listener, so set
+`[server] operator_listen = "127.0.0.1:9464"` too: with nothing answering
+there, Caddy takes the relay for down and answers `503` for it.
 
 **nginx.** With the official image, mount
 `deploy/nginx/sunrise.conf.template` at
@@ -647,8 +694,9 @@ names by hand and include the file in your `http {}` block.
 | No timeout below an hour on a response in progress, idle connections closed after 5 min | The event stream is quiet between keep-alive comments every 15 s (`api::sync::KEEP_ALIVE_SECS`); a 30 s or 60 s proxy timeout would cut it |
 | `/metrics` answers `404` at the proxy | The relay mounts `/metrics` on a loopback bind — exactly the bind behind the proxy — so the proxy is what keeps it private |
 
-To scrape metrics, run the scraper on the relay's host against
-`http://127.0.0.1:8443/metrics`, never through the proxy.
+Readiness needs no such rule: it is not on the relay's public port. To scrape
+metrics, run the scraper on the relay's host against
+`http://127.0.0.1:9464/metrics`, never through the proxy.
 
 ### Not yet wired
 
@@ -670,13 +718,13 @@ The draft names above stay refused.
 **Stopping.** `SIGTERM` or `SIGINT` starts a drain, logged as
 `srv.stop.draining`:
 
-1. `GET /api/v1/health?deep=1` starts answering `503`, and in the same
-   instant the listener stops accepting and idle connections close. There is
-   no pause between the two, so a load balancer sees refused connections
-   rather than a `503`; only a probe already in flight when the signal lands
-   gets the `503`. A balancer that must stop routing before the listener goes
-   away needs the orchestrator to deregister the instance before it sends
-   `SIGTERM` (a Kubernetes `preStop` sleep, for one).
+1. `GET /ready` starts answering `503`, and in the same instant the main
+   listener stops accepting and idle connections close. The operator listener
+   stays up until the drain ends, so a probe sees the `503` rather than a
+   refused connection, but there is no pause before the main one goes. A
+   balancer that must stop routing first needs the orchestrator to deregister
+   the instance before it sends `SIGTERM` (a Kubernetes `preStop` sleep, for
+   one).
 2. Every open sync stream is sent a `closed` event with
    `SYNC_NETWORK_UNAVAILABLE`, which clients treat as retryable: they
    reconnect with backoff, to this relay once it is back or to another.
@@ -693,22 +741,25 @@ timeout longer than the grace period: Docker's default is 10 s
 systemd's `TimeoutStopSec` and Kubernetes' `terminationGracePeriodSeconds`
 both default to 30 s, which 25 s fits inside.
 
-**Liveness and readiness.** Both are `GET /api/v1/health`, unauthenticated and
-mounted on every listener, loopback or not:
+**Liveness and readiness.** Two routes on two listeners, both unauthenticated.
+Readiness writes to the blob store and queries the database on every call, so
+the public listener does not have it; without `[server] operator_listen` it is
+not served at all:
 
 | Probe | Answers `200` when | Use it for |
 |---|---|---|
-| `/api/v1/health` | the process is serving at all | liveness: restart when it fails |
-| `/api/v1/health?deep=1` | not draining, the store answers within 2 s, the blob root is writable within 5 s, its filesystem has more than 5% free | readiness: route traffic only while it passes |
+| `/api/v1/health`, on `listen` | the process is serving at all | liveness: restart when it fails |
+| `/ready`, on `operator_listen` | not draining, the store answers within 2 s, the blob root is writable within 5 s, its filesystem has more than 5% free | readiness: route traffic only while it passes |
 
 A failing readiness check answers `503` with `failed` naming the checks; see
-[`api.md`](./api.md) §Health / meta. Do not wire `?deep=1` as a liveness
+[`api.md`](./api.md) §Health / meta. Do not wire `/ready` as a liveness
 probe: a restart does not cure a wedged disk, and a drain is meant to fail it.
 
 **Container health.** `sunrise-server healthcheck` probes the liveness route
 on the address `[server] listen` names (a wildcard address is probed on
 loopback) and exits 0 when it answers `200`, 1 otherwise; `--deep` probes
-readiness instead. The OCI image's `HEALTHCHECK` runs it, so `docker ps` shows
+readiness on `[server] operator_listen` instead, and fails where that is not
+set. The OCI image's `HEALTHCHECK` runs it, so `docker ps` shows
 `healthy` with no `curl` in the image. It resolves the config as the server
 does, so a config passed only with `--config` on the server's command line is
 not seen by the probe: put the path in `$SUNRISE_CONFIG`, or mount the file at
@@ -785,9 +836,9 @@ ceiling is the per-node value times the node count:
 - Which devices are online, for push: a device streaming on one node can be
   sent a wake-up push by another. It wakes, finds its stream current, and
   sleeps again.
-- `sunrise_sync_fanout_latency_seconds` is not observed on a Postgres node:
-  it times the single-binary relay's in-process fan-out, which a cluster does
-  not use.
+- Fan-out latency: a node times what it delivers from when it hears of a batch,
+  as `sunrise_sync_bus_fanout_latency_seconds`. The single-node metric,
+  `sunrise_sync_fanout_latency_seconds`, is not observed.
 
 **Blobs** stay on the filesystem under `data_dir/blobs`, which every node must
 mount (NFS, a cluster filesystem), or move to an object store every node
@@ -803,7 +854,7 @@ for `sunrise.db`.
 described in "Stopping, health and readiness":
 
 1. Take the node out of the balancer's rotation, or let its readiness probe
-   (`/api/v1/health?deep=1`) fail it out once `SIGTERM` lands.
+   (`/ready` on the operator listener) fail it out once `SIGTERM` lands.
 2. `SIGTERM` it. Its streams end with a retryable `closed`, and their clients
    reconnect through the balancer to another node, which finds the session in
    the shared table and replays from the client's last event id.
@@ -887,10 +938,11 @@ and pass; CI's `s3` job runs them on every push to `master`.
 
 | Surface | Purpose | Built |
 |---|---|---|
-| `/api/v1/health` (every listener) | Liveness, and readiness with `?deep=1` | yes — see "Stopping, health and readiness" |
+| `/api/v1/health` (the main listener) | Liveness | yes — see "Stopping, health and readiness" |
+| `/ready` (the `[server] operator_listen` listener) | Readiness | yes — on that listener only |
 | `sunrise-server admin <cmd>` (a shell on the host) | Doctor, stats, manual GC, account and device actions, backup | yes — see "Admin CLI" |
 | `/api/v1/admin/*` | The same over HTTP | **no — nothing under `/api/v1/admin/` is routed**; the CLI is the admin surface |
-| Prometheus `/metrics` | Aggregate metrics (no per-account labels with PII) | yes, at the router root — **mounted only on a loopback bind**, and on the `[observability] metrics_listen` listener when one is set |
+| Prometheus `/metrics` | Aggregate metrics (no per-account labels with PII) | yes, at the router root — **mounted only on a loopback bind**, and on the `[server] operator_listen` listener when one is set |
 | Logs (stderr) | Structured NDJSON; never contains content; never contains push tokens | yes (`sunrise_log::init_stderr`) |
 
 **`/metrics` and any admin surface MUST be reachable on loopback only, or behind
@@ -904,17 +956,48 @@ the shipped proxy configurations binds loopback, so it *does* mount `/metrics`;
 the proxy answers `404` for it, and scraping happens on the host (see "Reverse
 proxy").
 
-A relay that cannot bind loopback, such as a Kubernetes pod, sets
-`[observability] metrics_listen` (see "Config") instead. The main
-listener withholds `/metrics` exactly as above; the dedicated listener
-(`api::metrics_router`, served by `serve_metrics_until`) mounts that one route
-and nothing else, so the scrape port answers `404` for the API and the API port
-answers `404` for `/metrics`. On Kubernetes, declare it as its own named
+**The operator listener.** `[server] operator_listen` (see "Config") opens a
+second one (`api::operator_router`, served by `serve_operator_until`) that
+mounts `/ready` and `/metrics` and nothing else, so it answers `404` for the API
+and the API port answers `404` for readiness. It carries no authentication: on
+one host bind it to loopback, `127.0.0.1:9464`. A Kubernetes pod cannot, so
+there it binds every interface. On Kubernetes, declare it as its own named
 container port that no HTTPRoute reaches, and let only the scraper's network
 policy admit traffic to it.
 
 Logs go to **stderr**, not stdout: `main.rs` installs `sunrise_log::init_stderr()`
 as its first statement, tuned by `SUNRISE_LOG` and `SUNRISE_LOG_FORMAT`.
+
+## Alerts and dashboard
+
+The rules and the dashboard are plain files that work without the chart:
+
+- **Alert rules:**
+  [`alerts.yaml`](../../deploy/helm/sunrise-server/files/alerts.yaml), a
+  Prometheus rule file. [`metrics.md`](./metrics.md) §Alerts says what each one
+  means.
+- **Dashboard:**
+  [`dashboard.json`](../../deploy/helm/sunrise-server/files/dashboard.json), for
+  Grafana 11 or newer. It asks for the data source and the job.
+
+With the relay's operator listener on the same host as Prometheus, copy the rule
+file to `/etc/prometheus/sunrise-alerts.yaml` and add to `prometheus.yml`:
+
+```yaml
+rule_files:
+  - /etc/prometheus/sunrise-alerts.yaml
+scrape_configs:
+  - job_name: sunrise
+    static_configs:
+      - targets: ["127.0.0.1:9464"]   # [server] operator_listen
+```
+
+`promtool check config /etc/prometheus/prometheus.yml` reports `13 rules found`
+in that file, and after a reload the `sunrise` target is `UP`. In Grafana, take
+**Dashboards > New > Import** and upload `dashboard.json`.
+
+Nothing here sends a notification: route the alerts with your own Alertmanager,
+on the `severity` label (`critical` or `warning`).
 
 ## Admin CLI
 
@@ -1021,6 +1104,10 @@ plaintext.
   last, so every blob in the backup is whole; a blob finalized after the
   database copy is left out, which is safe because no op in that copy names
   it.
+- **What it leaves behind.** A backup that finishes records its time and
+  duration in the live database, and the relay exposes both
+  (`sunrise_backup_last_success_timestamp_seconds`). `"recorded": false` in the
+  output means the backup is whole and that record could not be written.
 - **Scheduled:** run the same command from a systemd timer or cron, into a new
   directory each time, and ship the directories off-host. For an encrypted
   install this is the continuous option: what leaves the host is ciphertext,
@@ -1087,6 +1174,140 @@ between backups is the relay history you accept losing.
   upgrades that way across a release that adds no Postgres migration; see
   "Several nodes over Postgres" §Rolling restart.
 
+## Checking a deployment
+
+Run these once after an install, and again after changing the proxy, the
+Gateway or `trusted_proxy_hops`. Each has one expected answer; a different one
+is a fault to fix before anyone else uses the relay. On Kubernetes, run the
+`admin` commands with `kubectl -n sunrise exec deployment/sunrise-server --`,
+read the log with `kubectl -n sunrise logs deployment/sunrise-server`, and reach
+the operator listener with `kubectl -n sunrise port-forward
+deployment/sunrise-server 9464`.
+
+Steps 2 to 7 run on a machine **outside** the relay's host and network, because
+they check what a stranger sees:
+
+```sh
+R=https://relay.example.com     # your server URL
+```
+
+1. **The install is sound.** On the relay's host:
+
+   ```sh
+   sunrise-server admin doctor
+   ```
+
+   The last line is `ok: true`. No check says `fail`; `encryption`, `push` and
+   `tls` may say `skipped`, and `encryption` should not once the database holds
+   real accounts.
+
+2. **The relay answers through the proxy.**
+
+   ```sh
+   curl -s $R/api/v1/health
+   ```
+
+   `{"status":"ok"}`, with no certificate error.
+
+3. **Clients are told the right issuer.**
+
+   ```sh
+   curl -s $R/api/v1/meta
+   ```
+
+   `oidc_issuer` and `oidc_client_id` are yours, and `device_binding_required`
+   is `true`.
+
+4. **Nothing private is public.**
+
+   ```sh
+   for p in metrics ready; do curl -s -o /dev/null -w "$p %{http_code}\n" $R/$p; done
+   ```
+
+   `metrics 404` and `ready 404`. Then try the relay's own ports past the
+   proxy, with the host's name or address:
+
+   ```sh
+   curl -m 5 http://relay.example.com:8443/api/v1/health
+   curl -m 5 http://relay.example.com:9464/ready
+   ```
+
+   Both fail to connect. An answer from the first means anyone can write
+   `X-Forwarded-For` themselves, and step 5 cannot be trusted.
+
+5. **The relay sees each client's own address, and a forged one changes
+   nothing.** This spends the `meta` limit of your address, 60 a minute by
+   default, while claiming a new address each time:
+
+   ```sh
+   for i in $(seq 1 70); do
+     curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 203.0.113.$i" $R/api/v1/meta
+   done | sort | uniq -c
+   ```
+
+   About `60 200` and `10 429`. Seventy `200`s mean the forged addresses were
+   believed: `trusted_proxy_hops` is too high. Now find the refusals in the
+   relay's log:
+
+   ```sh
+   grep srv.ratelimit.rejected relay.log | tail -n 1
+   ```
+
+   `client_net` is the network of the machine you ran this on: its public IPv4
+   address with the last number as `0/24`, or the first three groups of its IPv6
+   address as a `/48`. If it is the proxy's or a load
+   balancer's, `trusted_proxy_hops` is too low and every user shares one limit.
+   At once, from a second network (a phone's hotspot), `curl -s -o /dev/null -w
+   '%{http_code}\n' $R/api/v1/meta` still says `200`.
+
+6. **An oversize body is refused.**
+
+   ```sh
+   head -c 3000000 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' --data-binary @- $R/api/v1/sync/ops
+   ```
+
+   `413`.
+
+7. **The event stream stays open.** Sign in from an app and leave it open for
+   two minutes, then read the relay's log:
+
+   ```sh
+   grep srv.sync.stream_ relay.log | tail -n 1
+   ```
+
+   It is the `srv.sync.stream_open` from when you opened the app, with no
+   `srv.sync.stream_closed` after it. Streams that open and close every 30 or 60 seconds mean a
+   timeout in the proxy or in front of it. A task added on a second device shows
+   on this one within a second; one that arrives late, in a batch with others,
+   means a proxy is buffering the stream.
+
+8. **Readiness and metrics answer the operator.** On the relay's host:
+
+   ```sh
+   curl -s http://127.0.0.1:9464/ready
+   curl -s http://127.0.0.1:9464/metrics | grep sunrise_build_info
+   ```
+
+   `{"status":"ok","checks":{"accepting":true,"store":true,"blob_root":true,"disk":true}}`,
+   and one line with the version you installed.
+
+9. **A backup works, and the relay knows.** Run your scheduled backup once
+   (`sunrise-server admin backup <new directory>`, or the CronJob as in
+   "Backups on Kubernetes"):
+
+   ```sh
+   curl -s http://127.0.0.1:9464/metrics | grep sunrise_backup_last_success_timestamp_seconds
+   date +%s
+   ```
+
+   The command prints `recorded: true`, and the two times are close. Then
+   restore it somewhere, once, before you need to ("Restore"). On Postgres there
+   is no such line; check your own backup tool instead.
+
+10. **The alerts are loaded.** In Prometheus, **Alerts** lists the
+    `sunrise-server` group with thirteen rules and none firing, and **Targets**
+    shows the relay `UP`.
+
 ## Testing the install
 
 `sunrise-server admin doctor` runs the checks that apply to a single-binary
@@ -1123,7 +1344,7 @@ container's last exit code, and as `CrashLoopBackOff` once it repeats):
 | Exit | Logged as | Means | Look at |
 |---|---|---|---|
 | `0` | `srv.stop`, `result = "drained"` | A clean stop after `SIGTERM` | Nothing |
-| `1` | `srv.start.failed` | The listener (or `metrics_listen`) could not bind: the port is taken | `bind` and `cause` in the line; another process on the port, or `metrics_listen` on the `listen` port |
+| `1` | `srv.start.failed` | The listener (or `operator_listen`) could not bind: the port is taken | `bind` and `cause` in the line; another process on the port, or `operator_listen` on the `listen` port |
 | `1` | `srv.stop`, `result = "timed_out"`; `srv.stop.failed` | The drain outlasted `shutdown_grace_secs`, or a second signal cut it | A stop timeout longer than the grace ("Stopping, health and readiness") |
 | `69` | `srv.start.store_unavailable`, `err_code = STORE_LOCKED` | Another relay, or an `admin rekey`, holds `<data_dir>/sunrise.lock` | A second container or pod on the same volume ("One relay per data dir"); on the chart, a stuck old pod |
 | `69` | `srv.start.store_unavailable`, `err_code = STORE_UNAVAILABLE` | Postgres unreachable or refused the migration; `data_dir` missing or not writable by uid `10001`; `sunrise.db` unreadable | `cause`; the volume's ownership (`fsGroup` on Kubernetes, `chown 10001` on a bind mount) |
@@ -1146,14 +1367,14 @@ see it), and as `sunrise_auth_verify_total` on `/metrics`:
 | `srv.auth.idp_unavailable` | The issuer's discovery document or keys could not be fetched and no cached key answers; requests get `503` | Egress to the issuer over HTTPS; on the chart, a network policy that lets the pod out |
 | `srv.auth.jwks_stale` | A key refresh failed and the last good keys still serve, for an hour past their lifetime | The same egress, before the hour runs out |
 | `srv.auth.step_up_required` | Recovering the account key wanted a fresher or stronger sign-in; `reason` says which claim | Sign in again; `auth_time_missing` or `acr_missing` means the issuer does not send it ([#1379](https://github.com/justin13888/Sunrise/issues/1379)) |
-| `srv.start.metrics_withheld` | `/metrics` is not served on a non-loopback `listen` | Expected; set `metrics_listen` to scrape ("Operator surfaces") |
+| `srv.start.metrics_withheld` | `/metrics` is not served on a non-loopback `listen` | Expected; set `operator_listen` to scrape ("Operator surfaces") |
 | `srv.store.quick_check` other than `ok` | The startup integrity check found problems | Restore a backup ("Restore") |
 | `srv.store.wal_unavailable` | The volume has no shared memory for WAL, typical of network filesystems | Put SQLite on a local block volume |
 | `srv.store.failed` | A database or blob call failed on a request, which got a retryable `503` | `cause`; the database's or bucket's health |
 
 Every user sharing one rate limit (`429`s for all at once) means
-`trusted_proxies` does not name where the proxy or Gateway connects from: see
-"Reverse proxy" step 2, or "Gateway API on Cilium". A sync stream that drops
+`trusted_proxy_hops` is lower than the number of proxies in front of the relay:
+see "Reverse proxy" step 2, or "Gateway API on Cilium". A sync stream that drops
 every 30 to 60 s means a proxy or route timeout on `/api/v1/sync/events`.
 
 ## What self-hosters give up vs managed cloud
