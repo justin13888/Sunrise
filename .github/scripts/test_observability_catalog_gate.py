@@ -87,6 +87,7 @@ class GateCase(unittest.TestCase):
         self.repo = self.tmp / "repo"
         self.repo.mkdir()
         self._git("init", "-q")
+        self._git("config", "commit.gpgsign", "false")
         self._git("config", "user.email", "gate@example.invalid")
         self._git("config", "user.name", "Gate")
         self.write(f"{SOURCE_DIR}/lib.rs", SOURCE)
