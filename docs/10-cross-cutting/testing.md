@@ -492,10 +492,13 @@ against a floor. `sunrise-core` is not, because no schedule can hold it: more
 than 5,000 mutants at two to four minutes each is about 200 runner-hours, and
 neither the nightly nor a weekly pass of 47 six-hour shards ever completed one.
 The `mutants-core-changed` job mutates only the lines of it that changed since
-the previous nightly (`cargo mutants --in-diff`), over six shards that each stop
+the last nightly that tested its own (`cargo mutants --in-diff`, from the commit
+`.github/scripts/mutants-core-base.py` picks), over six shards that each stop
 at a time limit, and lists the survivors in the run's summary. It has no floor
 and no survivor fails it: a rate over one day's diff compares with nothing. A
-day too large for the limit is sampled evenly rather than refused.
+day too large for the limit is sampled evenly rather than refused. A shard whose
+limit runs out before it tests one mutant fails, and the next nightly starts
+from the same commit again.
 
 No other crate is scored. `sunrise-client-core` is out because only its pure
 half is deterministic logic: its default `relay` feature pulls in tokio,
@@ -880,13 +883,15 @@ nightly and sharded rather than on a pull request.
 
 **A mutant can exhaust the machine before the test timeout reaches it.** One that
 turns a loop that ends into one that allocates forever is a mutant like any
-other: `SseTransport::take_event` returning a constant `Some` feeds
-`SseTransport`'s receive loop an endless stream of events, and its test process
-passed 2 GB in under 80 seconds on a laptop. On a hosted runner that ended the
-whole machine, with `The runner has received a shutdown signal` and no outcomes
-uploaded, at the same point in the crate night after night. The `mutants-shard` action therefore
-runs each test process under `prlimit --as`, at half the machine's memory. Past
-it the allocation fails, the test aborts, and the mutant counts as caught. macOS
+other. `SseTransport::take_event` returning a constant `Some` is caught by the
+receive loop, which refuses an event that took nothing from the buffer, but not
+by the test helper `drain` (`crates/sunrise-sync/src/sse/tests/buffer.rs`), which
+collects events until there are none: its test process passed 2 GB in under 80
+seconds on a laptop. On a hosted runner that ended the whole machine, with `The
+runner has received a shutdown signal` and no outcomes uploaded, at the same
+point in the crate night after night. The `mutants-shard` action therefore runs
+each test process under `prlimit --as`, at half the machine's memory. Past it the
+allocation fails, the test aborts, and the mutant counts as caught. macOS
 enforces no such limit, so a local run there relies on swap until the test
 timeout.
 

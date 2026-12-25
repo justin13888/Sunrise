@@ -1463,10 +1463,10 @@ jobs:
   mutants-core-changed-plan:
     name: Changed core lines
     runs-on: ubuntu-latest
-    # A checkout with history, one API read and one `git diff`.
+    # A checkout with history, an API read a nightly looked at, one `git diff`.
     timeout-minutes: 10
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    # `actions: read` lists this workflow's earlier runs.
+    # `actions: read` lists this workflow's earlier runs and their jobs.
     permissions:
       contents: read
       actions: read
@@ -1479,36 +1479,15 @@ jobs:
           fetch-depth: 0
       - name: Choose the base
         id: base
-        # On `master`, the head of the newest finished nightly before this run,
-        # so consecutive nights cover every commit however late GitHub starts
-        # them. On a branch dispatched by hand, where it left `master`. With no
-        # earlier nightly to name, the parent commit, and it says so.
+        # On `master`, the head of the last nightly that tested its own changed
+        # lines, so one whose shards failed leaves its commits to the next.
+        # The rule and its other cases: the script's docstring.
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           REF: ${{ github.ref }}
-        run: |
-          base=""
-          if [ "$REF" = refs/heads/master ]; then
-            shas=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=master&event=schedule&status=completed&per_page=20" \
-              --jq ".workflow_runs[] | select(.id != $RUN_ID and .conclusion != \"cancelled\") | .head_sha")
-            for sha in $shas; do
-              if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
-                base="$sha"
-                break
-              fi
-            done
-          else
-            base=$(git merge-base origin/master HEAD)
-          fi
-          if [ -z "$base" ]; then
-            base=$(git rev-parse HEAD^)
-            echo "::notice::No earlier nightly found; comparing with the parent commit."
-          fi
-          changed=true
-          git diff --quiet "$base" HEAD -- crates/sunrise-core/src && changed=false
-          echo "base=$base changed=$changed" | tr ' ' '\n' | tee -a "$GITHUB_OUTPUT"
+        run: .github/scripts/mutants-core-base.py >> "$GITHUB_OUTPUT"
 
   mutants-core-changed:
     name: Mutation of changed core lines (${{ matrix.shard }})
@@ -1553,7 +1532,7 @@ jobs:
   mutants-gate-contract:
     name: Mutation gate contract
     runs-on: ubuntu-latest
-    # One Python script over fixtures it synthesises itself: no toolchain, no
+    # Python scripts over fixtures they synthesise themselves: no toolchain, no
     # cargo, no network past the checkout. Seconds of work.
     timeout-minutes: 5
     # Deliberately not inside the nightly `Mutation coverage gate` job above,
@@ -1564,6 +1543,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_mutants_gate.py
+      - name: Shard verdict contract
+        run: python3 .github/scripts/test_mutants_shard.py
+      - name: Changed-core base contract
+        run: python3 .github/scripts/test_mutants_core_base.py
 
   mutants-flags-gate:
     name: Mutation flag gate
