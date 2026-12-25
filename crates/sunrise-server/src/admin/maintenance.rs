@@ -45,12 +45,34 @@ pub struct Report {
     pub failures: u64,
 }
 
-/// Run one pass at `now_ms`.
+/// Run one pass at `now_ms`, and record a clean one's time and duration in
+/// the relay's metrics.
 ///
 /// # Errors
 /// A store query that fails before any item is reached. Per-item failures are
 /// counted in [`Report::failures`] instead.
 pub async fn run(state: &ServerState, now_ms: u64, dry_run: bool) -> Result<Report, MetadataError> {
+    let started = tokio::time::Instant::now();
+    let report = pass(state, now_ms, dry_run).await?;
+    // A pass that left items behind is not a success: an erasure that fails
+    // every time has to age this gauge, or nothing would.
+    if !dry_run && report.failures == 0 {
+        #[allow(clippy::cast_precision_loss)]
+        state.metrics.set_gauge(
+            "sunrise_maintenance_last_success_timestamp_seconds",
+            &[],
+            state.clock.now_ms() as f64 / 1000.0,
+        );
+        state.metrics.set_gauge(
+            "sunrise_maintenance_last_duration_seconds",
+            &[],
+            started.elapsed().as_secs_f64(),
+        );
+    }
+    Ok(report)
+}
+
+async fn pass(state: &ServerState, now_ms: u64, dry_run: bool) -> Result<Report, MetadataError> {
     let retention = state.config.retention();
     let mut report = Report {
         dry_run,

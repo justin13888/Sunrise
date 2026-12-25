@@ -14,7 +14,7 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-use super::{ServerConfig, StorageTable};
+use super::{LoadError, ServerConfig, StorageTable};
 
 // `file_tests` asserts that an unset key keeps the model's default, and reads
 // these through its `use super::*`. The loader itself names none of them: it
@@ -26,46 +26,6 @@ use super::model::{
 };
 #[cfg(test)]
 use super::ConfigError;
-
-/// Why a config file could not be turned into a [`ServerConfig`].
-///
-/// Separate from [`ConfigError`](super::ConfigError), which is about a config
-/// that parsed but does not describe a safe server. This one is about not
-/// getting that far.
-#[derive(Debug, thiserror::Error)]
-pub enum LoadError {
-    /// A path was named explicitly — by `--config` or `$SUNRISE_CONFIG` — and
-    /// could not be read. Deliberately fatal: an operator who names a file is
-    /// telling us the defaults are wrong, so falling back to them would run a
-    /// server they did not ask for.
-    #[error("cannot read config file {path}: {cause}")]
-    Unreadable {
-        /// The path that was named.
-        path: String,
-        /// The underlying I/O failure.
-        cause: String,
-    },
-    /// The file was read but is not valid TOML, or does not match the schema.
-    #[error("invalid config file {path}: {cause}")]
-    Invalid {
-        /// The file that failed to parse.
-        path: String,
-        /// The parser's complaint.
-        cause: String,
-    },
-    /// An argument was passed that the server does not understand.
-    #[error(
-        "unrecognized argument {arg:?}; usage: sunrise-server [healthcheck [--deep]] \
-         [-c|--config <path>]"
-    )]
-    BadArgument {
-        /// The offending argument.
-        arg: String,
-    },
-    /// `--config` was passed with nothing after it.
-    #[error("--config requires a path")]
-    MissingConfigValue,
-}
 
 /// The `[server]` table.
 #[derive(Debug, Default, Deserialize)]
@@ -80,9 +40,12 @@ pub struct ServerTable {
     /// How long a shutdown waits for in-flight requests, in seconds. Maps to
     /// [`ServerConfig::shutdown_grace_secs`].
     pub shutdown_grace_secs: Option<u64>,
-    /// Reverse proxies whose forwarding headers may be believed. Maps to
-    /// [`ServerConfig::trusted_proxies`].
-    pub trusted_proxies: Option<Vec<String>>,
+    /// How many reverse proxies stand in front of this server. Maps to
+    /// [`ServerConfig::trusted_proxy_hops`].
+    pub trusted_proxy_hops: Option<u8>,
+    /// `host:port` of the operator listener. Maps to
+    /// [`ServerConfig::operator_listen`].
+    pub operator_listen: Option<String>,
 }
 
 /// The `[auth]` table.
@@ -136,9 +99,8 @@ pub struct FileConfig {
     /// whole.
     pub push: Option<super::PushConfig>,
     /// The `[observability]` table, deserialized straight into the model's
-    /// type. Absent, no trace is exported and there is no metrics listener;
-    /// written, it names `endpoint`, `metrics_listen` or both, and every other
-    /// key defaults.
+    /// type. Absent, no trace is exported; written, it names `endpoint`, and
+    /// every other key defaults.
     pub observability: Option<super::ObservabilityConfig>,
     /// The `[blobs]` table, deserialized straight into the model's type.
     /// Absent, blobs stay on the filesystem under `[storage] data_dir`.
@@ -170,8 +132,11 @@ impl FileConfig {
         if let Some(v) = self.server.shutdown_grace_secs {
             base.shutdown_grace_secs = v;
         }
-        if let Some(v) = self.server.trusted_proxies {
-            base.trusted_proxies = v;
+        if let Some(v) = self.server.trusted_proxy_hops {
+            base.trusted_proxy_hops = v;
+        }
+        if let Some(v) = self.server.operator_listen {
+            base.operator_listen = Some(v);
         }
         if let Some(v) = self.limits {
             base.limits = v;
@@ -707,16 +672,17 @@ mod file_tests {
     }
 
     /// A `[limits]` table that sets one key changes one limit, and the proxy
-    /// list is read from `[server]`.
+    /// hop count is read from `[server]`.
     #[test]
-    fn the_limits_table_and_the_proxy_list_overlay_their_defaults() {
+    fn the_limits_table_and_the_proxy_hops_overlay_their_defaults() {
         let cfg = FileConfig::parse(
-            "[server]\ntrusted_proxies = [\"127.0.0.1\"]\n[limits]\nmeta_per_min = 5",
+            "[server]\ntrusted_proxy_hops = 1\noperator_listen = \"127.0.0.1:9464\"\n[limits]\nmeta_per_min = 5",
             "t.toml",
         )
         .unwrap()
         .apply(ServerConfig::default());
-        assert_eq!(cfg.trusted_proxies, vec!["127.0.0.1".to_owned()]);
+        assert_eq!(cfg.trusted_proxy_hops, 1);
+        assert_eq!(cfg.operator_listen.as_deref(), Some("127.0.0.1:9464"));
         assert_eq!(cfg.limits.meta_per_min, 5);
         assert_eq!(
             cfg.limits.sync_per_min,
@@ -726,6 +692,15 @@ mod file_tests {
 
         let e = FileConfig::parse("[limits]\nmeta_per_minute = 5", "t.toml").unwrap_err();
         assert!(e.to_string().contains("meta_per_minute"), "{e}");
+
+        // The address list this key replaced is refused by name, not ignored.
+        let e = FileConfig::parse("[server]\ntrusted_proxies = [\"10.0.0.0/8\"]", "t.toml")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("trusted_proxies") && e.contains("trusted_proxy_hops"),
+            "{e}"
+        );
     }
 
     #[test]

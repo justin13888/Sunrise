@@ -17,6 +17,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use sunrise_cbor::version::{CRYPTO_SUITE_V, DOC_SCHEMA_V, WIRE_PROTO_V};
 use sunrise_log::ProtoVersions;
+use sunrise_server::healthcheck::Ask;
 use sunrise_server::state::{ServerState, StartFailure};
 use sunrise_server::store::{DataDirLock, LockError};
 use sunrise_server::OidcVerifier;
@@ -55,7 +56,8 @@ async fn main() -> ExitCode {
 }
 
 /// `sunrise-server healthcheck [--deep] [-c <path>]`: probe the configured
-/// listener and exit 0 if it answered `200`, 1 otherwise.
+/// listener and exit 0 if it answered `200`, 1 otherwise. Liveness on the main
+/// listener, or readiness on `[server] operator_listen` with `--deep`.
 ///
 /// Resolves the config exactly as the server does — `-c`, then
 /// `$SUNRISE_CONFIG`, then the implicit paths — so it probes the address the
@@ -76,7 +78,18 @@ async fn healthcheck(args: &[String]) -> Result<(), u8> {
             return Err(EX_FAILURE);
         }
     };
-    sunrise_server::healthcheck::probe(&cfg.bind, deep)
+    let (bind, ask) = match (deep, cfg.operator_listen.as_deref()) {
+        (false, _) => (cfg.bind.as_str(), Ask::Liveness),
+        (true, Some(operator)) => (operator, Ask::Readiness),
+        (true, None) => {
+            eprintln!(
+                "healthcheck: --deep asks the operator listener, and [server] operator_listen \
+                 is not set"
+            );
+            return Err(EX_FAILURE);
+        }
+    };
+    sunrise_server::healthcheck::probe(bind, ask)
         .await
         .map_err(|e| {
             eprintln!("healthcheck: {e}");
@@ -421,30 +434,30 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Serve `/metrics` on the `[observability] metrics_listen` listener until
-/// aborted. A listener that fails terminally is logged and leaves the main
-/// listener serving: the relay's clients do not depend on its scrapes.
-fn spawn_metrics_listener(
+/// Serve readiness and `/metrics` on the `[server] operator_listen` listener
+/// until aborted. A listener that fails terminally is logged and leaves the
+/// main listener serving: the relay's clients do not depend on its scrapes.
+fn spawn_operator_listener(
     state: ServerState,
     listener: tokio::net::TcpListener,
     addr: String,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         if let Err(e) =
-            sunrise_server::serve_metrics_until(state, listener, std::future::pending()).await
+            sunrise_server::serve_operator_until(state, listener, std::future::pending()).await
         {
             tracing::error!(
                 ev = "srv.stop.failed",
                 err_kind = "permanent",
                 bind = %addr,
                 cause = %e,
-                "the [observability] metrics_listen listener stopped"
+                "the [server] operator_listen listener stopped"
             );
         }
     })
 }
 
-/// Bind `bind`, and `[observability] metrics_listen` when it is set, serve
+/// Bind `bind`, and `[server] operator_listen` when it is set, serve
 /// until `SIGTERM`/`SIGINT`, and drain.
 ///
 /// `srv.stop` is logged by `serve_until` once the drain ends, with what it
@@ -471,25 +484,25 @@ async fn serve_until_signalled(state: ServerState, bind: &str) -> Result<(), u8>
         }
     };
     // Bound before either serves, so a port that is taken refuses the start
-    // rather than leaving a relay running that Prometheus cannot scrape.
-    let metrics = match state.config.metrics_listen().map(str::to_owned) {
+    // rather than leaving a relay running that nothing can probe or scrape.
+    let operator = match state.config.operator_listen.clone() {
         None => None,
         Some(addr) => match tokio::net::TcpListener::bind(&addr).await {
-            Ok(l) => Some(spawn_metrics_listener(state.clone(), l, addr)),
+            Ok(l) => Some(spawn_operator_listener(state.clone(), l, addr)),
             Err(e) => {
                 tracing::error!(
                     ev = "srv.start.failed",
                     bind = %addr,
                     cause = %e,
-                    "cannot bind the [observability] metrics_listen listener"
+                    "cannot bind the [server] operator_listen listener"
                 );
                 return Err(EX_FAILURE);
             }
         },
     };
     // Stopped once the main listener has drained, or abandoned it: its last
-    // scrapes see the drain.
-    let _metrics = AbortOnDrop(metrics);
+    // probes and scrapes see the drain.
+    let _operator = AbortOnDrop(operator);
     let telemetry = state.telemetry.clone();
     let served = tokio::select! {
         served = sunrise_server::serve_until(state, listener, shutdown) => served,

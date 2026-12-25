@@ -156,18 +156,20 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
 /// Shared vault root of the paired devices.
 const ROOT: [u8; 32] = [0x66; 32];
 
-/// The relay the harness measures: the default configuration, with one limit
-/// raised.
+/// The relay the harness measures: the default configuration, less what the
+/// two devices share here and would not share deployed.
 ///
 /// `sync_per_min` counts the sync routes per client *address*, and both
-/// devices here share `127.0.0.1`. Two phones on a real network do not, so
-/// the default of 600 a minute would throttle a pair that, deployed, never
-/// shares one bucket. Every per-device limit — the 50 ops a second
-/// `ops_per_sec` allows each device among them — stays as shipped, and
-/// [`LatencyRun::interval`] has to keep A under it.
+/// devices are `127.0.0.1`. `sync_requests_per_min` counts them per device,
+/// but these devices are unsigned, so the relay falls back to the account and
+/// one bucket holds both: it gets two devices' worth and no more, so a default
+/// too small for the measured rate still fails the run. Every other
+/// per-device limit, the 50 ops a second of `ops_per_sec` among them, stays as
+/// shipped, and [`LatencyRun::interval`] has to keep A under it.
 fn relay_config() -> ServerConfig {
     let mut config = ServerConfig::default();
     config.limits.sync_per_min = 1_000_000;
+    config.limits.sync_requests_per_min *= 2;
     config
 }
 

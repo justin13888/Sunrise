@@ -85,6 +85,16 @@ impl Client {
         }
     }
 
+    /// A client over the operator listener's surface instead of the public
+    /// one.
+    pub(crate) fn operator(state: ServerState) -> Self {
+        let mut client = Self::from_state(state.clone());
+        client.service = super::operator_router()
+            .build(state)
+            .expect("the operator surface must build");
+        client
+    }
+
     /// A client whose blob root is a fresh temp directory.
     ///
     /// The guard comes back with it: dropping the `TempDir` deletes the tree,

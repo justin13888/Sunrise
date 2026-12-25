@@ -80,49 +80,13 @@ pub struct SessionHeader {
     pub session: Option<String>,
 }
 
-/// Establish a sync session: negotiate versions and capabilities.
-///
-/// Replaces the `Hello`/`HelloAck` exchange. `Hello::negotiate` is called
-/// unchanged, so a client that cannot agree on a wire version, a crypto suite
-/// or a required capability is refused here for the same reason and with the
-/// same mapping it was refused at the socket.
-///
-/// A refusal is a `400` carrying the negotiation's **own** code —
-/// `SYNC_PROTOCOL_VERSION_MISMATCH`, `CRYPTO_SUITE_MISMATCH`,
-/// `DOC_SCHEMA_TOO_OLD` or `CAPABILITY_REQUIRED_MISSING` — because the four
-/// mean four different things to whoever is looking at the screen, and
-/// telling a self-hoster to update their app when the relay is the stale half
-/// is the concrete failure of collapsing them.
-
-#[kynos::post("/api/v1/sync/session", operation_id = "openSyncSession")]
-pub async fn session(
-    Inject(state): Inject<ServerState>,
-    Signed {
-        caller,
-        value: body,
-    }: Signed<SessionRequest>,
-) -> Result<Created<Json<SessionResponse>>, Throttled> {
-    let now_ms = state.clock.now_ms();
-    // Before any work: a client re-establishing in a tight loop is the case
-    // this budget exists for, and negotiating for it first would be the work
-    // it is meant to spare.
-    state
-        .limiter
-        .charge(&state, "/api/v1/sync/session", Budget::Sessions, &caller, 1)
-        .await?;
-    crate::api::account_deletion::refuse_if_pending_deletion(
-        &state,
-        &caller.principal.account.account_id,
-    )
-    .await?;
-    // Hung off the busiest path rather than a timer task whose only job is to
-    // take a lock occasionally.
-    state
-        .sessions
-        .collect(now_ms)
-        .await
-        .map_err(ApiError::from)?;
-
+/// Agree on a protocol for a session opened at `now_ms`, or refuse with the
+/// negotiation's own code.
+fn negotiate(
+    state: &ServerState,
+    body: SessionRequest,
+    now_ms: u64,
+) -> Result<sunrise_wire_protocol::HelloAck, ApiError> {
     let hello = Hello {
         client_app_v: body.client_app_v,
         client_platform: body.client_platform,
@@ -145,7 +109,7 @@ pub async fn session(
             .with(Capability::SrvTokenRefresh)
             .with(Capability::SrvEnvelopeFloor)
             .0;
-    let ack = hello
+    hello
         .negotiate(
             state.config.server_app_v.clone(),
             &[u32::from(WIRE_PROTO_V)],
@@ -177,7 +141,63 @@ pub async fn session(
                 "session refused"
             );
             ApiError::validation_coded(code.as_str(), e.to_string())
-        })?;
+        })
+}
+
+/// Establish a sync session: negotiate versions and capabilities.
+///
+/// Replaces the `Hello`/`HelloAck` exchange. `Hello::negotiate` is called
+/// unchanged, so a client that cannot agree on a wire version, a crypto suite
+/// or a required capability is refused here for the same reason and with the
+/// same mapping it was refused at the socket.
+///
+/// A refusal is a `400` carrying the negotiation's **own** code —
+/// `SYNC_PROTOCOL_VERSION_MISMATCH`, `CRYPTO_SUITE_MISMATCH`,
+/// `DOC_SCHEMA_TOO_OLD` or `CAPABILITY_REQUIRED_MISSING` — because the four
+/// mean four different things to whoever is looking at the screen, and
+/// telling a self-hoster to update their app when the relay is the stale half
+/// is the concrete failure of collapsing them.
+
+#[kynos::post("/api/v1/sync/session", operation_id = "openSyncSession")]
+pub async fn session(
+    Inject(state): Inject<ServerState>,
+    Signed {
+        caller,
+        value: body,
+    }: Signed<SessionRequest>,
+) -> Result<Created<Json<SessionResponse>>, Throttled> {
+    let now_ms = state.clock.now_ms();
+    state
+        .limiter
+        .charge(
+            &state,
+            "/api/v1/sync/session",
+            Budget::SyncRequests,
+            &caller,
+            1,
+        )
+        .await?;
+    // Before any work: a client re-establishing in a tight loop is the case
+    // this budget exists for, and negotiating for it first would be the work
+    // it is meant to spare.
+    state
+        .limiter
+        .charge(&state, "/api/v1/sync/session", Budget::Sessions, &caller, 1)
+        .await?;
+    crate::api::account_deletion::refuse_if_pending_deletion(
+        &state,
+        &caller.principal.account.account_id,
+    )
+    .await?;
+    // Hung off the busiest path rather than a timer task whose only job is to
+    // take a lock occasionally.
+    state
+        .sessions
+        .collect(now_ms)
+        .await
+        .map_err(ApiError::from)?;
+
+    let ack = negotiate(&state, body, now_ms)?;
 
     let account = crate::account_ns::account_key(&caller.principal.account.account_id);
     let stored = Session {
@@ -257,8 +277,18 @@ pub async fn refresh(
         caller,
         value: body,
     }: Signed<RefreshRequest>,
-) -> Result<Json<RefreshResponse>, ApiError> {
+) -> Result<Json<RefreshResponse>, Throttled> {
     let now_ms = state.clock.now_ms();
+    state
+        .limiter
+        .charge(
+            &state,
+            "/api/v1/sync/session/refresh",
+            Budget::SyncRequests,
+            &caller,
+            1,
+        )
+        .await?;
     let (id, session) = resolve(&state, &header, &caller, now_ms).await?;
 
     let account_h = crate::logging::account_h(&session.account_id);
@@ -296,15 +326,16 @@ pub async fn refresh(
         );
         // A removal the store refused is a `503`, not the `401`: the session
         // is still live, and the client's retry is what gets it ended.
-        state.sessions.remove(&id).await?;
-        return Err(ApiError::unauthenticated());
+        state.sessions.remove(&id).await.map_err(ApiError::from)?;
+        return Err(ApiError::unauthenticated().into());
     }
 
     let deadline = verified.expires_at_ms;
     state
         .sessions
         .update(&id, now_ms, move |s| s.deadline_ms = deadline)
-        .await?;
+        .await
+        .map_err(ApiError::from)?;
     state.metrics.incr("sunrise_sync_refresh_total");
     tracing::debug!(
         ev = "srv.sync.refreshed",
