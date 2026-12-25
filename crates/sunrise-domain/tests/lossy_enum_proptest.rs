@@ -28,8 +28,8 @@ use std::path::Path;
 use sunrise_cbor::{decode_canonical, encode_canonical};
 use sunrise_domain::{
     BlockKind, BlockSource, ConstraintSeverity, Energy, FocusKind, Frequency, InterruptionReason,
-    LatenessPart, RRule, RoutineCatchupPolicy, ShiftPolicy, StreamColor, StreamReviewCadence,
-    TaskState, ViewKind, ViewSort, Weekday, WindowField,
+    LatenessPart, PlannedFor, RRule, RoutineCatchupPolicy, ShiftPolicy, StreamColor,
+    StreamReviewCadence, TaskState, ViewKind, ViewSort, Weekday, WindowField,
 };
 
 /// Arbitrary strings, weighted toward `known` spellings and near misses.
@@ -302,7 +302,8 @@ fn an_unknown_severity_survives_its_constraint_and_reads_as_soft() {
         .at(12, 0, 0, 0)
         .to_zoned(jiff::tz::TimeZone::UTC)
         .unwrap();
-    let (hard, soft) = violations_by_severity(std::slice::from_ref(&c), &saturday);
+    let (hard, soft) =
+        violations_by_severity(std::slice::from_ref(&c), &PlannedFor::Moment(saturday));
     assert!(hard.is_empty(), "an unknown severity never hard-blocks");
     assert_eq!(soft, vec![c]);
 }

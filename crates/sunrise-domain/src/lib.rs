@@ -84,7 +84,8 @@ pub use capture::{resolve_named, NameKind, NamedRef};
 pub use common::{Energy, NoteBody};
 pub use constraint::{
     validate_list as validate_constraint_list, violations_by_severity, ConstraintError,
-    ConstraintSeverity, DateRange, ScheduleConstraint, TimeOfDayRange, WeekdaySet, MAX_CONSTRAINTS,
+    ConstraintSeverity, DateRange, PlannedFor, ScheduleConstraint, TimeOfDayRange, WeekdaySet,
+    MAX_CONSTRAINTS,
 };
 pub use context::{
     Context, ContextDraft, ContextFacet, ContextPatch, ENERGY_PREFIX, MAX_CONTEXT_DESCRIPTION_LEN,

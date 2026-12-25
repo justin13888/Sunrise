@@ -21,6 +21,7 @@ use crate::rrule::Weekday;
 use crate::unknown::{UnknownVariant, Unknowns};
 use crate::validation::ValidationError;
 use jiff::civil::{Date, Time};
+use jiff::tz::TimeZone;
 use jiff::Zoned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -114,6 +115,47 @@ impl TimeOfDayRange {
             (t >= self.start && t < self.end).then_some(false)
         }
     }
+
+    /// Whether any moment of `day` in `tz` falls in the window: what an
+    /// all-day plan is checked against. Only a day that skips the whole
+    /// window has none, as a spring-forward day skips `02:00–03:00`.
+    #[must_use]
+    fn touches(&self, day: Date, tz: &TimeZone) -> bool {
+        let midnight = day.at(0, 0, 0, 0);
+        let next = day
+            .tomorrow()
+            .map_or(jiff::civil::DateTime::MAX, |d| d.at(0, 0, 0, 0));
+        let (from, until) = (day.to_datetime(self.start), day.to_datetime(self.end));
+        if self.wraps() {
+            wall_clock_shows(from, next, tz) || wall_clock_shows(midnight, until, tz)
+        } else {
+            wall_clock_shows(from, until, tz)
+        }
+    }
+}
+
+/// Whether a clock in `tz` ever shows a time in `[from, until)`: false for an
+/// empty range, and for one a gap swallows whole.
+fn wall_clock_shows(
+    from: jiff::civil::DateTime,
+    until: jiff::civil::DateTime,
+    tz: &TimeZone,
+) -> bool {
+    if from >= until {
+        return false;
+    }
+    let at = tz.to_ambiguous_timestamp(from);
+    if !matches!(at.offset(), jiff::tz::AmbiguousOffset::Gap { .. }) {
+        return true;
+    }
+    // `from` is skipped: the first time shown after it is where the clock
+    // lands on the far side of the gap.
+    let Ok(before) = at.earlier() else {
+        return false;
+    };
+    tz.following(before)
+        .next()
+        .is_some_and(|gap| gap.timestamp().to_zoned(tz.clone()).datetime() < until)
 }
 
 /// Inclusive civil-date range. Open-ended when `end` is absent.
@@ -304,6 +346,23 @@ impl ScheduleConstraint {
                 Some(false) => {}
             }
         }
+        self.admits_date(day)
+    }
+
+    /// True if an all-day plan on `day` satisfies every populated dimension
+    /// (`docs/02-domain/scheduling-constraints.md` §All-day plans): the
+    /// weekday and date range judge `day` itself, and a time window holds if
+    /// any part of `day` in `tz` is inside it.
+    #[must_use]
+    pub fn is_satisfied_on(&self, day: Date, tz: &TimeZone) -> bool {
+        self.time_of_day
+            .as_ref()
+            .is_none_or(|window| window.touches(day, tz))
+            && self.admits_date(day)
+    }
+
+    /// Whether the weekday and the date range admit `day`.
+    fn admits_date(&self, day: Date) -> bool {
         if !self.days_of_week.admits(&weekday_of_date(day)) {
             return false;
         }
@@ -346,7 +405,28 @@ pub fn validate_list(list: &[ScheduleConstraint]) -> Result<(), ConstraintError>
     Ok(())
 }
 
-/// Indices of constraints violated at `zdt` under the spec's combination
+/// The plan a constraint list is checked against, in the zone it is evaluated
+/// in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlannedFor {
+    /// A moment.
+    Moment(Zoned),
+    /// A whole civil day in a zone.
+    Day(Date, TimeZone),
+}
+
+impl ScheduleConstraint {
+    /// True if every populated dimension holds for `plan`.
+    #[must_use]
+    pub fn is_satisfied_by(&self, plan: &PlannedFor) -> bool {
+        match plan {
+            PlannedFor::Moment(zdt) => self.is_satisfied_at(zdt),
+            PlannedFor::Day(day, tz) => self.is_satisfied_on(*day, tz),
+        }
+    }
+}
+
+/// Indices of constraints violated by `plan` under the spec's combination
 /// semantics:
 ///
 /// - Constraints of the **same kind** (same set of populated dimensions) **OR**
@@ -359,13 +439,13 @@ pub fn validate_list(list: &[ScheduleConstraint]) -> Result<(), ConstraintError>
 /// returned indices are in ascending order. Severity is not considered here;
 /// the caller filters by [`ConstraintSeverity`].
 #[must_use]
-pub fn list_violations(list: &[ScheduleConstraint], zdt: &Zoned) -> Vec<usize> {
+pub fn list_violations(list: &[ScheduleConstraint], plan: &PlannedFor) -> Vec<usize> {
     // kind_key is in 0..=7 for valid constraints (0 for one holding only
     // fields this build does not know), so a u8 mask over the eight possible
     // kinds is enough to record which kind-groups are satisfied.
     let mut satisfied_kinds: u8 = 0;
     for c in list {
-        if c.is_satisfied_at(zdt) {
+        if c.is_satisfied_by(plan) {
             satisfied_kinds |= 1 << c.kind_key();
         }
     }
@@ -376,7 +456,7 @@ pub fn list_violations(list: &[ScheduleConstraint], zdt: &Zoned) -> Vec<usize> {
         .collect()
 }
 
-/// Violated constraints at `zdt`, split by severity: `(hard, soft)`.
+/// The constraints `plan` violates, split by severity: `(hard, soft)`.
 ///
 /// This is the shape callers actually need at a scheduling decision: a
 /// non-empty `hard` list **blocks** the schedule and fails validation, while
@@ -386,11 +466,11 @@ pub fn list_violations(list: &[ScheduleConstraint], zdt: &Zoned) -> Vec<usize> {
 #[must_use]
 pub fn violations_by_severity(
     list: &[ScheduleConstraint],
-    zdt: &Zoned,
+    plan: &PlannedFor,
 ) -> (Vec<ScheduleConstraint>, Vec<ScheduleConstraint>) {
     let mut hard = Vec::new();
     let mut soft = Vec::new();
-    for i in list_violations(list, zdt) {
+    for i in list_violations(list, plan) {
         let c = list[i].clone();
         // An unknown severity reads as its fallback, `soft`: it must never
         // invent a hard block.

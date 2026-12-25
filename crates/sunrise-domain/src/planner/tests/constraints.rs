@@ -61,11 +61,10 @@ fn a_rippled_task_with_a_hard_window_moves_only_inside_it() {
 }
 
 #[test]
-fn a_rippled_task_with_no_lawful_position_stays_where_it_is() {
-    // The window 09:00–10:00 is all the subject's, and the no-time lane
-    // breaks it too (an all-day plan is checked at the start of its day, as
-    // an ordinary submit checks it), so the task stays and the overlap is
-    // reported rather than a write the core would refuse.
+fn a_rippled_task_with_no_lawful_slot_keeps_the_day_with_no_time() {
+    // The window 09:00–10:00 is all the subject's. An all-day plan satisfies
+    // a window any part of its day is in (#1474), so the no-time lane keeps
+    // it, as an ordinary submit would.
     let mut i = base_day();
     let mut t = ptask(1, Some(at(D, 9, 0)), 60);
     t.constraints.push(hard_window(9, 10));
@@ -80,13 +79,34 @@ fn a_rippled_task_with_no_lawful_position_stays_where_it_is() {
         },
     )
     .unwrap();
-    assert!(mv(&diff, tid(1)).is_none(), "{diff:#?}");
-    assert!(diff.unscheduled.is_empty());
+    assert_eq!(diff.unscheduled.len(), 1, "{diff:#?}");
+    assert_eq!(diff.unscheduled[0].item, tid(1));
+    assert_eq!(diff.unscheduled[0].day, D);
+    assert!(diff.violations.is_empty(), "{diff:#?}");
     assert!(diff.committable);
-    assert!(diff
-        .violations
-        .iter()
-        .any(|v| v.item == tid(1) && v.rule == PlanRule::Overlaps && v.introduced));
+}
+
+#[test]
+fn two_windows_of_one_kind_are_alternatives() {
+    // "Mornings or late afternoons": a drop into either is lawful, and one
+    // between them breaks both.
+    let solve_at = |hour| {
+        let mut i = base_day();
+        let mut t = ptask(1, Some(at(D, 9, 0)), 30);
+        t.constraints.push(hard_window(9, 12));
+        t.constraints.push(hard_window(16, 18));
+        i.tasks.push(t);
+        solve(
+            &i,
+            &PlanIntent::MoveTask {
+                task: tid(1),
+                to: SlotTarget::At(at(D, hour, 0)),
+            },
+        )
+        .unwrap()
+    };
+    assert!(solve_at(16).committable);
+    assert!(!solve_at(14).committable);
 }
 
 #[test]
@@ -120,7 +140,12 @@ fn a_rippled_task_that_would_miss_its_hard_deadline_is_unscheduled() {
 fn unscheduling_onto_a_day_its_hard_window_excludes_is_refused() {
     let mut i = base_day();
     let mut t = ptask(1, Some(at(D, 9, 0)), 30);
-    t.constraints.push(hard_window(9, 10));
+    // Monday night into Tuesday morning: 09:00 on Tuesday is Monday's window,
+    // and Tuesday itself is not a Monday.
+    let mut monday_night = hard_window(20, 10);
+    monday_night.days_of_week =
+        crate::constraint::WeekdaySet::from_days([crate::rrule::Weekday::Mo]);
+    t.constraints.push(monday_night);
     i.tasks.push(t);
     let diff = solve(
         &i,

@@ -25,9 +25,9 @@ use rusqlite::{params, OptionalExtension};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::{
-    resolve_cycles, violations_by_severity, DependencyGraph, NoteBody, Routine, ScheduleConstraint,
-    StreakOutcome, SunriseTime, SuppressedEdge, Task, TaskDraft, TaskPatch, TaskState,
-    ValidationError,
+    resolve_cycles, violations_by_severity, DependencyGraph, NoteBody, PlannedFor, Routine,
+    ScheduleConstraint, StreakOutcome, SunriseTime, SuppressedEdge, Task, TaskDraft, TaskPatch,
+    TaskState, ValidationError,
 };
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
@@ -767,7 +767,9 @@ pub(super) fn breaks_hard_constraint(task: &Task, reader: &jiff::tz::TimeZone) -
 ///
 /// Constraints are civil windows, so the plan is resolved first (a zone-less
 /// one in the reader's zone) and converted to civil time in the evaluation
-/// zone ([`constraint_zone`]); no window bound is resolved (time.md §3). A
+/// zone ([`constraint_zone`]); no window bound is resolved (time.md §3). An
+/// all-day plan is checked as its whole civil day, not as the instant that day
+/// begins (#1474). A
 /// plan this build cannot place on the timeline is checked against nothing:
 /// its stand-in instant would invent a violation.
 pub(super) fn constraint_violations(
@@ -777,11 +779,16 @@ pub(super) fn constraint_violations(
     if task.scheduling_constraints.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let Some(at) = task.planned_at.as_ref().and_then(|s| s.resolve_in(reader)) else {
-        return (Vec::new(), Vec::new());
+    let zone = constraint_zone(task, reader);
+    let plan = match &task.planned_at {
+        Some(SunriseTime::AllDay { date }) => PlannedFor::Day(*date, zone),
+        Some(at) => match at.resolve_in(reader) {
+            Some(at) => PlannedFor::Moment(at.to_zoned(zone)),
+            None => return (Vec::new(), Vec::new()),
+        },
+        None => return (Vec::new(), Vec::new()),
     };
-    let zdt = at.to_zoned(constraint_zone(task, reader));
-    violations_by_severity(&task.scheduling_constraints, &zdt)
+    violations_by_severity(&task.scheduling_constraints, &plan)
 }
 
 // ---- table operations ----

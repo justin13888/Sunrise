@@ -123,10 +123,10 @@ One rule, on every write path:
 ### All-day plans
 
 An `all_day` plan names a day, not a moment, so it satisfies a time-of-day window
-when any part of that day does. Weekday and date dimensions judge the date.
-
-*Today* the core tests the start of the day instead, so an all-day plan breaks
-most windows and a `hard` one refuses the write ([#1474](https://github.com/justin13888/Sunrise/issues/1474)).
+when any part of that day does. Weekday and date dimensions judge the date
+itself: the wrapped tail of Friday's `22:00–02:00` does not make an all-day
+Saturday a Friday. A day has a part in the window when its clock shows a time in
+it, so only a window a DST gap swallows whole is on no part of a day.
 
 ### Evaluation zone
 
@@ -256,6 +256,9 @@ SQL; evaluation happens in Rust. See
   (`crates/sunrise-core/src/engine/task.rs#hard_constraint_violations`). A
   routine occurrence generated against one carries
   `hard_constraint_violated`.
+- An all-day plan is judged as its whole civil day, on every path that checks a
+  plan and by the planner's no-time lane
+  (`crates/sunrise-domain/src/constraint/mod.rs#is_satisfied_on`).
 - `Query::Triage` recomputes the violation on every read, in the reader's
   zone now (`crates/sunrise-core/src/engine/task.rs#breaks_hard_constraint`):
   an open, unarchived `todo` or `in_progress` task whose plan breaks a `hard`

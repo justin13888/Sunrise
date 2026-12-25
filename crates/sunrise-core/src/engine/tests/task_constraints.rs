@@ -388,3 +388,63 @@ fn an_unrelated_edit_is_not_re_gated_by_constraints() {
     .expect("a rename must not be blocked by an already-violated window");
     assert!(e.apply(&mut db, Command::CompleteTask(id)).is_ok());
 }
+
+/// #1474: "Friday", with a hard 09:00-12:00 window, is a plan the window
+/// admits, on a create, a defer and a bulk defer alike. A hard weekday still
+/// refuses a day it excludes.
+#[test]
+fn an_all_day_plan_is_checked_as_its_whole_day() {
+    use jiff::civil::{date, time};
+    use sunrise_domain::{TimeOfDayRange, Weekday, WeekdaySet};
+
+    let e = engine();
+    let mut db = db();
+    let morning = ScheduleConstraint {
+        time_of_day: Some(TimeOfDayRange::new(time(9, 0, 0, 0), time(12, 0, 0, 0))),
+        days_of_week: WeekdaySet::default(),
+        date_range: None,
+        at_place: Vec::new(),
+        severity: sunrise_domain::ConstraintSeverity::Hard,
+        unknown: sunrise_domain::Unknowns::new(),
+    };
+    let weekdays = ScheduleConstraint {
+        time_of_day: None,
+        days_of_week: WeekdaySet::from_days([
+            Weekday::Mo,
+            Weekday::Tu,
+            Weekday::We,
+            Weekday::Th,
+            Weekday::Fr,
+        ]),
+        ..morning.clone()
+    };
+    let friday = SunriseTime::all_day(date(2026, 8, 7));
+    let saturday = SunriseTime::all_day(date(2026, 8, 8));
+    let id = e
+        .apply(
+            &mut db,
+            Command::CreateTask(TaskDraft {
+                title: "Standup notes".into(),
+                planned_at: Some(friday.clone()),
+                scheduling_constraints: vec![morning, weekdays],
+                ..Default::default()
+            }),
+        )
+        .expect("the day holds a morning")
+        .entity;
+    let monday = SunriseTime::all_day(date(2026, 8, 10));
+    let bulk = |to: SunriseTime| {
+        Command::BulkTasks(vec![crate::commands::BulkTaskItem {
+            id,
+            action: crate::commands::BulkTaskAction::DeferTo(to),
+        }])
+    };
+    e.apply(&mut db, bulk(monday.clone())).unwrap();
+    assert_eq!(read_task_t(&e, &db, id).planned_at, Some(monday));
+    assert!(matches!(
+        e.apply(&mut db, bulk(saturday)),
+        Err(EngineError::Validation(
+            ValidationError::HardScheduleConstraint
+        ))
+    ));
+}
