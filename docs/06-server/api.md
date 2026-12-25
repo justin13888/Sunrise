@@ -1036,7 +1036,7 @@ and its refusals are labelled `scope="account"`.
 
 | Budget | Route | Cost | Default |
 |---|---|---|---|
-| Sync requests | the five `sync` routes | one | 600 / min per device (`sync_requests_per_min`) |
+| Sync requests | the five `sync` routes | one | 1,200 / min per device (`sync_requests_per_min`) |
 | Op uploads | `POST /api/v1/sync/ops` | ops in the batch | 50 / s per device, bursting to 500 (`ops_per_sec`; the 10 s window [`backpressure-and-quotas.md`](../05-sync/backpressure-and-quotas.md) proposed) |
 | Blob upload | `PUT /api/v1/blobs/{upload_id}/{chunk_idx}` | chunk bytes | 64 MiB / min per device (`blob_upload_bytes_per_min`) |
 | Blob download | `GET /api/v1/blobs/{blob_id}` | the blob's whole size, charged before the first byte | 256 MiB / min per device (`blob_download_bytes_per_min`) |

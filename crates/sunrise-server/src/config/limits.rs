@@ -39,7 +39,9 @@ pub struct LimitsConfig {
     /// authenticated route is refused before its bearer is verified.
     pub failed_auth_per_5min: u32,
     /// Requests per device per minute across the five sync routes, or per
-    /// account where the caller signed with no device.
+    /// account where the caller signed with no device. The default is twice the
+    /// ten commits a second the propagation budget is measured at, each its own
+    /// `POST`, so a device in a bulk edit has room for its cursors and retries.
     pub sync_requests_per_min: u32,
     /// Ops per device per second on `POST /api/v1/sync/ops`, bursting to ten
     /// seconds' worth.
@@ -76,7 +78,7 @@ impl Default for LimitsConfig {
             sync_per_min: 6_000,
             pairing_per_min: 600,
             failed_auth_per_5min: 20,
-            sync_requests_per_min: 600,
+            sync_requests_per_min: 1_200,
             ops_per_sec: 50,
             blob_upload_bytes_per_min: 64 * 1024 * 1024,
             blob_download_bytes_per_min: 256 * 1024 * 1024,

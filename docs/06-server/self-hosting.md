@@ -438,7 +438,7 @@ sync_per_min         = 6000               #   /sync/*, a backstop for a shared a
 pairing_per_min      = 600                #   /pairing/*
 failed_auth_per_5min = 20                 # 401s per address before its credentials are
                                           # refused unverified
-sync_requests_per_min = 600               # per device, across /sync/*
+sync_requests_per_min = 1200              # per device, across /sync/*
 ops_per_sec          = 50                 # per device; bursts to ten seconds' worth
 blob_upload_bytes_per_min   = 67108864    # per device (64 MiB)
 blob_download_bytes_per_min = 268435456   # per device (256 MiB)
