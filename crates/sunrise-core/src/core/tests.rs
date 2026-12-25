@@ -621,7 +621,8 @@ async fn open_builds_the_search_indexes_and_a_language_change_reindexes_them() {
         db.conn()
             .execute_batch(
                 "DELETE FROM search_meta; DELETE FROM search_docs;
-                 DELETE FROM search_words; DELETE FROM search_tri;",
+                 DELETE FROM search_words; DELETE FROM search_tri;
+                 DELETE FROM search_terms;",
             )
             .unwrap();
     }

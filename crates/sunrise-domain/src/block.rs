@@ -69,6 +69,20 @@ crate::unknown::lossy_enum!(BlockKind, fallback = Fixed, {
     Flexible => "flexible",
 });
 
+impl BlockKind {
+    /// The kind logic acts on for a stored `kind` and `source`:
+    /// [`Block::effective_kind`], for a reader that holds the two and not the
+    /// whole block.
+    #[must_use]
+    pub fn acted_on(kind: Option<&Self>, source: Option<&BlockSource>) -> Self {
+        match (kind, source) {
+            (Some(kind), _) => kind.effective(),
+            (None, None | Some(BlockSource::Sunrise)) => Self::Flexible,
+            (None, Some(_)) => Self::Fixed,
+        }
+    }
+}
+
 /// Where a Block came from (`docs/02-domain/time-blocks.md` §Fields).
 ///
 /// An unrecognised source is kept verbatim. It has no fallback: the only
@@ -183,11 +197,7 @@ impl Block {
     /// other source.
     #[must_use]
     pub fn effective_kind(&self) -> BlockKind {
-        match (&self.kind, &self.source) {
-            (Some(kind), _) => kind.effective(),
-            (None, None | Some(BlockSource::Sunrise)) => BlockKind::Flexible,
-            (None, Some(_)) => BlockKind::Fixed,
-        }
+        BlockKind::acted_on(self.kind.as_ref(), self.source.as_ref())
     }
 
     /// The series a recurring block holds: its anchor range, rule and

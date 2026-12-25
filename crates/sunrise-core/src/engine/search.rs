@@ -18,12 +18,21 @@
 //! the civil day the reader sees it on ([`SunriseTime::day_in`]), never
 //! through the UTC-as-civil storage index (`docs/10-cross-cutting/time.md`).
 //!
-//! Hits are grouped by kind in the fixed order, and within a group ranked:
-//! by how many terms the word index matched, then how many of those it
-//! matched as whole words rather than only as the typed prefix of one, then
-//! its `bm25`, then the trigram index's `bm25`, so word hits come before
-//! trigram-only ones and `sleep` before `sleepwalk` while `sleep` is typed; a
-//! query with no text lists the newest first. Highlights are computed here.
+//! A term that may be a mistyped word also matches the docs holding a word
+//! one mistake from it ([`one_typo_apart`]), found in `search_terms`, the
+//! vocabulary the row writers keep beside the indexes. Never a phrase, and
+//! never under a `-`, which would hide what the user did not name.
+//!
+//! Hits are grouped by kind in the fixed order, and within a group ranked
+//! ([`Rank`]): the ones that match as typed before the ones that need a typo
+//! looked past; then by how well the text matches, which is how many terms
+//! the word index matched, how many of those it matched as whole words
+//! rather than only as the typed prefix of one, its `bm25`, and the trigram
+//! index's, so word hits come before trigram-only ones and `sleep` before
+//! `sleepwalk` while `sleep` is typed. Where the text matches equally well,
+//! two `bm25`s being equal within [`SCORE_STEPS`], open tasks come before
+//! done and cancelled ones and then what changed last comes first. A query
+//! with no text matches everything equally. Highlights are computed here.
 //!
 //! # Keeping the indexes built
 //!
@@ -43,27 +52,32 @@ use super::block::{block_row, read_block};
 use super::ids::{blob16, time_from_parts};
 use super::merge::{index_search_rows, to_sql};
 use super::snapshot::in_tx;
-use super::task::read_task;
+use super::task::{decode_constraints, read_task};
 use super::{Engine, EngineError};
 use crate::queries::{QueryResult, SearchGroup, SearchHit, SearchNotice, SearchResults};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sunrise_domain::search::{
-    self, fold, is_cjk, match_ranges, snippet, Cmp, DateField, Days, Expr, Filter, HasValue,
-    Highlighted, IsValue, NoticeKind, SearchKind, SearchQuery, StateValue,
+    self, fold, is_cjk, match_ranges, may_be_typo, one_typo_apart, snippet, Cmp, DateField, Days,
+    Expr, Filter, HasValue, Highlighted, IsValue, NoticeKind, SearchKind, SearchQuery, StateValue,
+    TYPO_MIN_LETTERS,
 };
 use sunrise_domain::{
-    inbox_stream_ref, resolve_named, NameKind, NamedRef, PrefValue, SunriseTime,
-    PRIVATE_DOMAIN_BYTES,
+    inbox_stream_ref, resolve_named, BlockKind, BlockSource, NameKind, NamedRef, PlaceId,
+    PrefValue, SunriseTime, PRIVATE_DOMAIN_BYTES,
 };
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
 
 /// The layout of the full-text indexes this build writes. A vault whose
 /// `search_meta` names another is rebuilt from its rows at open.
-pub(crate) const SEARCH_INDEX_V: i64 = 1;
+///
+/// `2` indexes places and a block's location and notes, and writes
+/// `search_terms` (issue #1492).
+pub(crate) const SEARCH_INDEX_V: i64 = 2;
 
 /// Docs a re-index copies per transaction (`search.md` §Content language).
 pub(crate) const REINDEX_BATCH: i64 = 500;
@@ -79,8 +93,18 @@ const OTHER_GROUP: u32 = 10;
 /// the kind's table rather than one lookup each.
 const SCAN_ABOVE: usize = 2_000;
 
+/// How finely `bm25` tells two hits apart: in steps of a tenth of the best
+/// score in the group. A title match a word longer than another is the same
+/// step; a match in the body is a different one from a match in the title.
+/// Finer than that, the score is about length and not about what was meant,
+/// and open and recent items decide instead.
+const SCORE_STEPS: f64 = 10.0;
+
+/// The most words of the vocabulary one mistyped term is corrected to.
+const MAX_CORRECTIONS: usize = 64;
+
 /// The column weights of `bm25` over `search_words`: title and name, then
-/// context names, then body.
+/// context names and location, then body.
 const BM25: &str = "bm25(search_words, 10.0, 5.0, 1.0)";
 
 /// What one step of a re-index did.
@@ -168,6 +192,7 @@ fn rebuild_from_rows(tx: &Transaction<'_>, stemmed: bool) -> Result<u64, EngineE
          UPDATE search_meta SET reindex_stemmed = NULL, reindex_cursor = 0;
          DELETE FROM search_docs;
          DELETE FROM search_tri;
+         DELETE FROM search_terms;
          DROP TABLE search_words;",
     )?;
     tx.execute_batch(&create_words_sql("search_words", stemmed))?;
@@ -361,6 +386,8 @@ impl Engine {
         notices.append(&mut run.notices(text));
         notices.sort_by_key(|n| (n.start, n.end));
         let needles = parsed.query.positive_text();
+        // What a hit that needed a typo looked past is highlighted by.
+        let corrected: Vec<&str> = needles.iter().copied().chain(run.corrections()).collect();
         let mut by_kind: BTreeMap<SearchKind, Vec<Candidate>> = BTreeMap::new();
         for (kind, c) in ranked {
             by_kind.entry(kind).or_default().push(c);
@@ -375,7 +402,8 @@ impl Engine {
             let total = u32::try_from(hits.len()).unwrap_or(u32::MAX);
             let mut out = Vec::new();
             for c in hits.into_iter().take(limit as usize) {
-                if let Some(hit) = hit_of(db.conn(), kind, &c, &needles)? {
+                let needles = if c.as_typed { &needles } else { &corrected };
+                if let Some(hit) = hit_of(db.conn(), kind, &c, needles)? {
                     out.push(hit);
                 }
             }
@@ -399,6 +427,7 @@ fn entity_kind(kind: SearchKind) -> Option<EntityKind> {
         SearchKind::Task => EntityKind::Task,
         SearchKind::Stream => EntityKind::Stream,
         SearchKind::Context => EntityKind::Context,
+        SearchKind::Place => EntityKind::Place,
         SearchKind::Block => EntityKind::Block,
         SearchKind::Attachment => EntityKind::Attachment,
         SearchKind::View => EntityKind::SavedView,
@@ -418,10 +447,62 @@ struct Candidate {
     /// as a prefix of one.
     whole_hits: u32,
     score: f64,
-    /// The summed `bm25` of the trigram index, which orders the hits only
-    /// it found.
-    tri_score: f64,
-    created_ms: i64,
+    /// The summed `bm25` of the trigram index, for the terms only it found,
+    /// and of the corrected words, for the terms only they matched.
+    other_score: f64,
+    /// Whether the query matches with no typo looked past.
+    as_typed: bool,
+    /// Whether it is still to do: every hit but a done or cancelled task.
+    open: bool,
+    updated_ms: i64,
+}
+
+/// Where a hit stands in its group, best first (`search.md` §Ranking). The
+/// derived order compares the fields in turn, and `false` before `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Rank {
+    typo: bool,
+    fewer_words: Reverse<u32>,
+    fewer_whole: Reverse<u32>,
+    score: Reverse<u32>,
+    other_score: Reverse<u32>,
+    closed: bool,
+    older: Reverse<i64>,
+    id: [u8; 16],
+}
+
+/// The best `bm25`s of a group, among the hits that match as typed and among
+/// the ones that do not. Lower is better, so the best is the least.
+#[derive(Debug, Clone, Copy, Default)]
+struct Best {
+    score: f64,
+    other_score: f64,
+}
+
+/// Which step of [`SCORE_STEPS`] a `bm25` is on, up from 0 for no match.
+fn step(score: f64, best: f64) -> u32 {
+    if best >= 0.0 {
+        return 0;
+    }
+    // Between 0 and `SCORE_STEPS`: a score is never better than the best.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let at = (score / best * SCORE_STEPS).ceil() as u32;
+    at
+}
+
+impl Candidate {
+    fn rank(&self, best: Best) -> Rank {
+        Rank {
+            typo: !self.as_typed,
+            fewer_words: Reverse(self.word_hits),
+            fewer_whole: Reverse(self.whole_hits),
+            score: Reverse(step(self.score, best.score)),
+            other_score: Reverse(step(self.other_score, best.other_score)),
+            closed: !self.open,
+            older: Reverse(self.updated_ms),
+            id: self.id,
+        }
+    }
 }
 
 /// The rows of an entity a filter reads.
@@ -440,8 +521,20 @@ struct Attrs {
     hard: Option<SunriseTime>,
     done: Option<SunriseTime>,
     created_ms: i64,
+    updated_ms: i64,
     recurring: bool,
     has_note: bool,
+    /// The places the task requires, any one of them (ADR-0051).
+    places: Vec<[u8; 16]>,
+    /// Whether the block stays where it is, `None` for what is not a block.
+    fixed: Option<bool>,
+}
+
+impl Attrs {
+    /// Whether it is still to do: `true` for every kind that is never done.
+    fn open(&self) -> bool {
+        !matches!(self.state.as_deref(), Some("done" | "cancelled"))
+    }
 }
 
 /// A stored `stream_id` column: the stream, or the private domain's id for a
@@ -456,6 +549,7 @@ enum Node {
     Kinds(Vec<SearchKind>),
     Streams(HashSet<[u8; 16]>),
     Contexts(HashSet<[u8; 16]>),
+    Places(HashSet<[u8; 16]>),
     State(Vec<StateValue>),
     Priority(Cmp, Vec<u8>),
     Date(DateField, Cmp, Option<Days>),
@@ -471,6 +565,9 @@ enum Node {
 struct Atom {
     text: String,
     prefix: bool,
+    /// Whether a word one mistake from it matches too: a bare term that is
+    /// not under a negation.
+    typos: bool,
     /// Whether it ranks hits: it is not under a negation. A negated atom is
     /// only a membership test, so no `bm25` is computed for it.
     ranked: bool,
@@ -483,8 +580,23 @@ struct Atom {
     /// Docs the trigram index matched, with its `bm25`; a title scan's hits
     /// have none.
     tri: HashMap<i64, f64>,
-    /// Docs either index matched.
+    /// The words of the vocabulary one mistake from it.
+    corrections: Vec<String>,
+    /// Docs holding one of `corrections` that neither index matched for the
+    /// term as typed, with their `bm25`.
+    typo: HashMap<i64, f64>,
+    /// Docs either index matched, for the term as typed.
     all: HashSet<i64>,
+}
+
+impl Atom {
+    fn matches(&self, doc: i64) -> bool {
+        self.all.contains(&doc) || self.typo.contains_key(&doc)
+    }
+
+    fn docs(&self) -> impl Iterator<Item = i64> + '_ {
+        self.all.iter().chain(self.typo.keys()).copied()
+    }
 }
 
 /// A notice raised while compiling, before its span is found.
@@ -517,11 +629,12 @@ struct Run<'a> {
     suppressed: Option<String>,
 }
 
-/// One stream or context a name can resolve to: its id, name and parent.
+/// One stream, context or place a name can resolve to: its id, name and
+/// parent.
 type Named = (EntityRef, String, Option<[u8; 16]>);
 
-/// The names of streams or contexts, and each stream's parent.
-fn names(conn: &Connection, sql: &str) -> rusqlite::Result<Vec<Named>> {
+/// The names of the entities of `kind`, and each stream's parent.
+fn names(conn: &Connection, kind: EntityKind, sql: &str) -> rusqlite::Result<Vec<Named>> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -533,13 +646,79 @@ fn names(conn: &Connection, sql: &str) -> rusqlite::Result<Vec<Named>> {
     rows.map(|r| {
         r.map(|(id, name, parent)| {
             (
-                EntityRef::new(EntityKind::Stream, blob16(&id)),
+                EntityRef::new(kind, blob16(&id)),
                 name,
                 parent.map(|p| blob16(&p)),
             )
         })
     })
     .collect()
+}
+
+/// One row of the table `load_attrs` reads for `kind`, whose columns start
+/// at `from`.
+fn read_attrs(kind: SearchKind, r: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<Attrs> {
+    let time = |at: usize| -> rusqlite::Result<Option<SunriseTime>> {
+        Ok(time_from_parts(
+            r.get(at)?,
+            r.get::<_, Option<String>>(at + 1)?.as_deref(),
+            r.get::<_, Option<String>>(at + 2)?.as_deref(),
+            r.get::<_, Option<String>>(at + 3)?.as_deref(),
+        ))
+    };
+    Ok(match kind {
+        SearchKind::Task => Attrs {
+            stream: Some(stream_or_none(r.get(from)?)),
+            triaged_at_ms: r.get(from + 19)?,
+            state: Some(r.get(from + 1)?),
+            priority: r
+                .get::<_, Option<i64>>(from + 2)?
+                .and_then(|p| u8::try_from(p).ok()),
+            estimate: r.get::<_, Option<i64>>(from + 3)?.is_some(),
+            planned: time(from + 4)?,
+            target: time(from + 20)?,
+            hard: time(from + 8)?,
+            done: time(from + 12)?,
+            created_ms: r.get(from + 16)?,
+            recurring: r.get(from + 17)?,
+            has_note: r.get(from + 18)?,
+            updated_ms: r.get(from + 24)?,
+            places: decode_constraints(r.get(from + 25)?)
+                .map_err(to_sql)?
+                .iter()
+                .flat_map(|c| c.at_place.iter().map(|p| *p.bytes()))
+                .collect(),
+            fixed: None,
+        },
+        SearchKind::Block => {
+            let kind = r.get::<_, Option<String>>(from + 4)?;
+            let source = r.get::<_, Option<String>>(from + 5)?;
+            Attrs {
+                stream: Some(stream_or_none(r.get(from)?)),
+                created_ms: r.get(from + 1)?,
+                updated_ms: r.get(from + 2)?,
+                has_note: r.get(from + 3)?,
+                fixed: Some(
+                    BlockKind::acted_on(
+                        kind.as_deref().map(BlockKind::from_raw).as_ref(),
+                        source.as_deref().map(BlockSource::from_raw).as_ref(),
+                    ) == BlockKind::Fixed,
+                ),
+                ..Attrs::default()
+            }
+        }
+        SearchKind::Stream => Attrs {
+            created_ms: r.get(from)?,
+            updated_ms: r.get(from + 1)?,
+            has_note: r.get(from + 2)?,
+            ..Attrs::default()
+        },
+        _ => Attrs {
+            created_ms: r.get(from)?,
+            updated_ms: r.get(from + 1)?,
+            ..Attrs::default()
+        },
+    })
 }
 
 impl<'a> Run<'a> {
@@ -559,6 +738,7 @@ impl<'a> Run<'a> {
         let week_start = engine.week_start(db)?;
         let mut streams = names(
             db.conn(),
+            EntityKind::Stream,
             "SELECT stream_id, name, parent_id FROM streams
              WHERE deleted = 0 AND name IS NOT NULL AND name <> ''",
         )?;
@@ -579,15 +759,20 @@ impl<'a> Run<'a> {
         }
         let contexts = names(
             db.conn(),
+            EntityKind::Context,
             "SELECT id, name, NULL FROM contexts WHERE deleted = 0",
-        )?
-        .into_iter()
-        .map(|(id, n, p)| (EntityRef::new(EntityKind::Context, *id.bytes()), n, p))
-        .collect::<Vec<_>>();
+        )?;
+        // In id order, so two places of one name resolve alike everywhere.
+        let places = names(
+            db.conn(),
+            EntityKind::Place,
+            "SELECT id, name, NULL FROM places WHERE deleted = 0 ORDER BY id",
+        )?;
         let last = if prefix { query.last_term() } else { None };
         let mut c = Compiler {
             streams: &streams,
             contexts: &contexts,
+            places: &places,
             today,
             week_start,
             atoms: Vec::new(),
@@ -600,6 +785,7 @@ impl<'a> Run<'a> {
         for atom in &mut atoms {
             match_atom(db.conn(), atom)?;
         }
+        match_typos(db.conn(), &mut atoms)?;
         Ok(Self {
             db,
             root,
@@ -640,6 +826,13 @@ impl<'a> Run<'a> {
             .collect()
     }
 
+    /// The words the terms' typos were corrected to.
+    fn corrections(&self) -> impl Iterator<Item = &str> {
+        self.atoms
+            .iter()
+            .flat_map(|a| a.corrections.iter().map(String::as_str))
+    }
+
     /// The docs a hit must be among, from the clauses every hit matches:
     /// a positive term, or an OR of them. `None` when no clause narrows.
     fn required(&self) -> Option<HashSet<i64>> {
@@ -649,12 +842,12 @@ impl<'a> Run<'a> {
         let mut out: Option<HashSet<i64>> = None;
         for item in items {
             let set = match item {
-                Node::Text(i) => self.atoms[*i].all.clone(),
+                Node::Text(i) => self.atoms[*i].docs().collect(),
                 Node::Or(branches) if branches.iter().all(|b| matches!(b, Node::Text(_))) => {
                     let mut u = HashSet::new();
                     for b in branches {
                         if let Node::Text(i) = b {
-                            u.extend(self.atoms[*i].all.iter().copied());
+                            u.extend(self.atoms[*i].docs());
                         }
                     }
                     u
@@ -683,34 +876,29 @@ impl<'a> Run<'a> {
             by_kind.entry(kind).or_default().push(c);
         }
         let mut out = Vec::new();
-        let has_text = !self.atoms.is_empty();
         // Taken out while it is walked, so the walk may fill the caches.
         let root = std::mem::replace(&mut self.root, Node::Never);
         for (kind, cands) in by_kind {
-            if !has_text || reads_rows(&root) {
-                self.load_attrs(kind, &cands)?;
-            }
+            self.load_attrs(kind, &cands)?;
             let mut hits = Vec::new();
+            let mut best = [Best::default(); 2];
             for mut c in cands {
-                if self.eval_node(&root, kind, &c)? {
-                    c.created_ms = self.attrs.get(&c.id).map_or(0, |a| a.created_ms);
-                    hits.push(c);
+                if !self.eval_node(&root, kind, &c, true)? {
+                    continue;
                 }
+                // Only a doc a correction matched can need one.
+                c.as_typed = !self.atoms.iter().any(|a| a.typo.contains_key(&c.doc))
+                    || self.eval_node(&root, kind, &c, false)?;
+                if let Some(a) = self.attrs.get(&c.id) {
+                    c.open = a.open();
+                    c.updated_ms = a.updated_ms;
+                }
+                let best = &mut best[usize::from(c.as_typed)];
+                best.score = best.score.min(c.score);
+                best.other_score = best.other_score.min(c.other_score);
+                hits.push(c);
             }
-            hits.sort_by(|a, b| {
-                let words = b
-                    .word_hits
-                    .cmp(&a.word_hits)
-                    .then_with(|| b.whole_hits.cmp(&a.whole_hits))
-                    .then_with(|| a.score.total_cmp(&b.score))
-                    .then_with(|| a.tri_score.total_cmp(&b.tri_score));
-                let order = if has_text {
-                    words
-                } else {
-                    b.created_ms.cmp(&a.created_ms)
-                };
-                order.then_with(|| a.id.cmp(&b.id))
-            });
+            hits.sort_by_cached_key(|c| c.rank(best[usize::from(c.as_typed)]));
             out.extend(hits.into_iter().map(|c| (kind, c)));
         }
         self.root = root;
@@ -730,8 +918,10 @@ impl<'a> Run<'a> {
                     word_hits: 0,
                     whole_hits: 0,
                     score: 0.0,
-                    tri_score: 0.0,
-                    created_ms: 0,
+                    other_score: 0.0,
+                    as_typed: true,
+                    open: true,
+                    updated_ms: 0,
                 };
                 for atom in self.atoms.iter().filter(|a| a.ranked) {
                     if let Some(s) = atom.words.get(&doc) {
@@ -741,7 +931,9 @@ impl<'a> Run<'a> {
                         }
                         c.score += s;
                     }
-                    c.tri_score += atom.tri.get(&doc).copied().unwrap_or(0.0);
+                    for other in [&atom.tri, &atom.typo] {
+                        c.other_score += other.get(&doc).copied().unwrap_or(0.0);
+                    }
                 }
                 (k, c)
             })
@@ -785,7 +977,8 @@ impl<'a> Run<'a> {
         Ok(out)
     }
 
-    /// Read the rows the filters of this query read, for `cands` of `kind`.
+    /// Read the rows the ranking and the filters of this query read, for
+    /// `cands` of `kind`.
     fn load_attrs(&mut self, kind: SearchKind, cands: &[Candidate]) -> Result<(), EngineError> {
         let conn = self.db.conn();
         let (table, key, cols) = match kind {
@@ -798,60 +991,25 @@ impl<'a> Run<'a> {
                  completed_at_ms, completed_at_kind, completed_at_tz, completed_at_civil,
                  created_at_ms, routine_id IS NOT NULL, length(COALESCE(body, X'')) > 0,
                  triaged_at_ms,
-                 target_at_ms, target_at_kind, target_at_tz, target_at_civil",
+                 target_at_ms, target_at_kind, target_at_tz, target_at_civil,
+                 updated_at_ms, scheduling_constraints",
             ),
-            SearchKind::Block => ("blocks", "id", "stream_id, created_at_ms"),
+            SearchKind::Block => (
+                "blocks",
+                "id",
+                "stream_id, created_at_ms, updated_at_ms,
+                 length(COALESCE(notes, X'')) > 0, kind, source",
+            ),
             SearchKind::Stream => (
                 "streams",
                 "stream_id",
-                "created_at_ms, length(COALESCE(description, X'')) > 0",
+                "created_at_ms, updated_at_ms, length(COALESCE(description, X'')) > 0",
             ),
-            SearchKind::Context => ("contexts", "id", "created_at_ms"),
-            SearchKind::Attachment => ("attachments", "id", "created_at_ms"),
-            SearchKind::View => ("saved_views", "id", "created_at_ms"),
+            SearchKind::Context => ("contexts", "id", "created_at_ms, updated_at_ms"),
+            SearchKind::Attachment => ("attachments", "id", "created_at_ms, updated_at_ms"),
+            SearchKind::View => ("saved_views", "id", "created_at_ms, updated_at_ms"),
+            SearchKind::Place => ("places", "id", "created_at_ms, updated_at_ms"),
             _ => return Ok(()),
-        };
-        let read = |r: &rusqlite::Row<'_>, from: usize| -> rusqlite::Result<Attrs> {
-            let time = |at: usize| -> rusqlite::Result<Option<SunriseTime>> {
-                Ok(time_from_parts(
-                    r.get(at)?,
-                    r.get::<_, Option<String>>(at + 1)?.as_deref(),
-                    r.get::<_, Option<String>>(at + 2)?.as_deref(),
-                    r.get::<_, Option<String>>(at + 3)?.as_deref(),
-                ))
-            };
-            Ok(match kind {
-                SearchKind::Task => Attrs {
-                    stream: Some(stream_or_none(r.get(from)?)),
-                    triaged_at_ms: r.get(from + 19)?,
-                    state: Some(r.get(from + 1)?),
-                    priority: r
-                        .get::<_, Option<i64>>(from + 2)?
-                        .and_then(|p| u8::try_from(p).ok()),
-                    estimate: r.get::<_, Option<i64>>(from + 3)?.is_some(),
-                    planned: time(from + 4)?,
-                    target: time(from + 20)?,
-                    hard: time(from + 8)?,
-                    done: time(from + 12)?,
-                    created_ms: r.get(from + 16)?,
-                    recurring: r.get(from + 17)?,
-                    has_note: r.get(from + 18)?,
-                },
-                SearchKind::Block => Attrs {
-                    stream: Some(stream_or_none(r.get(from)?)),
-                    created_ms: r.get(from + 1)?,
-                    ..Attrs::default()
-                },
-                SearchKind::Stream => Attrs {
-                    created_ms: r.get(from)?,
-                    has_note: r.get(from + 1)?,
-                    ..Attrs::default()
-                },
-                _ => Attrs {
-                    created_ms: r.get(from)?,
-                    ..Attrs::default()
-                },
-            })
         };
         if cands.len() > SCAN_ABOVE {
             let wanted: HashSet<[u8; 16]> = cands.iter().map(|c| c.id).collect();
@@ -860,13 +1018,16 @@ impl<'a> Run<'a> {
             while let Some(r) = rows.next()? {
                 let id = blob16(&r.get::<_, Vec<u8>>(0)?);
                 if wanted.contains(&id) {
-                    self.attrs.insert(id, read(r, 1)?);
+                    self.attrs.insert(id, read_attrs(kind, r, 1)?);
                 }
             }
         } else {
             let mut stmt = conn.prepare(&format!("SELECT {cols} FROM {table} WHERE {key} = ?"))?;
             for c in cands {
-                if let Some(a) = stmt.query_row([&c.id[..]], |r| read(r, 0)).optional()? {
+                if let Some(a) = stmt
+                    .query_row([&c.id[..]], |r| read_attrs(kind, r, 0))
+                    .optional()?
+                {
                     self.attrs.insert(c.id, a);
                 }
             }
@@ -918,21 +1079,24 @@ impl<'a> Run<'a> {
         Ok(v)
     }
 
+    /// Whether `c` matches `node`, looking past typos when `typos` is set.
     fn eval_node(
         &mut self,
         node: &Node,
         kind: SearchKind,
         c: &Candidate,
+        typos: bool,
     ) -> Result<bool, EngineError> {
         let task = kind == SearchKind::Task;
         Ok(match node {
+            Node::Text(i) if typos => self.atoms[*i].matches(c.doc),
             Node::Text(i) => self.atoms[*i].all.contains(&c.doc),
             Node::Kinds(ks) => ks.contains(&kind),
             Node::Never => false,
-            Node::Not(inner) => !self.eval_node(inner, kind, c)?,
+            Node::Not(inner) => !self.eval_node(inner, kind, c, typos)?,
             Node::Or(items) => {
                 for i in items {
-                    if self.eval_node(i, kind, c)? {
+                    if self.eval_node(i, kind, c, typos)? {
                         return Ok(true);
                     }
                 }
@@ -940,7 +1104,7 @@ impl<'a> Run<'a> {
             }
             Node::And(items) => {
                 for i in items {
-                    if !self.eval_node(i, kind, c)? {
+                    if !self.eval_node(i, kind, c, typos)? {
                         return Ok(false);
                     }
                 }
@@ -955,6 +1119,12 @@ impl<'a> Run<'a> {
                         .is_some_and(|s| set.contains(&s))
             }
             Node::Contexts(set) => task && !self.task_contexts(&c.id)?.is_disjoint(set),
+            Node::Places(set) => {
+                task && self
+                    .attrs
+                    .get(&c.id)
+                    .is_some_and(|a| a.places.iter().any(|p| set.contains(p)))
+            }
             Node::State(values) => {
                 task && self
                     .attrs
@@ -997,12 +1167,9 @@ impl<'a> Run<'a> {
                 day.is_some_and(|d| date_matches(*cmp, *days, d))
             }
             Node::Is(values) => {
-                if !task {
-                    return Ok(false);
-                }
                 let mut any = false;
                 for v in values {
-                    if self.is(*v, c)? {
+                    if self.is(*v, kind, c)? {
                         any = true;
                         break;
                     }
@@ -1022,13 +1189,6 @@ impl<'a> Run<'a> {
         })
     }
 
-    fn open(&self, id: &[u8; 16]) -> bool {
-        self.attrs
-            .get(id)
-            .and_then(|a| a.state.as_deref())
-            .is_some_and(|s| !matches!(s, "done" | "cancelled"))
-    }
-
     /// A task's lateness for the reader (ADR-0047 §2), read once: the whole
     /// task, since staleness reads its last touch and lateness its every
     /// deadline.
@@ -1045,8 +1205,16 @@ impl<'a> Run<'a> {
         Ok(l)
     }
 
-    fn is(&mut self, v: IsValue, c: &Candidate) -> rusqlite::Result<bool> {
-        let open = self.open(&c.id);
+    fn is(&mut self, v: IsValue, kind: SearchKind, c: &Candidate) -> rusqlite::Result<bool> {
+        let fixed = self.attrs.get(&c.id).and_then(|a| a.fixed);
+        match v {
+            IsValue::Fixed => return Ok(fixed == Some(true)),
+            IsValue::Flexible => return Ok(fixed == Some(false)),
+            // Every other value is a task's.
+            _ if kind != SearchKind::Task => return Ok(false),
+            _ => {}
+        }
+        let open = self.attrs.get(&c.id).is_some_and(Attrs::open);
         if matches!(v, IsValue::Late | IsValue::LateHard | IsValue::Stale) {
             if !open {
                 return Ok(false);
@@ -1115,7 +1283,7 @@ impl<'a> Run<'a> {
                        AND instr(?2, '|' || hex(tb.task_id) || hex(tb.blocker_id) || '|') = 0)",
                 )?
             }
-            HasValue::Place => false,
+            HasValue::Place => !a.places.is_empty(),
         })
     }
 }
@@ -1138,17 +1306,6 @@ fn priority_matches(cmp: Cmp, values: &[u8], p: u8) -> bool {
     }
 }
 
-/// Whether evaluating `node` reads an entity's rows, rather than only the
-/// index and the hit's kind.
-fn reads_rows(node: &Node) -> bool {
-    match node {
-        Node::Text(_) | Node::Kinds(_) | Node::Never => false,
-        Node::Not(inner) => reads_rows(inner),
-        Node::Or(items) | Node::And(items) => items.iter().any(reads_rows),
-        _ => true,
-    }
-}
-
 /// `:` within, `<` before the start, `<=` before the end, `>` after the
 /// end, `>=` from the start (`search.md` §Dates).
 fn date_matches(cmp: Cmp, days: Days, d: Date) -> bool {
@@ -1165,6 +1322,7 @@ fn date_matches(cmp: Cmp, days: Days, d: Date) -> bool {
 struct Compiler<'q> {
     streams: &'q [Named],
     contexts: &'q [Named],
+    places: &'q [Named],
     today: Date,
     week_start: sunrise_domain::Weekday,
     atoms: Vec<Atom>,
@@ -1180,9 +1338,9 @@ impl Compiler<'_> {
         match e {
             Expr::Term(t) => {
                 let prefix = self.last.is_some_and(|l| std::ptr::eq(l, t.as_str()));
-                self.atom(t, prefix)
+                self.atom(t, prefix, !self.negated)
             }
-            Expr::Phrase(p) => self.atom(p, false),
+            Expr::Phrase(p) => self.atom(p, false, false),
             Expr::Not(inner) => {
                 self.negated = !self.negated;
                 let node = self.node(inner);
@@ -1195,32 +1353,28 @@ impl Compiler<'_> {
         }
     }
 
-    fn atom(&mut self, text: &str, prefix: bool) -> Node {
+    /// `typos`: whether a word one mistake from `text` matches too.
+    fn atom(&mut self, text: &str, prefix: bool, typos: bool) -> Node {
         self.atoms.push(Atom {
             text: text.to_owned(),
             prefix,
+            typos,
             ranked: !self.negated,
             words: HashMap::new(),
             whole: None,
             tri: HashMap::new(),
+            corrections: Vec::new(),
+            typo: HashMap::new(),
             all: HashSet::new(),
         });
         Node::Text(self.atoms.len() - 1)
     }
 
-    fn unsupported(&mut self, what: String) -> Node {
-        self.pending.push(Pending {
-            kind: NoticeKind::Unsupported,
-            detail: what,
-        });
-        Node::Never
-    }
-
-    fn resolve(&mut self, names: &[String], kind: NameKind) -> HashSet<[u8; 16]> {
-        let pool = match kind {
-            NameKind::Stream => self.streams,
-            NameKind::Context => self.contexts,
-        };
+    /// The entities of `pool` that `names` name, each by the rule capture
+    /// resolves a name by, and a notice for each name that names none or
+    /// several. `kind` only words what `resolve_named` reports, which is read
+    /// here for whether the name was ambiguous.
+    fn resolve(&mut self, names: &[String], pool: &[Named], kind: NameKind) -> HashSet<[u8; 16]> {
         let refs: Vec<NamedRef<'_>> = pool
             .iter()
             .map(|(id, name, _)| NamedRef { id: *id, name })
@@ -1254,35 +1408,41 @@ impl Compiler<'_> {
     fn filter(&mut self, f: &Filter) -> Node {
         match f {
             Filter::Stream(names) => {
-                let roots = self.resolve(names, NameKind::Stream);
+                let roots = self.resolve(names, self.streams, NameKind::Stream);
                 Node::Streams(descendants(self.streams, roots))
             }
-            Filter::Context(names) => Node::Contexts(self.resolve(names, NameKind::Context)),
-
+            Filter::Context(names) => {
+                Node::Contexts(self.resolve(names, self.contexts, NameKind::Context))
+            }
+            Filter::Place(names) => {
+                // A place's own reference names it too: what a client opens a
+                // place's list with, since two places may share a name.
+                let (ids, names): (Vec<String>, Vec<String>) =
+                    names.iter().cloned().partition(|n| self.is_place(n));
+                let mut set = self.resolve(&names, self.places, NameKind::Context);
+                set.extend(
+                    ids.iter()
+                        .filter_map(|n| PlaceId::parse(n).ok())
+                        .map(|p| *p.to_ref().bytes()),
+                );
+                Node::Places(set)
+            }
             Filter::State(v) => Node::State(v.clone()),
             Filter::Kind(v) => Node::Kinds(v.clone()),
             Filter::Priority(cmp, v) => Node::Priority(*cmp, v.clone()),
-            Filter::Is(values) => {
-                let (ok, not): (Vec<IsValue>, Vec<IsValue>) = values
-                    .iter()
-                    .partition(|v| !matches!(v, IsValue::Fixed | IsValue::Flexible));
-                for v in not {
-                    self.unsupported(format!("is:{}", v.as_str()));
-                }
-                Node::Is(ok)
-            }
-            Filter::Has(values) => {
-                if values.contains(&HasValue::Place) {
-                    self.unsupported("has:place".to_owned());
-                }
-                Node::Has(values.clone())
-            }
-            // No Place entity yet: it matches nothing.
-            Filter::Place(_) => self.unsupported(f.to_string()),
+            Filter::Is(values) => Node::Is(values.clone()),
+            Filter::Has(values) => Node::Has(values.clone()),
             Filter::Date(field, cmp, span) => {
                 Node::Date(*field, *cmp, span.days(self.today, &self.week_start))
             }
         }
+    }
+}
+
+impl Compiler<'_> {
+    /// Whether `name` is the reference of a live place.
+    fn is_place(&self, name: &str) -> bool {
+        PlaceId::parse(name).is_ok_and(|p| self.places.iter().any(|(id, ..)| *id == p.to_ref()))
     }
 }
 
@@ -1395,8 +1555,76 @@ fn match_atom(conn: &Connection, atom: &mut Atom) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Fill the atoms' corrections: the words of `search_terms` one mistake from
+/// each term that may be a mistyped word, and the docs that hold one and that
+/// neither index matched for the term as typed.
+///
+/// The vocabulary is read whole, once for all the terms: a mistake in the
+/// first letter leaves no part of an ordered index to look in, and a vault
+/// has thousands of distinct words where it has hundreds of thousands of
+/// words.
+fn match_typos(conn: &Connection, atoms: &mut [Atom]) -> rusqlite::Result<()> {
+    let mut typed: Vec<(&mut Atom, String, usize)> = atoms
+        .iter_mut()
+        .filter(|a| a.typos)
+        .map(|a| {
+            let word = fold(&a.text);
+            let letters = word.chars().count();
+            (a, word, letters)
+        })
+        // A word of four letters may be one of five with a letter left out,
+        // but is far more often itself, so it is corrected only when it
+        // finds nothing.
+        .filter(|(a, word, letters)| {
+            may_be_typo(word) && (*letters >= TYPO_MIN_LETTERS || a.all.is_empty())
+        })
+        .collect();
+    if typed.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = conn.prepare("SELECT term FROM search_terms ORDER BY term")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let term = r.get_ref(0)?.as_str()?;
+        let letters = term.chars().count();
+        for (atom, word, len) in &mut typed {
+            if len.abs_diff(letters) <= 1
+                && atom.corrections.len() < MAX_CORRECTIONS
+                && one_typo_apart(word, term)
+            {
+                atom.corrections.push(term.to_owned());
+            }
+        }
+    }
+    let mut stmt = conn.prepare(&format!(
+        "SELECT rowid, {BM25} FROM search_words WHERE search_words MATCH ?1"
+    ))?;
+    for (atom, ..) in typed {
+        if atom.corrections.is_empty() {
+            continue;
+        }
+        // Words of letters alone, so nothing in one is FTS5 syntax.
+        let any: Vec<String> = atom
+            .corrections
+            .iter()
+            .map(|w| format!("\"{w}\""))
+            .collect();
+        let hits = stmt.query_map([any.join(" OR ")], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+        })?;
+        for hit in hits {
+            let (doc, score) = hit?;
+            if !atom.all.contains(&doc) {
+                atom.typo.insert(doc, score);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The hit a candidate shows as: its indexed title and body, highlighted,
-/// and what it opens.
+/// and what it opens. A block its location matched shows that where nothing
+/// in its notes did.
 fn hit_of(
     conn: &Connection,
     kind: SearchKind,
@@ -1406,11 +1634,17 @@ fn hit_of(
     let Some(ek) = entity_kind(kind) else {
         return Ok(None);
     };
-    let Some((mut title, body)) = conn
+    let Some((mut title, aux, body)) = conn
         .query_row(
-            "SELECT title, body FROM search_words WHERE rowid = ?1",
+            "SELECT title, aux, body FROM search_words WHERE rowid = ?1",
             [c.doc],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
         )
         .optional()?
     else {
@@ -1432,6 +1666,11 @@ fn hit_of(
         _ => {}
     }
     let ranges = match_ranges(&title, needles);
+    let location = || {
+        (kind == SearchKind::Block)
+            .then(|| snippet(&aux, needles))
+            .flatten()
+    };
     Ok(Some(SearchHit {
         entity,
         opens,
@@ -1439,6 +1678,6 @@ fn hit_of(
             text: title,
             ranges,
         },
-        snippet: snippet(&body, needles),
+        snippet: snippet(&body, needles).or_else(location),
     }))
 }

@@ -14,6 +14,11 @@
 //! it has re-created the indexes) uses too, so the two ways of writing the
 //! index cannot write different text.
 //!
+//! Beside the indexes, `search_terms` counts how many entities hold each word
+//! a typo is looked past in ([`typo_words`]): the vocabulary `engine::search`
+//! corrects a misspelt word to. [`index_doc`] and [`unindex`] move the counts
+//! by the words the entity gained and lost.
+//!
 //! While a background re-index for a new content language runs
 //! (`engine::search`), every write to a doc it has already copied is also
 //! made to the index it is building, `search_words_next`.
@@ -27,10 +32,11 @@ use crate::engine::stream::read_stream;
 use crate::engine::task::read_task;
 use crate::engine::EngineError;
 use rusqlite::{params, OptionalExtension, Transaction};
-use sunrise_domain::search::{fold, SearchKind};
+use std::collections::BTreeSet;
+use sunrise_domain::search::{fold, typo_words, SearchKind};
 use sunrise_domain::{
-    decode_note_body, note_body_to_plain_text, Attachment, Block, Context, NoteBody, SavedView,
-    Stream, Task,
+    decode_note_body, note_body_to_plain_text, Attachment, Block, Context, NoteBody, Place,
+    SavedView, Stream, Task,
 };
 
 /// How much of a body the trigram index holds, in bytes of folded text
@@ -44,7 +50,8 @@ pub(in crate::engine) struct SearchDoc {
     pub(in crate::engine) id: [u8; 16],
     /// The title or name: weighted highest, and trigram-indexed in full.
     pub(in crate::engine) title: String,
-    /// A task's context names, weighted between title and body.
+    /// A task's context names or a block's location, weighted between title
+    /// and body.
     pub(in crate::engine) aux: String,
     /// The note text, as plain text.
     pub(in crate::engine) body: String,
@@ -105,13 +112,25 @@ pub(in crate::engine) fn doc_of_context(c: &Context) -> SearchDoc {
     }
 }
 
-/// A block: its own title. A block that takes its title from its task is
-/// found through the task, and by its filters.
+/// A block: its own title, its location and its notes. A block that takes its
+/// title from its task is found through the task, and by its filters.
 pub(in crate::engine) fn doc_of_block(b: &Block) -> SearchDoc {
     SearchDoc {
         kind: SearchKind::Block,
         id: *b.id.bytes(),
         title: b.title.clone().unwrap_or_default(),
+        aux: b.location.clone().unwrap_or_default(),
+        body: plain(b.notes.as_ref()),
+    }
+}
+
+/// A place: its name. Where it is stays out of the index, and so does the
+/// address the user wrote beside it.
+pub(in crate::engine) fn doc_of_place(p: &Place) -> SearchDoc {
+    SearchDoc {
+        kind: SearchKind::Place,
+        id: *p.id.bytes(),
+        title: p.name.clone(),
         aux: String::new(),
         body: String::new(),
     }
@@ -177,6 +196,50 @@ fn doc_id(tx: &Transaction<'_>, kind: SearchKind, id: &[u8; 16]) -> rusqlite::Re
         .optional()
 }
 
+/// The text `rowid` is indexed under, as `(title, aux, body)`.
+fn indexed_text(
+    tx: &Transaction<'_>,
+    rowid: i64,
+) -> rusqlite::Result<Option<(String, String, String)>> {
+    tx.prepare("SELECT title, aux, body FROM search_words WHERE rowid = ?")?
+        .query_row([rowid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()
+}
+
+/// Every word a typo is looked past in, over one entity's text.
+fn words_of(text: Option<&(String, String, String)>) -> BTreeSet<String> {
+    text.map_or_else(BTreeSet::new, |(title, aux, body)| {
+        let mut words = typo_words(title);
+        words.extend(typo_words(aux));
+        words.extend(typo_words(body));
+        words
+    })
+}
+
+/// Count an entity's words again after its text changed from `was` to `now`.
+/// A word already at none is left alone: the vocabulary of a vault indexed in
+/// an older layout is empty until the next open writes it.
+fn recount(
+    tx: &Transaction<'_>,
+    was: &BTreeSet<String>,
+    now: &BTreeSet<String>,
+) -> rusqlite::Result<()> {
+    let mut fewer = tx.prepare("UPDATE search_terms SET docs = docs - 1 WHERE term = ?")?;
+    let mut gone = tx.prepare("DELETE FROM search_terms WHERE term = ? AND docs <= 0")?;
+    for word in was.difference(now) {
+        fewer.execute([word])?;
+        gone.execute([word])?;
+    }
+    let mut more = tx.prepare(
+        "INSERT INTO search_terms (term, docs) VALUES (?, 1)
+         ON CONFLICT (term) DO UPDATE SET docs = docs + 1",
+    )?;
+    for word in now.difference(was) {
+        more.execute([word])?;
+    }
+    Ok(())
+}
+
 fn delete_text(tx: &Transaction<'_>, doc: i64, mirrored: bool) -> rusqlite::Result<()> {
     tx.prepare("DELETE FROM search_words WHERE rowid = ?")?
         .execute([doc])?;
@@ -189,16 +252,26 @@ fn delete_text(tx: &Transaction<'_>, doc: i64, mirrored: bool) -> rusqlite::Resu
     Ok(())
 }
 
-/// Write `doc` to both indexes, replacing what its entity had there.
+/// Write `doc` to both indexes, replacing what its entity had there. A write
+/// that left the entity's text as it was, as completing a task does, writes
+/// nothing.
 pub(in crate::engine) fn index_doc(tx: &Transaction<'_>, doc: &SearchDoc) -> rusqlite::Result<()> {
     let cursor = reindex_cursor(tx)?;
+    let text = Some((doc.title.clone(), doc.aux.clone(), doc.body.clone()));
     let rowid = if let Some(rowid) = doc_id(tx, doc.kind, &doc.id)? {
+        let had = indexed_text(tx, rowid)?;
+        if had == text {
+            return Ok(());
+        }
+        recount(tx, &words_of(had.as_ref()), &words_of(text.as_ref()))?;
         delete_text(tx, rowid, cursor.is_some_and(|c| rowid <= c))?;
         rowid
     } else {
         tx.prepare("INSERT INTO search_docs (kind, id) VALUES (?, ?)")?
             .execute(params![doc.kind.as_str(), &doc.id[..]])?;
-        tx.last_insert_rowid()
+        let rowid = tx.last_insert_rowid();
+        recount(tx, &BTreeSet::new(), &words_of(text.as_ref()))?;
+        rowid
     };
     tx.prepare("INSERT INTO search_words (rowid, title, aux, body) VALUES (?, ?, ?, ?)")?
         .execute(params![rowid, doc.title, doc.aux, doc.body])?;
@@ -223,6 +296,8 @@ pub(in crate::engine) fn unindex(
 ) -> rusqlite::Result<()> {
     if let Some(rowid) = doc_id(tx, kind, id)? {
         let cursor = reindex_cursor(tx)?;
+        let had = indexed_text(tx, rowid)?;
+        recount(tx, &words_of(had.as_ref()), &BTreeSet::new())?;
         delete_text(tx, rowid, cursor.is_some_and(|c| rowid <= c))?;
         tx.prepare("DELETE FROM search_docs WHERE doc = ?")?
             .execute([rowid])?;
@@ -265,6 +340,15 @@ pub(in crate::engine) fn index_block(tx: &Transaction<'_>, b: &Block) -> rusqlit
         unindex(tx, SearchKind::Block, b.id.bytes())
     } else {
         index_doc(tx, &doc_of_block(b))
+    }
+}
+
+/// Index a place, or remove it when it is tombstoned.
+pub(in crate::engine) fn index_place(tx: &Transaction<'_>, p: &Place) -> rusqlite::Result<()> {
+    if p.deleted {
+        unindex(tx, SearchKind::Place, p.id.bytes())
+    } else {
+        index_doc(tx, &doc_of_place(p))
     }
 }
 
@@ -361,6 +445,10 @@ pub(in crate::engine) fn index_all_rows(tx: &Transaction<'_>) -> Result<u64, Eng
     }
     for v in crate::engine::saved_view::read_saved_views(tx)? {
         index_saved_view(tx, &v)?;
+        n += 1;
+    }
+    for p in crate::engine::place::read_places(tx)? {
+        index_place(tx, &p)?;
         n += 1;
     }
     Ok(n)

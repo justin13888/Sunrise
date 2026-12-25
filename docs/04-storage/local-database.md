@@ -213,7 +213,7 @@ file of its own, `shared/<granter_identity_id>-<stream_id>.db` beside
 whose op log, rows and cursors share nothing with this one. All four are
 local source state no op carries.
 
-### FTS — `search_docs`, `search_words`, `search_tri`
+### FTS — `search_docs`, `search_words`, `search_tri`, `search_terms`
 
 Two FTS5 indexes over every searchable kind (migration 0040,
 [ADR-0052](../11-adr/0052-search-v2.md),
@@ -230,6 +230,7 @@ CREATE VIRTUAL TABLE search_words USING fts5 (
     tokenize = 'porter unicode61 remove_diacritics 2'  -- `porter` only for English
 );
 CREATE VIRTUAL TABLE search_tri USING fts5 (title, body, tokenize = 'trigram');
+CREATE TABLE search_terms (term TEXT PRIMARY KEY, docs INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE search_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     index_v INTEGER NOT NULL, stemmed INTEGER NOT NULL, language TEXT,
@@ -247,8 +248,10 @@ of language re-tokenizes it into `search_words_next` in the background before
 swapping it in. `search_tri` holds text the core folded (NFKD, combining marks
 dropped, lowercased) — titles in full and bodies to their first 4 KiB — because
 the bundled SQLite's `trigram` tokenizer has no `remove_diacritics`.
-`search_meta` records how the two were built. The first three tables are
-projections; `search_meta` is source.
+`search_terms` (migration 0063, #1492) holds each distinct word of 5 to 32
+letters in the indexed text, folded and unstemmed, and how many entities hold
+it: what a mistyped word is corrected to. `search_meta` records how they were
+built. The first four tables are projections; `search_meta` is source.
 
 | Search input | Indexed text | Match? | Through |
 |---|---|---|---|
@@ -257,7 +260,8 @@ projections; `search_meta` is source.
 | `pass` | `passport` | yes | the trigram index |
 | `東京出張` | `東京出張の準備` | yes | the trigram index; `unicode61` keeps the CJK run as one token |
 | `東京` | `東京出張の準備` | yes, in titles | a bounded `LIKE` scan: two characters are no trigram |
-| `pasport` | `passport` | no | no typo tolerance |
+| `pasport` | `passport` | yes, ranked last | `search_terms`: one mistake away |
+| `paspot` | `passport` | no | two mistakes |
 
 ## Indexes
 

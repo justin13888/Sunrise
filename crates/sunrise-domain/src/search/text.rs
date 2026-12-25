@@ -10,6 +10,8 @@
 //! offsets into what the client shows and no client re-tokenizes.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 /// Text with the ranges of it that matched.
@@ -169,4 +171,59 @@ pub fn is_cjk(c: char) -> bool {
         | 0xF900..=0xFAFF
         | 0xFF66..=0xFF9F
         | 0x20000..=0x3FFFF)
+}
+
+/// The shortest word a typo in is looked past: one letter wrong in a shorter
+/// word leaves too little of it to tell what was meant.
+pub const TYPO_MIN_LETTERS: usize = 5;
+
+/// The longest word the typo vocabulary holds. Past it a "word" is a key or
+/// a pasted blob, which nobody mistypes by one letter.
+pub const TYPO_MAX_LETTERS: usize = 32;
+
+/// The words of `text` a typo is looked past in, folded: the runs of letters
+/// of [`TYPO_MIN_LETTERS`] to [`TYPO_MAX_LETTERS`]. A run that holds a digit
+/// is left out, because one digit off is another number and not a mistake,
+/// and so is one that holds CJK, which is not written in words.
+#[must_use]
+pub fn typo_words(text: &str) -> BTreeSet<String> {
+    fold(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| of_letters(w, TYPO_MIN_LETTERS..=TYPO_MAX_LETTERS))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether `word`, folded, may be a mistyped word of [`typo_words`]: made of
+/// the same letters, and at most one letter shorter or longer than those are.
+#[must_use]
+pub fn may_be_typo(word: &str) -> bool {
+    of_letters(word, TYPO_MIN_LETTERS - 1..=TYPO_MAX_LETTERS + 1)
+}
+
+fn of_letters(word: &str, long: RangeInclusive<usize>) -> bool {
+    word.chars().all(|c| c.is_alphabetic() && !is_cjk(c)) && long.contains(&word.chars().count())
+}
+
+/// Whether `a` becomes `b` by one mistake: a letter left out, added or
+/// swapped for another, or two neighbouring letters typed in the wrong
+/// order. Equal words are no mistake apart.
+#[must_use]
+pub fn one_typo_apart(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[start..], &b[start..]);
+    match (a, b) {
+        ([], [_]) | ([_], []) => true,
+        ([], _) | (_, []) => false,
+        ([x, rest_a @ ..], [y, rest_b @ ..]) => {
+            rest_a == rest_b
+                || rest_a == b
+                || a == rest_b
+                || matches!(
+                    (rest_a, rest_b),
+                    ([x2, tail_a @ ..], [y2, tail_b @ ..]) if x == y2 && y == x2 && tail_a == tail_b
+                )
+        }
+    }
 }

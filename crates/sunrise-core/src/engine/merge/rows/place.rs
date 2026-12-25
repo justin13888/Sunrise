@@ -1,9 +1,13 @@
 //! The `places` row: the `Place` projection's writer (issue #1128,
 //! ADR-0051).
 //!
+//! It writes the place's name to the search indexes with it
+//! ([`index_place`]).
+//!
 //! It writes what the merge folded and nothing else. Presence is not a field
 //! of the record, so it cannot reach the row (ADR-0051 §3).
 
+use super::search::index_place;
 use crate::engine::lww::LwwStamp;
 use rusqlite::{params, Transaction};
 use sunrise_domain::Place;
@@ -58,5 +62,5 @@ pub(in crate::engine::merge) fn upsert_place_row(
             extra,
         ],
     )?;
-    Ok(())
+    index_place(tx, p)
 }
