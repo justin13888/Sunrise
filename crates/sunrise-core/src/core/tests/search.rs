@@ -152,8 +152,14 @@ fn age(path: &std::path::Path) {
     let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
     db.conn()
         .execute_batch(
-            "DROP TABLE search_terms;
-             DELETE FROM schema_history WHERE storage_v = 63;
+            "DROP TABLE blob_staging;
+             DROP TABLE blob_removals;
+             ALTER TABLE blob_cache DROP COLUMN complete;
+             ALTER TABLE blob_uploads DROP COLUMN last_error;
+             DROP INDEX attachments_by_blob;
+             DROP INDEX attachments_by_thumbnail_blob;
+             DROP TABLE search_terms;
+             DELETE FROM schema_history WHERE storage_v >= 63;
              UPDATE schema_meta SET storage_v = 62;
              UPDATE search_meta SET index_v = 1;
              DELETE FROM search_words WHERE rowid IN

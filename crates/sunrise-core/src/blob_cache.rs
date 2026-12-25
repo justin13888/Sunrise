@@ -25,6 +25,11 @@
 //! returns only when somebody opens it, through [`Core::fetch_attachment`],
 //! which is the ordinary lazy-fetch path.
 //!
+//! A download under way is in the index too, at its full size and marked not
+//! `complete`, so the chunks one that was cancelled or cut off leaves behind
+//! count against the limit, and go when it or Clear cache says so. One that is
+//! running is not evicted.
+//!
 //! The record and the eviction it triggers happen under one hold of the
 //! vault's database lock, so two fetches finishing together cannot each see
 //! the other's blob missing from the total: after any store returns, the
@@ -332,7 +337,7 @@ impl Core {
                 |r| r.get(0),
             )
             .map_err(CoreError::from)?;
-        let evictable: u64 = evictable(db.conn(), self.cache_signals())
+        let evictable: u64 = evictable(db.conn(), self)
             .map_err(CoreError::from)?
             .iter()
             .map(|(_, n)| *n)
@@ -384,11 +389,75 @@ impl Core {
     /// # Errors
     /// Storage or blob store failures.
     pub(crate) fn note_blob_cached(&self, blob: &BlobRef) -> Result<(), CoreError> {
-        let limit = self.cache_limit_bytes();
         let now_ms = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
+        upsert_cached(self.db().conn(), blob, now_ms, true)?;
+        self.make_room_for(blob)
+    }
+
+    /// Bring the cache under its limit, sparing `blob`, which was just added.
+    ///
+    /// # Errors
+    /// Storage or blob store failures.
+    pub(crate) fn make_room_for(&self, blob: &BlobRef) -> Result<(), CoreError> {
+        let limit = self.cache_limit_bytes();
         let db = self.db();
-        upsert_cached(db.conn(), blob, now_ms)?;
         evict(db.conn(), self, limit, Some(&blob.blob_id))?;
+        Ok(())
+    }
+
+    /// Record that `blob` is being downloaded, so that whatever chunks arrive
+    /// are the cache's to count and to evict.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn note_blob_arriving(&self, blob: &BlobRef) -> Result<(), CoreError> {
+        let now_ms = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
+        upsert_cached(self.db().conn(), blob, now_ms, false)?;
+        Ok(())
+    }
+
+    /// A download of `blob` ended without all of it: forget it when it left
+    /// nothing here.
+    ///
+    /// # Errors
+    /// Storage or blob store failures.
+    pub(crate) fn note_blob_not_arrived(&self, blob: &BlobRef) -> Result<(), CoreError> {
+        if self.blob_store()?.held_chunks(&blob.blob_id)?.is_empty() {
+            self.db().conn().execute(
+                "DELETE FROM blob_cache WHERE blob_id = ? AND complete = 0",
+                rusqlite::params![&blob.blob_id[..]],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Forget every blob the index says is here and the store has nothing of:
+    /// a vault restored from a backup has the index and not the bytes, and
+    /// what the index says is here is never fetched. Blobs whose download was
+    /// cut off before its first chunk go with them.
+    ///
+    /// # Errors
+    /// Storage or blob store failures.
+    pub(crate) fn unindex_missing_blobs(&self) -> Result<(), CoreError> {
+        let held = self.blob_store()?.held_blobs()?;
+        let db = self.db();
+        let indexed = {
+            let mut stmt = db
+                .conn()
+                .prepare("SELECT blob_id FROM blob_cache WHERE evicted_at_ms IS NULL")?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for raw in indexed {
+            if !crate::bytes::to16(&raw).is_some_and(|id| held.contains(&id)) {
+                db.conn().execute(
+                    "DELETE FROM blob_cache WHERE blob_id = ?",
+                    rusqlite::params![raw],
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -475,30 +544,39 @@ impl Core {
 }
 
 /// Insert or refresh `blob`'s row: present, opened at `now_ms`.
-fn upsert_cached(conn: &rusqlite::Connection, blob: &BlobRef, now_ms: i64) -> rusqlite::Result<()> {
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn upsert_cached(
+    conn: &rusqlite::Connection,
+    blob: &BlobRef,
+    now_ms: i64,
+    complete: bool,
+) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO blob_cache (blob_id, sealed_bytes, last_access_ms, is_thumbnail, evicted_at_ms)
-         VALUES (?, ?, ?, ?, NULL)
+        "INSERT INTO blob_cache (blob_id, sealed_bytes, last_access_ms, is_thumbnail, evicted_at_ms, complete)
+         VALUES (?, ?, ?, ?, NULL, ?)
          ON CONFLICT (blob_id) DO UPDATE SET
              sealed_bytes = excluded.sealed_bytes,
              last_access_ms = excluded.last_access_ms,
              is_thumbnail = excluded.is_thumbnail,
-             evicted_at_ms = NULL",
+             evicted_at_ms = NULL,
+             complete = excluded.complete",
         rusqlite::params![
             &blob.blob_id[..],
             i64::try_from(blob.sealed_bytes()).unwrap_or(i64::MAX),
             now_ms,
             i64::from(blob.is_thumbnail),
+            i64::from(complete),
         ],
     )?;
     Ok(())
 }
 
 /// The evictable blobs, least recently opened first, with their sealed sizes.
-fn evictable(
-    conn: &rusqlite::Connection,
-    signals: &CacheSignals,
-) -> rusqlite::Result<Vec<([u8; 16], u64)>> {
+/// A blob whose transfer is running is not one: evicting the chunks that have
+/// arrived would leave the rest to complete nothing.
+fn evictable(conn: &rusqlite::Connection, core: &Core) -> rusqlite::Result<Vec<([u8; 16], u64)>> {
     let mut stmt = conn.prepare(
         "SELECT c.blob_id, c.sealed_bytes FROM blob_cache c
          WHERE c.evicted_at_ms IS NULL
@@ -518,7 +596,7 @@ fn evictable(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
-        .filter(|(id, _)| !signals.is_pinned(id))
+        .filter(|(id, _)| !core.cache_signals().is_pinned(id) && !core.transfers().is_moving(id))
         .collect())
 }
 
@@ -543,7 +621,7 @@ fn evict(
     let store = core.blob_store()?;
     let now_ms = i64::try_from(core.now_ms()).unwrap_or(i64::MAX);
     let mut freed = 0u64;
-    for (blob_id, n) in evictable(conn, core.cache_signals())? {
+    for (blob_id, n) in evictable(conn, core)? {
         if used <= limit {
             break;
         }

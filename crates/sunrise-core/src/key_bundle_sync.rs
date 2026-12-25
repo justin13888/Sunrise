@@ -23,6 +23,7 @@
 use sunrise_crypto::manifest_covers;
 use sunrise_sync::{KeyBundlePinned, Transport, TransportError};
 
+use crate::blob_transfer::read_record;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError};
 use crate::engine::{EngineError, KeyBundlePlan, PinnedKeyBundle, META_STREAM};
@@ -87,7 +88,7 @@ async fn publish_plan<T: Transport + ?Sized>(
             return Ok(());
         }
         Some(pin) => {
-            let judged = match transport.blob_fetch(&pin.blob_id).await? {
+            let judged = match read_record(transport, &pin.blob_id, None).await? {
                 Some(bytes) if blob_id_of(&bytes) == pin.blob_id => core
                     .judge_pinned_key_bundle(&bytes)
                     .map_err(|e| TransportError::Protocol(e.to_string()))?,
@@ -164,7 +165,7 @@ pub(crate) async fn recover<T: Transport + ?Sized>(core: &Core, transport: &mut 
         Err(TransportError::Unsupported) => return Recovery::Nothing("unsupported"),
         Err(_) => return Recovery::Nothing("transport"),
     };
-    let bytes = match transport.blob_fetch(&pin.blob_id).await {
+    let bytes = match read_record(transport, &pin.blob_id, None).await {
         Ok(Some(bytes)) if blob_id_of(&bytes) == pin.blob_id => bytes,
         Ok(Some(_)) => return Recovery::Nothing("rejected"),
         Ok(None) => return Recovery::Nothing("not_on_relay"),

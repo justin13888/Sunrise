@@ -3,8 +3,10 @@
 
 use super::*;
 use crate::attach::{AttachPreview, ThumbnailImage};
+use crate::blob_transfer::Downloaded;
 use crate::commands::Command;
 use crate::config::CoreConfig;
+use crate::test_support::{arrive, lose_chunks, BlobRelay};
 use crate::unlock::Unlock;
 use parking_lot::Mutex as PLMutex;
 use std::sync::Arc;
@@ -208,11 +210,10 @@ async fn the_fetch_drain_decides_from_the_reported_network() {
         .unwrap();
     let thumb_id = pictured.thumbnail().unwrap().blob_id;
     // A replica that has the metadata and none of the bytes.
-    std::fs::remove_dir_all(v.core.vault_dir().join("blobs")).unwrap();
+    lose_chunks(&v.core);
 
     let queue = |core: &Core| -> Vec<([u8; 16], bool)> {
-        core.attachments_awaiting_bytes()
-            .unwrap()
+        crate::blob_sync::awaiting_bytes(core)
             .into_iter()
             .map(|b| (b.blob_id, b.is_thumbnail))
             .collect()
@@ -481,12 +482,8 @@ async fn a_blob_fetched_again_after_eviction_opens_and_is_counted_again() {
     let v = Vault::open().await;
     let att = v.uploaded("a", 2000).await;
     let original = v.core.attachment_bytes(att.id).await.unwrap();
-    let sealed = v
-        .core
-        .sealed_chunks(&att.blob_id, att.chunk_count)
-        .unwrap()
-        .unwrap()
-        .concat();
+    let blob = BlobRef::original(&att);
+    let mut relay = BlobRelay::holding(&v.core, &blob);
 
     v.core.clear_attachment_cache().unwrap();
     assert!(matches!(
@@ -494,11 +491,14 @@ async fn a_blob_fetched_again_after_eviction_opens_and_is_counted_again() {
         Err(AttachError::BytesNotHere { .. })
     ));
     assert!(
-        v.core.attachments_awaiting_bytes().unwrap().is_empty(),
+        crate::blob_sync::awaiting_bytes(&v.core).is_empty(),
         "an evicted original waits to be asked for"
     );
 
-    assert!(v.core.store_fetched_blob(&att, &sealed).unwrap());
+    assert_eq!(
+        arrive(&v.core, &blob, &mut relay).await,
+        Downloaded::Complete
+    );
     assert_eq!(v.core.attachment_bytes(att.id).await.unwrap(), original);
     assert_eq!(
         v.core.attachment_cache_usage().unwrap().used_bytes,
@@ -512,17 +512,16 @@ async fn a_blob_fetched_again_after_eviction_opens_and_is_counted_again() {
 async fn a_blob_larger_than_the_limit_survives_its_own_fetch() {
     let v = Vault::open().await;
     let big = v.uploaded("big", 4000).await;
-    let body = v
-        .core
-        .sealed_chunks(&big.blob_id, big.chunk_count)
-        .unwrap()
-        .unwrap()
-        .concat();
+    let blob = BlobRef::original(&big);
+    let mut relay = BlobRelay::holding(&v.core, &blob);
     v.core.clear_attachment_cache().unwrap();
     v.limit(sealed_size(1000));
 
     v.at(10);
-    assert!(v.core.store_fetched_blob(&big, &body).unwrap());
+    assert_eq!(
+        arrive(&v.core, &blob, &mut relay).await,
+        Downloaded::Complete
+    );
     assert!(
         v.local(&big),
         "the Download that asked for it has something to open"
@@ -542,28 +541,31 @@ async fn the_limit_holds_under_concurrent_fetches() {
     let mut bodies = Vec::new();
     for i in 0..8 {
         let att = v.uploaded(&format!("f{i}"), 3000).await;
-        let body = v
-            .core
-            .sealed_chunks(&att.blob_id, att.chunk_count)
-            .unwrap()
-            .unwrap()
-            .concat();
-        bodies.push((att, body));
+        let relay = BlobRelay::holding(&v.core, &BlobRef::original(&att));
+        bodies.push((att, relay));
     }
     v.core.clear_attachment_cache().unwrap();
     let limit = 3 * sealed_size(3000);
     v.limit(limit);
 
-    std::thread::scope(|s| {
-        for (att, body) in &bodies {
-            let core = &v.core;
-            s.spawn(move || assert!(core.store_fetched_blob(att, body).unwrap()));
-        }
-    });
+    let mut fetches = tokio::task::JoinSet::new();
+    let atts: Vec<_> = bodies.iter().map(|(att, _)| att.clone()).collect();
+    for (att, mut relay) in bodies {
+        let core = v.core.clone();
+        fetches.spawn(async move {
+            assert_eq!(
+                arrive(&core, &BlobRef::original(&att), &mut relay).await,
+                Downloaded::Complete
+            );
+        });
+    }
+    while let Some(done) = fetches.join_next().await {
+        done.unwrap();
+    }
 
     let usage = v.core.attachment_cache_usage().unwrap();
     assert!(usage.used_bytes <= limit, "{usage:?}");
-    let on_disk = bodies.iter().filter(|(a, _)| v.local(a)).count() as u64;
+    let on_disk = atts.iter().filter(|a| v.local(a)).count() as u64;
     assert_eq!(on_disk * sealed_size(3000), usage.used_bytes);
 }
 

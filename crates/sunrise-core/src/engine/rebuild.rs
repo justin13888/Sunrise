@@ -230,6 +230,8 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("persons", Source),
         ("blob_uploads", Source),
         ("blob_fetches", Source),
+        ("blob_staging", Source),
+        ("blob_removals", Source),
         ("blob_cache", Source),
         ("blob_cache_backfill", Source),
         // The inverse of each planner commit, which `plan_undo` reads.

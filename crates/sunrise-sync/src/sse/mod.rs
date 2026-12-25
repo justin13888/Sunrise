@@ -30,7 +30,8 @@
 //! - `/sync`: the four `POST`s above and the `GET /sync/events` that opens the
 //!   stream;
 //! - `/devices/by-vault-id/{id}`: the revocation `DELETE`;
-//! - `/blobs`: upload init, chunk `PUT`, finalize, and the blob `GET`;
+//! - `/blobs`: upload init, status, chunk `PUT` and finalize, the chunk `GET`,
+//!   the deletion and the restore;
 //! - `/snapshots/{stream}`: `GET` and `PUT`;
 //! - `/accounts/me`: the key bundle and identity chain (`GET` and `PUT`) and
 //!   the recovery blob `PUT`.
@@ -96,7 +97,7 @@ use self::events::parse_id;
 #[cfg(test)]
 use self::http::{
     await_head, binding_advice, read_body, retry_after, server_date, Reply, BLOB_IDLE_TIMEOUT,
-    BODY_IDLE_TIMEOUT, CHUNK_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_BLOB_BYTES, MAX_EVENT_BYTES,
+    BODY_IDLE_TIMEOUT, CHUNK_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_CHUNK_BYTES, MAX_EVENT_BYTES,
 };
 #[cfg(test)]
 use self::session::cursor_json;

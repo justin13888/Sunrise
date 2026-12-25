@@ -146,6 +146,9 @@ pub struct Core {
     /// The network class the client last reported and the blobs open
     /// previews hold, which the attachment cache and the fetch drain read.
     cache: crate::blob_cache::CacheSignals,
+    /// How far the running attachment transfers are, and the wakes of what
+    /// runs them.
+    transfers: crate::blob_transfer::TransferSignals,
     /// What [`Core::compact_op_log`] may fold (ADR-0059). Set by
     /// [`Core::set_compaction_policy`]; the design of record's numbers until
     /// then.
@@ -417,6 +420,7 @@ impl Core {
             routine_handle: Mutex::new(None),
             blob_fetch: Arc::new(crate::blob_fetch::BlobFetchSignals::new()),
             cache: crate::blob_cache::CacheSignals::default(),
+            transfers: crate::blob_transfer::TransferSignals::default(),
             compaction_policy: Mutex::new(crate::engine::CompactionPolicy::default()),
             last_compaction_ms: Mutex::new(None),
             published_snapshots: Mutex::new(std::collections::HashMap::new()),
@@ -432,11 +436,11 @@ impl Core {
         // ADR-0053 §5: eviction runs at launch. A cache over its limit is not
         // a reason to refuse to open the vault, so a failure here is logged
         // and the open goes on.
-        if let Err(e) = core.enforce_attachment_cache() {
+        if let Err(e) = core.tidy_attachments() {
             tracing::warn!(
                 ev = "core.attachment.cache_enforce_failed",
                 cause = %e,
-                "the attachment cache could not be brought under its limit at launch"
+                "the attachments' local copies could not be tidied at launch"
             );
         }
         core.record_open_in_card(created);
@@ -1094,6 +1098,22 @@ impl Core {
     /// cache ([`crate::blob_cache`]).
     pub(crate) fn cache_signals(&self) -> &crate::blob_cache::CacheSignals {
         &self.cache
+    }
+
+    /// Where the sync session is now.
+    pub(crate) fn sync_state(&self) -> sunrise_sync::SyncState {
+        self.sync_shared.current_state()
+    }
+
+    /// Say the session is in `state`, for a test that has none.
+    #[cfg(test)]
+    pub(crate) fn pretend_sync_state(&self, state: sunrise_sync::SyncState) {
+        self.sync_shared.set_state(state);
+    }
+
+    /// The live state of attachment transfers ([`crate::blob_transfer`]).
+    pub(crate) fn transfers(&self) -> &crate::blob_transfer::TransferSignals {
+        &self.transfers
     }
 
     /// One preference, resolved as [`Query::Preferences`] resolves it, or

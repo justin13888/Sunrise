@@ -186,19 +186,25 @@ impl Transport for GrantTransport {
             }))
     }
 
-    async fn blob_fetch_granted(
+    async fn blob_fetch_chunk(
         &mut self,
         blob_id: &[u8; 16],
-        grant: &[u8; 16],
-    ) -> Result<Option<Vec<u8>>, TransportError> {
+        chunk_idx: u32,
+        grant: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::BlobChunk, TransportError> {
         let mut relay = self.relay.lock();
-        relay.granted_reads.push(*grant);
-        Ok(relay
+        relay.granted_reads.extend(grant);
+        let found = relay
             .snapshots
             .values()
             .find(|r| crate::snapshot_sync::blob_id_of(r) == *blob_id)
-            .or_else(|| relay.blobs.get(blob_id))
-            .cloned())
+            .or_else(|| relay.blobs.get(blob_id));
+        // Every record here is one chunk.
+        Ok(match found {
+            None => sunrise_sync::BlobChunk::Absent,
+            Some(record) if chunk_idx == 0 => sunrise_sync::BlobChunk::Bytes(record.clone()),
+            Some(_) => sunrise_sync::BlobChunk::PastEnd,
+        })
     }
 }
 
@@ -685,7 +691,7 @@ async fn a_second_shared_gap_in_a_session_is_not_fetched_again() {
     );
     assert_eq!(sends.len(), 1, "and re-subscribed");
     let reads = relay.lock().granted_reads.len();
-    assert_eq!(reads, 2, "the pin and its blob");
+    assert_eq!(reads, 3, "the pin, its blob and the end of it");
 
     recover_gaps(
         &recipient,
@@ -742,11 +748,9 @@ async fn a_shared_attachments_bytes_are_fetched_through_its_grant() {
         )
         .await
         .unwrap();
-    let body = owner
-        .sealed_chunks(&att.blob_id, att.chunk_count)
-        .unwrap()
-        .unwrap()
-        .concat();
+    let body =
+        crate::test_support::sealed_chunks(&owner, &crate::blob_cache::BlobRef::original(&att))
+            .concat();
     let envs = owner
         .sync_outbox_grouped(&HashSet::new())
         .unwrap()

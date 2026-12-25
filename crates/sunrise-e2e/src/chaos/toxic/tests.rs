@@ -89,12 +89,12 @@ async fn the_account_api_reaches_the_inner_transport_unless_partitioned() {
     let (mut toxic, faults) = Toxic::with_seed(a, ToxicConfig::passthrough(), 4);
     // The loopback has no account API, so reaching it answers Unsupported.
     assert!(matches!(
-        toxic.blob_fetch(&[0; 16]).await,
+        toxic.blob_fetch_chunk(&[0; 16], 0, None).await,
         Err(TransportError::Unsupported)
     ));
     faults.partition(true);
     assert!(matches!(
-        toxic.blob_fetch(&[0; 16]).await,
+        toxic.blob_fetch_chunk(&[0; 16], 0, None).await,
         Err(TransportError::Unavailable(_))
     ));
     assert_eq!(faults.refused_sends(), 0, "only sends are counted");

@@ -18,25 +18,19 @@ use hyper::body::Bytes;
 /// chunk upload's ack, and **a refused blob fetch's problem document**.
 /// Nothing legitimate on those routes is anywhere near eight mebibytes, so
 /// there it is not sizing the reply; it is denying a relay the choice of how
-/// much memory this client holds. The one body it does not bound is an
-/// attachment itself, which takes [`MAX_BLOB_BYTES`] — the blob route is
+/// much memory this client holds. The one body it does not bound is a chunk of
+/// an attachment, which takes [`MAX_CHUNK_BYTES`] — the chunk route is
 /// bounded by both constants, one per side of `is_success`.
 pub(super) const MAX_EVENT_BYTES: usize = 8 * 1024 * 1024;
 
-/// The largest *blob* this client will hold out of one reply.
+/// The largest chunk of a blob this client will hold out of one reply.
 ///
-/// The blob surface is the one route whose body is content rather than a
-/// document: `blob_fetch` reads a whole committed attachment into a `Vec<u8>`.
-/// Its *successful* body, that is — a refused blob fetch answers with a problem
-/// document like every other route and is capped by [`MAX_EVENT_BYTES`] like
-/// every other route, so this number applies to one side of `is_success` and
-/// not to the route.
-/// `crates/sunrise-server/src/api/blobs/mod.rs#finalize` refuses to commit one larger
-/// than this, so the number is the relay's own ceiling restated on the side
-/// that has to allocate it. Capping it at [`MAX_EVENT_BYTES`] instead would
-/// refuse every attachment over eight mebibytes, and leaving it uncapped — as
-/// this route was — lets any relay decide how much memory this client holds.
-pub(super) const MAX_BLOB_BYTES: usize = 100 * 1000 * 1000;
+/// `crates/sunrise-server/src/api/blobs/mod.rs#put_chunk` refuses to store one
+/// larger, so the number is the relay's own ceiling restated on the side that
+/// has to allocate it. It applies to a successful body alone: a refused fetch
+/// answers with a problem document like every other route, and is capped by
+/// [`MAX_EVENT_BYTES`] like every other route.
+pub(super) const MAX_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// How long this client will wait for the *next* piece of a **document** body.
 ///
@@ -87,45 +81,13 @@ pub(super) const BODY_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::f
 /// here, because an idle bound is a **minimum inter-frame arrival rate** and
 /// this is the one route that carries content rather than a document. A TCP
 /// retransmit backs off 1 s → 2 s → 4 s and a Wi-Fi roam is seconds, so two
-/// seconds of application-level silence inside a hundred-megabyte transfer is
-/// ordinary rather than stalled — and the cost of calling it stalled is not
-/// one slow download. [`SseTransport::fetch_blob`] sends no `Range` header, so
-/// every attempt restarts at byte 0, and
-/// `crates/sunrise-core/src/blob_fetch.rs:103#MAX_FETCH_ATTEMPTS` allows ten of them before the
-/// row is parked `partial` and the waiting client is told the attachment is
-/// unavailable. One gap per hundred megabytes is then a permanently
-/// unfetchable attachment.
+/// seconds of application-level silence inside a large transfer is ordinary
+/// rather than stalled.
 ///
-/// What this number costs, stated because the cost is not one wait: a peer
-/// that accepts the connection and then says nothing holds a fetch for fifteen
-/// seconds, and `crates/sunrise-core/src/blob_fetch.rs:103#MAX_FETCH_ATTEMPTS` allows ten such
-/// attempts before the row is parked.
-///
-/// Those ten are **not consecutive**, and nothing here should be read as
-/// promising a total. A failed attempt reschedules nothing: `blob_fetch`'s
-/// `count_failure` records it and returns, and that crate's only `poke_sync()`
-/// fires once, when the request is made. The next attempt comes from the sync
-/// driver's anti-entropy backstop, which drains blob transfers and only then
-/// calls `deadlines.resynced()` (`crates/sunrise-core/src/sync_driver.rs#session`) —
-/// so the next attempt is `DEFAULT_RESYNC_INTERVAL`, thirty seconds, after the last one *ended*. On a quiet vault the cycle is
-/// therefore this bound plus thirty seconds, and the tenth attempt parks the
-/// row between six and seven minutes after the request. On a busy one an
-/// inbound batch or a local submit re-drives the drain sooner, so the span is
-/// shorter, though never below the two minutes of delays `blob_fetch` keeps.
-///
-/// That span is longer than the 300 s `crates/sunrise-cli/src/cmd/files.rs#DOWNLOAD_DEADLINE`
-/// gives one interactive download, so `sunrise attachment get` against a
-/// silent relay returns before the attempts are exhausted, around the seventh
-/// or eighth. That is neither the attachment being lost nor this bound's doing:
-/// the CLI states its own deadline as a report rather than a failure, because
-/// the request row is durable and the next `sunrise sync --once` finishes it,
-/// and the dominant term in the span is the thirty-second resync cycle rather
-/// than the fifteen. At two seconds the same ten attempts spanned roughly four
-/// to five minutes, which was inside that deadline by as little as ten
-/// seconds. A resumable fetch — a `Range` header, so an attempt continues
-/// rather than restarting — is what would make the attempt budget describe
-/// a bounded amount of work; until then it describes ten separate tries on a
-/// timer this module does not own.
+/// What calling it stalled costs is one chunk: the next attempt asks for the
+/// chunk that did not arrive and keeps every one before it. When the next
+/// attempt comes, and how many there are, is
+/// `crates/sunrise-core/src/blob_fetch.rs`'s to say.
 ///
 /// **Not for the live stream.** `recv_frame` reads its body with no idle bound
 /// at all, deliberately, and this constant must not be the one that changes

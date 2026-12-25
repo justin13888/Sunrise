@@ -4,8 +4,8 @@
 use super::http::{protocol, MAX_EVENT_BYTES};
 use super::SseTransport;
 use crate::transport::{
-    BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RevokeOutcome, SnapshotPin, Transport, TransportError,
+    BlobChunk, BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
+    RemovingOp, RevokeOutcome, SnapshotPin, Transport, TransportError,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -401,16 +401,40 @@ impl Transport for SseTransport {
             .await
     }
 
-    async fn blob_fetch(&mut self, blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
-        self.fetch_blob(blob_id, None).await
+    async fn blob_upload_status(
+        &mut self,
+        upload_id: &str,
+    ) -> Result<Option<Vec<u32>>, TransportError> {
+        self.upload_status(upload_id).await
     }
 
-    async fn blob_fetch_granted(
+    async fn blob_fetch_chunk(
         &mut self,
         blob_id: &[u8; 16],
-        grant: &[u8; 16],
-    ) -> Result<Option<Vec<u8>>, TransportError> {
-        self.fetch_blob(blob_id, Some(grant)).await
+        chunk_idx: u32,
+        grant: Option<&[u8; 16]>,
+    ) -> Result<BlobChunk, TransportError> {
+        self.fetch_blob_chunk(blob_id, chunk_idx, grant).await
+    }
+
+    async fn blob_delete(
+        &mut self,
+        blob_id: &[u8; 16],
+        removed_by: &RemovingOp,
+    ) -> Result<bool, TransportError> {
+        self.delete_blob(blob_id, removed_by).await
+    }
+
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+        self.restore_blob(blob_id).await
+    }
+
+    /// Its own connection pool, so a chunk in flight holds up no `/sync`
+    /// request, and the same device binding.
+    fn blob_channel(&self, bearer: Option<&str>) -> Option<Box<dyn Transport>> {
+        let mut channel = Self::connect_with_bearer(&self.base, bearer.or(self.bearer.as_deref()));
+        channel.signer.clone_from(&self.signer);
+        Some(Box::new(channel))
     }
 
     async fn snapshot_latest(

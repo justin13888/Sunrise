@@ -108,7 +108,7 @@ pub struct BlobCommit {
 /// A stream's latest snapshot record, as the relay pins it (ADR-0068).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapshotPin {
-    /// The committed blob holding the record; [`Transport::blob_fetch`]
+    /// The committed blob holding the record; [`Transport::blob_fetch_chunk`]
     /// reads it.
     pub blob_id: [u8; 16],
     /// The record's size in bytes.
@@ -118,7 +118,7 @@ pub struct SnapshotPin {
 /// The account's pinned key bundle, as the relay states it (ADR-0069).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyBundlePin {
-    /// The committed blob holding the bundle; [`Transport::blob_fetch`] reads
+    /// The committed blob holding the bundle; [`Transport::blob_fetch_chunk`] reads
     /// it.
     pub blob_id: [u8; 16],
     /// The digest of the bundle's manifest its publisher sent. The relay
@@ -146,12 +146,42 @@ pub enum IdentityChainPinned {
     Superseded,
 }
 
+/// What a relay answered for one chunk of a blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlobChunk {
+    /// The chunk's ciphertext.
+    Bytes(Vec<u8>),
+    /// The blob is there and has no chunk at this index: a reader that was
+    /// never told the chunk count has read all of it.
+    PastEnd,
+    /// The relay holds no such blob for the reader.
+    ///
+    /// "Never uploaded", "uploaded by a device that has not finished yet",
+    /// "collected" and "not this account's" are this one answer, because the
+    /// relay gives all of them the same `404`, so that the route cannot be
+    /// used to probe for another account's ciphertext.
+    Absent,
+}
+
+/// The op that removed a blob's last attachment, as [`Transport::blob_delete`]
+/// names it to the relay: the cleartext routing head the relay already reads
+/// off every op, which is what it waits for every device to acknowledge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemovingOp {
+    /// The stream the op was published in.
+    pub stream_id: [u8; 16],
+    /// The vault id of the device that published it.
+    pub device_id: [u8; 16],
+    /// Its `seq` from that device.
+    pub seq: u64,
+}
+
 /// Async wire transport. Both client and server sides implement this.
 ///
 /// Each call sends or receives a complete *frame* — the framing layer in
 /// `sunrise-wire-protocol::frame` is the unit of work.
 ///
-/// # The four blob operations
+/// # The blob operations
 ///
 /// They are on this trait and not on a client of their own for the reason
 /// [`Transport::revoke_device`] is: the driver already holds exactly one
@@ -159,14 +189,17 @@ pub enum IdentityChainPinned {
 /// routes, and is already the only thing in the client that knows whether the
 /// relay is reachable. A second HTTP client beside it would need its own copy
 /// of the base URL, the bearer, the signer and the reachability state, and
-/// would be a second thing to keep in step with all four.
+/// would be a second thing to keep in step with all of them.
 ///
-/// They are *four* operations rather than one `upload_blob`, because the
+/// They move one *chunk* at a time rather than one blob, because the
 /// sequencing is where the idempotency lives and that is a policy decision the
 /// core takes and tests — see `sunrise_core::blob_sync`. A transport that ran
 /// the whole two-phase commit itself would own the decision about what to do
-/// with a half-finished upload, and would own it four times over once there is
-/// a second transport.
+/// with a half-finished transfer, and would own it again for every transport.
+///
+/// A transfer can be minutes long, and a frame has to be read meanwhile. Both
+/// need `&mut self`, so a transport that can carries its transfers on a second
+/// one: see [`Transport::blob_channel`].
 #[async_trait]
 pub trait Transport: Send + Sync {
     /// Send one already-encoded frame.
@@ -252,6 +285,19 @@ pub trait Transport: Send + Sync {
         Err(TransportError::Unsupported)
     }
 
+    /// `GET /api/v1/blobs/uploads/{upload_id}`: the indexes of the chunks the
+    /// relay already holds for a reserved upload, so a resumed one sends only
+    /// the rest.
+    ///
+    /// `Ok(None)` for an upload that is not open: swept, or finalized with the
+    /// answer lost on the way back.
+    async fn blob_upload_status(
+        &mut self,
+        _upload_id: &str,
+    ) -> Result<Option<Vec<u32>>, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
     /// `POST /api/v1/blobs/finalize`: check every stored chunk and commit.
     ///
     /// `chunk_hashes` are BLAKE3 over each sealed chunk, in order;
@@ -267,33 +313,49 @@ pub trait Transport: Send + Sync {
         Err(TransportError::Unsupported)
     }
 
-    /// `GET /api/v1/blobs/{blob_id}`: the committed chunks, concatenated.
+    /// `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}`: one committed chunk.
     ///
-    /// `Ok(None)` for a blob the relay does not hold — which covers "never
-    /// uploaded", "uploaded by a device that has not finished yet" and "not
-    /// this account's blob" alike, because the relay answers all three with one
-    /// 404 so that the route cannot be used to probe for another account's
-    /// ciphertext.
-    ///
-    /// The body carries no framing between chunks;
-    /// `sunrise_crypto::split_sealed` recovers the boundaries.
-    async fn blob_fetch(&mut self, _blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
+    /// With `grant`, the blob is in a Stream another account shared with this
+    /// one and is read through the viewer grant this account claimed for it
+    /// (ADR-0074): the relay serves it from the account that registered the
+    /// grant. A grant not in force for this account is `RELAY_GRANT_REVOKED`.
+    async fn blob_fetch_chunk(
+        &mut self,
+        _blob_id: &[u8; 16],
+        _chunk_idx: u32,
+        _grant: Option<&[u8; 16]>,
+    ) -> Result<BlobChunk, TransportError> {
         Err(TransportError::Unsupported)
     }
 
-    /// `GET /api/v1/blobs/{blob_id}?grant=`: [`Transport::blob_fetch`] of a
-    /// blob in a Stream another account shared with this one, read through
-    /// the viewer grant `grant` this account claimed for it (ADR-0074). The
-    /// relay serves it from the account that registered the grant.
-    ///
-    /// `Ok(None)` as for [`Transport::blob_fetch`]. A grant not in force for
-    /// this account is `RELAY_GRANT_REVOKED`.
-    async fn blob_fetch_granted(
+    /// `DELETE /api/v1/blobs/{blob_id}`: ask the relay to reclaim a blob once
+    /// its own grace period has passed and every device has seen `removed_by`.
+    /// `Ok(false)` when it holds no such blob, which is as erased as it gets.
+    async fn blob_delete(
         &mut self,
         _blob_id: &[u8; 16],
-        _grant: &[u8; 16],
-    ) -> Result<Option<Vec<u8>>, TransportError> {
+        _removed_by: &RemovingOp,
+    ) -> Result<bool, TransportError> {
         Err(TransportError::Unsupported)
+    }
+
+    /// `POST /api/v1/blobs/{blob_id}/restore`: take back a
+    /// [`blob_delete`](Self::blob_delete). `Ok(true)` when the relay holds the
+    /// blob, deleted before or not, and nothing will reclaim it; `Ok(false)`
+    /// when it holds none, so whoever has the chunks has to upload them.
+    async fn blob_restore(&mut self, _blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
+    /// A second transport to the same relay, for the blob operations alone,
+    /// so a long transfer runs beside this one's frames rather than between
+    /// them. `bearer` replaces the credential this transport was dialled with,
+    /// which a session renewed since then no longer presents; `None` keeps it.
+    ///
+    /// `None` from a transport that has no second one to give, whose caller
+    /// then transfers on this one.
+    fn blob_channel(&self, _bearer: Option<&str>) -> Option<Box<dyn Transport>> {
+        None
     }
 
     /// `GET /api/v1/snapshots/{stream_id}`: the stream's pinned snapshot
@@ -301,7 +363,7 @@ pub trait Transport: Send + Sync {
     ///
     /// A record is a blob, not a frame, because a stream's snapshot outgrows
     /// the 4 MiB frame cap (ADR-0068); the pin names it and
-    /// [`Transport::blob_fetch`] reads it.
+    /// [`Transport::blob_fetch_chunk`] reads it.
     async fn snapshot_latest(
         &mut self,
         _stream_id: &[u8; 16],
@@ -312,7 +374,7 @@ pub trait Transport: Send + Sync {
     /// `GET /api/v1/snapshots/{stream_id}?grant=`: the snapshot record the
     /// owner of a Stream shared with this account pinned for it, read through
     /// the viewer grant `grant` this account claimed (ADR-0074 §6). The pin
-    /// names a blob of the owner's, which [`Transport::blob_fetch_granted`]
+    /// names a blob of the owner's, which [`Transport::blob_fetch_chunk`]
     /// reads under the same grant.
     ///
     /// `Ok(None)` when the owner pins none. A grant not in force for this
@@ -437,6 +499,14 @@ mod tests {
         assert_eq!(got, Some(vec![1, 2, 3]));
     }
 
+    fn frame_only() -> LoopbackEnd {
+        LoopbackEnd {
+            outbound: Arc::new(Mutex::new(Vec::new())),
+            inbound: Arc::new(Mutex::new(Vec::new())),
+            closed: false,
+        }
+    }
+
     /// The frame-only defaults are a documented contract, not a placeholder.
     ///
     /// `LoopbackEnd` overrides `send_frame`, `recv_frame` and `close` and
@@ -454,52 +524,13 @@ mod tests {
     /// held by anything else.
     #[tokio::test]
     async fn a_frame_only_transport_supports_no_account_api() {
-        let mut t = LoopbackEnd {
-            outbound: Arc::new(Mutex::new(Vec::new())),
-            inbound: Arc::new(Mutex::new(Vec::new())),
-            closed: false,
-        };
+        let mut t = frame_only();
         assert!(
             matches!(
                 t.revoke_device([0u8; 16]).await,
                 Err(TransportError::Unsupported)
             ),
             "a loopback has no account API to revoke against"
-        );
-        assert!(
-            matches!(
-                t.blob_init(&[0u8; 16], 1, 1).await,
-                Err(TransportError::Unsupported)
-            ),
-            "an upload id a loopback minted would name a reservation no relay holds"
-        );
-        assert!(
-            matches!(
-                t.blob_put_chunk("upload", 0, &[0u8]).await,
-                Err(TransportError::Unsupported)
-            ),
-            "a chunk a loopback accepted would be a chunk nothing stored"
-        );
-        assert!(
-            matches!(
-                t.blob_finalize("upload", &[0u8; 32], &[[0u8; 32]]).await,
-                Err(TransportError::Unsupported)
-            ),
-            "a commit a loopback confirmed would be a commit no relay made"
-        );
-        assert!(
-            matches!(
-                t.blob_fetch(&[0u8; 16]).await,
-                Err(TransportError::Unsupported)
-            ),
-            "`Ok(None)` here would read as 'the relay does not hold it' about a relay that was never asked"
-        );
-        assert!(
-            matches!(
-                t.blob_fetch_granted(&[0u8; 16], &[1u8; 16]).await,
-                Err(TransportError::Unsupported)
-            ),
-            "a shared blob a loopback said was absent would be one no owner's relay was asked for"
         );
         assert!(
             matches!(
@@ -535,6 +566,70 @@ mod tests {
                 Err(TransportError::Unsupported)
             ),
             "a replacement a loopback confirmed would leave the old recovery code in force"
+        );
+    }
+
+    /// The blob half of the same contract.
+    #[tokio::test]
+    async fn a_frame_only_transport_moves_no_blob() {
+        let mut t = frame_only();
+        assert!(
+            matches!(
+                t.blob_init(&[0u8; 16], 1, 1).await,
+                Err(TransportError::Unsupported)
+            ),
+            "an upload id a loopback minted would name a reservation no relay holds"
+        );
+        assert!(
+            matches!(
+                t.blob_put_chunk("upload", 0, &[0u8]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "a chunk a loopback accepted would be a chunk nothing stored"
+        );
+        assert!(
+            matches!(
+                t.blob_finalize("upload", &[0u8; 32], &[[0u8; 32]]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "a commit a loopback confirmed would be a commit no relay made"
+        );
+        assert!(
+            matches!(
+                t.blob_upload_status("upload").await,
+                Err(TransportError::Unsupported)
+            ),
+            "`Ok(None)` here would drop an upload id some relay may still hold open"
+        );
+        assert!(
+            matches!(
+                t.blob_fetch_chunk(&[0u8; 16], 0, None).await,
+                Err(TransportError::Unsupported)
+            ),
+            "`Absent` here would read as 'the relay does not hold it' about a relay that was never asked"
+        );
+        let removed_by = RemovingOp {
+            stream_id: [0; 16],
+            device_id: [1; 16],
+            seq: 1,
+        };
+        assert!(
+            matches!(
+                t.blob_delete(&[0u8; 16], &removed_by).await,
+                Err(TransportError::Unsupported)
+            ),
+            "`Ok(false)` here would count a blob some relay still holds as erased"
+        );
+        assert!(
+            matches!(
+                t.blob_restore(&[0u8; 16]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "`Ok(false)` here would send a whole file again for want of an answer"
+        );
+        assert!(
+            t.blob_channel(None).is_none(),
+            "a loopback has no second connection to give"
         );
     }
 }

@@ -950,15 +950,26 @@ async fn a_shared_attachments_bytes_are_fetched_through_the_grant_into_the_share
         "nothing is here before the fetch"
     );
 
-    let body: Vec<u8> = owner
-        .sealed_chunks(&att.blob_id, att.chunk_count)
-        .unwrap()
-        .unwrap()
-        .concat();
-    let mut forged = body.clone();
-    *forged.last_mut().unwrap() ^= 1;
-    assert!(!recipient.store_fetched_shared(&wanted[0], &forged).unwrap());
-    assert!(recipient.store_fetched_shared(&wanted[0], &body).unwrap());
+    let mut relay = crate::test_support::BlobRelay::holding(&owner, &wanted[0].blob);
+    let body = relay.blobs.clone();
+    for chunks in relay.blobs.values_mut() {
+        *chunks[0].last_mut().unwrap() ^= 1;
+    }
+    crate::blob_sync::down_pass(&recipient, &mut relay)
+        .await
+        .unwrap();
+    assert_eq!(
+        recipient
+            .shared_attachment_bytes(owner.identity_id(), *s.bytes(), att.id)
+            .unwrap(),
+        None,
+        "a forged chunk is not kept"
+    );
+    recipient.transfers().retry_clear(&att.blob_id);
+    relay.blobs = body;
+    crate::blob_sync::down_pass(&recipient, &mut relay)
+        .await
+        .unwrap();
     assert_eq!(
         recipient
             .shared_attachment_bytes(owner.identity_id(), *s.bytes(), att.id)

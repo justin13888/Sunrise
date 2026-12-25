@@ -13,14 +13,14 @@
 
 use super::http::{
     protocol, retry_after_value, Reply, BLOB_IDLE_TIMEOUT, BODY_IDLE_TIMEOUT, CHUNK_HEAD_TIMEOUT,
-    HEAD_TIMEOUT, MAX_BLOB_BYTES, MAX_EVENT_BYTES,
+    HEAD_TIMEOUT, MAX_CHUNK_BYTES, MAX_EVENT_BYTES,
 };
 use super::SseTransport;
 use crate::transport::TransportError;
 use sunrise_relay_client::api;
 use sunrise_relay_client::bounded::{BodyBound, Bounds, Exchange, Outcome};
 
-/// A document: every reply on these routes but a fetched attachment, and
+/// A document: every reply on these routes but a fetched chunk, and
 /// every refusal on all of them.
 const DOCUMENT: BodyBound = BodyBound {
     cap: MAX_EVENT_BYTES,
@@ -43,17 +43,17 @@ pub(super) const CHUNK_UPLOAD: Bounds = Bounds {
     refusal: DOCUMENT,
 };
 
-/// The bounds on a blob fetch: the one reply on this transport that is content
-/// rather than a document. [`MAX_BLOB_BYTES`] is the relay's own ceiling, and
-/// [`BLOB_IDLE_TIMEOUT`] keeps an ordinary gap in a hundred-megabyte transfer
-/// from being read as a dead peer. They apply to a 2xx and nothing else: the
+/// The bounds on a chunk fetch: the one reply on this transport that is content
+/// rather than a document. [`MAX_CHUNK_BYTES`] is the relay's own ceiling, and
+/// [`BLOB_IDLE_TIMEOUT`] keeps an ordinary gap in a transfer from being read
+/// as a dead peer. They apply to a 2xx and nothing else: the
 /// `404` the fetch handles and whatever `refuse` parses are problem
 /// documents, read under the document bounds, so a relay cannot answer a
 /// fetch `404` with a hundred megabytes.
 pub(super) const BLOB_FETCH: Bounds = Bounds {
     head: HEAD_TIMEOUT,
     success: BodyBound {
-        cap: MAX_BLOB_BYTES,
+        cap: MAX_CHUNK_BYTES,
         idle: BLOB_IDLE_TIMEOUT,
     },
     refusal: DOCUMENT,

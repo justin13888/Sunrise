@@ -25,7 +25,7 @@ use super::{
     server_date, AckPayload, BacklogPayload, CaughtUpPayload, ClosePayload, CursorEntry,
     ErrorPayload, HelloAck, MsgKind, OpBatchPayload, RefreshTokenAckPayload, RefreshTokenPayload,
     Reply, SseTransport, SubscribePayload, BLOB_IDLE_TIMEOUT, BODY_IDLE_TIMEOUT,
-    CHUNK_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_BLOB_BYTES, MAX_EVENT_BYTES,
+    CHUNK_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_CHUNK_BYTES, MAX_EVENT_BYTES,
 };
 use crate::signer::DeviceSigner;
 use crate::transport::{Transport, TransportError};

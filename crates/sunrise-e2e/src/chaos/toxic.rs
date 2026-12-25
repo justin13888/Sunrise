@@ -57,8 +57,8 @@ use rand::RngExt;
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use sunrise_sync::transport::{
-    BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RevokeOutcome, SnapshotPin, Transport, TransportError,
+    BlobChunk, BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
+    RemovingOp, RevokeOutcome, SnapshotPin, Transport, TransportError,
 };
 use sunrise_wire_protocol::{decode_frame, MsgKind};
 
@@ -69,6 +69,7 @@ use sunrise_wire_protocol::{decode_frame, MsgKind};
 // these two symbols on this path.
 pub use sunrise_test_seed::{seed_from_env, DEFAULT_FUZZ_SEED};
 
+mod channel;
 mod handle;
 
 pub use handle::FaultHandle;
@@ -394,9 +395,45 @@ impl<T: Transport> Transport for Toxic<T> {
             .await
     }
 
-    async fn blob_fetch(&mut self, blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
+    async fn blob_upload_status(
+        &mut self,
+        upload_id: &str,
+    ) -> Result<Option<Vec<u32>>, TransportError> {
         self.refuse_if_partitioned()?;
-        self.inner.blob_fetch(blob_id).await
+        self.inner.blob_upload_status(upload_id).await
+    }
+
+    async fn blob_fetch_chunk(
+        &mut self,
+        blob_id: &[u8; 16],
+        chunk_idx: u32,
+        grant: Option<&[u8; 16]>,
+    ) -> Result<BlobChunk, TransportError> {
+        self.refuse_if_partitioned()?;
+        self.inner.blob_fetch_chunk(blob_id, chunk_idx, grant).await
+    }
+
+    async fn blob_delete(
+        &mut self,
+        blob_id: &[u8; 16],
+        removed_by: &RemovingOp,
+    ) -> Result<bool, TransportError> {
+        self.refuse_if_partitioned()?;
+        self.inner.blob_delete(blob_id, removed_by).await
+    }
+
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+        self.refuse_if_partitioned()?;
+        self.inner.blob_restore(blob_id).await
+    }
+
+    /// Partitioned with this one, and otherwise clean: the frame faults are
+    /// drawn per frame, and a blob channel carries none.
+    fn blob_channel(&self, bearer: Option<&str>) -> Option<Box<dyn Transport>> {
+        Some(Box::new(channel::ToxicChannel {
+            inner: self.inner.blob_channel(bearer)?,
+            faults: self.faults.clone(),
+        }))
     }
 
     async fn snapshot_latest(

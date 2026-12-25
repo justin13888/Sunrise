@@ -2,26 +2,27 @@
 //!
 //! An attachment op of the owner's lands in the share's replica like any
 //! other, and names a blob on the owner's relay account. The sync driver
-//! fetches its bytes with `GET /api/v1/blobs/{blob_id}?grant=`, under the
+//! fetches its bytes a chunk at a time, under the
 //! share's relay grant, on the policy the account's own attachments are
 //! fetched on: thumbnails, then originals under the auto-fetch threshold
 //! ([`crate::blob_sync::fetch_candidates`]).
 //!
-//! What arrives is checked to be the attachment's, every chunk opened under
-//! its key and the whole held to its content hash, before it is written, and
-//! it is written in a blob store of the share's own,
+//! What arrives is checked as the account's own is
+//! ([`crate::blob_transfer::download`]), and written in a blob store of the
+//! share's own,
 //! `shared/<granter_identity_id>-<stream_id>/blobs/` beside the replica,
 //! never the account's: an owner that names one of the account's own blob
-//! ids writes nothing over it. The store is not indexed in the account's
-//! `blob_cache` and is not evicted; it goes with the share
-//! (`Core::drop_held_share`).
+//! ids writes nothing over it. What the store holds is indexed in the
+//! `blob_cache` of the share's replica, never the account's, and is not
+//! evicted; it goes with the share (`Core::drop_held_share`).
 
 use super::{held_shares, load_reader, newest_relay_grant, ShareKey};
-use crate::blob_cache::BlobRef;
-use crate::blob_sync::{fetch_candidates, missing_from, open_checked, store_checked};
+use crate::blob_cache::{upsert_cached, BlobRef};
+use crate::blob_sync::{blob_to_fetch, blobs_wanted};
 use crate::bytes::hex_bytes;
 use crate::core::{Core, CoreError};
 use crate::engine::read_attachment;
+use sunrise_crypto::blob_chunk::{open_chunk, ContentHasher};
 use sunrise_id::EntityRef;
 use sunrise_storage::BlobStore;
 
@@ -45,14 +46,13 @@ impl Core {
             .join(format!("{}-{}", hex_bytes(&key.0), hex_bytes(&key.1)))
     }
 
-    fn shared_blob_store(&self, key: ShareKey) -> Result<BlobStore, CoreError> {
+    pub(crate) fn shared_blob_store(&self, key: ShareKey) -> Result<BlobStore, CoreError> {
         BlobStore::new(&self.shared_blob_dir(key)).map_err(CoreError::from)
     }
 
     /// The blobs of the attachments every readable share's replica holds and
     /// its blob store does not, which this device fetches unasked, at most
-    /// `limit` of them: the shared half of
-    /// [`Core::attachments_awaiting_bytes`]'s queue.
+    /// `limit` of them, leaving out those waiting to be asked for again.
     ///
     /// A share is left out where nothing it named could be read: expired, its
     /// grant ended, its granter's key not kept, or no replica yet.
@@ -81,37 +81,40 @@ impl Core {
             let Some(grant) = newest_relay_grant(&db, key)? else {
                 continue;
             };
-            let candidates = {
-                let mut replicas = self.shared_replicas.lock();
-                let replica = self.share_replica(&db, &mut replicas, key)?;
-                fetch_candidates(replica.conn(), policy)?
-            };
             let store = self.shared_blob_store(key)?;
-            out.extend(
-                missing_from(&store, candidates, limit - out.len())?
-                    .into_iter()
-                    .map(|blob| SharedBlob {
+            let mut replicas = self.shared_replicas.lock();
+            let replica = self.share_replica(&db, &mut replicas, key)?;
+            for wanted in blobs_wanted(replica.conn(), policy)? {
+                if out.len() >= limit {
+                    break;
+                }
+                let Some(blob) = blob_to_fetch(replica.conn(), &store, &wanted, now_ms)? else {
+                    continue;
+                };
+                if self.transfers().retry_due(&blob.blob_id, now_ms) {
+                    out.push(SharedBlob {
                         share: key,
                         grant,
                         blob,
-                    }),
-            );
+                    });
+                }
+            }
         }
         Ok(out)
     }
 
-    /// Store `body`, fetched for `blob` through its share's grant, in the
-    /// share's blob store, once it is checked to be the attachment's. Returns
-    /// whether it was.
+    /// Index `shared` in its share's replica: all of it is in the share's
+    /// blob store.
     ///
     /// # Errors
-    /// Blob store failures.
-    pub(crate) fn store_fetched_shared(
-        &self,
-        blob: &SharedBlob,
-        body: &[u8],
-    ) -> Result<bool, CoreError> {
-        store_checked(&self.shared_blob_store(blob.share)?, &blob.blob, body)
+    /// Storage failures.
+    pub(crate) fn note_shared_blob_cached(&self, shared: &SharedBlob) -> Result<(), CoreError> {
+        let now_ms = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
+        let db = self.db.lock();
+        let mut replicas = self.shared_replicas.lock();
+        let replica = self.share_replica(&db, &mut replicas, shared.share)?;
+        upsert_cached(replica.conn(), &shared.blob, now_ms, true)?;
+        Ok(())
     }
 
     /// The bytes of `attachment`, an attachment of the owner's Stream
@@ -146,17 +149,27 @@ impl Core {
         };
         let blob = BlobRef::original(&att);
         let store = self.shared_blob_store(key)?;
-        let mut sealed = Vec::with_capacity(blob.chunk_count as usize);
+        let mut content = ContentHasher::new();
+        let mut out = Vec::new();
         for idx in 0..blob.chunk_count {
-            match store
+            let sealed = store
                 .get_chunk(&blob.blob_id, idx)
-                .map_err(CoreError::from)?
-            {
-                Some(chunk) => sealed.push(chunk),
-                None => return Ok(None),
-            }
+                .map_err(CoreError::from)?;
+            let Some(plain) = sealed.and_then(|sealed| {
+                open_chunk(
+                    &blob.blob_key,
+                    &blob.blob_id,
+                    idx,
+                    blob.chunk_count,
+                    &sealed,
+                )
+                .ok()
+            }) else {
+                return Ok(None);
+            };
+            content.update(&plain);
+            out.extend_from_slice(&plain);
         }
-        let pieces: Vec<&[u8]> = sealed.iter().map(Vec::as_slice).collect();
-        Ok(open_checked(&blob, &pieces))
+        Ok(content.verify(&blob.content_hash).is_ok().then_some(out))
     }
 }

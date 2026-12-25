@@ -31,6 +31,7 @@ use std::collections::HashSet;
 use sunrise_error::ErrorCode;
 use sunrise_sync::{SyncState, Transport, TransportError};
 
+use crate::blob_transfer::read_record;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError};
 use crate::engine::{EngineError, SnapshotApplied};
@@ -178,7 +179,7 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
         Err(TransportError::Unsupported) => return Recovery::Failed("unsupported"),
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match transport.blob_fetch(&pin.blob_id).await {
+    let record = match read_record(transport, &pin.blob_id, None).await {
         Ok(Some(bytes)) => bytes,
         // Replaced by a newer pin between the two reads; the next gap asks
         // again and finds that one.
@@ -237,7 +238,7 @@ pub(crate) async fn recover_shared<T: Transport + ?Sized>(
         Err(e) if is_grant_refusal(&e) => return Recovery::Failed("grant_revoked"),
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match transport.blob_fetch_granted(&pin.blob_id, &grant).await {
+    let record = match read_record(transport, &pin.blob_id, Some(&grant)).await {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Recovery::Deferred("not_on_relay"),
         Err(TransportError::Unsupported) => return Recovery::Failed("unsupported"),

@@ -26,6 +26,7 @@ mod session;
 mod session_end;
 mod shared_streams;
 mod snapshot_recovery;
+mod transfers;
 
 use super::{
     mark_renewals_current, note_marked_at_connect, run, BoxTransport, ClosePayload, ConnectFuture,
@@ -156,11 +157,20 @@ impl Transport for ChannelTransport {
             size_bytes: r.len() as u64,
         }))
     }
-    async fn blob_fetch(&mut self, _blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
+    async fn blob_fetch_chunk(
+        &mut self,
+        _blob_id: &[u8; 16],
+        chunk_idx: u32,
+        _grant: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::BlobChunk, TransportError> {
         if !self.serves_snapshots {
             return Err(TransportError::Unsupported);
         }
-        Ok(self.pinned.clone())
+        Ok(match &self.pinned {
+            None => sunrise_sync::BlobChunk::Absent,
+            Some(record) if chunk_idx == 0 => sunrise_sync::BlobChunk::Bytes(record.clone()),
+            Some(_) => sunrise_sync::BlobChunk::PastEnd,
+        })
     }
     async fn send_frame(&mut self, frame: Vec<u8>) -> Result<(), TransportError> {
         let is_batch = !self.batch_send_hold.is_zero()

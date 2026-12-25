@@ -245,6 +245,48 @@ pub fn content_hash(plaintext: &[u8]) -> [u8; 32] {
     *blake3::hash(plaintext).as_bytes()
 }
 
+/// [`content_hash`] for a reader that holds one chunk's plaintext at a time.
+#[derive(Debug, Clone)]
+pub struct ContentHasher(blake3::Hasher);
+
+impl ContentHasher {
+    /// A hasher with nothing absorbed.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(blake3::Hasher::new())
+    }
+
+    /// Absorb the next chunk's plaintext, in chunk order.
+    pub fn update(&mut self, plaintext: &[u8]) {
+        self.0.update(plaintext);
+    }
+
+    /// The `content_hash` of everything absorbed.
+    #[must_use]
+    pub fn finish(&self) -> [u8; 32] {
+        *self.0.finalize().as_bytes()
+    }
+
+    /// [`verify_content`] for everything absorbed.
+    ///
+    /// # Errors
+    /// [`BlobChunkError::ContentHashMismatch`].
+    pub fn verify(&self, claimed: &[u8; 32]) -> Result<(), BlobChunkError> {
+        use subtle::ConstantTimeEq;
+        if self.finish().ct_eq(claimed).into() {
+            Ok(())
+        } else {
+            Err(BlobChunkError::ContentHashMismatch)
+        }
+    }
+}
+
+impl Default for ContentHasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Check a reassembled attachment against the hash its metadata claims.
 ///
 /// # Errors

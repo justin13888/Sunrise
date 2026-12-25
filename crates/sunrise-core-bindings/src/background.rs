@@ -120,7 +120,8 @@ impl SunriseCore {
     ///
     /// Then every session dialled before the call is ended, and this waits for
     /// a session dialled after it to report `Live` with an empty outbox: every
-    /// subscribed stream caught up, and every local op acked. A session from
+    /// subscribed stream caught up, and every local op acked. What is left of
+    /// the budget goes to attachments still on their way. A session from
     /// before the app was suspended does not count, however live it looks.
     ///
     /// Bounded by `budget_ms`, and idempotent: a second call with nothing new

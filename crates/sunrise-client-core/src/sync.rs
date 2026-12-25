@@ -52,8 +52,8 @@ use sunrise_core::{
     TransportFactory,
 };
 use sunrise_sync::{
-    BlobCommit, DeviceSigner, ReinstateOutcome, RevokeOutcome, SseTransport, SyncState, Transport,
-    TransportError,
+    BlobChunk, BlobCommit, DeviceSigner, ReinstateOutcome, RemovingOp, RevokeOutcome, SseTransport,
+    SyncState, Transport, TransportError,
 };
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::watch;
@@ -215,16 +215,37 @@ impl Transport for KickableTransport {
             .await
     }
 
-    async fn blob_fetch(&mut self, blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
-        self.inner.blob_fetch(blob_id).await
+    async fn blob_upload_status(
+        &mut self,
+        upload_id: &str,
+    ) -> Result<Option<Vec<u32>>, TransportError> {
+        self.inner.blob_upload_status(upload_id).await
     }
 
-    async fn blob_fetch_granted(
+    async fn blob_fetch_chunk(
         &mut self,
         blob_id: &[u8; 16],
-        grant: &[u8; 16],
-    ) -> Result<Option<Vec<u8>>, TransportError> {
-        self.inner.blob_fetch_granted(blob_id, grant).await
+        chunk_idx: u32,
+        grant: Option<&[u8; 16]>,
+    ) -> Result<BlobChunk, TransportError> {
+        self.inner.blob_fetch_chunk(blob_id, chunk_idx, grant).await
+    }
+
+    async fn blob_delete(
+        &mut self,
+        blob_id: &[u8; 16],
+        removed_by: &RemovingOp,
+    ) -> Result<bool, TransportError> {
+        self.inner.blob_delete(blob_id, removed_by).await
+    }
+
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+        self.inner.blob_restore(blob_id).await
+    }
+
+    /// Unwrapped: a kick ends the session, and the transfers with it.
+    fn blob_channel(&self, bearer: Option<&str>) -> Option<BoxTransport> {
+        self.inner.blob_channel(bearer)
     }
 
     async fn snapshot_latest_granted(
@@ -448,7 +469,8 @@ pub const fn ends_the_wait(state: SyncState) -> bool {
 /// `start` starts the driver if nothing has and hands it the current bearer;
 /// it must dial through `link`. Then every session dialled before the call is
 /// ended, and this waits for a session dialled after it to report `Live` with
-/// an empty outbox. Bounded by `budget_ms`, and idempotent: a second call with
+/// an empty outbox, and spends what is left of the budget on the attachments
+/// still on their way. Bounded by `budget_ms`, and idempotent: a second call with
 /// nothing new on either side completes with `changes == 0`. The driver keeps
 /// running when this returns.
 ///
@@ -472,9 +494,8 @@ pub async fn sync_once<E: From<SyncStatusError>>(
     let mut updates = core.sync_status();
     let dialled_before = link.dialled();
 
-    let completed = if cancel.is_cancelled() {
-        false
-    } else {
+    let mut completed = false;
+    if !cancel.is_cancelled() {
         start()?;
         // Nothing dialled yet means no session from before this call exists:
         // the driver `start` may just have started is dialling the fresh one,
@@ -495,7 +516,15 @@ pub async fn sync_once<E: From<SyncStatusError>>(
                 let fresh = link.dialled() > dialled_before;
                 let status = sync_status_now(core).await?;
                 if let Some(done) = settled(&status, fresh) {
-                    return Ok::<bool, SyncStatusError>(done);
+                    completed = done;
+                    if done {
+                        // The rest of the budget is the attachments', which
+                        // move beside the session. Running out of it with a
+                        // file half sent is no failure: the next call goes on
+                        // from there.
+                        core.attachment_transfers_settled().await;
+                    }
+                    return Ok::<(), SyncStatusError>(());
                 }
                 tokio::select! {
                     _ = updates.recv() => {}
@@ -505,12 +534,12 @@ pub async fn sync_once<E: From<SyncStatusError>>(
         };
         tokio::select! {
             biased;
-            () = cancel.cancelled() => false,
+            () = cancel.cancelled() => {}
             done = tokio::time::timeout(Duration::from_millis(budget_ms), wait) => {
-                done.unwrap_or(Ok(false))?
+                done.unwrap_or(Ok(()))?;
             }
         }
-    };
+    }
 
     let mut changed = 0u64;
     loop {

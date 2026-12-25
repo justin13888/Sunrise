@@ -199,6 +199,30 @@ pub(super) const ROWS: &[SeedRow] = &[
             ("docs", I(1)),
         ],
     },
+    // A file an attach was writing when the process ended, and one whose
+    // attachment was removed (0064).
+    SeedRow {
+        table: "blob_staging",
+        values: &[
+            ("blob_id", B(b"\x37staged-blob-id-")),
+            ("created_at_ms", I(290)),
+        ],
+    },
+    SeedRow {
+        table: "blob_removals",
+        values: &[
+            ("blob_id", B(b"\x38remove-blob-id-")),
+            ("attachment_id", B(&BLOB_ID)),
+            ("relay_id", B(&BLOB_ID)),
+            ("stream_id", B(&STREAM_ALPHA)),
+            ("device_id", B(&DEVICE_LAPTOP)),
+            ("seq", I(291)),
+            ("removed_at_ms", I(292)),
+            ("relay_deleted_at_ms", I(293)),
+            ("erased_at_ms", I(294)),
+            ("lost_at_ms", I(295)),
+        ],
+    },
     // How they were built, mid-way through a re-index.
     SeedRow {
         table: "search_meta",

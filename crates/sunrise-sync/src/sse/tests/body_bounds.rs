@@ -149,9 +149,8 @@ const TEST_IDLE: std::time::Duration = std::time::Duration::from_millis(300);
 ///
 /// A deadline wrapped around the whole read instead of around each frame
 /// passes every other SSE case and refuses this one — and with it
-/// any attachment large enough to take longer than [`BODY_IDLE_TIMEOUT`] to
-/// arrive, which on the blob route is most of them: [`MAX_BLOB_BYTES`] is a
-/// hundred megabytes and the relay serves it one chunk per poll. That is
+/// any chunk that takes longer than [`BODY_IDLE_TIMEOUT`] to arrive, which on
+/// a slow link is most of them: [`MAX_CHUNK_BYTES`] is a mebibyte. That is
 /// why the bound is idle rather than total, and this is the case that says
 /// so.
 #[tokio::test(start_paused = true)]
@@ -230,16 +229,15 @@ async fn a_body_that_stops_arriving_is_cut_off_at_the_idle_deadline() {
 /// The two deadlines are asserted together, and their *inequality* with
 /// them, because what this pair pins is not either value alone: it is that
 /// one value does not serve both kinds of body. [`BODY_IDLE_TIMEOUT`]
-/// applied to a fetched attachment is a minimum inter-frame arrival rate on
-/// a hundred megabytes, and [`BLOB_IDLE_TIMEOUT`] applied to the handshake
-/// would slacken the one route with nothing above it. Both bodies reach the
+/// applied to a fetched chunk is a minimum inter-frame arrival rate, and
+/// [`BLOB_IDLE_TIMEOUT`] applied to the handshake would slacken the one route with nothing above it. Both bodies reach the
 /// blob route, so the split there is by status rather than by route.
 ///
-/// [`MAX_BLOB_BYTES`] is the relay's own ceiling
-/// (`crates/sunrise-server/src/api/blobs/mod.rs#MAX_BLOB_BYTES`) restated on the side that
-/// allocates it. Lowering it would refuse attachments the relay accepted,
+/// [`MAX_CHUNK_BYTES`] is the relay's own ceiling
+/// (`crates/sunrise-server/src/api/blobs/mod.rs#MAX_CHUNK_BYTES`) restated on the side that
+/// allocates it. Lowering it would refuse chunks the relay accepted,
 /// which is a failure no caller could diagnose from here. It bounds a
-/// fetched attachment and nothing else; a refused fetch is capped by
+/// fetched chunk and nothing else; a refused fetch is capped by
 /// [`MAX_EVENT_BYTES`], which `the_frame_cap_is_the_documented_eight_mebibytes`
 /// pins.
 #[test]
@@ -250,7 +248,7 @@ fn the_body_bounds_are_the_numbers_they_are_documented_as() {
         super::BLOB_IDLE_TIMEOUT > super::BODY_IDLE_TIMEOUT,
         "the route that carries content waits longer than the routes that carry documents"
     );
-    assert_eq!(super::MAX_BLOB_BYTES, 100 * 1000 * 1000);
+    assert_eq!(super::MAX_CHUNK_BYTES, 1024 * 1024);
 }
 
 /// The head bounds are pinned for the reason the body bounds are: every

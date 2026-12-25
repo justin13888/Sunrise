@@ -2,6 +2,7 @@
 //! fetch, their caps and deadlines, and their refusals.
 
 use super::*;
+use crate::transport::{BlobChunk, RemovingOp};
 
 /// The blob surface is bounded too — and by a deadline of its own.
 ///
@@ -39,7 +40,7 @@ async fn a_stalled_blob_fetch_is_reported_rather_than_parking_the_caller() {
     let started = tokio::time::Instant::now();
     let err = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        t.blob_fetch(&[0x22; 16]),
+        t.blob_fetch_chunk(&[0x22; 16], 0, None),
     )
     .await
     .expect("the read is bounded by the client, not by this harness")
@@ -59,71 +60,45 @@ async fn a_stalled_blob_fetch_is_reported_rather_than_parking_the_caller() {
     // and the harness timeout bounds the wait.
     assert!(
         elapsed >= std::time::Duration::from_secs(11),
-        "it waited an attachment's worth of patience, not a document's: two seconds \
-             here is a minimum inter-frame arrival rate on a hundred megabytes, and with \
-             no `Range` header and ten attempts it is an attachment that never arrives: \
+        "it waited an attachment's worth of patience, not a document's: \
              {elapsed:?}"
     );
 }
 
-/// An attachment larger than the *event* cap is still delivered.
-///
-/// The blob route's cap is the one argument in this module that cannot be
-/// reached from its refusing side: [`super::MAX_BLOB_BYTES`] is a hundred
-/// megabytes, and scripting that over loopback to watch it be refused would
-/// cost more than the boundary is worth. So it is pinned from the other
-/// side, which is the side that matters anyway — sizing this route by
-/// [`super::MAX_EVENT_BYTES`] would refuse every attachment over eight
-/// mebibytes, and the relay commits them up to a hundred megabytes
-/// (`crates/sunrise-server/src/api/blobs/mod.rs#MAX_BLOB_BYTES`). A byte past the event cap
-/// is enough to tell the two constants apart, and it is the cheapest body
-/// that can.
-///
-/// The ciphertext is opaque by construction here: what is asserted is that
-/// every byte the relay sent came back, which is what a content hash
-/// downstream depends on.
+/// A chunk past the relay's own chunk ceiling is refused rather than held, and
+/// one exactly at it is delivered whole: the bound that keeps a download's
+/// memory at a chunk whatever the relay sends.
 #[tokio::test]
-async fn an_attachment_larger_than_the_event_cap_is_still_fetched_whole() {
-    let ciphertext = vec![0xA5u8; FRAME_CAP + 1];
-    let relay = relay::start(vec![relay::Canned::bytes(200, &ciphertext)]).await;
+async fn a_chunk_is_read_up_to_the_relays_ceiling_and_no_further() {
+    let whole = vec![0xA5u8; super::MAX_CHUNK_BYTES];
+    let over = vec![0xA5u8; super::MAX_CHUNK_BYTES + 1];
+    let relay = relay::start(vec![
+        relay::Canned::bytes(200, &whole),
+        relay::Canned::bytes(200, &over),
+    ])
+    .await;
     let mut t = dial(&relay);
 
-    let fetched = tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        t.blob_fetch(&[0x33; 16]),
-    )
-    .await
-    .expect("a bounded read returns")
-    .expect("the relay served the blob")
-    .expect("and it is there");
-
     assert_eq!(
-        fetched.len(),
-        FRAME_CAP + 1,
-        "the blob route is not bounded by the event cap"
+        t.blob_fetch_chunk(&[0x33; 16], 0, None)
+            .await
+            .expect("served"),
+        BlobChunk::Bytes(whole)
     );
-    assert!(
-        fetched.iter().all(|b| *b == 0xA5),
-        "and every byte of it came back unaltered"
-    );
+    let err = t
+        .blob_fetch_chunk(&[0x33; 16], 1, None)
+        .await
+        .expect_err("larger than any chunk the relay stores");
+    assert!(matches!(err, TransportError::Unavailable(_)), "{err}");
 }
 
 /// A refused blob fetch is a document, and is capped like one.
 ///
 /// The bounded read has the status in hand before it reads a byte, and the
 /// bounds the route states describe the reply that route asked for. A
-/// `404` is not that reply. Reading it under the fetch's own bounds let a
+/// `404` is not that reply. Reading it with no bound of its own would let a
 /// relay answer "no such blob" with a hundred megabytes and have this
-/// client hold all of it — [`super::SseTransport::blob_fetch`] would then
-/// return `Ok(None)`, "not here, try later", having allocated a hundred
-/// megabytes to be told so.
-///
-/// A body one byte past [`super::MAX_EVENT_BYTES`] is what tells the two
-/// caps apart here, the same byte and the same reasoning as the upload
-/// route's ack: under the blob cap it is read whole and the fetch answers
-/// `Ok(None)`; under the event cap the read is abandoned and the fetch
-/// reports it. This is the upload route's defect of the round before, one
-/// status along on the download route rather than one caller along.
+/// client hold all of it, only to be told "not here, try later".
 #[tokio::test]
 async fn a_refused_blob_fetch_is_capped_as_a_document_not_as_an_attachment() {
     let oversized = format!(
@@ -134,16 +109,12 @@ async fn a_refused_blob_fetch_is_capped_as_a_document_not_as_an_attachment() {
         oversized.len() > FRAME_CAP,
         "the refusal is past the event cap"
     );
-    assert!(
-        oversized.len() < super::MAX_BLOB_BYTES,
-        "and far under the blob cap, so a fetch reading it as content reads it whole"
-    );
     let relay = relay::start(vec![relay::Canned::json(404, &oversized)]).await;
     let mut t = dial(&relay);
 
     let err = tokio::time::timeout(
         std::time::Duration::from_secs(30),
-        t.blob_fetch(&[0x44; 16]),
+        t.blob_fetch_chunk(&[0x44; 16], 0, None),
     )
     .await
     .expect("a capped read returns")
@@ -160,11 +131,7 @@ async fn a_refused_blob_fetch_is_capped_as_a_document_not_as_an_attachment() {
 ///
 /// The deadline half of the same split, and the cheaper half to watch: the
 /// document bound expires in two seconds where the attachment bound would
-/// hold this caller for fifteen. That difference is not one wait.
-/// `MAX_FETCHES_PER_DRAIN` is four and a drain's fetches run one after
-/// another, and the drain is awaited inline in the sync driver's session
-/// pump — so four stalled refusals are the difference between eight seconds
-/// and a minute of a session that is reading nothing.
+/// hold this caller for fifteen, and every transfer queued behind it.
 ///
 /// The relay answers `503` rather than `404` so the refusal reaches
 /// `refuse` rather than the deliberate-`404` arm above it; what is under
@@ -181,7 +148,7 @@ async fn a_stalled_blob_refusal_is_cut_off_on_the_document_deadline() {
     let started = tokio::time::Instant::now();
     let err = tokio::time::timeout(
         std::time::Duration::from_secs(30),
-        t.blob_fetch(&[0x55; 16]),
+        t.blob_fetch_chunk(&[0x55; 16], 0, None),
     )
     .await
     .expect("the read is bounded by the client, not by this harness")
@@ -197,8 +164,7 @@ async fn a_stalled_blob_refusal_is_cut_off_on_the_document_deadline() {
     // and the harness timeout bounds the wait.
     assert!(
         elapsed >= std::time::Duration::from_millis(1_500),
-        "and it came back on that deadline and not before it, which is what decides \
-             what a drain of four of these costs the session pump: {elapsed:?}"
+        "and it came back on that deadline and not before it: {elapsed:?}"
     );
 }
 
@@ -414,14 +380,17 @@ async fn a_commit_with_fields_missing_or_out_of_range_is_a_protocol_error() {
     );
 }
 
-/// A fetch returns the ciphertext, and the relay's single 404 — "no such
-/// blob", "not yours" and "not finished yet" answered alike, so the route
-/// is not an oracle for whether another account holds a ciphertext — is
-/// "not here, try later" rather than a failure.
+/// A chunk read returns the ciphertext, and tells the relay's two `404`s
+/// apart: past the end of a blob that is there, and no such blob. A `404` with
+/// neither code — a proxy, or a relay with no such route — is a failure, since
+/// read as "not here" it would count a fetch against a blob nobody was asked
+/// about.
 #[tokio::test]
-async fn a_blob_fetch_separates_the_bytes_from_the_deliberate_404() {
+async fn a_chunk_read_separates_the_bytes_the_end_and_the_absent() {
     let relay = relay::start(vec![
         relay::Canned::bytes(200, b"sealed"),
+        relay::Canned::json(404, r#"{"code":"BLOB_CHUNK_MISSING"}"#),
+        relay::Canned::json(404, r#"{"code":"BLOB_NOT_FOUND"}"#),
         relay::Canned::empty(404),
         relay::Canned::json(503, r#"{"code":"RELAY_STORAGE_UNAVAILABLE"}"#),
     ])
@@ -430,16 +399,22 @@ async fn a_blob_fetch_separates_the_bytes_from_the_deliberate_404() {
     let blob = [0x0fu8; 16];
 
     assert_eq!(
-        t.blob_fetch(&blob).await.expect("the bytes"),
-        Some(b"sealed".to_vec())
+        t.blob_fetch_chunk(&blob, 7, None).await.expect("the bytes"),
+        BlobChunk::Bytes(b"sealed".to_vec())
     );
     assert_eq!(
-        t.blob_fetch(&blob).await.expect("not an error"),
-        None,
-        "the deliberate 404 is not here, try later"
+        t.blob_fetch_chunk(&blob, 8, None).await.expect("an answer"),
+        BlobChunk::PastEnd
     );
+    assert_eq!(
+        t.blob_fetch_chunk(&blob, 0, None).await.expect("an answer"),
+        BlobChunk::Absent
+    );
+    t.blob_fetch_chunk(&blob, 0, None)
+        .await
+        .expect_err("a 404 nobody signed with a code says nothing of the blob");
     let err = t
-        .blob_fetch(&blob)
+        .blob_fetch_chunk(&blob, 0, None)
         .await
         .expect_err("an outage is not a 404");
     assert_eq!(code_of(&err), "RELAY_STORAGE_UNAVAILABLE");
@@ -448,7 +423,7 @@ async fn a_blob_fetch_separates_the_bytes_from_the_deliberate_404() {
     assert_eq!(seen[0].method, "GET");
     assert_eq!(
         seen[0].path,
-        format!("/api/v1/blobs/blb_{}", "0f".repeat(16))
+        format!("/api/v1/blobs/blb_{}/chunks/7", "0f".repeat(16))
     );
     assert!(seen[0].body.is_empty(), "a bodiless GET sends no body");
     assert_eq!(
@@ -456,6 +431,97 @@ async fn a_blob_fetch_separates_the_bytes_from_the_deliberate_404() {
         None,
         "and advertises no media type it is not sending"
     );
+    assert_byte_binding(&seen[0]);
+}
+
+/// What a resumed upload asks first: the chunks held, or that the upload is no
+/// longer open.
+#[tokio::test]
+async fn an_upload_status_is_the_chunks_held_or_a_spent_upload() {
+    let relay = relay::start(vec![
+        relay::Canned::json(200, r#"{"held_chunks":[0,2]}"#),
+        relay::Canned::json(404, r#"{"code":"SYNC_OP_INVALID"}"#),
+        relay::Canned::empty(404),
+    ])
+    .await;
+    let mut t = dial(&relay);
+    assert_eq!(
+        t.blob_upload_status("up-1").await.expect("an answer"),
+        Some(vec![0, 2])
+    );
+    assert_eq!(t.blob_upload_status("up-1").await.expect("an answer"), None);
+    t.blob_upload_status("up-1")
+        .await
+        .expect_err("a relay with no such route has not said the upload is spent");
+    assert_eq!(relay.seen()[0].path, "/api/v1/blobs/uploads/up-1");
+    assert_byte_binding(&relay.seen()[0]);
+}
+
+/// A deletion names the op that removed the blob, and it and a restore both
+/// say whether the relay held one.
+#[tokio::test]
+async fn a_blob_is_deleted_and_restored_by_name() {
+    let gone = relay::Canned::json(404, r#"{"code":"BLOB_NOT_FOUND"}"#);
+    let relay = relay::start(vec![
+        relay::Canned::json(202, r#"{"collect_after_ms":9}"#),
+        gone.clone(),
+        relay::Canned::empty(204),
+        gone,
+        relay::Canned::empty(404),
+    ])
+    .await;
+    let mut t = dial(&relay);
+    let blob = [0x0fu8; 16];
+    let op = RemovingOp {
+        stream_id: [0x5a; 16],
+        device_id: [0xd1; 16],
+        seq: 42,
+    };
+    assert!(t.blob_delete(&blob, &op).await.expect("tombstoned"));
+    assert!(!t.blob_delete(&blob, &op).await.expect("already gone"));
+    assert!(t.blob_restore(&blob).await.expect("restored"));
+    assert!(!t.blob_restore(&blob).await.expect("collected"));
+    t.blob_restore(&blob)
+        .await
+        .expect_err("a relay with no such route has not said the blob is gone");
+
+    let seen = relay.seen();
+    assert_eq!(seen[0].method, "DELETE");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&seen[0].body).expect("JSON"),
+        serde_json::json!({
+            "stream_id": "5a".repeat(16),
+            "device_id": "d1".repeat(16),
+            "seq": 42,
+        })
+    );
+    assert_json_binding(&seen[0]);
+    assert_eq!(seen[2].method, "POST");
+    assert_eq!(
+        seen[2].path,
+        format!("/api/v1/blobs/blb_{}/restore", "0f".repeat(16))
+    );
+    assert_byte_binding(&seen[2]);
+}
+
+/// The second transport asks the same relay as the same device, with the
+/// bearer it was handed, or its parent's when handed none.
+#[tokio::test]
+async fn a_blob_channel_carries_the_binding_and_the_newest_bearer() {
+    let relay = relay::start(vec![relay::Canned::bytes(200, b"x"); 2]).await;
+    let parent = SseTransport::connect_with_bearer(&relay.base, Some("dialled"))
+        .with_device_signer(signer(NOW_MS));
+    for bearer in [Some("renewed"), None] {
+        parent
+            .blob_channel(bearer)
+            .expect("a second connection")
+            .blob_fetch_chunk(&[1; 16], 0, None)
+            .await
+            .expect("served");
+    }
+    let seen = relay.seen();
+    assert_eq!(seen[0].header("authorization"), Some("Bearer renewed"));
+    assert_eq!(seen[1].header("authorization"), Some("Bearer dialled"));
     assert_byte_binding(&seen[0]);
 }
 

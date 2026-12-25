@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use sunrise_core::{BoxTransport, CredentialRead, TransportFactory};
 use sunrise_server::{ServerConfig, ServerState};
 use sunrise_sync::transport::{
-    BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RevokeOutcome, SnapshotPin, Transport, TransportError,
+    BlobChunk, BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
+    RemovingOp, RevokeOutcome, SnapshotPin, Transport, TransportError,
 };
 use sunrise_sync::{DeviceSigner, SseTransport};
 use tokio::task::JoinHandle;
@@ -194,7 +194,7 @@ pub fn refusing_upload_ws_factory(
         let url = url.clone();
         let log = shared.clone();
         Box::pin(async move {
-            let inner = SseTransport::connect_with_bearer(&url, read.bearer());
+            let inner = Box::new(SseTransport::connect_with_bearer(&url, read.bearer()));
             Ok(Box::new(RefusesFirstUpload { inner, log }) as BoxTransport)
         }) as sunrise_core::ConnectFuture
     });
@@ -242,7 +242,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// An [`SseTransport`] that spoils the first upload id it is handed for an
 /// upload of its log's chunk count.
 struct RefusesFirstUpload {
-    inner: SseTransport,
+    inner: BoxTransport,
     log: UploadRefusal,
 }
 
@@ -321,8 +321,39 @@ impl Transport for RefusesFirstUpload {
             .await
     }
 
-    async fn blob_fetch(&mut self, blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
-        self.inner.blob_fetch(blob_id).await
+    async fn blob_upload_status(
+        &mut self,
+        upload_id: &str,
+    ) -> Result<Option<Vec<u32>>, TransportError> {
+        self.inner.blob_upload_status(upload_id).await
+    }
+
+    async fn blob_fetch_chunk(
+        &mut self,
+        blob_id: &[u8; 16],
+        chunk_idx: u32,
+        grant: Option<&[u8; 16]>,
+    ) -> Result<BlobChunk, TransportError> {
+        self.inner.blob_fetch_chunk(blob_id, chunk_idx, grant).await
+    }
+
+    async fn blob_delete(
+        &mut self,
+        blob_id: &[u8; 16],
+        removed_by: &RemovingOp,
+    ) -> Result<bool, TransportError> {
+        self.inner.blob_delete(blob_id, removed_by).await
+    }
+
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+        self.inner.blob_restore(blob_id).await
+    }
+
+    fn blob_channel(&self, bearer: Option<&str>) -> Option<BoxTransport> {
+        Some(Box::new(Self {
+            inner: self.inner.blob_channel(bearer)?,
+            log: self.log.clone(),
+        }))
     }
 
     async fn snapshot_latest(

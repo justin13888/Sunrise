@@ -82,11 +82,13 @@
 //!   through their relay grants: the `Subscribe` that names them, finding
 //!   which grant a `RELAY_GRANT_REVOKED` was about, and applying their frames
 //!   in each share's replica.
+//! - `transfers` — attachment bytes, moved beside the session on connections
+//!   of their own, so a long one holds up no frame.
 //! - `tests` — driver tests against an in-process fake relay, one file per
 //!   concern.
 //!
 //! The work a session runs against a queue lives beside that queue, and this
-//! file only calls it: `blob_sync::drain`,
+//! file only calls it: `blob_sync`'s passes,
 //! `relay_intents::{drain, drain_reinstatements}`,
 //! `snapshot_sync::{publish, recover_gaps}`, `identity_chain_sync::publish`
 //! and `key_bundle_sync::{publish, recover_if_pinned}`.
@@ -97,6 +99,7 @@ mod shared;
 mod shared_streams;
 #[cfg(test)]
 mod tests;
+mod transfers;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -127,6 +130,7 @@ use sunrise_wire_protocol::{
     CaughtUpPayload, ClosePayload, ErrorPayload, FrameFlags, MsgKind, OpBatchPayload,
     RefreshTokenAckPayload, RefreshTokenPayload,
 };
+use transfers::Transfers;
 
 /// Boxed transport produced by a [`TransportFactory`].
 pub type BoxTransport = Box<dyn Transport>;
@@ -908,9 +912,10 @@ async fn session(
     .await;
     // A session is also the first moment an attachment sealed offline can
     // reach the relay, and the first moment one created elsewhere can be
-    // fetched. Both directions run here for the same reason the revocation
-    // does: reconnect backoff is the retry schedule.
-    crate::blob_sync::drain(core, transport.as_mut()).await;
+    // fetched. Both directions run beside the session from here on, and end
+    // with it (`transfers`).
+    let mut transfers = Transfers::open(core, transport.as_ref(), None);
+    transfers.kick(transport.as_mut()).await;
     // A vault restored from a recovery code takes the account's keys before
     // the first frame is applied (ADR-0070 §4): what it would otherwise refuse
     // is an op under an epoch it minted a key of its own for.
@@ -973,6 +978,9 @@ async fn session(
             () = shared.submit_notified() => SessionEvent::Submit,
             _ = renewals.changed() => SessionEvent::CredentialRenewed,
             () = tokio::time::sleep_until(wake_at) => SessionEvent::Timer,
+            // Last, so that bytes move only while no frame waits. It never
+            // resolves: a transfer has nothing to say to the session.
+            () = transfers.run() => continue,
         };
 
         match ev {
@@ -995,10 +1003,10 @@ async fn session(
                     crate::relay_intents::ReinstatementPass::Owed,
                 )
                 .await;
-                // `attach_file` writes its queue row and then submits the op,
-                // which pokes this wake — so the upload starts in the same
-                // breath as the metadata rather than waiting for a reconnect.
-                crate::blob_sync::drain(core, transport.as_mut()).await;
+                // Attaching writes the upload's row with the op, and submitting
+                // it pokes this wake — so the upload starts in the same breath
+                // as the metadata rather than waiting for a reconnect.
+                transfers.kick(transport.as_mut()).await;
                 if build_outbox_frames(
                     core,
                     &mut subscribed,
@@ -1019,6 +1027,10 @@ async fn session(
             // session is not live, all on a schedule the client already knew.
             SessionEvent::CredentialRenewed => {
                 on_credential_renewed(refresh_negotiated, credential, &mut pending_sends);
+                // The transfers present a bearer of their own, on requests the
+                // relay checks one by one. What was in flight is at most a
+                // chunk each way.
+                transfers = Transfers::open(core, transport.as_ref(), credential.get().as_deref());
             }
             SessionEvent::Timer => {
                 // Exhausting a batch's retries means this link is not carrying
@@ -1064,7 +1076,7 @@ async fn session(
                     // that has since recovered would wait for the next local
                     // edit. This is the timer that makes both converge without
                     // one.
-                    crate::blob_sync::drain(core, transport.as_mut()).await;
+                    transfers.kick(transport.as_mut()).await;
                     deadlines.resynced();
                 }
             }
@@ -1128,7 +1140,7 @@ async fn session(
                 // would not look for new bytes until its next reconnect, and a
                 // long-lived session is the ordinary case rather than the
                 // exception.
-                crate::blob_sync::drain(core, transport.as_mut()).await;
+                transfers.kick(transport.as_mut()).await;
                 maybe_live(
                     core,
                     shared,
@@ -1541,6 +1553,9 @@ async fn maybe_live<T: Transport + ?Sized>(
         if shared.current_state() != SyncState::CatchingUp {
             return;
         }
+        // Before the state, so that whoever waits for `Live` and then for the
+        // transfers waits for the pass that only a live session makes.
+        core.transfers().wake();
         shared.set_state(SyncState::Live);
         // `Live` is the state a user cares about ("am I synced?"), and it is
         // the only one the driver reaches by *inference* rather than by a

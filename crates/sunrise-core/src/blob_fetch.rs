@@ -19,12 +19,11 @@
 //!
 //! # Why this is a durable request and not a call
 //!
-//! Because the transport belongs to somebody else. `blob_fetch` is a method on
-//! [`sunrise_sync::Transport`], the driver task owns the one transport this
-//! client has, and it owns it by `&mut` — so a request made from a UI thread
-//! cannot reach the relay except by crossing a task boundary. The two
+//! Because the transport belongs to somebody else. The driver task owns the
+//! ones this client has, and owns them by `&mut` — so a request made from a UI
+//! thread cannot reach the relay except by crossing a task boundary. The two
 //! candidates for that crossing are a channel and a table, and the table wins
-//! for the reason [`crate::blob_sync`] gives about uploads, read in the other
+//! for the reason [`crate::blob_upload`] gives about uploads, read in the other
 //! direction: a 100 MB download over a link that drops has to survive the drop,
 //! because the alternative is a user who pressed Download, watched nothing
 //! happen, and must now find the attachment again. A row also survives the
@@ -54,30 +53,26 @@
 //! reachable. A Cancel button that only works while the relay is answering is
 //! not a Cancel button.
 //!
-//! The **live** half is a flag the driver is watching. `blob_fetch` is one
-//! `await` over however many megabytes, so aborting it means dropping that
-//! future, and [`fetch_or_cancel`] is the select that does so. Dropping it is
-//! safe because [`Core::store_fetched_blob`] is all-or-nothing: it opens every
-//! chunk and checks the whole plaintext against `content_hash` *before* it
-//! writes anything, so a transfer abandoned mid-body has written no chunk at
-//! all.
+//! The **live** half is a flag the driver is watching. Aborting a transfer
+//! means dropping its future, and [`or_cancelled`] is the select that does so.
+//! That is safe at any point, because [`crate::blob_transfer::download`] writes
+//! one verified chunk at a time.
 //!
-//! "Has written no chunk" is not the same promise as "leaves the store ready to
-//! start again", though, and the second is what the next attempt needs. A
-//! process killed inside `store_fetched_blob`'s write loop *does* leave chunks
-//! behind. So the cancel path calls
-//! [`discard_partial_blob`](Core::discard_partial_blob), which removes a blob's
-//! chunks unless every one of them is present — which is exactly the document's
-//! "re-tapping a `partial: true` attachment retries from byte 0", and is why
-//! resume-from-partial being out of scope costs nothing here.
+//! The chunks that arrived stay. Asking again goes on from them, whether the
+//! transfer was cancelled, ran out of attempts, or was cut off with the
+//! process; and until somebody does, they are in the cache's index, so the
+//! limit and Clear cache cover them (`crate::blob_cache`).
 
 use std::collections::HashSet;
+use std::future::Future;
 
 use parking_lot::Mutex;
 use tokio::sync::{broadcast, Notify};
 
 use crate::attach::AttachError;
-use crate::blob_sync::{MAX_FETCHES_PER_DRAIN, MAX_FETCH_SCAN};
+use crate::blob_cache::BlobRef;
+use crate::blob_sync::MAX_FETCHES_PER_DRAIN;
+use crate::blob_transfer::{download, DownloadError, Downloaded, TransferDirection, Transferring};
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError};
 use crate::engine::read_attachment;
@@ -86,7 +81,11 @@ use sunrise_domain::Attachment;
 use sunrise_id::EntityRef;
 use sunrise_sync::{Transport, TransportError};
 
-/// How many times one requested fetch may fail before the request is parked as
+/// The most outstanding requests one drain reads. Each is a person's press of
+/// a button, so this bounds a table nobody could fill.
+const MAX_REQUEST_SCAN: i64 = 512;
+
+/// How many times in a row one requested fetch may bring nothing before the request is parked as
 /// `partial` and the waiting client is told.
 ///
 /// An upload has no such ceiling, because this device may hold the only copy;
@@ -246,7 +245,7 @@ impl Core {
     /// when no sync driver is running, since there is then nothing that could
     /// ever service the request; [`AttachError::FetchCancelled`] and
     /// [`AttachError::FetchUnavailable`] for the two ways a started transfer
-    /// ends without bytes.
+    /// ends without bytes; [`AttachError::Erased`] for one that has none left.
     pub async fn fetch_attachment(&self, id: EntityRef) -> Result<(), AttachError> {
         self.ensure_open()?;
         self.ensure_writable()?;
@@ -301,9 +300,7 @@ impl Core {
                         AttachmentFetchOutcome::Cancelled => {
                             Err(AttachError::FetchCancelled { id })
                         }
-                        AttachmentFetchOutcome::Unavailable => {
-                            Err(AttachError::FetchUnavailable { id })
-                        }
+                        AttachmentFetchOutcome::Unavailable => Err(self.unavailable(&att)),
                     }
                 }
                 // Somebody else's attachment.
@@ -316,7 +313,7 @@ impl Core {
                         return Ok(());
                     }
                     if self.attachment_fetch_state(id)? == AttachmentFetchState::Partial {
-                        return Err(AttachError::FetchUnavailable { id });
+                        return Err(self.unavailable(&att));
                     }
                 }
                 // Only reachable if `Core` itself has gone, which it has not:
@@ -325,6 +322,16 @@ impl Core {
                     return Err(AttachError::from(CoreError::Closed))
                 }
             }
+        }
+    }
+
+    /// Why the relay would not serve `att`: for a file restored after it was
+    /// erased, that asking again will not help.
+    fn unavailable(&self, att: &Attachment) -> AttachError {
+        if self.blob_is_lost(&att.blob_id).unwrap_or(false) {
+            AttachError::Erased { id: att.id }
+        } else {
+            AttachError::FetchUnavailable { id: att.id }
         }
     }
 
@@ -365,8 +372,7 @@ impl Core {
     /// What a client draws the placeholder from, beside
     /// [`Core::attachment_is_local`]: `Idle` with no local bytes is the
     /// "Download" state, `Requested` is the transfer with its Cancel button,
-    /// and `Partial` is the interrupted transfer the document says re-tapping
-    /// restarts from byte 0.
+    /// and `Partial` is the interrupted transfer that re-tapping continues.
     ///
     /// # Errors
     ///
@@ -436,7 +442,7 @@ impl Core {
     /// first.
     ///
     /// **No size predicate.** The contrast with
-    /// [`Core::attachments_awaiting_bytes`](crate::Core), which filters on
+    /// `crate::blob_sync::blobs_wanted`, which filters on
     /// `size_bytes <= AUTO_FETCH_MAX_BYTES`, is the entire point of this
     /// module: that threshold governs what this device fetches unasked, and a
     /// row here is a person asking.
@@ -463,19 +469,13 @@ impl Core {
                  LIMIT ?",
             )?;
             let ids = stmt
-                .query_map(
-                    rusqlite::params![
-                        STATE_REQUESTED,
-                        i64::try_from(MAX_FETCH_SCAN).unwrap_or(i64::MAX)
-                    ],
-                    |r| {
-                        Ok((
-                            r.get::<_, Vec<u8>>(0)?,
-                            r.get::<_, i64>(1)?,
-                            r.get::<_, Option<i64>>(2)?,
-                        ))
-                    },
-                )?
+                .query_map(rusqlite::params![STATE_REQUESTED, MAX_REQUEST_SCAN], |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                    ))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let due = ids.into_iter().filter_map(|(raw, attempts, last)| {
                 let attempts = u32::try_from(attempts).unwrap_or(u32::MAX);
@@ -509,18 +509,37 @@ impl Core {
         Ok(out)
     }
 
-    /// Record one failed attempt at a requested fetch and return the new count.
+    /// Whether any request is outstanding.
     ///
     /// # Errors
     /// Storage failures.
-    pub(crate) fn note_blob_fetch_attempt(&self, id: EntityRef) -> Result<u32, CoreError> {
+    pub(crate) fn fetches_requested(&self) -> Result<bool, CoreError> {
+        Ok(self.db().conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM blob_fetches WHERE state = ?)",
+            [STATE_REQUESTED],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Record one failed attempt at a requested fetch and return the new count.
+    /// One that `moved` chunks here starts the count again: a file too large
+    /// for one attempt on this link, or for one minute of the relay's budget,
+    /// is on its way and not failing.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn note_blob_fetch_attempt(
+        &self,
+        id: EntityRef,
+        moved: bool,
+    ) -> Result<u32, CoreError> {
         let now_ms = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
         let db = self.db();
         db.conn().execute(
             "UPDATE blob_fetches
-             SET attempts = attempts + 1, last_attempt_ms = ?
+             SET attempts = CASE WHEN ? THEN 1 ELSE attempts + 1 END, last_attempt_ms = ?
              WHERE attachment_id = ?",
-            rusqlite::params![now_ms, &id.bytes()[..]],
+            rusqlite::params![moved, now_ms, &id.bytes()[..]],
         )?;
         let attempts: i64 = db
             .conn()
@@ -564,33 +583,6 @@ impl Core {
         )?;
         Ok(())
     }
-
-    /// Remove `att`'s chunks unless every one of them is present, and report
-    /// whether anything went.
-    ///
-    /// What makes an abandoned transfer restartable. `store_fetched_blob`
-    /// writes all of a blob's chunks or none, so an ordinary cancel finds
-    /// nothing here — but a process killed inside that write loop does not get
-    /// to finish it, and the chunks it did write are ciphertext the next
-    /// attempt would leave in place while believing it had started clean.
-    ///
-    /// The `has_all` guard is not a nicety. Without it this is a method that
-    /// deletes a complete, verified attachment from the cache on a cancel that
-    /// arrived one instant late.
-    ///
-    /// # Errors
-    /// Blob store failures.
-    pub(crate) fn discard_partial_blob(&self, att: &Attachment) -> Result<bool, CoreError> {
-        let store = self.blob_store().map_err(CoreError::from)?;
-        if store
-            .has_all(&att.blob_id, att.chunk_count)
-            .map_err(CoreError::from)?
-        {
-            return Ok(false);
-        }
-        store.delete_all(&att.blob_id).map_err(CoreError::from)?;
-        Ok(true)
-    }
 }
 
 /// Pull the ciphertext for attachments a client has asked for, ignoring the
@@ -602,7 +594,7 @@ impl Core {
 /// rather than try the automatic half against it too.
 ///
 /// It lives here rather than beside its sibling in `blob_sync` because
-/// [`fetch_or_cancel`] is the subject of this module and the two are one
+/// [`or_cancelled`] is the subject of this module and the two are one
 /// mechanism read in one place.
 pub(crate) async fn drain_requested<T: Transport + ?Sized>(
     core: &Core,
@@ -638,65 +630,73 @@ async fn fetch_one<T: Transport + ?Sized>(
         note_cancelled(core, att);
         return Ok(());
     }
-    let Some(relay_id) = att.relay_blob_id() else {
-        // Filtered out by `requested_blob_fetches`, so this is defensive rather
-        // than reachable. Answered instead of asserted: the request is the
-        // user's, and dropping one silently is the failure mode of the feature.
-        park(core, att, "not_on_relay");
-        return Ok(());
+    let blob = BlobRef::original(att);
+    let store = match core.blob_store() {
+        Ok(store) => store,
+        Err(e) => {
+            count_failure(core, att, false, "not_stored", Some(&e.to_string()));
+            return Ok(());
+        }
     };
-
-    match fetch_or_cancel(signals, transport, att.id, &relay_id).await {
-        Fetched::Cancelled => {
-            note_cancelled(core, att);
-            Ok(())
+    let held_before = store.held_chunks(&att.blob_id).map_or(0, |held| held.len());
+    let _ = core.note_blob_arriving(&blob);
+    let fetched = {
+        let progress = Transferring::start(
+            core,
+            att.blob_id,
+            Some(att.id),
+            att.size_bytes,
+            TransferDirection::Download,
+        );
+        let transfer = download(transport, &store, &blob, None, |chunks| {
+            progress.at(chunks);
+        });
+        or_cancelled(signals, att.id, transfer).await
+    };
+    let moved = store
+        .held_chunks(&att.blob_id)
+        .is_ok_and(|held| held.len() > held_before);
+    if !matches!(fetched, Some(Ok(Downloaded::Complete))) {
+        let _ = core.note_blob_not_arrived(&blob);
+    }
+    match fetched {
+        None => note_cancelled(core, att),
+        Some(Ok(Downloaded::Complete)) => {
+            if let Err(e) = core.note_blob_cached(&blob) {
+                count_failure(core, att, moved, "not_stored", Some(&e.to_string()));
+                return Ok(());
+            }
+            let _ = core.clear_lost_blob(&att.blob_id);
+            let _ = core.clear_blob_fetch(att.id);
+            signals.clear_cancel(att.id);
+            signals.publish(att.id, AttachmentFetchOutcome::Fetched);
+            tracing::info!(
+                ev = "sync.blob.fetched",
+                attachment_h = hex_short(att.id.bytes()),
+                blob_h = hex_short(&att.blob_id),
+                n_bytes = att.size_bytes,
+                "an attachment a client asked for is now readable here"
+            );
         }
         // Not committed yet, or not this account's. Ordinary rather than
         // wrong — the commonest instance is a device still uploading — so it
         // counts an attempt and waits for the next drain.
-        Fetched::Body(None) => {
-            count_failure(core, att, "not_on_relay", None);
-            Ok(())
+        Some(Ok(Downloaded::Absent)) => count_failure(core, att, moved, NOT_ON_RELAY, None),
+        Some(Ok(Downloaded::Rejected)) => count_failure(core, att, moved, "rejected", None),
+        Some(Err(DownloadError::Transport(TransportError::Unsupported))) => {
+            return Err(TransportError::Unsupported)
         }
-        Fetched::Body(Some(body)) => {
-            match core.store_fetched_blob(att, &body) {
-                Ok(true) => {
-                    let _ = core.clear_blob_fetch(att.id);
-                    signals.clear_cancel(att.id);
-                    signals.publish(att.id, AttachmentFetchOutcome::Fetched);
-                    tracing::info!(
-                        ev = "sync.blob.fetched",
-                        attachment_h = hex_short(att.id.bytes()),
-                        blob_h = hex_short(&att.blob_id),
-                        n_bytes = att.size_bytes,
-                        "an attachment a client asked for is now readable here"
-                    );
-                }
-                Ok(false) => count_failure(core, att, "rejected", None),
-                Err(e) => count_failure(core, att, "not_stored", Some(&e.to_string())),
-            }
-            Ok(())
+        Some(Err(DownloadError::Transport(e))) => {
+            count_failure(core, att, moved, "transport", Some(&e.to_string()));
         }
-        Fetched::Failed(TransportError::Unsupported) => Err(TransportError::Unsupported),
-        Fetched::Failed(e) => {
-            count_failure(core, att, "transport", Some(&e.to_string()));
-            Ok(())
+        Some(Err(DownloadError::Store(e))) => {
+            count_failure(core, att, moved, "not_stored", Some(&e.to_string()));
         }
     }
+    Ok(())
 }
 
-/// What one attempt at a requested blob produced.
-enum Fetched {
-    /// The relay answered: the concatenated ciphertext, or `None` for a blob it
-    /// does not hold.
-    Body(Option<Vec<u8>>),
-    /// A client cancelled while the body was in flight.
-    Cancelled,
-    /// The transport failed.
-    Failed(TransportError),
-}
-
-/// `GET /blobs/{id}`, abandoned if the attachment is cancelled first.
+/// `transfer`, or `None` if the attachment is cancelled first.
 ///
 /// The loop exists because [`Notify`] is edge-triggered and the set is the
 /// truth: a wake means *somebody* was cancelled, so this re-reads whether it
@@ -704,58 +704,61 @@ enum Fetched {
 /// reading the set is what closes the lost-wakeup window — a cancel landing
 /// between the read and the arm would otherwise wake nobody, and the user would
 /// watch a Cancel button do nothing until the download finished on its own.
-async fn fetch_or_cancel<T: Transport + ?Sized>(
+async fn or_cancelled<F: Future>(
     signals: &BlobFetchSignals,
-    transport: &mut T,
     id: EntityRef,
-    relay_id: &[u8; 16],
-) -> Fetched {
-    let body = transport.blob_fetch(relay_id);
-    tokio::pin!(body);
+    transfer: F,
+) -> Option<F::Output> {
+    tokio::pin!(transfer);
     loop {
         let wake = signals.cancel.notified();
         tokio::pin!(wake);
         wake.as_mut().enable();
         if signals.is_cancelled(id) {
-            return Fetched::Cancelled;
+            return None;
         }
         tokio::select! {
             biased;
             () = &mut wake => {}
-            r = &mut body => {
-                return match r {
-                    Ok(b) => Fetched::Body(b),
-                    Err(e) => Fetched::Failed(e),
-                }
-            }
+            r = &mut transfer => return Some(r),
         }
     }
 }
 
-/// Settle a cancelled transfer: discard its debris, park the row, clear the
-/// signal.
+/// Settle a cancelled transfer: park the row and clear the signal.
 ///
 /// Publishes nothing. [`Core::cancel_attachment_fetch`] already did, at the
 /// moment the user pressed the button, which is the moment they should have
 /// been released — this is the driver catching up with a decision already
 /// taken.
 fn note_cancelled(core: &Core, att: &Attachment) {
-    let discarded = core.discard_partial_blob(att).unwrap_or(false);
     let _ = core.mark_blob_fetch_partial(att.id);
     core.blob_fetch_signals().clear_cancel(att.id);
     tracing::info!(
         ev = "sync.blob.fetch_cancelled",
         attachment_h = hex_short(att.id.bytes()),
         blob_h = hex_short(&att.blob_id),
-        mode = if discarded { "discarded" } else { "clean" },
-        "a client cancelled an attachment download; it is marked partial and restarts from byte 0"
+        "a client cancelled an attachment download; asking again goes on from the chunks that arrived"
     );
 }
 
+/// The `reason` of an attempt the relay answered with "no such blob".
+const NOT_ON_RELAY: &str = "not_on_relay";
+
 /// Count one failed attempt, and park the request if that was the last one.
-fn count_failure(core: &Core, att: &Attachment, reason: &'static str, cause: Option<&str>) {
-    let attempts = core.note_blob_fetch_attempt(att.id).unwrap_or(u32::MAX);
-    if attempts >= MAX_FETCH_ATTEMPTS {
+fn count_failure(
+    core: &Core,
+    att: &Attachment,
+    moved: bool,
+    reason: &'static str,
+    cause: Option<&str>,
+) {
+    let attempts = core
+        .note_blob_fetch_attempt(att.id, moved)
+        .unwrap_or(u32::MAX);
+    // No later attempt finds a file that was erased everywhere.
+    let gone = reason == NOT_ON_RELAY && core.blob_is_lost(&att.blob_id).unwrap_or(false);
+    if gone || attempts >= MAX_FETCH_ATTEMPTS {
         park(core, att, reason);
         return;
     }
@@ -775,7 +778,6 @@ fn count_failure(core: &Core, att: &Attachment, reason: &'static str, cause: Opt
 
 /// Park a request as `partial` and tell whoever is waiting.
 fn park(core: &Core, att: &Attachment, reason: &'static str) {
-    let _ = core.discard_partial_blob(att);
     if core.mark_blob_fetch_partial(att.id).unwrap_or(false) {
         core.blob_fetch_signals()
             .publish(att.id, AttachmentFetchOutcome::Unavailable);
@@ -798,25 +800,20 @@ mod tests {
     use super::*;
     use crate::blob_sync::AUTO_FETCH_MAX_BYTES;
     use crate::config::CoreConfig;
-    use crate::test_support::{a_task, open_vault};
+    use crate::test_support::{a_file_of, a_task, lose_chunks, open_vault, BlobRelay};
     use crate::unlock::Unlock;
     use std::sync::Arc;
     use sunrise_crypto::keys::VaultRootKey;
-    use sunrise_storage::BlobStore;
 
     /// Attach `bytes` and then take the chunks away, which is exactly the state
     /// a replica that received the metadata op and not the ciphertext is in.
-    async fn a_remote_attachment(
-        core: &Core,
-        dir: &std::path::Path,
-        bytes: &[u8],
-    ) -> sunrise_domain::Attachment {
+    async fn a_remote_attachment(core: &Core, bytes: &[u8]) -> sunrise_domain::Attachment {
         let task = a_task(core).await;
         let att = core
             .attach_file(task, "lease.pdf".into(), "application/pdf".into(), bytes)
             .await
             .expect("attach");
-        std::fs::remove_dir_all(dir.join("blobs")).expect("drop the chunks");
+        lose_chunks(core);
         att
     }
 
@@ -831,10 +828,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
         let big = vec![7u8; usize::try_from(AUTO_FETCH_MAX_BYTES).unwrap() + 1];
-        let att = a_remote_attachment(&core, dir.path(), &big).await;
+        let att = a_remote_attachment(&core, &big).await;
 
         assert!(
-            core.attachments_awaiting_bytes().expect("scan").is_empty(),
+            crate::blob_sync::awaiting_bytes(&core).is_empty(),
             "an attachment over the threshold is never fetched unasked — that is the \
              threshold working, and before #227 it was also the end of the road"
         );
@@ -859,7 +856,7 @@ mod tests {
     async fn cancelling_marks_the_request_partial_and_stops_the_driver_seeing_it() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
-        let att = a_remote_attachment(&core, dir.path(), b"%PDF-1.7 a lease").await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
 
         assert_eq!(
             core.attachment_fetch_state(att.id).expect("state"),
@@ -884,7 +881,7 @@ mod tests {
         );
     }
 
-    /// "Re-tapping a `partial: true` attachment retries from byte 0."
+    /// Asking again for a `partial` attachment is a new request.
     ///
     /// The row is left behind on cancel rather than deleted — that is what
     /// makes the state visible — so the second press has to be able to move it
@@ -895,10 +892,11 @@ mod tests {
     async fn a_cancelled_fetch_can_be_asked_for_again() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
-        let att = a_remote_attachment(&core, dir.path(), b"%PDF-1.7 a lease").await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
 
         core.enqueue_blob_fetch(&att).expect("request");
-        core.note_blob_fetch_attempt(att.id).expect("one refusal");
+        core.note_blob_fetch_attempt(att.id, false)
+            .expect("one refusal");
         core.cancel_attachment_fetch(att.id).expect("cancel");
 
         core.enqueue_blob_fetch(&att).expect("ask again");
@@ -925,46 +923,75 @@ mod tests {
         );
     }
 
-    /// What "leaves the store in a state the next attempt can start from"
-    /// means with chunk granularity and no resume: nothing of a half-written
-    /// blob survives, and a whole one is untouchable.
+    /// A cancelled transfer keeps the chunks that arrived, and asking again
+    /// goes on from them.
     #[tokio::test]
-    async fn an_abandoned_transfer_leaves_no_chunks_behind_and_a_finished_one_keeps_all_of_them() {
+    async fn a_cancelled_transfer_resumes_from_the_chunks_that_arrived() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
-        let bytes: Vec<u8> = (0..sunrise_crypto::blob_chunk::CHUNK_PLAINTEXT_LEN * 2 + 11)
-            .map(|i| u8::try_from(i % 251).unwrap())
-            .collect();
+        let bytes = a_file_of(4);
         let task = a_task(&core).await;
         let att = core
             .attach_file(task, "lease.pdf".into(), "application/pdf".into(), &bytes)
             .await
             .expect("attach");
-        assert_eq!(att.chunk_count, 3);
+        let mut relay = BlobRelay::holding(&core, &BlobRef::original(&att));
+        lose_chunks(&core);
 
-        // A complete blob is what a *finished* fetch leaves, and discarding it
-        // would be deleting the user's attachment on a late cancel.
-        assert!(
-            !core.discard_partial_blob(&att).expect("discard"),
-            "a blob with every chunk present is not partial"
+        core.enqueue_blob_fetch(&att).expect("request");
+        let pressing = core.clone();
+        relay.refuse_get = Some(Box::new(move |idx| {
+            // The button, pressed while the third chunk is on its way.
+            if idx == 2 {
+                pressing.cancel_attachment_fetch(att.id).expect("cancel");
+                return Some(crate::test_support::dropped());
+            }
+            None
+        }));
+        drain_requested(&core, &mut relay).await.expect("drain");
+        assert_eq!(
+            core.attachment_fetch_state(att.id).expect("state"),
+            AttachmentFetchState::Partial
         );
-        assert!(core.attachment_is_local(&att).expect("locality"));
+        assert!(core.attachment_transfers().is_empty());
 
-        // A process killed inside `store_fetched_blob`'s write loop leaves this
-        // shape: some chunks, not all.
-        let store = BlobStore::new(dir.path()).expect("store");
-        let chunk0 = store
-            .get_chunk(&att.blob_id, 0)
-            .expect("read")
-            .expect("chunk 0");
-        std::fs::remove_dir_all(dir.path().join("blobs")).expect("drop the chunks");
-        store.put_chunk(&att.blob_id, 0, &chunk0).expect("re-write");
+        relay.refuse_get = None;
+        relay.gets.clear();
+        // What `fetch_attachment` does with a request made again.
+        core.blob_fetch_signals().clear_cancel(att.id);
+        core.enqueue_blob_fetch(&att).expect("ask again");
+        drain_requested(&core, &mut relay).await.expect("drain");
+        assert_eq!(relay.gets, [2, 3], "the first two are here already");
+        assert_eq!(core.attachment_bytes(att.id).await.expect("read"), bytes);
+    }
 
-        assert!(
-            core.discard_partial_blob(&att).expect("discard"),
-            "a partly-written blob is debris the next attempt must not inherit"
-        );
-        assert!(store.get_chunk(&att.blob_id, 0).expect("read").is_none());
+    /// A file bigger than the relay lets this account read at once arrives in
+    /// as many attempts as it takes: one that brought a chunk is not one of
+    /// the ten a request gets.
+    #[tokio::test]
+    async fn a_download_that_gets_one_chunk_an_attempt_is_not_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, clock) = crate::test_support::open_stepped(dir.path()).await;
+        let bytes = a_file_of(usize::try_from(MAX_FETCH_ATTEMPTS).unwrap() + 3);
+        let task = a_task(&core).await;
+        let att = core
+            .attach_file(task, "lease.pdf".into(), "application/pdf".into(), &bytes)
+            .await
+            .expect("attach");
+        let mut relay = BlobRelay::holding(&core, &BlobRef::original(&att));
+        lose_chunks(&core);
+        let mut allowed = true;
+        relay.refuse_get = Some(Box::new(move |_| {
+            allowed = !allowed;
+            allowed.then(crate::test_support::dropped)
+        }));
+
+        core.enqueue_blob_fetch(&att).expect("request");
+        for _ in 0..att.chunk_count {
+            drain_requested(&core, &mut relay).await.expect("drain");
+            clock.advance(60_000);
+        }
+        assert_eq!(core.attachment_bytes(att.id).await.expect("read"), bytes);
     }
 
     /// The cancel that loses its race.
@@ -977,7 +1004,7 @@ mod tests {
     async fn a_cancel_that_arrives_after_the_bytes_did_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
-        let att = a_remote_attachment(&core, dir.path(), b"%PDF-1.7 a lease").await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
 
         core.enqueue_blob_fetch(&att).expect("request");
         core.clear_blob_fetch(att.id)
@@ -1032,7 +1059,7 @@ mod tests {
     async fn fetching_without_a_sync_session_is_refused_rather_than_awaited() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
-        let att = a_remote_attachment(&core, dir.path(), b"%PDF-1.7 a lease").await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
 
         assert!(matches!(
             core.fetch_attachment(att.id).await,
@@ -1071,12 +1098,14 @@ mod tests {
         async fn close(&mut self) -> Result<(), TransportError> {
             Ok(())
         }
-        async fn blob_fetch(
+        async fn blob_fetch_chunk(
             &mut self,
             _blob_id: &[u8; 16],
-        ) -> Result<Option<Vec<u8>>, TransportError> {
+            _chunk_idx: u32,
+            _grant: Option<&[u8; 16]>,
+        ) -> Result<sunrise_sync::BlobChunk, TransportError> {
             self.asked += 1;
-            Ok(None)
+            Ok(sunrise_sync::BlobChunk::Absent)
         }
     }
 
@@ -1120,7 +1149,7 @@ mod tests {
         )
         .await
         .expect("open");
-        let att = a_remote_attachment(&core, dir.path(), b"%PDF-1.7 a lease").await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
         core.enqueue_blob_fetch(&att).expect("request");
 
         let mut relay = NotYetUploaded { asked: 0 };
@@ -1182,7 +1211,7 @@ mod tests {
     async fn an_attachment_that_was_never_uploaded_cannot_be_fetched() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
-        let att = a_remote_attachment(&core, dir.path(), b"%PDF-1.7 a lease").await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
         core.db()
             .conn()
             .execute(
@@ -1242,7 +1271,7 @@ mod tests {
     async fn a_request_the_driver_parks_ends_the_wait_as_unavailable() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
-        let att = a_remote_attachment(&core, dir.path(), b"%PDF-1.7 a lease").await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
         start_a_driver_that_never_connects(&core);
 
         let fetch = a_waiting_fetch(&core, att.id).await;
@@ -1266,7 +1295,7 @@ mod tests {
     async fn a_lagged_wait_reads_a_parked_request_as_unavailable() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_vault(dir.path()).await;
-        let att = a_remote_attachment(&core, dir.path(), b"%PDF-1.7 a lease").await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
         start_a_driver_that_never_connects(&core);
 
         let fetch = a_waiting_fetch(&core, att.id).await;
@@ -1276,6 +1305,33 @@ mod tests {
         let answer = fetch.await.expect("join");
         assert!(
             matches!(answer, Err(AttachError::FetchUnavailable { id }) if id == att.id),
+            "got {answer:?}"
+        );
+    }
+
+    /// A Download of a file that was restored after everyone had erased it is
+    /// answered by the first attempt, and the answer says why.
+    #[tokio::test]
+    async fn a_download_of_an_erased_file_says_so_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open_vault(dir.path()).await;
+        let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
+        core.db()
+            .conn()
+            .execute(
+                "INSERT INTO blob_removals (blob_id, attachment_id, removed_at_ms, lost_at_ms)
+                 VALUES (?, ?, 0, 1)",
+                rusqlite::params![&att.blob_id[..], &att.id.bytes()[..]],
+            )
+            .unwrap();
+        start_a_driver_that_never_connects(&core);
+        let fetch = a_waiting_fetch(&core, att.id).await;
+        let mut relay = BlobRelay::default();
+        drain_requested(&core, &mut relay).await.expect("drain");
+        assert_eq!(relay.gets.len(), 1);
+        let answer = fetch.await.expect("join");
+        assert!(
+            matches!(answer, Err(AttachError::Erased { id }) if id == att.id),
             "got {answer:?}"
         );
     }
