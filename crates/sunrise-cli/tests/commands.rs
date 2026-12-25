@@ -323,7 +323,7 @@ fn a_routine_can_repeat_after_completion_with_a_deadline() {
             "--rule",
             "3 days after completion",
             "--target",
-            "0@18:00",
+            "1@18:00",
             "--due",
             "2",
         ],
@@ -332,7 +332,7 @@ fn a_routine_can_repeat_after_completion_with_a_deadline() {
     assert_eq!(first["rule"], "3 days after completion");
     assert_eq!(
         (&first["target"], &first["due"]),
-        (&"0@18:00".into(), &"2".into())
+        (&"1@18:00".into(), &"2".into())
     );
     let today: serde_json::Value = serde_json::from_str(&ok(v, &["today", "--json"])).unwrap();
     let open = today
