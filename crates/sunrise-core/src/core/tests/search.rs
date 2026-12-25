@@ -228,6 +228,76 @@ async fn a_snapshot_from_before_the_index_changed_is_indexed_to_be_searched() {
     assert_eq!(std::fs::read(&snap.path).unwrap(), before);
 }
 
+/// Every `ev` field the events emitted on this thread carried, while the
+/// guard lives.
+#[derive(Clone, Default)]
+struct EvLog(Arc<PLMutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EvLog {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Ev<'a>(&'a mut Vec<String>);
+        impl tracing::field::Visit for Ev<'_> {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                if field.name() == "ev" {
+                    self.0.push(value.to_owned());
+                }
+            }
+            fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+        }
+        event.record(&mut Ev(&mut self.0.lock()));
+    }
+}
+
+/// Search `core` twice, writing between, and return how many times it logged
+/// that the second connection could not be opened.
+async fn failures_logged_by_two_searches(core: &Core) -> usize {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    let log = EvLog::default();
+    let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(log.clone()));
+    assert_eq!(titles(core, "pasport").await, ["Renew the passport"]);
+    assert_eq!(opened(core), "unavailable");
+    capture(core, "Post the passport form").await;
+    assert_eq!(titles(core, "passport").await.len(), 2);
+    assert_eq!(opened(core), "unavailable", "not tried again");
+    drop(guard);
+    let n = log
+        .0
+        .lock()
+        .iter()
+        .filter(|ev| *ev == "core.search.reader_failed")
+        .count();
+    n
+}
+
+/// A vault whose file does not open a second time is still searched, on the
+/// connection it has, and says so once.
+#[tokio::test]
+async fn a_search_answers_where_a_second_connection_cannot_be_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    core.cfg.vault_dir = dir.path().join("nothing-here");
+    assert_eq!(failures_logged_by_two_searches(&core).await, 1);
+}
+
+/// Out of WAL mode a second connection would wait for the writes, so there is
+/// none. That is no failure, and nothing is logged.
+#[tokio::test]
+async fn a_search_shares_the_connection_of_a_vault_not_in_wal_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    capture(&core, "Renew the passport").await;
+    let mode: String = core
+        .db
+        .lock()
+        .conn()
+        .query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
+    assert_eq!(failures_logged_by_two_searches(&core).await, 0);
+    core.close().await.unwrap();
+}
+
 /// `Core::open` writes both search indexes from the rows when the vault has
 /// no record of them, as the first open after migration 0040 finds it, and
 /// `Core::reindex_search` re-tokenizes the word index when the content

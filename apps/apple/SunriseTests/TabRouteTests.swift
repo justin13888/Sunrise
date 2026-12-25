@@ -39,7 +39,9 @@ struct TabRouteTests {
         let kinds: [TaskListKind] = [
             .inbox,
             .stream(id: "str_1", name: "Errands"),
-            .context(id: "ctx_1", name: "home")
+            .context(id: "ctx_1", name: "home"),
+            .place(id: "plc_1", name: "Office"),
+            .savedView(id: "svw_1", name: "Renewals")
         ]
         for kind in kinds {
             let route = TabRoute.route(to: .list(kind))
