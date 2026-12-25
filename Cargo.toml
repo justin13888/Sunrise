@@ -48,8 +48,10 @@ unimplemented = "warn"
 # --- crypto suite (frozen for v1; ADR-0004) ---
 # The two dalek crates, `hpke`, `snow` and `chacha20poly1305` share one line of
 # `curve25519-dalek` (5.1 or later, RUSTSEC-2026-0620) and of `rand_core`, so
-# they move together.
-ed25519-dalek = { version = "3.0", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+# they move together. `fast` is `curve25519-dalek/precomputed-tables`, the
+# basepoint tables that make a signature about three times faster. It has to be
+# named: no other crate here turns it on.
+ed25519-dalek = { version = "3.0", default-features = false, features = ["alloc", "fast", "rand_core", "zeroize"] }
 x25519-dalek = { version = "3.0", default-features = false, features = ["static_secrets", "zeroize"] }
 # `zeroize` wipes the key a cipher holds when it drops. 0.10 always did; 0.11
 # made it a feature.
