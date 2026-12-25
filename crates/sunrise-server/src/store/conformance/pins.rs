@@ -6,10 +6,11 @@
 use super::{subject, NOW};
 use crate::store::{
     IdentityChainPinned, KeyBundlePinned, MetadataStore, PinnedIdentityChain, PinnedKeyBundle,
-    PinnedSnapshot,
+    PinnedSnapshot, Replaces, SnapshotPinned,
 };
 
-/// A pin replaces its stream's last one and hands back the blob it released;
+/// A pin replaces its stream's last one, where that is the one its publisher
+/// read or it names none, and hands back the blob it released;
 /// a blob another of the account's streams still names is not released, and
 /// no other account sees the pin.
 pub(super) async fn one_snapshot_is_pinned_per_stream(store: &dyn MetadataStore) {
@@ -29,36 +30,50 @@ pub(super) async fn one_snapshot_is_pinned_per_stream(store: &dyn MetadataStore)
         published_at_ms: at,
     };
     let a = &alice.account_id;
+    let put = async |p: PinnedSnapshot, replaces: Replaces| {
+        store.pin_snapshot(a, &p, replaces).await.unwrap()
+    };
+    let pinned = |released: Option<[u8; 16]>| SnapshotPinned::Pinned { released };
+    let any = Replaces::Anything;
     assert_eq!(store.pinned_snapshot(a, &[1; 16]).await.unwrap(), None);
     assert_eq!(
-        store.pin_snapshot(a, &pin(1, 0xa0, NOW)).await.unwrap(),
-        None
+        put(pin(1, 0xa0, NOW), Replaces::Exactly(Some([0xff; 16]))).await,
+        SnapshotPinned::Superseded,
+        "nothing is pinned, so a publisher naming a pin read a stale one"
+    );
+    assert_eq!(
+        put(pin(1, 0xa0, NOW), Replaces::Exactly(None)).await,
+        pinned(None)
     );
     assert_eq!(
         store.pinned_snapshot(a, &[1; 16]).await.unwrap(),
         Some(pin(1, 0xa0, NOW))
     );
+    for stale in [None, Some([0xff; 16])] {
+        assert_eq!(
+            put(pin(1, 0xa1, NOW + 1), Replaces::Exactly(stale)).await,
+            SnapshotPinned::Superseded,
+            "a publisher does not overwrite a pin it did not read"
+        );
+    }
     assert_eq!(
-        store.pin_snapshot(a, &pin(1, 0xa0, NOW + 1)).await.unwrap(),
-        None,
+        put(pin(1, 0xa0, NOW + 1), any).await,
+        pinned(None),
         "pinning the same blob again releases nothing"
     );
     assert_eq!(
-        store.pin_snapshot(a, &pin(1, 0xa1, NOW + 2)).await.unwrap(),
-        Some([0xa0; 16]),
+        put(pin(1, 0xa1, NOW + 2), Replaces::Exactly(Some([0xa0; 16]))).await,
+        pinned(Some([0xa0; 16])),
         "a newer pin releases the blob the older one named"
     );
     assert_eq!(
         store.pinned_snapshot(a, &[1; 16]).await.unwrap(),
         Some(pin(1, 0xa1, NOW + 2))
     );
+    assert_eq!(put(pin(2, 0xa1, NOW), any).await, pinned(None));
     assert_eq!(
-        store.pin_snapshot(a, &pin(2, 0xa1, NOW)).await.unwrap(),
-        None
-    );
-    assert_eq!(
-        store.pin_snapshot(a, &pin(1, 0xa2, NOW + 3)).await.unwrap(),
-        None,
+        put(pin(1, 0xa2, NOW + 3), any).await,
+        pinned(None),
         "a blob stream 2 still names is not released"
     );
     assert_eq!(

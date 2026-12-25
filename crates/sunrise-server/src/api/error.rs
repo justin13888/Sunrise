@@ -119,6 +119,10 @@ pub mod codes {
     pub const RECOVERY_BLOB_EXISTS: &str = "RECOVERY_BLOB_EXISTS";
     /// The account has no recovery blob to serve.
     pub const RECOVERY_BLOB_NOT_FOUND: &str = "RECOVERY_BLOB_NOT_FOUND";
+    /// `PUT /snapshots/{stream_id}?replaces=` named a pin that is not the one
+    /// in place: another device pinned a record since this one read it. Nothing
+    /// was written; the publisher reads the pin again (ADR-0068).
+    pub const SNAPSHOT_SUPERSEDED: &str = "SNAPSHOT_SUPERSEDED";
     /// `PUT /accounts/me/key_bundle` named a pin that is not the one in place:
     /// another device pinned a key bundle since this one read it. Nothing was
     /// written; the publisher reads the pin again (ADR-0069).

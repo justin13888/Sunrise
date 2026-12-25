@@ -89,7 +89,7 @@ pub use recovery::{
     IdentityChainPinned, PinnedIdentityChain, RetiredRecoveryBlob, MAX_CHAIN_BYTES,
     RETIRED_CHECK_LEN,
 };
-pub use snapshots::PinnedSnapshot;
+pub use snapshots::{PinnedSnapshot, Replaces, SnapshotPinned};
 pub use tx::{metered, StoreTime};
 pub use viewer_grants::{GrantCreated, ViewerGrant, MAX_GRANTS_PER_OWNER};
 
