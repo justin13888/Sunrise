@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lint the `sunrise-server` chart, render it, and check what it renders.
 
-Five checks, none of which needs a cluster:
+Six checks, none of which needs a cluster:
 
 - `helm lint --strict` over every values file in `examples/`, and the values
   the `helm-kind` job installs;
@@ -14,6 +14,8 @@ Five checks, none of which needs a cluster:
   replica and `Recreate` on SQLite, the config passed with `--config`, the
   event stream's route without a timeout, no route to the operator port, the
   security context, the probes;
+- the alert rules and the dashboard rendered whole when asked for, and not
+  otherwise (`promtool` tests the rules themselves, `tests/alerts_test.yaml`);
 - every contradictory or missing value refused by `values.schema.json` at
   `helm template`, with a message naming the value.
 
@@ -538,6 +540,34 @@ def rendered_properties(c: Checks) -> None:
     )
 
 
+def alerts_and_dashboard(c: Checks) -> None:
+    """Both files reach the cluster whole, and neither unless asked for."""
+    off = c.render(merge(REQUIRED, {"metrics": {"enabled": True}}))
+    c.expect("no alert rules or dashboard by default", off, [], ["PrometheusRule", "grafana_dashboard"])
+
+    values = {
+        "metrics": {
+            "prometheusRule": {"enabled": True, "labels": {"release": "prom"}},
+            "dashboard": {"enabled": True},
+        }
+    }
+    rule = c.render(merge(REQUIRED, values), "prometheusrule.yaml")
+    alerts = (CHART / "files" / "alerts.yaml").read_text()
+    c.expect(
+        "the PrometheusRule carries every alert, and the ruleSelector's label",
+        rule,
+        ["release: prom", "{{ $labels.reason }}"]
+        + [line.strip()[2:] for line in alerts.splitlines() if "- alert:" in line],
+    )
+    board = c.render(merge(REQUIRED, values), "dashboard-configmap.yaml")
+    body = board.split("sunrise-relay.json: |-\n", 1)[-1]
+    wanted = json.loads((CHART / "files" / "dashboard.json").read_text())
+    if 'grafana_dashboard: "1"' in board and json.loads(body) == wanted:
+        c.ok("the dashboard ConfigMap holds the shipped dashboard, labelled for the sidecar")
+    else:
+        c.fail("the dashboard ConfigMap does not hold files/dashboard.json, or lost its label")
+
+
 def refusals(c: Checks) -> None:
     for name, values, names in REFUSED:
         done = c.template("-f", str(c.values_file(name, values)))
@@ -579,6 +609,7 @@ def main() -> int:
             rendered_properties(c)
         except AssertionError as e:
             c.fail(str(e))
+        alerts_and_dashboard(c)
         refusals(c)
     finally:
         shutil.rmtree(c.tmp, ignore_errors=True)

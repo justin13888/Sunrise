@@ -151,6 +151,18 @@ metrics:
     enabled: false
     interval: 30s
     labels: {}
+  # The alert rules in files/alerts.yaml, for the Prometheus operator. `labels`
+  # must carry whatever your Prometheus's `ruleSelector` asks for.
+  prometheusRule:
+    enabled: false
+    labels: {}
+  # The Grafana dashboard in files/dashboard.json, as a ConfigMap for the
+  # dashboard sidecar of the Grafana chart, whose default label this is.
+  dashboard:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}
 
 # OTLP/HTTP trace export.
 tracing:

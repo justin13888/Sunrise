@@ -1935,7 +1935,7 @@ jobs:
   helm-chart:
     name: Helm chart
     runs-on: ubuntu-24.04
-    # Two pinned downloads, then `helm lint`, about forty `helm template`
+    # Three pinned downloads, then `helm lint`, about forty `helm template`
     # runs and `kubeconform` over three renders. No cluster and no build, so
     # it runs on a pull request as well: a chart that does not render is a
     # gate failure, not a test result.
@@ -1945,9 +1945,11 @@ jobs:
       HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
       KUBECONFORM_VERSION: v0.8.0
       KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+      PROMETHEUS_VERSION: 3.17.0
+      PROMETHEUS_SHA256: 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Install helm and kubeconform
+      - name: Install helm, kubeconform and promtool
         # Release binaries checked against the sha256 each project publishes,
         # rather than whatever version the runner image carries this month.
         timeout-minutes: 3
@@ -1964,6 +1966,10 @@ jobs:
           echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
           tar -xzf kubeconform.tgz kubeconform
           install -m 0755 kubeconform "$bin/kubeconform"
+          curl -fsSL --retry 3 -o prometheus.tgz "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          echo "${PROMETHEUS_SHA256}  prometheus.tgz" | sha256sum -c -
+          tar -xzf prometheus.tgz --strip-components 1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+          install -m 0755 promtool "$bin/promtool"
           echo "$bin" >> "$GITHUB_PATH"
       - name: Lint, render, validate and refuse
         # `helm lint --strict` and `kubeconform -strict` over every example;
@@ -1972,6 +1978,12 @@ jobs:
         # with a message naming it. The script's docstring lists them.
         timeout-minutes: 5
         run: python3 deploy/helm/sunrise-server/tests/render.py
+      - name: Check the alert rules and fire each one
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          promtool check rules deploy/helm/sunrise-server/files/alerts.yaml
+          promtool test rules deploy/helm/sunrise-server/tests/alerts_test.yaml
 
   helm-kind:
     name: Helm chart on kind
@@ -2489,7 +2501,7 @@ jobs:
     name: Observability catalogue gate
     runs-on: ubuntu-latest
     # `actions/checkout` and one standard-library Python script that walks
-    # `crates/sunrise-server/src` and one markdown file. No toolchain, nothing
+    # `crates/sunrise-server/src`, two documents, the alert rules and the dashboard. No toolchain, nothing
     # to cache, no network call.
     timeout-minutes: 5
     steps:

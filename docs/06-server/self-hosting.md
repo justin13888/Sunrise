@@ -202,7 +202,8 @@ backup:
 ```
 
 [`examples/sqlite.yaml`](../../deploy/helm/sunrise-server/examples/sqlite.yaml)
-adds metrics, a ServiceMonitor and the network policy;
+adds metrics, a ServiceMonitor, the alerts, the dashboard and the network
+policy;
 [`examples/postgres.yaml`](../../deploy/helm/sunrise-server/examples/postgres.yaml)
 is the scaled topology with APNs.
 [`values.yaml`](../../deploy/helm/sunrise-server/values.yaml) documents every
@@ -282,6 +283,13 @@ The operator listener serves `/metrics` on port `9464` in every install (see
 "Operator surfaces"). `metrics.enabled` puts it behind a Service of its own,
 `sunrise-server-metrics`, that no route reaches; `metrics.serviceMonitor.enabled` renders a Prometheus Operator
 ServiceMonitor for it. [`metrics.md`](./metrics.md) lists the series.
+
+`metrics.prometheusRule.enabled` installs the alert rules as a PrometheusRule,
+and `metrics.dashboard.enabled` the Grafana dashboard as a ConfigMap labelled
+`grafana_dashboard: "1"`, which the Grafana chart's dashboard sidecar loads.
+Give both, and the ServiceMonitor, the labels your Prometheus selects on
+(`release: <name>` for kube-prometheus-stack) with their `labels` value. See
+"Alerts and dashboard" for what they hold.
 
 ### Backups on Kubernetes
 
@@ -938,6 +946,37 @@ policy admit traffic to it.
 
 Logs go to **stderr**, not stdout: `main.rs` installs `sunrise_log::init_stderr()`
 as its first statement, tuned by `SUNRISE_LOG` and `SUNRISE_LOG_FORMAT`.
+
+## Alerts and dashboard
+
+The rules and the dashboard are plain files that work without the chart:
+
+- **Alert rules:**
+  [`alerts.yaml`](../../deploy/helm/sunrise-server/files/alerts.yaml), a
+  Prometheus rule file. [`metrics.md`](./metrics.md) §Alerts says what each one
+  means.
+- **Dashboard:**
+  [`dashboard.json`](../../deploy/helm/sunrise-server/files/dashboard.json), for
+  Grafana 11 or newer. It asks for the data source and the job.
+
+With the relay's operator listener on the same host as Prometheus, copy the rule
+file to `/etc/prometheus/sunrise-alerts.yaml` and add to `prometheus.yml`:
+
+```yaml
+rule_files:
+  - /etc/prometheus/sunrise-alerts.yaml
+scrape_configs:
+  - job_name: sunrise
+    static_configs:
+      - targets: ["127.0.0.1:9464"]   # [server] operator_listen
+```
+
+`promtool check config /etc/prometheus/prometheus.yml` reports `13 rules found`
+in that file, and after a reload the `sunrise` target is `UP`. In Grafana, take
+**Dashboards > New > Import** and upload `dashboard.json`.
+
+Nothing here sends a notification: route the alerts with your own Alertmanager,
+on the `severity` label (`critical` or `warning`).
 
 ## Admin CLI
 

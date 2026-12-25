@@ -240,16 +240,24 @@ These are `metrics::LATENCY_BUCKETS`, `TRANSFER_BUCKETS` and `COUNT_BUCKETS`. Th
 places a bound at the 0.5 s p99 sync target, so that SLO can be read straight from
 `_bucket{le="0.5"}`.
 
-## Alerts this catalogue exists to feed
+## Alerts
 
-These are the minimum alert rules the self-hosting guide should ship. None ships yet, and there is
-no dashboard ([#1496](https://github.com/justin13888/Sunrise/issues/1496)):
+[`alerts.yaml`](../../deploy/helm/sunrise-server/files/alerts.yaml) holds one Prometheus rule for
+each of these, and [`dashboard.json`](../../deploy/helm/sunrise-server/files/dashboard.json) is a
+Grafana dashboard over the same metrics. The chart installs both, and
+[`self-hosting.md`](./self-hosting.md) §Alerts and dashboard says how to load them without it.
 
-- `sunrise_sync_fanout_latency_seconds` p99 > 0.1 s for 10 min. That is the relay's leg of the 500 ms
-  end-to-end budget, so a breach here spends headroom before users feel it.
-- A 5xx ratio on `sunrise_http_requests_total` above 1 % for 5 min.
-- `sunrise_ratelimit_rejected_total` rising with `scope="account"`. That means a client is looping, not an attack.
-- `sunrise_relay_cursor_gap_total` increasing at all, since a gap is data a device will never receive from the relay.
-- `sunrise_blob_hash_mismatch_total` increasing at all.
-- `sunrise_db_busy_total` increasing at all, since each one is a request the store refused.
-- `sunrise_metrics_series_dropped_total` increasing at all.
+| Alert | Fires when | What it means |
+|---|---|---|
+| `SunriseFanoutSlow`, `SunriseBusFanoutSlow` | p99 of `sunrise_sync_fanout_latency_seconds`, or of `sunrise_sync_bus_fanout_latency_seconds` on a relay of several nodes, is over 0.1 s for 10 min | That is the relay's leg of the 500 ms end-to-end budget, so a breach spends headroom before users feel it. |
+| `SunriseServerErrors` | over 1 % of `sunrise_http_requests_total` is 5xx for 5 min | |
+| `SunriseClientLooping` | `sunrise_ratelimit_rejected_total` keeps rising for 15 min with `scope` `device` or `account` | One signed-in client is looping. A device's own signature is what it is refused under, so `account` alone would miss every signed client. An attack from outside shows as `ip`, and is not this alert. |
+| `SunriseCursorGap` | `sunrise_relay_cursor_gap_total` rises at all | A device will never receive that data from the relay. |
+| `SunriseBlobHashMismatch` | `sunrise_blob_hash_mismatch_total` rises at all | An upload's bytes were not what its client named. |
+| `SunriseDatabaseBusy` | `sunrise_db_busy_total` rises at all | Each one is a request the store refused. |
+| `SunriseMetricsDropped` | `sunrise_metrics_series_dropped_total` rises at all | A defect in the relay, and the other alerts may be blind. |
+| `SunriseBackupStale` | no `admin backup` has succeeded for two days | Fires only once a first backup exists: the relay cannot tell a backup that never ran from one taken by other means, as every Postgres install's is. |
+| `SunriseMaintenanceStale` | no maintenance pass has succeeded for a day | Accounts past their grace period are not being erased. |
+| `SunriseBlobStoreFailing` | calls to the attachment store fail for 5 min | |
+| `SunriseDatabasePoolExhausted` | callers fail to get a Postgres connection for 5 min | |
+| `SunriseRateLimitsUnenforced` | the limiter admits what it cannot decide for 5 min | The relay stays up, without its rate limits. |

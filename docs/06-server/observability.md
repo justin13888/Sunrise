@@ -28,10 +28,10 @@ Target set:
 - Error frequencies by error code.
 
 **Built today:** a request span per HTTP request carrying the method and a
-*templated* endpoint only, plus the event set below. Per-endpoint/status rates,
-connection counts, per-account op rates and slow-query logs have no
-implementation; error frequency is recoverable from the `err_code` field on
-rejection lines, not from a metric.
+*templated* endpoint only, plus the event set below. Request rates per endpoint
+and status and the open streams are metrics, not logs. Per-account op rates and
+slow-query logs have no implementation; error frequency is recoverable from the
+`err_code` field on rejection lines, not from a metric.
 
 The 64 `ev` names the server emits, complete:
 
@@ -555,18 +555,13 @@ any `crates/*/src/logging` module.
   from inside the container, so the image's `HEALTHCHECK` needs no `curl`; see
   [`self-hosting.md`](./self-hosting.md).
 
-## Alerts (managed) — NOT IMPLEMENTED
+## Alerts
 
-No alerting exists ([#1496](https://github.com/justin13888/Sunrise/issues/1496)), and several triggers below have no metric to fire from.
-
-| Alert | Trigger |
-|---|---|
-| WS connection drop spike | >5x baseline |
-| Op ingress error rate | >1% over 5m |
-| S3 errors | any non-zero rate over 5m |
-| Push dispatch failure rate | >5% over 15m |
-| Storage growth anomaly | >2x weekly trendline |
-| Auth failure rate | >5x baseline over 10m |
+Thirteen Prometheus rules and a Grafana dashboard ship in the chart directory;
+[`metrics.md`](./metrics.md) §Alerts lists them, and
+[`self-hosting.md`](./self-hosting.md) §Alerts and dashboard says how to load
+them. They use fixed thresholds. Nothing alerts on a change from a baseline:
+storage growth, push failures and refused sign-ins are on the dashboard only.
 
 ## Audit trail (per-account, retained briefly) — NOT IMPLEMENTED
 
