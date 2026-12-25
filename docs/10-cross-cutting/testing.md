@@ -252,11 +252,12 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
 #### Perf-bench CI integration
 
 - Per-platform baselines live in `bench/baseline.json`, committed to the repo.
-- The suite runs on `schedule` and `workflow_dispatch` only, never on a pull
-  request, and the comparison it prints against that baseline is informational.
+- The suite runs on `schedule`, and on a `workflow_dispatch` with the `nightly`
+  input set, never on a pull request, and the comparison it prints against that
+  baseline is informational.
 - **As specified:** any benchmark regressing >5% blocks merge via a required check, and a nightly job opens a bot PR updating `bench/baseline.json`.
 - **As built:** the `bench-regression` job in `ci.yml` runs on `schedule` and
-  `workflow_dispatch` only — never on a pull request — and carries
+  on a dispatch with `nightly` set — never on a pull request — and carries
   `continue-on-error: true`. It reports; it does not gate. There is no PR
   comment step and no baseline-updating bot PR.
 - **The tolerance it prints against is 60%, not 5%.** The comparison step is
@@ -1013,8 +1014,9 @@ sunrise-sync=1` — the counts are required, see "Running it" below — in a com
 that says what was added to earn it.
 
 **When it runs, and what that costs.** The `mutants` and `mutants-gate` jobs in
-`ci.yml` are `schedule` (04:00 UTC) and `workflow_dispatch` only — never on a
-pull request, because a full pass is hours and no pull request waits that long.
+`ci.yml` run on `schedule` (04:00 UTC) and on a `workflow_dispatch` with the
+`nightly` input set — never on a pull request, because a full pass is hours and
+no pull request waits that long.
 So this is a nightly ratchet on the trunk, not a merge gate: a pull request that
 deletes the test pinning `Backoff::next_delay` merges green, and the gate says
 so the next morning, against a trunk that already contains it. That is a
@@ -1023,8 +1025,15 @@ but it means the floor is a detector with up to a day of lag, not a barrier. To
 score a branch before merging it rather than after, run the job on demand:
 
 ```bash
-gh workflow run ci.yml --ref <branch>
+gh workflow run ci.yml --ref <branch> -f nightly=true
 ```
+
+That runs every nightly job beside the post-merge ones, up to 47 more, and they
+hold the account's runners for hours. Without `-f nightly=true` a dispatched run
+does what a push to `master` does: the post-merge suites and `Bench A/B`, with
+no mutation testing, no full fuzz run, no `bench-regression` and no
+`Sync latency`. `.github/scripts/test_ci_triggers.py` holds each trigger to its
+jobs.
 
 ### Running it
 
@@ -1084,7 +1093,7 @@ What is wired today, in one place:
 
 | Check | Where | Runs on |
 |---|---|---|
-| Every fuzz target, 30 minutes each | `ci.yml` `fuzz` | nightly and `workflow_dispatch` |
+| Every fuzz target, 30 minutes each | `ci.yml` `fuzz` | nightly, and a `workflow_dispatch` with `nightly` set |
 | The fuzz targets a pull request's changed paths reach, 120 seconds each | `ci.yml` `fuzz-pr-plan` and `fuzz-pr` | a pull request touching `crates/sunrise-cbor/`, `crates/sunrise-crypto/`, `crates/sunrise-wire-protocol/`, `crates/sunrise-pairing/`, `crates/sunrise-core/`, `crates/sunrise-http-sig/`, `crates/sunrise-server/src/auth/` or `fuzz/` |
 | No variable-time `==` over a secret-named value | `ci.yml` `constant-time`, contract in `constant-time-gate-contract` | every trigger |
 | External cryptographic review | [`../03-crypto/audit-scope.md`](../03-crypto/audit-scope.md) | scoped, not yet commissioned |
@@ -1265,8 +1274,8 @@ budget) and nightly (long budget)", and then withdrew the first half. ADR-0061
 wires a narrower version of it:
 
 - **Nightly — wired.** `.github/workflows/ci.yml`'s `fuzz` job, one matrix leg
-  per target, 30 minutes each, gated to `schedule` and `workflow_dispatch`
-  exactly like the `mutants` job, on the floating `nightly`. A finding uploads
+  per target, 30 minutes each, gated to `schedule` and a dispatch with
+  `nightly` set exactly like the `mutants` job, on the floating `nightly`. A finding uploads
   its reproducer as an artifact. Its timeout is derived rather than measured,
   and the job's comment says so.
 - **A pull request that touches a decoder — wired, path-filtered.**

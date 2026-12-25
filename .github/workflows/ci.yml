@@ -23,6 +23,17 @@ on:
           measures the spread of the runner itself.
         required: false
         default: ""
+      # Off, a dispatched run does what a push to `master` does. On, it also
+      # runs the jobs held to `schedule`: about 47 of them, for hours. Such a
+      # job's `if:` reads `inputs.nightly`, never the dispatch event itself.
+      # Empty on every other event. `test_ci_triggers.py` holds this.
+      nightly:
+        description: >-
+          Also run the nightly jobs: mutation testing, every fuzz target, the
+          bench regression report and sync latency.
+        required: false
+        type: boolean
+        default: false
 
 # The whole scope this workflow needs, stated where it can be read. Every job
 # below checks out, and `actions/checkout` wants `contents: read` and nothing
@@ -1102,11 +1113,11 @@ jobs:
     # 45 is that 12 minutes plus those, with room; if it trips, check what the
     # crate now compiles and seeds before assuming a hang.
     timeout-minutes: 45
-    # Nightly and on demand only, not on every push. It costs ~9 minutes and,
-    # per the note below, produces a report rather than a verdict — paying that
-    # on every commit for something nobody can act on is waste. testing.md
-    # frames the auto-update as a nightly job anyway.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Nightly and on a dispatch with `nightly` set, not on every push. It costs
+    # ~9 minutes and, per the note below, produces a report rather than a
+    # verdict — paying that on every commit for something nobody can act on is
+    # waste. testing.md frames the auto-update as a nightly job anyway.
+    if: github.event_name == 'schedule' || inputs.nightly
     # NOT a merge gate, deliberately. docs/10-cross-cutting/testing.md specifies
     # a required check that blocks on a >5% regression, and that figure assumes
     # stable hardware. Measured on this runner, the same binary against its own
@@ -1307,9 +1318,9 @@ jobs:
   # (docs/10-cross-cutting/performance-budgets.md section Sync propagation).
   # Unlike the job above it gates: the budget is absolute and the measured p99
   # sits far below it, so a red run is a regression rather than a noisy
-  # neighbour. Nightly and on demand, because it commits 10 000 ops per RTT at
-  # 10 a second, about 17 minutes of measurement with the three legs running
-  # side by side.
+  # neighbour. Nightly and on a dispatch with `nightly` set, because it commits
+  # 10 000 ops per RTT at 10 a second, about 17 minutes of measurement with the
+  # three legs running side by side.
   sync-latency:
     name: Sync latency
     runs-on: ubuntu-latest
@@ -1317,7 +1328,7 @@ jobs:
     # per leg, legs concurrent, plus setup), a cold release build of
     # `sunrise-e2e`'s graph, and room for both to run slower than a laptop.
     timeout-minutes: 45
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || inputs.nightly
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
@@ -1364,10 +1375,10 @@ jobs:
     # harmless: it still uploads its partial outcomes, the gate reads their
     # missing `end_time`, and the whole crate goes unscored that night.
     timeout-minutes: 120
-    # Nightly and on demand, never on a pull request: a full pass is hours,
+    # Nightly and on a dispatch with `nightly` set: a full pass is hours,
     # which is why docs/10-cross-cutting/testing.md scopes it so. Five of the
     # six scoped crates; `mutants-core-changed` below has the sixth.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || inputs.nightly
     strategy:
       # Not fail-fast: a regression in one crate should not hide the scores of
       # the others, and the gate below needs every shard's outcomes to
@@ -1439,7 +1450,7 @@ jobs:
     # `always()` so the gate still scores the shards that finished when one
     # fails to run. A missing shard lowers a crate's measured rate and the gate
     # will say so, which is the honest outcome — silence would not be.
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: always() && (github.event_name == 'schedule' || inputs.nightly)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
@@ -1468,7 +1479,7 @@ jobs:
     runs-on: ubuntu-latest
     # A checkout with history, an API read a nightly looked at, one `git diff`.
     timeout-minutes: 10
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || inputs.nightly
     # `actions: read` lists this workflow's earlier runs and their jobs.
     permissions:
       contents: read
@@ -1550,6 +1561,9 @@ jobs:
         run: python3 .github/scripts/test_mutants_shard.py
       - name: Changed-core base contract
         run: python3 .github/scripts/test_mutants_core_base.py
+      # Here because these are the nightly's jobs, and this one has no `if:`.
+      - name: Trigger contract
+        run: python3 .github/scripts/test_ci_triggers.py
 
   apple-preflight-contract:
     name: Apple preflight contract
@@ -1580,7 +1594,7 @@ jobs:
     # now nothing kept them in step. The divergence this guards against
     # gets introduced in a pull request, so it has to be caught in one:
     # the matrix that would notice it for real is `schedule ||
-    # workflow_dispatch` and would not report until the next morning at
+    # inputs.nightly` and would not report until the next morning at
     # 04:00, by which time a floor has already been compared against a
     # population that was measured differently.
     steps:
@@ -2801,7 +2815,7 @@ jobs:
     runs-on: ubuntu-latest
     # A checkout and one `cargo metadata --no-deps`. Seconds.
     timeout-minutes: 5
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || inputs.nightly
     outputs:
       targets: ${{ steps.plan.outputs.targets }}
     env:
@@ -2836,7 +2850,7 @@ jobs:
     # laptop from a warm registry. Sixty is double the sum on that machine and
     # wants replacing with a real figure the first time a nightly completes.
     timeout-minutes: 60
-    # Nightly and on demand — the same gate the `mutants` job carries. Half an
+    # Nightly and on a dispatch with `nightly` set, as `mutants` is. Half an
     # hour a target, across every target, is hours of runner time, which is a
     # nightly's shape, not a pull request's. A merge to `master` that
     # touches a decoder gets the short, path-filtered `fuzz-pr` job below
@@ -2845,7 +2859,7 @@ jobs:
     # This job and `fuzz-pr` both use the floating `nightly` (ADR-0077). A
     # nightly rustc regression reds this job, where nobody's change is under
     # review; in `fuzz-pr` the same regression is only a warning annotation.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || inputs.nightly
     strategy:
       # Not fail-fast: a finding in one parser must not hide whether the
       # others ran clean. Each target is an independent search.
@@ -2886,7 +2900,7 @@ jobs:
           # nothing: a nightly toolchain and `RUSTFLAGS: ""` put it at a
           # different env hash from every other cache in this file.
           shared-key: fuzz
-          # This job runs only on `schedule` and `workflow_dispatch`, so the
+          # This job runs only on `schedule` and a `nightly` dispatch, so the
           # ref is the default branch in practice. The exception this guards is
           # a manual dispatch on a feature branch, which would otherwise write
           # a ~260 MiB entry nothing else can ever read.
