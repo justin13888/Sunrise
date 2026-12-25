@@ -27,9 +27,8 @@ rule:
 
 * `mise.toml` — the `mutants` task, which is what a person runs locally.
 * `.github/actions/mutants-shard/action.yml` — one shard of a CI mutation
-  run, which ci.yml's nightly `mutants` matrix and mutation-core.yml's
-  weekly `sunrise-core` matrix both call. Until `sunrise-core` moved out,
-  this was ci.yml's `mutants` matrix itself.
+  run, which ci.yml's nightly `mutants` matrix and its
+  `mutants-core-changed` job both call.
 * `docs/10-cross-cutting/testing.md` — the prose that says the rule.
 
 Two of them are executable today and this gate checks every place one can
@@ -481,14 +480,13 @@ EXPECTED_INVOCATIONS = 2
 # it, and deciding otherwise would need the gate to know what CI
 # executes, which is a different tool.
 #
-# The CI role moved out of `ci.yml` when `sunrise-core`'s shards moved to
-# `mutation-core.yml`: both matrices run one shard through the
-# `mutants-shard` composite action, which holds the invocation once, so that
-# action is what the CI role names.
+# The CI role is not `ci.yml`: its two mutation jobs each run a shard through
+# the `mutants-shard` composite action, which holds the invocation once, so
+# that action is what the role names.
 REQUIRED_ROLES = (
     (pathlib.Path("mise.toml"), "the local `mutants` task"),
     (pathlib.Path(".github/actions/mutants-shard/action.yml"),
-     "the `mutants-shard` action the CI mutation matrices run"),
+     "the `mutants-shard` action the CI mutation jobs run"),
 )
 
 

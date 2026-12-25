@@ -2,7 +2,13 @@
     "name": "Protect master",
     "target": "branch",
     "enforcement": "active",
-    "bypass_actors": [],
+    "bypass_actors": [
+        {
+            "actor_id": 5,
+            "actor_type": "RepositoryRole",
+            "bypass_mode": "always"
+        }
+    ],
     "conditions": {
         "ref_name": {
             "exclude": [],
@@ -34,6 +40,22 @@
                 "required_status_checks": [
                     {
                         "context": "Appcast generator contract",
+                        "integration_id": 15368
+                    },
+                    {
+                        "context": "Bun lint & format",
+                        "integration_id": 15368
+                    },
+                    {
+                        "context": "Bun typecheck",
+                        "integration_id": 15368
+                    },
+                    {
+                        "context": "Rust (ubuntu-latest)",
+                        "integration_id": 15368
+                    },
+                    {
+                        "context": "Workflow hardening gate",
                         "integration_id": 15368
                     }
                 ]

@@ -56,7 +56,21 @@ only after it runs again.
 
 ## Current state
 
-`protect-master.json` requires `Appcast generator contract` (#304). That is
-not the whole set of contexts the rule required in the past, and nothing in
-the tree records that set. The file lists only what a pull request has
-justified, and other contexts join through pull requests of their own.
+Read on 2026-12-24, the live ruleset has no `required_status_checks` rule, so
+no check blocks a merge until an admin applies this file (#1092).
+
+`protect-master.json` requires five contexts, all of them jobs that run on every
+pull request and finish in minutes:
+
+- `Rust (ubuntu-latest)`: format, both clippy halves and the toolchain check
+- `Bun lint & format` and `Bun typecheck`
+- `Workflow hardening gate`, which is also what checks this file
+- `Appcast generator contract` (#304)
+
+`cargo-deny` is left out on purpose: it fails when an advisory is published
+against a dependency, which would block every open pull request for a reason
+none of them caused. Other contexts join through pull requests of their own.
+
+`bypass_actors` names the repository admin role (`actor_id` 5), as the live
+ruleset does. An update replaces the whole list, so applying a file without it
+would remove the maintainer's own bypass.

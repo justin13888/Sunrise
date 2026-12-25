@@ -47,7 +47,7 @@ hooks {
     }
 
     // As light as pre-commit, over the whole tree rather than the staged
-    // files: format, lint and typecheck, and no test suite (#1117). A push
+    // files: format, lint, typecheck and rustdoc, and no test suite (#1117). A push
     // that took 15-22 minutes timed out over SSH. The test suites run in CI on
     // every push to `master`, nightly and on dispatch; `mise run pre-push` runs
     // them locally as an explicit opt-in, and `mise run rust-test-changed` /
@@ -61,6 +61,10 @@ hooks {
             ["bun-typecheck"] { check = "mise run typecheck" }
             ["rust-fmt"] { check = "mise run rust-fmt-check" }
             ["rust-clippy"] { check = "mise run rust-clippy-workspace" }
+            // The one check here no other step implies: a broken intra-doc
+            // link passes clippy and every test, and CI builds the docs only
+            // after the merge, so nothing before `master` would catch it.
+            ["rust-doc"] { check = "mise run rust-doc" }
         }
     }
 }
