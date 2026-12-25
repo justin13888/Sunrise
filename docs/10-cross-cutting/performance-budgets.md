@@ -253,7 +253,8 @@ itself.
   merge via a required check, and a "Hard cap" violation on the user's path
   blocks release.
 - **As built, the Criterion suite:** the `bench-regression` job in `ci.yml`
-  runs on `schedule` and `workflow_dispatch` only — never on a pull request —
+  runs on `schedule`, and on a `workflow_dispatch` with the `nightly` input
+  set — never on a pull request, a push or a default dispatch —
   on `ubuntu-latest` and on the pinned `macos-15` image, one leg per platform
   key in `bench/baseline.json`. It carries `continue-on-error: true` and
   compares with a **60%** tolerance rather than 5%. It reports; it blocks
@@ -282,8 +283,8 @@ itself.
   [#1250](https://github.com/justin13888/Sunrise/issues/1250)).
 - **As built, the sync propagation budget:** the `Sync latency` job runs the
   harness under [Sync propagation](#sync-propagation-commit-on-one-device--applied-on-another)
-  nightly and on demand, and it does gate: it fails when the p99 at any RTT the
-  budget covers reaches 500 ms. An absolute budget with the measured tail far
+  nightly and on a dispatch with `nightly` set, and it does gate: it fails when
+  the p99 at any RTT the budget covers reaches 500 ms. An absolute budget with the measured tail far
   below it is not at the mercy of runner noise the way a 5% relative gate is.
   It is still not a pull-request check — it takes minutes — so a regression
   there turns the nightly run red rather than stopping a merge.

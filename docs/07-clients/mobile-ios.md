@@ -65,7 +65,8 @@ What exists today:
   **default branch** alone, and that is `master`, so the 04:00 nightly builds
   `master` and nothing else, and no `--ref` can change it.
   `workflow_dispatch` is the one that will build any ref on request:
-  `gh workflow run ci.yml --ref <branch>`.
+  `gh workflow run ci.yml --ref <branch>`. It runs what a push to `master`
+  runs, this job included; `-f nightly=true` adds the nightly-only jobs.
 
 ## Run it
 

@@ -639,7 +639,7 @@ class FlagsGateContract(unittest.TestCase):
     # character. Latent in this repository rather than live — today's
     # `ci.yml:911` is `-p ${{ matrix.crate }}`, which holds no operator —
     # and one edit away, since the `mutants` matrix is
-    # `schedule || workflow_dispatch` and `ci.yml:17` already declares
+    # `schedule || inputs.nightly` and `ci.yml:17` already declares
     # the dispatch.
 
     def test_a_template_expression_operator_does_not_end_the_command(self):
