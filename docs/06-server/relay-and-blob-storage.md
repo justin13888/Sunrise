@@ -136,6 +136,7 @@ it is under the database key at rest:
 | `committed_blobs` | **raw ids** | per account, each readable blob's key and its ciphertext size, which `sunrise_blob_storage_bytes` sums |
 | `device_cursors` | **raw ids** | per device, stream and originating device, the `seq` it declared applied on `POST /sync/subscribe`; a Stream read through a viewer grant declares none |
 | `viewer_grants` | **raw ids**, account ids, a hash | per grant, its random id, the owning account, the owner's `stream_id`, the BLAKE3 of the claim token (never the token), the recipient account once claimed, the expiry, and when it was made and claimed: the sharing graph at account granularity (ADR-0074) |
+| `last_backup` | nothing personal | one row: when `admin backup` last succeeded and how long it took. SQLite only |
 
 So the channel namespace is hashed and the routing ids inside it are not. The
 `id_h` truncation in `logging/mod.rs` is applied to **log output**, not to
@@ -185,6 +186,7 @@ how far along it is in `PRAGMA user_version`. On open, `Store::open`:
 | 0008 `recovery_across_rotation` | Adds each account's identity chain record and the checks left of its replaced recovery blobs (ADR-0070). |
 | 0009 `devices_revoked_by_key` | Adds `devices.revoked_by_key` and `devices.revoked_signed_at_ms`, who revoked a device and when they signed it (ADR-0056 §5). |
 | 0010 `viewer_grants` | Adds the relay viewer grants, cascading from both the owning and the recipient account (ADR-0074). Created empty. |
+| 0011 `last_backup` | Adds the row `admin backup` records its last success in. Created empty. |
 
 A shipped migration is never edited: migration 0001 executes the tenants'
 `SCHEMA` constants, so those are frozen with it, and a test builds a database

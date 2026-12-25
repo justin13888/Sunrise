@@ -539,6 +539,60 @@ async fn an_abandoned_upload_is_swept_after_its_ttl() {
     assert_eq!(h.fetch(&committed).await, StatusCode::OK);
 }
 
+/// A clean pass is recorded and scraped. A dry run did no maintenance, and one
+/// that left an item behind is not a success: an erasure that fails every time
+/// has to age the gauge the alert watches.
+#[cfg(unix)]
+#[tokio::test]
+async fn only_a_clean_pass_moves_the_last_success() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const LAST: &str = "sunrise_maintenance_last_success_timestamp_seconds";
+    let h = Harness::new();
+    maintenance::run(&h.state, T0_MS, true).await.unwrap();
+    assert_eq!(h.scraped(LAST).await, None, "a dry run is not a pass");
+    assert_eq!(h.pass().await.failures, 0);
+    let first = h.scraped(LAST).await;
+    assert_eq!(first.as_deref(), Some("1800000000"));
+    assert!(h
+        .scraped("sunrise_maintenance_last_duration_seconds")
+        .await
+        .is_some());
+
+    let orphan = h.dir.path().join("committed").join("cd".repeat(16));
+    let locked = orphan.join("aa");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("0"), "chunk").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    h.at(T0_MS + DAY_MS);
+    let stale = newest_ms(&orphan) + 25 * 60 * 60 * 1000;
+    let report = maintenance::run(&h.state, stale, false).await.unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(report.failures, 1);
+    assert_eq!(h.scraped(LAST).await, first);
+}
+
+/// `admin backup` is another process: what it leaves in the database is what
+/// the relay's scrape reports, and there is no series before the first.
+#[tokio::test]
+async fn the_last_backup_reaches_the_scrape() {
+    const LAST: &str = "sunrise_backup_last_success_timestamp_seconds";
+    let h = Harness::new();
+    assert_eq!(h.scraped(LAST).await, None);
+    h.db()
+        .record_backup(&crate::store::LastBackup {
+            finished_at_ms: T0_MS,
+            duration_ms: 1_500,
+        })
+        .unwrap();
+    assert_eq!(h.scraped(LAST).await.as_deref(), Some("1800000000"));
+    assert_eq!(
+        h.scraped("sunrise_backup_last_duration_seconds")
+            .await
+            .as_deref(),
+        Some("1.5")
+    );
+}
+
 /// Directories left by an account that no longer exists — a crash between an
 /// erasure's commit and its file deletion — are swept once stale.
 #[tokio::test]

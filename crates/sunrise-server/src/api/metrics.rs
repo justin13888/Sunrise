@@ -125,6 +125,20 @@ async fn sample_counts(state: &ServerState) {
     );
     m.set_gauge("sunrise_relay_log_bytes", &[], n(stats.relay_bytes));
     m.set_gauge("sunrise_blob_storage_bytes", &[], n(stats.blob_bytes));
+    // No series before the first success: a zero would read as a backup taken
+    // in 1970, and an absence is something a dashboard can say.
+    if let Some(backup) = stats.last_backup {
+        m.set_gauge(
+            "sunrise_backup_last_success_timestamp_seconds",
+            &[],
+            n(backup.finished_at_ms) / 1000.0,
+        );
+        m.set_gauge(
+            "sunrise_backup_last_duration_seconds",
+            &[],
+            n(backup.duration_ms) / 1000.0,
+        );
+    }
 }
 
 #[cfg(test)]

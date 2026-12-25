@@ -47,6 +47,7 @@ mod tests;
 mod two_node;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod, Runtime};
@@ -284,7 +285,7 @@ impl PgConnect {
     /// `notices`; `notices` closes when the connection ends.
     pub(crate) async fn listen(
         &self,
-        notices: tokio::sync::mpsc::UnboundedSender<Notification>,
+        notices: tokio::sync::mpsc::UnboundedSender<Notice>,
     ) -> Result<Client, OpenError> {
         match &self.tls {
             Some(tls) => {
@@ -305,10 +306,13 @@ impl PgConnect {
     }
 }
 
+/// A notification, and when this node's connection received it.
+pub(crate) type Notice = (tokio::time::Instant, Notification);
+
 /// Run `conn` until it ends, forwarding each notification to `notices`.
 fn drive<S, T>(
     mut conn: tokio_postgres::Connection<S, T>,
-    notices: tokio::sync::mpsc::UnboundedSender<Notification>,
+    notices: tokio::sync::mpsc::UnboundedSender<Notice>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -318,7 +322,7 @@ fn drive<S, T>(
         while let Some(message) = messages.next().await {
             match message {
                 Ok(AsyncMessage::Notification(n)) => {
-                    if notices.send(n).is_err() {
+                    if notices.send((tokio::time::Instant::now(), n)).is_err() {
                         return;
                     }
                 }
@@ -335,6 +339,9 @@ fn drive<S, T>(
 pub struct PgStore {
     pool: Pool,
     connect: PgConnect,
+    /// Where waits for a pooled connection are timed, once a relay owns this
+    /// store. Unset for a store opened before there is a registry.
+    metrics: Arc<std::sync::OnceLock<crate::Metrics>>,
 }
 
 impl std::fmt::Debug for PgStore {
@@ -356,7 +363,16 @@ impl PgStore {
             let client: &mut Client = &mut client;
             migrations::migrate(client).await?;
         }
-        Ok(Self { pool, connect })
+        Ok(Self {
+            pool,
+            connect,
+            metrics: Arc::default(),
+        })
+    }
+
+    /// Time every wait for a pooled connection in `metrics` from here on.
+    pub fn measure_in(&self, metrics: crate::Metrics) {
+        let _ = self.metrics.set(metrics);
     }
 
     /// How this store reaches its database, for the listener and the
@@ -368,7 +384,22 @@ impl PgStore {
 
     /// A pooled connection.
     pub(crate) async fn client(&self) -> Result<deadpool_postgres::Object, MetadataError> {
-        self.pool.get().await.map_err(unavailable)
+        let asked = tokio::time::Instant::now();
+        let got = self.pool.get().await;
+        if let Some(metrics) = self.metrics.get() {
+            let result = match &got {
+                Ok(_) => "ok",
+                Err(deadpool_postgres::PoolError::Timeout(_)) => "timeout",
+                Err(_) => "failed",
+            };
+            metrics.observe(
+                "sunrise_db_pool_wait_seconds",
+                &[("result", result)],
+                crate::metrics::LATENCY_BUCKETS,
+                asked.elapsed().as_secs_f64(),
+            );
+        }
+        got.map_err(unavailable)
     }
 
     /// Take the maintenance lead, or `None` when another node holds it.

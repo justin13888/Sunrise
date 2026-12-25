@@ -807,9 +807,9 @@ ceiling is the per-node value times the node count:
 - Which devices are online, for push: a device streaming on one node can be
   sent a wake-up push by another. It wakes, finds its stream current, and
   sleeps again.
-- `sunrise_sync_fanout_latency_seconds` is not observed on a Postgres node:
-  it times the single-binary relay's in-process fan-out, which a cluster does
-  not use.
+- Fan-out latency: a node times what it delivers from when it hears of a batch,
+  as `sunrise_sync_bus_fanout_latency_seconds`. The single-node metric,
+  `sunrise_sync_fanout_latency_seconds`, is not observed.
 
 **Blobs** stay on the filesystem under `data_dir/blobs`, which every node must
 mount (NFS, a cluster filesystem), or move to an object store every node
@@ -1044,6 +1044,10 @@ plaintext.
   last, so every blob in the backup is whole; a blob finalized after the
   database copy is left out, which is safe because no op in that copy names
   it.
+- **What it leaves behind.** A backup that finishes records its time and
+  duration in the live database, and the relay exposes both
+  (`sunrise_backup_last_success_timestamp_seconds`). `"recorded": false` in the
+  output means the backup is whole and that record could not be written.
 - **Scheduled:** run the same command from a systemd timer or cron, into a new
   directory each time, and ship the directories off-host. For an encrypted
   install this is the continuous option: what leaves the host is ciphertext,

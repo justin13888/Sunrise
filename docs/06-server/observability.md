@@ -33,7 +33,7 @@ connection counts, per-account op rates and slow-query logs have no
 implementation; error frequency is recoverable from the `err_code` field on
 rejection lines, not from a metric.
 
-The 63 `ev` names the server emits, complete:
+The 64 `ev` names the server emits, complete:
 
 <!-- Extracted from the tree; do not edit by hand. Re-run and reconcile:
      grep -rhoE 'ev = "srv\.[a-z0-9_.]+"' crates/sunrise-server/src | sort -u
@@ -78,6 +78,7 @@ srv.sync.token_expired
 srv.sync.device_revoked
 srv.sync.grant_revoked
 srv.sync.session_store_failed
+srv.sync.stream_lagged
 srv.grant.created                srv.grant.claimed
 srv.grant.withdrawn
 srv.push.disabled                srv.push.lookup_failed
@@ -174,6 +175,8 @@ sunrise_account_create_total
 sunrise_account_delete_total
 sunrise_accounts
 sunrise_auth_verify_total                 {result, reason}
+sunrise_backup_last_duration_seconds
+sunrise_backup_last_success_timestamp_seconds
 sunrise_blob_bytes_total                  {direction}
 sunrise_blob_chunk_total
 sunrise_blob_fetch_total
@@ -182,9 +185,11 @@ sunrise_blob_gc_deleted_total
 sunrise_blob_hash_mismatch_total
 sunrise_blob_init_total
 sunrise_blob_storage_bytes
+sunrise_blob_store_duration_seconds       {kind, result}
 sunrise_blob_upload_duration_seconds
 sunrise_build_info                        {version, commit}
 sunrise_db_busy_total
+sunrise_db_pool_wait_seconds              {result}
 sunrise_db_query_duration_seconds         {endpoint}
 sunrise_db_size_bytes
 sunrise_device_sig_rejected_total         {reason}
@@ -198,6 +203,8 @@ sunrise_http_request_duration_seconds     {endpoint, method}
 sunrise_http_requests_total               {endpoint, method, status}
 sunrise_identity_chain_pin_total
 sunrise_key_bundle_pin_total
+sunrise_maintenance_last_duration_seconds
+sunrise_maintenance_last_success_timestamp_seconds
 sunrise_metrics_series_dropped_total
 sunrise_oidc_jwks_fetch_total             {result}
 sunrise_pairing_total                     {result}
@@ -218,6 +225,7 @@ sunrise_relay_log_evicted_total
 sunrise_snapshot_pin_total
 sunrise_start_time_seconds
 sunrise_sync_batch_ops
+sunrise_sync_bus_fanout_latency_seconds
 sunrise_sync_fanout_latency_seconds
 sunrise_sync_negotiate_refused_total      {reason}
 sunrise_sync_ops_delivered_total
@@ -226,11 +234,12 @@ sunrise_sync_refresh_total
 sunrise_sync_resume_conflict_total
 sunrise_sync_session_total
 sunrise_sync_sessions_active
+sunrise_sync_stream_lagged_total
 sunrise_sync_stream_total
 sunrise_sync_streams_active
 ```
 
-58 metric names, and four that earlier revisions of this file listed and the
+66 metric names, and four that earlier revisions of this file listed and the
 tree does not define: `sunrise_sync_token_expired_total`,
 `sunrise_sync_token_refresh_rejected_total`, `sunrise_sync_token_refreshed_total`,
 `sunrise_sync_unauthenticated_total`. The token-lifecycle counters collapsed into

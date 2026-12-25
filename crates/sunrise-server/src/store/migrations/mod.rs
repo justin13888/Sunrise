@@ -110,6 +110,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "viewer_grants",
         apply: viewer_grants,
     },
+    Migration {
+        id: 11,
+        name: "last_backup",
+        apply: last_backup,
+    },
 ];
 
 /// The version this binary migrates to, and the newest it will open.
@@ -239,6 +244,12 @@ fn devices_revoked_by_key(conn: &Connection) -> rusqlite::Result<()> {
 /// Created empty: no relay routed a Stream to a second account before it.
 fn viewer_grants(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(super::viewer_grants::SCHEMA)
+}
+
+/// 0011: the row `store::last_backup` keeps the last successful `admin backup`
+/// in. Created empty: a backup taken before it left no record.
+fn last_backup(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(super::last_backup::SCHEMA)
 }
 
 /// The database's `user_version`.

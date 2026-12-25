@@ -212,6 +212,44 @@ async fn a_batch_only_its_writers_stream_received_is_not_observed() {
     assert_eq!(client.metrics.histogram_count(FANOUT, &[]), 0);
 }
 
+/// A stream too slow for the live fan-out is ended rather than carried on past
+/// the frames it lost: the client then resumes from the last id it was sent,
+/// and the durable log replays every one of them.
+#[tokio::test]
+async fn a_stream_that_falls_behind_is_ended_and_resumes_without_a_hole() {
+    const LAGGED: &str = "sunrise_sync_stream_lagged_total";
+    let state = ServerState::new(ServerConfig::default());
+    let client = Client::from_state(state.clone());
+    let reader = establish(&client).await;
+    let writer = establish(&client).await;
+    subscribe(&client, &reader, None).await;
+    assert_eq!(publish(&client, &writer, vec![], 1).await, StatusCode::OK);
+    let session = state.sessions.get(&reader, T0_MS).await.unwrap().unwrap();
+
+    let (body, ()) = tokio::join!(read(&client, &reader, &[]), async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // One more than the hub buffers, with no await between them, so the
+        // stream's task cannot read any before the first is dropped.
+        for _ in 0..=256 {
+            state.relay.publish(
+                session.channel(STREAM_BYTES),
+                crate::relay::RelayFrame::opaque(crate::relay::new_conn(), vec![0]),
+            );
+        }
+    });
+    assert!(
+        body.contains("\"kind\":\"closed\"") && body.contains("SYNC_NETWORK_UNAVAILABLE"),
+        "the stream was not ended: {body}"
+    );
+    assert_eq!(client.metrics.get(LAGGED), 1);
+    assert_eq!(body.matches("\"kind\":\"ops\"").count(), 1, "{body}");
+
+    // What the hub dropped is still in the log, past the last id sent.
+    assert_eq!(publish(&client, &writer, vec![], 2).await, StatusCode::OK);
+    let resumed = read(&client, &reader, &[("last-event-id", "1")]).await;
+    assert!(resumed.contains("id: 2"), "nothing resumed: {resumed}");
+}
+
 /// Was `ws_malformed_op_batch_nacked_no_fanout`.
 ///
 /// Shape changed: a `Nack` frame becomes a refusal status, and the body is

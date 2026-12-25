@@ -266,7 +266,8 @@ impl ServerState {
         use crate::store::postgres::{PgFanout, PgLimiter, PgRendezvous, PgSessions};
         let push = crate::push::from_config(&config.push, Arc::clone(&clock))?;
         let mut state = Self::assemble(config, clock, Arc::new(store.clone()), push)?;
-        let feed = PgFanout::spawn(store.clone(), state.relay.clone());
+        store.measure_in(state.metrics.clone());
+        let feed = PgFanout::spawn(store.clone(), state.relay.clone(), state.metrics.clone());
         state.relay = state.relay.with_feed(Arc::new(feed.clone()));
         state.sessions = crate::sync_session::SessionStore::with_backend(Arc::new(
             PgSessions::new(store.clone()),
@@ -324,9 +325,9 @@ impl ServerState {
             clock,
             token_verifier: Arc::new(Metered::new(Arc::new(NullVerifier), metrics.clone())),
             store,
-            metrics,
             in_flight: crate::metrics::Occupancy::new(),
-            blobs,
+            blobs: Arc::new(crate::blob::MeteredBlobs::new(blobs, metrics.clone())),
+            metrics,
             durable_caps: crate::relay_log::DurableCaps::default(),
             sessions: crate::sync_session::SessionStore::new(),
             drain: crate::drain::Drain::new(),
@@ -444,7 +445,7 @@ impl ServerState {
     /// embedding's and a test's.
     #[must_use]
     pub fn with_blob_backend(mut self, blobs: Arc<dyn BlobBackend>) -> Self {
-        self.blobs = blobs;
+        self.blobs = Arc::new(crate::blob::MeteredBlobs::new(blobs, self.metrics.clone()));
         self
     }
 

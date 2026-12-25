@@ -358,6 +358,7 @@ impl PgStore {
             blob_bytes: unsigned(r.get(6)),
             relay_frames: unsigned(r.get(7)),
             relay_bytes: unsigned(r.get(8)),
+            last_backup: None,
         })
     }
 
