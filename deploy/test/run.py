@@ -4,9 +4,9 @@
 `deploy/caddy/Caddyfile` and `deploy/nginx/sunrise.conf.template` each claim a
 list of properties in their header. This is what makes those claims tested
 rather than hoped: for each proxy it starts a fresh `sunrise-server` on its
-default loopback bind, starts the proxy's official image on the host network
-with the shipped file mounted unchanged, and drives it from client containers
-on a bridge network, each with its own address:
+default loopback bind, starts the proxy's official image beside it with the
+shipped file mounted unchanged, and drives it from client containers on a
+bridge network, each with its own address:
 
 - the per-address limit trips at the configured threshold for two clients
   independently, and a forged `X-Forwarded-For` or `Forwarded` moves neither;
@@ -18,7 +18,14 @@ on a bridge network, each with its own address:
 - `/metrics` is unreachable from outside, while the relay serves it on
   loopback.
 
-Needs Docker and a built `sunrise-server`. CI runs it as the `deploy-test` job:
+The relay, the proxy and this script's own checks share a network namespace
+made for the test, not the machine's. The shipped files bind 443 on every
+address, which fails while anything holds 443 on any one address, and some of
+GitHub's hosted runners keep an egress proxy on 127.0.0.2:443
+(actions/runner-images#15496).
+
+Needs Linux, Docker, `sudo` (to enter that namespace) and a built
+`sunrise-server`. CI runs it as the `deploy-test` job:
 
     cargo build -p sunrise-server --bin sunrise-server
     python3 deploy/test/run.py --server target/debug/sunrise-server
@@ -30,6 +37,7 @@ log and the proxy's are printed), 2 when the test cannot run.
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import pathlib
 import shutil
@@ -44,8 +52,10 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NETWORK = "sunrise-deploy-test"
 SUBNET = "10.77.0.0/16"
-# The host's address on the bridge: where the client containers reach a proxy
-# listening on the host network.
+# The machine's own address on the bridge.
+BRIDGE = "10.77.0.2"
+# The test namespace's address on the bridge: where the client containers reach
+# the proxy.
 GATEWAY = "10.77.0.1"
 DOMAIN = "relay.test"
 UPSTREAM = "127.0.0.1:8443"
@@ -167,6 +177,39 @@ class Client:
         return done.returncode, parse_include(done.stdout)
 
 
+class Namespace:
+    """The network namespace the relay and the proxy share, held by a container."""
+
+    name = "sunrise-deploy-namespace"
+
+    def start(self) -> None:
+        docker("rm", "-f", self.name, check=False)
+        docker(
+            "run", "-d", "--name", self.name, "--network", NETWORK, "--ip", GATEWAY,
+            "--entrypoint", "sleep", IMAGES["curl"], "infinity",
+        )
+
+    def stop(self) -> None:
+        docker("rm", "-f", self.name, check=False)
+
+    def run_self(self) -> int:
+        """Run this script again inside the namespace, as the same user."""
+        pid = docker("inspect", "-f", "{{.State.Pid}}", self.name).stdout.strip()
+        return subprocess.run(
+            [
+                "sudo", "nsenter", f"--net=/proc/{pid}/ns/net", "sudo", "-u", getpass.getuser(),
+                sys.executable, str(pathlib.Path(__file__).resolve()), *sys.argv[1:], "--inside",
+            ],
+            check=False,
+        ).returncode
+
+
+def port_holders() -> str:
+    """What listens on the proxies' ports here: address, process and PID."""
+    # Root, because `ss` names only the caller's own processes otherwise.
+    return run("sudo", "-n", "ss", "-Hlntup", "( sport = :80 or sport = :443 )").stdout.strip()
+
+
 class Relay:
     """`sunrise-server` on its default loopback bind, logging to a file."""
 
@@ -255,7 +298,9 @@ def local_declared_oversize(path: str) -> int:
 def start_proxy(kind: str, workdir: pathlib.Path) -> str:
     name = f"sunrise-deploy-{kind}"
     docker("rm", "-f", name, check=False)
-    common = ["run", "-d", "--name", name, "--network", "host"]
+    if holders := port_holders():
+        raise Failure(f"a port {name} binds is already held:\n{holders}")
+    common = ["run", "-d", "--name", name, "--network", f"container:{Namespace.name}"]
     if kind == "caddy":
         docker(
             *common,
@@ -295,7 +340,12 @@ def wait_for_proxy(client: Client, proxy: str) -> None:
         if last.status == 200:
             return
         if docker("inspect", "-f", "{{.State.Running}}", proxy, check=False).stdout.strip() != "true":
-            break
+            code = docker("inspect", "-f", "{{.State.ExitCode}}", proxy, check=False).stdout.strip()
+            logs = docker("logs", "--tail", "5", proxy, check=False)
+            raise Failure(
+                f"{proxy} exited with {code} before it answered:\n{logs.stdout}{logs.stderr}"
+                f"listening on its ports: {port_holders() or 'nothing'}"
+            )
         time.sleep(1)
     raise Failure(f"{proxy} did not proxy /api/v1/health within 60 s: {last!r}")
 
@@ -456,6 +506,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--server", required=True, type=pathlib.Path, help="a built sunrise-server")
     parser.add_argument("--proxy", choices=["caddy", "nginx", "all"], default="all")
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if not args.server.is_file():
@@ -465,21 +516,27 @@ def main() -> int:
         print("docker is not on PATH", file=sys.stderr)
         return 2
 
+    clients = {name: Client(name, address) for name, address in CLIENTS.items()}
+    if args.inside:
+        kinds = ["caddy", "nginx"] if args.proxy == "all" else [args.proxy]
+        results = [run_proxy(kind, args.server.resolve(), clients) for kind in kinds]
+        return 0 if all(results) else 1
+
     for image in IMAGES.values():
         docker("pull", "-q", image)
     docker("network", "rm", NETWORK, check=False)
-    docker("network", "create", "--subnet", SUBNET, "--gateway", GATEWAY, NETWORK)
-    clients = {name: Client(name, address) for name, address in CLIENTS.items()}
+    docker("network", "create", "--subnet", SUBNET, "--gateway", BRIDGE, NETWORK)
+    namespace = Namespace()
     try:
+        namespace.start()
         for client in clients.values():
             client.start()
-        kinds = ["caddy", "nginx"] if args.proxy == "all" else [args.proxy]
-        results = [run_proxy(kind, args.server.resolve(), clients) for kind in kinds]
+        return namespace.run_self()
     finally:
         for client in clients.values():
             client.stop()
+        namespace.stop()
         docker("network", "rm", NETWORK, check=False)
-    return 0 if all(results) else 1
 
 
 if __name__ == "__main__":
