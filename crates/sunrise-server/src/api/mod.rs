@@ -40,6 +40,7 @@ pub mod key_bundle;
 pub mod meta;
 pub mod metrics;
 pub mod observe;
+mod oversize;
 pub mod pairing;
 pub mod ratelimit;
 pub mod recovery_blob;
@@ -80,10 +81,13 @@ pub type ApiRouter = kynos::Router<
         kynos::middleware::stack::Cons<
             kynos::middleware::limits::body_size::BodySize,
             kynos::middleware::stack::Cons<
-                ratelimit::Admission,
+                oversize::DiscardRefused,
                 kynos::middleware::stack::Cons<
-                    observe::RequestMeter,
-                    kynos::middleware::stack::Cons<observe::TraceRequest, ()>,
+                    ratelimit::Admission,
+                    kynos::middleware::stack::Cons<
+                        observe::RequestMeter,
+                        kynos::middleware::stack::Cons<observe::TraceRequest, ()>,
+                    >,
                 >,
             >,
         >,
@@ -187,6 +191,9 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
         // Configuring the limit and documenting that a limit exists are one
         // action here: `BodySize` contributes 413 to every operation it covers,
         // so an API cannot quietly reject payloads it claims to accept.
+        .intercept(oversize::DiscardRefused {
+            limit: config.max_body_bytes as u64,
+        })
         .intercept(kynos::middleware::limits::body_size::BodySize::new(
             config.max_body_bytes as u64,
         ))

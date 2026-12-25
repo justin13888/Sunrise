@@ -44,7 +44,6 @@ import argparse
 import json
 import pathlib
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -296,25 +295,17 @@ def local(path: str, listener: str = UPSTREAM) -> tuple[int, str]:
         return 0, ""
 
 
-def local_declared_oversize(path: str) -> int:
-    """The status the relay answers a POST declaring an oversize body with.
-
-    Over a raw socket, because the relay answers from the declared length and
-    closes before the body is sent: a client that insists on writing the body
-    first, as `urllib` does, gets a broken pipe instead of the response.
-    """
-    host, port = UPSTREAM.split(":")
-    with socket.create_connection((host, int(port)), timeout=10) as sock:
-        sock.sendall(
-            (
-                f"POST {path} HTTP/1.1\r\nHost: {UPSTREAM}\r\n"
-                f"Content-Type: application/json\r\nContent-Length: {OVERSIZE}\r\n\r\n"
-            ).encode()
-        )
-        head = sock.recv(4096).decode(errors="replace")
+def local_oversize(path: str) -> int:
+    """The status the relay itself answers an oversize POST with."""
+    request = urllib.request.Request(
+        f"http://{UPSTREAM}{path}", data=bytes(OVERSIZE), headers={"Content-Type": "application/json"}
+    )
     try:
-        return int(head.split()[1])
-    except (IndexError, ValueError):
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except OSError:
         return 0
 
 
@@ -454,7 +445,7 @@ def check_oversize_body(c: Client, at_proxy: bool) -> None:
         data_file="/tmp/oversize",
         max_time=30,
     )
-    status = local_declared_oversize("/api/v1/devices")
+    status = local_oversize("/api/v1/devices")
     expect(status == 413, f"the relay itself should refuse the body with 413, got {status}")
     expect(r.status == status, f"the proxy should refuse with the relay's {status}, got {r!r}")
     from_relay = "problem+json" in r.headers.get("content-type", "")

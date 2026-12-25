@@ -2121,7 +2121,7 @@ jobs:
             echo "::error::/ready answered $code on the API port, not 404"
             exit 1
           fi
-          if curl -fsS "$api/api/v1/health?deep=1" | grep -q checks; then
+          if grep -q checks <<< "$(curl -fsS "$api/api/v1/health?deep=1")"; then
             echo "::error::the API port ran the readiness checks"
             exit 1
           fi
@@ -2144,20 +2144,8 @@ jobs:
           kubectl -n "$NAMESPACE" get configmap "$RELEASE" -o json \
             | jq '.data["sunrise.toml"] |= (sub("\nlisten = \"0.0.0.0:8443\""; "\nlisten = \"127.0.0.1:8443\"") | gsub("\noidc_(issuer|client_id) = [^\n]*"; ""))' \
             | kubectl apply -f - 2> /dev/null
-          kubectl -n "$NAMESPACE" patch deployment "$RELEASE" --patch '
-          spec:
-            template:
-              spec:
-                containers:
-                  - name: sunrise-server
-                  - name: edge
-                    image: sunrise-server:ci
-                    imagePullPolicy: Never
-                    command: ["/bin/sh", "-c", "exec socat TCP-LISTEN:8443,bind=$POD_IP,fork,reuseaddr TCP:127.0.0.1:8443"]
-                    env:
-                      - name: POD_IP
-                        valueFrom: { fieldRef: { fieldPath: status.podIP } }
-          '
+          kubectl -n "$NAMESPACE" patch deployment "$RELEASE" \
+            --patch-file deploy/helm/sunrise-server/tests/kind-single-tenant.yaml
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=180s
           node=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
           port=$(kubectl -n envoy-gateway-system get service \

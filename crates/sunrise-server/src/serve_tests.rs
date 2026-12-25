@@ -323,3 +323,41 @@ async fn a_drain_that_outlasts_its_deadline_is_cut() {
     );
     drop(post);
 }
+
+/// A client that sends the whole of an oversize body gets to read the refusal.
+/// A Gateway is such a client: with the connection reset under it, it reported
+/// a `503`, which clients retry.
+#[tokio::test]
+async fn a_client_that_sends_an_oversize_body_still_reads_the_413() {
+    let config = ServerConfig::default();
+    let declared = config.max_body_bytes + 1024 * 1024;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(crate::serve(ServerState::new(config), listener));
+    let head = format!(
+        "POST /api/v1/sync/ops HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {BEARER}\r\n\
+         Content-Type: application/json\r\nContent-Length: {declared}\r\n\r\n"
+    );
+
+    let mut post = TcpStream::connect(addr).await.unwrap();
+    post.write_all(head.as_bytes()).await.unwrap();
+    let mut answered = Vec::new();
+    // Before any of the body: the answer does not wait for it.
+    assert!(read_until(&mut post, &mut answered, "\r\n\r\n").await);
+    assert!(answered.starts_with(b"HTTP/1.1 413"));
+
+    // The whole body first and only then a read, over and over, because
+    // whether a reset overtakes the answer is a race.
+    for _ in 0..20 {
+        let mut post = TcpStream::connect(addr).await.unwrap();
+        post.write_all(head.as_bytes()).await.unwrap();
+        tokio::time::timeout(STEP, post.write_all(&vec![0; declared]))
+            .await
+            .expect("the relay reads what it refused")
+            .expect("the connection stays open while it does");
+        let mut answered = Vec::new();
+        assert!(read_until(&mut post, &mut answered, "\r\n\r\n").await);
+        assert!(answered.starts_with(b"HTTP/1.1 413"));
+    }
+    server.abort();
+}

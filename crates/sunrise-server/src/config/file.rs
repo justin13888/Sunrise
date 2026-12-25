@@ -14,7 +14,7 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-use super::{ServerConfig, StorageTable};
+use super::{LoadError, ServerConfig, StorageTable};
 
 // `file_tests` asserts that an unset key keeps the model's default, and reads
 // these through its `use super::*`. The loader itself names none of them: it
@@ -26,46 +26,6 @@ use super::model::{
 };
 #[cfg(test)]
 use super::ConfigError;
-
-/// Why a config file could not be turned into a [`ServerConfig`].
-///
-/// Separate from [`ConfigError`](super::ConfigError), which is about a config
-/// that parsed but does not describe a safe server. This one is about not
-/// getting that far.
-#[derive(Debug, thiserror::Error)]
-pub enum LoadError {
-    /// A path was named explicitly — by `--config` or `$SUNRISE_CONFIG` — and
-    /// could not be read. Deliberately fatal: an operator who names a file is
-    /// telling us the defaults are wrong, so falling back to them would run a
-    /// server they did not ask for.
-    #[error("cannot read config file {path}: {cause}")]
-    Unreadable {
-        /// The path that was named.
-        path: String,
-        /// The underlying I/O failure.
-        cause: String,
-    },
-    /// The file was read but is not valid TOML, or does not match the schema.
-    #[error("invalid config file {path}: {cause}")]
-    Invalid {
-        /// The file that failed to parse.
-        path: String,
-        /// The parser's complaint.
-        cause: String,
-    },
-    /// An argument was passed that the server does not understand.
-    #[error(
-        "unrecognized argument {arg:?}; usage: sunrise-server [healthcheck [--deep]] \
-         [-c|--config <path>]"
-    )]
-    BadArgument {
-        /// The offending argument.
-        arg: String,
-    },
-    /// `--config` was passed with nothing after it.
-    #[error("--config requires a path")]
-    MissingConfigValue,
-}
 
 /// The `[server]` table.
 #[derive(Debug, Default, Deserialize)]
