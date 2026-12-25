@@ -1253,17 +1253,18 @@ jobs:
           save-if: false
       - name: Choose the base
         id: base
-        # On a push: the newest of the last 20 completed, uncancelled push runs
-        # on master whose `Bench A/B` job succeeded and whose head is an ancestor of
-        # this one. An earlier push's run that is still going is not completed,
-        # so the base is an older head and this comparison covers that push's
-        # commits as well. A cancelled run is left out of the 20, so it cannot
-        # push an earlier run out of the window, and its commits are compared
-        # here too. A failed comparison is passed over as well, so a range that
-        # failed stays under comparison until a run passes. With no such run in the window (the first run, or twenty
-        # uncancelled runs in a row that failed or were not ancestors of this
-        # head) it falls back to the commit master moved from,
-        # and says so.
+        # On a push: of the last 20 completed push runs on master, the newest
+        # that was not cancelled, whose `Bench A/B` job succeeded and whose head
+        # is an ancestor of this one. An earlier push's run that is still going
+        # is not completed, so the base is an older head and this comparison
+        # covers that push's commits as well. A cancelled run is passed over, so
+        # its commits are compared here too, but it still takes one of the 20
+        # places: the query fetches 20 and drops the cancelled ones afterwards.
+        # A failed comparison is passed over as well, so a range that failed
+        # stays under comparison until a run passes. With no such run among the
+        # 20 (the first run, or twenty in a row that were cancelled, failed or
+        # were not ancestors of this head) it falls back to the commit master
+        # moved from, and says so.
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
