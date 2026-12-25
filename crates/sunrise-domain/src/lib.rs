@@ -71,7 +71,7 @@ pub use activity::{
     for_entity as activity_for_entity, ActivityEvent, ActivityKind, OpPayload, OpRecord,
     TRACKED_TASK_FIELDS,
 };
-pub use annotate::{parse as parse_annotate, EditError, TaskEdit};
+pub use annotate::{parse as parse_annotate, EditError, HeldSets, Names, TaskEdit};
 pub use attachment::{
     Attachment, AttachmentDraft, Thumbnail, MAX_THUMBNAIL_BYTES, THUMBNAIL_MIME_TYPES,
 };
@@ -140,8 +140,8 @@ pub use notify_catalog::{
 };
 pub use person::Person;
 pub use phrase::{
-    activity_phrase, constraint_summary, energy_budget_label, energy_fit_label, fmt_duration_ms,
-    length_label, plan_reason, relative_day, short_duration,
+    activity_phrase, constraint_phrase, constraint_summary, energy_budget_label, energy_fit_label,
+    fmt_duration_ms, length_label, plan_reason, relative_day, short_duration,
 };
 pub use place::{
     evaluate_place, select_regions, Place, PlaceDraft, PlaceEval, PlaceId, PlaceIdError,

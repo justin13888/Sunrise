@@ -1690,7 +1690,11 @@ enum L10n {
         static func deleteStreamTitle(name: String) -> String {
             L10n.tr("apple.browse.delete_stream_title", name)
         }
-        /// This cannot be undone. Archive it instead to keep its tasks reachable.
+        /// Move its tasks to
+        static var deleteStreamInto: String { L10n.tr("apple.browse.delete_stream_into") }
+        /// No stream
+        static var deleteStreamIntoNone: String { L10n.tr("apple.browse.delete_stream_into_none") }
+        /// Its tasks, blocks and routines move there. Archive the stream instead to leave them where they are.
         static var deleteStreamMessage: String { L10n.tr("apple.browse.delete_stream_message") }
         /// Delete @{name}?
         static func deleteContextTitle(name: String) -> String {
@@ -1730,9 +1734,9 @@ enum L10n {
         static var routines: String { L10n.tr("apple.browse.routines") }
         /// Review
         static var review: String { L10n.tr("apple.browse.review") }
-        /// Nothing is scheduled or due today.
+        /// Nothing is planned or due today.
         static var emptyToday: String { L10n.tr("apple.browse.empty_today") }
-        /// Nothing in those contexts is scheduled or due today.
+        /// Nothing in those contexts is planned or due today.
         static var emptyTodayFiltered: String { L10n.tr("apple.browse.empty_today_filtered") }
         /// Your Inbox is empty.
         static var emptyInbox: String { L10n.tr("apple.browse.empty_inbox") }
@@ -1866,12 +1870,14 @@ enum L10n {
     }
 
     enum Tasks {
-        /// Scheduled
-        static var sectionScheduled: String { L10n.tr("apple.tasks.section_scheduled") }
+        /// Planned
+        static var sectionPlanned: String { L10n.tr("apple.tasks.section_planned") }
+        /// Carried over
+        static var sectionCarriedOver: String { L10n.tr("apple.tasks.section_carried_over") }
         /// Due today
-        static var sectionDue: String { L10n.tr("apple.tasks.section_due") }
-        /// Overdue
-        static var sectionOverdue: String { L10n.tr("apple.tasks.section_overdue") }
+        static var sectionDueToday: String { L10n.tr("apple.tasks.section_due_today") }
+        /// Late
+        static var sectionLate: String { L10n.tr("apple.tasks.section_late") }
         /// Tomorrow
         static var tomorrow: String { L10n.tr("apple.tasks.tomorrow") }
         /// Reopen
@@ -1935,10 +1941,26 @@ enum L10n {
         static var estimate: String { L10n.tr("apple.task_editor.estimate") }
         /// none
         static var estimateNone: String { L10n.tr("apple.task_editor.estimate_none") }
-        /// Has a deadline
+        /// Dates
+        static var datesSection: String { L10n.tr("apple.task_editor.dates_section") }
+        /// Target
+        static var hasTarget: String { L10n.tr("apple.task_editor.has_target") }
+        /// The day you aim for.
+        static var targetCaption: String { L10n.tr("apple.task_editor.target_caption") }
+        /// Aim for
+        static var target: String { L10n.tr("apple.task_editor.target") }
+        /// Deadline
         static var hasDeadline: String { L10n.tr("apple.task_editor.has_deadline") }
+        /// The day it must be done by.
+        static var deadlineCaption: String { L10n.tr("apple.task_editor.deadline_caption") }
         /// Due
         static var due: String { L10n.tr("apple.task_editor.due") }
+        /// Never goes stale
+        static var neverStale: String { L10n.tr("apple.task_editor.never_stale") }
+        /// Triage does not ask about it, however long it waits.
+        static var neverStaleCaption: String { L10n.tr("apple.task_editor.never_stale_caption") }
+        /// Has no effect while the task has a target or a deadline.
+        static var neverStaleOverridden: String { L10n.tr("apple.task_editor.never_stale_overridden") }
         /// Places
         static var placesSection: String { L10n.tr("apple.task_editor.places_section") }
         /// Any one of these places satisfies the task.
@@ -1981,6 +2003,70 @@ enum L10n {
         static var pageTitle: String { L10n.tr("apple.task_editor.page_title") }
     }
 
+    enum Constraints {
+        /// When
+        static var section: String { L10n.tr("apple.constraints.section") }
+        /// Rules about when this may be done. Times count as alternatives, and so do days.
+        static var footer: String { L10n.tr("apple.constraints.footer") }
+        /// Add a Rule
+        static var add: String { L10n.tr("apple.constraints.add") }
+        /// Time of Day
+        static var timeOfDay: String { L10n.tr("apple.constraints.time_of_day") }
+        /// Days of the Week
+        static var weekdays: String { L10n.tr("apple.constraints.weekdays") }
+        /// Dates
+        static var dates: String { L10n.tr("apple.constraints.dates") }
+        /// A task can have up to {count} rules. Remove one to add another.
+        static func limit(count: String) -> String {
+            L10n.tr("apple.constraints.limit", count)
+        }
+        /// From
+        static var from: String { L10n.tr("apple.constraints.from") }
+        /// To
+        static var to: String { L10n.tr("apple.constraints.to") }
+        /// From
+        static var firstDay: String { L10n.tr("apple.constraints.first_day") }
+        /// Ends
+        static var hasLastDay: String { L10n.tr("apple.constraints.has_last_day") }
+        /// Until
+        static var lastDay: String { L10n.tr("apple.constraints.last_day") }
+        /// Remove Rule
+        static var remove: String { L10n.tr("apple.constraints.remove") }
+        /// Pick at least one day. Not saved yet.
+        static var problemEmpty: String { L10n.tr("apple.constraints.problem_empty") }
+        /// The two times are the same. Not saved yet.
+        static var problemSameTimes: String { L10n.tr("apple.constraints.problem_same_times") }
+        /// It ends before it starts. Not saved yet.
+        static var problemDatesReversed: String { L10n.tr("apple.constraints.problem_dates_reversed") }
+        /// This rule cannot be saved as it is.
+        static var problemInvalid: String { L10n.tr("apple.constraints.problem_invalid") }
+    }
+
+    enum Blockers {
+        /// Waiting on
+        static var section: String { L10n.tr("apple.blockers.section") }
+        /// Focus and the planner leave this task out until these are done.
+        static var footer: String { L10n.tr("apple.blockers.footer") }
+        /// Wait on a Task
+        static var add: String { L10n.tr("apple.blockers.add") }
+        /// Still open
+        static var `open`: String { L10n.tr("apple.blockers.open") }
+        /// Done
+        static var closed: String { L10n.tr("apple.blockers.closed") }
+        /// Deleted task
+        static var gone: String { L10n.tr("apple.blockers.gone") }
+        /// Stop waiting on {title}
+        static func remove(title: String) -> String {
+            L10n.tr("apple.blockers.remove", title)
+        }
+        /// Wait on a Task
+        static var pickerTitle: String { L10n.tr("apple.blockers.picker_title") }
+        /// Search tasks
+        static var searchPrompt: String { L10n.tr("apple.blockers.search_prompt") }
+        /// Already waiting on this task
+        static var cycle: String { L10n.tr("apple.blockers.cycle") }
+    }
+
     enum TaskRow {
         /// Completed
         static var completed: String { L10n.tr("apple.task_row.completed") }
@@ -2000,6 +2086,10 @@ enum L10n {
         static func due(when: String) -> String {
             L10n.tr("apple.task_row.due", when)
         }
+        /// aim for {when}
+        static func target(when: String) -> String {
+            L10n.tr("apple.task_row.target", when)
+        }
         /// {count, plural, one {deferred #×} other {deferred #×}}
         static func deferred(count: Int) -> String {
             L10n.tr("apple.task_row.deferred", count)
@@ -2014,6 +2104,8 @@ enum L10n {
         static var actionSchedule: String { L10n.tr("apple.task_row.action_schedule") }
         /// Move to stream
         static var actionMove: String { L10n.tr("apple.task_row.action_move") }
+        /// Keep without a stream
+        static var actionKeepWithoutStream: String { L10n.tr("apple.task_row.action_keep_without_stream") }
     }
 
     enum Focus {
@@ -2160,7 +2252,11 @@ enum L10n {
         }
         /// Select all
         static var selectAll: String { L10n.tr("apple.triage.select_all") }
-        /// Defer
+        /// Defer to…
+        static var deferToDate: String { L10n.tr("apple.triage.defer_to_date") }
+        /// Move to a day you choose.
+        static var deferToDateHelp: String { L10n.tr("apple.triage.defer_to_date_help") }
+        /// Next Free Day
         static var deferAction: String { L10n.tr("apple.triage.defer_action") }
         /// Move to the next free day.
         static var deferHelp: String { L10n.tr("apple.triage.defer_help") }
@@ -2176,6 +2272,20 @@ enum L10n {
         static var keep: String { L10n.tr("apple.triage.keep") }
         /// Leave it as it is until its lateness next changes.
         static var keepHelp: String { L10n.tr("apple.triage.keep_help") }
+        /// Never Ask Again
+        static var never: String { L10n.tr("apple.triage.never") }
+        /// Stop asking about it for lying untouched. Only for tasks with no target or deadline.
+        static var neverHelp: String { L10n.tr("apple.triage.never_help") }
+        /// More
+        static var more: String { L10n.tr("apple.triage.more") }
+        /// {count, plural, one {Defer # task to when?} other {Defer # tasks to when?}}
+        static func deferTitle(count: Int) -> String {
+            L10n.tr("apple.triage.defer_title", count)
+        }
+        /// Day
+        static var deferDate: String { L10n.tr("apple.triage.defer_date") }
+        /// Defer
+        static var deferConfirm: String { L10n.tr("apple.triage.defer_confirm") }
         /// When was it done?
         static var doneTitle: String { L10n.tr("apple.triage.done_title") }
         /// Done at
@@ -2861,6 +2971,16 @@ enum L10n {
         }
         /// reorder tasks
         static var reorderTasks: String { L10n.tr("apple.undo.reorder_tasks") }
+        /// keep “{title}” without a stream
+        static func keepWithoutStream(title: String) -> String {
+            L10n.tr("apple.undo.keep_without_stream", title)
+        }
+        /// wait on “{title}”
+        static func addBlocker(title: String) -> String {
+            L10n.tr("apple.undo.add_blocker", title)
+        }
+        /// stop waiting on a task
+        static var removeBlocker: String { L10n.tr("apple.undo.remove_blocker") }
         /// Restored {restored, number} of {total, number}; the rest were changed since
         static func restoredSome(restored: Int, total: Int) -> String {
             L10n.tr("apple.undo.restored_some", restored, total)
@@ -2870,12 +2990,14 @@ enum L10n {
     enum Menu {
         /// Nothing outstanding today.
         static var nothingOutstanding: String { L10n.tr("apple.menu.nothing_outstanding") }
-        /// Overdue
-        static var overdue: String { L10n.tr("apple.menu.overdue") }
+        /// Late
+        static var late: String { L10n.tr("apple.menu.late") }
         /// Due today
         static var dueToday: String { L10n.tr("apple.menu.due_today") }
-        /// Scheduled
-        static var scheduled: String { L10n.tr("apple.menu.scheduled") }
+        /// Planned
+        static var planned: String { L10n.tr("apple.menu.planned") }
+        /// Carried over
+        static var carriedOver: String { L10n.tr("apple.menu.carried_over") }
         /// Inbox
         static var inbox: String { L10n.tr("apple.menu.inbox") }
         /// Done today
@@ -3145,9 +3267,9 @@ enum L10n {
         static func leftTodayLabel(count: Int) -> String {
             L10n.tr("apple.widget.left_today_label", count)
         }
-        /// {count, plural, one {# overdue} other {# overdue}}
-        static func overdue(count: Int) -> String {
-            L10n.tr("apple.widget.overdue", count)
+        /// {count, plural, one {# late} other {# late}}
+        static func late(count: Int) -> String {
+            L10n.tr("apple.widget.late", count)
         }
         /// today
         static var circularToday: String { L10n.tr("apple.widget.circular_today") }
@@ -3165,12 +3287,14 @@ enum L10n {
         static var openToShowToday: String { L10n.tr("apple.widget.open_to_show_today") }
         /// Open Sunrise to show Today
         static var openAppToShowToday: String { L10n.tr("apple.widget.open_app_to_show_today") }
-        /// Overdue
-        static var sectionOverdue: String { L10n.tr("apple.widget.section_overdue") }
+        /// Planned
+        static var sectionPlanned: String { L10n.tr("apple.widget.section_planned") }
+        /// Carried over
+        static var sectionCarriedOver: String { L10n.tr("apple.widget.section_carried_over") }
         /// Due today
-        static var sectionDue: String { L10n.tr("apple.widget.section_due") }
-        /// Scheduled
-        static var sectionScheduled: String { L10n.tr("apple.widget.section_scheduled") }
+        static var sectionDueToday: String { L10n.tr("apple.widget.section_due_today") }
+        /// Late
+        static var sectionLate: String { L10n.tr("apple.widget.section_late") }
         /// Send the quarterly report
         static var sampleReport: String { L10n.tr("apple.widget.sample_report") }
         /// Review Maya's draft
@@ -3418,6 +3542,10 @@ enum L10n {
         static func dueChip(date: String) -> String {
             L10n.tr("apple.print.due_chip", date)
         }
+        /// aim for {date}
+        static func targetChip(date: String) -> String {
+            L10n.tr("apple.print.target_chip", date)
+        }
         /// waiting
         static var waiting: String { L10n.tr("apple.print.waiting") }
         /// Nothing to print.
@@ -3598,7 +3726,7 @@ enum L10n {
         enum TaskList {
             /// Get Today's Tasks
             static var todayTitle: String { L10n.tr("intents.task_list.today_title") }
-            /// Returns the Sunrise tasks scheduled, due, or overdue today.
+            /// Returns the Sunrise tasks planned, due, or late today.
             static var todayDescription: String { L10n.tr("intents.task_list.today_description") }
             /// Get Inbox Tasks
             static var inboxTitle: String { L10n.tr("intents.task_list.inbox_title") }

@@ -82,7 +82,40 @@ pub fn task(t: &Task, reader: &TimeZone) -> Value {
         "never_stale": t.never_stale,
         "routine": t.routine_id.map(|r| r.to_str()),
         "hard_constraint_violated": t.hard_constraint_violated,
+        "constraints": constraints(&t.scheduling_constraints),
     })
+}
+
+/// Scheduling rules, each `{severity, time_of_day, days, dates, places}`: a
+/// dimension it does not restrict is `null`, or an empty array.
+#[must_use]
+pub fn constraints(list: &[sunrise_domain::ScheduleConstraint]) -> Value {
+    list.iter()
+        .map(|c| {
+            let clock = |t: jiff::civil::Time| t.strftime("%H:%M").to_string();
+            json!({
+                "severity": c.severity.as_str(),
+                "time_of_day": c.time_of_day.as_ref().map(|w| {
+                    json!({ "start": clock(w.start), "end": clock(w.end) })
+                }),
+                "days": c.days_of_week.iter().map(|d| d.as_str().to_owned()).collect::<Vec<_>>(),
+                "dates": c.date_range.as_ref().map(|d| {
+                    json!({
+                        "start": d.start.to_string(),
+                        "end": d.end.map(|e| e.to_string()),
+                    })
+                }),
+                "places": ids(&c.at_place),
+            })
+        })
+        .collect()
+}
+
+/// One blocker of `sunrise show`: `{id, title, open}`, `title` `null` when it
+/// was deleted or is not on this device.
+#[must_use]
+pub fn blocker(b: &sunrise_core::BlockerRow) -> Value {
+    json!({ "id": b.task.to_str(), "title": b.title, "open": b.open })
 }
 
 /// A task's lateness for the reader: `{state, since_ms}`, `state` one of
@@ -477,6 +510,7 @@ mod tests {
             "cancel_reason",
             "late_acknowledged_at_ms",
             "never_stale",
+            "constraints",
             "routine",
             "hard_constraint_violated",
         ]);

@@ -1618,6 +1618,116 @@
         }
       }
     },
+    "apple.blockers.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait on a Task"
+          }
+        }
+      }
+    },
+    "apple.blockers.closed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "apple.blockers.cycle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already waiting on this task"
+          }
+        }
+      }
+    },
+    "apple.blockers.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus and the planner leave this task out until these are done."
+          }
+        }
+      }
+    },
+    "apple.blockers.gone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted task"
+          }
+        }
+      }
+    },
+    "apple.blockers.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still open"
+          }
+        }
+      }
+    },
+    "apple.blockers.picker_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait on a Task"
+          }
+        }
+      }
+    },
+    "apple.blockers.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop waiting on %1$@"
+          }
+        }
+      }
+    },
+    "apple.blockers.search_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search tasks"
+          }
+        }
+      }
+    },
+    "apple.blockers.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on"
+          }
+        }
+      }
+    },
     "apple.brief.complete": {
       "extractionState": "manual",
       "localizations": {
@@ -2300,13 +2410,35 @@
         }
       }
     },
+    "apple.browse.delete_stream_into": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move its tasks to"
+          }
+        }
+      }
+    },
+    "apple.browse.delete_stream_into_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No stream"
+          }
+        }
+      }
+    },
     "apple.browse.delete_stream_message": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This cannot be undone. Archive it instead to keep its tasks reachable."
+            "value": "Its tasks, blocks and routines move there. Archive the stream instead to leave them where they are."
           }
         }
       }
@@ -2416,7 +2548,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing is scheduled or due today."
+            "value": "Nothing is planned or due today."
           }
         }
       }
@@ -2427,7 +2559,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing in those contexts is scheduled or due today."
+            "value": "Nothing in those contexts is planned or due today."
           }
         }
       }
@@ -3671,6 +3803,193 @@
           "stringUnit": {
             "state": "translated",
             "value": "Export Everything…"
+          }
+        }
+      }
+    },
+    "apple.constraints.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a Rule"
+          }
+        }
+      }
+    },
+    "apple.constraints.dates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dates"
+          }
+        }
+      }
+    },
+    "apple.constraints.first_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From"
+          }
+        }
+      }
+    },
+    "apple.constraints.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rules about when this may be done. Times count as alternatives, and so do days."
+          }
+        }
+      }
+    },
+    "apple.constraints.from": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From"
+          }
+        }
+      }
+    },
+    "apple.constraints.has_last_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ends"
+          }
+        }
+      }
+    },
+    "apple.constraints.last_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until"
+          }
+        }
+      }
+    },
+    "apple.constraints.limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task can have up to %1$@ rules. Remove one to add another."
+          }
+        }
+      }
+    },
+    "apple.constraints.problem_dates_reversed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It ends before it starts. Not saved yet."
+          }
+        }
+      }
+    },
+    "apple.constraints.problem_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick at least one day. Not saved yet."
+          }
+        }
+      }
+    },
+    "apple.constraints.problem_invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This rule cannot be saved as it is."
+          }
+        }
+      }
+    },
+    "apple.constraints.problem_same_times": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The two times are the same. Not saved yet."
+          }
+        }
+      }
+    },
+    "apple.constraints.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Rule"
+          }
+        }
+      }
+    },
+    "apple.constraints.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When"
+          }
+        }
+      }
+    },
+    "apple.constraints.time_of_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time of Day"
+          }
+        }
+      }
+    },
+    "apple.constraints.to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To"
+          }
+        }
+      }
+    },
+    "apple.constraints.weekdays": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Days of the Week"
           }
         }
       }
@@ -6453,6 +6772,17 @@
         }
       }
     },
+    "apple.menu.carried_over": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carried over"
+          }
+        }
+      }
+    },
     "apple.menu.done_today": {
       "extractionState": "manual",
       "localizations": {
@@ -6482,6 +6812,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Inbox"
+          }
+        }
+      }
+    },
+    "apple.menu.late": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Late"
           }
         }
       }
@@ -6519,13 +6860,13 @@
         }
       }
     },
-    "apple.menu.overdue": {
+    "apple.menu.planned": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Overdue"
+            "value": "Planned"
           }
         }
       }
@@ -6548,17 +6889,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quit Sunrise"
-          }
-        }
-      }
-    },
-    "apple.menu.scheduled": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scheduled"
           }
         }
       }
@@ -9196,6 +9526,17 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "apple.print.target_chip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "aim for %1$@"
           }
         }
       }
@@ -13622,6 +13963,28 @@
         }
       }
     },
+    "apple.task_editor.dates_section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dates"
+          }
+        }
+      }
+    },
+    "apple.task_editor.deadline_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The day it must be done by."
+          }
+        }
+      }
+    },
     "apple.task_editor.due": {
       "extractionState": "manual",
       "localizations": {
@@ -13672,7 +14035,18 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Has a deadline"
+            "value": "Deadline"
+          }
+        }
+      }
+    },
+    "apple.task_editor.has_target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Target"
           }
         }
       }
@@ -13706,6 +14080,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "No Task Selected"
+          }
+        }
+      }
+    },
+    "apple.task_editor.never_stale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never goes stale"
+          }
+        }
+      }
+    },
+    "apple.task_editor.never_stale_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Triage does not ask about it, however long it waits."
+          }
+        }
+      }
+    },
+    "apple.task_editor.never_stale_overridden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Has no effect while the task has a target or a deadline."
           }
         }
       }
@@ -13941,6 +14348,28 @@
         }
       }
     },
+    "apple.task_editor.target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aim for"
+          }
+        }
+      }
+    },
+    "apple.task_editor.target_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The day you aim for."
+          }
+        }
+      }
+    },
     "apple.task_editor.title_field": {
       "extractionState": "manual",
       "localizations": {
@@ -13970,6 +14399,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Defer to tomorrow"
+          }
+        }
+      }
+    },
+    "apple.task_row.action_keep_without_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep without a stream"
           }
         }
       }
@@ -14091,6 +14531,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Selected"
+          }
+        }
+      }
+    },
+    "apple.task_row.target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "aim for %1$@"
           }
         }
       }
@@ -14293,7 +14744,18 @@
         }
       }
     },
-    "apple.tasks.section_due": {
+    "apple.tasks.section_carried_over": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carried over"
+          }
+        }
+      }
+    },
+    "apple.tasks.section_due_today": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -14304,24 +14766,24 @@
         }
       }
     },
-    "apple.tasks.section_overdue": {
+    "apple.tasks.section_late": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Overdue"
+            "value": "Late"
           }
         }
       }
     },
-    "apple.tasks.section_scheduled": {
+    "apple.tasks.section_planned": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scheduled"
+            "value": "Planned"
           }
         }
       }
@@ -14398,7 +14860,29 @@
         "en": {
           "stringUnit": {
             "state": "translated",
+            "value": "Next Free Day"
+          }
+        }
+      }
+    },
+    "apple.triage.defer_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
             "value": "Defer"
+          }
+        }
+      }
+    },
+    "apple.triage.defer_date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Day"
           }
         }
       }
@@ -14410,6 +14894,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "Move to the next free day."
+          }
+        }
+      }
+    },
+    "apple.triage.defer_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Defer %arg task to when?"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Defer %arg tasks to when?"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.triage.defer_to_date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defer to…"
+          }
+        }
+      }
+    },
+    "apple.triage.defer_to_date_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to a day you choose."
           }
         }
       }
@@ -14640,6 +15179,39 @@
         }
       }
     },
+    "apple.triage.more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More"
+          }
+        }
+      }
+    },
+    "apple.triage.never": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never Ask Again"
+          }
+        }
+      }
+    },
+    "apple.triage.never_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop asking about it for lying untouched. Only for tasks with no target or deadline."
+          }
+        }
+      }
+    },
     "apple.triage.select_all": {
       "extractionState": "manual",
       "localizations": {
@@ -14719,6 +15291,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Triage"
+          }
+        }
+      }
+    },
+    "apple.undo.add_blocker": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "wait on “%1$@”"
           }
         }
       }
@@ -14987,6 +15570,17 @@
         }
       }
     },
+    "apple.undo.keep_without_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "keep “%1$@” without a stream"
+          }
+        }
+      }
+    },
     "apple.undo.move_task": {
       "extractionState": "manual",
       "localizations": {
@@ -15104,6 +15698,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Redo %1$@"
+          }
+        }
+      }
+    },
+    "apple.undo.remove_blocker": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "stop waiting on a task"
           }
         }
       }
@@ -16274,6 +16879,39 @@
         }
       }
     },
+    "apple.widget.late": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg late"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg late"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.widget.left": {
       "extractionState": "manual",
       "localizations": {
@@ -16439,39 +17077,6 @@
         }
       }
     },
-    "apple.widget.overdue": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%#@count@"
-          },
-          "substitutions": {
-            "count": {
-              "argNum": 1,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg overdue"
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg overdue"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "apple.widget.sample_draft": {
       "extractionState": "manual",
       "localizations": {
@@ -16516,7 +17121,18 @@
         }
       }
     },
-    "apple.widget.section_due": {
+    "apple.widget.section_carried_over": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carried over"
+          }
+        }
+      }
+    },
+    "apple.widget.section_due_today": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -16527,24 +17143,24 @@
         }
       }
     },
-    "apple.widget.section_overdue": {
+    "apple.widget.section_late": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Overdue"
+            "value": "Late"
           }
         }
       }
     },
-    "apple.widget.section_scheduled": {
+    "apple.widget.section_planned": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scheduled"
+            "value": "Planned"
           }
         }
       }
@@ -17435,7 +18051,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Returns the Sunrise tasks scheduled, due, or overdue today."
+            "value": "Returns the Sunrise tasks planned, due, or late today."
           }
         }
       }

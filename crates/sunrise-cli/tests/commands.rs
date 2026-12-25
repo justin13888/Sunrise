@@ -640,8 +640,8 @@ fn documented_keys(group: &str) -> BTreeSet<String> {
 
 const TASK: &str = "{id, title, state, stream, contexts, priority, energy, estimate_s, \
                     scheduled_at, due_at, target_at, completed_at, deferred_count, blocked_by, \
-                    note, updated_at_ms, sort_order, cancel_reason, late_acknowledged_at_ms, never_stale, \
-                    routine, hard_constraint_violated}";
+                    note, updated_at_ms, sort_order, cancel_reason, late_acknowledged_at_ms, \
+                    never_stale, constraints, routine, hard_constraint_violated}";
 const TIME: &str = "{kind, value, zone, at_ms}";
 const LATENESS: &str = "{state, since_ms}";
 const BLOCK: &str = "{id, title, stream, starts_at, ends_at, tasks}";
@@ -707,6 +707,8 @@ fn vault_for_the_json_table(v: &Path) -> (String, String) {
     );
     ok(v, &["views", "save", "papers", "search", "--query", "bank"]);
     ok(v, &["views", "save", "loose", "inbox"]);
+    let edit = format!("prefer:weekdays blocked:{second}");
+    ok(v, &["edit", &first, &edit]);
     let file = v.join("lease.txt");
     std::fs::write(&file, b"the lease").unwrap();
     ok(v, &["attachment", "add", &first, file.to_str().unwrap()]);
@@ -724,7 +726,6 @@ type JsonObject = (
 );
 
 const PLAIN: &[&str] = &[];
-const WITH_LATENESS: &[&str] = &["lateness"];
 const TRIAGE_ROW: &[&str] = &["lateness", "hard_violation"];
 
 const JSON_OBJECTS: &[JsonObject] = &[
@@ -741,7 +742,14 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (&["context", "errands"], "/0", TASK, PLAIN),
     (&["views", "apply", "loose"], "/0", TASK, PLAIN),
     (&["move", FIRST, "after", SECOND], "/0", TASK, PLAIN),
-    (&["show", FIRST], "", TASK, WITH_LATENESS),
+    (&["show", FIRST], "", TASK, &["lateness", "blockers"]),
+    (&["show", FIRST], "/blockers/0", "{id, title, open}", PLAIN),
+    (
+        &["show", FIRST],
+        "/constraints/0",
+        "{severity, time_of_day: {start, end}, days, dates: {start, end}, places}",
+        PLAIN,
+    ),
     (&["triage"], "/0", TASK, TRIAGE_ROW),
     (&["triage", "list"], "/0", TASK, TRIAGE_ROW),
     (

@@ -8,8 +8,8 @@ use sunrise_domain::{NoteBody, Task, TaskPatch};
 use sunrise_id::EntityRef;
 
 use super::{
-    context_names, has, named, positionals, read_task, split_task_ids, stream_names, task_id,
-    unresolved_note, Archived, CmdResult, Ctx,
+    context_names, has, place_names, positionals, read_task, split_task_ids, stream_names, task_id,
+    unresolved_note, Archived, CmdResult, Ctx, LiveNames,
 };
 
 /// Print a task list, one `[x] id  title` row each.
@@ -146,10 +146,17 @@ pub(super) async fn show(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let t = read_task(ctx.core, task_id(raw)?).await?;
     let reader = ctx.reader();
     let lateness = lateness_of(ctx, t.id).await?;
+    let QueryResult::Blockers(blockers) = ctx.core.query(Query::Blockers(t.id)).await? else {
+        return Err(strings::general::unexpected_result().into());
+    };
     if ctx.json {
         let mut v = sunrise_cli::json::task(&t, &reader);
         if let serde_json::Value::Object(map) = &mut v {
             map.insert("lateness".into(), sunrise_cli::json::lateness(&lateness));
+            map.insert(
+                "blockers".into(),
+                blockers.iter().map(sunrise_cli::json::blocker).collect(),
+            );
         }
         sunrise_cli::json::print(&v);
         return Ok(());
@@ -210,11 +217,51 @@ pub(super) async fn show(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         ))
     );
     println!("deferred   {}", t.deferred_count);
+    if t.never_stale {
+        println!("stale      {}", strings::show::never_stale());
+    }
+    if !t.scheduling_constraints.is_empty() {
+        let places = place_names(ctx.core).await?;
+        for c in &t.scheduling_constraints {
+            println!("{}", rule_line(c, &|p| name_of(&places, p)));
+        }
+    }
+    for b in &blockers {
+        println!("{}", blocker_line(b));
+    }
     if let Some(body) = note_text(&t) {
         println!();
         println!("{body}");
     }
     Ok(())
+}
+
+/// One rule as `show` prints it: `only` for one the task must keep, `prefer`
+/// for one it should, the words `edit` takes.
+pub(super) fn rule_line(
+    c: &sunrise_domain::ScheduleConstraint,
+    place: &dyn Fn(EntityRef) -> String,
+) -> String {
+    let severity = match c.severity {
+        sunrise_domain::ConstraintSeverity::Hard => "only",
+        _ => "prefer",
+    };
+    format!(
+        "{severity:<10} {}",
+        sunrise_domain::phrase::constraint_phrase(c, place)
+    )
+}
+
+/// One blocker as `show` prints it: its id, whether it still holds the task
+/// back, and its title.
+fn blocker_line(b: &sunrise_core::BlockerRow) -> String {
+    let state = if b.open {
+        strings::show::blocker_open()
+    } else {
+        strings::show::blocker_closed()
+    };
+    let title = b.title.clone().unwrap_or_else(strings::show::blocker_gone);
+    format!("waits on   {}  {state}  {title}", b.task.to_str())
 }
 
 /// `done <id>...` — complete tasks by id.
@@ -298,7 +345,8 @@ fn one_or_bulk(mut items: Vec<BulkTaskItem>) -> Command {
 /// `#stream @ctx @-ctx !N %energy ~30m ^when target:when due:when`, with
 /// `@- !- %- ~- ^- target:- due:-` clearing that facet; a stream has no clear
 /// form. `# @ ! ~ ^` are the sigils `capture` uses. `@-ctx`, `%energy`, the
-/// clear forms, and the bare `target:when` and `due:when` only an edit has:
+/// clear forms, `only:`, `prefer:`, `blocked:` and `stale:`, and the bare
+/// `target:when` and `due:when` only an edit has:
 /// `capture` spells its deadlines `*target:when*` and `*due:when*`. Sharing the
 /// sigils is the point — `docs/07-clients/overview.md` §"What clients share"
 /// puts the annotate grammar in `sunrise-domain` so two surfaces cannot disagree about
@@ -326,21 +374,18 @@ pub(super) async fn edit(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
 
     // Live rows only: an archived Stream or Context stays on the tasks that
     // carry it but must never be the target of new input.
-    let streams = stream_names(ctx.core, Archived::Exclude).await?;
-    let contexts = context_names(ctx.core, Archived::Exclude).await?;
-    let streams = named(&streams);
-    let contexts = named(&contexts);
+    let live = LiveNames::read(ctx).await?;
+    let (streams, contexts, places) = live.named();
+    let names = sunrise_domain::Names {
+        streams: &streams,
+        contexts: &contexts,
+        places: &places,
+    };
     note_unknown_zone(ctx);
     // The reader's zone, so `^tomorrow 9am` means the user's 9am, exactly as
     // in `capture`.
     let tz = ctx.reader();
-    let edit = sunrise_domain::parse_annotate(
-        &line,
-        &streams,
-        &contexts,
-        sunrise_domain::epoch_ms::from_u64(ctx.core.now_ms()),
-        &tz,
-    );
+    let edit = sunrise_domain::parse_annotate(&line, &names, ctx.now(), &tz);
     if !edit.errors.is_empty() {
         for e in &edit.errors {
             eprintln!("{}", strings::general::note(&e.describe()));
@@ -351,11 +396,15 @@ pub(super) async fn edit(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         return Err(strings::edit::needs_change().into());
     }
 
-    let preview = edit.preview(&streams, &contexts, &tz);
+    // Each blocker is read first: the core takes one it does not hold (its op
+    // may still be on the way), but one typed here is far likelier a typo.
+    for blocker in edit.blockers() {
+        read_task(ctx.core, *blocker).await?;
+    }
+    let preview = edit.preview(&names, &tz);
     for id in ids {
         let task = read_task(ctx.core, id).await?;
-        let current: Vec<EntityRef> = task.contexts.iter().copied().collect();
-        let patch = edit.patch_for(&current);
+        let patch = edit.patch_for(&sunrise_domain::HeldSets::from(&task));
         ctx.submit(
             Command::UpdateTask { id, patch },
             strings::undo::edit(&task.title),
@@ -549,29 +598,31 @@ pub(super) async fn schedule(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     Ok(())
 }
 
-/// `drop <id>...` — soft-delete tasks.
+/// `delete <id>...` — delete tasks: they leave every list and the review
+/// counts them as neither done nor dropped work kept on record.
 ///
-/// Named for the review's own vocabulary: `sunrise review` counts "dropped",
-/// and a triage surface that can only say yes (`done`) and not no is half a
-/// surface. Soft, like every other client's delete — the op is a tombstone,
-/// not an erase, and `sunrise undo` or `sunrise restore` brings it back.
-pub(super) async fn drop_tasks(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
+/// Soft, like every other client's delete — the op is a tombstone, not an
+/// erase, and `sunrise undo` or `sunrise restore` brings it back. A task that
+/// was real and will not be done is `sunrise drop`, which cancels it and keeps
+/// it (#1493).
+pub(super) async fn delete(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     if rest.is_empty() {
-        return Err(strings::drop::needs_id().into());
+        return Err(strings::delete::needs_id().into());
     }
-    let items = rest
-        .iter()
-        .map(|raw| {
-            Ok(BulkTaskItem {
-                id: task_id(raw)?,
-                action: BulkTaskAction::Delete,
-            })
-        })
-        .collect::<CmdResult<Vec<_>>>()?;
-    ctx.submit(one_or_bulk(items), strings::undo::drop(&rest.join(", ")))
-        .await?;
+    let mut items = Vec::with_capacity(rest.len());
+    let mut titles = Vec::with_capacity(rest.len());
     for raw in rest {
-        println!("dropped  {raw}");
+        let id = task_id(raw)?;
+        titles.push(read_task(ctx.core, id).await?.title);
+        items.push(BulkTaskItem {
+            id,
+            action: BulkTaskAction::Delete,
+        });
+    }
+    let label = strings::undo::delete(&titles.join(", "));
+    ctx.submit(one_or_bulk(items), label).await?;
+    for raw in rest {
+        println!("deleted  {raw}");
     }
     Ok(())
 }

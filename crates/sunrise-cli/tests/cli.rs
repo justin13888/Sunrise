@@ -54,6 +54,11 @@ fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
+/// What a `--json` run printed.
+fn json(o: &Output) -> serde_json::Value {
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"))
+}
+
 #[test]
 fn capture_commits_and_is_readable_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -392,14 +397,18 @@ fn defer_moves_the_task_and_the_review_counts_the_deferral() {
 }
 
 /// A triage surface that can say yes (`done`) and not no is half a surface.
+/// Dropping cancels: the task keeps its record and its reason (#1493).
 #[test]
-fn drop_soft_deletes_a_task_and_the_review_counts_it() {
+fn drop_cancels_a_task_with_its_reason_and_the_review_counts_it() {
     let dir = tempfile::tempdir().unwrap();
     let id = id_of(&run(dir.path(), &["capture", "Renew passport"]));
     run(dir.path(), &["capture", "Keep this one"]);
 
-    let out = run(dir.path(), &["drop", &id]);
+    let out = run(dir.path(), &["drop", &id, "--reason", "moved", "house"]);
     assert!(out.status.success(), "drop failed: {out:?}");
+    let kept = json(&run(dir.path(), &["--json", "show", &id]));
+    assert_eq!(kept["state"], "cancelled");
+    assert_eq!(kept["cancel_reason"], "moved house");
 
     let inbox = stdout(&run(dir.path(), &["inbox"]));
     assert!(!inbox.contains("Renew passport"), "got {inbox:?}");
@@ -413,6 +422,130 @@ fn drop_soft_deletes_a_task_and_the_review_counts_it() {
 
     assert!(!run(dir.path(), &["drop", "not-an-id"]).status.success());
     assert!(!run(dir.path(), &["drop"]).status.success());
+    assert!(!run(dir.path(), &["drop", &id, "because"]).status.success());
+}
+
+/// `delete` takes the task away, and `restore` brings it back as it was.
+#[test]
+fn delete_removes_a_task_and_restore_brings_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = id_of(&run(dir.path(), &["capture", "Typed twice"]));
+    let b = id_of(&run(dir.path(), &["capture", "Also typed twice"]));
+
+    let out = run(dir.path(), &["delete", &a, &b]);
+    assert!(out.status.success(), "delete failed: {out:?}");
+    assert!(stdout(&run(dir.path(), &["inbox"])).trim().is_empty());
+
+    assert!(run(dir.path(), &["restore", &a]).status.success());
+    let back = json(&run(dir.path(), &["--json", "show", &a]));
+    assert_eq!(back["state"], "todo", "deleted, never cancelled");
+    assert!(!run(dir.path(), &["delete"]).status.success());
+    assert!(!run(dir.path(), &["delete", "not-an-id"]).status.success());
+}
+
+/// Everything the grammar added for #1479 reads back through `show`.
+#[test]
+fn edit_writes_rules_blockers_and_staleness_and_show_reads_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let paint = id_of(&run(dir.path(), &["capture", "Buy paint"]));
+    let fence = id_of(&run(dir.path(), &["capture", "Paint the fence"]));
+
+    let line = format!("only:weekdays prefer:9am-12pm blocked:{paint} stale:never");
+    let out = run(dir.path(), &["edit", &fence, &line]);
+    assert!(out.status.success(), "edit failed: {out:?}");
+    let text = stdout(&run(dir.path(), &["show", &fence]));
+    for want in [
+        "only       weekdays",
+        "09:00\u{2013}12:00",
+        "Buy paint",
+        "stale      never",
+    ] {
+        assert!(text.contains(want), "no {want:?} in {text:?}");
+    }
+    let v = json(&run(dir.path(), &["--json", "show", &fence]));
+    assert_eq!(v["constraints"][0]["severity"], "hard");
+    assert_eq!(v["constraints"][1]["time_of_day"]["end"], "12:00");
+    assert_eq!(v["blockers"][0]["open"], true);
+    assert_eq!(v["never_stale"], true);
+
+    // A cycle is refused in words, and so is a task that does not exist.
+    let out = run(dir.path(), &["edit", &paint, &format!("blocked:{fence}")]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("already waiting for it"));
+    let gone = paint.replace(&paint[4..8], "7ZZZ");
+    assert!(
+        !run(dir.path(), &["edit", &fence, &format!("blocked:{gone}")])
+            .status
+            .success()
+    );
+
+    assert!(run(dir.path(), &["done", &paint]).status.success());
+    let v = json(&run(dir.path(), &["--json", "show", &fence]));
+    assert_eq!(v["blockers"][0]["open"], false, "a done blocker is closed");
+
+    let out = run(
+        dir.path(),
+        &["edit", &fence, "only:- prefer:- blocked:- stale:-"],
+    );
+    assert!(out.status.success(), "clear failed: {out:?}");
+    let v = json(&run(dir.path(), &["--json", "show", &fence]));
+    assert_eq!(v["constraints"].as_array().unwrap().len(), 0);
+    assert_eq!(v["blockers"].as_array().unwrap().len(), 0);
+    assert_eq!(v["never_stale"], false);
+}
+
+/// A routine takes the same rules, and only rules.
+#[test]
+fn a_routine_takes_the_same_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let make = |rules: &str| {
+        run(
+            dir.path(),
+            &[
+                "routines",
+                "create",
+                "Stretch",
+                "--rule",
+                "FREQ=DAILY",
+                "--rules",
+                rules,
+            ],
+        )
+    };
+    assert!(!make("!1").status.success(), "not a rule");
+    assert!(!make("only:sometimes").status.success());
+    let out = make("only:6am-9am");
+    assert!(out.status.success(), "create failed: {out:?}");
+    let out = run(
+        dir.path(),
+        &[
+            "routines",
+            "edit",
+            "Stretch",
+            "--rules",
+            "only:- prefer:weekends",
+        ],
+    );
+    assert!(out.status.success(), "edit failed: {out:?}");
+}
+
+/// `triage never` sets the flag, and is refused while a deadline would win.
+#[test]
+fn triage_never_exempts_a_task_without_a_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = id_of(&run(dir.path(), &["capture", "Read the long book"]));
+    let out = run(dir.path(), &["triage", "never", &id]);
+    assert!(out.status.success(), "never failed: {out:?}");
+    assert_eq!(
+        json(&run(dir.path(), &["--json", "show", &id]))["never_stale"],
+        true
+    );
+
+    let due = id_of(&run(
+        dir.path(),
+        &["capture", "Pay the rent *due:tomorrow*"],
+    ));
+    assert!(!run(dir.path(), &["triage", "never", &due]).status.success());
 }
 
 /// Bulk is the automation case: one process, several tasks, one line.

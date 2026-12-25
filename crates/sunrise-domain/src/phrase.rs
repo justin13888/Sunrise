@@ -126,6 +126,70 @@ pub fn constraint_summary(list: &[ScheduleConstraint]) -> String {
     format!("{} {noun} ({hard} hard)", list.len())
 }
 
+/// One scheduling constraint in words: `09:00–12:00, weekdays`, `from
+/// 2026-08-01`, `at Office`. Its severity is the caller's to say. `place` names
+/// a place, whose name the constraint does not hold.
+///
+/// What this build does not know about it (a newer build's dimension) is
+/// worded as `other rules`, so an unknown rule never reads as none.
+#[must_use]
+pub fn constraint_phrase(
+    c: &ScheduleConstraint,
+    place: &dyn Fn(sunrise_id::EntityRef) -> String,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(w) = &c.time_of_day {
+        parts.push(format!(
+            "{:02}:{:02}\u{2013}{:02}:{:02}",
+            w.start.hour(),
+            w.start.minute(),
+            w.end.hour(),
+            w.end.minute()
+        ));
+    }
+    if !c.days_of_week.is_empty() {
+        parts.push(weekday_words(&c.days_of_week));
+    }
+    if let Some(d) = &c.date_range {
+        parts.push(match d.end {
+            Some(end) if end == d.start => format!("on {end}"),
+            Some(end) => format!("{} to {end}", d.start),
+            None => format!("from {}", d.start),
+        });
+    }
+    if !c.at_place.is_empty() {
+        let names: Vec<String> = c.at_place.iter().map(|p| place(*p)).collect();
+        parts.push(format!("at {}", names.join(" or ")));
+    }
+    if parts.is_empty() || !c.unknown.is_empty() {
+        parts.push("other rules".to_owned());
+    }
+    parts.join(", ")
+}
+
+/// `weekdays`, `weekends`, or the days by name, Monday first.
+fn weekday_words(days: &crate::constraint::WeekdaySet) -> String {
+    use crate::rrule::Weekday as D;
+    let word = |d: D| match d {
+        D::Mo => "Mon".to_owned(),
+        D::Tu => "Tue".to_owned(),
+        D::We => "Wed".to_owned(),
+        D::Th => "Thu".to_owned(),
+        D::Fr => "Fri".to_owned(),
+        D::Sa => "Sat".to_owned(),
+        D::Su => "Sun".to_owned(),
+        D::Unknown(raw) => raw.as_str().to_owned(),
+    };
+    let set = |list: &[D]| crate::constraint::WeekdaySet::from_days(list.iter().cloned());
+    if *days == set(&[D::Mo, D::Tu, D::We, D::Th, D::Fr]) {
+        "weekdays".to_owned()
+    } else if *days == set(&[D::Sa, D::Su]) {
+        "weekends".to_owned()
+    } else {
+        days.iter().map(word).collect::<Vec<_>>().join(", ")
+    }
+}
+
 /// Human phrasing for one activity event.
 ///
 /// Edits are *summarized* rather than enumerated, per

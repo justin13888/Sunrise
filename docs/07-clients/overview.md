@@ -105,13 +105,18 @@ value's round-trippable rendering, `zone` a zoned value's own zone (else
 placed). A **task** is `{id, title, state, stream, contexts, priority, energy,
 estimate_s, scheduled_at, due_at, target_at, completed_at, deferred_count,
 blocked_by, note, updated_at_ms, sort_order, cancel_reason,
-late_acknowledged_at_ms, routine, hard_constraint_violated}`, its times as above, `note` as
+late_acknowledged_at_ms, never_stale, constraints, routine,
+hard_constraint_violated}`, its times as above, `note` as
 Markdown text or `null`, and `sort_order` the task's manual-order key or `null`
 when nobody placed it. `scheduled_at` is the plan (`planned_at`) and `due_at`
 the hard deadline (`hard_due_at`), under the names they always had here;
 `target_at` is the soft deadline (ADR-0047); `cancel_reason` is a dropped
 task's reason (`null` unless it is cancelled with one), and
 `late_acknowledged_at_ms` when it was last kept in the triage queue,
+`never_stale` whether it is exempt from going stale (a deadline overrides it),
+`constraints` when and where it may be done, an array of `{severity,
+time_of_day: {start, end}, days, dates: {start, end}, places}` with a dimension
+it does not restrict `null` or empty,
 `routine` the id of the routine that generated the task (`null` for any other
 task), and `hard_constraint_violated` `true` for a routine occurrence planned
 where it breaks one of its routine's `hard` constraints, else `false`. A **lateness** is `{state,
@@ -124,7 +129,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `inbox`, `stream`, `context`, `views apply` (task views) | array of tasks; `inbox`, `stream` and `context` in manual order |
 | `move <id>... before\|after <id>`, `move <id>... first\|last` | array of tasks: the stream's list in its new order |
 | `search [--kind <k>] [--all] <query>` | `{canonical, notices: [{code, start, end, detail}], groups: [{kind, total, hits: [{id, opens, title, snippet, task}]}]}`, groups in the core's fixed order; `title` and `snippet` are `{text, ranges}` with each range `[start, end]` in Unicode scalars, `snippet` `null` when the body did not match, and `task` the whole task for a task hit, else `null`. A script reads the tasks as `.groups[] \| select(.kind == "task") \| .hits[].task` |
-| `show <id>` | one task, with its `lateness` |
+| `show <id>` | one task, with its `lateness` and `blockers`, an array of `{id, title, open}`: `open` whether that task still holds this one back, `title` `null` when this device does not hold it |
 | `triage`, `triage list` | array of tasks in the triage queue's order, each with its `lateness` and `hard_violation`: `true` when its plan breaks a `hard` scheduling constraint in the reader's zone now, recomputed on this read, else `false` |
 | `upcoming [7\|14\|30]` | `{today, span_days, days: [{date, start_ms, end_ms, blocks, planned, due, targets}], no_date: [{stream, no_stream, tasks, total}]}`, `blocks` as in `blocks`, `planned`, `due` (hard deadlines), `targets` (soft ones) and `tasks` arrays of tasks |
 | `next` | array of `{task, unblocks}` |
