@@ -187,7 +187,7 @@ pub async fn create(
     }
     refuse_if_pending(&state, &caller).await?;
     let mut grant_id = [0u8; 16];
-    getrandom::getrandom(&mut grant_id)
+    getrandom::fill(&mut grant_id)
         .map_err(|_| ApiError::unavailable("the relay could not draw a grant id"))?;
     let owner_id = &caller.principal.account.account_id;
     let grant = ViewerGrant {

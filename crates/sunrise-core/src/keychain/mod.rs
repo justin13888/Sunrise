@@ -1714,28 +1714,28 @@ impl Keychain {
     }
 }
 
-/// Adapts the injected [`Rng`] (fill-only) to the `CryptoRngCore` interface the
-/// crypto crate requires.
+/// Adapts the injected [`Rng`] (fill-only) to the `CryptoRng` interface the
+/// crypto crate requires. The `Try*` traits are the ones to implement: with an
+/// `Infallible` error, `rand_core` derives `Rng` and `CryptoRng` from them.
 pub(crate) struct RngAdapter<'a>(pub &'a dyn Rng);
 
-impl rand_core::RngCore for RngAdapter<'_> {
-    fn next_u32(&mut self) -> u32 {
+impl rand_core::TryRng for RngAdapter<'_> {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
         let mut b = [0u8; 4];
         self.0.fill_bytes(&mut b);
-        u32::from_le_bytes(b)
+        Ok(u32::from_le_bytes(b))
     }
-    fn next_u64(&mut self) -> u64 {
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
         let mut b = [0u8; 8];
         self.0.fill_bytes(&mut b);
-        u64::from_le_bytes(b)
+        Ok(u64::from_le_bytes(b))
     }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        self.0.fill_bytes(dest);
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
         self.0.fill_bytes(dest);
         Ok(())
     }
 }
 
-impl rand_core::CryptoRng for RngAdapter<'_> {}
+impl rand_core::TryCryptoRng for RngAdapter<'_> {}

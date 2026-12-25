@@ -28,7 +28,7 @@ use hpke::{
     aead::ChaCha20Poly1305, kdf::HkdfSha256, kem::X25519HkdfSha256, Deserializable, OpModeR,
     OpModeS, Serializable,
 };
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use thiserror::Error;
 use x25519_dalek::StaticSecret;
 
@@ -159,14 +159,14 @@ pub fn identity_carry_info(to_identity_id: &[u8; 16]) -> Vec<u8> {
 ///
 /// Returns `enc(32) || ciphertext || tag(16)`.
 ///
-/// The `rng` is the caller's injected CSPRNG, never `OsRng` picked up here: the
+/// The `rng` is the caller's injected CSPRNG, never the OS CSPRNG picked up here: the
 /// ephemeral KEM key is drawn from it, so a test that seeds it gets a
 /// reproducible blob and the frozen vector below is possible at all.
 ///
 /// # Errors
 /// [`HpkeError::BadRecipientKey`] for a malformed recipient key,
 /// [`HpkeError::Seal`] if encapsulation or encryption fails.
-pub fn hpke_seal<R: CryptoRngCore>(
+pub fn hpke_seal<R: CryptoRng>(
     recipient_pub: &[u8; 32],
     info: &[u8],
     plaintext: &[u8],
@@ -175,14 +175,13 @@ pub fn hpke_seal<R: CryptoRngCore>(
 ) -> Result<Vec<u8>, HpkeError> {
     let pk = <Kem as hpke::Kem>::PublicKey::from_bytes(recipient_pub)
         .map_err(|_| HpkeError::BadRecipientKey)?;
-    let mut bridged = RngBridge(rng);
-    let (enc, ct) = hpke::single_shot_seal::<Aead, Kdf, Kem, RngBridge<'_, R>>(
+    let (enc, ct) = hpke::single_shot_seal_with_rng::<Aead, Kdf, Kem>(
         &OpModeS::Base,
         &pk,
         info,
         plaintext,
         aad,
-        &mut bridged,
+        rng,
     )
     .map_err(|_| HpkeError::Seal)?;
     let enc_bytes = enc.to_bytes();
@@ -228,32 +227,6 @@ pub fn hpke_open_identity(
     open_with_secret(recipient.dalek(), info, sealed, aad)
 }
 
-/// Bridges the workspace's `rand_core` 0.6 CSPRNG to the `rand_core` 0.9 that
-/// `hpke` 0.13 was built against.
-///
-/// Two major versions of one trait are in the tree because `hpke` moved and
-/// `ed25519-dalek` / `x25519-dalek` have not. This forwards `fill_bytes`
-/// verbatim, so the byte stream — and therefore the ephemeral KEM key, and
-/// therefore the frozen `key_envelope` vector — is exactly what the caller's
-/// RNG produced. The 0.9 trait is reached through `hpke`'s own re-export rather
-/// than a second manifest entry, so the bridge cannot drift from the version
-/// `hpke` actually wants.
-struct RngBridge<'a, R: CryptoRngCore>(&'a mut R);
-
-impl<R: CryptoRngCore> hpke::rand_core::RngCore for RngBridge<'_, R> {
-    fn next_u32(&mut self) -> u32 {
-        self.0.next_u32()
-    }
-    fn next_u64(&mut self) -> u64 {
-        self.0.next_u64()
-    }
-    fn fill_bytes(&mut self, dst: &mut [u8]) {
-        self.0.fill_bytes(dst);
-    }
-}
-
-impl<R: CryptoRngCore> hpke::rand_core::CryptoRng for RngBridge<'_, R> {}
-
 fn open_with_secret(
     secret: &StaticSecret,
     info: &[u8],
@@ -267,8 +240,9 @@ fn open_with_secret(
     let enc = <Kem as hpke::Kem>::EncappedKey::from_bytes(enc_bytes)
         .map_err(|_| HpkeError::BadEncappedKey)?;
     // Both key types wrap `x25519_dalek::StaticSecret` over the same 32 bytes,
-    // and `hpke`'s `PrivateKey::from_bytes` is `StaticSecret::from(arr)` — so
-    // this is a re-encoding, not a re-derivation, and cannot change the key.
+    // and `hpke`'s `PrivateKey::from_bytes` clamps them and nothing else. X25519
+    // clamps a scalar whenever it uses it, so this is the same key: a
+    // re-encoding, not a re-derivation.
     let sk_bytes = secret.to_bytes();
     let sk = <Kem as hpke::Kem>::PrivateKey::from_bytes(&sk_bytes)
         .map_err(|_| HpkeError::BadRecipientKey)?;

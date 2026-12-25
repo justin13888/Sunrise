@@ -670,7 +670,7 @@ impl BlobBackend for S3Blobs {
     /// `blobs/`, so no sweep reads it.
     async fn probe(&self) -> Result<(), BlobError> {
         let mut nonce = [0u8; 16];
-        getrandom::getrandom(&mut nonce).map_err(|e| BlobError::Unavailable(e.to_string()))?;
+        getrandom::fill(&mut nonce).map_err(|e| BlobError::Unavailable(e.to_string()))?;
         let key = format!("probes/ready-{}", hex::encode(nonce));
         self.put(&key, b"ok").await?;
         let read = self.get(&key).await;

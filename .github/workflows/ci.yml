@@ -1647,10 +1647,11 @@ jobs:
           # binds everywhere, and catches spellings a path-based lint would
           # also catch but a naive regex would miss: turbofish
           # (`rand::random::<u64>()`), the rand 0.9 rename (`rand::rng()`),
+          # rand 0.10's `rand::make_rng()`,
           # and a bare `thread_rng()` behind a `use`.
           .github/scripts/grep-gate.sh \
             "determinism" \
-            '\brand::(thread_rng|random|rng)[[:space:]]*(::<[^>]*>)?[[:space:]]*\(|(^|[^.[:alnum:]_])thread_rng[[:space:]]*\(' \
+            '\brand::(thread_rng|random|rng|make_rng)[[:space:]]*(::<[^>]*>)?[[:space:]]*\(|(^|[^.[:alnum:]_])thread_rng[[:space:]]*\(' \
             crates/*/src crates/*/tests crates/*/benches
       - name: Reject filesystem access outside the core's vault_dir seam
         # docs/01-architecture/shared-core.md §determinism-rules rule 2 — the
