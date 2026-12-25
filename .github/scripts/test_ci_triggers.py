@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Which jobs of `ci.yml` each trigger runs.
+"""Which jobs of `ci.yml` each trigger runs, and which runs may cancel others.
 
 The rule: a dispatched run does what a push to `master` does, and runs the
 nightly-only jobs too when its `nightly` input is set. A nightly-only job whose
 `if:` names `workflow_dispatch` breaks it, because every branch check then
 starts that job and waits behind it for a runner (#1526).
+
+Only a pull request's runs share a concurrency group. GitHub keeps one waiting
+run per group and cancels it for a newer one, even with `cancel-in-progress`
+off, so any two other runs in one group can lose a nightly or a push (#1528).
 
 This reads each job's `if:` and `needs:` and evaluates them for each event, with
 every job that runs succeeding. It knows the operators and names those
@@ -62,8 +66,11 @@ def parse(text: str) -> dict[str, tuple[str, list[str]]]:
     return parsed
 
 
-def evaluate(condition: str, names: dict[str, object], success: bool) -> bool:
-    """A job's `if:`. Without a status function, GitHub also asks for success."""
+def compute(condition: str, names: dict[str, object], success: bool = True) -> tuple[object, bool]:
+    """An expression's value, and whether it calls a status function.
+
+    `&&` and `||` give one of their operands, to GitHub as to Python.
+    """
     if re.search(r"![\w.'-]+(\(\))?\s*[!=]=", condition):
         # `!` binds tighter than `==` to GitHub, and looser as Python's `not`.
         raise ValueError(f"write `!(…)` around the comparison in {condition!r}")
@@ -84,8 +91,53 @@ def evaluate(condition: str, names: dict[str, object], success: bool) -> bool:
             python += repr(names[token["name"]])
         else:
             raise ValueError(f"unknown name {token['name']!r} in {condition!r}")
-    value = bool(eval(python, {"__builtins__": {}})) if python else True
-    return value and (success or status)
+    return eval(python, {"__builtins__": {}}), status
+
+
+def evaluate(condition: str, names: dict[str, object], success: bool) -> bool:
+    """A job's `if:`. Without a status function, GitHub also asks for success."""
+    value, status = compute(condition, names, success) if condition else (True, False)
+    return bool(value) and (success or status)
+
+
+def concurrency(text: str, event: str, ref: str, run_id: str) -> tuple[str, str]:
+    """The group and `cancel-in-progress` a run gets, as GitHub renders them."""
+    names = {"github.workflow": "CI", "github.event_name": event, "github.ref": ref, "github.run_id": run_id}
+
+    def render(expression: re.Match) -> str:
+        value, _ = compute(expression[1].strip(), names)
+        return str(value).lower() if isinstance(value, bool) else str(value)
+
+    blocks = re.findall(r"^ *concurrency:.*\n((?: +.*\n)*)", text, re.M)
+    if len(blocks) != 1:
+        raise ValueError(f"expected one `concurrency:`, on the workflow, and found {len(blocks)}")
+    values = dict(re.findall(r"^  (group|cancel-in-progress): (.*)$", blocks[0], re.M))
+    group, cancel = (re.sub(r"\$\{\{(.*?)\}\}", render, values[key]) for key in ("group", "cancel-in-progress"))
+    return group, cancel
+
+
+def broken_groups(text: str) -> list[str]:
+    """Which runs could cancel each other against the rule, one line each."""
+    broken = []
+    first, again, other = (
+        concurrency(text, "pull_request", f"refs/pull/{number}/merge", run_id)
+        for number, run_id in ((1, "1"), (1, "2"), (2, "3"))
+    )
+    if first != again or first[1] != "true":
+        broken.append("a pull request does not cancel its own older run")
+    if first[0] == other[0]:
+        broken.append("two pull requests share a group")
+    seen = {first[0]: "pull_request", other[0]: "pull_request"}
+    # Two of each, because two pushes can cancel each other as well.
+    events = ("push", "schedule", "workflow_dispatch") * 2
+    for run_id, event in enumerate(events, start=4):
+        group, cancel = concurrency(text, event, MASTER, str(run_id))
+        if group in seen:
+            broken.append(f"{seen[group]} and {event} share a group")
+        if cancel != "false":
+            broken.append(f"{event} cancels a run in progress")
+        seen[group] = event
+    return broken
 
 
 def runs(jobs: dict[str, tuple[str, list[str]]], event: str, ref: str = MASTER, nightly: object = "") -> set[str]:
@@ -144,6 +196,9 @@ class Triggers(unittest.TestCase):
             "and is listed in NIGHTLY_ONLY.",
         )
 
+    def test_only_a_pull_request_cancels_its_older_runs(self):
+        self.assertEqual(broken_groups(self.text), [])
+
     def test_the_mutation_gate_is_skipped_with_its_shards(self):
         # Its `always()` would run it over no outcomes.
         for event, nightly, want in [
@@ -195,6 +250,30 @@ class Catches(unittest.TestCase):
 
     def test_a_gate_that_ignores_the_input(self):
         self.assert_breaks(re.sub(r"    if: always\(\) && .*", "    if: always()", self.text), "mutants-gate")
+
+    def test_a_group_that_runs_share(self):
+        for group, breach in (
+            ("${{ github.workflow }}-${{ github.ref }}", "push and schedule share a group"),
+            ("${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}", "push and push share a group"),
+            ("${{ github.workflow }}-${{ github.run_id }}", "a pull request does not cancel its own older run"),
+            ("${{ github.workflow }}-${{ github.event_name != 'pull_request' && github.run_id }}", "two pull requests share a group"),
+        ):
+            with self.subTest(group):
+                text = re.sub(r"(?m)^  group: .*", lambda _: f"  group: {group}", self.text)
+                self.assertIn(breach, broken_groups(text))
+
+    def test_a_cancel_that_ignores_the_event(self):
+        for value, breach in (
+            ("true", "schedule cancels a run in progress"),
+            ("false", "a pull request does not cancel its own older run"),
+        ):
+            with self.subTest(value):
+                text = re.sub(r"(?m)^  cancel-in-progress: .*", f"  cancel-in-progress: {value}", self.text)
+                self.assertIn(breach, broken_groups(text))
+
+    def test_a_group_on_a_job(self):
+        with self.assertRaises(ValueError):
+            broken_groups(self.text.rstrip() + "\n\n  newcomer:\n    concurrency: deploy\n")
 
     def test_a_condition_it_cannot_read(self):
         with self.assertRaises(ValueError):

@@ -41,10 +41,10 @@ pub fn aead_seal_xchacha(
     aad: &[u8],
 ) -> Result<Vec<u8>, AeadError> {
     let cipher = XChaCha20Poly1305::new(key.into());
-    let n = XNonce::from_slice(nonce);
+    let n = XNonce::from(*nonce);
     cipher
         .encrypt(
-            n,
+            &n,
             Payload {
                 msg: plaintext,
                 aad,
@@ -65,10 +65,10 @@ pub fn aead_open_xchacha(
     aad: &[u8],
 ) -> Result<Vec<u8>, AeadError> {
     let cipher = XChaCha20Poly1305::new(key.into());
-    let n = XNonce::from_slice(nonce);
+    let n = XNonce::from(*nonce);
     cipher
         .decrypt(
-            n,
+            &n,
             Payload {
                 msg: ciphertext_and_tag,
                 aad,
@@ -95,6 +95,14 @@ mod tests {
             *b = (i + 100) as u8;
         }
         n
+    }
+
+    /// The key a cipher holds is wiped when it drops. That is a feature of
+    /// `chacha20poly1305` since 0.11, so a build without it fails here.
+    #[test]
+    fn the_cipher_wipes_its_key_on_drop() {
+        const fn wiped<T: zeroize::ZeroizeOnDrop>() {}
+        wiped::<XChaCha20Poly1305>();
     }
 
     #[test]

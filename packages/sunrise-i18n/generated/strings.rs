@@ -3573,6 +3573,15 @@ pub mod undo {
         out
     }
 
+    /// {action} changed nothing, so there is nothing to undo for it
+    #[must_use]
+    pub fn unchanged(action: &str) -> String {
+        let mut out = String::new();
+        out.push_str(action);
+        out.push_str(" changed nothing, so there is nothing to undo for it");
+        out
+    }
+
     /// capture “{title}”
     #[must_use]
     pub fn capture(title: &str) -> String {

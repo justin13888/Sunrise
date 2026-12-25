@@ -1655,8 +1655,10 @@ enum L10n {
         static var headingUnsupportedComponent: String { L10n.tr("apple.ical.heading_unsupported_component") }
         /// Values that could not be read
         static var headingBadValue: String { L10n.tr("apple.ical.heading_bad_value") }
-        /// Unknown time zones, read as UTC
+        /// Time zones Sunrise does not know
         static var headingUnknownTimezone: String { L10n.tr("apple.ical.heading_unknown_timezone") }
+        /// Time zones the file defines differently
+        static var headingConflictingTimezone: String { L10n.tr("apple.ical.heading_conflicting_timezone") }
         /// Details that did not come across
         static var headingUnmappedProperty: String { L10n.tr("apple.ical.heading_unmapped_property") }
         /// Time blocks written
@@ -1669,6 +1671,10 @@ enum L10n {
         static var readFailedTitle: String { L10n.tr("apple.ical.read_failed_title") }
         /// OK
         static var ok: String { L10n.tr("apple.ical.ok") }
+        /// The file is too large. Sunrise reads calendar files up to {limit, number} MB.
+        static func tooLarge(limit: Int) -> String {
+            L10n.tr("apple.ical.too_large", limit)
+        }
         /// Today
         static var exportToday: String { L10n.tr("apple.ical.export_today") }
         /// This Week
@@ -1898,6 +1904,8 @@ enum L10n {
         }
         /// When
         static var when: String { L10n.tr("apple.tasks.when") }
+        /// Set a time
+        static var scheduleTime: String { L10n.tr("apple.tasks.schedule_time") }
         /// Move to stream
         static var moveTitle: String { L10n.tr("apple.tasks.move_title") }
         /// {count, plural, one {Move # task} other {Move # tasks}}
@@ -2326,6 +2334,18 @@ enum L10n {
         /// Not saved: {reason}
         static func notSaved(reason: String) -> String {
             L10n.tr("apple.capture.not_saved", reason)
+        }
+        /// “{title}” is saved in {stream}.
+        static func savedInStream(title: String, stream: String) -> String {
+            L10n.tr("apple.capture.saved_in_stream", title, stream)
+        }
+        /// “{title}” is saved for {day}.
+        static func savedForDay(title: String, day: String) -> String {
+            L10n.tr("apple.capture.saved_for_day", title, day)
+        }
+        /// “{title}” is saved in the Inbox.
+        static func savedInInbox(title: String) -> String {
+            L10n.tr("apple.capture.saved_in_inbox", title)
         }
         /// No stream called “{name}” — kept in the title.
         static func unknownStream(name: String) -> String {
@@ -2789,6 +2809,64 @@ enum L10n {
         static func captureTask(title: String) -> String {
             L10n.tr("apple.undo.capture_task", title)
         }
+        /// complete “{title}”
+        static func completeTask(title: String) -> String {
+            L10n.tr("apple.undo.complete_task", title)
+        }
+        /// {count, plural, one {complete # task} other {complete # tasks}}
+        static func completeTasks(count: Int) -> String {
+            L10n.tr("apple.undo.complete_tasks", count)
+        }
+        /// reopen “{title}”
+        static func reopenTask(title: String) -> String {
+            L10n.tr("apple.undo.reopen_task", title)
+        }
+        /// {count, plural, one {reopen # task} other {reopen # tasks}}
+        static func reopenTasks(count: Int) -> String {
+            L10n.tr("apple.undo.reopen_tasks", count)
+        }
+        /// defer “{title}”
+        static func deferTask(title: String) -> String {
+            L10n.tr("apple.undo.defer_task", title)
+        }
+        /// {count, plural, one {defer # task} other {defer # tasks}}
+        static func deferTasks(count: Int) -> String {
+            L10n.tr("apple.undo.defer_tasks", count)
+        }
+        /// schedule “{title}”
+        static func scheduleTask(title: String) -> String {
+            L10n.tr("apple.undo.schedule_task", title)
+        }
+        /// {count, plural, one {schedule # task} other {schedule # tasks}}
+        static func scheduleTasks(count: Int) -> String {
+            L10n.tr("apple.undo.schedule_tasks", count)
+        }
+        /// move “{title}”
+        static func moveTask(title: String) -> String {
+            L10n.tr("apple.undo.move_task", title)
+        }
+        /// {count, plural, one {move # task} other {move # tasks}}
+        static func moveTasks(count: Int) -> String {
+            L10n.tr("apple.undo.move_tasks", count)
+        }
+        /// edit “{title}”
+        static func editTask(title: String) -> String {
+            L10n.tr("apple.undo.edit_task", title)
+        }
+        /// {count, plural, one {edit # task} other {edit # tasks}}
+        static func editTasks(count: Int) -> String {
+            L10n.tr("apple.undo.edit_tasks", count)
+        }
+        /// delete “{title}”
+        static func deleteTask(title: String) -> String {
+            L10n.tr("apple.undo.delete_task", title)
+        }
+        /// {count, plural, one {delete # task} other {delete # tasks}}
+        static func deleteTasks(count: Int) -> String {
+            L10n.tr("apple.undo.delete_tasks", count)
+        }
+        /// reorder tasks
+        static var reorderTasks: String { L10n.tr("apple.undo.reorder_tasks") }
         /// Restored {restored, number} of {total, number}; the rest were changed since
         static func restoredSome(restored: Int, total: Int) -> String {
             L10n.tr("apple.undo.restored_some", restored, total)

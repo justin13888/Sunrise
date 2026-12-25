@@ -45,6 +45,22 @@ struct TriageModelTests {
         return item
     }
 
+    /// Already done opens on the moment it is when it opens, not the one the
+    /// queue was last read at.
+    @Test
+    func alreadyDoneOpensOnTheMomentItIsNow() async throws {
+        let vault = try await TestVault()
+        let model = TriageModel(bridge: vault.bridge)
+        #expect(model.nowMs == 0, "a queue that has not read the clock since")
+        let before = await vault.bridge.nowMs()
+
+        let opened = await model.openDonePicker()
+
+        #expect(model.nowMs >= before)
+        #expect(opened == model.now, "the default is also the latest offered")
+        await vault.bridge.shutdown()
+    }
+
     @Test
     func aMissedHardDeadlineIsInTheQueueAndAnUndatedTaskIsNot() async throws {
         let vault = try await TestVault()

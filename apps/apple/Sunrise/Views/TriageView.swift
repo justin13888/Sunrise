@@ -115,8 +115,10 @@ struct TriageView: View {
         case .keep:
             Task { await model.keep(ids) }
         case .alreadyDone:
-            doneAt = model.now
-            prompt = .alreadyDone(ids)
+            Task {
+                doneAt = await model.openDonePicker()
+                prompt = .alreadyDone(ids)
+            }
         case .drop:
             reason = ""
             prompt = .drop(ids)

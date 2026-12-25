@@ -106,7 +106,7 @@ impl PairingSession {
     /// key used **only** for this handshake.
     pub fn new(role: Role, static_key: &[u8]) -> Result<Self, PairingError> {
         let params = NOISE_PARAMS.parse().map_err(PairingError::from)?;
-        let builder = Builder::new(params).local_private_key(static_key);
+        let builder = Builder::new(params).local_private_key(static_key)?;
         let state = match role {
             Role::NewDevice => builder.build_initiator()?,
             Role::ExistingDevice => builder.build_responder()?,

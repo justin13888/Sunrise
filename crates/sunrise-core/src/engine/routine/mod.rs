@@ -234,7 +234,7 @@ impl Engine {
                 members.extend(Self::generated_update(tx, t)?);
             }
             let done = self.append_and_fold_group(tx, members, now_ms)?;
-            Ok(done.first().copied().unwrap_or(Appended::NOTHING))
+            Ok(Appended::first_of(&done))
         })?;
         let (op_id, seq) = (done.op_id, done.seq);
 
@@ -416,7 +416,7 @@ impl Engine {
             members.extend(generated_tombstone(tx, t)?);
         }
         let done = self.append_and_fold_group(tx, members, now_ms)?;
-        Ok(done.first().copied().unwrap_or(Appended::NOTHING))
+        Ok(Appended::first_of(&done))
     }
 
     /// Skip occurrence `key`: the routine passes over it, without breaking its
@@ -550,7 +550,7 @@ impl Engine {
             write.op(),
         ];
         let done = db.with_tx(|tx| self.append_and_fold_group(tx, members, now_ms))?;
-        let done = done.first().copied().unwrap_or(Appended::NOTHING);
+        let done = Appended::first_of(&done);
         Ok(CommandResult::new(id, None, done.op_id, done.seq))
     }
 }

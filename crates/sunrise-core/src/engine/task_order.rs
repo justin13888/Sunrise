@@ -21,6 +21,7 @@
 
 use super::ids::require_kind;
 use super::task::{read_task, TaskWrite};
+use super::write::Appended;
 use super::{Engine, EngineError};
 use crate::commands::CommandResult;
 use std::collections::BTreeSet;
@@ -83,10 +84,11 @@ impl Engine {
         }
         let members = writes.iter().map(TaskWrite::op).collect();
         let done = db.with_tx(|tx| self.append_and_fold_group(tx, members, now_ms))?;
-        match (writes.into_iter().next(), done.first()) {
-            (Some(write), Some(done)) => Ok(write.result(*done)),
-            _ => Err(EngineError::Invalid("a move wrote nothing".into())),
-        }
+        let first = writes
+            .into_iter()
+            .next()
+            .ok_or_else(|| EngineError::Invalid("a move needs at least one task".into()))?;
+        Ok(first.result(Appended::first_of(&done)))
     }
 }
 

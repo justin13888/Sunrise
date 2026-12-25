@@ -7,7 +7,7 @@ use super::{EntityLookup, NotUndoable};
 use sunrise_core::{BulkTaskItem, Command};
 use sunrise_domain::{
     ContextPatch, Frequency, PlacePatch, Routine, RoutinePatch, RoutineScope, SavedViewPatch,
-    ShiftPatch, StreamPatch, Task, TaskPatch, TaskState,
+    ShiftPatch, StreamPatch, Task, TaskPatch,
 };
 use sunrise_id::{EntityKind, EntityRef};
 
@@ -17,17 +17,11 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
     cmd: &Command,
 ) -> Result<Command, NotUndoable> {
     match cmd {
-        Command::CompleteTask(id) => {
-            let prev = task(state, *id)?.state.clone();
-            Ok(Command::UpdateTask {
-                id: *id,
-                patch: TaskPatch {
-                    state: Some(prev),
-                    ..Default::default()
-                },
-            })
-        }
-        Command::DeferTask { id, .. } | Command::DeferTaskTo { id, .. } => {
+        Command::CompleteTask(id) => Ok(Command::UpdateTask {
+            id: *id,
+            patch: state_of(task(state, *id)?),
+        }),
+        Command::DeferTaskTo { id, .. } => {
             // The date comes back; `deferred_count` is a PN-counter and keeps
             // its history on purpose.
             let prev = task(state, *id)?.planned_at.clone();
@@ -179,8 +173,8 @@ fn invert_move<S: EntityLookup + ?Sized>(
 /// The inverse of a triage action: per task, the field the action writes,
 /// as the task held it before. A Defer puts the plan back (the deferral
 /// count stays: it is a counter, and a counter only grows); an Already done
-/// or a Drop puts the state back, which clears the completion or the reason;
-/// a Keep puts the acknowledgement back.
+/// or a Drop puts the state back, with the completion or reason it held; a
+/// Keep puts the acknowledgement back.
 fn invert_triage_action<S: EntityLookup + ?Sized>(
     state: &S,
     ids: &[EntityRef],
@@ -195,10 +189,7 @@ fn invert_triage_action<S: EntityLookup + ?Sized>(
                 planned_at: Some(t.planned_at.clone()),
                 ..TaskPatch::default()
             },
-            TriageAction::AlreadyDone { .. } | TriageAction::Drop { .. } => TaskPatch {
-                state: Some(restore_state(&t.state)),
-                ..TaskPatch::default()
-            },
+            TriageAction::AlreadyDone { .. } | TriageAction::Drop { .. } => state_of(t),
             TriageAction::Keep => TaskPatch {
                 late_acknowledged_at: Some(t.late_acknowledged_at),
                 ..TaskPatch::default()
@@ -425,7 +416,12 @@ pub(super) const fn delete_of(id: EntityRef) -> Option<Command> {
 /// One arm per field rather than a macro: `TaskPatch` uses `Option<Option<T>>`
 /// for the clearable facets and plain `Option<T>` for the rest, and the two
 /// invert differently.
+///
+/// `state`, `completed_at` and `cancel_reason` go back together: a write of
+/// one changes the others.
 fn inverse_task_patch(t: &Task, patch: &TaskPatch) -> TaskPatch {
+    let moves_state =
+        patch.state.is_some() || patch.completed_at.is_some() || patch.cancel_reason.is_some();
     TaskPatch {
         title: patch.title.as_ref().map(|_| t.title.clone()),
         body: patch.body.as_ref().map(|_| t.body.clone()),
@@ -434,7 +430,6 @@ fn inverse_task_patch(t: &Task, patch: &TaskPatch) -> TaskPatch {
             .contexts
             .as_ref()
             .map(|_| t.contexts.iter().copied().collect()),
-        state: patch.state.as_ref().map(|_| restore_state(&t.state)),
         priority: patch.priority.map(|_| t.priority),
         energy: patch.energy.as_ref().map(|_| t.energy.clone()),
         estimated_duration_s: patch.estimated_duration_s.map(|_| t.estimated_duration_s),
@@ -454,21 +449,23 @@ fn inverse_task_patch(t: &Task, patch: &TaskPatch) -> TaskPatch {
         reminder_lead_s: patch.reminder_lead_s.map(|_| t.reminder_lead_s),
         archived: patch.archived.map(|_| t.archived),
         sort_order: patch.sort_order.as_ref().map(|_| t.sort_order.clone()),
+        ..if moves_state {
+            state_of(t)
+        } else {
+            TaskPatch::default()
+        }
     }
 }
 
-/// Undoing a completion returns the task to `Todo`, not to `InProgress`.
-///
-/// `Task.state` does not record how far along something was before it was
-/// finished, so restoring `InProgress` would be inventing a claim. `Todo` is
-/// the honest reading: it is back on the list.
-///
-/// Any other state, including one this build does not know, is restored
-/// verbatim.
-fn restore_state(current: &TaskState) -> TaskState {
-    match current {
-        TaskState::Done | TaskState::Cancelled => TaskState::Todo,
-        other => other.clone(),
+/// The patch that puts back the state `t` is in, whatever it is, with the
+/// moment it was finished and the reason it was dropped: undoing a reopen
+/// returns a finished task to exactly what it was.
+fn state_of(t: &Task) -> TaskPatch {
+    TaskPatch {
+        state: Some(t.state.clone()),
+        completed_at: Some(t.completed_at.clone()),
+        cancel_reason: Some(t.cancel_reason.clone()),
+        ..TaskPatch::default()
     }
 }
 

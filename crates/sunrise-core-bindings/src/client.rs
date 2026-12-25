@@ -35,6 +35,7 @@ use sunrise_client_core::history::UndoLabels;
 use sunrise_client_core::undo::NotUndoable;
 use sunrise_client_core::views;
 use sunrise_client_core::views::View;
+use sunrise_core::CommandResult;
 
 use crate::dto::{EditGate, PreferenceItem};
 use crate::{BindingError, SunriseCore};
@@ -112,8 +113,23 @@ mod undo_refusal_tests {
 pub struct UndoableOutcome {
     /// What the command itself did.
     pub outcome: crate::dto::CommandOutcome,
-    /// Absent when the step went on the undo stack; otherwise why it did not.
+    /// Why the step could not go on the undo stack. Absent when it did, and
+    /// when the command changed nothing, which is no refusal.
     pub not_undoable: Option<UndoRefusal>,
+    /// Whether the undo stack took a step. A client that keeps its own order
+    /// of steps counts this one only then.
+    pub recorded: bool,
+}
+
+impl UndoableOutcome {
+    /// What [`sunrise_client_core::history::UndoHistory::submit`] answered.
+    pub(crate) fn new(res: &CommandResult, not_undoable: Option<NotUndoable>) -> Self {
+        Self {
+            outcome: crate::dto::CommandOutcome::from(res),
+            recorded: not_undoable.is_none() && !res.logged_nothing(),
+            not_undoable: not_undoable.map(UndoRefusal::from),
+        }
+    }
 }
 
 /// What can be undone or redone right now.

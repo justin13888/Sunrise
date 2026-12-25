@@ -278,10 +278,7 @@ impl Engine {
             all.extend(members.iter().cloned());
             Ok(self.append_and_fold_group(tx, all, now_ms)?)
         })?;
-        let done = done
-            .first()
-            .copied()
-            .unwrap_or(super::write::Appended::NOTHING);
+        let done = super::write::Appended::first_of(&done);
         Ok(CommandResult::new(id, None, done.op_id, done.seq))
     }
 

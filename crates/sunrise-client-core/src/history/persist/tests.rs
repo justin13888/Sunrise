@@ -124,6 +124,29 @@ fn every_patch_family_and_both_stacks_round_trip() {
     same(&stacks, &round_trip(&stacks));
 }
 
+/// A step an earlier build wrote as an instant-based defer still reads, so an
+/// update does not lose the history it is in.
+#[test]
+fn an_instant_based_defer_from_an_older_file_reads_as_a_defer_to_that_instant() {
+    let to = sunrise_domain::SunriseTime::instant("2026-03-08T09:00:00Z".parse().unwrap());
+    let mut stacks = UndoStacks::default();
+    stacks.push(entry(
+        "defer",
+        vec![Command::DeferTaskTo {
+            id: task(1),
+            to: to.clone(),
+        }],
+        vec![],
+    ));
+    let (json, _) = to_json(&stacks).expect("writes");
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let step = value.pointer_mut("/done/0/forward/0").expect("the step");
+    *step = serde_json::json!({
+        "defer_task": { "id": step["defer_task_to"]["id"], "to_ms": 1_772_960_400_000_u64 }
+    });
+    same(&stacks, &from_json(&value.to_string()).expect("reads"));
+}
+
 /// A move and its undo, the keys it put back included, survive the trip:
 /// a key put back to "unplaced" stays a clear (#340).
 #[test]

@@ -8,9 +8,14 @@ use std::sync::Arc;
 
 use sunrise_client_core::history::{UndoHistory, UndoLabels};
 use sunrise_client_core::NotUndoable;
-use sunrise_core::{Clock, Command, Core, CoreConfig, Query, QueryResult, SystemRng, Unlock};
+use sunrise_core::{
+    BulkTaskAction, BulkTaskItem, Clock, Command, Core, CoreConfig, Query, QueryResult, SystemRng,
+    Unlock,
+};
 use sunrise_crypto::keys::VaultRootKey;
-use sunrise_domain::{PlaceDraft, PlacePatch, TaskDraft, TaskState};
+use sunrise_domain::{
+    PlaceDraft, PlacePatch, SunriseTime, Task, TaskDraft, TaskPatch, TaskState, TriageAction,
+};
 use sunrise_id::EntityRef;
 
 /// 2026-01-01T00:00:00Z in UTC, so nothing here reads the host clock or zone.
@@ -379,5 +384,193 @@ async fn a_triage_that_changes_nothing_is_refused_for_undo() {
         .unwrap();
     assert_eq!(refused, Some(NotUndoable::Unsupported));
     assert_eq!(history.labels(), UndoLabels::default());
+    core.shutdown().await;
+}
+
+async fn whole_task(core: &Core, id: EntityRef) -> Task {
+    match core.query(Query::EntityById(id)).await {
+        Ok(QueryResult::Task(t)) => *t,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a row's action sends: one bulk command, over one row or several.
+fn bulk(ids: &[EntityRef], action: &BulkTaskAction) -> Command {
+    let item = |id: &EntityRef| BulkTaskItem {
+        id: *id,
+        action: action.clone(),
+    };
+    Command::BulkTasks(ids.iter().map(item).collect())
+}
+
+fn to_state(state: TaskState) -> BulkTaskAction {
+    BulkTaskAction::Update(Box::new(TaskPatch {
+        state: Some(state),
+        ..TaskPatch::default()
+    }))
+}
+
+/// A reopen is one step like any other: its undo gives back the ending the
+/// task had, a backdated completion's day and a drop's reason included, and
+/// its redo reopens it again.
+#[tokio::test]
+async fn undo_of_a_reopen_restores_the_ending_the_task_had() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let endings = [
+        TriageAction::AlreadyDone {
+            completed_at: SunriseTime::all_day(jiff::civil::date(2026, 1, 1)),
+        },
+        TriageAction::Drop {
+            reason: Some("no longer needed".into()),
+        },
+    ];
+    for action in endings {
+        let history = UndoHistory::new();
+        let task = core.submit(draft("Renew passport")).await.unwrap().entity;
+        let triage = Command::Triage {
+            ids: vec![task],
+            action,
+        };
+        core.submit(triage).await.unwrap();
+        let before = whole_task(&core, task).await;
+
+        history
+            .submit(
+                &core,
+                bulk(&[task], &to_state(TaskState::Todo)),
+                "reopen".into(),
+            )
+            .await
+            .unwrap();
+        let open = whole_task(&core, task).await;
+        assert_eq!(
+            (open.state, open.completed_at, open.cancel_reason),
+            (TaskState::Todo, None, None)
+        );
+
+        let undone = history.undo(&core).await.unwrap();
+        assert_eq!(undone.as_deref(), Some("reopen"));
+        let after = whole_task(&core, task).await;
+        assert_eq!(after.state, before.state);
+        assert_eq!(after.completed_at, before.completed_at);
+        assert_eq!(after.cancel_reason, before.cancel_reason);
+
+        history.redo(&core).await.unwrap();
+        assert_eq!(task_state(&core, task).await, Some(TaskState::Todo));
+    }
+    core.shutdown().await;
+}
+
+/// An action that changes nothing succeeds, records no step, and leaves the
+/// step before it, and what could be redone, as they were. An action that is
+/// refused is still an error.
+#[tokio::test]
+async fn an_action_that_changes_nothing_succeeds_and_records_no_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let history = UndoHistory::new();
+    let one = core.submit(draft("One")).await.unwrap().entity;
+    let two = core.submit(draft("Two")).await.unwrap().entity;
+    let rename = |title: &str| Command::UpdateTask {
+        id: one,
+        patch: TaskPatch {
+            title: Some(title.into()),
+            ..TaskPatch::default()
+        },
+    };
+    for title in ["First", "Second"] {
+        history
+            .submit(&core, rename(title), title.into())
+            .await
+            .unwrap();
+    }
+    history.undo(&core).await.unwrap();
+    let labels = history.labels();
+    assert_eq!(
+        labels,
+        UndoLabels {
+            undo: Some("First".into()),
+            redo: Some("Second".into())
+        }
+    );
+
+    for ids in [&[one][..], &[one, two]] {
+        let (res, refused) = history
+            .submit(
+                &core,
+                bulk(ids, &to_state(TaskState::Todo)),
+                "reopen".into(),
+            )
+            .await
+            .unwrap();
+        assert!(res.logged_nothing());
+        assert_eq!((res.entity, refused), (one, None));
+        assert_eq!(history.labels(), labels);
+    }
+
+    let missing = EntityRef::new(sunrise_id::EntityKind::Task, [7; 16]);
+    let refused = history
+        .submit(
+            &core,
+            bulk(&[one, missing], &to_state(TaskState::Todo)),
+            "reopen".into(),
+        )
+        .await;
+    assert!(refused.is_err());
+    core.shutdown().await;
+}
+
+/// A bulk command whose first row did not change still wrote the others, and
+/// is a step to undo.
+#[tokio::test]
+async fn a_selection_changed_in_part_is_a_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let history = UndoHistory::new();
+    let open_already = core.submit(draft("Open")).await.unwrap().entity;
+    let done = core.submit(draft("Done")).await.unwrap().entity;
+    core.submit(Command::CompleteTask(done)).await.unwrap();
+
+    let (res, _) = history
+        .submit(
+            &core,
+            bulk(&[open_already, done], &to_state(TaskState::Todo)),
+            "reopen".into(),
+        )
+        .await
+        .unwrap();
+    assert!(!res.logged_nothing());
+    assert_eq!(res.entity, open_already, "the first task is still reported");
+    assert_eq!(history.labels().undo.as_deref(), Some("reopen"));
+    history.undo(&core).await.unwrap();
+    assert_eq!(task_state(&core, done).await, Some(TaskState::Done));
+    assert_eq!(task_state(&core, open_already).await, Some(TaskState::Todo));
+    core.shutdown().await;
+}
+
+/// Undoing what another device already reversed changes nothing and is no
+/// error. It spends its own step and no other: the older one stays.
+#[tokio::test]
+async fn an_undo_with_nothing_left_to_reverse_leaves_the_older_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let history = UndoHistory::new();
+    let one = core.submit(draft("One")).await.unwrap().entity;
+    let two = core.submit(draft("Two")).await.unwrap().entity;
+    for (id, label) in [(one, "older"), (two, "newer")] {
+        history
+            .submit(&core, bulk(&[id], &BulkTaskAction::Complete), label.into())
+            .await
+            .unwrap();
+    }
+    // Past the history, as a synced write is.
+    core.submit(bulk(&[two], &to_state(TaskState::Todo)))
+        .await
+        .unwrap();
+
+    assert_eq!(history.undo(&core).await.unwrap().as_deref(), Some("newer"));
+    assert_eq!(task_state(&core, one).await, Some(TaskState::Done));
+    assert_eq!(history.labels().undo.as_deref(), Some("older"));
     core.shutdown().await;
 }

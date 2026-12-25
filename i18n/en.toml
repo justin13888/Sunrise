@@ -1274,7 +1274,8 @@ notices_count = "{count, plural, one {# thing could not be carried into a time b
 heading_skipped = "Events not imported"
 heading_unsupported_component = "Parts of the file a time block cannot hold"
 heading_bad_value = "Values that could not be read"
-heading_unknown_timezone = "Unknown time zones, read as UTC"
+heading_unknown_timezone = "Time zones Sunrise does not know"
+heading_conflicting_timezone = "Time zones the file defines differently"
 heading_unmapped_property = "Details that did not come across"
 # The import report's list of blocks it wrote.
 blocks_written = "Time blocks written"
@@ -1285,6 +1286,8 @@ block_updated = "updated"
 # Alert when a calendar file could not be imported or exported, and its button.
 read_failed_title = "The calendar could not be read"
 ok = "OK"
+# Why a calendar file could not be read. {limit} is a number of megabytes.
+too_large = "The file is too large. Sunrise reads calendar files up to {limit, number} MB."
 # The Export Calendar menu's items: the day or week to export.
 export_today = "Today"
 export_this_week = "This Week"
@@ -1438,6 +1441,9 @@ schedule = "Schedule"
 schedule_many = "{count, plural, one {Schedule # task} other {Schedule # tasks}}"
 # Schedule sheet: the (hidden) date picker's name.
 when = "When"
+# Schedule sheet: the switch that adds a time of day to the date. Off, the task
+# is planned for the whole day.
+schedule_time = "Set a time"
 # Move-to-stream sheet: its heading for one task, and for several.
 move_title = "Move to stream"
 move_title_many = "{count, plural, one {Move # task} other {Move # tasks}}"
@@ -1735,6 +1741,12 @@ tags = "{count, plural, one {# tag} other {# tags}}"
 # Quick capture: after saving, and when saving failed. {reason} is the error.
 captured = "Captured “{title}”"
 not_saved = "Not saved: {reason}"
+# Under the capture field, when the line just saved is not in the list it was
+# typed into: the stream it went to, the day it is planned for or due on ({day}
+# is a weekday and date), or the Inbox.
+saved_in_stream = "“{title}” is saved in {stream}."
+saved_for_day = "“{title}” is saved for {day}."
+saved_in_inbox = "“{title}” is saved in the Inbox."
 # Parse issues. Each says the typed text was kept, because it was.
 unknown_stream = "No stream called “{name}” — kept in the title."
 unknown_context = "No context called “{name}” — kept in the title."
@@ -1976,6 +1988,25 @@ move_to_stream = "move to stream"
 add_context = "add a context"
 # {title} is the captured task's title.
 capture_task = "capture “{title}”"
+# {title} is the changed task's title; the plural beside each is the same change
+# made to several tasks at once.
+complete_task = "complete “{title}”"
+complete_tasks = "{count, plural, one {complete # task} other {complete # tasks}}"
+reopen_task = "reopen “{title}”"
+reopen_tasks = "{count, plural, one {reopen # task} other {reopen # tasks}}"
+defer_task = "defer “{title}”"
+defer_tasks = "{count, plural, one {defer # task} other {defer # tasks}}"
+schedule_task = "schedule “{title}”"
+schedule_tasks = "{count, plural, one {schedule # task} other {schedule # tasks}}"
+# To another stream.
+move_task = "move “{title}”"
+move_tasks = "{count, plural, one {move # task} other {move # tasks}}"
+edit_task = "edit “{title}”"
+edit_tasks = "{count, plural, one {edit # task} other {edit # tasks}}"
+delete_task = "delete “{title}”"
+delete_tasks = "{count, plural, one {delete # task} other {delete # tasks}}"
+# A drag that changed the order of a list.
+reorder_tasks = "reorder tasks"
 # After undoing a planned move, when some of what it moved was changed again
 # since and left as it is: how many of its changes were put back.
 restored_some = "Restored {restored, number} of {total, number}; the rest were changed since"
@@ -3444,6 +3475,9 @@ unsaved = "the undo history was not saved: {error}"
 # stderr, after a write that went through but left nothing to undo, behind
 # the general `note:` prefix. {action} is one of the step names below.
 not_undoable = "{action} cannot be undone"
+# stderr, behind the same prefix, after a write that found everything already
+# as asked. An undo would take back the step before it.
+unchanged = "{action} changed nothing, so there is nothing to undo for it"
 # Step names, inserted as {action} above. {title} is a task's title, {name}
 # a stream's, context's or routine's name or an id.
 capture = "capture “{title}”"

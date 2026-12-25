@@ -43,7 +43,7 @@ pub(super) struct SeededRng(PLMutex<rand::rngs::StdRng>);
 
 impl Rng for SeededRng {
     fn fill_bytes(&self, dest: &mut [u8]) {
-        rand_core::RngCore::fill_bytes(&mut *self.0.lock(), dest);
+        rand_core::Rng::fill_bytes(&mut *self.0.lock(), dest);
     }
 }
 
@@ -106,6 +106,11 @@ pub(super) fn invalid<T: std::fmt::Debug>(r: Result<T, EngineError>, why: &str) 
 /// [`db_root`].
 pub(super) fn db() -> Db {
     db_root([0xab; 32])
+}
+
+/// The instant `ms` past the epoch, as a time to defer to.
+pub(super) fn at_ms(ms: impl TryInto<i64>) -> SunriseTime {
+    SunriseTime::instant(ms_to_ts(ms.try_into().ok().expect("epoch ms fit an i64")))
 }
 
 pub(super) fn context_rows(e: &Engine, db: &Db) -> Vec<ContextRow> {

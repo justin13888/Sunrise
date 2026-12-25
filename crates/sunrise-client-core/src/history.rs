@@ -172,7 +172,6 @@ fn wanted(cmds: &[Command]) -> Wanted {
     for cmd in cmds {
         match cmd {
             Command::CompleteTask(id)
-            | Command::DeferTask { id, .. }
             | Command::DeferTaskTo { id, .. }
             | Command::UpdateTask { id, .. }
             | Command::PromoteToStream { id, .. } => wanted.tasks.push(*id),
@@ -325,6 +324,10 @@ impl UndoHistory {
     /// because it cannot be undone would be a worse client — and the second
     /// half of the answer says why nothing went on the stack.
     ///
+    /// A command that changed nothing ([`CommandResult::logged_nothing`]) is a
+    /// quiet success: no step, no refusal, and the redo stack is left alone. A
+    /// step for it would be an undo that visibly does nothing.
+    ///
     /// # Errors
     /// Whatever the submit raises; nothing is recorded then.
     pub async fn submit(
@@ -347,6 +350,7 @@ impl UndoHistory {
             (core.submit(cmd).await?, recorded)
         };
         let not_undoable = match recorded {
+            Ok(_) if res.logged_nothing() => None,
             Ok(entry) => {
                 self.lock().push(entry);
                 None
@@ -358,6 +362,10 @@ impl UndoHistory {
 
     /// Reverse the most recent recorded step. Returns its label, or `None`
     /// when there is nothing to undo.
+    ///
+    /// One call takes one step. A step another device already reversed
+    /// changes nothing and is spent all the same: going on to the step before
+    /// it would take back something the label never named.
     ///
     /// # Errors
     /// Whatever a replayed submit raises. The step is not put back then: it

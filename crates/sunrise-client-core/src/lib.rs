@@ -66,6 +66,9 @@
 //!   region manager's decisions, "here now"'s counts and `place_arrival`.
 //! * [`selection`] — a list's keyboard selection: cursor, ticked rows and the
 //!   anchor a range grows from.
+//! * [`task_change`] — a row's action as the one command it is, what a
+//!   "Schedule…" sheet opens on, and where a capture went that its list does
+//!   not show.
 //! * [`task_order`] — a drag in a task list as the one `MoveTasks` it is,
 //!   and the one-time import of an order a device kept for itself.
 //! * [`task_row`] — a task row's chips, what its accessibility element reads,
@@ -130,6 +133,7 @@ pub mod share;
 #[cfg(feature = "relay")]
 pub mod sync;
 pub mod sync_status;
+pub mod task_change;
 pub mod task_order;
 pub mod task_row;
 #[cfg(test)]

@@ -33,7 +33,7 @@ pub(super) fn url() -> Option<String> {
 /// A connection confined to a fresh schema of its own.
 pub(super) async fn isolated(url: &str) -> PgConnect {
     let mut raw = [0u8; 8];
-    getrandom::getrandom(&mut raw).unwrap();
+    getrandom::fill(&mut raw).unwrap();
     let schema = format!("t{}", hex::encode(raw));
     let (client, conn) = url
         .parse::<tokio_postgres::Config>()

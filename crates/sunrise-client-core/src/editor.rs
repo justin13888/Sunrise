@@ -174,6 +174,8 @@ pub fn task_patch_is_empty(patch: &TaskPatch) -> bool {
         archived,
         sort_order,
         late_acknowledged_at,
+        completed_at,
+        cancel_reason,
     } = patch;
     title.is_none()
         && body.is_none()
@@ -193,6 +195,8 @@ pub fn task_patch_is_empty(patch: &TaskPatch) -> bool {
         && archived.is_none()
         && sort_order.is_none()
         && late_acknowledged_at.is_none()
+        && completed_at.is_none()
+        && cancel_reason.is_none()
 }
 
 /// The kind a block editor's picker shows for a stored bound.

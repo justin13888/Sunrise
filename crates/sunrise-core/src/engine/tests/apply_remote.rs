@@ -244,9 +244,9 @@ proptest::proptest! {
                     let target = ids[usize::from(arg) % ids.len()];
                     let _ = e.apply(
                         d,
-                        Command::DeferTask {
+                        Command::DeferTaskTo {
                             id: target,
-                            to_ms: tick + 86_400_000,
+                            to: at_ms(tick + 86_400_000),
                         },
                     );
                 }

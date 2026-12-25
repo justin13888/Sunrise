@@ -23,7 +23,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use rand_chacha::ChaCha8Rng;
-use rand_core::{RngCore, SeedableRng};
+use rand_core::{Rng as _, SeedableRng};
 use sunrise_core::{Clock, Command, Engine, Keychain, Rng};
 use sunrise_crypto::keys::VaultRootKey;
 use sunrise_domain::TaskDraft;

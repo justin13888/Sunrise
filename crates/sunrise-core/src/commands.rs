@@ -54,20 +54,6 @@ pub enum Command {
     },
     /// Set Task state to `Done`.
     CompleteTask(EntityRef),
-    /// Defer a Task to an instant: [`Command::DeferTaskTo`] with
-    /// `to = instant(to_ms)`. Moves `planned_at` only.
-    ///
-    /// Kept so the callers that speak epoch milliseconds (the UniFFI
-    /// `CoreCommand::DeferTask`, the CLI) keep working unchanged. An instant
-    /// does not follow the user, so a client deferring "tomorrow" sends
-    /// [`Command::DeferTaskTo`] with the kind it means
-    /// (`docs/11-adr/0066-times-survive-travel.md` §4).
-    DeferTask {
-        /// Target task.
-        id: EntityRef,
-        /// New `planned_at`.
-        to_ms: u64,
-    },
     /// Defer a Task: set `planned_at` to `to`, keeping the kind it was
     /// given, and add one to `deferred_count` (ADR-0047 §1). It never writes
     /// either deadline.
@@ -128,7 +114,8 @@ pub enum Command {
     /// then one commit (ADR-0065 §6): each task still gets its own op, and
     /// every replica shows all of them or none. A routine's streak advances
     /// once per occurrence completed, in the same commit. A task may appear
-    /// once; an empty batch is refused.
+    /// once; an empty batch is refused, and one that changes nothing is a
+    /// success that logs nothing ([`CommandResult::logged_nothing`]).
     BulkTasks(Vec<BulkTaskItem>),
     /// Apply one triage action to each of several tasks, all or nothing
     /// (ADR-0047 §4, issue #335): Defer (`planned_at` and one more
@@ -983,7 +970,7 @@ pub struct CommandResult {
     pub entity: EntityRef,
     /// New state if applicable (e.g., for Task transitions).
     pub state: Option<TaskState>,
-    /// Op id assigned by the core.
+    /// Op id assigned by the core; all zeros when no op was logged.
     pub op_id: [u8; 16],
     /// Sequence number assigned by the core.
     pub seq: u64,
@@ -1114,6 +1101,15 @@ pub struct CommandResult {
 }
 
 impl CommandResult {
+    /// Whether the command was accepted and logged no op. For a write of an
+    /// entity that means it changed nothing: a task moved to the stream it is
+    /// in, a plan set to the one it had. A preference this device keeps to
+    /// itself is written and logs none either.
+    #[must_use]
+    pub fn logged_nothing(&self) -> bool {
+        self.op_id == [0u8; 16]
+    }
+
     /// Result for a command that schedules nothing (the common case).
     #[must_use]
     pub const fn new(

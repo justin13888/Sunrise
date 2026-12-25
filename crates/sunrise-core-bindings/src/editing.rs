@@ -340,7 +340,7 @@ pub(crate) fn zone(tz: &str) -> Result<TimeZone, BindingError> {
 }
 
 /// `now_ms` as a timestamp.
-fn now(now_ms: u64) -> Result<Timestamp, BindingError> {
+pub(crate) fn now(now_ms: u64) -> Result<Timestamp, BindingError> {
     let ms = i64::try_from(now_ms).map_err(|_| BindingError::BadTime {
         value: now_ms.to_string(),
         cause: "past the end of the timestamp range".into(),

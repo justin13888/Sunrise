@@ -53,7 +53,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rand::Rng;
+use rand::RngExt;
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use sunrise_sync::transport::{
@@ -229,11 +229,11 @@ impl<T: Transport> Toxic<T> {
         if frame.is_empty() {
             return false;
         }
-        if !self.rng.gen_bool(self.faults.corrupt_prob()) {
+        if !self.rng.random_bool(self.faults.corrupt_prob()) {
             return false;
         }
-        let idx = self.rng.gen_range(0..frame.len());
-        let bit = self.rng.gen_range(0u32..8);
+        let idx = self.rng.random_range(0..frame.len());
+        let bit = self.rng.random_range(0u32..8);
         frame[idx] ^= 1u8 << bit;
         self.faults.inner.corrupted.fetch_add(1, Ordering::Relaxed);
         true
@@ -242,7 +242,7 @@ impl<T: Transport> Toxic<T> {
     /// Draw the drop fault for one frame, counting it on the handle when it
     /// fires.
     fn should_drop(&mut self) -> bool {
-        let drop = self.rng.gen_bool(self.faults.drop_prob());
+        let drop = self.rng.random_bool(self.faults.drop_prob());
         if drop {
             self.faults.inner.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -269,7 +269,7 @@ impl<T: Transport> Toxic<T> {
         if hi_ns <= lo_ns {
             return Duration::from_nanos(lo_ns);
         }
-        Duration::from_nanos(self.rng.gen_range(lo_ns..=hi_ns))
+        Duration::from_nanos(self.rng.random_range(lo_ns..=hi_ns))
     }
 }
 

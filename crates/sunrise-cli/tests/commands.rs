@@ -121,6 +121,27 @@ fn triage_and_untriage_are_undone_and_redone_and_a_refusal_is_reported() {
     );
 }
 
+/// An edit that changes nothing succeeds and leaves nothing of its own to
+/// undo. It says so, since the next `undo` takes back the step before it.
+#[test]
+fn an_edit_that_changes_nothing_says_there_is_nothing_to_undo_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let id = first_id(&ok(v, &["capture", "Call mum"]));
+    ok(v, &["edit", &id, "!2"]);
+
+    let out = run_in(v, &["edit", &id, "!2"]);
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("changed nothing, so there is nothing to undo for it"),
+        "{stderr}"
+    );
+    ok(v, &["undo"]);
+    let undid = ok(v, &["undo"]);
+    assert!(undid.contains("capture “Call mum”"), "{undid}");
+}
+
 #[test]
 fn defer_counts_civil_days_and_keeps_the_plans_wall_clock_and_kind() {
     let dir = tempfile::tempdir().unwrap();

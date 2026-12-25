@@ -136,7 +136,7 @@ impl Engine {
                 }
             }
             let done = self.append_and_fold_group(tx, members, now_ms)?;
-            Ok(done.first().copied().unwrap_or(Appended::NOTHING))
+            Ok(Appended::first_of(&done))
         })?;
         Ok(write.result(done))
     }
@@ -202,6 +202,15 @@ impl Engine {
             } else {
                 task.completed_at = None;
             }
+        }
+        // What an undo puts back beside the state, over what the move above
+        // gave it.
+        let puts_back = patch.completed_at.is_some();
+        if let Some(at) = patch.completed_at {
+            task.completed_at = at;
+        }
+        if let Some(reason) = patch.cancel_reason {
+            task.cancel_reason = reason;
         }
         if let Some(p) = patch.priority {
             task.priority = p;
@@ -281,7 +290,8 @@ impl Engine {
             task,
             delete: false,
             defers: false,
-            completes: sets_done && prev_state != TaskState::Done,
+            // A completion put back was counted when it was made.
+            completes: sets_done && !puts_back && prev_state != TaskState::Done,
             done_at_ms: None,
             soft,
             warnings,
@@ -509,8 +519,10 @@ impl Engine {
     }
 
     /// Append `writes`, already planned and validated, and the streak
-    /// advances they make, as one group (ADR-0065 §6), and report the first:
-    /// the commit half of [`Self::bulk_tasks`] and of `Command::Triage`.
+    /// advances they make, as one group (ADR-0065 §6), and report the first
+    /// task: the commit half of [`Self::bulk_tasks`] and of
+    /// `Command::Triage`. Writes that change nothing are a success that logs
+    /// nothing, as each is by its single command.
     pub(super) fn commit_task_writes(
         &self,
         db: &mut Db,
@@ -564,10 +576,9 @@ impl Engine {
             w.warnings = warnings;
             w
         });
-        match (first, done.first()) {
-            (Some(write), Some(done)) => Ok(write.result(*done)),
-            _ => Err(EngineError::Invalid("a bulk command wrote nothing".into())),
-        }
+        let first = first
+            .ok_or_else(|| EngineError::Invalid("a bulk command needs at least one task".into()))?;
+        Ok(first.result(Appended::first_of(&done)))
     }
 
     pub(super) fn promote_task(
@@ -628,7 +639,7 @@ impl Engine {
             }
             Ok(self.append_and_fold_group(tx, members, now_ms)?)
         })?;
-        let done = done.first().copied().unwrap_or(Appended::NOTHING);
+        let done = Appended::first_of(&done);
         let state = read_task(db.conn(), first.bytes())?.map(|t| t.state);
         Ok(CommandResult::new(first, state, done.op_id, done.seq))
     }

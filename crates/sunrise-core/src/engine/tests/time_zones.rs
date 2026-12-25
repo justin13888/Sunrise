@@ -552,24 +552,6 @@ fn defer_keeps_the_kind_and_the_wall_clock_time() {
     );
 }
 
-/// The epoch-millisecond `DeferTask` still works, writing the instant it
-/// names.
-#[test]
-fn the_millisecond_defer_still_writes_an_instant() {
-    let now = ms("2026-03-06T15:00:00Z");
-    let (e, _) = traveller("UTC", now);
-    let mut db = db();
-    let id = task_id(&e, &mut db, "t", None, None);
-    let to_ms = ms("2026-03-08T09:00:00Z");
-    e.apply(&mut db, Command::DeferTask { id, to_ms }).unwrap();
-    let t = task_of(&e, &db, id);
-    assert_eq!(
-        t.planned_at,
-        Some(SunriseTime::instant(ms_to_ts(to_ms.cast_signed())))
-    );
-    assert_eq!(t.deferred_count, 1);
-}
-
 /// Defer passes the same validation as an edit of `planned_at`: past an
 /// all-day deadline, read in the reader's zone, it is accepted and warned
 /// about, exactly as the edit is, and the deadline stays where it was
