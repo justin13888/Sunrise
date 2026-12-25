@@ -1548,6 +1548,19 @@ jobs:
       - name: Changed-core base contract
         run: python3 .github/scripts/test_mutants_core_base.py
 
+  apple-preflight-contract:
+    name: Apple preflight contract
+    runs-on: ubuntu-latest
+    # One Python script that runs the task's shell with a Mac's tools faked.
+    # Seconds.
+    timeout-minutes: 5
+    # Without an `if:`, because the label it reads is changed in this file on a
+    # pull request. Why: the docstring of `test_apple_preflight.py`.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Xcode warning contract
+        run: python3 .github/scripts/test_apple_preflight.py
+
   mutants-flags-gate:
     name: Mutation flag gate
     runs-on: ubuntu-latest
