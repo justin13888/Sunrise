@@ -38,6 +38,43 @@ struct SyncPresentationTests {
         #expect(Set(symbols).count == all.count, "two states share an icon: \(symbols)")
     }
 
+    /// ADR-0083 §4: changes only an update brings name their streams while
+    /// connected, are not called lost, and do not hide a gap that is.
+    @Test
+    func aStreamThatNeedsAnUpdateIsNamed() {
+        let garden = StreamNeedsUpdate(
+            stream: inboxStreamId(), name: "Garden", granterIdentityId: "ab",
+            isAccountRecords: false
+        )
+        let records = StreamNeedsUpdate(
+            stream: inboxStreamId(), name: nil, granterIdentityId: nil,
+            isAccountRecords: true
+        )
+        func presentation(_ state: SyncState, otherGaps: Bool = false) -> SyncPresentation {
+            SyncPresentation(SyncSnapshot(
+                state: state, outboxPending: 0, peerDevices: 1, lastSyncMs: nil,
+                needsUpdate: [garden, records], otherGaps: otherGaps
+            ))
+        }
+
+        for state in [SyncState.live, .degraded] {
+            let shown = presentation(state)
+            #expect(shown.label == "Update Sunrise")
+            #expect(shown.tone == .alert)
+            #expect(!shown.isKnownIncomplete)
+            #expect(shown.detail?.contains("Garden") == true)
+            #expect(shown.detail?.contains("your account's records") == true)
+        }
+
+        let both = presentation(.degraded, otherGaps: true)
+        #expect(both.isKnownIncomplete)
+        #expect(both.label == SyncPresentation(snapshot(.degraded)).label)
+        #expect(both.updateDetail?.contains("Garden") == true)
+
+        #expect(presentation(.disconnected).label == "Offline")
+        #expect(SyncPresentation(snapshot(.live)).updateDetail == nil)
+    }
+
     /// Being offline is not being degraded. An offline vault is complete as
     /// far as it knows and catches up on reconnect; a degraded one has already
     /// been told it will not.

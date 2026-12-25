@@ -3,10 +3,10 @@
 //!
 //! # What makes an op a member
 //!
-//! A `Patch` names its group in its own `group` key, and in a vault that
-//! requires `core.field_ops` every member is one. A full-state op (every op
-//! this build writes into a vault that does not, D9) has no key of its own
-//! to carry one, so a member carries the top-level mark
+//! A `Patch` names its group in its own `group` key, and every member a
+//! command writes is one. A full-state op, which only an older build wrote,
+//! has no key of its own to carry one, so such a member carries the top-level
+//! mark
 //! [`FULL_STATE_GROUP_KEY`] beside its entity's fields:
 //! `{"id": bstr .size 16, "size": uint, "op": op-ref}`. `op` is the member's
 //! own op-ref. A build from before this record reads the mark as an unknown
@@ -52,7 +52,7 @@ use std::collections::BTreeMap;
 use sunrise_cbor::hlc::Hlc;
 use sunrise_crypto::op_envelope::open_envelope;
 use sunrise_crypto::{decode_envelope, OpEnvelope, StreamKey};
-use sunrise_domain::{CborValue, Unknowns};
+use sunrise_domain::Unknowns;
 use sunrise_id::EntityRef;
 
 /// One group: the commit's id and how many members it has.
@@ -174,30 +174,35 @@ fn read_mark(v: &Value, at: OpRef) -> Option<Group> {
     })
 }
 
-/// Mark `inner`, about to be sealed at `at`, as a member of `group`.
-pub(super) fn mark(inner: &mut InnerOp, group: Group, at: OpRef) {
-    match inner {
-        InnerOp::Patch(p) => {
-            p.group = Some(GroupWire {
-                id: group.id,
-                size: group.size,
-                unknown: Unknowns::new(),
-            });
-        }
-        other => {
-            if let Some(unknown) = other.full_state_unknowns_mut() {
-                // Deterministic order: `id`, `op`, `size`.
-                let mark = Value::Map(vec![
-                    (Value::Text("id".into()), Value::Bytes(group.id.to_vec())),
-                    (Value::Text("op".into()), at.to_value()),
-                    (
-                        Value::Text("size".into()),
-                        Value::Integer(group.size.into()),
-                    ),
-                ]);
-                unknown.insert(FULL_STATE_GROUP_KEY.to_owned(), CborValue(mark));
-            }
-        }
+/// Name `group` in `inner`, a `Patch` about to be sealed as its member.
+pub(super) fn mark(inner: &mut InnerOp, group: Group) {
+    if let InnerOp::Patch(p) = inner {
+        p.group = Some(GroupWire {
+            id: group.id,
+            size: group.size,
+            unknown: Unknowns::new(),
+        });
+    }
+}
+
+/// [`mark`] for a full-state op at `at`, as a build before `core.field_ops`
+/// marked one. Test only: no command writes a full-state op.
+#[cfg(test)]
+pub(super) fn mark_full_state(inner: &mut InnerOp, group: Group, at: OpRef) {
+    if let Some(unknown) = inner.full_state_unknowns_mut() {
+        // Deterministic order: `id`, `op`, `size`.
+        let mark = Value::Map(vec![
+            (Value::Text("id".into()), Value::Bytes(group.id.to_vec())),
+            (Value::Text("op".into()), at.to_value()),
+            (
+                Value::Text("size".into()),
+                Value::Integer(group.size.into()),
+            ),
+        ]);
+        unknown.insert(
+            FULL_STATE_GROUP_KEY.to_owned(),
+            sunrise_domain::CborValue(mark),
+        );
     }
 }
 

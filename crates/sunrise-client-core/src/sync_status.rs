@@ -18,6 +18,8 @@
 
 pub use sunrise_sync::SyncState;
 
+use sunrise_core::SyncStatus;
+
 use crate::relay_url::{parse_relay_url, RelayOrigin, RelayUrlIssue};
 
 /// Which badge a sync snapshot shows. One per [`SyncState`], with `Live`
@@ -39,6 +41,10 @@ pub enum SyncBadgeKind {
     Offline,
     /// Connected, and known to be missing ops the relay can no longer serve.
     ChangesMissing,
+    /// Connected, and the only changes missing are in streams whose snapshot a
+    /// newer build of Sunrise wrote: updating brings them (ADR-0083 §4). The
+    /// streams are in [`SyncStatus::needs_update`].
+    UpdateNeeded,
     /// The relay ended the session and the driver will not reconnect on its
     /// own: signing in again or reopening is the user's move.
     Stopped,
@@ -111,6 +117,29 @@ pub const fn sync_badge(state: SyncState, outbox_pending: u32) -> SyncBadge {
         tone,
         pending: outbox_pending,
         known_incomplete: matches!(state, SyncState::Degraded),
+    }
+}
+
+/// The badge for `status`: [`sync_badge`], except that a connected session
+/// missing nothing but what an update brings says so instead of reading as
+/// synced, or as missing changes for good.
+#[must_use]
+pub fn status_badge(status: &SyncStatus) -> SyncBadge {
+    let badge = sync_badge(status.state, status.outbox_pending);
+    let only_updates = !status.needs_update.is_empty()
+        && match status.state {
+            SyncState::Live => true,
+            SyncState::Degraded => !status.other_gaps,
+            _ => false,
+        };
+    if !only_updates {
+        return badge;
+    }
+    SyncBadge {
+        kind: SyncBadgeKind::UpdateNeeded,
+        tone: SyncTone::Alert,
+        known_incomplete: false,
+        ..badge
     }
 }
 
@@ -378,5 +407,44 @@ mod tests {
             plan_sync("http://relay.example", Some("tok"), &read(None)),
             SyncPlan::Off(SyncOffReason::BadRelayUrl(RelayUrlIssue::InsecureRemote))
         );
+    }
+
+    /// ADR-0083 §4: a stream only an update can read is named as that while
+    /// connected, never as synced, and never hides a gap no update fills.
+    #[test]
+    fn a_stream_needing_an_update_is_its_own_badge() {
+        let mut status = SyncStatus {
+            state: SyncState::Live,
+            outbox_pending: 0,
+            peer_devices: 0,
+            last_sync_ms: None,
+            replay_applied: 0,
+            replay_remaining: None,
+            needs_update: Vec::new(),
+            other_gaps: false,
+        };
+        assert_eq!(status_badge(&status).kind, SyncBadgeKind::Synced);
+        status.needs_update.push(sunrise_core::StreamNeedsUpdate {
+            stream_id: [7; 16],
+            granter_identity_id: None,
+            name: None,
+        });
+        for state in [SyncState::Live, SyncState::Degraded] {
+            status.state = state;
+            let badge = status_badge(&status);
+            assert_eq!(badge.kind, SyncBadgeKind::UpdateNeeded, "{state:?}");
+            assert_eq!(badge.tone, SyncTone::Alert);
+            assert!(!badge.known_incomplete);
+        }
+        status.other_gaps = true;
+        assert_eq!(status_badge(&status).kind, SyncBadgeKind::ChangesMissing);
+        for state in [
+            SyncState::Disconnected,
+            SyncState::CatchingUp,
+            SyncState::Stopped,
+        ] {
+            status.state = state;
+            assert_eq!(status_badge(&status), sync_badge(state, 0));
+        }
     }
 }

@@ -22,6 +22,7 @@ pub enum SyncBadgeKind {
     CatchingUp,
     Offline,
     ChangesMissing,
+    UpdateNeeded,
     Stopped,
 }
 

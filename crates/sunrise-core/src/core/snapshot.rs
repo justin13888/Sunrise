@@ -77,3 +77,49 @@ impl Core {
         self.published_snapshots.lock().insert(stream, blob_id);
     }
 }
+
+/// The name `stream` has in this vault: the account's own Stream's, or the one
+/// a held share gives it. `None` where the vault holds neither.
+pub(super) fn stream_name(
+    db: &sunrise_storage::Db,
+    stream: &crate::events::StreamNeedsUpdate,
+) -> Result<Option<String>, rusqlite::Error> {
+    use rusqlite::OptionalExtension;
+    match stream.granter_identity_id {
+        None => db
+            .conn()
+            .query_row(
+                "SELECT name FROM streams WHERE stream_id = ?1",
+                [&stream.stream_id[..]],
+                |r| r.get(0),
+            )
+            .optional(),
+        Some(granter) => db
+            .conn()
+            .query_row(
+                "SELECT name FROM held_share_keys
+                 WHERE granter_identity_id = ?1 AND stream_id = ?2
+                 ORDER BY epoch DESC LIMIT 1",
+                [&granter[..], &stream.stream_id[..]],
+                |r| r.get(0),
+            )
+            .optional(),
+    }
+}
+
+#[cfg(test)]
+impl Core {
+    /// [`Engine::resealed_snapshot`] of this vault's engine.
+    pub(crate) fn resealed_snapshot(
+        &self,
+        record: &[u8],
+        change: impl FnOnce(&mut Vec<(ciborium::value::Value, ciborium::value::Value)>),
+    ) -> Vec<u8> {
+        self.engine.resealed_snapshot(record, change)
+    }
+
+    /// The live sync state [`Core::query`] answers `SyncStatus` from.
+    pub(crate) fn sync_shared(&self) -> &crate::sync_driver::SyncShared {
+        &self.sync_shared
+    }
+}

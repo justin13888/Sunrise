@@ -503,7 +503,7 @@ fn a_non_routine_task_completing_touches_no_routine() {
 
 #[test]
 fn the_streak_advance_converges_to_the_other_replica() {
-    // The completion emits BOTH a task.update and a routine.update in one
+    // The completion emits BOTH a task.patch and a routine.patch in one
     // transaction, so a replica that never saw the completion still lands
     // on the same counter.
     let ca = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
@@ -511,14 +511,12 @@ fn the_streak_advance_converges_to_the_other_replica() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb.clone());
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let (rid, occ) = seed_routine(&ea, &mut dba);
     // B learns the routine and the occurrence task.
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.create"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
     eb.apply_remote(&mut dbb, &create_env_for(&dba, occ[0].0.bytes()))
         .unwrap();
@@ -531,10 +529,10 @@ fn the_streak_advance_converges_to_the_other_replica() {
     ea.apply(&mut dba, Command::CompleteTask(occ[0].0)).unwrap();
     eb.apply_remote(
         &mut dbb,
-        &env_for_kind(&dba, occ[0].0.bytes(), "task.update"),
+        &env_for_kind(&dba, occ[0].0.bytes(), "task.patch"),
     )
     .unwrap();
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.update"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
 
     let ra = routine_of(&ea, &dba, rid);

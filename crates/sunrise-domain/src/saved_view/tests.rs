@@ -516,3 +516,51 @@ fn drafts_and_patches_validate_what_they_write() {
     .is_err());
     assert!(SavedViewPatch::default().is_empty());
 }
+
+#[test]
+fn a_priority_filter_is_an_ordered_range_inside_1_to_5() {
+    let draft = |min, max| {
+        SavedViewPatch {
+            filter: Some(ViewFilter {
+                priority: Some(PriorityRange {
+                    min,
+                    max,
+                    unknown: Unknowns::new(),
+                }),
+                ..ViewFilter::default()
+            }),
+            ..SavedViewPatch::default()
+        }
+        .validate()
+    };
+    for (min, max) in [(1, 5), (3, 3), (1, 1), (5, 5)] {
+        assert_eq!(draft(min, max), Ok(()), "{min}..={max}");
+    }
+    for (min, max) in [(0, 3), (3, 6), (4, 2)] {
+        assert_eq!(
+            draft(min, max),
+            Err(ValidationError::Field {
+                field: "saved_view.filter.priority",
+                constraint: "range_1_5",
+            }),
+            "{min}..={max}"
+        );
+    }
+}
+
+#[test]
+fn a_patch_writing_any_one_field_is_not_empty() {
+    assert!(SavedViewPatch::default().is_empty());
+    let set: [fn(&mut SavedViewPatch); 5] = [
+        |p| p.name = Some("Work".into()),
+        |p| p.view = Some(ViewKind::Today),
+        |p| p.filter = Some(ViewFilter::default()),
+        |p| p.sort = Some(ViewSort::Manual),
+        |p| p.sort_order = Some(None),
+    ];
+    for (i, set) in set.into_iter().enumerate() {
+        let mut p = SavedViewPatch::default();
+        set(&mut p);
+        assert!(!p.is_empty(), "field {i} alone");
+    }
+}

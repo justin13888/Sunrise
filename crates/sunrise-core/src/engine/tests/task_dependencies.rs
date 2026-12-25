@@ -176,9 +176,9 @@ fn a_dependency_op_that_overtakes_its_blocker_still_converges() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca.clone());
     let eb = engine_seeded(ROOT, [2u8; 32], cb);
     let mut dba = db_root(ROOT);
-    legacy_peer(&dba);
+    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    legacy_peer(&dbb);
+    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let blocker = new_task(&ea, &mut dba, "buy paint");

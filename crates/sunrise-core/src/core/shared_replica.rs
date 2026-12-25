@@ -33,7 +33,7 @@ mod snapshot;
 use super::shared_read::OpenedOp;
 use super::{Core, CoreError, SharedRead, SharedStreamReader};
 use crate::bytes::{hex_bytes, hex_short, to16};
-use crate::engine::{EngineError, LogKeys, ReplicaApply, ShareKeys};
+use crate::engine::{newer_schema, EngineError, LogKeys, ReplicaApply, ShareKeys};
 use crate::keychain::{held_shares, HeldShare, KeychainError};
 use crate::queries::{Query, QueryResult};
 use rusqlite::{params, OptionalExtension};
@@ -51,6 +51,37 @@ pub(super) type Replicas = HashMap<ShareKey, Db>;
 
 /// An envelope kept waiting: its writer, its `seq` and its bytes.
 type Waiting = ([u8; 16], i64, Vec<u8>);
+
+/// What reading an envelope of a share, and every waiting one it released,
+/// left in the replica.
+#[derive(Debug, Default)]
+pub(super) struct Landed {
+    /// Ops newly logged.
+    applied: u32,
+    /// Envelopes only a newer build reads, verbatim: not logged, so the
+    /// replica's cursor stays below each (ADR-0083 §3).
+    unread: Vec<Vec<u8>>,
+}
+
+impl Landed {
+    /// Count what applying `envelope` in the replica did.
+    fn note(&mut self, did: &ReplicaApply, envelope: &[u8]) {
+        match did {
+            ReplicaApply::Applied(_) => self.applied += 1,
+            ReplicaApply::Duplicate => {}
+            ReplicaApply::Skipped => self.unread.push(envelope.to_vec()),
+        }
+    }
+
+    /// Count `envelope`, which was refused: a newer schema's may be refused
+    /// only because this build misjudges what it holds, and one that does not
+    /// decode may be in a format this build does not know.
+    fn note_refused(&mut self, envelope: &[u8]) {
+        if sunrise_crypto::decode_envelope(envelope).map_or(true, |env| newer_schema(&env)) {
+            self.unread.push(envelope.to_vec());
+        }
+    }
+}
 
 /// What applying one envelope of a shared Stream did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,11 +176,11 @@ impl Core {
         }
         let mut replicas = self.shared_replicas.lock();
         let replica = self.share_replica(&db, &mut replicas, key)?;
-        let (read, applied) =
+        let (read, landed) =
             self.apply_held_envelope(&db, replica, key, &mut reader, &held, envelope, now_ms)?;
         Ok(SharedApplied {
             read,
-            applied,
+            applied: landed.applied,
             waiting: waiting(&db, key)?,
         })
     }
@@ -157,7 +188,7 @@ impl Core {
     /// Read `envelope` of the share `key` under `reader` and apply what it
     /// reads in `replica`: an envelope that waits is kept, and a cert or an
     /// epoch that lands releases what waited on it. Returns what it read and
-    /// how many ops were newly applied.
+    /// what that left in the replica.
     #[allow(
         clippy::too_many_arguments,
         reason = "the vault, the replica and the share's reader are each held by the caller's locks"
@@ -171,22 +202,24 @@ impl Core {
         held: &HeldShare,
         envelope: &[u8],
         now_ms: u64,
-    ) -> Result<(SharedRead, u32), CoreError> {
+    ) -> Result<(SharedRead, Landed), CoreError> {
         let (read, opened) = self.read_held(db, reader, held, envelope, now_ms)?;
-        let mut applied = 0;
+        let mut landed = Landed::default();
         match &read {
             SharedRead::Pending(_) => keep_waiting(db, key, envelope, now_ms)?,
             SharedRead::Op { .. } | SharedRead::OtherRecipient => {
-                applied += self.apply_opened(db, replica, reader, opened, envelope, now_ms)?;
+                let did = self.apply_opened(db, replica, reader, opened, envelope, now_ms)?;
+                landed.note(&did, envelope);
             }
             SharedRead::WriterCert { .. } | SharedRead::EpochHeld { .. } => {
-                applied += self.apply_opened(db, replica, reader, opened, envelope, now_ms)?;
+                let did = self.apply_opened(db, replica, reader, opened, envelope, now_ms)?;
+                landed.note(&did, envelope);
                 save_reader(db, key, reader)?;
-                applied += self.release_waiting(db, replica, key, reader, held, now_ms)?;
+                self.release_waiting(db, replica, key, reader, held, now_ms, &mut landed)?;
             }
             SharedRead::Expired | SharedRead::GrantRevoked => {}
         }
-        Ok((read, applied))
+        Ok((read, landed))
     }
 
     /// Every Stream another account shared with this one and this account
@@ -464,8 +497,8 @@ impl Core {
         Ok(ShareKeys { writers, keys })
     }
 
-    /// Apply `opened`, read from `envelope` by `reader`, in `replica`: 1
-    /// where it was newly applied.
+    /// Apply `opened`, read from `envelope` by `reader`, in `replica`. An op
+    /// that verified and did not open to one this build knows is skipped.
     fn apply_opened(
         &self,
         db: &Db,
@@ -474,26 +507,24 @@ impl Core {
         opened: Option<OpenedOp>,
         envelope: &[u8],
         now_ms: u64,
-    ) -> Result<u32, CoreError> {
+    ) -> Result<ReplicaApply, CoreError> {
         let Some(OpenedOp { env, inner }) = opened else {
-            return Ok(0);
+            return Ok(ReplicaApply::Skipped);
         };
         let key = (reader.granter_identity_id(), env.stream_id);
         let keys = self.share_keys(db, key, Some(reader))?;
-        Ok(
-            match self
-                .engine
-                .apply_shared_op(replica, &keys, &env, envelope, inner, now_ms)?
-            {
-                ReplicaApply::Applied(_) => 1,
-                ReplicaApply::Duplicate | ReplicaApply::Skipped => 0,
-            },
-        )
+        Ok(self
+            .engine
+            .apply_shared_op(replica, &keys, &env, envelope, inner, now_ms)?)
     }
 
     /// Read every envelope the share `key` keeps waiting again, until a pass
     /// releases none, applying each that reads and dropping each refused.
-    /// Returns how many ops it applied.
+    /// Counts what they left in the replica in `landed`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "as `apply_held_envelope`, and what it counts into"
+    )]
     fn release_waiting(
         &self,
         db: &Db,
@@ -502,8 +533,8 @@ impl Core {
         reader: &mut SharedStreamReader,
         held: &HeldShare,
         now_ms: u64,
-    ) -> Result<u32, CoreError> {
-        let mut applied = 0;
+        landed: &mut Landed,
+    ) -> Result<(), CoreError> {
         loop {
             let mut released = false;
             for (device_id, seq, envelope) in waiting_envelopes(db, key)? {
@@ -512,7 +543,7 @@ impl Core {
                 // left waiting would fail every later landing that re-reads it.
                 let outcome = match self.read_held(db, reader, held, &envelope, now_ms) {
                     Ok((SharedRead::Pending(_), _)) => continue,
-                    Ok((SharedRead::Expired, _)) => return Ok(applied),
+                    Ok((SharedRead::Expired, _)) => return Ok(()),
                     Ok((read, opened)) => {
                         if matches!(
                             read,
@@ -525,8 +556,9 @@ impl Core {
                     Err(e) => Err(e),
                 };
                 match outcome {
-                    Ok(n) => applied += n,
+                    Ok(did) => landed.note(&did, &envelope),
                     Err(e) if is_refusal(&e) => {
+                        landed.note_refused(&envelope);
                         tracing::warn!(
                             ev = "core.share.waiting_refused",
                             cause = %e,
@@ -539,7 +571,7 @@ impl Core {
                 released = true;
             }
             if !released {
-                return Ok(applied);
+                return Ok(());
             }
         }
     }

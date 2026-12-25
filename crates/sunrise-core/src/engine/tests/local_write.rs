@@ -268,7 +268,6 @@ fn a_defer_is_logged_as_the_update_it_is() {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
     let e = engine_seeded(ROOT, [1u8; 32], clock);
     let mut db = db_root(ROOT);
-    legacy_peer(&db);
     let task = new_task(&e, &mut db, "later");
     let res = e
         .apply(
@@ -287,7 +286,7 @@ fn a_defer_is_logged_as_the_update_it_is() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(kind, "task.update");
+    assert_eq!(kind, "task.patch");
 }
 
 /// Bug (a) of ADR-0065 PR 2: a `Patch` writes an unknown map field key by

@@ -6,19 +6,6 @@ use sunrise_id::EntityRef;
 use super::future::FutureWrite;
 use super::projection::Field;
 
-impl FutureWrite {
-    /// The issue that tracks a baseline dropping this write.
-    #[must_use]
-    pub const fn baseline_issue(self) -> Option<u32> {
-        match self {
-            Self::Field => None,
-            Self::EnumValue => Some(321),
-            Self::NestedKind => Some(322),
-            Self::OpKind => Some(320),
-        }
-    }
-}
-
 /// Which replica a violation was seen on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Who {
@@ -49,11 +36,6 @@ pub enum Violation {
         task: EntityRef,
         /// What it set.
         write: FutureWrite,
-        /// Newer values it carried from earlier newer writes to the task.
-        /// Each op is a whole task as `HEAD` held it, so it carries every
-        /// unknown value `HEAD` kept, and any of them can be what the replica
-        /// could not read.
-        carried: Vec<FutureWrite>,
         /// Whether the refusal is the one the sync driver counts as corruption.
         corruption: bool,
         /// The refusal.

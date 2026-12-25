@@ -274,9 +274,8 @@ Not built yet:
   `engine/search.rs`). `day_schedule` is read by every planner-day view and by the wind-down plan
   ([#338](https://github.com/justin13888/Sunrise/issues/338),
   [`day-schedule.md`](./day-schedule.md) §In the tree).
-- **No cross-version run covers the entity.** The baseline build the
-  cross-version harness drives ([ADR-0057](../11-adr/0057-cross-version-merge-harness.md))
-  predates `prf_`, and a vault write is gated until every device supports it,
-  so no op of the entity can reach that baseline. The lossless rule is tested
+- **No cross-version run covers the entity.** The cross-version
+  harness ([ADR-0057](../11-adr/0057-cross-version-merge-harness.md)) drives
+  tasks only. The lossless rule is tested
   in process instead, with this build as the older peer for a key and a value
   it cannot read (`crates/sunrise-core/src/engine/tests/preferences.rs`).

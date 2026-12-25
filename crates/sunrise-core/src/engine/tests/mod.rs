@@ -148,8 +148,8 @@ mod recovery_rotation;
 /// readers that understand `Patch` (ADR-0065 PR 7).
 mod derived;
 
-/// `core.field_ops` and the write mode: every command writes the `Patch` of
-/// the fields it changes once the vault requires it (ADR-0065 PR 8).
+/// `core.field_ops` and what commands write: the `Patch` of the fields each
+/// changes (ADR-0065 §7).
 mod field_ops;
 
 /// Optional streams, the private key domain, the Inbox view and stream

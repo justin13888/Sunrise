@@ -13259,6 +13259,17 @@
         }
       }
     },
+    "apple.sync.account_records": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "your account's records"
+          }
+        }
+      }
+    },
     "apple.sync.catching_up": {
       "extractionState": "manual",
       "localizations": {
@@ -13442,6 +13453,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Synced"
+          }
+        }
+      }
+    },
+    "apple.sync.unnamed_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a stream not received yet"
+          }
+        }
+      }
+    },
+    "apple.sync.update_needed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Sunrise"
+          }
+        }
+      }
+    },
+    "apple.sync.update_needed_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A newer version of Sunrise made changes this one cannot read. Update Sunrise to receive them in: %1$@."
           }
         }
       }

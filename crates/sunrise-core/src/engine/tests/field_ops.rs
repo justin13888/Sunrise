@@ -1,9 +1,8 @@
-//! ADR-0065 PR 8: `core.field_ops` and the write mode (§7).
+//! `core.field_ops` and what commands write (ADR-0065 §7, ADR-0083 §1).
 //!
-//! Once a vault requires the feature, every command writes the `Patch` of
-//! the fields it changes, naming its writer's heads, and a commit of several
-//! entities is a group of them. Until then, while a paired device lacks the
-//! feature, commands write full-state ops (clarification D9).
+//! Every vault requires the feature, and every command writes the `Patch` of
+//! the fields it changes, naming its writer's heads; a commit of several
+//! entities is a group of them.
 
 use super::*;
 use crate::feature::FIELD_OPS_FEATURE;
@@ -210,12 +209,12 @@ use sunrise_id::registry::Merge;
 
 // ---- when the vault requires the feature ----
 
-/// The first write of an entity into a vault whose every device supports
-/// `core.field_ops` makes the vault require it, in the same transaction and
-/// just before the `Patch`; a peer that applies the requirement writes
-/// `Patch`es too, and emits none of its own.
+/// A vault that was never opened through `Core::open`, which requires
+/// `core.field_ops` first, requires it at its first entity write, in the same
+/// transaction and just before the `Patch`; a peer that applies the
+/// requirement emits none of its own.
 #[test]
-fn the_first_entity_write_requires_field_ops_when_every_device_supports_it() {
+fn the_first_entity_write_requires_field_ops() {
     let mut p = peers();
     assert!(!required(&p.dbs[0]).contains(&FIELD_OPS_FEATURE.to_owned()));
     let since = mark(&p.dbs[0]);
@@ -246,6 +245,53 @@ fn the_first_entity_write_requires_field_ops_when_every_device_supports_it() {
     assert_eq!(required(&db), [FIELD_OPS_FEATURE]);
 }
 
+/// Opening a vault makes it require the feature, once, and before anything is
+/// written (ADR-0083 §1).
+#[test]
+fn opening_a_vault_requires_field_ops_once() {
+    let (e, mut db) = (engine(), db());
+    assert!(e.require_field_ops_at_open(&mut db).unwrap());
+    assert_eq!(required(&db), [FIELD_OPS_FEATURE]);
+    assert!(!e.require_field_ops_at_open(&mut db).unwrap());
+    let since = mark(&db);
+    new_task(&e, &mut db, "t");
+    let kinds: Vec<String> = written_since(&e, &db, since)
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(kinds, ["task.patch"], "the write requires nothing more");
+}
+
+/// A paired device that never said it supports `core.field_ops` changes
+/// nothing about what is written: two devices that edit different fields of one
+/// task keep both edits, where the legacy write mode lost one (ADR-0083 §1).
+#[test]
+fn a_device_that_advertised_nothing_does_not_cost_an_edit() {
+    let mut p = pair();
+    featureless_peer(&p.dba);
+    featureless_peer(&p.dbb);
+    let task = new_task(&p.ea, &mut p.dba, "t");
+    sync(&mut p);
+    p.ea.apply(&mut p.dba, retitle(task, "from a")).unwrap();
+    p.eb.apply(
+        &mut p.dbb,
+        Command::UpdateTask {
+            id: task,
+            patch: TaskPatch {
+                priority: Some(Some(1)),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    sync(&mut p);
+    for (e, db) in [(&p.ea, &p.dba), (&p.eb, &p.dbb)] {
+        let t = task_of(e, db, task);
+        assert_eq!((t.title.as_str(), t.priority), ("from a", Some(1)));
+        assert!(required(db).contains(&FIELD_OPS_FEATURE.to_owned()));
+    }
+}
+
 /// A command that writes no entity requires nothing: the requirement rides
 /// with the first `Patch`, not with the vault's first command.
 #[test]
@@ -255,52 +301,6 @@ fn a_command_that_writes_no_entity_requires_nothing() {
         .unwrap();
     assert!(required(&db).is_empty());
     assert_eq!(op_count(&db), 0);
-}
-
-/// While a paired device has not said it supports `core.field_ops`, commands
-/// write full-state ops and the vault requires nothing (D9). Requiring it
-/// unconfirmed is refused naming the device; confirmed, it is required, and
-/// from then on writes are `Patch`es.
-#[test]
-fn a_device_lacking_field_ops_keeps_the_vault_in_legacy_mode() {
-    static WITHOUT: std::sync::LazyLock<Vec<crate::feature::Feature>> =
-        std::sync::LazyLock::new(|| {
-            crate::feature::FEATURES
-                .iter()
-                .filter(|f| f.id != FIELD_OPS_FEATURE)
-                .copied()
-                .collect()
-        });
-    let mut p = peers_with(&[crate::feature::FEATURES, WITHOUT.as_slice()]);
-    let since = mark(&p.dbs[0]);
-    let task = new_task(&p.engines[0], &mut p.dbs[0], "t");
-    p.apply(0, retitle(task, "t2"));
-    let kinds: Vec<String> = written_since(&p.engines[0], &p.dbs[0], since)
-        .into_iter()
-        .map(|(k, _)| k)
-        .collect();
-    assert_eq!(kinds, ["task.create", "task.update"]);
-    assert!(required(&p.dbs[0]).is_empty());
-
-    let lacking = p.engines[1].keychain.device_id();
-    match p.engines[0].require_features(&mut p.dbs[0], &[FIELD_OPS_FEATURE], false) {
-        Err(EngineError::FeatureUnsupportedByDevices { feature, devices }) => {
-            assert_eq!(feature, FIELD_OPS_FEATURE);
-            assert_eq!(devices, vec![lacking]);
-        }
-        other => panic!("expected the refusal, got {other:?}"),
-    }
-    let added = p.engines[0]
-        .require_features(&mut p.dbs[0], &[FIELD_OPS_FEATURE], true)
-        .unwrap();
-    assert_eq!(added, [FIELD_OPS_FEATURE]);
-    let since = mark(&p.dbs[0]);
-    p.apply(0, retitle(task, "t3"));
-    let kinds: Vec<String> = written_since(&p.engines[0], &p.dbs[0], since)
-        .into_iter()
-        .map(|(k, _)| k)
-        .collect();
-    assert_eq!(kinds, ["task.patch"]);
 }
 
 /// A build without `core.field_ops`, in a vault that requires it, refuses
@@ -349,7 +349,7 @@ fn a_build_without_field_ops_refuses_local_writes_and_keeps_applying_patches() {
 #[test]
 fn a_patch_sealed_before_the_vault_requires_field_ops_is_refused() {
     let (e, mut db) = (engine(), db());
-    legacy_peer(&db);
+    write_full_state(&db);
     let task = new_task(&e, &mut db, "t");
     let op = super::field_merge::patch(
         task,
@@ -418,14 +418,13 @@ fn the_registry_declares_the_defaults_a_create_reads() {
     assert_eq!((t.state, t.stream_id), (TaskState::Todo, None));
 }
 
-/// A vault every device of which reads field ops never logs a full-state
-/// entity op once it requires the feature, whatever command writes.
+/// No command logs a full-state entity op, whatever it writes.
 #[test]
 #[allow(
     clippy::too_many_lines,
     reason = "one end-to-end scenario, read top to bottom"
 )]
-fn no_full_state_op_is_emitted_once_field_ops_is_required() {
+fn no_command_emits_a_full_state_op() {
     let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
     let e = engine_seeded(ROOT, [1; 32], clock.clone());
     let mut db = db_root(ROOT);
@@ -608,7 +607,7 @@ fn no_full_state_op_is_emitted_once_field_ops_is_required() {
     e.assert_rebuild_identity(&db);
 }
 
-/// The commands of the field-ops vault, each with the fields it writes on
+/// The commands, each with the fields it writes on
 /// each entity: only those it changed.
 #[test]
 #[allow(
@@ -1120,10 +1119,9 @@ fn an_edit_writes_no_key_a_newer_build_added() {
     );
 }
 
-/// A preferences `Patch` names its heads in a field-ops vault, and in a
-/// vault still in legacy mode names none, as before.
+/// A preferences `Patch`, which has no full-state form, names its heads too.
 #[test]
-fn a_preferences_patch_names_its_heads_only_in_a_field_ops_vault() {
+fn a_preferences_patch_names_its_heads() {
     let set_pref = |e: &Engine, db: &mut Db, n: u64| {
         e.apply(
             db,
@@ -1136,21 +1134,11 @@ fn a_preferences_patch_names_its_heads_only_in_a_field_ops_vault() {
         .unwrap();
     };
     let (e, mut db) = (engine(), db());
-    new_task(&e, &mut db, "makes the vault require core.field_ops");
     set_pref(&e, &mut db, 7);
     let since = mark(&db);
     set_pref(&e, &mut db, 8);
     let p = only_patch(&e, &db, since);
     assert_eq!(p.parents.as_ref().map(Vec::len), Some(1), "{p:?}");
-
-    let (e, mut db) = (engine(), super::support::db());
-    legacy_peer(&db);
-    e.require_features(&mut db, &["preferences.entity"], true)
-        .unwrap();
-    set_pref(&e, &mut db, 7);
-    let since = mark(&db);
-    set_pref(&e, &mut db, 8);
-    assert_eq!(only_patch(&e, &db, since).parents, None);
 }
 
 /// A defer writes its plan even onto the plan the task holds: a defer is a
@@ -1307,7 +1295,7 @@ fn concurrent_edits_to_different_fields_survive_between_current_devices() {
 
 /// `ResolveConflict` and `Restore` each write one `Patch` of their field
 /// naming every head of the entity, which clears the set on every replica
-/// that applies it (§4; clarification D11 is the legacy mode's form).
+/// that applies it (§4).
 #[test]
 fn resolve_and_restore_write_one_field_naming_every_head() {
     let mut p = peers();
@@ -1448,8 +1436,8 @@ fn a_focus_completion_and_its_streak_key_are_one_group() {
     e.assert_rebuild_identity(&db);
 }
 
-/// A group of `Patch`es carries no `op_group` mark, which is the legacy
-/// mode's (clarification D13).
+/// A group of `Patch`es carries no `op_group` mark, which is how an
+/// older build marked a full-state member.
 #[test]
 fn a_field_ops_group_is_marked_by_its_group_key_alone() {
     let (e, mut db) = (engine(), db());

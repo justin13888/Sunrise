@@ -15,6 +15,10 @@
 //!   the one `HEAD` produces, so the only violations a `HEAD`-only run may show
 //!   are `HEAD`'s own.
 //!
+//! Beside the property, fixed scenarios each run in both modes: the ones that
+//! once broke an older baseline, two devices editing different fields of one
+//! task, and a snapshot and a compaction crossing the two builds.
+//!
 //! A violation a known gap explains is an expected failure naming its issue;
 //! the table is `sunrise_e2e::cross_version::gaps::KNOWN_GAPS`. Each gap also
 //! has a fixed scenario below that must still reproduce it, so an entry cannot
@@ -29,8 +33,10 @@ use proptest::prelude::*;
 use sunrise_e2e::cross_version::baseline::DRIVER_ENV;
 use sunrise_e2e::cross_version::events::install_event_capture;
 use sunrise_e2e::cross_version::future::{FutureWrite, STAMP_LEAD_MS};
-use sunrise_e2e::cross_version::gaps::{expected_gaps, KnownGap};
-use sunrise_e2e::cross_version::{run_with_stamp_lead, Mode, Report, Side, Step};
+use sunrise_e2e::cross_version::gaps::expected_gaps;
+use sunrise_e2e::cross_version::{
+    run_with_stamp_lead, snapshot_crossing, Mode, Report, Side, Step,
+};
 
 /// One run at a time in this binary: the `HEAD` cores share one captured log,
 /// and a run reads it as its own.
@@ -173,74 +179,126 @@ proptest! {
     }
 }
 
-/// The fixed scenario that reproduces `gap`.
-fn reproduction(gap: &KnownGap) -> Vec<Step> {
-    let open = vec![
-        Step::Create {
-            on: Side::A,
-            title: 0,
-            priority: None,
-        },
-        Step::Settle,
-    ];
-    let tail = match gap.issue {
-        // Two writers set different fields of one task with neither having
-        // seen the other: entity-level last-writer-wins keeps one whole side.
-        // The newer writer is one of them because the harness holds its op
-        // back from A until the settle, which makes the two writes concurrent
-        // by construction rather than by a race with the relay.
-        319 => vec![
-            Step::Future {
-                task: 0,
-                write: FutureWrite::Field,
-                first: Side::B,
-            },
-            Step::SetTitle {
+/// Fixed scenarios that must run clean between any two builds of the matrix,
+/// each named by what an older build got wrong.
+fn regressions() -> Vec<(&'static str, Vec<Step>)> {
+    let opened = |tail: Vec<Step>| {
+        let mut steps = vec![
+            Step::Create {
                 on: Side::A,
-                task: 0,
-                title: 9,
+                title: 0,
+                priority: None,
             },
             Step::Settle,
-        ],
-        320 => vec![Step::Future {
-            task: 0,
-            write: FutureWrite::OpKind,
-            first: Side::A,
-        }],
-        321 => vec![Step::Future {
-            task: 0,
-            write: FutureWrite::EnumValue,
-            first: Side::A,
-        }],
-        322 => vec![Step::Future {
-            task: 0,
-            write: FutureWrite::NestedKind,
-            first: Side::A,
-        }],
-        // B takes the newer state; the baseline drops it, then edits the task
-        // a settle later, and its edit carries the state it still believes.
-        324 => vec![
-            Step::Future {
-                task: 0,
-                write: FutureWrite::EnumValue,
-                first: Side::B,
-            },
-            Step::Settle,
-            Step::SetPriority {
-                on: Side::A,
-                task: 0,
-                priority: Some(2),
-            },
-            Step::Settle,
-        ],
-        other => panic!("known gap #{other} has no reproduction; add one here"),
+        ];
+        steps.extend(tail);
+        steps
     };
-    open.into_iter().chain(tail).collect()
+    let future = |write, first| Step::Future {
+        task: 0,
+        write,
+        first,
+    };
+    vec![
+        // Two writers set different fields of one task with neither having
+        // seen the other. The newer writer is one of them because the harness
+        // holds its op back from A until the settle, which makes the writes
+        // concurrent by construction rather than by a race with the relay.
+        (
+            "#319: a concurrent write to another field is kept",
+            opened(vec![
+                future(FutureWrite::Field, Side::B),
+                Step::SetTitle {
+                    on: Side::A,
+                    task: 0,
+                    title: 9,
+                },
+                Step::Settle,
+            ]),
+        ),
+        // The two builds' own commands, back to back, both ways round.
+        (
+            "#1464: the two builds edit different fields of one task",
+            opened(
+                (0..4)
+                    .flat_map(|n| {
+                        let (title_on, priority_on) = if n % 2 == 0 {
+                            (Side::A, Side::B)
+                        } else {
+                            (Side::B, Side::A)
+                        };
+                        [
+                            Step::SetTitle {
+                                on: title_on,
+                                task: 0,
+                                title: n,
+                            },
+                            Step::SetPriority {
+                                on: priority_on,
+                                task: 0,
+                                priority: Some(n + 1),
+                            },
+                            Step::Settle,
+                        ]
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "#320: an unknown op kind is parked",
+            opened(vec![future(FutureWrite::OpKind, Side::A)]),
+        ),
+        (
+            "#321: an unknown enum value is kept",
+            opened(vec![future(FutureWrite::EnumValue, Side::A)]),
+        ),
+        (
+            "#322: an unknown nested kind is kept",
+            opened(vec![future(FutureWrite::NestedKind, Side::A)]),
+        ),
+        (
+            "#324: a later edit does not erase a newer value",
+            opened(vec![
+                future(FutureWrite::EnumValue, Side::B),
+                Step::Settle,
+                Step::SetPriority {
+                    on: Side::A,
+                    task: 0,
+                    priority: Some(2),
+                },
+                Step::Settle,
+            ]),
+        ),
+    ]
+}
+
+fn assert_regressions_run_clean(mode: &Mode) {
+    for (what, steps) in regressions() {
+        let report = execute(mode, &steps);
+        assert!(
+            report.violations.is_empty(),
+            "{what}:\n{}",
+            describe(&report)
+        );
+    }
+}
+
+/// Run the snapshot leg both ways: each build compacts and publishes once, and
+/// the other catches up from its record.
+fn assert_snapshots_cross(mode: &Mode) {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(install_event_capture(), "another subscriber owns the log");
+    for compactor in [Side::A, Side::B] {
+        let baseline = runtime().block_on(snapshot_crossing(mode, compactor));
+        assert_eq!(baseline.is_some(), matches!(mode, Mode::Baseline(_)));
+    }
 }
 
 fn assert_gaps_reproduce(mode: &Mode, baseline: Option<&str>) {
     for gap in expected_gaps(baseline) {
-        let report = execute(mode, &reproduction(&gap));
+        let report = execute(mode, &(gap.reproduction)());
         assert!(
             report.issues().contains(&gap.issue),
             "known gap #{} ({}) no longer reproduces. If its fix has reached this \
@@ -259,21 +317,14 @@ fn assert_gaps_reproduce(mode: &Mode, baseline: Option<&str>) {
     }
 }
 
-/// Every gap the control run expects still happens at `HEAD`.
+/// `HEAD` has no gap of its own: every regression, and every reproduction of a
+/// baseline's gap, runs clean between two `HEAD` devices.
 #[test]
-fn head_known_gaps_still_reproduce() {
-    assert_gaps_reproduce(&Mode::HeadOnly, None);
-}
-
-/// `HEAD` has no gap of its own: every reproduction runs clean between two
-/// `HEAD` devices. #319's is the one that was `HEAD`'s, until commands wrote
-/// `Patch`es of the fields they change (ADR-0065 §7): two `HEAD` devices now
-/// keep both sides' fields.
-#[test]
-fn every_reproduction_runs_clean_between_head_devices() {
+fn every_fixed_scenario_runs_clean_between_head_devices() {
     assert!(expected_gaps(None).is_empty(), "HEAD expects no gap");
+    assert_regressions_run_clean(&Mode::HeadOnly);
     for gap in sunrise_e2e::cross_version::gaps::KNOWN_GAPS {
-        let report = execute(&Mode::HeadOnly, &reproduction(gap));
+        let report = execute(&Mode::HeadOnly, &(gap.reproduction)());
         assert!(
             report.violations.is_empty(),
             "the reproduction of #{} broke the invariant between HEAD devices:\n{}",
@@ -281,6 +332,28 @@ fn every_reproduction_runs_clean_between_head_devices() {
             describe(&report)
         );
     }
+}
+
+/// The control of the snapshot leg.
+#[test]
+fn a_snapshot_and_a_compaction_cross_head_devices() {
+    assert_snapshots_cross(&Mode::HeadOnly);
+}
+
+/// Every regression runs clean between the baseline and `HEAD`: the vault
+/// requires `core.field_ops` on both sides, so concurrent edits to different
+/// fields both survive.
+#[test]
+#[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
+fn baseline_regressions_run_clean() {
+    assert_regressions_run_clean(&baseline_mode());
+}
+
+/// A stream snapshot and a compaction cross the two builds, both ways.
+#[test]
+#[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
+fn a_snapshot_and_a_compaction_cross_the_two_builds() {
+    assert_snapshots_cross(&baseline_mode());
 }
 
 /// A rename issued right after a newer op, on the side still owed it, wins on

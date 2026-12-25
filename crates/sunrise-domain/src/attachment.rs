@@ -622,4 +622,49 @@ mod tests {
         };
         ok.validate().unwrap();
     }
+
+    /// Any one of the eight fields is enough: a half-written thumbnail still
+    /// needs the feature to be written at all.
+    #[test]
+    fn any_single_thumbnail_field_uses_the_feature() {
+        assert!(!attachment([13u8; 32]).uses_thumbnail_feature());
+        let set: [fn(&mut Attachment); 8] = [
+            |a| a.width = Some(1),
+            |a| a.height = Some(1),
+            |a| a.thumbnail_blob_id = Some([1; 16]),
+            |a| a.thumbnail_blob_key = Some([1; 32]),
+            |a| a.thumbnail_mime = Some("image/png".into()),
+            |a| a.thumbnail_size_bytes = Some(1),
+            |a| a.thumbnail_content_hash = Some([1; 32]),
+            |a| a.thumbnail_ciphertext_hash = Some([1; 32]),
+        ];
+        for (i, set) in set.into_iter().enumerate() {
+            let mut att = attachment([13u8; 32]);
+            set(&mut att);
+            assert!(att.uses_thumbnail_feature(), "field {i} alone");
+        }
+    }
+
+    #[test]
+    fn a_thumbnails_relay_blob_id_is_the_first_half_of_its_ciphertext_hash() {
+        assert_eq!(thumb().relay_blob_id(), [27u8; 16]);
+    }
+
+    #[test]
+    fn a_thumbnail_may_fill_its_one_chunk_and_no_more() {
+        let sized = |size_bytes| Thumbnail {
+            size_bytes,
+            ..thumb()
+        };
+        assert_eq!(sized(MAX_THUMBNAIL_BYTES).validate(), Ok(()));
+        for refused in [0, MAX_THUMBNAIL_BYTES + 1] {
+            assert_eq!(
+                sized(refused).validate(),
+                Err(ValidationError::Field {
+                    field: "attachment.thumbnail_size_bytes",
+                    constraint: "one_chunk",
+                })
+            );
+        }
+    }
 }

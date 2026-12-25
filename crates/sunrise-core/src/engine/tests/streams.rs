@@ -407,7 +407,7 @@ fn concurrent_stream_reorders_converge_on_one_arrangement_not_a_merge() {
         )
         .unwrap()
         .entity;
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, s.bytes(), "stream.create"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, s.bytes(), "stream.patch"))
         .unwrap();
 
     // Both devices drag it somewhere, at the same instant, in ignorance of
@@ -424,8 +424,8 @@ fn concurrent_stream_reorders_converge_on_one_arrangement_not_a_merge() {
     ea.apply(&mut dba, move_to("B")).unwrap();
     eb.apply(&mut dbb, move_to("Y")).unwrap();
 
-    let a_env = env_for_kind(&dba, s.bytes(), "stream.update");
-    let b_env = env_for_kind(&dbb, s.bytes(), "stream.update");
+    let a_env = env_for_kind(&dba, s.bytes(), "stream.patch");
+    let b_env = env_for_kind(&dbb, s.bytes(), "stream.patch");
     eb.apply_remote(&mut dbb, &a_env).unwrap();
     ea.apply_remote(&mut dba, &b_env).unwrap();
 
@@ -670,14 +670,14 @@ fn a_civil_pause_waits_for_every_device_to_support_stream_civil_times() {
     let mut db = db();
     let e = engine();
     let id = new_stream(&e, &mut db, "Work");
-    legacy_peer(&db);
+    featureless_peer(&db);
     let ops = op_count(&db);
 
     let monday = SunriseTime::all_day(jiff::civil::date(2026, 3, 9));
     let err = pause_until(&e, &mut db, id, monday).unwrap_err();
     assert!(
         matches!(&err, EngineError::FeatureUnsupportedByDevices { feature, devices }
-            if feature == STREAM_CIVIL_TIMES_FEATURE && devices == &vec![LEGACY_PEER]),
+            if feature == STREAM_CIVIL_TIMES_FEATURE && devices == &vec![FEATURELESS_PEER]),
         "{err:?}"
     );
     assert_eq!(op_count(&db), ops, "the refused edit wrote nothing");
@@ -906,12 +906,12 @@ fn deleting_a_stream_with_an_ungated_civil_pause_waits_for_every_device() {
         let mut db = db();
         let e = engine();
         let (parent, _, _) = parent_and_child_with_ungated_pause(&e, &mut db, on_child);
-        legacy_peer(&db);
+        featureless_peer(&db);
         let ops = op_count(&db);
         let err = delete_detached(&e, &mut db, parent).unwrap_err();
         assert!(
             matches!(&err, EngineError::FeatureUnsupportedByDevices { feature, devices }
-                if feature == STREAM_CIVIL_TIMES_FEATURE && devices == &vec![LEGACY_PEER]),
+                if feature == STREAM_CIVIL_TIMES_FEATURE && devices == &vec![FEATURELESS_PEER]),
             "on_child={on_child}: {err:?}"
         );
         assert_eq!(op_count(&db), ops, "the refused delete wrote nothing");

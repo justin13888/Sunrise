@@ -68,6 +68,8 @@ fn status(applied: u64, remaining: Option<u64>) -> SyncStatus {
         last_sync_ms: None,
         replay_applied: applied,
         replay_remaining: remaining,
+        needs_update: Vec::new(),
+        other_gaps: false,
     }
 }
 

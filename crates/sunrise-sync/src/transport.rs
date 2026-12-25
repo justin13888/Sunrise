@@ -508,5 +508,33 @@ mod tests {
             ),
             "`Ok(None)` here would read as 'the owner pins no snapshot' about a relay that was never asked"
         );
+        assert!(
+            matches!(
+                t.snapshot_latest(&[0u8; 16]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "`Ok(None)` here would read as 'no snapshot is pinned' about a relay that was never asked"
+        );
+        assert!(
+            matches!(
+                t.key_bundle_latest().await,
+                Err(TransportError::Unsupported)
+            ),
+            "`Ok(None)` here would invite a first key bundle over one the relay already holds"
+        );
+        assert!(
+            matches!(
+                t.identity_chain_latest().await,
+                Err(TransportError::Unsupported)
+            ),
+            "an identity chain a loopback answered with would be one no relay pinned"
+        );
+        assert!(
+            matches!(
+                t.recovery_blob_replace(&[0u8]).await,
+                Err(TransportError::Unsupported)
+            ),
+            "a replacement a loopback confirmed would leave the old recovery code in force"
+        );
     }
 }

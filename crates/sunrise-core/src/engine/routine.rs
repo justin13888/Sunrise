@@ -30,7 +30,7 @@ use super::ids::{decode_unknowns, domain_bytes, home_of, ms_to_ts, require_kind}
 use super::merge::to_sql;
 use super::snapshot::in_tx;
 use super::task::{decode_constraints, read_task};
-use super::write::{Appended, PatchBuilder, WriteMode};
+use super::write::{Appended, PatchBuilder};
 use super::{Engine, EngineError, META_STREAM};
 use crate::commands::CommandResult;
 use crate::feature::ROUTINE_SHIFT_POLICY_FEATURE;
@@ -60,12 +60,11 @@ pub(crate) const ROUTINE_CIVIL_TIMES_FEATURE: &str = "routine.civil_times";
 /// root.
 pub(crate) const ROUTINE_SERIES_FEATURE: &str = "routine.series";
 
-/// The routine write a completion's streak advance makes: the advanced
-/// routine as a full-state op, and the keys of the occurrences it counted on
-/// time.
+/// The routine write a completion's streak advance makes: the keys of the
+/// occurrences it counted on time.
 pub(super) struct StreakWrite {
-    /// The advanced routine, in the form [`Engine::routine_op_form`] chose.
-    routine: Routine,
+    /// The routine whose streak advances.
+    routine: EntityRef,
     /// The occurrence keys completed within their grace window, sorted.
     on_time: Vec<String>,
 }
@@ -73,29 +72,19 @@ pub(super) struct StreakWrite {
 impl StreakWrite {
     /// The advance of `routine`, which counted the occurrences `on_time`
     /// within their grace window.
-    pub(super) fn new(routine: Routine, mut on_time: Vec<String>) -> Self {
+    pub(super) fn new(routine: EntityRef, mut on_time: Vec<String>) -> Self {
         on_time.sort();
         Self { routine, on_time }
     }
 
-    /// The op it is written as in `mode`, if any.
-    ///
-    /// In [`WriteMode::Legacy`], the full-state `RoutineUpdate` carrying the
-    /// streak the completion rule computed. In [`WriteMode::Patch`], the
-    /// `Patch` that adds the on-time keys to `streak_keys`, from which every
-    /// replica derives the streak (clarification D17); a key added by a
-    /// concurrent completion of another occurrence on another device survives
-    /// beside it, so both count (#331). A completion past its grace window
-    /// adds no key, which is what makes it a miss, so it writes nothing
-    /// (`docs/02-domain/routines-and-recurrence.md` §Streak).
-    pub(super) fn op_in(
-        &self,
-        tx: &Transaction<'_>,
-        mode: WriteMode,
-    ) -> rusqlite::Result<Option<InnerOp>> {
-        if mode == WriteMode::Legacy {
-            return Ok(Some(InnerOp::RoutineUpdate(Box::new(self.routine.clone()))));
-        }
+    /// The op it is written as, if any: the `Patch` that adds the on-time keys
+    /// to `streak_keys`, from which every replica derives the streak (ADR-0065,
+    /// clarification D17). A key added by a concurrent completion of another
+    /// occurrence on another device survives beside it, so both count (#331). A
+    /// completion past its grace window adds no key, which is what makes it a
+    /// miss, so it writes nothing (`docs/02-domain/routines-and-recurrence.md`
+    /// §Streak).
+    pub(super) fn op_in(&self, tx: &Transaction<'_>) -> rusqlite::Result<Option<InnerOp>> {
         if self.on_time.is_empty() {
             return Ok(None);
         }
@@ -104,25 +93,20 @@ impl StreakWrite {
             .iter()
             .map(|k| ciborium::value::Value::Text(k.clone()))
             .collect();
-        PatchBuilder::new(self.routine.id)
+        PatchBuilder::new(self.routine)
             .edit("streak_keys", keys, Vec::new())
             .build(tx)
     }
 }
 
 /// The tombstone of a routine occurrence the routine engine itself drops: a
-/// `Patch` of `deleted` with `"origin": "generated"` in [`WriteMode::Patch`],
-/// so a concurrent user edit of the occurrence is never beaten by it
-/// (ADR-0065 §3), and the full-state `TaskDelete` otherwise.
+/// `Patch` of `deleted` with `"origin": "generated"`, so a concurrent user
+/// edit of the occurrence is never beaten by it (ADR-0065 §3).
 fn generated_tombstone(
     tx: &Transaction<'_>,
-    mode: WriteMode,
     task: &Task,
 ) -> rusqlite::Result<Option<(InnerOp, [u8; 16])>> {
     let stream = domain_bytes(task.stream_id);
-    if mode == WriteMode::Legacy {
-        return Ok(Some((InnerOp::TaskDelete(task.clone()), stream)));
-    }
     Ok(PatchBuilder::new(task.id)
         .generated()
         .set("deleted", ciborium::value::Value::Bool(true))
@@ -193,11 +177,7 @@ impl Engine {
             return Ok(None);
         };
         let on_time = (outcome == StreakOutcome::Incremented).then_some(key);
-        let routine = self.routine_op_form(db, &routine)?;
-        Ok(Some(StreakWrite::new(
-            routine,
-            on_time.into_iter().collect(),
-        )))
+        Ok(Some(StreakWrite::new(rid, on_time.into_iter().collect())))
     }
 
     /// Record `task`'s completion in `routine`'s streak, in memory: what
@@ -373,15 +353,14 @@ impl Engine {
             Vec::new()
         };
         let done = db.with_tx(|tx| -> rusqlite::Result<Appended> {
-            let mode = self.write_mode(tx, now_ms)?;
             let mut members = vec![(op.clone(), META_STREAM)];
             for t in &stale {
-                members.extend(generated_tombstone(tx, mode, t)?);
+                members.extend(generated_tombstone(tx, t)?);
             }
             for t in &propagated {
-                members.extend(self.generated_update(tx, mode, t)?);
+                members.extend(self.generated_update(tx, t)?);
             }
-            let done = self.append_and_fold_together(tx, members, now_ms)?;
+            let done = self.append_and_fold_group(tx, members, now_ms)?;
             Ok(done.first().copied().unwrap_or(Appended::NOTHING))
         })?;
         let (op_id, seq) = (done.op_id, done.seq);
@@ -542,7 +521,6 @@ impl Engine {
             }
         }
         let done = db.with_tx(|tx| -> rusqlite::Result<Vec<Appended>> {
-            let mode = self.write_mode(tx, now_ms)?;
             let mut members = vec![
                 (InnerOp::RoutineUpdate(Box::new(ended.clone())), META_STREAM),
                 (
@@ -551,10 +529,10 @@ impl Engine {
                 ),
             ];
             for t in &dropped {
-                members.extend(generated_tombstone(tx, mode, t)?);
+                members.extend(generated_tombstone(tx, t)?);
             }
             for t in &adopted {
-                members.extend(self.generated_update(tx, mode, t)?);
+                members.extend(self.generated_update(tx, t)?);
             }
             self.append_and_fold_group(tx, members, now_ms)
         })?;
@@ -636,22 +614,17 @@ impl Engine {
         Ok(out)
     }
 
-    /// The routine engine's own update of an occurrence `task`: in
-    /// [`WriteMode::Patch`] the `Patch` of the fields it changes, marked
-    /// `"origin": "generated"` so a concurrent user edit beats it and the
-    /// occurrence stays untouched (ADR-0065 §3); the full-state `TaskUpdate`
-    /// otherwise, which the fold reads as a user's write.
+    /// The routine engine's own update of an occurrence `task`: the `Patch`
+    /// of the fields it changes, marked `"origin": "generated"` so a
+    /// concurrent user edit beats it and the occurrence stays untouched
+    /// (ADR-0065 §3).
     fn generated_update(
         &self,
         tx: &Transaction<'_>,
-        mode: WriteMode,
         task: &Task,
     ) -> rusqlite::Result<Option<(InnerOp, [u8; 16])>> {
         let stream = domain_bytes(task.stream_id);
         let op = InnerOp::TaskUpdate(task.clone());
-        if mode == WriteMode::Legacy {
-            return Ok(Some((op, stream)));
-        }
         let patch = super::write::as_patch(self, tx, &op, &[]).map_err(to_sql)?;
         Ok(patch.map(|op| match op {
             InnerOp::Patch(mut p) => {
@@ -802,25 +775,19 @@ impl Engine {
                 continue;
             }
             t.planned_at = Some(SunriseTime::zoned(civil, new.clone()));
-            t.updated_at = now;
             let stream = domain_bytes(t.stream_id);
-            // The routine engine's own write: in a field-ops vault a
-            // generated `Patch` of the plan, which a concurrent user edit of
-            // the occurrence beats (ADR-0065 §3).
+            // The routine engine's own write: a generated `Patch` of the
+            // plan, which a concurrent user edit of the occurrence beats
+            // (ADR-0065 §3).
             in_tx(db, |tx| {
-                let op = if self.write_mode(tx, now_ms)? == WriteMode::Patch {
-                    let plan = ciborium::value::Value::serialized(&t.planned_at)
-                        .map_err(|e| EngineError::Cbor(e.to_string()))?;
-                    match PatchBuilder::new(t.id)
-                        .generated()
-                        .set("scheduled_at", plan)
-                        .build(tx)?
-                    {
-                        Some(op) => op,
-                        None => return Ok(()),
-                    }
-                } else {
-                    InnerOp::TaskUpdate(t)
+                let plan = ciborium::value::Value::serialized(&t.planned_at)
+                    .map_err(|e| EngineError::Cbor(e.to_string()))?;
+                let Some(op) = PatchBuilder::new(t.id)
+                    .generated()
+                    .set("scheduled_at", plan)
+                    .build(tx)?
+                else {
+                    return Ok(());
                 };
                 self.append_and_fold(tx, &op, &stream, now_ms)?;
                 Ok(())
@@ -879,8 +846,8 @@ impl Engine {
         let op = InnerOp::RoutineUpdate(Box::new(self.routine_op_form(db, &routine)?));
         let done = db.with_tx(|tx| -> rusqlite::Result<Appended> {
             // Each its own op under its own stream, folded with its own
-            // stamp: see the note on `Engine::lww_stamp`. In a field-ops
-            // vault the skip and the tombstone are one group.
+            // stamp: see the note on `Engine::lww_stamp`. The skip and the
+            // tombstone are one group.
             let mut members = vec![(op.clone(), META_STREAM)];
             if let Some(mut t) = drop_task {
                 t.deleted = true;
@@ -888,7 +855,7 @@ impl Engine {
                 let stream = domain_bytes(t.stream_id);
                 members.push((InnerOp::TaskDelete(t), stream));
             }
-            let done = self.append_and_fold_together(tx, members, now_ms)?;
+            let done = self.append_and_fold_group(tx, members, now_ms)?;
             Ok(done.first().copied().unwrap_or(Appended::NOTHING))
         })?;
         let (op_id, seq) = (done.op_id, done.seq);

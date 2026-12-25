@@ -12,7 +12,7 @@ use sunrise_domain::{Block, BlockException, BlockKind, BlockSource, NoteBody, RR
 
 /// A block created by the command, in a legacy vault (full-state ops).
 fn created(e: &Engine, db: &mut Db) -> Block {
-    legacy_peer(db);
+    write_full_state(db);
     let id = e
         .apply(db, Command::CreateBlock(block_draft(9, 1, Some("Standup"))))
         .unwrap()

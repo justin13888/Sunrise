@@ -41,8 +41,12 @@ pub(crate) trait Replica: Send {
     async fn status(&mut self) -> Result<(String, u32), String>;
     async fn knows(&mut self, devices: &[[u8; 16]]) -> bool;
     /// Whether this replica holds a `DeviceFeatures` naming `core.field_ops`
-    /// from each of `devices`. A baseline has no notion of one, and says yes.
+    /// from each of `devices`.
     async fn holds_field_ops_of(&mut self, devices: &[[u8; 16]]) -> bool;
+    /// Compact everything this replica holds, as the account's compactor, and
+    /// return the relay address of the Inbox snapshot record that wrote. Its
+    /// sync driver publishes the record.
+    async fn compact(&mut self) -> Result<[u8; 16], String>;
     async fn take_events(&mut self) -> Vec<LoggedEvent>;
     async fn close(self: Box<Self>);
 }
@@ -138,6 +142,23 @@ impl Replica for HeadReplica {
             .is_ok_and(|lacking| !devices.iter().any(|d| lacking.contains(d)))
     }
 
+    async fn compact(&mut self) -> Result<[u8; 16], String> {
+        self.0
+            .set_compaction_policy(sunrise_core::CompactionPolicy {
+                retention_ms: 0,
+                known_device_window_ms: 1,
+                snapshot_every_ms: 0,
+            });
+        self.0.compact_op_log().map_err(|e| e.to_string())?;
+        let record = self
+            .0
+            .stream_snapshot(sunrise_domain::INBOX_STREAM_BYTES)
+            .map_err(|e| e.to_string())?
+            .ok_or("compaction wrote no Inbox record")?;
+        let hash = sunrise_crypto::ciphertext_hash(std::iter::once(record.as_slice()));
+        Ok(hash[..16].try_into().expect("16 of 32 bytes"))
+    }
+
     async fn take_events(&mut self) -> Vec<LoggedEvent> {
         // `HEAD` cores share one process and one capture; the run reads it
         // once for all of them rather than per replica.
@@ -188,6 +209,9 @@ impl Replica for Closed {
     }
     async fn holds_field_ops_of(&mut self, _: &[[u8; 16]]) -> bool {
         false
+    }
+    async fn compact(&mut self) -> Result<[u8; 16], String> {
+        Err("closed".into())
     }
     async fn take_events(&mut self) -> Vec<LoggedEvent> {
         Vec::new()

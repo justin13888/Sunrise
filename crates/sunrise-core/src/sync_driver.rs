@@ -1405,7 +1405,7 @@ fn on_error(shared: &SyncShared, err: &ErrorPayload, gaps: &mut Vec<[u8; 16]>) {
             cause = %err.reason,
             "relay cannot supply ops this device never received"
         );
-        shared.mark_degraded();
+        shared.mark_unnamed_gap();
     } else {
         tracing::warn!(
             ev = "sync.session.error",

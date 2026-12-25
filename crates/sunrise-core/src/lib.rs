@@ -128,7 +128,9 @@ pub use engine::{
     PlanUndoSkip, RebuildReport, SearchReindex, ShareEnd, SnapshotApplied, StreamShare,
     BOOTSTRAP_FILE, PLAN_UNDO_HISTORY, SNAPSHOT_FORMAT_V,
 };
-pub use events::{AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, SyncStatus};
+pub use events::{
+    AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, StreamNeedsUpdate, SyncStatus,
+};
 pub use feature::{
     FeatureScope, MissingFeature, FIELD_OPS_FEATURE, PLACE_FEATURE, ROUTINE_SHIFT_POLICY_FEATURE,
     SHIFT_FEATURE,

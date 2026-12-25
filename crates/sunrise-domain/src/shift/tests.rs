@@ -712,3 +712,34 @@ fn shift_tz_resolves_a_key_in_the_destinations_gap_by_the_one_dst_rule() {
     assert_eq!(find("2026-03-29T01:30"), utc(2026, 3, 29, 1, 30));
     assert_eq!(find("2026-03-30T01:30"), utc(2026, 3, 30, 0, 30));
 }
+
+#[test]
+fn a_shift_patch_naming_any_one_field_is_not_empty() {
+    assert!(ShiftPatch::default().is_empty());
+    let set: [fn(&mut ShiftPatch); 7] = [
+        |p| p.name = Some("Night".into()),
+        |p| p.starts_at = Some(Timestamp::UNIX_EPOCH),
+        |p| p.ends_at = Some(None),
+        |p| p.zone = Some(None),
+        |p| p.place = Some(None),
+        |p| p.primary_streams = Some(BTreeSet::new()),
+        |p| p.primary_contexts = Some(BTreeSet::new()),
+    ];
+    for (i, set) in set.into_iter().enumerate() {
+        let mut p = ShiftPatch::default();
+        set(&mut p);
+        assert!(!p.is_empty(), "field {i} alone");
+    }
+}
+
+#[test]
+fn a_stream_or_a_context_alone_gives_a_shift_focus() {
+    let plain = shift("Work", utc(2026, 6, 1, 9, 0), None, None);
+    let mut streams = plain.clone();
+    streams.primary_streams = [eref(EntityKind::Stream, 1)].into();
+    let mut contexts = plain.clone();
+    contexts.primary_contexts = [eref(EntityKind::Context, 1)].into();
+    assert!(!plain.has_focus());
+    assert!(streams.has_focus());
+    assert!(contexts.has_focus());
+}

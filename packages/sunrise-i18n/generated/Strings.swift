@@ -1125,6 +1125,16 @@ enum L10n {
         static var changesMissingDetail: String { L10n.tr("apple.sync.changes_missing_detail") }
         /// Sync stopped
         static var stopped: String { L10n.tr("apple.sync.stopped") }
+        /// Update Sunrise
+        static var updateNeeded: String { L10n.tr("apple.sync.update_needed") }
+        /// A newer version of Sunrise made changes this one cannot read. Update Sunrise to receive them in: {streams}.
+        static func updateNeededDetail(streams: String) -> String {
+            L10n.tr("apple.sync.update_needed_detail", streams)
+        }
+        /// your account's records
+        static var accountRecords: String { L10n.tr("apple.sync.account_records") }
+        /// a stream not received yet
+        static var unnamedStream: String { L10n.tr("apple.sync.unnamed_stream") }
         /// The relay ended this device's session and will not reconnect it on its own. Sign in again or reopen Sunrise to retry.
         static var stoppedDetail: String { L10n.tr("apple.sync.stopped_detail") }
         /// {count, plural, one {# change waiting to send} other {# changes waiting to send}}

@@ -18,8 +18,8 @@ use sunrise_core::conflicts::EntityConflict;
 use sunrise_core::{Clock, Command, Core, Query, QueryResult, SystemClock};
 use sunrise_domain::{TaskDraft, TaskPatch};
 use sunrise_e2e::{
-    canonical_task_by_id, open_paired_core, open_synced_core, spawn_relay, wait_field_ops,
-    wait_live, wait_pending_zero, wait_task_converges, wait_tasks_converge,
+    canonical_task_by_id, open_paired_core, open_synced_core, spawn_relay, wait_live,
+    wait_pending_zero, wait_task_converges, wait_tasks_converge,
 };
 use sunrise_id::EntityRef;
 
@@ -70,7 +70,6 @@ async fn concurrent_retitles_are_one_conflict_on_both_and_one_resolve_clears_it(
     let b = open_paired_core(dir_b.path(), &a, addr, clock.clone()).await;
     wait_live(&a, TIMEOUT).await;
     wait_live(&b, TIMEOUT).await;
-    wait_field_ops(&[&a, &b], TIMEOUT).await;
 
     // Both retitle before either has seen the other's write, and B also sets
     // the priority. The two writes race the relay; should one reach the other

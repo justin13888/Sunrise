@@ -17,7 +17,7 @@ use super::ids::{
 };
 use super::routine::{read_routine, StreakWrite};
 use super::snapshot::in_tx;
-use super::write::{Appended, WriteMode};
+use super::write::Appended;
 use super::{Engine, EngineError, META_STREAM};
 use crate::commands::{BulkTaskAction, BulkTaskItem, CommandResult};
 use crate::inner_op::InnerOp;
@@ -127,20 +127,19 @@ impl Engine {
         };
         let done = db.with_tx(|tx| -> rusqlite::Result<Appended> {
             // The streak advance is a routine op in the SAME transaction, so
-            // the counter can never diverge from the completion that caused
-            // it. Each op is folded with its own stamp, the one every peer
-            // folds it with. In a field-ops vault the two are one group, so
-            // no replica shows the completion without its streak key, and the
-            // advance is a `Patch` adding the occurrence's key, which a
-            // concurrent completion of another occurrence cannot lose (#331).
-            let mode = self.write_mode(tx, now_ms)?;
+            // the counter can never diverge from the completion that caused it.
+            // Each op is folded with its own stamp, the one every peer folds it
+            // with. The two are one group, so no replica shows the completion
+            // without its streak key, and the advance is a `Patch` adding the
+            // occurrence's key, which a concurrent completion of another
+            // occurrence cannot lose (#331).
             let mut members = vec![write.op()];
             if let Some(streak) = &streak {
-                if let Some(routine) = streak.op_in(tx, mode)? {
+                if let Some(routine) = streak.op_in(tx)? {
                     members.push((routine, META_STREAM));
                 }
             }
-            let done = self.append_and_fold_together(tx, members, now_ms)?;
+            let done = self.append_and_fold_group(tx, members, now_ms)?;
             Ok(done.first().copied().unwrap_or(Appended::NOTHING))
         })?;
         Ok(write.result(done))
@@ -460,8 +459,7 @@ impl Engine {
         now_ms: u64,
     ) -> Result<CommandResult, EngineError> {
         let done = in_tx(db, |tx| {
-            let mode = self.write_mode(tx, now_ms)?;
-            let Some((op, stream)) = write.op_in(self, tx, mode)? else {
+            let Some((op, stream)) = write.op_in(self, tx)? else {
                 return Ok(Appended::NOTHING);
             };
             Ok(self.append_and_fold(tx, &op, &stream, now_ms)?)
@@ -554,18 +552,16 @@ impl Engine {
         let mut streaks = Vec::new();
         for (routine, on_time, moved) in routines.into_values() {
             if moved {
-                let full = self.routine_op_form(db, &routine)?;
-                streaks.push(StreakWrite::new(full, on_time));
+                streaks.push(StreakWrite::new(routine.id, on_time));
             }
         }
         let done = in_tx(db, |tx| {
-            let mode = self.write_mode(tx, now_ms)?;
             let mut members: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(writes.len());
             for w in &writes {
-                members.extend(w.op_in(self, tx, mode)?);
+                members.extend(w.op_in(self, tx)?);
             }
             for streak in &streaks {
-                if let Some(op) = streak.op_in(tx, mode)? {
+                if let Some(op) = streak.op_in(tx)? {
                     members.push((op, META_STREAM));
                 }
             }
@@ -642,10 +638,9 @@ impl Engine {
         }
         let first = ids[0];
         let done = in_tx(db, |tx| {
-            let mode = self.write_mode(tx, now_ms)?;
             let mut members: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(writes.len());
             for w in &writes {
-                members.extend(w.op_in(self, tx, mode)?);
+                members.extend(w.op_in(self, tx)?);
             }
             Ok(self.append_and_fold_group(tx, members, now_ms)?)
         })?;
@@ -703,20 +698,19 @@ impl TaskWrite {
         (op, stream)
     }
 
-    /// The op it is written as in `mode`, built inside the command's
-    /// transaction `tx`: [`Self::op`], which a field-ops vault rewrites as the
-    /// `Patch` of the fields it changes (`write::as_patch`). A defer always
-    /// writes the plan it sets, `{"scheduled_at": {"set": ..},
-    /// "deferred_count": {"inc": 1}}`, even onto the plan it held: a defer is
-    /// a statement of the plan, and two concurrent ones both count (#334).
+    /// The op it is written as, built inside the command's transaction `tx`:
+    /// [`Self::op`], which the write path logs as the `Patch` of the fields it
+    /// changes (`write::as_patch`). A defer always writes the plan it sets,
+    /// `{"scheduled_at": {"set": ..}, "deferred_count": {"inc": 1}}`, even onto
+    /// the plan it held: a defer is a statement of the plan, and two concurrent
+    /// ones both count (#334).
     pub(super) fn op_in(
         &self,
         engine: &Engine,
         tx: &rusqlite::Transaction<'_>,
-        mode: WriteMode,
     ) -> Result<Option<(InnerOp, [u8; 16])>, EngineError> {
         let (op, stream) = self.op();
-        if !(self.defers && mode == WriteMode::Patch) {
+        if !self.defers {
             return Ok(Some((op, stream)));
         }
         Ok(super::write::as_patch(engine, tx, &op, &["scheduled_at"])?.map(|p| (p, stream)))

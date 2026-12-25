@@ -38,6 +38,14 @@ pub(in crate::engine::tests) fn pair() -> Pair {
     pair_under(ROOT)
 }
 
+/// A [`pair`] whose commands log full-state ops; see [`write_full_state`].
+pub(in crate::engine::tests) fn full_state_pair() -> Pair {
+    let p = pair();
+    write_full_state(&p.dba);
+    write_full_state(&p.dbb);
+    p
+}
+
 /// A [`Pair`] over `root`, each side having delivered what it wrote to the
 /// other, after advertising its features if `advertise`.
 pub(in crate::engine::tests) fn synced_pair(root: [u8; 32], advertise: bool) -> Pair {

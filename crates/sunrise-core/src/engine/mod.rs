@@ -123,6 +123,7 @@ pub(crate) use self::key_bundle::{KeyBundlePlan, PinnedKeyBundle};
 use self::lww::LwwStamp;
 #[cfg(test)]
 pub(crate) use self::merge::FOLD_V;
+pub(crate) use self::park::newer_schema;
 pub use self::planner::{
     PlanCommitId, PlanError, PlanField, PlanUndoSkip, PlanUndone, PLAN_UNDO_HISTORY,
 };
@@ -130,6 +131,7 @@ pub use self::preferences::{BootstrapError, BootstrapPreferences, BOOTSTRAP_FILE
 #[cfg(test)]
 pub(crate) use self::rebuild::check::{
     disable as stop_checking_the_rebuild, enable as check_rebuild_after_every_write,
+    pause as pause_rebuild_check,
 };
 pub use self::rebuild::RebuildReport;
 pub(crate) use self::revocation::{adopt_sponsor_read_bounds, read_bounds_for_pairing};
@@ -184,6 +186,11 @@ pub enum EngineError {
     /// Invalid state transition or policy violation.
     #[error("invalid: {0}")]
     Invalid(String),
+    /// A stream snapshot a newer build wrote holds what this build cannot
+    /// read, so all of it was refused (ADR-0083 §4). Updating Sunrise reads
+    /// it.
+    #[error("a newer version of Sunrise wrote this stream's snapshot ({0})")]
+    NewerBuild(&'static str),
     /// A remote op envelope was malformed, failed verification, or failed to
     /// decrypt (bad magic / signature / AEAD / non-canonical inner CBOR).
     ///

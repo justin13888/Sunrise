@@ -486,12 +486,7 @@ fn evs_logged(f: impl FnOnce()) -> Vec<String> {
     evs
 }
 
-/// The advertisement is logged exactly when it is written. A build that
-/// predates parking (#320) logs a `DeviceFeatures` it receives as a corrupt
-/// op, and the cross-version harness attributes that log to #320 only by
-/// this event, so an advertisement that went unlogged would leave the
-/// floor's corruption log unexplained (the nightly `Cross-version merge`
-/// failure whose seed is in `crates/sunrise-e2e/proptest-regressions`).
+/// The advertisement is logged exactly when it is written.
 #[test]
 fn an_advertisement_is_logged_once_per_op_written() {
     const EV: &str = "core.feature.advertised";

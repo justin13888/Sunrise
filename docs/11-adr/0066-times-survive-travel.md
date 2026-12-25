@@ -218,7 +218,7 @@ constraint parts of #333) delivers §1, §2 and the rest of §5:
   seventh pull request did so between devices that all advertised
   `routine.civil_times`, clarification D16, which the eighth retired): a
   defer is then a `Patch` that adds one to `deferred_count`, and a streak
-  advance one that adds its key, from which the streak is derived. In a vault
-  still in legacy mode, both stay the full-state ops of before. Edit scopes, template propagation, catch-up of
+  advance one that adds its key, from which the streak is derived. ([ADR-0083](./0083-one-write-format.md)
+  removed the legacy mode that kept both as full-state ops.) Edit scopes, template propagation, catch-up of
   occurrences left open, and the hard-constraint flag at generation remain
   #331's.

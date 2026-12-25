@@ -14,30 +14,24 @@
 //! meant to write, so there is no second writer for the two to disagree
 //! through, and a rebuild of the log lands on the rows the commands left.
 //!
-//! # What is written: the write mode (ADR-0065 §7)
+//! # What is written (ADR-0065 §7)
 //!
 //! A command describes its write as the whole entity it leaves behind, the
-//! full-state op of ADR-0044 §7. What reaches the log depends on the vault's
-//! [`WriteMode`], decided inside the command's transaction
-//! ([`Engine::write_mode`]):
-//!
-//! - **[`WriteMode::Patch`]**, once the vault requires `core.field_ops`: the
-//!   op is rewritten as the `Patch` of the fields it changed
-//!   ([`as_patch`]), naming the entity's heads as its parents, and a
-//!   multi-entity commit is a group of `Patch`es carrying `group`. No
-//!   full-state op is written. The first write into a vault every paired
-//!   device can read field ops in makes the vault require the feature, in
-//!   the same transaction.
-//! - **[`WriteMode::Legacy`]**, while a paired device lacks the feature
-//!   (clarification D9): the full-state op itself, and a group's members
-//!   carry the `op_group` mark of clarification D13.
+//! full-state op of ADR-0044 §7. What reaches the log is the `Patch` of the
+//! fields that differ ([`as_patch`]), naming the entity's heads as its
+//! parents: no full-state op is written, so two devices that change different
+//! fields of one entity never cost each other an edit. Every vault requires
+//! `core.field_ops`, from its first open ([`Engine::require_field_ops`]), and
+//! a build without the feature refuses to write. The fold still reads the
+//! full-state ops older builds logged ([`super::merge`]).
 //!
 //! A command whose writes are only correct together appends them as one
-//! group ([`Engine::append_and_fold_group`], §6), which every replica folds
-//! whole or not at all (`engine::groups`).
+//! group ([`Engine::append_and_fold_group`], §6), a `Patch` each carrying
+//! `group`, which every replica folds whole or not at all (`engine::groups`).
 //!
 //! [`materialize_remote`]: super::lww::materialize_remote
 
+use super::features::writes_full_state;
 use super::groups::{mark, record_local, Group};
 use super::lww::{materialize_member, materialize_remote, LwwStamp};
 use super::merge::{encode_value, to_sql, OpRef};
@@ -51,17 +45,7 @@ use std::collections::BTreeMap;
 use sunrise_domain::{CborValue, Unknowns};
 use sunrise_id::registry::{Crdt, Merge};
 use sunrise_id::{EntityKind, EntityRef};
-
-/// How a vault's entity writes reach its log (ADR-0065 §7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WriteMode {
-    /// The vault requires `core.field_ops`: every entity write is a `Patch`
-    /// of the fields it changed, naming its writer's heads.
-    Patch,
-    /// A paired device, or this build, lacks `core.field_ops`: entity writes
-    /// are full-state ops (clarification D9).
-    Legacy,
-}
+use sunrise_storage::Db;
 
 /// A `Patch` a command writes, built field op by field op (ADR-0044 §1).
 ///
@@ -253,15 +237,6 @@ fn full_state(op: &InnerOp) -> Option<Result<Value, ciborium::value::Error>> {
         InnerOp::AttachmentCreate(a) | InnerOp::AttachmentDelete(a) => Value::serialized(&**a),
         _ => return None,
     })
-}
-
-/// Whether `op` is an entity write `core.field_ops` covers: a full-state op,
-/// or a `Patch` of an entity that has full-state ops.
-fn is_versioned_write(op: &InnerOp) -> bool {
-    match op {
-        InnerOp::Patch(p) => !p.target.kind().spec().ops.is_empty(),
-        other => full_state(other).is_some(),
-    }
 }
 
 /// The fields a `Patch` never writes (ADR-0044 §4, §10).
@@ -486,9 +461,8 @@ pub(super) struct Appended {
 }
 
 impl Appended {
-    /// Nothing was appended: in [`WriteMode::Patch`] a write that changes no
-    /// field writes no op. Its op id is all zeros and its `seq` is 0, which
-    /// no logged op has.
+    /// Nothing was appended: a write that changes no field writes no op. Its op
+    /// id is all zeros and its `seq` is 0, which no logged op has.
     pub(super) const NOTHING: Self = Self {
         op_id: [0u8; 16],
         seq: 0,
@@ -496,48 +470,51 @@ impl Appended {
 }
 
 impl Engine {
-    /// The vault's [`WriteMode`] inside `tx`.
+    /// Make the vault require `core.field_ops` inside `tx`, when it does not
+    /// yet and this build has the feature.
     ///
-    /// [`WriteMode::Patch`] when the vault requires `core.field_ops`. When it
-    /// does not yet, but this build has the feature and every other paired
-    /// device has advertised it, the vault is made to require it here, in
-    /// this transaction ([`Self::require_if_unanimous`]), and the mode is
-    /// `Patch`: the feature is required before the first `Patch` that uses
-    /// it is sealed (ADR-0045 §7), and a command that writes nothing emits
-    /// nothing. Otherwise [`WriteMode::Legacy`]. A build without the feature
-    /// writes nothing in a vault that requires it: the seal guard refuses.
+    /// `Core::open` does this for every vault it opens, a new one included
+    /// ([`Self::require_field_ops_at_open`]). The write path does it again so
+    /// that no order of calls can seal a `Patch` the seal guard would refuse
+    /// for coming before its requirement (ADR-0045 §7). It asks no other
+    /// device: every build from the oldest supported one on has the feature.
     ///
     /// # Errors
     /// Storage.
-    pub(crate) fn write_mode(
-        &self,
-        tx: &Transaction<'_>,
-        now_ms: u64,
-    ) -> rusqlite::Result<WriteMode> {
-        Ok(
-            if self.require_if_unanimous(tx, FIELD_OPS_FEATURE, now_ms)? {
-                WriteMode::Patch
-            } else {
-                WriteMode::Legacy
-            },
-        )
+    fn require_field_ops(&self, tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Result<bool> {
+        if self.vault_requires(tx, FIELD_OPS_FEATURE)?
+            || !self.features.iter().any(|f| f.id == FIELD_OPS_FEATURE)
+            || writes_full_state(tx)?
+        {
+            return Ok(false);
+        }
+        self.require_in_tx(tx, FIELD_OPS_FEATURE, now_ms)?;
+        Ok(true)
     }
 
-    /// The op `op` is written as in `mode`. `None` when it writes nothing.
+    /// Make the vault being opened require `core.field_ops`. Returns whether
+    /// it did not already.
     ///
-    /// In [`WriteMode::Legacy`], and for an op `core.field_ops` does not cover
-    /// (an append-only record), `op` itself. In [`WriteMode::Patch`], a
-    /// full-state op becomes the `Patch` of the fields that differ from the
+    /// # Errors
+    /// Storage.
+    pub(crate) fn require_field_ops_at_open(&self, db: &mut Db) -> Result<bool, EngineError> {
+        let now_ms = self.clock.now_ms();
+        Ok(db.with_tx(|tx| self.require_field_ops(tx, now_ms))?)
+    }
+
+    /// The op `op` is written as. `None` when it writes nothing.
+    ///
+    /// A full-state op becomes the `Patch` of the fields that differ from the
     /// entity as this replica projects it, read inside `tx` by the reader the
     /// command read it with ([`as_patch`]), and a `Patch` without `parents`
-    /// gains the entity's heads.
+    /// gains the entity's heads. Any other op (an append-only record) is
+    /// written as it is.
     fn written_as<'a>(
         &self,
         tx: &Transaction<'_>,
         op: &'a InnerOp,
-        mode: WriteMode,
     ) -> Result<Option<Cow<'a, InnerOp>>, EngineError> {
-        if mode == WriteMode::Legacy {
+        if writes_full_state(tx)? {
             return Ok(Some(Cow::Borrowed(op)));
         }
         if let InnerOp::Patch(p) = op {
@@ -564,9 +541,9 @@ impl Engine {
     /// off the op, as the receive path reads them, so the two logs of one op
     /// agree.
     ///
-    /// The op is first rewritten for the vault's [`WriteMode`]. In
-    /// [`WriteMode::Patch`] a full-state op that changes no field writes
-    /// nothing, and [`Appended::NOTHING`] is returned.
+    /// The op is first rewritten as what is logged ([`Self::written_as`]). A
+    /// full-state op that changes no field writes nothing, and
+    /// [`Appended::NOTHING`] is returned.
     ///
     /// The fold is [`materialize_remote`] with the stamp the envelope
     /// carries, the call a peer makes when it receives the envelope.
@@ -577,16 +554,8 @@ impl Engine {
         stream: &[u8; 16],
         now_ms: u64,
     ) -> rusqlite::Result<Appended> {
-        let mode = if is_versioned_write(op) {
-            self.write_mode(tx, now_ms)?
-        } else if matches!(op, InnerOp::Patch(_)) && self.vault_requires(tx, FIELD_OPS_FEATURE)? {
-            // A `Patch` of an entity with no full-state op (preferences)
-            // names its heads in a field-ops vault, and requires nothing.
-            WriteMode::Patch
-        } else {
-            WriteMode::Legacy
-        };
-        let Some(op) = self.written_as(tx, op, mode).map_err(to_sql)? else {
+        self.require_field_ops(tx, now_ms)?;
+        let Some(op) = self.written_as(tx, op).map_err(to_sql)? else {
             return Ok(Appended::NOTHING);
         };
         let (done, lww) = self.append(tx, &op, stream, now_ms)?;
@@ -603,58 +572,26 @@ impl Engine {
     /// The group's id is drawn from the injected rng and its size is the
     /// number of members written. A receiver holds each member back until it
     /// holds them all (`engine::groups`), so no replica shows part of the
-    /// commit. In [`WriteMode::Patch`] every member is a `Patch` carrying
-    /// `group`; in [`WriteMode::Legacy`] a full-state member carries the
-    /// `op_group` mark (clarification D13). Fewer than two members are no
-    /// group, and are appended as [`Self::append_and_fold`] appends them.
+    /// commit. Fewer than two members are no group, and are appended as
+    /// [`Self::append_and_fold`] appends them.
     pub(super) fn append_and_fold_group(
         &self,
         tx: &Transaction<'_>,
         members: Vec<(InnerOp, [u8; 16])>,
         now_ms: u64,
     ) -> rusqlite::Result<Vec<Appended>> {
-        self.append_members(tx, members, now_ms, true)
-    }
-
-    /// [`Self::append_and_fold_group`] in [`WriteMode::Patch`], and each
-    /// member alone, as a build before groups wrote them, in
-    /// [`WriteMode::Legacy`]: the writes of a command that a field-ops vault
-    /// commits whole (a completion and its streak advance, a skip and its
-    /// tombstone, a re-key and its tombstones), and that a vault an older
-    /// device shares keeps writing as it always has.
-    pub(super) fn append_and_fold_together(
-        &self,
-        tx: &Transaction<'_>,
-        members: Vec<(InnerOp, [u8; 16])>,
-        now_ms: u64,
-    ) -> rusqlite::Result<Vec<Appended>> {
-        self.append_members(tx, members, now_ms, false)
-    }
-
-    fn append_members(
-        &self,
-        tx: &Transaction<'_>,
-        members: Vec<(InnerOp, [u8; 16])>,
-        now_ms: u64,
-        legacy_group: bool,
-    ) -> rusqlite::Result<Vec<Appended>> {
-        let mode = if members.iter().any(|(op, _)| is_versioned_write(op)) {
-            self.write_mode(tx, now_ms)?
-        } else {
-            WriteMode::Legacy
-        };
+        self.require_field_ops(tx, now_ms)?;
         // Each member as it is written, and where it sits in `members`. Every
         // member is rewritten before any is sealed: they are writes to
         // distinct entities, each over the heads it found.
         let mut written: Vec<(usize, InnerOp, [u8; 16])> = Vec::with_capacity(members.len());
         for (i, (op, stream)) in members.into_iter().enumerate() {
-            if let Some(op) = self.written_as(tx, &op, mode).map_err(to_sql)? {
+            if let Some(op) = self.written_as(tx, &op).map_err(to_sql)? {
                 written.push((i, op.into_owned(), stream));
             }
         }
         let mut out = vec![Appended::NOTHING; written.last().map_or(0, |(i, ..)| i + 1)];
-        let grouped = written.len() >= 2 && (mode == WriteMode::Patch || legacy_group);
-        if !grouped {
+        if written.len() < 2 {
             for (i, op, stream) in &written {
                 let (done, lww) = self.append(tx, op, stream, now_ms)?;
                 materialize_remote(tx, op, &lww, stream)?;
@@ -671,15 +608,15 @@ impl Engine {
         let mut logged = Vec::with_capacity(written.len());
         for (i, mut op, stream) in written {
             debug_assert!(!op.is_control(), "a control op has no fold");
-            // The slot is taken first: the mark names the member's own
-            // op-ref, which is not known until its `seq` is.
             let slot = self.log_slot(tx, &stream, now_ms)?;
             let at = OpRef {
                 stream,
                 device: slot.lww.device,
                 seq: slot.seq,
             };
-            mark(&mut op, group, at);
+            mark(&mut op, group);
+            #[cfg(test)]
+            super::groups::mark_full_state(&mut op, group, at);
             let done = self.seal(tx, &op, &stream, now_ms, &slot)?;
             record_local(tx, group, at, done.1.hlc, now_ms)?;
             logged.push((i, op, stream, done));
@@ -774,7 +711,7 @@ fn current(
     value.transpose().map_err(cbor_error)
 }
 
-/// The `Patch` a full-state op `op` is written as in [`WriteMode::Patch`]:
+/// The `Patch` a full-state op `op` is written as:
 /// the fields that differ from the entity as this replica holds it inside
 /// `tx`, or every field set to other than its default for a create. `None`
 /// when it changes no field.

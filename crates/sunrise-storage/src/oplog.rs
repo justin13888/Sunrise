@@ -290,10 +290,8 @@ pub const PARKED_KIND: &str = "unknown";
 
 /// Why an op is parked rather than applied (ADR-0045 §4).
 ///
-/// Two reasons park an op on first delivery today, and one more is written
-/// only by a replay. The others that ADR lists (an unknown field-op kind, a
-/// payload undecodable at a newer `doc_schema_v`) arrive with the issues that
-/// introduce what they detect.
+/// Every reason but [`Self::ReplayRefused`] parks an op on first delivery. An
+/// unknown field-op kind is recorded as [`Self::UnknownKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParkReason {
     /// The inner op's variant name is not one this build knows.
@@ -312,6 +310,11 @@ pub enum ParkReason {
     /// near the bound; a newer build's fields may, and a build with a larger
     /// bound reads the op.
     TooDeep,
+    /// The op was written at a `doc_schema_v` newer than this build's, and
+    /// this build cannot read its payload: it does not decode, or it is
+    /// refused for what it holds (ADR-0045 §4, ADR-0083 §3). A build that
+    /// knows the version reads it.
+    NewerSchema,
 }
 
 impl ParkReason {
@@ -323,6 +326,7 @@ impl ParkReason {
             Self::SchemaFpMismatch => "schema_fp_mismatch",
             Self::ReplayRefused => "replay_refused",
             Self::TooDeep => "too_deep",
+            Self::NewerSchema => "newer_schema",
         }
     }
 }
