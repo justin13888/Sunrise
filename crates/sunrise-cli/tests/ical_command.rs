@@ -261,6 +261,36 @@ fn ical_refuses_input_that_is_not_a_calendar() {
         .success());
 }
 
+/// A document past the size limit is refused for its size, from a file and from
+/// a pipe that never ends, which must not be read into memory to be told so.
+#[cfg(unix)]
+#[test]
+fn ical_import_refuses_a_document_past_the_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let big = dir.path().join("big.ics");
+    std::fs::File::create(&big)
+        .and_then(|f| f.set_len(33 * 1024 * 1024))
+        .unwrap();
+    let endless = std::fs::File::open("/dev/zero").unwrap();
+    for (path, stdin) in [
+        (big.to_str().unwrap(), std::process::Stdio::null()),
+        ("-", endless.into()),
+    ] {
+        let out = Command::new(bin())
+            .args(["ical", "import", path])
+            .env("SUNRISE_VAULT", dir.path())
+            .env("SUNRISE_KEYSTORE", keystore(dir.path()))
+            .env_remove("SUNRISE_VAULT_ROOT")
+            .env_remove("SUNRISE_SYNC_URL")
+            .stdin(stdin)
+            .output()
+            .expect("run sunrise");
+        assert!(!out.status.success(), "{path}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("32 MB"), "{path}: {err}");
+    }
+}
+
 /// The subcommand has to be discoverable, or it does not exist for a user.
 #[test]
 fn ical_is_documented_in_the_usage_block() {

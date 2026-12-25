@@ -137,7 +137,7 @@ actor CoreBridge {
     /// than leave an Undo item that would do nothing.
     func submitUndoable(_ command: CoreCommand, label: String) async throws -> UndoableOutcome {
         let outcome = try await core.submitUndoable(cmd: command, label: label)
-        if outcome.notUndoable == nil { journal.recordCommand() }
+        if outcome.recorded { journal.recordCommand() }
         return outcome
     }
 

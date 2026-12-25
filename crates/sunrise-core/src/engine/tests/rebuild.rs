@@ -268,9 +268,9 @@ fn legacy_history(e: &Engine, db: &mut Db) {
     e.apply(db, Command::CompleteTask(a)).unwrap();
     e.apply(
         db,
-        Command::DeferTask {
+        Command::DeferTaskTo {
             id: b,
-            to_ms: (NOW + DAY_MS) as u64,
+            to: at_ms(NOW + DAY_MS),
         },
     )
     .unwrap();

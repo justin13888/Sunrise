@@ -36,17 +36,11 @@ pub enum CoreCommand {
         /// Target.
         id: EntityRef,
     },
-    /// Push a task's scheduled time out and bump its deferral count.
-    DeferTask {
-        /// Target.
-        id: EntityRef,
-        /// New scheduled time (epoch ms).
-        to_ms: u64,
-    },
     /// Push a task's scheduled time out to a time of any kind, keeping that
     /// kind, and bump its deferral count. See
     /// [`sunrise_core::Command::DeferTaskTo`]: a floating "tomorrow 09:00"
-    /// stays floating. `DeferTask` is this with an instant.
+    /// stays floating. [`crate::editing::defer_time_value`] and
+    /// [`crate::editing::snooze_time_value`] give the `to` a client means.
     DeferTaskTo {
         /// Target.
         id: EntityRef,
@@ -497,7 +491,6 @@ impl CoreCommand {
                 patch: edit.into(),
             },
             Self::CompleteTask { id } => Command::CompleteTask(id),
-            Self::DeferTask { id, to_ms } => Command::DeferTask { id, to_ms },
             Self::DeferTaskTo { id, to } => Command::DeferTaskTo { id, to: to.into() },
             Self::DeleteTask { id } => Command::DeleteTask(id),
             Self::PromoteToStream { id, stream } => Command::PromoteToStream { id, stream },

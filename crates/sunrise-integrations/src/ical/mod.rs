@@ -18,6 +18,9 @@
 //!   to one instant is the classic calendar-import bug, and
 //!   [`sunrise_domain::SunriseTime`] models exactly the same four cases, so
 //!   the distinction survives all the way into the vault.
+//! * A `TZID` against the bundled IANA database, then as a Windows zone name,
+//!   then by the document's own `VTIMEZONE` — see `zones`. A name wins over
+//!   a `VTIMEZONE` that contradicts it, and the contradiction is reported.
 //! * Line unfolding (RFC 5545 §3.1) and `\\`-escapes (§3.3.11), both
 //!   directions, and CRLF or LF line endings on input.
 //!
@@ -38,9 +41,8 @@
 //! calendar is missing.
 //!
 //! Specifically unmodelled: `VTODO`, `VJOURNAL`, `VFREEBUSY`, `VALARM`,
-//! `VTIMEZONE` (a `TZID` is resolved against the bundled IANA tzdb instead of
-//! against an inline definition), `RDATE`, `ATTACH`, `ATTENDEE`,
-//! `ORGANIZER`, `CATEGORIES`, `GEO`, `URL`, and any `X-` property. A
+//! `RDATE`, `ATTACH`, `ATTENDEE`, `ORGANIZER`, `CATEGORIES`, `GEO`, `URL`,
+//! and any `X-` property. A
 //! `RECURRENCE-ID` carrying `RANGE=THISANDFUTURE` is read as an override of
 //! its one occurrence, and the range is reported.
 //!
@@ -57,17 +59,29 @@
 //! # Layout
 //!
 //! This file holds the component parser and writer. The content-line lexer
-//! (unfolding, folding, property splitting, TEXT escaping) is `lex`, and the
-//! `DTSTART` / `DTEND` value grammar is `time`.
+//! (unfolding, folding, property splitting, TEXT escaping) is `lex`, the
+//! `DTSTART` / `DTEND` value grammar is `time`, what a `TZID` names is `zones`,
+//! and `windows` is the table of Windows zone names it looks in.
 
 mod lex;
 mod time;
+mod windows;
+mod zones;
 
 use crate::IntegrationError;
 use jiff::{civil, Timestamp};
 use lex::{escape, param, push_line, split_property, unescape, unfold_lines};
 pub(crate) use time::{bare_time_value, parse_bare_time};
 use time::{read_time, write_time};
+use zones::Zones;
+
+/// The largest document [`parse`] reads, in bytes: 32 MiB, about a hundred
+/// thousand events.
+///
+/// Parsing holds several copies of the text, so a file far past any real
+/// calendar would take the memory of the process with it. A caller that reads
+/// a file or a pipe stops there too, rather than reading it whole to be told.
+pub const MAX_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
 
 /// Properties that exist to bookkeep an iCalendar object rather than to carry
 /// anything a user typed. Dropped without a notice, except that
@@ -168,8 +182,12 @@ pub enum NoticeCode {
     UnsupportedComponent,
     /// A property carrying user content that the Block schema cannot hold.
     UnmappedProperty,
-    /// A `TZID` that is not in the bundled IANA tzdb.
+    /// A `TZID` whose zone was lost: one nothing says the rules of, read as
+    /// UTC, or one only the file defines, read as the moment it gives.
     UnknownTimezone,
+    /// A `TZID` naming a zone the file's own `VTIMEZONE` contradicts, read in
+    /// the zone it names.
+    ConflictingTimezone,
     /// A value that did not parse as the type its property requires.
     BadValue,
     /// The whole item was dropped.
@@ -184,6 +202,7 @@ impl NoticeCode {
             Self::UnsupportedComponent => "unsupported_component",
             Self::UnmappedProperty => "unmapped_property",
             Self::UnknownTimezone => "unknown_timezone",
+            Self::ConflictingTimezone => "conflicting_timezone",
             Self::BadValue => "bad_value",
             Self::Skipped => "skipped",
         }
@@ -228,9 +247,18 @@ pub struct Calendar {
 ///
 /// [`IntegrationError::Decode`] when the input contains no `VCALENDAR` at all
 /// — that is a file that is not iCalendar, which is worth failing on rather
-/// than reporting as an import of zero events.
+/// than reporting as an import of zero events — and
+/// [`IntegrationError::TooLarge`] past [`MAX_DOCUMENT_BYTES`].
 pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
-    let lines = unfold_lines(input);
+    if input.len() > MAX_DOCUMENT_BYTES {
+        return Err(IntegrationError::TooLarge {
+            limit: MAX_DOCUMENT_BYTES,
+        });
+    }
+    // A byte-order mark, which some Windows exporters write, is not part of
+    // the first line.
+    let lines = unfold_lines(input.strip_prefix('\u{feff}').unwrap_or(input));
+    let mut zones = Zones::read(&lines);
     let mut out = Calendar::default();
     let mut saw_calendar = false;
     // Component names, outermost first. The stack is what distinguishes a
@@ -253,7 +281,11 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
             }
             if comp == "VEVENT" && stack.last().map(String::as_str) == Some("VCALENDAR") {
                 current = Some(ICalEvent::new(String::new()));
-            } else if !READ_COMPONENTS.contains(&comp.as_str()) && !inside_unread(&stack) {
+            } else if !READ_COMPONENTS.contains(&comp.as_str())
+                // Already read, by `Zones::read`.
+                && comp != "VTIMEZONE"
+                && !inside_unread(&stack)
+            {
                 out.notices.push(ICalNotice::new(
                     NoticeCode::UnsupportedComponent,
                     current
@@ -285,7 +317,7 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
             continue;
         }
 
-        // Inside something we do not read (VTIMEZONE, VALARM, VTODO, …). The
+        // Inside something we do not read here (VALARM, VTODO, …). The
         // component itself was already reported; its properties are not
         // reported one by one, which would bury the notice that matters.
         if inside_unread(&stack) {
@@ -297,7 +329,7 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
             continue;
         };
 
-        read_event_property(ev, &upper, params, value, &mut out.notices);
+        read_event_property(ev, &upper, params, value, &mut zones, &mut out.notices);
     }
 
     if !saw_calendar {
@@ -319,6 +351,7 @@ fn read_event_property(
     name: &str,
     params: &str,
     value: &str,
+    zones: &mut Zones,
     notices: &mut Vec<ICalNotice>,
 ) {
     let uid = || Some(ev.uid.clone()).filter(|u| !u.is_empty());
@@ -329,13 +362,13 @@ fn read_event_property(
         "LOCATION" => ev.location = Some(unescape(value)),
         "DURATION" => ev.duration = Some(value.trim().to_string()),
         "RRULE" => ev.rrule = Some(value.trim().to_string()),
-        "DTSTART" => ev.dtstart = read_time(name, params, value, uid(), notices),
-        "DTEND" => ev.dtend = read_time(name, params, value, uid(), notices),
+        "DTSTART" => ev.dtstart = read_time(name, params, value, uid(), zones, notices),
+        "DTEND" => ev.dtend = read_time(name, params, value, uid(), zones, notices),
         // A list: one line may carry several values, and a file may carry
         // several lines.
         "EXDATE" => {
             for one in value.split(',').filter(|v| !v.trim().is_empty()) {
-                if let Some(t) = read_time(name, params, one, uid(), notices) {
+                if let Some(t) = read_time(name, params, one, uid(), zones, notices) {
                     ev.exdates.push(t);
                 }
             }
@@ -351,7 +384,7 @@ fn read_event_property(
                     ),
                 ));
             }
-            ev.recurrence_id = read_time(name, params, value, uid(), notices);
+            ev.recurrence_id = read_time(name, params, value, uid(), zones, notices);
         }
         // The one `STATUS` value that says something about the event rather
         // than about its bookkeeping: an override cancelling its occurrence.
@@ -431,344 +464,4 @@ fn inside_unread(stack: &[String]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::lex::FOLD_AT;
-    use super::*;
-
-    const SAMPLE: &str = "BEGIN:VCALENDAR\r\n\
-VERSION:2.0\r\n\
-BEGIN:VEVENT\r\n\
-UID:ev1@example.com\r\n\
-SUMMARY:Coffee with Alice\r\n\
-DTSTART:20260301T140000Z\r\n\
-DTEND:20260301T150000Z\r\n\
-DESCRIPTION:Discuss the launch plan\r\n\
-END:VEVENT\r\n\
-END:VCALENDAR\r\n";
-
-    fn wrap(body: &str) -> String {
-        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{body}END:VCALENDAR\r\n")
-    }
-
-    fn one(body: &str) -> Calendar {
-        parse(&wrap(&format!(
-            "BEGIN:VEVENT\r\nUID:ev1\r\n{body}END:VEVENT\r\n"
-        )))
-        .unwrap()
-    }
-
-    #[test]
-    fn parse_one_vevent() {
-        let cal = parse(SAMPLE).unwrap();
-        assert_eq!(cal.events.len(), 1);
-        let e = &cal.events[0];
-        assert_eq!(e.uid, "ev1@example.com");
-        assert_eq!(e.summary.as_deref(), Some("Coffee with Alice"));
-        assert!(matches!(e.dtstart, Some(ICalTime::Utc(_))));
-        assert!(matches!(e.dtend, Some(ICalTime::Utc(_))));
-    }
-
-    #[test]
-    fn a_document_with_no_vcalendar_is_refused() {
-        assert!(parse("hello, world\r\n").is_err());
-    }
-
-    /// The whole reason [`ICalTime`] exists: four spellings, four meanings.
-    #[test]
-    fn the_four_time_kinds_survive_parsing() {
-        let cal = one("DTSTART;TZID=America/New_York:20260301T090000\r\n\
-DTEND:20260301T150000Z\r\n");
-        assert_eq!(
-            cal.events[0].dtstart,
-            Some(ICalTime::Zoned {
-                civil: civil::date(2026, 3, 1).at(9, 0, 0, 0),
-                tz: "America/New_York".into(),
-            })
-        );
-
-        let floating = one("DTSTART:20260301T090000\r\n");
-        assert_eq!(
-            floating.events[0].dtstart,
-            Some(ICalTime::Floating(civil::date(2026, 3, 1).at(9, 0, 0, 0)))
-        );
-
-        let all_day = one("DTSTART;VALUE=DATE:20260301\r\n");
-        assert_eq!(
-            all_day.events[0].dtstart,
-            Some(ICalTime::Date(civil::date(2026, 3, 1)))
-        );
-    }
-
-    /// A bare 8-digit value is a DATE whether or not `VALUE=DATE` says so;
-    /// Outlook omits the parameter.
-    #[test]
-    fn an_eight_digit_value_reads_as_a_date() {
-        let cal = one("DTSTART:20260301\r\n");
-        assert_eq!(
-            cal.events[0].dtstart,
-            Some(ICalTime::Date(civil::date(2026, 3, 1)))
-        );
-    }
-
-    /// Issue #190, found by the `ical` fuzz target. `jiff`'s `%Y` accepts a
-    /// signed year of fewer than four digits and its `%m` then skips the
-    /// whitespace in front of it, so `-202 0302T100000` used to parse as the
-    /// year −202 — a year `write` renders as `-2020302T100000`, which reads
-    /// back as year −2020 and month 30 and is therefore dropped. That is
-    /// `write(parse(write(x))) != write(x)`, the property the fuzz target
-    /// asserts. RFC 5545 §3.3.4 has four digits and no sign, so the value is
-    /// not iCalendar and is refused.
-    #[test]
-    fn a_year_outside_the_four_digits_rfc_5545_allows_is_refused() {
-        let cal = one("DTSTART:-202 0302T100000\r\n");
-        assert_eq!(cal.events[0].dtstart, None);
-        assert_eq!(cal.notices.len(), 1);
-        assert_eq!(cal.notices[0].code, NoticeCode::BadValue);
-
-        // The four-digit negative year the same input class also reaches.
-        let signed = one("DTSTART:-20260301T100000\r\n");
-        assert_eq!(signed.events[0].dtstart, None);
-        assert_eq!(signed.notices[0].code, NoticeCode::BadValue);
-    }
-
-    /// The fuzz target's property, stated as a test over the input that broke
-    /// it: one `parse` may normalise, the `write` after it may not move again.
-    #[test]
-    fn writing_is_a_fixed_point_over_parsing() {
-        let doc = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:ev1\r\n\
-DTSTART:-202 0302T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let rendered = write(&parse(doc).unwrap().events);
-        let reparsed = parse(&rendered).unwrap();
-        assert_eq!(rendered, write(&reparsed.events));
-        assert!(reparsed.notices.is_empty(), "{:?}", reparsed.notices);
-    }
-
-    /// Whitespace and separators inside a value are the parser's own business,
-    /// not `strptime`'s: every one of these reads as a date under `jiff`'s
-    /// looser directives and none of them is an iCalendar value.
-    #[test]
-    fn a_time_value_must_match_the_grammar_exactly() {
-        for bad in [
-            "+20260301T100000",
-            "2026 0301T100000",
-            "20260301T10 0000",
-            "20260301T100000ZZ",
-            "20260301T1000",
-            "2026030T100000",
-        ] {
-            let cal = one(&format!("DTSTART:{bad}\r\n"));
-            assert_eq!(cal.events[0].dtstart, None, "{bad} should not parse");
-            assert_eq!(cal.notices[0].code, NoticeCode::BadValue, "{bad}");
-        }
-        for bad in ["-2020302", "2026 301", "202603011"] {
-            let cal = one(&format!("DTSTART;VALUE=DATE:{bad}\r\n"));
-            assert_eq!(cal.events[0].dtstart, None, "{bad} should not parse");
-            assert_eq!(cal.notices[0].code, NoticeCode::BadValue, "{bad}");
-        }
-    }
-
-    #[test]
-    fn an_unknown_tzid_falls_back_to_utc_and_says_so() {
-        let cal = one("DTSTART;TZID=Mars/Olympus:20260301T090000\r\n");
-        assert!(matches!(cal.events[0].dtstart, Some(ICalTime::Utc(_))));
-        assert_eq!(cal.notices.len(), 1);
-        assert_eq!(cal.notices[0].code, NoticeCode::UnknownTimezone);
-        assert!(cal.notices[0].detail.contains("Mars/Olympus"));
-    }
-
-    #[test]
-    fn unmodelled_components_are_reported_not_dropped_in_silence() {
-        let cal = parse(&wrap(
-            "BEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Buy milk\r\nEND:VTODO\r\n\
-BEGIN:VEVENT\r\nUID:ev1\r\nDTSTART:20260301T090000Z\r\n\
-BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\n",
-        ))
-        .unwrap();
-        // The event around the alarm still parses.
-        assert_eq!(cal.events.len(), 1);
-        assert_eq!(cal.events[0].uid, "ev1");
-        let reported: Vec<&str> = cal
-            .notices
-            .iter()
-            .filter(|n| n.code == NoticeCode::UnsupportedComponent)
-            .map(|n| n.detail.as_str())
-            .collect();
-        assert_eq!(reported.len(), 2, "{reported:?}");
-        assert!(reported.iter().any(|d| d.starts_with("VTODO")));
-        assert!(reported.iter().any(|d| d.starts_with("VALARM")));
-    }
-
-    /// A VTIMEZONE's own DTSTART must not be mistaken for the event's.
-    #[test]
-    fn properties_inside_an_unread_component_are_not_harvested() {
-        let cal = parse(&wrap(
-            "BEGIN:VTIMEZONE\r\nTZID=X\r\nBEGIN:DAYLIGHT\r\nDTSTART:19700308T020000\r\n\
-END:DAYLIGHT\r\nEND:VTIMEZONE\r\n\
-BEGIN:VEVENT\r\nUID:ev1\r\nDTSTART:20260301T090000Z\r\nEND:VEVENT\r\n",
-        ))
-        .unwrap();
-        assert_eq!(cal.events.len(), 1);
-        assert!(matches!(cal.events[0].dtstart, Some(ICalTime::Utc(_))));
-    }
-
-    #[test]
-    fn user_content_we_cannot_hold_is_reported() {
-        let cal = one("ATTACH:https://example.com/agenda.pdf\r\nCATEGORIES:work\r\n");
-        let unmapped: Vec<&str> = cal
-            .notices
-            .iter()
-            .filter(|n| n.code == NoticeCode::UnmappedProperty)
-            .map(|n| n.detail.as_str())
-            .collect();
-        assert_eq!(unmapped.len(), 2, "{unmapped:?}");
-        assert!(unmapped.iter().any(|d| d.starts_with("ATTACH")));
-        assert!(unmapped.iter().any(|d| d.starts_with("CATEGORIES")));
-    }
-
-    #[test]
-    fn bookkeeping_properties_are_dropped_without_noise() {
-        let cal = one("DTSTAMP:20260228T090000Z\r\nSEQUENCE:3\r\nTRANSP:OPAQUE\r\n");
-        assert!(cal.notices.is_empty(), "{:?}", cal.notices);
-    }
-
-    #[test]
-    fn an_event_with_no_uid_is_skipped_and_reported() {
-        let cal = parse(&wrap("BEGIN:VEVENT\r\nSUMMARY:Anonymous\r\nEND:VEVENT\r\n")).unwrap();
-        assert!(cal.events.is_empty());
-        assert_eq!(cal.notices[0].code, NoticeCode::Skipped);
-    }
-
-    #[test]
-    fn round_trip() {
-        let cal = parse(SAMPLE).unwrap();
-        let written = write(&cal.events);
-        let again = parse(&written).unwrap();
-        assert_eq!(cal.events, again.events);
-    }
-
-    /// The kinds have to survive the write too, or an export would flatten
-    /// what the import took care to keep.
-    #[test]
-    fn every_time_kind_round_trips_through_write() {
-        let events = vec![ICalEvent {
-            dtstart: Some(ICalTime::Zoned {
-                civil: civil::date(2026, 3, 1).at(9, 0, 0, 0),
-                tz: "America/New_York".into(),
-            }),
-            dtend: Some(ICalTime::Date(civil::date(2026, 3, 2))),
-            ..ICalEvent::new("ev1")
-        }];
-        let back = parse(&write(&events)).unwrap();
-        assert_eq!(back.events, events);
-
-        let floating = vec![ICalEvent {
-            dtstart: Some(ICalTime::Floating(civil::date(2026, 3, 1).at(9, 0, 0, 0))),
-            dtend: Some(ICalTime::Utc(Timestamp::UNIX_EPOCH)),
-            ..ICalEvent::new("ev2")
-        }];
-        assert_eq!(parse(&write(&floating)).unwrap().events, floating);
-    }
-
-    /// Every value of every `EXDATE` line, each in its own time form, and a
-    /// `RECURRENCE-ID` like a `DTSTART`.
-    #[test]
-    fn exdates_and_a_recurrence_id_are_read() {
-        let cal = one("RRULE:FREQ=DAILY\r\n\
-EXDATE;TZID=Europe/Berlin:20260302T090000,20260303T090000\r\n\
-EXDATE:20260304T080000Z\r\n\
-RECURRENCE-ID;VALUE=DATE:20260305\r\n");
-        assert!(cal.notices.is_empty(), "{:?}", cal.notices);
-        let berlin = |d: i8| ICalTime::Zoned {
-            civil: civil::date(2026, 3, d).at(9, 0, 0, 0),
-            tz: "Europe/Berlin".into(),
-        };
-        let ev = &cal.events[0];
-        assert_eq!(ev.exdates.len(), 3);
-        assert_eq!(ev.exdates[..2], [berlin(2), berlin(3)]);
-        assert!(matches!(ev.exdates[2], ICalTime::Utc(_)));
-        assert_eq!(
-            ev.recurrence_id,
-            Some(ICalTime::Date(civil::date(2026, 3, 5)))
-        );
-
-        // And back, unchanged.
-        assert_eq!(parse(&write(&cal.events)).unwrap().events, cal.events);
-    }
-
-    #[test]
-    fn a_recurrence_id_range_is_reported() {
-        let cal = one("RECURRENCE-ID;RANGE=THISANDFUTURE:20260305T090000Z\r\n");
-        assert!(cal.events[0].recurrence_id.is_some());
-        assert_eq!(cal.notices.len(), 1);
-        assert!(cal.notices[0].detail.contains("RANGE"), "{:?}", cal.notices);
-    }
-
-    #[test]
-    fn a_bad_exdate_value_is_reported_and_the_rest_kept() {
-        let cal = one("EXDATE:20260302T090000Z,nonsense\r\n");
-        assert_eq!(cal.events[0].exdates.len(), 1);
-        assert_eq!(cal.notices[0].code, NoticeCode::BadValue);
-    }
-
-    #[test]
-    fn handles_line_continuation() {
-        let cal = one("SUMMARY:long\r\n  text continued\r\n");
-        assert_eq!(
-            cal.events[0].summary.as_deref(),
-            Some("long text continued")
-        );
-    }
-
-    #[test]
-    fn long_lines_are_folded_and_unfold_back() {
-        let long = "x".repeat(300);
-        let events = vec![ICalEvent {
-            summary: Some(long.clone()),
-            ..ICalEvent::new("ev1")
-        }];
-        let doc = write(&events);
-        assert!(
-            doc.lines().all(|l| l.trim_end().len() <= FOLD_AT),
-            "every written line must respect the 75-octet limit"
-        );
-        assert_eq!(
-            parse(&doc).unwrap().events[0].summary.as_deref(),
-            Some(&long[..])
-        );
-    }
-
-    /// Folding counts octets, and must never cut a character in half.
-    #[test]
-    fn folding_never_splits_a_multibyte_character() {
-        let long = "é".repeat(200);
-        let events = vec![ICalEvent {
-            summary: Some(long.clone()),
-            ..ICalEvent::new("ev1")
-        }];
-        let doc = write(&events);
-        assert!(doc.lines().all(|l| l.trim_end().len() <= FOLD_AT));
-        assert_eq!(
-            parse(&doc).unwrap().events[0].summary.as_deref(),
-            Some(&long[..])
-        );
-    }
-
-    #[test]
-    fn escaping_round_trips_every_special_character() {
-        let text = "Hello, world; a\\b\nsecond line";
-        let events = vec![ICalEvent {
-            summary: Some(text.to_string()),
-            description: Some(text.to_string()),
-            ..ICalEvent::new("ev1")
-        }];
-        let back = parse(&write(&events)).unwrap();
-        assert_eq!(back.events[0].summary.as_deref(), Some(text));
-        assert_eq!(back.events[0].description.as_deref(), Some(text));
-    }
-
-    #[test]
-    fn lf_only_input_parses() {
-        let lf = SAMPLE.replace("\r\n", "\n");
-        assert_eq!(parse(&lf).unwrap().events.len(), 1);
-    }
-}
+mod tests;

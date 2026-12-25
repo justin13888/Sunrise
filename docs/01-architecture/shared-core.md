@@ -151,7 +151,7 @@ pub enum Command {
     CreateTask(TaskDraft),
     UpdateTask { id: TaskId, patch: TaskPatch },
     CompleteTask(TaskId),
-    DeferTask { id: TaskId, to: ScheduledAt },
+    DeferTaskTo { id: TaskId, to: SunriseTime },
     DeleteTask(TaskId),
     CreateStream(StreamDraft),
     // … (one variant per user-visible action)

@@ -326,6 +326,21 @@ pub struct TaskPatch {
     /// the Keep replaced.
     #[serde(default)]
     pub late_acknowledged_at: Option<Option<Timestamp>>,
+    /// Put back when a task was finished, or (`Some(None)`) that it was not.
+    ///
+    /// Not how a task is completed: a move to `done` stamps the core's clock,
+    /// and `Command::Triage` with `AlreadyDone` takes a time and checks it.
+    /// This is what an undo writes beside `state`, the value the undone
+    /// command replaced, so a completion comes back as it was and is not
+    /// counted for a routine's streak a second time.
+    #[serde(default)]
+    pub completed_at: Option<Option<SunriseTime>>,
+    /// Put back a drop's reason, or (`Some(None)`) none.
+    ///
+    /// Not how a task is dropped: `Command::Triage` with `Drop` takes the
+    /// reason. This is what an undo writes beside `state`.
+    #[serde(default)]
+    pub cancel_reason: Option<Option<String>>,
 }
 
 impl TaskDraft {
@@ -542,6 +557,9 @@ impl TaskPatch {
         }
         if let Some(Some(k)) = &self.sort_order {
             crate::sort_order::validate_as(k, crate::task_order::FIELD)?;
+        }
+        if let Some(reason) = &self.cancel_reason {
+            let _ = crate::cancel_reason(reason.as_deref())?;
         }
         Ok(())
     }

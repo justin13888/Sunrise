@@ -143,25 +143,24 @@ final class MorningSummaryModel {
         return parts.joined(separator: " · ")
     }
 
-    func complete(_ task: TaskItem) async {
-        await run(.completeTask(id: task.id))
-    }
+    func complete(_ task: TaskItem) async { await write(.complete, to: [task]) }
 
     func snooze(_ task: TaskItem, _ span: SnoozeSpan) async {
-        await run(.deferTask(id: task.id, toMs: await DailyBrief.snoozeTarget(span, bridge: bridge)))
+        await write(.snooze(span: span), to: [task])
     }
 
     func apply(_ edit: TaskEdit, to task: TaskItem) async {
-        await run(.updateTask(id: task.id, edit: edit))
+        await write(.edit(edit: edit), to: [task])
     }
 
     func delete(_ task: TaskItem) async {
-        await run(.deleteTask(id: task.id))
+        await write(.delete, to: [task])
     }
 
-    private func run(_ command: CoreCommand) async {
+    /// As ``TaskListModel`` writes a row's action: whole, and one undo step.
+    private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
         do {
-            _ = try await bridge.submit(command)
+            try await bridge.change(tasks, by: change, timeZone: TimeZone.current.identifier)
             await refresh()
         } catch {
             errorMessage = error.localizedDescription
@@ -267,13 +266,11 @@ final class EndOfDayPlanModel {
         return parts.joined(separator: " · ")
     }
 
-    func complete(_ task: TaskItem) async {
-        await run(.completeTask(id: task.id))
-    }
+    func complete(_ task: TaskItem) async { await write(.complete, to: [task]) }
 
     /// Move a task out by a civil span. The evening's whole verb.
     func snooze(_ task: TaskItem, _ span: SnoozeSpan) async {
-        await run(.deferTask(id: task.id, toMs: await DailyBrief.snoozeTarget(span, bridge: bridge)))
+        await write(.snooze(span: span), to: [task])
     }
 
     /// Push everything still open today to tomorrow, in one pass.
@@ -282,29 +279,21 @@ final class EndOfDayPlanModel {
     /// did not happen is the friction that makes people stop planning at all.
     func moveEverythingToTomorrow() async {
         guard let open = plan?.stillOpen, !open.isEmpty else { return }
-        let target = await DailyBrief.snoozeTarget(.tomorrow, bridge: bridge)
-        do {
-            for task in open {
-                _ = try await bridge.submit(.deferTask(id: task.id, toMs: target))
-            }
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        await refresh()
+        await write(.snooze(span: .tomorrow), to: open)
     }
 
     func apply(_ edit: TaskEdit, to task: TaskItem) async {
-        await run(.updateTask(id: task.id, edit: edit))
+        await write(.edit(edit: edit), to: [task])
     }
 
     func delete(_ task: TaskItem) async {
-        await run(.deleteTask(id: task.id))
+        await write(.delete, to: [task])
     }
 
-    private func run(_ command: CoreCommand) async {
+    /// As ``TaskListModel`` writes a row's action: whole, and one undo step.
+    private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
         do {
-            _ = try await bridge.submit(command)
+            try await bridge.change(tasks, by: change, timeZone: TimeZone.current.identifier)
             await refresh()
         } catch {
             errorMessage = error.localizedDescription
@@ -331,17 +320,6 @@ extension SnoozeSpan {
 
 /// What the two briefs share.
 enum DailyBrief {
-    /// When a snooze lands, from the seam.
-    ///
-    /// The same call the notification buttons make, so "Tomorrow" means the
-    /// same instant whether it was pressed on a banner or in the evening view
-    /// — including on the two nights a year when it is not 24 hours away.
-    static func snoozeTarget(_ span: SnoozeSpan, bridge: CoreBridge) async -> UInt64 {
-        let now = await bridge.nowMs()
-        let target = snoozeTargetMs(fromMs: now, span: span, tz: TimeZone.current.identifier)
-        return target <= 0 ? now : UInt64(target)
-    }
-
     /// The tasks whose `hard` place requirement is known not to be met here.
     ///
     /// The one read behind every "not actionable here" chip: the briefs and

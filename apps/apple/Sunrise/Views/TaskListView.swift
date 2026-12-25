@@ -18,6 +18,15 @@ struct TaskListView: View {
             // for the same reason — see ``TaskListKind/acceptsCapture``.
             if model.kind.acceptsCapture {
                 CaptureBar(model: capture, focus: focus) { draft in await model.create(draft) }
+                if let note = model.captureNote {
+                    Label(note, systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
+                        .accessibilityIdentifier("capture.note")
+                }
             }
             if model.kind.isUpcoming {
                 UpcomingHeader(model: model)
@@ -440,39 +449,6 @@ struct TaskRows: View {
     /// renders it, so it cannot claim a key the list does not answer.
     private func labelled(_ title: String, _ action: AppAction) -> String {
         Keymap.menuTitle(title, for: action)
-    }
-}
-
-/// `S`: give the selection a time.
-struct ScheduleSheet: View {
-    let count: Int
-    let commit: (Date) async -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var date = Date()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(count == 1 ? L10n.Tasks.schedule : L10n.Tasks.scheduleMany(count: count))
-                .font(.headline)
-            DatePicker(L10n.Tasks.when, selection: $date)
-                .datePickerStyle(.graphical)
-                .labelsHidden()
-            HStack {
-                Spacer()
-                Button(L10n.Action.cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(L10n.Tasks.schedule) {
-                    Task {
-                        await commit(date)
-                        dismiss()
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(16)
-        .frame(width: 380)
     }
 }
 

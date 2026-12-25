@@ -8,6 +8,15 @@ import Foundation
 extension CoreBridge {
     // MARK: - Undo
 
+    /// Make one change to every task in `tasks`, all of them or none, as one
+    /// step on the undo stack. A change they all have already is no step.
+    func change(_ tasks: [TaskItem], by change: TaskChange, timeZone: String) async throws {
+        guard !tasks.isEmpty else { return }
+        let label = change.undoLabel(for: tasks)
+        let outcome = try await core.changeTasks(change: change, tasks: tasks, tz: timeZone, label: label)
+        if outcome.recorded { journal.recordCommand() }
+    }
+
     /// Reverse the most recent recorded step, whichever stack holds it: a
     /// planner commit through `plan_undo`, anything else through the
     /// command stack. `nil` when there is nothing.
