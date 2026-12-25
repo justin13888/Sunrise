@@ -29,11 +29,12 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 use sunrise_core::{
-    BoxTransport, Command, Core, CoreConfig, CoreError, EngineError, Query, QueryResult, Rng,
-    SyncConfig, SystemClock, SystemRng, TransportFactory, Unlock,
+    BoxTransport, Command, CompactionPolicy, Core, CoreConfig, CoreError, EngineError, Query,
+    QueryResult, Rng, SyncConfig, SystemClock, SystemRng, TransportFactory, Unlock,
+    FIELD_OPS_FEATURE,
 };
 use sunrise_crypto::keys::VaultRootKey;
-use sunrise_domain::{TaskDraft, TaskPatch};
+use sunrise_domain::{TaskDraft, TaskPatch, INBOX_STREAM_BYTES};
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_sync::SseTransport;
 use tracing::field::{Field, Visit};
@@ -114,7 +115,7 @@ fn priority(req: &Value) -> Option<u8> {
 }
 
 fn factory(url: String) -> TransportFactory {
-    Arc::new(move || {
+    Arc::new(move |_| {
         let url = url.clone();
         Box::pin(async move {
             let t = SseTransport::connect(&url);
@@ -161,6 +162,18 @@ impl Driver {
                 "baseline": option_env!("SUNRISE_BASELINE_REF").unwrap_or("unknown"),
             })),
             "init" => self.init(req).await,
+            "open" => {
+                if self.core.is_some() {
+                    return Err("already initialised".to_owned());
+                }
+                let unlock = Unlock::DevicePaired {
+                    root: VaultRootKey::from_bytes(bytes32(str_field(req, "root")?)?),
+                    paired: None,
+                };
+                self.open_synced(str_field(req, "dir")?, str_field(req, "relay")?, unlock)
+                    .await?;
+                Ok(json!({}))
+            }
             "create_task" => {
                 let stream = match req.get("stream").and_then(Value::as_str) {
                     Some(s) => {
@@ -228,6 +241,31 @@ impl Driver {
                 Ok(other) => Err(format!("expected Devices, got {other:?}")),
                 Err(e) => Err(e.to_string()),
             },
+            "lacking_field_ops" => {
+                let lacking = self
+                    .core()?
+                    .devices_lacking_feature(FIELD_OPS_FEATURE)
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "devices": lacking.iter().map(hex::encode).collect::<Vec<_>>() }))
+            }
+            // Fold everything this vault holds, as its streams' compactor: no
+            // other device is recent enough to be waited for. The sync driver
+            // publishes the record on its next tick; `blob_id` is where.
+            "compact" => {
+                let core = self.core()?;
+                core.set_compaction_policy(CompactionPolicy {
+                    retention_ms: 0,
+                    known_device_window_ms: 1,
+                    snapshot_every_ms: 0,
+                });
+                core.compact_op_log().map_err(|e| e.to_string())?;
+                let record = core
+                    .stream_snapshot(INBOX_STREAM_BYTES)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| "compaction wrote no Inbox record".to_owned())?;
+                let hash = sunrise_crypto::ciphertext_hash(std::iter::once(record.as_slice()));
+                Ok(json!({ "blob_id": hex::encode(&hash[..16]) }))
+            }
             "status" => match self.core()?.query(Query::SyncStatus).await {
                 Ok(QueryResult::SyncStatus(s)) => Ok(json!({
                     "state": format!("{:?}", s.state),
@@ -254,13 +292,30 @@ impl Driver {
         }
     }
 
+    /// Open the vault in `dir` and sync it with `relay`. Returns its device id.
+    async fn open_synced(
+        &mut self,
+        dir: &str,
+        relay: &str,
+        unlock: Unlock,
+    ) -> Result<[u8; 16], String> {
+        let core = Core::open(config(PathBuf::from(dir), Some(relay)), unlock)
+            .await
+            .map_err(|e| format!("open {dir}: {e}"))?;
+        let core = Arc::new(core);
+        core.start_sync(factory(relay.to_owned()))
+            .map_err(|e| e.to_string())?;
+        let id = core.device_id();
+        self.core = Some(core);
+        Ok(id)
+    }
+
     async fn init(&mut self, req: &Value) -> Result<Value, String> {
         if self.core.is_some() {
             return Err("already initialised".to_owned());
         }
         let root = bytes32(str_field(req, "root")?)?;
         let relay = str_field(req, "relay")?;
-        let dir_a = PathBuf::from(str_field(req, "dir_a")?);
         let dir_b = PathBuf::from(str_field(req, "dir_b")?);
 
         let b = Core::open(
@@ -285,20 +340,13 @@ impl Driver {
         let account_root = payload.vault_root;
         b.close().await.map_err(|e| format!("close B: {e}"))?;
 
-        let a = Core::open(
-            config(dir_a, Some(relay)),
-            Unlock::DevicePaired {
-                root: VaultRootKey::from_bytes(payload.vault_root),
-                paired: Some(Box::new(payload)),
-            },
-        )
-        .await
-        .map_err(|e| format!("open A: {e}"))?;
-        let a = Arc::new(a);
-        a.start_sync(factory(relay.to_owned()))
-            .map_err(|e| e.to_string())?;
-        let device_a = a.device_id();
-        self.core = Some(a);
+        let unlock = Unlock::DevicePaired {
+            root: VaultRootKey::from_bytes(payload.vault_root),
+            paired: Some(Box::new(payload)),
+        };
+        let device_a = self
+            .open_synced(str_field(req, "dir_a")?, relay, unlock)
+            .await?;
         Ok(json!({
             "device_a": hex::encode(device_a),
             "device_b": hex::encode(device_b),

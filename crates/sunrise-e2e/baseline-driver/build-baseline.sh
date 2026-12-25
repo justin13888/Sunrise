@@ -7,7 +7,7 @@
 # Prints the absolute path of the built binary on its last line of stdout, so
 # a caller can run
 #
-#     SUNRISE_BASELINE_DRIVER=$(crates/sunrise-e2e/baseline-driver/build-baseline.sh d9566ade | tail -n1) \
+#     SUNRISE_BASELINE_DRIVER=$(crates/sunrise-e2e/baseline-driver/build-baseline.sh core-v0.2.0 | tail -n1) \
 #       cargo test -p sunrise-e2e --test cross_version_convergence -- --ignored
 #
 # What it does, and why each step is that step (ADR-0057):

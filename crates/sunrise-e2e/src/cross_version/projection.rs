@@ -49,7 +49,7 @@ impl FutureWrite {
             Self::Field => Some(Field::Note),
             Self::EnumValue => Some(Field::State),
             Self::NestedKind => Some(Field::DueKind),
-            Self::OpKind => None,
+            Self::OpKind | Self::Unreadable => None,
         }
     }
 }

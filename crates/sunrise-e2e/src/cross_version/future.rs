@@ -1,17 +1,13 @@
 //! A writer from a build newer than any in the run.
 //!
 //! The property needs ops carrying kinds, fields and enum values that only a
-//! newer build has. `HEAD` has none of those relative to the ADR-0042 floor
-//! (the floor is at `DOC_SCHEMA_V` 6; `HEAD`'s 7 is the first fingerprinted
-//! version and adds no field, enum value or op kind), and none relative to
-//! itself, so the harness
-//! supplies them: it
-//! takes a real device of the account (paired by `HEAD`, holding a real cert
+//! newer build has. `HEAD` has none of those relative to itself, and none
+//! relative to `core-v0.2.0` that a task carries, so the harness supplies them:
+//! it takes a real device of the account (paired by `HEAD`, holding a real cert
 //! and the Stream's key), and seals ops that device's build could not have
-//! written, the way the next build will write them. Each is built from a
-//! `HEAD` `Task` — so it is exactly the shape `HEAD` itself writes — and then
-//! given the one thing a newer build would add.
-//!
+//! written, the way the next build will write them. Each is built from a `HEAD`
+//! `Task` — so it is exactly the shape `HEAD` itself writes — and then given
+//! the one thing a newer build would add.
 //! The ops never touch the relay. The harness hands each one to every replica
 //! with `apply_remote`, in an order the scenario chooses, which is what lets a
 //! property put a newer op on either side of a concurrent older-build write.
@@ -37,7 +33,7 @@ pub const FUTURE_TIME_KIND: &str = "x326_lunar";
 /// The op kind a newer build writes.
 pub const FUTURE_OP_KIND: &str = "X326Annotate";
 
-/// The four shapes of newer-build write the harness generates. Each names the
+/// The five shapes of newer-build write the harness generates. Each names the
 /// rule in `docs/02-domain/schema-versioning.md` §Compatibility rules it
 /// exercises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -51,11 +47,20 @@ pub enum FutureWrite {
     NestedKind,
     /// An op kind the reader does not know (parking).
     OpKind,
+    /// An op of a newer schema whose payload the reader cannot decode, which
+    /// is parked as well (ADR-0083 §3).
+    Unreadable,
 }
 
 impl FutureWrite {
     /// Every shape, for strategies and for documentation tables.
-    pub const ALL: [Self; 4] = [Self::Field, Self::EnumValue, Self::NestedKind, Self::OpKind];
+    pub const ALL: [Self; 5] = [
+        Self::Field,
+        Self::EnumValue,
+        Self::NestedKind,
+        Self::OpKind,
+        Self::Unreadable,
+    ];
 }
 
 /// Seals newer-build ops as one certified device of the account.
@@ -140,6 +145,10 @@ impl FutureWriter {
                 });
                 update(&t)
             }
+            FutureWrite::Unreadable => encode(&Value::Map(vec![(
+                Value::Text("TaskUpdate".to_owned()),
+                Value::Text(format!("a task is not a map {n}")),
+            )])),
             FutureWrite::OpKind => {
                 let body = Value::Map(vec![
                     (
@@ -156,6 +165,14 @@ impl FutureWriter {
                     body,
                 )]))
             }
+        };
+        let (doc_schema_v, schema_fp) = match write {
+            // This build has no registry entry for the version after its own.
+            FutureWrite::Unreadable => (u32::from(DOC_SCHEMA_V) + 1, Some([0x26; 8])),
+            _ => (
+                u32::from(DOC_SCHEMA_V),
+                doc_schema_fp_prefix(u32::from(DOC_SCHEMA_V)),
+            ),
         };
         let mut nonce = [0u8; 24];
         self.rng.fill_bytes(&mut nonce);
@@ -176,8 +193,8 @@ impl FutureWriter {
             nonce,
             payload: inner,
             sig: [0u8; 64],
-            doc_schema_v: u32::from(DOC_SCHEMA_V),
-            schema_fp: doc_schema_fp_prefix(u32::from(DOC_SCHEMA_V)),
+            doc_schema_v,
+            schema_fp,
             prev_hash: None,
             heads: Vec::new(),
             unknown: BTreeMap::new(),
@@ -202,7 +219,7 @@ impl FutureWriter {
 /// after everything that settle saw. It must also order before every write
 /// the scenario issues after it, or which of the two wins is decided by how
 /// many milliseconds the steps between them took, which no seed fixes
-/// (#1327). Every shape but `OpKind` is a whole `Task`, so a concurrent
+/// (#1327). Every shape a reader can decode but `OpKind` is a whole `Task`, so a concurrent
 /// rename on the side still owed the op would race the title it carries. The
 /// harness waits out the stamp before the next step (`Run::future`), which
 /// makes every later write, on either side and with or without the op, order
