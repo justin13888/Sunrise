@@ -755,6 +755,32 @@ jobs:
           command: check
           arguments: --all-features
           rust-version: stable
+      # The two lockfiles outside the root workspace, which the step above never
+      # reads: `fuzz/Cargo.lock` kept a zstd with four advisories after the root
+      # one moved off it (#1522). Advisories only, because neither ships:
+      # `libfuzzer-sys`'s licence fails the root policy and is linked into
+      # nothing released. Both read the root `deny.toml`, so an advisory is
+      # ignored in one place or nowhere. `!cancelled()` so one lockfile's
+      # advisory does not hide another's. `mise run rust-deny` runs the same
+      # three commands; keep the two together.
+      - name: Check fuzz/Cargo.lock for advisories
+        if: ${{ !cancelled() }}
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
+        with:
+          manifest-path: fuzz/Cargo.toml
+          command: check
+          arguments: --all-features --config deny.toml
+          command-arguments: advisories
+          rust-version: stable
+      - name: Check tools/uniffi-bindgen/Cargo.lock for advisories
+        if: ${{ !cancelled() }}
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
+        with:
+          manifest-path: tools/uniffi-bindgen/Cargo.toml
+          command: check
+          arguments: --all-features --config deny.toml
+          command-arguments: advisories
+          rust-version: stable
 
   # The web core (ADR-0055): `sunrise-core` built and linted for
   # `wasm32-unknown-unknown`. The `rust` job compiles for the host only, and

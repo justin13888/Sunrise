@@ -33,9 +33,9 @@ path = "."
 [[rust.scope]]
 path = "fuzz"
 
-# The fuzz workspace has no cargo-deny configuration of its own and ci.yml's
-# cargo-deny job never reads it (libfuzzer-sys's license fails the root
-# policy). Baselined so only a new finding there blocks.
+# The fuzz workspace has no cargo-deny configuration of its own, and ci.yml's
+# cargo-deny job reads it for advisories only (libfuzzer-sys's license fails the
+# root policy). Baselined so only a new finding there blocks.
 [baseline]
 "rust.deny@fuzz" = true
 
