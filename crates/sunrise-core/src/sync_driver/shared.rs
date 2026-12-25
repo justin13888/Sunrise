@@ -35,6 +35,9 @@ struct SharedState {
     needs_update: Vec<StreamNeedsUpdate>,
     /// Whether `Degraded` stands for a gap that is not one of those.
     other_gaps: bool,
+    /// Whether the relay reported a gap without naming its stream. Nothing
+    /// can recover that one, so [`Self::other_gaps`] stays set with it.
+    unnamed_gap: bool,
 }
 
 /// A session's catch-up, counted in ops (#459).
@@ -85,6 +88,7 @@ impl SyncShared {
                 collisions_reported: HashSet::new(),
                 needs_update: Vec::new(),
                 other_gaps: false,
+                unnamed_gap: false,
             }),
             sync_tx,
             submit: Notify::new(),
@@ -169,10 +173,10 @@ impl SyncShared {
             .any(|n| n.stream_id == *stream && n.granter_identity_id.is_none())
     }
 
-    /// Every gap still open is one an update fills.
+    /// Every gap still open on a named stream is one an update fills.
     pub(crate) fn clear_other_gaps(&self) {
         let mut s = self.inner.lock();
-        if !s.other_gaps {
+        if !s.other_gaps || s.unnamed_gap {
             return;
         }
         s.other_gaps = false;
@@ -219,6 +223,7 @@ impl SyncShared {
         s.state = new;
         if new != SyncState::Degraded {
             s.other_gaps = false;
+            s.unnamed_gap = false;
         }
         let snap = Self::status_of(&s);
         drop(s);
@@ -244,6 +249,12 @@ impl SyncShared {
         let snap = Self::status_of(&s);
         drop(s);
         let _ = self.sync_tx.send(snap);
+    }
+
+    /// [`Self::mark_degraded`], for a gap whose stream the relay did not name.
+    pub(crate) fn mark_unnamed_gap(&self) {
+        self.inner.lock().unnamed_gap = true;
+        self.mark_degraded();
     }
 
     pub(crate) fn set_pending(&self, n: u64) {

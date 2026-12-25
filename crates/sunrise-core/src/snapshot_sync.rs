@@ -409,26 +409,32 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
                 }
             }
             Recovery::NeedsUpdate => {
+                recovery.deferred.remove(&stream);
                 recovery.failed.insert(stream);
                 note_own_gap(&stream, NEWER_BUILD);
                 shared.mark_needs_update(stream, None);
             }
             Recovery::Failed(reason) => {
+                recovery.deferred.remove(&stream);
                 recovery.failed.insert(stream);
                 note_own_gap(&stream, reason);
                 shared.mark_degraded();
             }
         }
     }
-    if !resubscribe {
-        return;
-    }
     if recovery.deferred.is_empty() && shared.current_state() == SyncState::Degraded {
         if recovery.failed.is_empty() {
-            shared.set_state(SyncState::CatchingUp);
+            if resubscribe {
+                shared.set_state(SyncState::CatchingUp);
+            }
         } else if recovery.failed.iter().all(|s| shared.own_needs_update(s)) {
+            // Also with nothing applied: a stream that was deferred until its
+            // key came, and then turned out to be a newer build's.
             shared.clear_other_gaps();
         }
+    }
+    if !resubscribe {
+        return;
     }
     // Every stream, with the cursors the records raised. A record of the
     // vault-meta stream can name streams this device never subscribed to.
