@@ -703,10 +703,10 @@ fn the_actionable_scan_reads_an_unknown_state_as_open() {
     assert_eq!(d.effective_state, EffectiveTaskState::Blocked);
 }
 
-/// Editing a routine's rule regenerates an untouched future task in an
-/// unknown state as it does a `todo` one, and keeps an in-progress one.
+/// A future occurrence in a state this build does not know was put there by a
+/// user of a newer one, so a rule change keeps it as it keeps any edited one.
 #[test]
-fn update_routine_regenerates_a_future_task_in_an_unknown_state() {
+fn a_rule_change_keeps_a_future_task_in_an_unknown_state() {
     let mut db = db();
     let e = engine();
     let d = routine_draft(
@@ -744,10 +744,7 @@ fn update_routine_regenerates_a_future_task_in_an_unknown_state() {
         QueryResult::Task(t) => *t,
         _ => panic!(),
     };
-    assert!(
-        t.deleted,
-        "an unknown state is regenerated away like `todo`"
-    );
+    assert!(!t.deleted, "a newer build's edit is lost");
 }
 
 /// A focus session of a kind this build does not know counts as work: it
@@ -887,10 +884,10 @@ fn an_unknown_catchup_policy_materializes_no_backlog() {
     );
 }
 
-/// Skipping an occurrence tombstones its untouched task when that task is in
-/// a state this build does not know, as it does a `todo` one.
+/// Skipping an occurrence keeps its task when that is in a state this build
+/// does not know: a user of a newer one put it there.
 #[test]
-fn skipping_an_occurrence_tombstones_its_task_in_an_unknown_state() {
+fn skipping_an_occurrence_keeps_its_task_in_an_unknown_state() {
     let mut db = db();
     let e = engine();
     let d = routine_draft(
@@ -923,7 +920,7 @@ fn skipping_an_occurrence_tombstones_its_task_in_an_unknown_state() {
         QueryResult::Task(t) => *t,
         _ => panic!(),
     };
-    assert!(t.deleted, "an unknown state is tombstoned like `todo`");
+    assert!(!t.deleted, "a newer build's edit is lost");
 }
 
 /// A scheduled task in a state this build does not know is open, so it still

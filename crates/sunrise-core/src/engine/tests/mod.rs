@@ -170,6 +170,9 @@ mod unplanned;
 /// (#331).
 mod series;
 
+// Which occurrences are live after an edit of the routine (#1465).
+mod occurrences;
+
 /// The notification catalog's reads: security events, deadlines, the
 /// outbox's age, routine reminders (#347).
 mod security_events;

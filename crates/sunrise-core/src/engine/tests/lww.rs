@@ -516,7 +516,7 @@ fn a_two_op_command_stamps_each_row_with_its_own_ops_stamp() {
 }
 
 /// The same rule on the other two-op command: `SkipRoutineOccurrence`
-/// emits a routine.update and a task.delete.
+/// emits a routine.patch and a task.patch.
 #[test]
 fn skipping_an_occurrence_stamps_the_task_row_with_the_task_ops_stamp() {
     let ca = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
@@ -524,13 +524,11 @@ fn skipping_an_occurrence_stamps_the_task_row_with_the_task_ops_stamp() {
     let ea = engine_seeded(ROOT, [1u8; 32], ca);
     let eb = engine_seeded(ROOT, [2u8; 32], cb);
     let mut dba = db_root(ROOT);
-    write_full_state(&dba);
     let mut dbb = db_root(ROOT);
-    write_full_state(&dbb);
     trust(&eb, &mut dbb, &ea);
 
     let (rid, occ) = seed_routine(&ea, &mut dba);
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.create"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
     eb.apply_remote(&mut dbb, &create_env_for(&dba, occ[0].0.bytes()))
         .unwrap();
@@ -544,11 +542,11 @@ fn skipping_an_occurrence_stamps_the_task_row_with_the_task_ops_stamp() {
         },
     )
     .unwrap();
-    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.update"))
+    eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
     eb.apply_remote(
         &mut dbb,
-        &env_for_kind(&dba, occ[0].0.bytes(), "task.delete"),
+        &env_for_kind(&dba, occ[0].0.bytes(), "task.patch"),
     )
     .unwrap();
 

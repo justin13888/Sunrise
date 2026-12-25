@@ -345,7 +345,13 @@ impl Engine {
         db: &mut Db,
         entity: EntityRef,
     ) -> Result<CommandResult, EngineError> {
-        self.settle(db, entity, "deleted", Value::Bool(false), Settle::Restore)
+        let done = self.settle(db, entity, "deleted", Value::Bool(false), Settle::Restore)?;
+        // A routine brought back gives again the occurrences its deletion
+        // took back.
+        if entity.kind() == EntityKind::Routine {
+            self.resume_routine(db, entity)?;
+        }
+        Ok(done)
     }
 
     /// Write `value` to `field` of `entity` as one `Patch` over every head
