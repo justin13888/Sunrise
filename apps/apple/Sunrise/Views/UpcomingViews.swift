@@ -291,10 +291,29 @@ extension View {
     /// A row's mark beside it, glyph and word (``UpcomingMark``). Outside a
     /// `List` a `badge` draws nothing, so it is drawn here.
     func upcomingMark(_ mark: UpcomingMark?) -> some View {
-        HStack(spacing: 8) {
-            self
+        modifier(UpcomingMarked(mark: mark))
+    }
+}
+
+/// A row with its mark (`upcomingMark(_:)`): at the trailing edge, as wide as
+/// its words, and under the row at accessibility text sizes, where it wraps.
+/// "20:00–21:00 at home" is wider than a phone there, and beside the title it
+/// left the title nothing.
+private struct UpcomingMarked: ViewModifier {
+    let mark: UpcomingMark?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        let stacks = dynamicTypeSize.isAccessibilitySize
+        // One layout whose axis changes, not two views, so the accessibility
+        // audit follows the text as it grows (#1438).
+        let layout = stacks
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            content
             if let mark {
-                VStack(alignment: .trailing, spacing: 1) {
+                VStack(alignment: stacks ? .leading : .trailing, spacing: 1) {
                     Label(mark.label, systemImage: mark.symbol)
                         .font(.callout)
                         .labelStyle(.titleAndIcon)
@@ -303,7 +322,7 @@ extension View {
                     }
                 }
                 .foregroundStyle(.muted)
-                .fixedSize()
+                .fixedSize(horizontal: !stacks, vertical: true)
             }
         }
     }
