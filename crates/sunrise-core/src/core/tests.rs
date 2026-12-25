@@ -33,7 +33,7 @@ struct SeededRng(PLMutex<rand::rngs::StdRng>);
 
 impl crate::config::Rng for SeededRng {
     fn fill_bytes(&self, dest: &mut [u8]) {
-        rand_core::RngCore::fill_bytes(&mut *self.0.lock(), dest);
+        rand_core::Rng::fill_bytes(&mut *self.0.lock(), dest);
     }
 }
 

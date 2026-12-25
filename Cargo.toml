@@ -46,18 +46,29 @@ unimplemented = "warn"
 
 [workspace.dependencies]
 # --- crypto suite (frozen for v1; ADR-0004) ---
-ed25519-dalek = { version = "2.1", default-features = false, features = ["std", "rand_core", "zeroize"] }
-x25519-dalek = { version = "2.0", default-features = false, features = ["static_secrets", "zeroize"] }
-chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc", "rand_core", "stream"] }
-hpke = { version = "0.13", default-features = false, features = ["alloc", "x25519"] }
-snow = { version = "0.9", default-features = false, features = ["default-resolver"] }
+# The two dalek crates, `hpke`, `snow` and `chacha20poly1305` share one line of
+# `curve25519-dalek` (5.1 or later, RUSTSEC-2026-0620) and of `rand_core`, so
+# they move together.
+ed25519-dalek = { version = "3.0", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+x25519-dalek = { version = "3.0", default-features = false, features = ["static_secrets", "zeroize"] }
+# `zeroize` wipes the key a cipher holds when it drops. 0.10 always did; 0.11
+# made it a feature.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "x25519", "chacha"] }
+# Exactly the primitives of `Noise_XX_25519_ChaChaPoly_SHA256`, and the OS
+# CSPRNG. `default-resolver` on its own names no primitive and does not build;
+# each `use-*` turns it on.
+snow = { version = "0.10", default-features = false, features = ["use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"] }
 blake3 = { version = "1.5", default-features = false, features = ["std", "traits-preview"] }
 # BIP-39's checksum is specified as SHA-256 and nothing else, so the recovery
-# code needs one. `ed25519-dalek` already depends on `sha2` — Ed25519 is
-# SHA-512 — so naming it here adds no crate to the tree that was not already
-# built, on the same reasoning `toml` above carries.
+# code needs one. This is the line `oauth2` and `hmac` 0.12 use; the crypto
+# crates above have moved to 0.11.
 sha2 = { version = "0.10", default-features = false }
-argon2 = { version = "0.5", default-features = false, features = ["std", "alloc", "password-hash"] }
+# `alloc` and not `std`: `std` turns on `rand_core` 0.6 and through it
+# `getrandom` 0.2, which does not compile for the web core
+# (`crates/sunrise-core-wasm`) without a feature only 0.2 has. Nothing here
+# asks `argon2` for randomness.
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 subtle = { version = "2.5", default-features = false }
 zeroize = { version = "1.8", default-features = false, features = ["alloc", "derive"] }
 
@@ -211,10 +222,10 @@ icu_locale_core = { version = "2.3", default-features = false }
 unicode-normalization = { version = "0.1", default-features = false, features = ["std"] }
 
 # --- random ---
-rand = { version = "0.8", default-features = false, features = ["std", "std_rng", "getrandom"] }
-rand_core = { version = "0.6", default-features = false, features = ["std"] }
-rand_chacha = { version = "0.3", default-features = false, features = ["std"] }
-getrandom = { version = "0.2", default-features = false, features = ["std"] }
+rand = { version = "0.10", default-features = false, features = ["std", "std_rng", "sys_rng"] }
+rand_core = { version = "0.10", default-features = false }
+rand_chacha = { version = "0.10", default-features = false, features = ["std"] }
+getrandom = { version = "0.4", default-features = false, features = ["std"] }
 
 # --- testing ---
 proptest = { version = "1.5", default-features = false, features = ["std"] }

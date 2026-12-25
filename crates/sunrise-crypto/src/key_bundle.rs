@@ -56,7 +56,7 @@ use crate::device_cert::DeviceCert;
 use crate::hpke_seal::{hpke_open_identity, hpke_seal, HpkeError};
 use crate::keys::{verify_ed25519, IdentityDhKeyPair, StreamKey};
 use ciborium::value::{Integer, Value};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use subtle::ConstantTimeEq;
 use sunrise_cbor::magic::{decode_prefix, write_prefix, MagicKind, MagicPrefix, MAGIC_LEN};
 use thiserror::Error;
@@ -258,7 +258,7 @@ fn header_fields(header: &KeyBundleHeader) -> Vec<(u64, Value)> {
 /// [`KeyBundleError::Malformed`] past [`MAX_BUNDLE_KEYS`] or for a cert past
 /// its bound, and [`KeyBundleError::Open`] for a recipient key that is not a
 /// key.
-pub fn seal_key_bundle<R: CryptoRngCore>(
+pub fn seal_key_bundle<R: CryptoRng>(
     identity_id: &[u8; 16],
     id_d_pub: &[u8; 32],
     signer_cert: &[u8],

@@ -199,7 +199,7 @@ async fn fresh() -> Option<S3Blobs> {
     let var =
         |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_owned());
     let mut raw = [0u8; 8];
-    getrandom::getrandom(&mut raw).unwrap();
+    getrandom::fill(&mut raw).unwrap();
     let blobs = S3Blobs::new(
         &endpoint,
         &format!("sunrise-test-{}", hex::encode(raw)),
