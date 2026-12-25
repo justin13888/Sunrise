@@ -188,7 +188,7 @@ Datetime types (`jiff::Timestamp` for absolute instants, `jiff::Zoned` / `jiff::
 
 These rules are enforced by `#![forbid(unsafe_code)]` plus a `clippy.toml` deny
 list (`std::time::SystemTime::now`, `std::time::Instant::now`,
-`std::process::exit`, `rand::thread_rng`, `rand::random`) and two checks in
+`std::process::exit`, `rand::rng`, `rand::random`, `rand::make_rng`) and two checks in
 `ci.yml`'s `Determinism gate` job. The coverage is uneven, and it is worth
 knowing where:
 

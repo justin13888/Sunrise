@@ -488,7 +488,7 @@ shell = "bash -c"
 run = '''
 .github/scripts/grep-gate.sh \
   "determinism" \
-  '\brand::(thread_rng|random|rng)[[:space:]]*(::<[^>]*>)?[[:space:]]*\(|(^|[^.[:alnum:]_])thread_rng[[:space:]]*\(' \
+  '\brand::(thread_rng|random|rng|make_rng)[[:space:]]*(::<[^>]*>)?[[:space:]]*\(|(^|[^.[:alnum:]_])thread_rng[[:space:]]*\(' \
   crates/*/src crates/*/tests crates/*/benches
 '''
 
