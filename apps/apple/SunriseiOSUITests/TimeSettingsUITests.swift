@@ -98,6 +98,39 @@ final class TimeSettingsUITests: SunriseUITestCase {
         XCTAssertTrue(added.appears(within: 10), "the date is listed, in Settings, with its hours")
     }
 
+    /// The sheet shows what the chosen date has, so saving it again as it is
+    /// changes nothing: hours stay hours, and No schedule stays No schedule.
+    func testAddingADateThatHasAnEntryShowsIt() throws {
+        createVault()
+        openSettingsOnAnyDevice()
+        let add = app.buttons["day-schedule.add-date"].firstMatch
+        reveal(add, named: "Add a date")
+        activate(add, named: "Add a date")
+        let now = app.descendants(matching: .any)["day-schedule.date-now"].firstMatch
+        XCTAssertTrue(now.appears(within: 10), "the sheet says what the date has now")
+        XCTAssertTrue(now.label.contains("Usual schedule"), "today has nothing of its own: \(now.label)")
+        let hours = app.switches["day-schedule.date-has-hours"].firstMatch
+        XCTAssertEqual(hours.value as? String, "1", "a new entry starts with hours")
+        hours.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { hours.value as? String == "0" }, "switched off")
+        activate(app.buttons["Save"].firstMatch, named: "the sheet's Save button")
+        let added = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'day-schedule.date.'")
+        ).firstMatch
+        XCTAssertTrue(added.appears(within: 10), "the date is listed")
+        XCTAssertTrue(added.label.contains("No schedule"), "with none: \(added.label)")
+
+        activate(add, named: "Add a date again")
+        XCTAssertTrue(now.appears(within: 10), "the sheet is back, on the same date")
+        XCTAssertTrue(now.label.contains("No schedule"), "it shows what the date has: \(now.label)")
+        XCTAssertEqual(hours.value as? String, "0", "and starts from it")
+        activate(app.buttons["Save"].firstMatch, named: "the sheet's Save button again")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { !self.app.buttons["Save"].exists }, "saving closes the sheet"
+        )
+        XCTAssertTrue(added.label.contains("No schedule"), "which is still so: \(added.label)")
+    }
+
     // MARK: - Getting there
 
     /// A phone's tab is in the tab bar; an iPad's floating bar is not exposed

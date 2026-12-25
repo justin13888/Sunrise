@@ -185,8 +185,9 @@ extension View {
 final class DayScheduleModel {
     /// Every entry, as the core last returned it.
     private(set) var schedule = DayScheduleItem(weekday: [], monthDay: [], date: [])
-    /// The dates with an entry of their own from today on: what Settings
-    /// lists, a past one having nothing left to change.
+    /// The dates with an entry of their own from today on, and yesterday's
+    /// while its day still runs: what Settings lists, a past one having
+    /// nothing left to change.
     private(set) var comingDates: [DateOverrideItem] = []
     private(set) var errorMessage: String?
 
@@ -217,8 +218,9 @@ final class DayScheduleModel {
             }
             schedule = day.schedule
             let today = Self.civilDate(ms: Int64(now), timeZone: TimeZone.current.identifier)
-            // ISO dates sort as text.
-            comingDates = schedule.date.filter { $0.date >= today }
+            // The planner day is yesterday's from midnight until its end, and
+            // its hours still say when that is. ISO dates sort as text.
+            comingDates = schedule.date.filter { $0.date >= min(today, day.date) }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -254,6 +256,21 @@ final class DayScheduleModel {
         let value: PreferenceValue = window.map { .dayWindow(wake: $0.wake, sleep: $0.sleep) }
             ?? .noSchedule
         await write(entry) { key in .setPreference(key: key, value: value, target: .vault) }
+    }
+
+    /// Give `date` the hours a sheet was left on, or none, unless what the
+    /// date has is no longer `seen`, what the sheet showed. Another device can
+    /// set the date while the sheet is open, and Save must not replace an
+    /// entry the user has not seen: this writes nothing then, and answers
+    /// `false`, for the sheet to show what is there.
+    func save(_ window: DayWindowItem?, on date: CivilDate, seen: DateOverrideItem?) async -> Bool {
+        await refresh()
+        // A failed read says nothing about the date, so nothing is written;
+        // the error is on the screen the sheet returns to.
+        guard errorMessage == nil else { return true }
+        guard dateOverride(on: date) == seen else { return false }
+        await set(.date(date: date), window: window)
+        return true
     }
 
     /// Remove one entry, and only that one: the level below it applies again.

@@ -313,22 +313,27 @@ extension View {
     /// The sheet that writes `edit`'s date its own hours.
     func dateHoursSheet(_ edit: Binding<DateHoursEdit?>, schedule: DayScheduleModel) -> some View {
         sheet(item: edit) { item in
-            DateHoursSheet(edit: item) { date, window in
-                await schedule.set(.date(date: date), window: window)
-            }
+            DateHoursSheet(edit: item, schedule: schedule)
         }
     }
 }
 
 /// Wake and sleep for one date, written on Save.
+///
+/// It shows what the date has now, hours or "No schedule", and again when
+/// another date is chosen, so Save changes only what was in front of the user
+/// (``DayScheduleModel/save(_:on:seen:)``).
 struct DateHoursSheet: View {
     let edit: DateHoursEdit
-    let save: (CivilDate, DayWindowItem) async -> Void
+    let schedule: DayScheduleModel
 
     @Environment(\.dismiss) private var dismiss
     @State private var day = Date()
     @State private var wake = 0
     @State private var sleep = 0
+    @State private var hasHours = true
+    /// The date's own entry as the sheet last showed it.
+    @State private var seen: DateOverrideItem?
 
     var body: some View {
         #if os(macOS)
@@ -353,11 +358,18 @@ struct DateHoursSheet: View {
                         L10n.DaySchedule.date, selection: $day, in: Date()..., displayedComponents: .date
                     )
                 }
-                Picker(L10n.DaySchedule.wake, selection: $wake) { choices(including: wake) }
-                Picker(L10n.DaySchedule.sleep, selection: $sleep) { choices(including: sleep) }
-                Text(L10n.DaySchedule.sleepCaption)
-                    .font(.caption)
-                    .foregroundStyle(.muted)
+                LabeledContent(L10n.DaySchedule.dateNow, value: DateHoursActions.state(current))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("day-schedule.date-now")
+                Toggle(L10n.DaySchedule.dateHasHours, isOn: $hasHours)
+                    .accessibilityIdentifier("day-schedule.date-has-hours")
+                if hasHours {
+                    Picker(L10n.DaySchedule.wake, selection: $wake) { choices(including: wake) }
+                    Picker(L10n.DaySchedule.sleep, selection: $sleep) { choices(including: sleep) }
+                    Text(L10n.DaySchedule.sleepCaption)
+                        .font(.caption)
+                        .foregroundStyle(.muted)
+                }
             }
         }
         .formStyle(.grouped)
@@ -368,20 +380,45 @@ struct DateHoursSheet: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button(L10n.Action.save) {
                     Task {
-                        await save(date, DayWindowItem(
+                        let window = DayWindowItem(
                             wake: DayScheduleModel.civilTime(wake),
                             sleep: DayScheduleModel.civilTime(sleep)
-                        ))
-                        dismiss()
+                        )
+                        if await schedule.save(hasHours ? window : nil, on: date, seen: seen) {
+                            dismiss()
+                        } else {
+                            show(current)
+                        }
                     }
                 }
             }
         }
         .onAppear {
             day = DayScheduleModel.day(of: edit.date) ?? Date()
-            wake = DayScheduleModel.minutes(edit.window.wake)
-            sleep = DayScheduleModel.minutes(edit.window.sleep)
+            show(current)
+            if !edit.picksDate { show(hours: edit.window) }
         }
+        // Another date, or this one set by another device.
+        .onChange(of: current) { _, now in
+            if now != seen { show(now) }
+        }
+    }
+
+    /// What the chosen date has of its own now.
+    private var current: DateOverrideItem? { schedule.dateOverride(on: date) }
+
+    /// Start from `entry`: its hours, its having none, or for a date that
+    /// follows its usual schedule, a new entry's.
+    private func show(_ entry: DateOverrideItem?) {
+        seen = entry
+        show(hours: entry == nil ? DayScheduleModel.defaultWindow : entry?.window)
+    }
+
+    private func show(hours window: DayWindowItem?) {
+        hasHours = window != nil
+        guard let window else { return }
+        wake = DayScheduleModel.minutes(window.wake)
+        sleep = DayScheduleModel.minutes(window.sleep)
     }
 
     private var date: CivilDate {

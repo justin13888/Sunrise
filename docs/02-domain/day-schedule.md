@@ -190,7 +190,9 @@ trigger #301 asks for.
   every change batch. Settings → Day schedule switches each weekday on or off
   and sets its wake and sleep, and adds or removes day-of-month entries,
   `-1` included, and lists the dates still to come that have hours of their
-  own, with a way to add one (`DayScheduleSections`). The calendar's Day schedule menu sets
+  own, and yesterday's until its planner day ends, with a way to add one
+  (`DayScheduleSections`). The sheet that sets a date shows what the date has
+  now, and Save writes nothing over an entry the sheet has not shown. The calendar's Day schedule menu sets
   a column's civil date to its own hours, to no schedule, or back to the
   usual schedule (`DateOverrideMenu`); both are in
   `apps/apple/Sunrise/Views/DayScheduleViews.swift`. Which entry wins for a
