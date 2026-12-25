@@ -32,7 +32,9 @@ fails, 2 when a tool is missing.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.server
+import io
 import json
 import pathlib
 import shutil
@@ -41,6 +43,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest import mock
 
 CHART = pathlib.Path(__file__).resolve().parent.parent
 # The shipped examples, and the values the `helm-kind` job installs.
@@ -450,6 +453,52 @@ def schema_downloads(c: Checks, binary: str) -> None:
         server.server_close()
 
 
+class StalledSchemas(Schemas):
+    """`Schemas` with a kubeconform that hangs, as it does on a stalled download."""
+
+    made: list[StalledSchemas] = []
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        # Long past every limit below, but it ends, so a limit that is gone
+        # fails the check instead of hanging it.
+        self.command = [sys.executable, "-c", "import time; time.sleep(20)"]
+        self.made.append(self)
+
+
+def stalled_downloads(c: Checks) -> None:
+    """The limits on a download that hangs, shortened to about a second each."""
+    for name, budget, limit, pauses, tries in [
+        ("a try that times out is a failed download, and retried", 60, 0.2, (0,), 2),
+        ("the budget cuts a try short and ends the retries", 1, 60, (2,), 1),
+    ]:
+        with mock.patch.multiple(__name__, SCHEMA_BUDGET_SECS=budget, SCHEMA_TRY_SECS=limit):
+            schemas = StalledSchemas("", c.tmp / f"schemas-stalled-{tries}", pauses=pauses)
+            outcome, detail = schemas.validate("")
+        if (outcome, schemas.tries) == ("download", tries):
+            c.ok(f"schemas: {name}")
+        else:
+            c.fail(f"schemas: {name}: {outcome} after {schemas.tries} tries: {detail}")
+
+    # The whole pass over the examples, its failures kept apart from this run's.
+    name = "schemas: the first example without its schemas ends the pass"
+    inner = Checks(c.helm)
+    try:
+        with (
+            mock.patch.multiple(__name__, SCHEMA_BUDGET_SECS=1, Schemas=StalledSchemas),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            kubeconform(inner, "")
+    finally:
+        shutil.rmtree(inner.tmp, ignore_errors=True)
+    tries = StalledSchemas.made[-1].tries
+    wanted = f"the schemas could not be downloaded, so {EXAMPLES[0].name} and what"
+    if tries == 1 and len(inner.failures) == 1 and inner.failures[0].startswith(wanted):
+        c.ok(name)
+    else:
+        c.fail(f"{name}: {tries} tries, then {inner.failures}")
+
+
 def rendered_properties(c: Checks) -> None:
     sqlite = merge(
         REQUIRED,
@@ -688,6 +737,7 @@ def main() -> int:
         chart_metadata(c)
         if not args.no_kubeconform:
             schema_downloads(c, args.kubeconform)
+            stalled_downloads(c)
             kubeconform(c, args.kubeconform)
         try:
             rendered_properties(c)
