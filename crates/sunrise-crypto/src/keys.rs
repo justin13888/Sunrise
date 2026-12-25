@@ -16,7 +16,7 @@
 //!   exists transiently during seal/unseal of the recovery blob.
 
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey as XPublicKey, StaticSecret};
@@ -45,7 +45,7 @@ impl core::fmt::Debug for IdentitySigningKeyPair {
 impl IdentitySigningKeyPair {
     /// Generate a fresh keypair using the supplied CSPRNG.
     #[must_use]
-    pub fn generate<R: CryptoRngCore>(rng: &mut R) -> Self {
+    pub fn generate<R: CryptoRng>(rng: &mut R) -> Self {
         Self {
             signing: SigningKey::generate(rng),
         }
@@ -117,7 +117,7 @@ impl core::fmt::Debug for IdentityDhKeyPair {
 impl IdentityDhKeyPair {
     /// Generate a fresh keypair.
     #[must_use]
-    pub fn generate<R: CryptoRngCore>(rng: &mut R) -> Self {
+    pub fn generate<R: CryptoRng>(rng: &mut R) -> Self {
         Self {
             secret: StaticSecret::random_from_rng(rng),
         }
@@ -180,7 +180,7 @@ impl core::fmt::Debug for DeviceSigningKeyPair {
 impl DeviceSigningKeyPair {
     /// Generate a fresh keypair using the supplied CSPRNG.
     #[must_use]
-    pub fn generate<R: CryptoRngCore>(rng: &mut R) -> Self {
+    pub fn generate<R: CryptoRng>(rng: &mut R) -> Self {
         Self {
             signing: SigningKey::generate(rng),
         }
@@ -241,7 +241,7 @@ impl core::fmt::Debug for DeviceDhKeyPair {
 impl DeviceDhKeyPair {
     /// Generate a fresh keypair.
     #[must_use]
-    pub fn generate<R: CryptoRngCore>(rng: &mut R) -> Self {
+    pub fn generate<R: CryptoRng>(rng: &mut R) -> Self {
         Self {
             secret: StaticSecret::random_from_rng(rng),
         }
@@ -292,7 +292,7 @@ impl VaultRootKey {
 
     /// Generate a fresh random vault root.
     #[must_use]
-    pub fn generate<R: CryptoRngCore>(rng: &mut R) -> Self {
+    pub fn generate<R: CryptoRng>(rng: &mut R) -> Self {
         let mut bytes = [0u8; 32];
         rng.fill_bytes(&mut bytes);
         Self(bytes)
@@ -336,7 +336,7 @@ impl StreamKey {
 
     /// Generate a fresh random stream key.
     #[must_use]
-    pub fn generate<R: CryptoRngCore>(rng: &mut R) -> Self {
+    pub fn generate<R: CryptoRng>(rng: &mut R) -> Self {
         let mut bytes = [0u8; 32];
         rng.fill_bytes(&mut bytes);
         Self(bytes)

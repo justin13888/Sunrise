@@ -17,6 +17,10 @@ final class PadKeyboardUITests: SunriseUITestCase {
             "the palette and the cheat sheet are an iPad's; a phone leaves them inert"
         )
         try await super.setUp()
+        // The simulator loses the first hardware key of a test: measured on an
+        // iPadOS 26.0 one, whatever the wait before it, and gone once another
+        // app had taken a key. So spend one where it means nothing.
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     /// ⇧⌘P is a key command on the scene, so it works with nothing focused.
@@ -84,5 +88,31 @@ final class PadKeyboardUITests: SunriseUITestCase {
             app.descendants(matching: .any)["cheatsheet"].waitForExistence(timeout: 10),
             "⌘/ opened the cheat sheet"
         )
+    }
+
+    /// ⌘2 and ⌘3 both land on Browse's stack, so the second key swaps the
+    /// pushed list for another at the same depth. What is on screen has to
+    /// follow the title, not merely the title follow the key.
+    func testAViewKeySwitchesFromOneListToAnother() throws {
+        createVault()
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 10), "⌘2 showed the Inbox")
+
+        app.typeKey("3", modifierFlags: .command)
+
+        XCTAssertTrue(app.buttons["14 days"].waitForExistence(timeout: 10), "⌘3 showed Upcoming")
+    }
+
+    /// A capture leaves the keyboard in the field, ready for the next line;
+    /// the view keys still move to another view from there.
+    func testAViewKeyWorksRightAfterACapture() throws {
+        createVault()
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 10), "⌘2 showed the Inbox")
+        capture("Renew passport")
+
+        app.typeKey("3", modifierFlags: .command)
+
+        XCTAssertTrue(app.buttons["14 days"].waitForExistence(timeout: 10), "⌘3 showed Upcoming")
     }
 }

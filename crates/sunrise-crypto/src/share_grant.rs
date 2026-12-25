@@ -68,7 +68,7 @@ use crate::hpke_seal::{hpke_open_identity, hpke_seal, share_grant_info, HpkeErro
 use crate::identity::identity_id_from_pub;
 use crate::keys::{verify_ed25519, IdentityDhKeyPair, IdentitySigningKeyPair, StreamKey};
 use ciborium::value::{Integer, Value};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use zeroize::Zeroize;
@@ -280,7 +280,7 @@ fn check_metadata(metadata: &StreamMetadata) -> Result<(), ShareGrantError> {
 /// # Errors
 /// [`ShareGrantError::Malformed`] for metadata past its bound, and
 /// [`ShareGrantError::Open`] for a recipient key that is not a key.
-pub fn seal_share_grant<R: CryptoRngCore>(
+pub fn seal_share_grant<R: CryptoRng>(
     granter: &IdentitySigningKeyPair,
     terms: ShareGrantTerms,
     recipient_id_d_pub: &[u8; 32],
@@ -347,7 +347,7 @@ pub struct SharedEpoch<'a> {
 /// # Errors
 /// [`ShareGrantError::DuplicateRecipient`] where one identity is listed twice,
 /// whichever keys the two entries carry; otherwise as [`seal_share_grant`].
-pub fn reseal_share_grants<R: CryptoRngCore>(
+pub fn reseal_share_grants<R: CryptoRng>(
     granter: &IdentitySigningKeyPair,
     shared: SharedEpoch<'_>,
     recipients: &[ShareRecipient],

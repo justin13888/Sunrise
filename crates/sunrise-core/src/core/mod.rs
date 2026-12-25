@@ -1087,7 +1087,7 @@ impl Core {
 
     /// The injected randomness source.
     ///
-    /// Attachments mint a per-blob key, and minting it from `OsRng` directly
+    /// Attachments mint a per-blob key, and minting it from `SysRng` directly
     /// would put a non-deterministic value in the core — which the
     /// `clippy.toml` gate forbids and which would make an attachment test
     /// unrepeatable.

@@ -19,9 +19,10 @@
 //!    [`config`] that recovers the host's zone name. Everything else goes
 //!    through the storage handle.
 //! 3. No randomness except via `CoreConfig::rng`. Enforced twice: by the
-//!    `rand::thread_rng` and `rand::random` entries in `clippy.toml`, and by
-//!    the CI `Determinism gate`'s grep (`mise run determinism-rng`), which
-//!    also catches turbofish, `rand::rng()` and a bare `thread_rng()`.
+//!    `rand::rng`, `rand::random` and `rand::make_rng` entries in
+//!    `clippy.toml`, and by the CI `Determinism gate`'s grep (`mise run
+//!    determinism-rng`), which also covers the crates that do not depend on
+//!    `rand` and catches the older `thread_rng()`, bare or qualified.
 //! 4. No threads spawned except by the core's tokio runtime. No gate checks
 //!    this rule: nothing rejects a `std::thread::spawn` in this crate, so it
 //!    holds only by review.

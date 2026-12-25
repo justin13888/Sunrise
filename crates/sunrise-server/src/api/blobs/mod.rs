@@ -250,7 +250,7 @@ pub async fn init(
     refuse_if_pending(&state, &caller).await?;
 
     let mut raw = [0u8; 16];
-    getrandom::getrandom(&mut raw).map_err(|_| ApiError::internal())?;
+    getrandom::fill(&mut raw).map_err(|_| ApiError::internal())?;
     // Counted until `finalize`, or until it goes an hour untouched.
     state
         .limiter
