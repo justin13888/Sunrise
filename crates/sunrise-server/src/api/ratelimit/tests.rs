@@ -9,7 +9,8 @@ use crate::api::testing::{code_of, Client, Res, BEARER};
 use crate::config::LimitsConfig;
 use crate::state::{Clock, ServerState};
 use crate::{ServerConfig, StaticVerifier, Subject};
-use kynos::http::{Method, StatusCode};
+use kynos::http::body::Body;
+use kynos::http::{HeaderName, HeaderValue, Method, Request, StatusCode};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -65,6 +66,26 @@ async fn meta_from(client: &Client, from: Option<SocketAddr>, headers: &[(&str, 
     client
         .send_from(from, Method::GET, "/api/v1/meta", None, None, headers)
         .await
+}
+
+/// `GET /api/v1/meta` from a proxy at `127.0.0.1` that sent these raw
+/// `X-Forwarded-For` lines.
+async fn meta_via_proxy(client: &Client, lines: &[&[u8]]) -> kynos::http::Response {
+    let mut request = Request::new(Body::empty());
+    *request.uri_mut() = "/api/v1/meta".parse().unwrap();
+    for line in lines {
+        request.headers_mut().append(
+            HeaderName::from_static("x-forwarded-for"),
+            HeaderValue::from_bytes(line).unwrap(),
+        );
+    }
+    request
+        .extensions_mut()
+        .insert(kynos::extract::connection::Connection::from_peer(
+            SocketAddr::from(([127, 0, 0, 1], 40_000)),
+            SocketAddr::from(([127, 0, 0, 1], 8443)),
+        ));
+    client.call(request).await
 }
 
 /// Admissions until the first refusal, from `from`.
@@ -286,6 +307,39 @@ async fn a_client_on_a_private_address_cannot_forge_another_one() {
         3,
         "the next client behind the proxy has a bucket of its own"
     );
+}
+
+/// **An unreadable byte does not hide the proxy's entry.** The two shapes that
+/// once did: joined to the client's line, as nginx joins it, which counted the
+/// client as the proxy; and with a clean line in front, which counted it as
+/// whatever address that line named.
+#[tokio::test]
+async fn an_unreadable_byte_does_not_hide_the_proxys_entry() {
+    let (client, _) = client_with(1, tight());
+    let shapes: [&[&[u8]]; 3] = [
+        &[b"198.51.100.1"],
+        &[b"\xe9, 198.51.100.1"],
+        &[b"203.0.113.9", b"\xe9, 198.51.100.1"],
+    ];
+    // One admission each: the three share the client's bucket, and spend it.
+    for lines in shapes {
+        assert_eq!(
+            meta_via_proxy(&client, lines).await.status(),
+            StatusCode::OK
+        );
+    }
+    for lines in shapes {
+        assert_eq!(
+            meta_via_proxy(&client, lines).await.status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+    for untouched in [b"127.0.0.1".as_slice(), b"203.0.113.9"] {
+        assert_eq!(
+            meta_via_proxy(&client, &[untouched]).await.status(),
+            StatusCode::OK
+        );
+    }
 }
 
 /// Past its failed-auth budget an address is refused on authenticated routes

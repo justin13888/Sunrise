@@ -31,6 +31,7 @@ pub mod account_deletion;
 pub mod accounts;
 pub mod auth;
 pub mod blobs;
+pub mod client_address;
 pub mod devices;
 pub mod error;
 pub mod health;
@@ -162,19 +163,10 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
             pairing::resolve
         ])
         .merge(operator_surface(config))
-        // Who the client is. At zero hops, nothing a request says about its own
-        // origin is believed and the socket peer is the client; the rate
-        // limiter below keys on whatever this resolves.
-        //
-        // `X-Forwarded-For` is the one field read, because it is the one both
-        // shipped proxy configurations (`deploy/caddy`, `deploy/nginx`) write.
-        // A proxy appends to one field and passes the other through from the
-        // client, so reading both would let a client choose its own address
-        // through whichever field its proxy does not touch.
-        .trusted_proxies(kynos::http::forwarded::TrustedProxies::hops(
-            kynos::http::forwarded::ProxyHeader::XForwarded,
-            usize::from(config.trusted_proxy_hops),
-        ))
+        // Nobody, so kynos resolves every request to its socket peer and reads
+        // no forwarding header. `client_address` counts the proxies' hops
+        // itself, and says why.
+        .trusted_proxies(kynos::http::forwarded::TrustedProxies::none())
         // Outermost of all, so a request the limiter refuses is still one
         // traced operation, and the root span covers every interceptor below
         // it. Declares nothing, so the description is unchanged; does nothing

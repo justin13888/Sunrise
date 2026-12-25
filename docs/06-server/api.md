@@ -1021,11 +1021,16 @@ the relay is behind `n` proxies; then the `n`-th address from the right in
 `X-Forwarded-For`, which is the one the outermost proxy wrote. Hops are counted
 rather than recognised by address, so a client whose own address looks like a
 proxy's — a pod, a VPN peer — still cannot choose its bucket by writing entries
-of its own. RFC 7239 `Forwarded` is never read: a proxy writes one field and
-passes the other through from the client. At `0` — the default — forwarding
-headers are ignored, because a client can write them. IPv6 clients are counted
-by `/64`, since one subscriber routinely holds a whole `/64`; an IPv4-mapped
-address counts as its IPv4 address.
+of its own. They are counted over the raw bytes of every `X-Forwarded-For` line
+in order, and an empty or unreadable entry keeps its place, so nothing a client
+puts in the header hides or moves the proxy's entry. Where a trusted entry names
+no address (`unknown`, say), the next one toward the relay is used, and at the
+end the socket peer: a bucket shared with others, never one the client chose.
+RFC 7239 `Forwarded` is never read: a proxy writes one field and passes the
+other through from the client. At `0` — the default — forwarding headers are
+ignored, because a client can write them. IPv6 clients are counted by `/64`,
+since one subscriber routinely holds a whole `/64`; an IPv4-mapped address
+counts as its IPv4 address.
 
 ### Per device and per account, after authentication
 

@@ -86,6 +86,7 @@
 //!   `pair_id`; a pairing by code carries no `n_static_pub`, and the SAS is its
 //!   whole authentication (§Out-of-band channel security).
 
+use crate::api::client_address::ClientAddress;
 use crate::api::error::{codes, ApiError};
 use crate::api::ratelimit::policy::address_key;
 use crate::api::ratelimit::{refuse_with, Scope, Throttled};
@@ -95,12 +96,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use kynos::di::inject::Inject;
 use kynos::extract::body::json::Json;
-use kynos::extract::describe::Describe;
-use kynos::extract::FromRequestParts;
-use kynos::http::forwarded::Forwarded;
-use kynos::http::Parts;
 use kynos::response::status::NoContent;
-use kynos::router::operation::OperationCx;
 use serde::{Deserialize, Serialize};
 
 /// Largest message one role may buffer, decoded: the spec's 64 KiB.
@@ -486,33 +482,6 @@ fn record_expiries(state: &ServerState, expired: usize) {
             &[("result", "expired")],
             u64::try_from(expired).unwrap_or(u64::MAX),
         );
-    }
-}
-
-/// The client address, as the router's trusted-proxy policy resolved it.
-///
-/// The same resolution the per-address admission limiter keys on, so the two
-/// limits agree about who a client is.
-#[derive(Debug, Clone, Copy)]
-pub struct ClientAddress(pub Option<std::net::IpAddr>);
-
-impl FromRequestParts<ServerState> for ClientAddress {
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        context: &ServerState,
-    ) -> Result<Self, Self::Rejection> {
-        // kynos's own extractor for what the router resolved, infallible.
-        let forwarded = Forwarded::from_request_parts(parts, context).await?;
-        Ok(Self(forwarded.client()))
-    }
-}
-
-impl Describe for ClientAddress {
-    /// Nothing to describe: the address is the transport's, not a parameter.
-    fn describe(operation: &mut OperationCx<'_>) {
-        let _ = operation;
     }
 }
 

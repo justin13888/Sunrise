@@ -371,7 +371,12 @@ def check_limits_per_client(a: Client, b: Client) -> None:
         retry = r.headers.get("retry-after", "")
         expect(retry.isdigit() and int(retry) >= 1, f"the 429 must carry Retry-After: {r.headers}")
     # A forged hop must not buy a fresh bucket.
-    for header in ({"X-Forwarded-For": "203.0.113.9"}, {"Forwarded": "for=203.0.113.9"}):
+    for header in (
+        {"X-Forwarded-For": "203.0.113.9"},
+        {"Forwarded": "for=203.0.113.9"},
+        # Not ASCII: a line the relay could not read would hide the proxy's entry.
+        {"X-Forwarded-For": "\u00e9"},
+    ):
         _, r = a.curl("/api/v1/meta", headers=header)
         expect(r.status == 429, f"a forged {header} moved the client to another bucket: {r!r}")
 

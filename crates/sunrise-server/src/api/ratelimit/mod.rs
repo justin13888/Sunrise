@@ -22,11 +22,10 @@
 //!
 //! # Whose address
 //!
-//! The client address is kynos's [`Forwarded`] resolution under the router's
-//! hop count (`[server] trusted_proxy_hops`). At zero — the default — it is
-//! the socket peer and every forwarding header is ignored; behind `n` proxies
-//! it is the `n`-th address from the right in `X-Forwarded-For`, the one the
-//! outermost proxy wrote. RFC 7239 `Forwarded` is never read.
+//! [`client_address`] resolves it under `[server] trusted_proxy_hops`. At zero,
+//! the default, it is the socket peer and every forwarding header is ignored;
+//! behind `n` proxies it is the `n`-th entry from the right in
+//! `X-Forwarded-For`, the one the outermost proxy wrote.
 
 pub mod bucket;
 pub mod policy;
@@ -37,11 +36,11 @@ mod budget_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::api::client_address;
 use crate::api::error::{codes, ApiError};
 use crate::api::signed::Caller;
 use crate::state::ServerState;
 use bucket::Outcome;
-use kynos::http::forwarded::Forwarded;
 use kynos::http::{HeaderValue, Request, StatusCode};
 use kynos::middleware::{Continued, Interceptor, Next};
 use kynos::openapi::model::schema::types::SchemaType;
@@ -363,10 +362,7 @@ impl Interceptor<ServerState> for Admission {
         };
         let endpoint = route.path().to_owned();
         let group = route_group(route.method().as_wire_str(), &endpoint).unwrap_or(UNLISTED);
-        // Through `Forwarded::of`, which reads what the router resolved: the
-        // router no longer stores it as an extension of its own, so a lookup
-        // by type would find nothing and put every client in one bucket.
-        let client = Forwarded::of(&request).and_then(Forwarded::client);
+        let client = client_address::of(&request, state);
         let address = address_key(client);
         let limiter = &state.limiter;
 

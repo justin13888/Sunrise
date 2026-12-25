@@ -636,7 +636,9 @@ socket peer is the proxy, so without this line **every user counts against the
 proxy's one bucket**, and the relay's logs see one client. With it, the relay
 takes the address that proxy wrote, the last one in `X-Forwarded-For`. Whatever
 a client puts in the header itself lands to the left of that one and is never
-read, wherever the client connects from.
+read, wherever the client connects from. The proxy must write an IP address, with
+or without a port: for an entry that names none, such as `unknown`, the relay
+falls back to the proxy's own address, and those clients share one bucket.
 
 `X-Forwarded-For` is the only field read. RFC 7239 `Forwarded` is ignored
 always: a proxy appends to one field and passes the other through from the
