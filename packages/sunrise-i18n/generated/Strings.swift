@@ -1728,6 +1728,14 @@ enum L10n {
         static func emptyContext(name: String) -> String {
             L10n.tr("apple.browse.empty_context", name)
         }
+        /// No open task needs {name}.
+        static func emptyPlace(name: String) -> String {
+            L10n.tr("apple.browse.empty_place", name)
+        }
+        /// Nothing matches {name} now.
+        static func emptySavedView(name: String) -> String {
+            L10n.tr("apple.browse.empty_saved_view", name)
+        }
         /// Type to search titles and notes.
         static var emptySearchBlank: String { L10n.tr("apple.browse.empty_search_blank") }
         /// Nothing matches “{text}”.

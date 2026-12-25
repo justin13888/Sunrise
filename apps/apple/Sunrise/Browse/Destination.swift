@@ -34,6 +34,14 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     /// (`Query::Unplanned`, #1386): the whole of the section Today and
     /// Upcoming pin above their rows, and the sidebar row that counts it.
     case unplanned
+    /// The open tasks that need one place, as `place:` finds them
+    /// (`docs/08-features/search.md`). A place found by searching opens it.
+    case place(id: EntityRef, name: String)
+    /// One of the vault's saved views, evaluated by the core
+    /// (`Query::SavedView`): its rows, in its own order. A saved view found by
+    /// searching opens it, unless it is of a screen that is not a list
+    /// (``PrimaryView/listsTasks``).
+    case savedView(id: EntityRef, name: String)
 
     var id: Self { self }
 
@@ -74,6 +82,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
         case .search: L10n.Browse.search
         case .upcoming: L10n.Upcoming.title
         case .unplanned: L10n.Unplanned.title
+        case let .place(_, name), let .savedView(_, name): name
         }
     }
 
@@ -86,6 +95,8 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
         case .search: "magnifyingglass"
         case .upcoming: "calendar.day.timeline.left"
         case .unplanned: "calendar.badge.exclamationmark"
+        case .place: "mappin.and.ellipse"
+        case .savedView: "bookmark"
         }
     }
 
@@ -105,18 +116,21 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
         case let .upcoming(span):
             L10n.Upcoming.empty(span: String(span ?? TaskListKind.upcomingSpans[0]))
         case .unplanned: L10n.Unplanned.empty
+        case let .place(_, name): L10n.Browse.emptyPlace(name: name)
+        case let .savedView(_, name): L10n.Browse.emptySavedView(name: name)
         }
     }
 
     /// The key for the one action that fills this view — `docs/08-features/keyboard.md`
     /// Rule 1's empty-state row. Capture where a capture would land here;
     /// on Search, the field, and then a fresh query. Empty for a list nothing
-    /// typed can fill: a context, a filtered Today, or Upcoming refuses capture.
+    /// typed can fill: a context, a place, a saved view, a filtered Today, or
+    /// Upcoming refuses capture.
     var emptyHint: String {
         switch self {
         case .today, .inbox, .stream, .unplanned:
             acceptsCapture ? Keymap.pressHint(.quickCapture, L10n.Browse.hintCapture(keys:)) : ""
-        case .context, .upcoming:
+        case .context, .upcoming, .place, .savedView:
             ""
         case let .search(text) where text.trimmed.isEmpty:
             Keymap.pressHint(.searchInView, L10n.Browse.hintSearchField(keys:))
@@ -149,6 +163,10 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
             .search(text: text.trimmed, limit: TaskListKind.searchLimit, prefix: true)
         case let .upcoming(span): .upcoming(nowMs: nowMs, spanDays: span, contexts: [])
         case .unplanned: .unplanned(limit: nil, contexts: [])
+        case let .place(id, _):
+            // By reference, so two places of one name are two lists.
+            .search(text: "place:\(id) state:open", limit: TaskListKind.searchLimit, prefix: false)
+        case let .savedView(id, _): .savedView(id: id)
         }
     }
 
@@ -162,7 +180,8 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     ///
     /// A context list is where it does not: capture writes to a stream, and
     /// there is no way to say "give this the context I am looking at" without
-    /// inventing an annotation the shared parser does not have.
+    /// inventing an annotation the shared parser does not have. A place and a
+    /// saved view's filter are the same.
     ///
     /// A *filtered* Today is the same list under a different name — the filter
     /// is a set of contexts, and a captured line carries none of them, so the
@@ -176,7 +195,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
         switch self {
         case let .today(contexts): contexts.isEmpty
         case .inbox, .stream, .unplanned: true
-        case .context, .search, .upcoming: false
+        case .context, .search, .upcoming, .place, .savedView: false
         }
     }
 
@@ -187,6 +206,19 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     var isWorthQuerying: Bool {
         if case let .search(text) = self { return !text.trimmed.isEmpty }
         return true
+    }
+}
+
+extension CoreQueryResult {
+    /// The rows of an answer that is one list of tasks, whichever read gave
+    /// it, or `nil` for any other answer.
+    var taskRows: [TaskItem]? {
+        switch self {
+        case let .tasks(tasks): tasks
+        case let .unplanned(report): report.tasks
+        case let .savedView(evaluated): evaluated.tasks
+        default: nil
+        }
     }
 }
 
@@ -261,7 +293,7 @@ extension Destination {
         switch kind {
         case let .today(contexts): return contexts.compactMap { names.contexts[$0] }
         case let .context(_, name): return [name]
-        case .inbox, .stream, .search, .upcoming, .unplanned: return []
+        case .inbox, .stream, .search, .upcoming, .unplanned, .place, .savedView: return []
         }
     }
 }
