@@ -294,9 +294,9 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
   is reported and skipped. It runs after every merge to master, against the
   head the last successful A/B run on master benched, and on a dispatch,
   against the `bench_ab_base` input or the dispatched commit's parent. Not
-  against the commit master moved from: the workflow's concurrency group
-  cancels a queued push run whenever a newer one queues, so that commit may be
-  one no run benched, and the commits it brought would never be compared. With
+  against the commit master moved from: push runs overlap, so that commit's own
+  run may still be going, or may have failed or been cancelled, and the commits
+  it brought might then never pass a comparison. With
   no successful run among the last 20, it falls back to the commit master
   moved from and warns. It never runs on a pull request: two
   full bench runs cost about twice a `bench-regression` leg, and master is
