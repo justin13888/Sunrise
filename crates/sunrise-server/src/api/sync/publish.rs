@@ -122,6 +122,10 @@ pub async fn ops(
     // injected wall clock, because it measures a duration.
     let accepted = tokio::time::Instant::now();
     let now_ms = state.clock.now_ms();
+    state
+        .limiter
+        .charge(&state, OPS, Budget::SyncRequests, &caller, 1)
+        .await?;
     let (_, session) = resolve(&state, &header, &caller, now_ms).await?;
     // A session opened before the deletion was confirmed must not keep
     // writing into a log the erasure is about to remove.
@@ -133,15 +137,7 @@ pub async fn ops(
         .charge(&state, OPS, Budget::Ops, &caller, n_ops)
         .await?;
 
-    let ops = body
-        .ops
-        .iter()
-        .map(|o| {
-            base64::engine::general_purpose::STANDARD
-                .decode(o)
-                .map_err(|_| ApiError::validation("ops entries must be base64"))
-        })
-        .collect::<Result<Vec<Vec<u8>>, ApiError>>()?;
+    let ops = decode_ops(&body.ops)?;
 
     // Rebuild the frame the socket used to receive, so everything downstream —
     // durable append, head extraction, fan-out, replay — is the code that
@@ -517,6 +513,17 @@ async fn viewers_in_force(state: &ServerState, owner_id: &str, stream_id: [u8; 1
     viewers.sort_unstable();
     viewers.dedup();
     viewers
+}
+
+/// The op ciphertexts of a batch, out of the base64 the body carries them in.
+fn decode_ops(ops: &[String]) -> Result<Vec<Vec<u8>>, ApiError> {
+    ops.iter()
+        .map(|o| {
+            base64::engine::general_purpose::STANDARD
+                .decode(o)
+                .map_err(|_| ApiError::validation("ops entries must be base64"))
+        })
+        .collect()
 }
 
 #[cfg(test)]

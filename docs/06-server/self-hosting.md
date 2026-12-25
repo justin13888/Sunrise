@@ -408,15 +408,20 @@ meta_per_min         = 60                 #   /meta
 bootstrap_per_min    = 10                 #   POST /accounts, POST /devices
 account_per_min      = 60                 #   account and device management
 blob_per_min         = 600                #   /blobs/*
-sync_per_min         = 600                #   /sync/*
+sync_per_min         = 6000               #   /sync/*, a backstop for a shared address
+pairing_per_min      = 600                #   /pairing/*
 failed_auth_per_5min = 20                 # 401s per address before its credentials are
                                           # refused unverified
+sync_requests_per_min = 600               # per device, across /sync/*
 ops_per_sec          = 50                 # per device; bursts to ten seconds' worth
 blob_upload_bytes_per_min   = 67108864    # per device (64 MiB)
 blob_download_bytes_per_min = 268435456   # per device (256 MiB)
 open_uploads         = 16                 # per account, between init and finalize
 sessions_per_5min    = 10                 # per device
 streams              = 4                  # event streams per device at once
+pair_attempts_per_hour = 10               # per account: pairings opened, and codes looked up
+pair_attempts_per_day  = 30
+pair_attempts_per_address_per_hour = 60   # per client address
 
 [push.apns]                               # optional; absent = no wake-up pushes
 key_path    = "/etc/sunrise/AuthKey_ABC123DEFG.p8"   # the .p8 key Apple issued; mode 0600

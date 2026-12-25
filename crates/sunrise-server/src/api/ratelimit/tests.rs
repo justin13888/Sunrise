@@ -167,7 +167,11 @@ async fn a_refusal_is_counted_by_endpoint_and_scope() {
     assert_eq!(
         client.metrics.get_with(
             "sunrise_ratelimit_rejected_total",
-            &[("endpoint", "/api/v1/meta"), ("scope", "ip")]
+            &[
+                ("endpoint", "/api/v1/meta"),
+                ("scope", "ip"),
+                ("reason", "meta")
+            ]
         ),
         1
     );
@@ -321,7 +325,11 @@ async fn failed_auth_is_refused_before_the_verifier_runs() {
     assert_eq!(
         client.metrics.get_with(
             "sunrise_ratelimit_rejected_total",
-            &[("endpoint", "/api/v1/accounts/me"), ("scope", "ip")]
+            &[
+                ("endpoint", "/api/v1/accounts/me"),
+                ("scope", "ip"),
+                ("reason", "failed_auth")
+            ]
         ),
         1
     );

@@ -49,7 +49,7 @@ The 63 `ev` names the server emits, complete:
      already on the base branch: pull requests are squash-merged, so a commit
      on the pull request's own branch is gone once it merges, and the gate
      rejects one the base does not reach.
-     Last extracted: aab5f363 -->
+     Last extracted: a45e6f6d -->
 
 ```
 srv.start                        srv.req.start
@@ -167,7 +167,7 @@ extracted from the source and checked by a gate, so the catalogue's
      already on the base branch: pull requests are squash-merged, so a commit
      on the pull request's own branch is gone once it merges, and the gate
      rejects one the base does not reach.
-     Last extracted: aab5f363 -->
+     Last extracted: a45e6f6d -->
 
 ```
 sunrise_account_create_total
@@ -204,7 +204,8 @@ sunrise_pairing_total                     {result}
 sunrise_push_dispatch_duration_seconds    {provider}
 sunrise_push_dispatch_total               {provider, result}
 sunrise_push_register_total
-sunrise_ratelimit_rejected_total          {endpoint, scope}
+sunrise_ratelimit_rejected_total          {endpoint, scope, reason}
+sunrise_ratelimit_unenforced_total        {reason}
 sunrise_recovery_blob_fetch_total
 sunrise_recovery_blob_replace_total
 sunrise_recovery_step_up_refused_total
@@ -229,7 +230,7 @@ sunrise_sync_stream_total
 sunrise_sync_streams_active
 ```
 
-57 metric names, and four that earlier revisions of this file listed and the
+58 metric names, and four that earlier revisions of this file listed and the
 tree does not define: `sunrise_sync_token_expired_total`,
 `sunrise_sync_token_refresh_rejected_total`, `sunrise_sync_token_refreshed_total`,
 `sunrise_sync_unauthenticated_total`. The token-lifecycle counters collapsed into

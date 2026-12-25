@@ -16,7 +16,7 @@
 //!   handlers through [`Limiter`], and refused with the same [`RateLimited`].
 //!
 //! A refusal is always `429` with `Retry-After` and code `RATE_LIMITED`, and it
-//! increments `sunrise_ratelimit_rejected_total{endpoint,scope}`. The `429` is
+//! increments `sunrise_ratelimit_rejected_total{endpoint,scope,reason}`. The `429` is
 //! in the description of every operation, because [`Admission`] covers every
 //! operation and its refusal type describes itself.
 //!
@@ -63,6 +63,8 @@ pub enum Scope {
     Account,
     /// A device.
     Device,
+    /// The relay as a whole: a table that is full whoever asks.
+    Relay,
 }
 
 impl Scope {
@@ -73,6 +75,7 @@ impl Scope {
             Self::Ip => "ip",
             Self::Account => "account",
             Self::Device => "device",
+            Self::Relay => "relay",
         }
     }
 }
@@ -141,6 +144,7 @@ impl Limiter {
             .store
             .take(&key, budget.quota(limits), cost, state.clock.now_ms())
             .await;
+        count_unenforced(state, outcome);
         if outcome.allowed {
             return Ok(());
         }
@@ -182,12 +186,7 @@ impl Limiter {
                 // A slot frees the moment another stream ends, which nothing
                 // here can predict; the keep-alive interval is how long a
                 // client that left uncleanly takes to be noticed.
-                Outcome {
-                    allowed: false,
-                    retry_after_ms: crate::api::sync::KEEP_ALIVE_SECS * 1_000,
-                    remaining: 0,
-                    first_refusal: true,
-                },
+                Outcome::refused(crate::api::sync::KEEP_ALIVE_SECS * 1_000),
             )),
         }
     }
@@ -219,12 +218,7 @@ impl Limiter {
                     Scope::Account,
                     "open_uploads",
                     &Who::Caller(caller),
-                    Outcome {
-                        allowed: false,
-                        retry_after_ms: wait_ms,
-                        remaining: 0,
-                        first_refusal: true,
-                    },
+                    Outcome::refused(wait_ms),
                 )
             })
     }
@@ -251,6 +245,36 @@ impl Limiter {
     }
 }
 
+/// The refusal for a limit something other than a bucket keeps, counted and
+/// logged as every other: the pairing rendezvous's windows and session table.
+pub fn refuse_with(
+    state: &ServerState,
+    endpoint: &'static str,
+    (scope, reason): (Scope, &'static str),
+    caller: &Caller,
+    retry_after_ms: u64,
+) -> RateLimited {
+    refuse(
+        state,
+        endpoint,
+        scope,
+        reason,
+        &Who::Caller(caller),
+        Outcome::refused(retry_after_ms),
+    )
+}
+
+/// Count an admission the store could not decide. The Postgres store logs the
+/// failure itself, once per call.
+fn count_unenforced(state: &ServerState, outcome: Outcome) {
+    if let Some(why) = outcome.unenforced {
+        state.metrics.incr_with(
+            "sunrise_ratelimit_unenforced_total",
+            &[("reason", why.as_str())],
+        );
+    }
+}
+
 /// The scope and the id a per-device budget is keyed on.
 fn subject_of(caller: &Caller) -> (Scope, &str) {
     caller.device.as_ref().map_or(
@@ -270,7 +294,11 @@ fn refuse(
 ) -> RateLimited {
     state.metrics.incr_with(
         "sunrise_ratelimit_rejected_total",
-        &[("endpoint", endpoint), ("scope", scope.as_str())],
+        &[
+            ("endpoint", endpoint),
+            ("scope", scope.as_str()),
+            ("reason", reason),
+        ],
     );
     let refusal = RateLimited::after_secs(outcome.retry_after_secs());
     // One line per run of refusals, not per request: a flood would otherwise
@@ -353,6 +381,7 @@ impl Interceptor<ServerState> for Admission {
                     state.clock.now_ms(),
                 )
                 .await;
+            count_unenforced(state, outcome);
             if !outcome.allowed {
                 return Err(refuse(
                     state,
@@ -374,6 +403,7 @@ impl Interceptor<ServerState> for Admission {
                 state.clock.now_ms(),
             )
             .await;
+        count_unenforced(state, outcome);
         if !outcome.allowed {
             return Err(refuse(
                 state,
@@ -391,7 +421,7 @@ impl Interceptor<ServerState> for Admission {
         // not a `401`, so an IdP outage costs a retrying client nothing here
         // and does not become a `429` lockout once the issuer is back.
         if group.authenticates() && continued.status() == StatusCode::UNAUTHORIZED {
-            limiter
+            let outcome = limiter
                 .store
                 .take(
                     &failed_auth_key(&address),
@@ -400,6 +430,7 @@ impl Interceptor<ServerState> for Admission {
                     state.clock.now_ms(),
                 )
                 .await;
+            count_unenforced(state, outcome);
         }
         Ok(continued)
     }

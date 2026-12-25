@@ -12,9 +12,7 @@ use std::net::IpAddr;
 
 /// A set of routes sharing one per-address quota.
 ///
-/// The names are documentation only: the metric labels a refusal by the
-/// matched route's own template (`endpoint`), which is finer than the group
-/// and already bounded by the route table.
+/// The name is also the `reason` a refusal is counted and logged under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RouteGroup {
     /// Liveness and the scrape: `GET /api/v1/health`, `GET /metrics`.
@@ -27,8 +25,10 @@ pub enum RouteGroup {
     Account,
     /// The four blob routes.
     Blob,
-    /// The five sync routes, and the four pairing rendezvous routes.
+    /// The five sync routes.
     Sync,
+    /// The four pairing rendezvous routes.
+    Pairing,
 }
 
 impl RouteGroup {
@@ -42,6 +42,7 @@ impl RouteGroup {
             Self::Account => "account",
             Self::Blob => "blob",
             Self::Sync => "sync",
+            Self::Pairing => "pairing",
         }
     }
 
@@ -63,6 +64,7 @@ impl RouteGroup {
             Self::Account => limits.account_per_min,
             Self::Blob => limits.blob_per_min,
             Self::Sync => limits.sync_per_min,
+            Self::Pairing => limits.pairing_per_min,
         }))
     }
 }
@@ -78,7 +80,7 @@ impl RouteGroup {
 /// `docs/06-server/api.md` §What this does not cover records the gap.
 #[must_use]
 pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
-    use RouteGroup::{Account, Blob, Bootstrap, Meta, Probe, Sync};
+    use RouteGroup::{Account, Blob, Bootstrap, Meta, Pairing, Probe, Sync};
     Some(match (method, path) {
         ("GET", "/api/v1/health" | "/metrics") => Probe,
         ("GET", "/api/v1/meta") => Meta,
@@ -126,16 +128,19 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
             "/api/v1/sync/session"
             | "/api/v1/sync/session/refresh"
             | "/api/v1/sync/subscribe"
-            | "/api/v1/sync/ops"
+            | "/api/v1/sync/ops",
+        )
+        | ("GET", "/api/v1/sync/events") => Sync,
+        (
+            "POST",
             // Polled for the few seconds a pairing runs; the pair-attempt
             // limits in `api/pairing.rs` are what bound pairing itself.
-            | "/api/v1/pairing/send"
+            "/api/v1/pairing/send"
             | "/api/v1/pairing/receive"
             | "/api/v1/pairing/abort"
             // Once a pairing, and charged to code-lookup ledgers of its own.
             | "/api/v1/pairing/resolve",
-        )
-        | ("GET", "/api/v1/sync/events") => Sync,
+        ) => Pairing,
         _ => return None,
     })
 }
@@ -154,6 +159,8 @@ pub fn failed_auth_quota(limits: &LimitsConfig) -> Quota {
 /// authentication.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Budget {
+    /// Requests on the five sync routes, per device.
+    SyncRequests,
     /// Ops on `POST /sync/ops`, per device.
     Ops,
     /// Chunk bytes on `PUT /blobs/{upload_id}/{chunk_idx}`, per device.
@@ -169,6 +176,7 @@ impl Budget {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::SyncRequests => "sync_requests",
             Self::Ops => "ops",
             Self::BlobUpload => "blob_up",
             Self::BlobDownload => "blob_down",
@@ -184,6 +192,7 @@ impl Budget {
     #[must_use]
     pub fn quota(self, limits: &LimitsConfig) -> Quota {
         match self {
+            Self::SyncRequests => Quota::per_minute(u64::from(limits.sync_requests_per_min)),
             Self::Ops => Quota::per_secs(u64::from(limits.ops_per_sec) * 10, 10),
             Self::BlobUpload => Quota::per_minute(limits.blob_upload_bytes_per_min),
             Self::BlobDownload => Quota::per_minute(limits.blob_download_bytes_per_min),
@@ -269,6 +278,82 @@ mod tests {
             }
         }
         assert!(seen >= 19, "the description lost its operations: {seen}");
+    }
+
+    /// One row of the route table in `docs/06-server/api.md` §Every route.
+    struct Row {
+        auth: String,
+        budgets: String,
+    }
+
+    /// The table's rows by `METHOD path`.
+    fn documented() -> std::collections::BTreeMap<String, Row> {
+        let page = include_str!("../../../../../docs/06-server/api.md");
+        let section = page
+            .split_once("### Every route\n")
+            .expect("api.md has the route table")
+            .1;
+        let section = section.split_once("\n### ").map_or(section, |(s, _)| s);
+        section
+            .lines()
+            .filter(|l| l.starts_with("| `"))
+            .map(|l| {
+                let cells: Vec<&str> = l.trim_matches('|').split(" | ").map(str::trim).collect();
+                assert_eq!(cells.len(), 4, "a row has four cells: {l}");
+                (
+                    cells[0].trim_matches('`').to_owned(),
+                    Row {
+                        auth: cells[1].to_owned(),
+                        budgets: cells[3].to_owned(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// **The published route table is the routes.** Every operation has one
+    /// row naming its group and whether it takes a bearer, no row names a
+    /// route that is gone, and every failure is a problem document.
+    #[test]
+    fn the_route_table_in_the_docs_is_the_routes() {
+        let doc = crate::api::document().expect("the router must describe");
+        let v: serde_json::Value =
+            serde_json::from_str(&doc.to_json().expect("serializes")).expect("valid JSON");
+        let mut rows = documented();
+        for (path, item) in v["paths"].as_object().expect("paths") {
+            for (method, op) in item.as_object().expect("a path item") {
+                if !["get", "put", "post", "delete", "patch"].contains(&method.as_str()) {
+                    continue;
+                }
+                let route = format!("{} {path}", method.to_uppercase());
+                let row = rows
+                    .remove(&route)
+                    .unwrap_or_else(|| panic!("{route} has no row in api.md §Every route"));
+                let group = route_group(&method.to_uppercase(), path).expect("a group");
+                assert!(
+                    row.budgets.starts_with(&format!("`{}`", group.as_str())),
+                    "{route} is in group {}, api.md says {}",
+                    group.as_str(),
+                    row.budgets
+                );
+                assert_eq!(
+                    op["security"].is_array(),
+                    row.auth != "none",
+                    "{route}: api.md says its authentication is {}",
+                    row.auth
+                );
+                for (status, response) in op["responses"].as_object().expect("responses") {
+                    if status.starts_with(['4', '5']) {
+                        assert!(
+                            response["content"]["application/problem+json"].is_object(),
+                            "{route} answers {status} with something other than a problem"
+                        );
+                    }
+                }
+            }
+        }
+        let gone: Vec<&String> = rows.keys().collect();
+        assert!(gone.is_empty(), "api.md §Every route lists {gone:?}");
     }
 
     /// `/metrics` is only in the description on a loopback bind, which is the

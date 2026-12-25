@@ -8,6 +8,7 @@
 //! [`STREAM_BUFFER`] are the two bounds a long-lived stream is held to.
 
 use crate::api::error::{codes, ApiError};
+use crate::api::ratelimit::policy::Budget;
 use crate::api::ratelimit::store::Permit;
 use crate::api::ratelimit::Throttled;
 use crate::api::signed::SignedParts;
@@ -152,6 +153,16 @@ pub async fn events(
     SignedParts(caller): SignedParts,
 ) -> Result<Sse<EventStream>, Throttled> {
     let now_ms = state.clock.now_ms();
+    state
+        .limiter
+        .charge(
+            &state,
+            "/api/v1/sync/events",
+            Budget::SyncRequests,
+            &caller,
+            1,
+        )
+        .await?;
     let (id, session) = resolve(&state, &header, &caller, now_ms).await?;
     // A grant checked at subscribe can have been withdrawn or have expired
     // since; the replay below must not serve the owner's backlog through it.

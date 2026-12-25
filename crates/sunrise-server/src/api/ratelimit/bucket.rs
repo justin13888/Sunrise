@@ -111,6 +111,26 @@ impl Cell {
     }
 }
 
+/// Why an admission was not checked against its budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unenforced {
+    /// The shared store did not answer.
+    StoreFailed,
+    /// The in-process table is full of keys that are still in use.
+    TableFull,
+}
+
+impl Unenforced {
+    /// The metric's `reason` label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StoreFailed => "store_failed",
+            Self::TableFull => "table_full",
+        }
+    }
+}
+
 /// What a decision reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
@@ -124,11 +144,13 @@ pub struct Outcome {
     /// A refusal that follows an admission: the start of a run of refusals on
     /// this key. Always false when allowed.
     pub first_refusal: bool,
+    /// Set when the request was admitted because the store could not decide,
+    /// which is the one admission an operator has to know about.
+    pub unenforced: Option<Unenforced>,
 }
 
 impl Outcome {
-    /// An admission that consulted nothing — a disabled limit, or a key the
-    /// store could not track.
+    /// An admission for a key with no state: a full bucket.
     #[must_use]
     pub const fn untracked(limit: u64) -> Self {
         Self {
@@ -136,6 +158,28 @@ impl Outcome {
             retry_after_ms: 0,
             remaining: limit,
             first_refusal: false,
+            unenforced: None,
+        }
+    }
+
+    /// An admission the store could not decide.
+    #[must_use]
+    pub const fn failed_open(limit: u64, why: Unenforced) -> Self {
+        Self {
+            unenforced: Some(why),
+            ..Self::untracked(limit)
+        }
+    }
+
+    /// A refusal decided outside a bucket: a full gate, ledger or window.
+    #[must_use]
+    pub const fn refused(retry_after_ms: u64) -> Self {
+        Self {
+            allowed: false,
+            retry_after_ms,
+            remaining: 0,
+            first_refusal: true,
+            unenforced: None,
         }
     }
 
@@ -177,6 +221,7 @@ pub fn decide(quota: Quota, cell: Option<Cell>, now_ms: u64, cost: u64) -> (Outc
                 retry_after_ms: 0,
                 remaining: u64::try_from(remaining).unwrap_or(u64::MAX),
                 first_refusal: false,
+                unenforced: None,
             },
             next,
         )
@@ -192,6 +237,7 @@ pub fn decide(quota: Quota, cell: Option<Cell>, now_ms: u64, cost: u64) -> (Outc
                 retry_after_ms: quota.ms_ceil(wait),
                 remaining: 0,
                 first_refusal: !cell.refusing,
+                unenforced: None,
             },
             next,
         )

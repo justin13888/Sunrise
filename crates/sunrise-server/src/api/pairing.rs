@@ -88,8 +88,8 @@
 
 use crate::api::error::{codes, ApiError};
 use crate::api::ratelimit::policy::address_key;
-use crate::api::ratelimit::{RateLimited, Throttled};
-use crate::api::signed::SignedBootstrap;
+use crate::api::ratelimit::{refuse_with, Scope, Throttled};
+use crate::api::signed::{Caller, SignedBootstrap};
 use crate::state::ServerState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -279,7 +279,12 @@ pub async fn send(
             expires_at_ms: sent.expires_at_ms,
             code: sent.code.map(code_text),
         })),
-        Err(refusal) => Err(refused(refusal)),
+        Err(refusal) => Err(refused(
+            &state,
+            ("/api/v1/pairing/send", "pair_attempts"),
+            &caller,
+            refusal,
+        )),
     }
 }
 
@@ -315,7 +320,12 @@ pub async fn receive(
                     .metrics
                     .incr_with("sunrise_pairing_total", &[("result", label)]);
             }
-            Err(refused(refusal))
+            Err(refused(
+                &state,
+                ("/api/v1/pairing/receive", "pair_attempts"),
+                &caller,
+                refusal,
+            ))
         }
     }
 }
@@ -390,7 +400,12 @@ pub async fn resolve(
             "no pairing is waiting under that code; check the digits, or start again from a new code",
         )
         .into()),
-        Err(refusal) => Err(refused(refusal)),
+        Err(refusal) => Err(refused(
+            &state,
+            ("/api/v1/pairing/resolve", "pair_lookups"),
+            &caller,
+            refusal,
+        )),
     }
 }
 
@@ -413,15 +428,27 @@ fn pair_id_of(text: &str) -> Result<[u8; 16], ApiError> {
         .ok_or_else(|| ApiError::validation(format!("pair_id must match {PAIR_ID_PATTERN}")))
 }
 
-fn refused(refusal: Refusal) -> Throttled {
+/// The answer to `caller` for a `refusal` at `endpoint`, whose attempt windows
+/// are named `windows` in the metric.
+fn refused(
+    state: &ServerState,
+    (endpoint, windows): (&'static str, &'static str),
+    caller: &Caller,
+    refusal: Refusal,
+) -> Throttled {
     match refusal {
         Refusal::Gone => ApiError::not_found(
             codes::RELAY_PAIR_SESSION_GONE,
             "no live pairing session under that id; start again from a new code",
         )
         .into(),
-        Refusal::Limited { retry_after_ms } => {
-            RateLimited::after_secs(retry_after_ms.div_ceil(1000)).into()
+        Refusal::Limited { retry_after_ms, by } => {
+            let counted = match by {
+                LimitedBy::Account => (Scope::Account, windows),
+                LimitedBy::Address => (Scope::Ip, windows),
+                LimitedBy::Sessions => (Scope::Relay, "pair_sessions"),
+            };
+            refuse_with(state, endpoint, counted, caller, retry_after_ms).into()
         }
         Refusal::Unavailable => unavailable().into(),
     }
@@ -494,8 +521,8 @@ mod rendezvous;
 #[cfg(test)]
 pub(crate) use rendezvous::conformance::run as rendezvous_conformance;
 pub use rendezvous::{
-    admit_both, free_code, MemoryRendezvous, Received, Refusal, Rendezvous, Resolved, Sent,
-    Session, MAX_SESSIONS,
+    admit_both, free_code, LimitedBy, MemoryRendezvous, PairLimits, Received, Refusal, Rendezvous,
+    Resolved, Sent, Session, MAX_SESSIONS,
 };
 
 #[cfg(test)]

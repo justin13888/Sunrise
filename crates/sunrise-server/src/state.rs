@@ -271,7 +271,10 @@ impl ServerState {
         state.sessions = crate::sync_session::SessionStore::with_backend(Arc::new(
             PgSessions::new(store.clone()),
         ));
-        state.pairing = Arc::new(PgRendezvous::new(store.clone()));
+        state.pairing = Arc::new(PgRendezvous::new(
+            store.clone(),
+            crate::api::pairing::PairLimits::from(&state.config.limits),
+        ));
         state.limiter = crate::api::ratelimit::Limiter::new(Arc::new(PgLimiter::new(store)));
         Ok((state, feed))
     }
@@ -312,6 +315,7 @@ impl ServerState {
                 }
             },
         };
+        let pairing = crate::api::pairing::MemoryRendezvous::with_limits((&config.limits).into());
         let metrics = Metrics::new();
         process_metrics(&metrics, clock.now_ms());
         Ok(Self {
@@ -328,7 +332,7 @@ impl ServerState {
             drain: crate::drain::Drain::new(),
             limiter: crate::api::ratelimit::Limiter::default(),
             push,
-            pairing: Arc::new(crate::api::pairing::MemoryRendezvous::new()),
+            pairing: Arc::new(pairing),
             telemetry: sunrise_telemetry::Telemetry::disabled(),
             blob_scratch,
         })

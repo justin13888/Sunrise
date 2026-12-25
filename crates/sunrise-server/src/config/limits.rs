@@ -29,11 +29,18 @@ pub struct LimitsConfig {
     pub account_per_min: u32,
     /// The four blob routes, per client address.
     pub blob_per_min: u32,
-    /// The five sync routes, per client address.
+    /// The five sync routes, per client address: a backstop, sized for an
+    /// office or a carrier NAT behind one address. What bounds one client is
+    /// `sync_requests_per_min`.
     pub sync_per_min: u32,
+    /// The four pairing routes, per client address.
+    pub pairing_per_min: u32,
     /// `401`s per client address per five minutes. Past it, a request to an
     /// authenticated route is refused before its bearer is verified.
     pub failed_auth_per_5min: u32,
+    /// Requests per device per minute across the five sync routes, or per
+    /// account where the caller signed with no device.
+    pub sync_requests_per_min: u32,
     /// Ops per device per second on `POST /api/v1/sync/ops`, bursting to ten
     /// seconds' worth.
     pub ops_per_sec: u32,
@@ -48,6 +55,13 @@ pub struct LimitsConfig {
     pub sessions_per_5min: u32,
     /// Event streams one device may hold open at once.
     pub streams: u32,
+    /// Pairing sessions one account may open in a rolling hour, and separately
+    /// how many typed codes it may look up.
+    pub pair_attempts_per_hour: u32,
+    /// The same, in a rolling day.
+    pub pair_attempts_per_day: u32,
+    /// The same per client address, in a rolling hour.
+    pub pair_attempts_per_address_per_hour: u32,
 }
 
 impl Default for LimitsConfig {
@@ -59,14 +73,19 @@ impl Default for LimitsConfig {
             bootstrap_per_min: 10,
             account_per_min: 60,
             blob_per_min: 600,
-            sync_per_min: 600,
+            sync_per_min: 6_000,
+            pairing_per_min: 600,
             failed_auth_per_5min: 20,
+            sync_requests_per_min: 600,
             ops_per_sec: 50,
             blob_upload_bytes_per_min: 64 * 1024 * 1024,
             blob_download_bytes_per_min: 256 * 1024 * 1024,
             open_uploads: 16,
             sessions_per_5min: 10,
             streams: 4,
+            pair_attempts_per_hour: sunrise_pairing::RATE_LIMIT_HOURLY,
+            pair_attempts_per_day: sunrise_pairing::RATE_LIMIT_DAILY,
+            pair_attempts_per_address_per_hour: sunrise_pairing::RATE_LIMIT_PER_ADDRESS_HOURLY,
         }
     }
 }
@@ -87,13 +106,15 @@ impl LimitsConfig {
     /// and serves nothing; `enabled = false` is how a limit is turned off.
     #[must_use]
     pub fn first_zero(&self) -> Option<&'static str> {
-        let rows: [(&'static str, u64); 13] = [
+        let rows: [(&'static str, u64); 18] = [
             ("probe_per_min", self.probe_per_min.into()),
             ("meta_per_min", self.meta_per_min.into()),
             ("bootstrap_per_min", self.bootstrap_per_min.into()),
             ("account_per_min", self.account_per_min.into()),
             ("blob_per_min", self.blob_per_min.into()),
             ("sync_per_min", self.sync_per_min.into()),
+            ("pairing_per_min", self.pairing_per_min.into()),
+            ("sync_requests_per_min", self.sync_requests_per_min.into()),
             ("failed_auth_per_5min", self.failed_auth_per_5min.into()),
             ("ops_per_sec", self.ops_per_sec.into()),
             ("blob_upload_bytes_per_min", self.blob_upload_bytes_per_min),
@@ -104,6 +125,12 @@ impl LimitsConfig {
             ("open_uploads", self.open_uploads.into()),
             ("sessions_per_5min", self.sessions_per_5min.into()),
             ("streams", self.streams.into()),
+            ("pair_attempts_per_hour", self.pair_attempts_per_hour.into()),
+            ("pair_attempts_per_day", self.pair_attempts_per_day.into()),
+            (
+                "pair_attempts_per_address_per_hour",
+                self.pair_attempts_per_address_per_hour.into(),
+            ),
         ];
         rows.into_iter().find(|(_, v)| *v == 0).map(|(k, _)| k)
     }
