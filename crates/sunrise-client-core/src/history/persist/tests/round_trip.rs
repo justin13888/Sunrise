@@ -141,8 +141,9 @@ fn task_patch() -> impl Strategy<Value = TaskPatch> {
             clearable("[A-Z]{1,4}"),
             clearable(instant()),
         ),
+        (clearable(time()), clearable(any::<String>())),
     )
-        .prop_map(|(a, b)| TaskPatch {
+        .prop_map(|(a, b, c)| TaskPatch {
             title: a.0,
             body: a.1,
             stream_id: a.2,
@@ -161,6 +162,8 @@ fn task_patch() -> impl Strategy<Value = TaskPatch> {
             archived: b.7,
             sort_order: b.8,
             late_acknowledged_at: b.9,
+            completed_at: c.0,
+            cancel_reason: c.1,
         })
 }
 

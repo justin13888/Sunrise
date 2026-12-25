@@ -5,8 +5,8 @@ use sunrise_client_core::task_change as core;
 use sunrise_domain::{SnoozeSpan, SunriseTime};
 use sunrise_id::EntityRef;
 
-use crate::client::{UndoRefusal, UndoableOutcome};
-use crate::dto::{CommandOutcome, TaskEdit, TaskItem, TimeValue};
+use crate::client::UndoableOutcome;
+use crate::dto::{TaskEdit, TaskItem, TimeValue};
 use crate::editing::{civil_error, now, zone};
 use crate::{BindingError, SunriseCore};
 
@@ -68,7 +68,8 @@ impl From<TaskChange> for core::TaskChange {
 #[uniffi::export(async_runtime = "tokio")]
 impl SunriseCore {
     /// Make one change to every task in `tasks`, or, when the core refuses
-    /// one, to none, and record how to reverse it as one step.
+    /// one, to none, and record how to reverse it as one step. A change every
+    /// task already has is a success that records none.
     ///
     /// `label` is what the Undo item says, as for
     /// [`SunriseCore::submit_undoable`]. `tz` is the reader's zone, which the
@@ -91,10 +92,7 @@ impl SunriseCore {
             .command(plans, now(self.now_ms())?, &zone(&tz)?)
             .map_err(civil_error)?;
         let (res, not_undoable) = self.undo.submit(&self.inner, command, label).await?;
-        Ok(UndoableOutcome {
-            outcome: CommandOutcome::from(&res),
-            not_undoable: not_undoable.map(UndoRefusal::from),
-        })
+        Ok(UndoableOutcome::new(&res, not_undoable))
     }
 }
 

@@ -120,8 +120,8 @@ user-facing write surface:
 |---|---|
 | `planned_at` | `TaskPatch`, `Command::Triage` with `Defer`, and a planner commit ([ADR-0048](../11-adr/0048-interactive-planner.md)). Always a whole `stime`; the kind given is the kind stored. |
 | `target_at`, `hard_due_at` | `TaskPatch` only. No defer, triage action or planner commit writes them. |
-| `completed_at` | Stamped *now* on a transition to `done`; set to a given past value by `Triage` with `AlreadyDone` (not after now, not before `created_at`); cleared on any transition out of `done`. |
-| `cancel_reason` | `Triage` with `Drop`; cleared on any transition out of `cancelled`. |
+| `completed_at` | Stamped *now* on a transition to `done`; set to a given past value by `Triage` with `AlreadyDone` (not after now, not before `created_at`); cleared on any transition out of `done`. An undo puts back the value it replaced (`TaskPatch.completed_at`), which counts for no streak. |
+| `cancel_reason` | `Triage` with `Drop`; cleared on any transition out of `cancelled`. An undo puts back the value it replaced (`TaskPatch.cancel_reason`). |
 | `deferred_count` | `+1` from each defer. No command resets it. |
 | `triaged_at` | `MarkTriaged` sets it to now; `ReturnToInbox` clears it. |
 | `late_acknowledged_at` | `Triage` with `Keep` sets it to now. |

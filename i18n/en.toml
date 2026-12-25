@@ -3463,6 +3463,9 @@ unsaved = "the undo history was not saved: {error}"
 # stderr, after a write that went through but left nothing to undo, behind
 # the general `note:` prefix. {action} is one of the step names below.
 not_undoable = "{action} cannot be undone"
+# stderr, behind the same prefix, after a write that found everything already
+# as asked. An undo would take back the step before it.
+unchanged = "{action} changed nothing, so there is nothing to undo for it"
 # Step names, inserted as {action} above. {title} is a task's title, {name}
 # a stream's, context's or routine's name or an id.
 capture = "capture “{title}”"

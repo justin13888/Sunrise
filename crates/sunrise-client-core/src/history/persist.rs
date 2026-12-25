@@ -510,6 +510,10 @@ struct TaskPatchDef {
     sort_order: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]
     late_acknowledged_at: Option<Option<jiff::Timestamp>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]
+    completed_at: Option<Option<SunriseTime>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]
+    cancel_reason: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize)]

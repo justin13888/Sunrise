@@ -170,7 +170,8 @@ struct ListActionTests {
     // MARK: - Undo
 
     /// ⌘Z takes back the row action just made, by name, and not the capture
-    /// before it.
+    /// before it. Reopen starts from a task that has ended, so its case is
+    /// ``undoOfAReopenPutsBackHowTheTaskEnded(dropped:)``.
     @Test
     func aRowActionIsTheStepUndoTakesBack() async throws {
         let vault = try await TestVault()
@@ -205,6 +206,61 @@ struct ListActionTests {
             #expect(restored.scheduledAt == nil, "\(verb)")
             #expect(restored.streamId == before.streamId, "\(verb)")
         }
+        await vault.bridge.shutdown()
+    }
+
+    /// Reopening is a step like the others, and ⌘Z puts back the ending the
+    /// task had: when it was done, or why it was dropped.
+    @Test(arguments: [true, false])
+    func undoOfAReopenPutsBackHowTheTaskEnded(dropped: Bool) async throws {
+        let vault = try await TestVault()
+        let model = await list([("Renew passport", nil)], in: vault, on: Device())
+        let task = try #require(model.tasks.first)
+        let now = Int64(await vault.bridge.nowMs())
+        let ending: TriageActionIn = dropped
+            ? .drop(reason: "No longer needed")
+            : .alreadyDone(completedAt: .instant(at: now))
+        _ = try await vault.bridge.submit(.triage(ids: [task.id], action: ending))
+        let bridge = vault.bridge
+        func stored() async throws -> TaskItem? {
+            guard case let .task(item) = try await bridge.query(.entityById(id: task.id)) else { return nil }
+            return item
+        }
+        let ended = try #require(try await stored())
+
+        await model.reopen(ended)
+        #expect(model.errorMessage == nil)
+        #expect(try await stored()?.state == .todo)
+        #expect(await vault.bridge.undoState().undoLabel == "reopen “Renew passport”")
+
+        _ = try await vault.bridge.undo()
+        let restored = try #require(try await stored())
+        #expect(restored.state == ended.state)
+        #expect(restored.completedAt == ended.completedAt)
+        #expect(restored.cancelReason == ended.cancelReason)
+        await vault.bridge.shutdown()
+    }
+
+    /// An action every row already has is no error and no step: ⌘Z still
+    /// takes back the one before it, in the order the steps were made.
+    @Test
+    func anActionThatChangesNothingIsNoErrorAndNoStep() async throws {
+        let vault = try await TestVault()
+        let model = await list([("One", nil), ("Two", nil)], in: vault, on: Device())
+        let day = try at("23:30:00", "2026-07-01")
+        await model.schedule(model.tasks, at: day, hasTime: false)
+        let scheduled = await vault.bridge.undoState()
+        #expect(scheduled.undoLabel == "schedule 2 tasks")
+
+        await model.schedule(model.tasks, at: day, hasTime: false)
+        await model.reopen(model.tasks[0])
+        #expect(model.errorMessage == nil)
+        #expect(await vault.bridge.undoState() == scheduled)
+        #expect(await vault.bridge.journal.undoSteps.count == 3, "two captures and one schedule")
+
+        _ = try await vault.bridge.undo()
+        await model.refresh()
+        #expect(model.tasks.allSatisfy { $0.scheduledAt == nil })
         await vault.bridge.shutdown()
     }
 

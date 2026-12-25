@@ -9,6 +9,7 @@
 
 use sunrise_core_bindings::command::{BulkTaskActionIn, BulkTaskItemIn};
 use sunrise_core_bindings::dto::{TaskEdit, TimeValue};
+use sunrise_core_bindings::task_change::TaskChange;
 use sunrise_core_bindings::task_order::{plan_task_move, TaskDrop};
 use sunrise_core_bindings::{
     BindingError, CoreCommand, CoreQuery, CoreQueryResult, SunriseCore, TaskItem,
@@ -138,6 +139,37 @@ async fn one_refused_item_refuses_the_whole_batch() {
         .submit(CoreCommand::BulkTasks { items: Vec::new() })
         .await;
     assert!(empty.is_err(), "an empty batch is refused");
+    core.shutdown().await;
+}
+
+// --- changeTasks -----------------------------------------------------------
+
+/// Pressing Schedule on the plan a task already has is a success, and says no
+/// step was recorded, so a client's own order of steps does not count one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_a_task_already_has_records_no_step() {
+    let (_dir, core) = open_core().await;
+    let id = create(&core, "Renew passport").await;
+    let schedule = |task: TaskItem| {
+        core.change_tasks(
+            TaskChange::Schedule {
+                at_ms: 1_800_000_000_000,
+                has_time: true,
+            },
+            vec![task],
+            "America/New_York".into(),
+            "schedule".into(),
+        )
+    };
+    let first = schedule(task_of(&core, id).await).await.expect("schedule");
+    assert!(first.recorded);
+
+    let again = schedule(task_of(&core, id).await).await.expect("no error");
+    assert!(!again.recorded);
+    assert_eq!(again.not_undoable, None, "and no refusal");
+    core.undo().await.expect("undo");
+    assert!(task_of(&core, id).await.scheduled_at.is_none());
+    assert_eq!(core.undo_state().undo_label, None);
     core.shutdown().await;
 }
 
