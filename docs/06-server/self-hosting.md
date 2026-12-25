@@ -259,7 +259,7 @@ port `8443`:
 | Route | Matches | Request timeout |
 |---|---|---|
 | `sunrise-server-events` | `/api/v1/sync/events` | `0s`, none: the event stream stays open, with a keep-alive every 15 s |
-| `sunrise-server-blobs` | `GET /api/v1/blobs` | `gateway.blobDownloadTimeout` (30 m), for a whole attachment in one response |
+| `sunrise-server-blobs` | `GET /api/v1/blobs` | `gateway.blobDownloadTimeout` (30 m), for a client of `core-v0.2.0`, which reads a whole attachment in one response |
 | `sunrise-server-api` | `/api` | `gateway.requestTimeout` (60 s) |
 
 Nothing routes readiness or `/metrics`: both are on the operator port
@@ -433,7 +433,7 @@ probe_per_min        = 120                # per client address: /health, /metric
 meta_per_min         = 60                 #   /meta
 bootstrap_per_min    = 10                 #   POST /accounts, POST /devices
 account_per_min      = 60                 #   account and device management
-blob_per_min         = 600                #   /blobs/*
+blob_per_min         = 2816               #   /blobs/*, one request per 256 KiB chunk
 sync_per_min         = 12000              #   /sync/*, a backstop for a shared address
 pairing_per_min      = 600                #   /pairing/*
 failed_auth_per_5min = 20                 # 401s per address before its credentials are

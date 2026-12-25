@@ -23,7 +23,7 @@ pub enum RouteGroup {
     Bootstrap,
     /// Account reads and device management.
     Account,
-    /// The four blob routes.
+    /// The blob routes, and the pins that name blobs.
     Blob,
     /// The five sync routes.
     Sync,
@@ -114,9 +114,18 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
             "PUT",
             "/api/v1/accounts/me/recovery_blob" | "/api/v1/devices/me/nickname",
         ) => Account,
-        ("POST", "/api/v1/blobs/init" | "/api/v1/blobs/finalize")
+        (
+            "POST",
+            "/api/v1/blobs/init"
+            | "/api/v1/blobs/finalize"
+            | "/api/v1/blobs/{blob_id}/restore",
+        )
         | ("PUT", "/api/v1/blobs/{upload_id}/{chunk_idx}")
         | ("GET" | "DELETE", "/api/v1/blobs/{blob_id}")
+        | (
+            "GET",
+            "/api/v1/blobs/{blob_id}/chunks/{chunk_idx}" | "/api/v1/blobs/uploads/{upload_id}",
+        )
         | (
             "GET" | "PUT",
             "/api/v1/snapshots/{stream_id}"
@@ -165,7 +174,7 @@ pub enum Budget {
     Ops,
     /// Chunk bytes on `PUT /blobs/{upload_id}/{chunk_idx}`, per device.
     BlobUpload,
-    /// Blob bytes on `GET /blobs/{blob_id}`, per device.
+    /// Blob bytes on the two blob reads, per device.
     BlobDownload,
     /// New sync sessions, per device.
     Sessions,

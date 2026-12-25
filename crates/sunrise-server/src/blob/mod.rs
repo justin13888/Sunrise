@@ -208,6 +208,14 @@ pub trait BlobBackend: Send + Sync + std::fmt::Debug {
         upload: [u8; 16],
         idx: u32,
     ) -> Result<Option<Vec<u8>>, BlobError>;
+    /// The indexes of the pending chunks held, ascending, or `None` for an
+    /// upload [`open_upload`](Self::open_upload) never opened or one already
+    /// discarded: what a client resuming the upload need not send again.
+    async fn pending_chunks(
+        &self,
+        account: AccountKey,
+        upload: [u8; 16],
+    ) -> Result<Option<Vec<u32>>, BlobError>;
     /// Remove an upload's pending area and nothing of any other upload's.
     /// Absent is not an error.
     async fn discard_upload(&self, account: AccountKey, upload: [u8; 16]) -> Result<(), BlobError>;

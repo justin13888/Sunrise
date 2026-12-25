@@ -1,13 +1,15 @@
-//! `DELETE /api/v1/blobs/{blob_id}`: the tombstone a detaching op asks for.
+//! `DELETE /api/v1/blobs/{blob_id}`: the tombstone a detaching op asks for,
+//! and `POST /api/v1/blobs/{blob_id}/restore`, which takes it back.
 
 use super::{account, not_found, BlobIdPath};
 use crate::api::error::ApiError;
 use crate::api::ids::{parse_blob_id, parse_hex16};
-use crate::api::signed::Signed;
+use crate::api::signed::{Signed, SignedParts};
 use crate::state::ServerState;
 use kynos::di::inject::Inject;
 use kynos::extract::body::json::Json;
 use kynos::extract::params::path::Path;
+use kynos::response::status::NoContent;
 use serde::{Deserialize, Serialize};
 
 /// `DELETE /api/v1/blobs/{blob_id}` request body: the op that detached the
@@ -90,4 +92,31 @@ pub async fn delete(
             collect_after_ms: now_ms.saturating_add(state.config.retention().gc_grace_ms),
         },
     )))
+}
+
+/// Take a blob's tombstone back: the attachment that named it was restored.
+///
+/// `204` says the blob is committed and nothing will collect it, whether or
+/// not it was tombstoned, so asking twice is harmless. A blob already
+/// collected is the fetch's `404`, on which a client that still holds the
+/// chunks uploads them again.
+///
+/// The tombstone goes before the manifest is read. The other order could find
+/// the manifest, lose the blob to a collection pass running alongside, and
+/// still answer that it is safe.
+#[kynos::post("/api/v1/blobs/{blob_id}/restore", operation_id = "restoreBlob")]
+pub async fn restore(
+    Inject(state): Inject<ServerState>,
+    Path(path): Path<BlobIdPath>,
+    SignedParts(caller): SignedParts,
+) -> Result<NoContent, ApiError> {
+    let blob = parse_blob_id(&path.blob_id.0)?;
+    let account_id = &caller.principal.account.account_id;
+    state.store.clear_tombstone(account_id, &blob).await?;
+    state
+        .blobs
+        .manifest(account(&caller), blob)
+        .await?
+        .ok_or_else(not_found)?;
+    Ok(NoContent)
 }

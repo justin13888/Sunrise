@@ -478,11 +478,14 @@ it is the **content address** of bytes the server has not seen yet.
 | POST | `/api/v1/blobs/init` | `{ stream_id, chunk_count, size_bytes }` | `{ upload_id, chunk_urls: […] }` |
 | PUT | `/api/v1/blobs/<upload_id>/<i>` | raw ciphertext chunk | 204 |
 | POST | `/api/v1/blobs/finalize` | `{ upload_id, content_hash, chunk_hashes }` | `{ blob_id, size_bytes, chunk_count }` |
-| GET | `/api/v1/blobs/<blob_id>` | — | the concatenated ciphertext, `application/octet-stream` |
+| GET | `/api/v1/blobs/uploads/<upload_id>` | — | `{ held_chunks: […] }`, the indexes of the chunks an open upload holds |
+| GET | `/api/v1/blobs/<blob_id>/chunks/<i>` | — | one chunk's ciphertext, `application/octet-stream` |
+| GET | `/api/v1/blobs/<blob_id>` | — | the concatenated ciphertext, `application/octet-stream`; for `core-v0.2.0` clients only |
 | DELETE | `/api/v1/blobs/<blob_id>` | `{ stream_id, device_id, seq }` | `202 { collect_after_ms }`; a tombstone, collected later (below) |
+| POST | `/api/v1/blobs/<blob_id>/restore` | — | 204; the tombstone is lifted |
 
 Every route is authenticated and device-bound like the rest of the REST API —
-`api/blobs/` takes a signed extractor on all four — `Signed` for the two JSON bodies, `SignedBinary` for the raw chunk `PUT`, `SignedParts` for the `GET` — so the bearer, the binding and the body are verified before a handler sees the value. `init`
+`api/blobs/` takes a signed extractor on all of them — `Signed` for a JSON body, `SignedBinary` for the raw chunk `PUT`, `SignedParts` where there is no body — so the bearer, the binding and the body are verified before a handler sees the value. `init`
 answers `200`, a chunk `PUT` answers `204`, and `finalize` answers `200`.
 Alongside the hash checks, `init` and `finalize` enforce
 `1 <= chunk_count <= 4096`, `1 <= chunk_bytes <= 1 MiB`, and a
@@ -522,24 +525,36 @@ re-reads every pending chunk, checks each against the client's per-chunk BLAKE3
 and the concatenation against `content_hash`, writes the chunks under the
 content address, and writes the **manifest last**. A reader that finds no
 manifest sees no blob, so a crash mid-commit leaves an invisible partial rather
-than a short read.
+than a short read. It holds one chunk in memory at a time: the chunks are read
+once to check them and once more, checked again, to copy them.
 
-**The client is `sunrise_sync::Transport`'s four blob methods**, implemented by
+**Both directions resume.** An upload that was cut off asks
+`GET /blobs/uploads/<upload_id>` which chunks arrived and sends the rest. An
+upload that is no longer open is the chunk `PUT`'s `404 SYNC_OP_INVALID`: it was
+swept, or it was finalized and the answer was lost, which
+`POST /blobs/<blob_id>/restore` tells apart. A download asks for the chunks it
+does not hold. An index past the last chunk is `404 BLOB_CHUNK_MISSING` and a
+blob that is gone is `404 BLOB_NOT_FOUND`, so a reader never told the chunk
+count knows the end from a loss.
+
+**The whole-blob `GET` is there for one released client.** `core-v0.2.0` reads
+attachments, snapshots and key bundles through it. It cannot resume, and its
+whole size is charged up front. No later client calls it, and it goes when that
+release is no longer supported.
+
+**The client is `sunrise_sync::Transport`'s blob methods**, implemented by
 `SseTransport` and driven by `sunrise_core::sync_driver` out of the
 `blob_uploads` queue; `crates/sunrise-core/src/blob_sync.rs` records where the
-upload is driven from, what a retry re-uses, and every bound on it. Before
-[#176](https://github.com/justin13888/Sunrise/issues/176) nothing in the
-workspace called any of the four, so an attachment was readable only on the
-device that made it.
+upload is driven from, what a retry re-uses, and every bound on it.
 
-All four go through the generated relay client
+All of them go through the generated relay client
 ([#774](https://github.com/justin13888/Sunrise/issues/774)):
 `SseTransport` calls `sunrise_relay_client::api::Client` with the bearer, the
 base URL and the device binding the sync session already holds
 (`crates/sunrise-sync/src/sse/blobs.rs`). The generated client has carried the
 chunk `PUT` and the blob `GET` since spargen 0.5 accepted the empty Schema
 Object kynos describes a raw binary body with. The transport's bounds still
-apply: a fetched attachment is read under its own cap and idle deadline and a
+apply: a fetched chunk is read under its own cap and idle deadline and a
 refusal under a document's, through `sunrise_relay_client::bounded`
 ([ADR-0023](../11-adr/0023-sse-sync-transport.md) §Amendment 2026-11).
 
@@ -564,7 +579,11 @@ unrevoked and has declared a cursor in the last 30 days. A signed subscribe
 records its cursors; an unsigned one has no device to record them against. The
 device that sent the `DELETE` is excused: it wrote the op. Tombstoning again
 keeps the first tombstone and its clock. Finalizing the same ciphertext again
-lifts the tombstone, because the attachment is back.
+lifts the tombstone, because the attachment is back. So does
+`POST /api/v1/blobs/<blob_id>/restore`, which needs no upload: it answers `204`
+for any blob still committed, tombstoned or not, and the fetch's `404` for one
+already collected, on which a device that still holds the chunks uploads them
+again.
 
 #### Blob errors
 
@@ -574,8 +593,9 @@ lifts the tombstone, because the attachment is back.
 | 400 | `BLOB_HASH_MISMATCH` | A chunk's ciphertext BLAKE3, or the concatenation's, disagrees with the supplied hash. | No (re-upload). |
 | 401 | `AUTH_TOKEN_INVALID` | Missing or unverifiable bearer. | After OIDC refresh. |
 | 409 | `BLOB_CHUNK_MISSING` | `finalize` names a chunk that was never uploaded. | After uploading it. |
-| 404 | `BLOB_NOT_FOUND` | No committed blob under that id **for this account**, on a fetch or a `DELETE`. | No. |
-| 404 | `SYNC_OP_INVALID` | A chunk `PUT` under a well-formed upload id that is not open **for this account**: `init` never handed it out, or it was finalized or swept. Nothing is stored. | No: the client drops the id and reserves a new one with `init`. |
+| 404 | `BLOB_CHUNK_MISSING` | A chunk read past the blob's last chunk. | No. |
+| 404 | `BLOB_NOT_FOUND` | No committed blob under that id **for this account**, on a fetch, a `DELETE` or a restore. | No. |
+| 404 | `SYNC_OP_INVALID` | A chunk `PUT` or an upload status under a well-formed upload id that is not open **for this account**: `init` never handed it out, or it was finalized or swept. Nothing is stored. | No: the client drops the id and reserves a new one with `init`. |
 | 403 | `ACCOUNT_PENDING_DELETION` | `init`, a chunk `PUT` or `finalize` for an account whose deletion is confirmed. | No. |
 | 413 | `VALIDATION_PAYLOAD_TOO_LARGE` | Body over `max_body_bytes`. | No (shrink). |
 
@@ -943,8 +963,11 @@ until its row says so.
 | `POST /api/v1/blobs/init` | bearer+sig | 2 MiB | `blob`, `open_uploads` |
 | `POST /api/v1/blobs/finalize` | bearer+sig | 2 MiB | `blob` |
 | `PUT /api/v1/blobs/{upload_id}/{chunk_idx}` | bearer+sig | 1 MiB chunk | `blob`, `blob_up` |
+| `GET /api/v1/blobs/uploads/{upload_id}` | bearer+sig | — | `blob` |
+| `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}` | bearer+sig | — | `blob`, `blob_down` |
 | `GET /api/v1/blobs/{blob_id}` | bearer+sig | — | `blob`, `blob_down` |
 | `DELETE /api/v1/blobs/{blob_id}` | bearer+sig | 2 MiB | `blob` |
+| `POST /api/v1/blobs/{blob_id}/restore` | bearer+sig | — | `blob` |
 | `GET /api/v1/snapshots/{stream_id}` | bearer+sig | — | `blob` |
 | `PUT /api/v1/snapshots/{stream_id}` | bearer+sig | 2 MiB | `blob` |
 | `GET /api/v1/accounts/me/key_bundle` | bearer+sig | — | `blob` |
@@ -996,7 +1019,7 @@ refills continuously.
 | `meta` | `GET /api/v1/meta` | none | 60 / min (`meta_per_min`) |
 | `bootstrap` | `POST /api/v1/accounts`, `POST /api/v1/devices` | bearer | 10 / min (`bootstrap_per_min`) |
 | `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate`, `PUT /api/v1/devices/me/nickname`, `POST /api/v1/devices/push-tokens`, `POST /api/v1/sync/grants`, `POST /api/v1/sync/grants/claim`, `GET /api/v1/sync/grants`, `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | 60 / min (`account_per_min`) |
-| `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 600 / min (`blob_per_min`) |
+| `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/uploads/{upload_id}`, `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `POST /api/v1/blobs/{blob_id}/restore`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 2,816 / min (`blob_per_min`): two devices spending both byte budgets below in 256 KiB chunks |
 | `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events` | bearer+sig (+session) | 12,000 / min (`sync_per_min`), a backstop: one device is held to `sync_requests_per_min` below |
 | `pairing` | `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort`, `POST /api/v1/pairing/resolve` | bearer | 600 / min (`pairing_per_min`) |
 
@@ -1044,7 +1067,7 @@ and its refusals are labelled `scope="account"`.
 | Sync requests | the five `sync` routes | one | 1,200 / min per device (`sync_requests_per_min`) |
 | Op uploads | `POST /api/v1/sync/ops` | ops in the batch | 50 / s per device, bursting to 500 (`ops_per_sec`; the 10 s window [`backpressure-and-quotas.md`](../05-sync/backpressure-and-quotas.md) proposed) |
 | Blob upload | `PUT /api/v1/blobs/{upload_id}/{chunk_idx}` | chunk bytes | 64 MiB / min per device (`blob_upload_bytes_per_min`) |
-| Blob download | `GET /api/v1/blobs/{blob_id}` | the blob's whole size, charged before the first byte | 256 MiB / min per device (`blob_download_bytes_per_min`) |
+| Blob download | `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}`, `GET /api/v1/blobs/{blob_id}` | the chunk's size; for a whole blob, all of it, charged before the first byte | 256 MiB / min per device (`blob_download_bytes_per_min`) |
 | Open uploads | `POST /api/v1/blobs/init` | one per upload, until `finalize` or an hour untouched | 16 at once per account (`open_uploads`) |
 | Session creation | `POST /api/v1/sync/session` | one | 10 per 5 min per device (`sessions_per_5min`) |
 | Event streams | `GET /api/v1/sync/events` | one, held until the stream ends | 4 at once per device (`streams`) |

@@ -10,9 +10,15 @@
 //!    each against the client's per-chunk hash and the concatenation against
 //!    the client's `content_hash`, and only then commits under the content
 //!    address.
-//! 4. `GET /blobs/{blob_id}` streams the committed chunks back.
+//! 4. `GET /blobs/{blob_id}/chunks/{chunk_idx}` reads one committed chunk.
 //! 5. `DELETE /blobs/{blob_id}` tombstones a committed blob; its ciphertext
-//!    stays readable until maintenance collects it.
+//!    stays readable until maintenance collects it, and
+//!    `POST /blobs/{blob_id}/restore` takes the tombstone back.
+//!
+//! `GET /blobs/uploads/{upload_id}` says which chunks an open upload holds, so
+//! an interrupted one is resumed rather than sent again. `GET
+//! /blobs/{blob_id}`, the whole blob in one body, is kept for clients of
+//! `core-v0.2.0`, which read nothing else.
 //!
 //! Everything here is E2EE ciphertext. The server never holds a key and can
 //! never read a byte of it; hashing is an *integrity* check, not a content
@@ -40,9 +46,9 @@
 //!
 //! # Where each step lives
 //!
-//! The upload — `init`, `put_chunk`, `finalize` and what `finalize` settles —
-//! is here, with the bounds and storage keys every step shares. The read is
-//! [`fetch`] and the tombstone is [`delete`].
+//! The upload — `init`, `put_chunk`, `upload_status`, `finalize` and what
+//! `finalize` settles — is here, with the bounds and storage keys every step
+//! shares. The reads are [`fetch`] and the tombstone is [`delete`].
 
 pub mod delete;
 pub mod fetch;
@@ -60,7 +66,7 @@ use crate::api::error::{codes, ApiError};
 use crate::api::ids::{parse_hash, parse_hex16, parse_upload_id};
 use crate::api::ratelimit::policy::Budget;
 use crate::api::ratelimit::Throttled;
-use crate::api::signed::{Caller, Signed, SignedBinary};
+use crate::api::signed::{Caller, Signed, SignedBinary, SignedParts};
 use crate::blob::{AccountKey, Manifest};
 use crate::state::ServerState;
 use crate::store::CommittedBlob;
@@ -148,6 +154,21 @@ pub struct ChunkPath {
     pub chunk_idx: u32,
 }
 
+/// `{upload_id}` in an upload status path.
+#[derive(Debug, Clone, Deserialize, kynos::PathParams, kynos::Schema)]
+pub struct UploadIdPath {
+    /// The upload being asked about.
+    pub upload_id: UploadId,
+}
+
+/// `GET /api/v1/blobs/uploads/{upload_id}` response body.
+#[derive(Debug, Clone, Serialize, Deserialize, kynos::Schema)]
+#[serde(deny_unknown_fields)]
+pub struct UploadStatusResponse {
+    /// The indexes of the chunks the relay holds for this upload, ascending.
+    pub held_chunks: Vec<u32>,
+}
+
 /// `{blob_id}` in a blob fetch path.
 #[derive(Debug, Clone, Deserialize, kynos::PathParams, kynos::Schema)]
 pub struct BlobIdPath {
@@ -186,8 +207,7 @@ impl std::fmt::Display for GrantIdHex {
 /// Its schema is one string, so one query value carries it.
 impl kynos::schema::ParamValue for GrantIdHex {}
 
-/// The query a read of a Stream's ciphertext takes: `GET /blobs/{blob_id}`
-/// and `GET /snapshots/{stream_id}`.
+/// The query a read of a Stream's ciphertext takes: the two blob reads and `GET /snapshots/{stream_id}`.
 #[derive(Debug, Clone, Deserialize, kynos::Schema, kynos::QueryParams)]
 pub struct GrantQuery {
     /// A viewer grant the caller holds (ADR-0074): the read is served from
@@ -336,24 +356,72 @@ pub async fn put_chunk(
     Ok(NoContent)
 }
 
+/// Which chunks of an open upload the relay already holds.
+///
+/// What a client asks before it sends anything, so an upload cut off by a lost
+/// connection, a refusal or a restart carries on from the first chunk missing.
+/// It names chunks by index and says nothing of their bytes: `finalize` is
+/// still the check. An upload not open for this account is the chunk `PUT`'s
+/// `404 SYNC_OP_INVALID`, on which the client drops the id.
+#[kynos::get("/api/v1/blobs/uploads/{upload_id}", operation_id = "getBlobUpload")]
+pub async fn upload_status(
+    Inject(state): Inject<ServerState>,
+    Path(path): Path<UploadIdPath>,
+    SignedParts(caller): SignedParts,
+) -> Result<Json<UploadStatusResponse>, ApiError> {
+    let upload = parse_upload_id(&path.upload_id.0)?;
+    let held_chunks = state
+        .blobs
+        .pending_chunks(account(&caller), upload)
+        .await?
+        .ok_or(crate::blob::BlobError::UploadNotOpen)?;
+    Ok(Json(UploadStatusResponse { held_chunks }))
+}
+
+/// One pending chunk, checked against the hash the client claims for it.
+///
+/// The client's hashes are a claim; this is the check. A chunk that never
+/// arrived, arrived truncated, or arrived corrupted fails here rather than
+/// becoming an unreadable attachment that only surfaces months later on
+/// another device.
+async fn checked_pending(
+    state: &ServerState,
+    account: AccountKey,
+    upload: [u8; 16],
+    idx: usize,
+    want: &[u8; 32],
+) -> Result<Vec<u8>, ApiError> {
+    let idx = u32::try_from(idx).map_err(|_| ApiError::internal())?;
+    let bytes = state
+        .blobs
+        .get_pending(account, upload, idx)
+        .await?
+        .ok_or_else(|| {
+            ApiError::conflict(
+                codes::BLOB_CHUNK_MISSING,
+                format!("chunk {idx} was never uploaded"),
+            )
+        })?;
+    if blake3::hash(&bytes).as_bytes() != want {
+        state.metrics.incr("sunrise_blob_hash_mismatch_total");
+        return Err(hash_mismatch(format!("chunk {idx} hash mismatch")));
+    }
+    Ok(bytes)
+}
+
 /// Check every stored chunk and commit the blob under its content address.
 ///
 /// # Memory
 ///
-/// Every chunk is resident at once. The verification loop reads each chunk
-/// back, hashes it, and keeps it so the commit that follows does not have to
-/// read it a second time; the `MAX_BLOB_BYTES` check runs *after* that loop,
-/// on a total the loop has already accumulated in full. So the 100 MB
-/// per-attachment ceiling does not bound what this holds — `MAX_CHUNK_COUNT` x
-/// `MAX_CHUNK_BYTES`, 4096 x 1 MiB, does, and the peak before the ceiling can
-/// fire is about 4 GiB.
+/// One chunk at a time, of at most `MAX_CHUNK_BYTES`. The content address is
+/// not known to be right until the last chunk is hashed, so nothing can be
+/// committed under it before then: the chunks are read once to check them and
+/// again to copy them, rather than kept in between. The copy checks each
+/// chunk again, because a re-sent `PUT` can replace one between the passes
+/// and what is committed has to be what was hashed.
 ///
-/// `fetch` streams one chunk at a time, and its doc records why: a single
-/// buffered blob pinned 100 MB of the relay's memory and concurrent fetches
-/// made that an availability problem. This path has the same shape and a
-/// larger bound. It is stated rather than fixed because checking the size
-/// inside the loop changes which requests this endpoint accepts, which is a
-/// decision to take deliberately and not a tidy-up.
+/// `MAX_BLOB_BYTES` is checked as the total grows, so an upload past it is
+/// refused at the first chunk over rather than after 4 GiB of reads.
 #[kynos::post("/api/v1/blobs/finalize", operation_id = "finalizeBlobUpload")]
 pub async fn finalize(
     Inject(state): Inject<ServerState>,
@@ -377,47 +445,27 @@ pub async fn finalize(
     refuse_if_pending(&state, &caller).await?;
 
     let account = account(&caller);
-    // Re-hash what is actually on disk. The client's hashes are a claim; this
-    // is the check. A chunk that never arrived, arrived truncated, or arrived
-    // corrupted all fail here rather than becoming an unreadable attachment
-    // that only surfaces months later on another device.
     let mut hasher = blake3::Hasher::new();
-    let mut chunks = Vec::with_capacity(expected.len());
     let mut size_bytes: u64 = 0;
     let read_span = sunrise_telemetry::span(
         "blob.chunk_read",
         [Attr::count(Count::Chunks, expected.len() as u64)],
     );
     for (idx, want) in expected.iter().enumerate() {
-        let idx = u32::try_from(idx).map_err(|_| ApiError::internal())?;
-        let bytes = state
-            .blobs
-            .get_pending(account, upload, idx)
-            .await?
-            .ok_or_else(|| {
-                ApiError::conflict(
-                    codes::BLOB_CHUNK_MISSING,
-                    format!("chunk {idx} was never uploaded"),
-                )
-            })?;
-        if blake3::hash(&bytes).as_bytes() != want {
-            state.metrics.incr("sunrise_blob_hash_mismatch_total");
-            return Err(hash_mismatch(format!("chunk {idx} hash mismatch")));
-        }
+        let bytes = checked_pending(&state, account, upload, idx, want).await?;
         hasher.update(&bytes);
         size_bytes = size_bytes.saturating_add(bytes.len() as u64);
-        chunks.push(bytes);
+        if size_bytes > MAX_BLOB_BYTES {
+            return Err(ApiError::validation(format!(
+                "blob exceeds the {MAX_BLOB_BYTES}-byte per-attachment limit"
+            )));
+        }
     }
     read_span.set(Attr::count(Count::Bytes, size_bytes));
     drop(read_span);
     if hasher.finalize().as_bytes() != &content_hash {
         state.metrics.incr("sunrise_blob_hash_mismatch_total");
         return Err(hash_mismatch("content_hash mismatch"));
-    }
-    if size_bytes > MAX_BLOB_BYTES {
-        return Err(ApiError::validation(format!(
-            "blob exceeds the {MAX_BLOB_BYTES}-byte per-attachment limit"
-        )));
     }
 
     // Commit under the content address. Written chunk-by-chunk, then the
@@ -427,15 +475,18 @@ pub async fn finalize(
     let write_span = sunrise_telemetry::span(
         "blob.chunk_write",
         [
-            Attr::count(Count::Chunks, chunks.len() as u64),
+            Attr::count(Count::Chunks, expected.len() as u64),
             Attr::count(Count::Bytes, size_bytes),
         ],
     );
-    for (idx, bytes) in chunks.iter().enumerate() {
+    for (idx, want) in expected.iter().enumerate() {
+        let bytes = checked_pending(&state, account, upload, idx, want)
+            .await
+            .inspect_err(|_| write_span.fail("chunk changed before it was committed"))?;
         let idx = u32::try_from(idx).map_err(|_| ApiError::internal())?;
         state
             .blobs
-            .put_committed(account, blob, idx, bytes)
+            .put_committed(account, blob, idx, &bytes)
             .await
             .map_err(|e| {
                 write_span.fail("chunk write failed");
@@ -443,7 +494,7 @@ pub async fn finalize(
             })?;
     }
     drop(write_span);
-    let chunk_count = u32::try_from(chunks.len()).map_err(|_| ApiError::internal())?;
+    let chunk_count = u32::try_from(expected.len()).map_err(|_| ApiError::internal())?;
     state
         .blobs
         .write_manifest(

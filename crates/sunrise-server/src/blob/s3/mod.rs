@@ -470,6 +470,27 @@ impl BlobBackend for S3Blobs {
             .map(Vec::from))
     }
 
+    /// The marker's own listing entry says the upload is open, so one listing
+    /// answers both halves.
+    async fn pending_chunks(
+        &self,
+        account: AccountKey,
+        upload: [u8; 16],
+    ) -> Result<Option<Vec<u32>>, BlobError> {
+        let prefix = upload_prefix(account, upload);
+        let mut open = false;
+        let mut held = Vec::new();
+        for object in self.list(&prefix).await? {
+            match object.key.strip_prefix(&prefix) {
+                Some(OPENED) => open = true,
+                Some(leaf) => held.extend(leaf.parse::<u32>().ok()),
+                None => {}
+            }
+        }
+        held.sort_unstable();
+        Ok(open.then_some(held))
+    }
+
     /// The marker first, so a chunk arriving during the discard is refused
     /// rather than left behind.
     async fn discard_upload(&self, account: AccountKey, upload: [u8; 16]) -> Result<(), BlobError> {

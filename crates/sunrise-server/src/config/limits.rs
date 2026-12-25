@@ -27,7 +27,9 @@ pub struct LimitsConfig {
     pub bootstrap_per_min: u32,
     /// The account and device management routes, per client address.
     pub account_per_min: u32,
-    /// The four blob routes, per client address.
+    /// The blob routes, per client address. A transfer is one request per
+    /// chunk, so this has to stay above what the byte budgets below allow, or
+    /// it and not they would be the limit.
     pub blob_per_min: u32,
     /// The five sync routes, per client address: a backstop, sized for an
     /// office or a carrier NAT behind one address. What bounds one client is
@@ -48,7 +50,7 @@ pub struct LimitsConfig {
     pub ops_per_sec: u32,
     /// Chunk bytes per device per minute on `PUT /api/v1/blobs/{..}/{..}`.
     pub blob_upload_bytes_per_min: u64,
-    /// Blob bytes per device per minute on `GET /api/v1/blobs/{blob_id}`.
+    /// Blob bytes per device per minute on the two blob reads.
     pub blob_download_bytes_per_min: u64,
     /// Uploads one account may have open at once, between `init` and
     /// `finalize`.
@@ -78,6 +80,17 @@ const SYNC_REQUESTS_PER_MIN: u32 = 1_200;
 /// good credentials, which at ten devices is 200 requests a second.
 const DEVICES_PER_ADDRESS: u32 = 10;
 
+/// The default `blob_upload_bytes_per_min`.
+const BLOB_UPLOAD_BYTES_PER_MIN: u64 = 64 * 1024 * 1024;
+
+/// The default `blob_download_bytes_per_min`.
+const BLOB_DOWNLOAD_BYTES_PER_MIN: u64 = 256 * 1024 * 1024;
+
+/// The default `blob_per_min`: two devices behind one address, each spending
+/// both byte budgets in the 256 KiB chunks a client seals, with a tenth over
+/// for the requests around the chunks.
+const BLOB_PER_MIN: u32 = 2_816;
+
 impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
@@ -86,14 +99,14 @@ impl Default for LimitsConfig {
             meta_per_min: 60,
             bootstrap_per_min: 10,
             account_per_min: 60,
-            blob_per_min: 600,
+            blob_per_min: BLOB_PER_MIN,
             sync_per_min: DEVICES_PER_ADDRESS * SYNC_REQUESTS_PER_MIN,
             pairing_per_min: 600,
             failed_auth_per_5min: 20,
             sync_requests_per_min: SYNC_REQUESTS_PER_MIN,
             ops_per_sec: 50,
-            blob_upload_bytes_per_min: 64 * 1024 * 1024,
-            blob_download_bytes_per_min: 256 * 1024 * 1024,
+            blob_upload_bytes_per_min: BLOB_UPLOAD_BYTES_PER_MIN,
+            blob_download_bytes_per_min: BLOB_DOWNLOAD_BYTES_PER_MIN,
             open_uploads: 16,
             sessions_per_5min: 10,
             streams: 4,

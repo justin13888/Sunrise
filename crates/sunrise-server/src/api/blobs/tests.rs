@@ -1,5 +1,7 @@
 //! The blob routes through the router: upload, finalize, fetch and their
-//! refusals.
+//! refusals. What a transfer resumes from is in [`resume`].
+
+mod resume;
 
 use crate::api::error::codes;
 use crate::api::testing::{Client, Res, BEARER, SECOND_BEARER};
@@ -542,6 +544,18 @@ async fn every_blob_route_requires_a_bearer() {
             Method::GET,
             "/api/v1/blobs/blb_00000000000000000000000000000000",
         ),
+        (
+            Method::GET,
+            "/api/v1/blobs/blb_00000000000000000000000000000000/chunks/0",
+        ),
+        (
+            Method::GET,
+            "/api/v1/blobs/uploads/up_00000000000000000000000000000000",
+        ),
+        (
+            Method::POST,
+            "/api/v1/blobs/blb_00000000000000000000000000000000/restore",
+        ),
     ] {
         let res = client.send_as(method.clone(), path, None, None).await;
         assert_eq!(
@@ -584,6 +598,12 @@ impl HandClock {
 /// A relay on a temp blob root with three accounts: [`BEARER`] (alice) owns,
 /// [`SECOND_BEARER`] (bob) views, [`THIRD_BEARER`] (carol) holds no grant.
 pub(crate) fn sharing_relay() -> (Client, Arc<HandClock>, tempfile::TempDir) {
+    let (state, clock, dir) = sharing_state();
+    (Client::from_state(state), clock, dir)
+}
+
+/// The state [`sharing_relay`] serves, for a test that also runs maintenance.
+fn sharing_state() -> (ServerState, Arc<HandClock>, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("a temp dir");
     let clock = Arc::new(HandClock(AtomicU64::new(T0_MS)));
     let state = ServerState::with_clock(
@@ -599,7 +619,7 @@ pub(crate) fn sharing_relay() -> (Client, Arc<HandClock>, tempfile::TempDir) {
             .with("second", crate::Subject::new("https://idp.example", "bob"))
             .with("third", crate::Subject::new("https://idp.example", "carol")),
     ));
-    (Client::from_state(state), clock, dir)
+    (state, clock, dir)
 }
 
 /// Alice registers a grant on `stream` under claim token `tag`; its id.

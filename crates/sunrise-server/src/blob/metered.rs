@@ -92,6 +92,14 @@ impl BlobBackend for MeteredBlobs {
         self.timed("read", self.inner.get_pending(account, upload, idx))
             .await
     }
+    async fn pending_chunks(
+        &self,
+        account: AccountKey,
+        upload: [u8; 16],
+    ) -> Result<Option<Vec<u32>>, BlobError> {
+        self.timed("read", self.inner.pending_chunks(account, upload))
+            .await
+    }
     async fn discard_upload(&self, account: AccountKey, upload: [u8; 16]) -> Result<(), BlobError> {
         self.timed("delete", self.inner.discard_upload(account, upload))
             .await

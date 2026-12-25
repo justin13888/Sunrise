@@ -210,6 +210,20 @@ impl BlobBackend for FsBlobs {
             .map_err(unavailable)
     }
 
+    async fn pending_chunks(
+        &self,
+        account: AccountKey,
+        upload: [u8; 16],
+    ) -> Result<Option<Vec<u32>>, BlobError> {
+        if !self.upload_dir(account, upload).is_dir() {
+            return Ok(None);
+        }
+        self.pending(account, upload)?
+            .held_chunks(&upload)
+            .map(Some)
+            .map_err(unavailable)
+    }
+
     async fn discard_upload(&self, account: AccountKey, upload: [u8; 16]) -> Result<(), BlobError> {
         Ok(remove_if_present(&self.upload_dir(account, upload))?)
     }
