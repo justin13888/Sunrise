@@ -1,4 +1,7 @@
-//! The second, read-only connection a search runs on.
+//! What the core does for search: the second, read-only connection a search
+//! runs on, and the background re-index.
+//!
+//! # The connection
 //!
 //! Every other call into the vault takes the one read-write connection and
 //! holds it while it runs. A search may hold it for as long as its own budget
@@ -17,7 +20,7 @@
 //! build, whose storage takes one connection and has no WAL; and a vault the
 //! second open fails on, which is logged once.
 
-use super::Core;
+use super::{Core, CoreError};
 use crate::engine::EngineError;
 use crate::queries::{Query, QueryResult};
 use sunrise_storage::Db;
@@ -53,6 +56,41 @@ impl Core {
             return None;
         };
         Some(answer_in_one_read(&self.engine, db, q.clone()))
+    }
+
+    /// Bring the word index of search into line with the vault's content
+    /// language (`search.content_language`, ADR-0052 §6), in the background:
+    /// it is re-tokenized into a shadow index a batch at a time, each batch
+    /// its own transaction with the vault released between them, and swapped
+    /// in with the last. Search answers from the old index until the swap,
+    /// and a re-index cut short resumes where it stopped at the next call.
+    ///
+    /// Cheap when the index already suits the language, which is the common
+    /// case, so a client may call it after every open and after the language
+    /// changes, here or on another device. Returns the last step's progress.
+    ///
+    /// # Errors
+    /// [`CoreError::Closed`] after close; storage failures, after which the
+    /// index is the old one and the next call resumes.
+    pub async fn reindex_search(&self) -> Result<crate::engine::SearchReindex, CoreError> {
+        loop {
+            self.ensure_open()?;
+            self.ensure_writable()?;
+            let step = {
+                let mut db = self.db.lock();
+                self.engine.reindex_search_step(&mut db)?
+            };
+            if step.finished {
+                return Ok(step);
+            }
+            tracing::debug!(
+                ev = "core.search.reindex_progress",
+                n_docs = step.copied,
+                n_total = step.total,
+                "the word index re-index is part way through"
+            );
+            tokio::task::yield_now().await;
+        }
     }
 
     fn open_search_reader(&self) -> SearchReader {

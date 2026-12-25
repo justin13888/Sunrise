@@ -2,7 +2,7 @@
 //! `docs/10-cross-cutting/performance-budgets.md` §Search.
 //!
 //! The capture budget is a commit within 50 ms at p95. Searches run on a
-//! read-only connection of their own (`sunrise-core`'s `search_reader`), so
+//! read-only connection of their own (`sunrise-core`'s `core/search.rs`), so
 //! typing in the search field should not move it. This measures that through
 //! the whole core: a device that holds a large vault captures at a steady
 //! rate, while another device's ops stream in through a real relay and are

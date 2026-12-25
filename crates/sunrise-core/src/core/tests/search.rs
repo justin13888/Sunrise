@@ -1,10 +1,9 @@
-//! A search runs beside the writes and never holds them up (issue #1492).
-//!
-//! The vault's connection is held by the test itself while it searches, on
-//! the same thread: a search that needed it would never return.
+//! Search through the core: it runs beside the writes and never holds them up
+//! (issue #1492), and its indexes are built at open and re-tokenized when the
+//! content language changes.
 
 use super::*;
-use crate::core::search_reader::SearchReader;
+use crate::core::search::SearchReader;
 use sunrise_domain::TaskDraft;
 
 async fn capture(core: &Core, title: &str) -> sunrise_id::EntityRef {
@@ -37,6 +36,8 @@ fn opened(core: &Core) -> &'static str {
     }
 }
 
+/// The vault's connection is held by the test itself while it searches, on the
+/// same thread: a search that needed it would never return.
 #[tokio::test]
 // The guard is the point: the searches below run while the vault is held.
 #[allow(clippy::await_holding_lock)]
@@ -143,4 +144,74 @@ async fn a_snapshot_view_searches_on_its_own_connection() {
         .unwrap();
     assert_eq!(titles(&view, "passport").await, ["Renew the passport"]);
     assert_eq!(opened(&view), "unopened");
+}
+
+/// `Core::open` writes both search indexes from the rows when the vault has
+/// no record of them, as the first open after migration 0040 finds it, and
+/// `Core::reindex_search` re-tokenizes the word index when the content
+/// language changes (ADR-0052 §6).
+#[tokio::test]
+async fn open_builds_the_search_indexes_and_a_language_change_reindexes_them() {
+    use sunrise_domain::{PrefTarget, PrefValue, TaskDraft};
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    for title in ["running shoes", "東京出張"] {
+        core.submit(Command::CreateTask(TaskDraft {
+            title: title.into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    }
+    core.close().await.unwrap();
+    // What an open after migration 0040 finds: empty indexes, no record.
+    {
+        let db = Db::open(
+            &dir.path().join("vault.db"),
+            &VaultRootKey::from_bytes([1u8; 32]),
+        )
+        .unwrap();
+        db.conn()
+            .execute_batch(
+                "DELETE FROM search_meta; DELETE FROM search_docs;
+                 DELETE FROM search_words; DELETE FROM search_tri;
+                 DELETE FROM search_terms;",
+            )
+            .unwrap();
+    }
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    let found = |core: &Core, q: &str| {
+        let db = core.db.lock();
+        match core
+            .engine
+            .query(
+                &db,
+                Query::Search {
+                    text: q.into(),
+                    limit: 10,
+                    prefix: false,
+                },
+            )
+            .unwrap()
+        {
+            QueryResult::Tasks(t) => t.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(found(&core, "東京"), 1, "rebuilt from the rows at open");
+    assert_eq!(found(&core, "runs"), 1, "English stems");
+    let step = core.reindex_search().await.unwrap();
+    assert!(step.finished && step.copied == 2, "{step:?}");
+    core.submit(Command::SetPreference {
+        key: "search.content_language".into(),
+        value: PrefValue::Text("ko".into()),
+        target: PrefTarget::Vault,
+    })
+    .await
+    .unwrap();
+    let step = core.reindex_search().await.unwrap();
+    assert!(step.finished, "{step:?}");
+    assert_eq!(found(&core, "runs"), 0, "Korean does not stem");
+    assert_eq!(found(&core, "東京"), 1);
+    core.close().await.unwrap();
 }

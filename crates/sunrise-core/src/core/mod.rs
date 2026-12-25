@@ -102,10 +102,10 @@ impl CoreError {
 pub struct Core {
     cfg: CoreConfig,
     /// The connection searches run on, so one never holds `db`
-    /// (`search_reader.rs`). Declared before `db` and so closed before it:
+    /// (`search.rs`). Declared before `db` and so closed before it:
     /// the last connection closed folds the `-wal` back into the vault, and a
     /// read-only one cannot.
-    search_reader: Mutex<search_reader::SearchReader>,
+    search_reader: Mutex<search::SearchReader>,
     db: Mutex<Db>,
     /// `None` only on a snapshot's read-only view, which locks nothing.
     _vault_lock: Option<VaultLock>,
@@ -739,7 +739,7 @@ impl Core {
     /// Run a read query.
     ///
     /// A search, and a saved view, which may be one, runs on a connection of
-    /// its own, so a write never waits for it (`search_reader.rs`).
+    /// its own, so a write never waits for it (`search.rs`).
     pub async fn query(&self, q: Query) -> Result<QueryResult, CoreError> {
         self.ensure_open()?;
         if matches!(q, Query::SyncStatus) {
@@ -855,7 +855,7 @@ impl Core {
         self.place_presence.lock().clear();
         self.plans.lock().clear();
         self.shared_replicas.lock().clear();
-        *self.search_reader.lock() = search_reader::SearchReader::Unavailable;
+        *self.search_reader.lock() = search::SearchReader::Unavailable;
         self.sync_shared.request_shutdown();
         let handle = self.sync_handle.lock().take();
         if let Some(h) = handle {
@@ -1659,41 +1659,6 @@ impl Core {
         db.back_up_for_rebuild()?;
         Ok(self.engine.rebuild_projection(&mut db)?)
     }
-
-    /// Bring the word index of search into line with the vault's content
-    /// language (`search.content_language`, ADR-0052 §6), in the background:
-    /// it is re-tokenized into a shadow index a batch at a time, each batch
-    /// its own transaction with the vault released between them, and swapped
-    /// in with the last. Search answers from the old index until the swap,
-    /// and a re-index cut short resumes where it stopped at the next call.
-    ///
-    /// Cheap when the index already suits the language, which is the common
-    /// case, so a client may call it after every open and after the language
-    /// changes, here or on another device. Returns the last step's progress.
-    ///
-    /// # Errors
-    /// [`CoreError::Closed`] after close; storage failures, after which the
-    /// index is the old one and the next call resumes.
-    pub async fn reindex_search(&self) -> Result<crate::engine::SearchReindex, CoreError> {
-        loop {
-            self.ensure_open()?;
-            self.ensure_writable()?;
-            let step = {
-                let mut db = self.db.lock();
-                self.engine.reindex_search_step(&mut db)?
-            };
-            if step.finished {
-                return Ok(step);
-            }
-            tracing::debug!(
-                ev = "core.search.reindex_progress",
-                n_docs = step.copied,
-                n_total = step.total,
-                "the word index re-index is part way through"
-            );
-            tokio::task::yield_now().await;
-        }
-    }
 }
 
 impl Drop for Core {
@@ -1777,7 +1742,7 @@ mod place;
 mod planner;
 mod published;
 mod repair;
-mod search_reader;
+mod search;
 mod share;
 mod share_records;
 mod shared_read;
