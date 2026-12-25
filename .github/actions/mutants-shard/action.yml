@@ -35,8 +35,9 @@ inputs:
   time-limit:
     description: >-
       Stop after this long (a duration `timeout` accepts, e.g. 100m) and
-      succeed with the ones reached. Only for a run no floor scores: the
-      gate refuses outcomes that stopped early. Empty runs to the end.
+      succeed with the ones reached, or fail if none was. Only for a run no
+      floor scores: the gate refuses outcomes that stopped early. Empty runs
+      to the end.
     default: ""
 
 runs:
@@ -128,13 +129,15 @@ runs:
         .github/scripts/mutants-gate.py \
           --record-revision out/mutants/revision.json
         # A mutant can turn a loop that ends into one that allocates forever,
-        # and the test timeout (minutes) is no defence: `SseTransport::
-        # take_event` returning a constant `Some` grew past 2 GB within 80 s,
-        # exhausted the runner, and GitHub shut it down mid-shard. That
-        # ended the `sunrise-sync` shard every night (#1366). So each test
-        # process gets half the machine's memory as address space: past it an
-        # allocation fails, the test aborts, and the mutant is caught. Set as
-        # cargo's target runner, so it reaches the tests and not `rustc`.
+        # and the test timeout (minutes) is no defence: with `SseTransport::
+        # take_event` returning a constant `Some`, a test helper that collects
+        # events until there are none (`drain` in sunrise-sync's
+        # src/sse/tests/buffer.rs) grew past 2 GB within 80 s, exhausted the
+        # runner, and GitHub shut it down mid-shard. That ended the
+        # `sunrise-sync` shard every night (#1366). So each test process gets
+        # half the machine's memory as address space: past it an allocation
+        # fails, the test aborts, and the mutant is caught. Set as cargo's
+        # target runner, so it reaches the tests and not `rustc`.
         limit="$(awk '/^MemTotal:/ { printf "%d", $2 * 1024 / 2 }' /proc/meminfo)"
         export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="prlimit --as=$limit"
         diff_args=()
@@ -165,8 +168,15 @@ runs:
           --output out/mutants || rc=$?
         case "$rc" in
           0 | 2 | 3) ;;
-          # `timeout`'s own code, so only when a limit was asked for.
-          124) echo "::notice::Stopped at the $TIME_LIMIT limit with mutants left to test." ;;
+          # `timeout`'s own code, so only when a limit was asked for. A limit
+          # that ran out in the unmutated build and test measured nothing, and
+          # the four files (one line a tested mutant) are then empty or absent.
+          124)
+            if ! grep -qs . out/mutants/mutants.out/{caught,missed,timeout,unviable}.txt; then
+              echo "::error::Stopped at the $TIME_LIMIT limit before any mutant was tested."
+              exit 1
+            fi
+            echo "::notice::Stopped at the $TIME_LIMIT limit with mutants left to test." ;;
           *) exit "$rc" ;;
         esac
         if [ -d out/mutants/mutants.out ]; then

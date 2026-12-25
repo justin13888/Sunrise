@@ -1818,11 +1818,18 @@ mkdir -p "out/mutants/$slug"
 # number beside it — verbatim the defect #246 section 2 cites.
 #
 # Captured first rather than after because HEAD can move under a run that
-# long, and the answer wanted is the tree that was mutated. cargo-mutants
-# renames an existing `mutants.out` out of the way, so the stamp waits
+# long, and the answer wanted is the tree that was mutated. The stamp waits
 # outside the output directory until the run has created it.
 staged_revision="out/mutants/$slug.revision.json"
 .github/scripts/mutants-gate.py --record-revision "$staged_revision"
+
+# An earlier run's `mutants.out` goes aside here, to the name cargo-mutants
+# would give it. A run with no mutants creates no directory and moves none, so
+# the earlier one would be stamped with this revision and reported as this run.
+if [ -d "out/mutants/$slug/mutants.out" ]; then
+  rm -rf "out/mutants/$slug/mutants.out.old"
+  mv "out/mutants/$slug/mutants.out" "out/mutants/$slug/mutants.out.old"
+fi
 
 rc=0
 # `--all-features`, and this line is the other one to read before changing it.
