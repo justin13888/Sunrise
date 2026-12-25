@@ -211,7 +211,8 @@ struct UndoModelTests {
             name: "Gym", latE7: 437_000_000, lonE7: -794_000_000, radiusM: 150, addressLabel: nil
         ))).entity
         _ = try await bridge.submitUndoable(.completeTask(id: first), label: "older")
-        _ = try await bridge.submitUndoable(.updatePlace(id: gym, edit: PlaceEdit(name: "Pool")), label: "newer")
+        let rename = PlaceEdit(name: "Pool")
+        _ = try await bridge.submitUndoable(.updatePlace(id: gym, edit: rename), label: "newer")
         _ = try await bridge.submit(.deletePlace(id: gym))
 
         await undo.undo()
