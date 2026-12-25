@@ -24,8 +24,9 @@ address, which fails while anything holds 443 on any one address, and some of
 GitHub's hosted runners keep an egress proxy on 127.0.0.2:443
 (actions/runner-images#15496).
 
-Needs Linux, Docker, `sudo` (to enter that namespace) and a built
-`sunrise-server`. CI runs it as the `deploy-test` job:
+Needs Linux, Docker, a built `sunrise-server`, and `sudo` that asks for no
+password: it is used to enter that namespace, and there to run `ss`, which names
+the process holding a port only to root. CI runs it as the `deploy-test` job:
 
     cargo build -p sunrise-server --bin sunrise-server
     python3 deploy/test/run.py --server target/debug/sunrise-server
@@ -514,6 +515,9 @@ def main() -> int:
         return 2
     if shutil.which("docker") is None:
         print("docker is not on PATH", file=sys.stderr)
+        return 2
+    if shutil.which("sudo") is None or run("sudo", "-n", "true", check=False).returncode != 0:
+        print("this test needs sudo without a password: `sudo -n true` failed", file=sys.stderr)
         return 2
 
     clients = {name: Client(name, address) for name, address in CLIENTS.items()}
