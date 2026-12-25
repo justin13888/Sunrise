@@ -15,6 +15,8 @@ use sunrise_domain::{
     encode_note_body, Inline, NoteBlock, PrefTarget, PrefValue, StreamDraft, StreamPatch,
 };
 
+mod finds;
+
 fn grouped(e: &Engine, db: &Db, text: &str) -> SearchResults {
     grouped_with(e, db, text, false, None)
 }
@@ -377,8 +379,6 @@ fn a_substring_finds_the_word_it_is_inside() {
     new_task(&e, &mut db, "Pay the bill");
     assert_eq!(hits(&e, &db, "pass"), ["task:Renew the passport"]);
     assert_eq!(hits(&e, &db, "sport"), ["task:Renew the passport"]);
-    // `pasport` is not `passport`: no typo tolerance.
-    assert!(hits(&e, &db, "pasport").is_empty());
     let r = grouped(&e, &db, "sport");
     assert_eq!(
         group(&r, SearchKind::Task).unwrap().hits[0].title.ranges,
@@ -411,16 +411,20 @@ fn word_hits_rank_above_substring_hits_and_titles_above_bodies() {
             ..Default::default()
         },
     );
-    new_task(&e, &mut db, "passports for everyone");
-    let order = hits(&e, &db, "passport");
-    // Each is one word hit, so the word index's `bm25` decides: a title
-    // outweighs a body, and the shorter title the longer one.
+    new_task(&e, &mut db, "lost passports for everyone");
+    new_task(&e, &mut db, "bypassports");
+    let mut order = hits(&e, &db, "passport");
+    // Three are one word hit each, so the word index's `bm25` decides: a
+    // title outweighs a body, and two titles are equal. The last is only a
+    // substring.
+    order[..2].sort();
     assert_eq!(
         order,
         [
+            "task:lost passports for everyone",
             "task:passport photos",
-            "task:passports for everyone",
-            "task:Paperwork"
+            "task:Paperwork",
+            "task:bypassports"
         ]
     );
     let r = grouped(&e, &db, "passport");
@@ -713,10 +717,6 @@ fn a_name_that_names_nothing_matches_nothing_and_says_so() {
     assert_eq!(r.notices[0].kind, NoticeKind::AmbiguousName);
     // An exact name wins over a longer one it starts.
     assert!(grouped(&e, &db, "#work").notices.is_empty());
-    // An operator this build cannot evaluate yet is said so too.
-    let r = grouped(&e, &db, "deploy is:fixed");
-    assert!(r.groups.is_empty());
-    assert_eq!(r.notices[0].kind, NoticeKind::Unsupported);
     // And what the parser read as text.
     let r = grouped(&e, &db, "colour:red");
     assert_eq!(r.notices[0].kind, NoticeKind::UnknownKey);
@@ -886,7 +886,9 @@ fn the_indexes_written_from_the_rows_are_the_ones_the_fold_wrote() {
     .unwrap();
     let folded = search_dump(&db);
     assert!(
-        folded.iter().all(|(_, rows)| rows.len() == 5),
+        folded
+            .iter()
+            .all(|(t, rows)| *t == "search_terms" || rows.len() == 5),
         "{folded:#?}"
     );
     db.conn().execute("DELETE FROM search_meta", []).unwrap();

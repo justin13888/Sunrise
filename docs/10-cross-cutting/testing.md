@@ -326,7 +326,9 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
   reaches 500 ms
   ([`performance-budgets.md`](./performance-budgets.md#sync-propagation-commit-on-one-device--applied-on-another)).
   An absolute budget the measured tail sits far below is the kind of check a
-  shared runner can hold. A 40-op run of the same harness is an ordinary test
+  shared runner can hold. The same job times captures beside searches and a
+  sync (`crates/sunrise-e2e/tests/search_capture_latency.rs`), failing above
+  50 ms at p95. A 40-op run of the first harness is an ordinary test
   in the workspace suite, which CI runs on every push to `master`, nightly and
   on dispatch; it asserts that every op is measured, not a
   latency bound.

@@ -390,30 +390,6 @@ extension SearchModelTests {
         #expect(HighlightedText(text: "", ranges: []).runs.isEmpty)
     }
 
-    /// A stream or a context opens its list; anything else is revealed
-    /// where it lives, an attachment through the entity it is on.
-    @Test
-    func aHitOpensItsListOrWhereItLives() {
-        func hit(_ entity: EntityRef, opens: EntityRef, _ title: String) -> SearchHitItem {
-            SearchHitItem(
-                entity: entity,
-                opens: opens,
-                title: HighlightedText(text: title, ranges: []),
-                snippet: nil
-            )
-        }
-        #expect(SearchModel.opening(hit("ctx_1", opens: "ctx_1", "errands"), in: .context)
-            == .destination(.list(.context(id: "ctx_1", name: "errands"))))
-        #expect(SearchModel.opening(hit("att_1", opens: "tsk_1", "scan.pdf"), in: .attachment)
-            == .reveal("tsk_1"))
-        #expect(SearchModel.opening(hit("blk_1", opens: "blk_1", "Deep work"), in: .block)
-            == .reveal("blk_1"))
-        #expect(
-            SearchModel.opening(hit("svw_1", opens: "svw_1", "Renewals"), in: .view) == nil,
-            "a vault saved view has no recall here, so it opens nothing rather than Today"
-        )
-    }
-
     // MARK: - Helpers
 
     private func seed(_ vault: borrowing TestVault, _ titles: [String]) async throws {

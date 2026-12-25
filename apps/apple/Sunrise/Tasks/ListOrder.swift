@@ -195,10 +195,12 @@ extension TaskListKind {
     /// is an arrangement nobody would ever see twice. Upcoming is laid out
     /// by day, and a row dropped there is a reschedule to that day, not a
     /// place in an order (``UpcomingPlanner``). Unplanned is newest first by
-    /// the core's rule, so a hand-made order there would never be seen.
+    /// the core's rule, so a hand-made order there would never be seen; a
+    /// place's list is ranked as search is, and a saved view carries its own
+    /// order.
     var acceptsReordering: Bool {
         switch self {
-        case .today, .search, .upcoming, .unplanned: false
+        case .today, .search, .upcoming, .unplanned, .place, .savedView: false
         case .inbox, .stream, .context: true
         }
     }
@@ -207,7 +209,7 @@ extension TaskListKind {
     /// only by ``ListOrderImport``; `nil` for a list that never had one.
     var legacyOrderKey: String? {
         switch self {
-        case .today, .search, .upcoming, .unplanned: nil
+        case .today, .search, .upcoming, .unplanned, .place, .savedView: nil
         case .inbox: "list.order.inbox"
         case let .stream(id, _): "list.order.stream.\(id)"
         case let .context(id, _): "list.order.context.\(id)"

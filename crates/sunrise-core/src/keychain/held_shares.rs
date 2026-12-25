@@ -272,6 +272,24 @@ impl Keychain {
         Db::open(path, &self.vault_root)
     }
 
+    /// Open a second, read-only connection on this vault's own file at `path`,
+    /// for a search to run on beside the writes, or `None` when the file is
+    /// not in WAL mode, where a reader and a writer wait for each other and a
+    /// second connection would gain nothing.
+    ///
+    /// # Errors
+    /// As [`Db::open_read_only`].
+    pub(crate) fn open_search_reader(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<Option<Db>, sunrise_storage::DbError> {
+        let db = Db::open_read_only(path, &self.vault_root)?;
+        let mode: String = db
+            .conn()
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+        Ok(mode.eq_ignore_ascii_case("wal").then_some(db))
+    }
+
     /// Check the vault snapshot at `path` under this vault's key
     /// ([`Db::verify_snapshot`]); the key never leaves the keychain.
     ///
