@@ -147,7 +147,7 @@ impl Engine {
     /// at 01:00 is still on the day they were living. A task belongs to the
     /// planner day its time falls on ([`sunrise_domain::planner_day_of`]): an
     /// all-day value occupies its whole day. Overdue and slipped tasks stay,
-    /// as before; `today_section_in` sorts them out.
+    /// as before.
     ///
     /// The SQL reads the storage index up to the end of the day plus
     /// [`PREFILTER_SLACK_MS`], and membership is then decided in Rust on the

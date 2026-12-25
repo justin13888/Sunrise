@@ -138,9 +138,10 @@ pub use feature::{
 };
 pub use keychain::{IdentitySigningKey, KeySource, Keychain, KeychainError, SuccessorPublics};
 pub use queries::{
-    ActionableTask, ContextRow, DeviceRow, FocusPlanRow, FocusSessionRow, ParkedOpCount,
-    PlannerDay, Query, QueryResult, SavedViewResult, SearchGroup, SearchHit, SearchNotice,
-    SearchResults, StreamRow, TaskLateness, TodayRow, TriageRow, Unplanned,
+    ActionableTask, BlockerChoice, BlockerRow, ContextRow, DeviceRow, FocusPlanRow,
+    FocusSessionRow, ParkedOpCount, PlannerDay, Query, QueryResult, SavedViewResult, SearchGroup,
+    SearchHit, SearchNotice, SearchResults, StreamRow, TaskLateness, TodayRow, TriageRow,
+    Unplanned,
 };
 pub use relay_intents::RelayReinstatement;
 /// What [`CoreError::Db`] carries, and the copies of a vault kept beside it

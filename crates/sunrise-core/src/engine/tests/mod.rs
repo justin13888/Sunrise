@@ -42,7 +42,10 @@ use crate::control_op::{
 };
 use crate::inner_op::{decode_inner_op, encode_inner_op, InnerOp};
 use crate::keychain::{KeySource, Keychain};
-use crate::queries::{ActionableTask, BlockRow, ContextRow, FocusSessionRow, Query, QueryResult};
+use crate::queries::{
+    ActionableTask, BlockRow, BlockerChoice, BlockerRow, ContextRow, FocusSessionRow, Query,
+    QueryResult,
+};
 use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeSet;
 use std::sync::Arc;

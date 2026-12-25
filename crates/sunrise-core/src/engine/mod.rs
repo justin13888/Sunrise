@@ -59,6 +59,7 @@ use thiserror::Error;
 
 mod attachment;
 mod block;
+mod blockers;
 mod chain;
 mod compaction;
 mod conflicts;
@@ -683,6 +684,11 @@ impl Engine {
             Query::TodayView { now_ms, contexts } => self.query_today_view(db, now_ms, &contexts),
             Query::Lateness { ids } => self.query_lateness(db, &ids),
             Query::Triage => self.query_triage(db),
+            Query::Blocked => Self::query_blocked(db),
+            Query::Blockers(task) => Self::query_blockers(db, task),
+            Query::BlockerChoices { task, text, limit } => {
+                self.query_blocker_choices(db, task, &text, limit)
+            }
             Query::LapsedOccurrences { now_ms } => self.query_lapsed_occurrences(db, now_ms),
             Query::Unplanned { limit, contexts } => Self::query_unplanned(db, limit, &contexts),
             Query::Conflicts {

@@ -266,6 +266,22 @@ pub enum CoreQuery {
     },
     /// The triage queue (ADR-0047 §3), in its order.
     Triage,
+    /// The open tasks that wait on at least one task still open.
+    Blocked,
+    /// What one task was told to wait on, open blockers first.
+    Blockers {
+        /// The task.
+        task: EntityRef,
+    },
+    /// The open tasks one task could be made to wait on.
+    BlockerChoices {
+        /// The task that would wait.
+        task: EntityRef,
+        /// What was typed; empty lists the tasks touched last.
+        text: String,
+        /// The most to return.
+        limit: u32,
+    },
     /// Every live Place, by name. Holds no presence.
     Places,
     /// Every live context shift, by start (ADR-0073).
@@ -408,6 +424,11 @@ impl CoreQuery {
             Self::TodayView { now_ms, contexts } => Query::TodayView { now_ms, contexts },
             Self::Lateness { ids } => Query::Lateness { ids },
             Self::Triage => Query::Triage,
+            Self::Blocked => Query::Blocked,
+            Self::Blockers { task } => Query::Blockers(task),
+            Self::BlockerChoices { task, text, limit } => {
+                Query::BlockerChoices { task, text, limit }
+            }
             Self::Places => Query::Places,
             Self::Shifts => Query::Shifts,
             Self::ActiveShift => Query::ActiveShift,
@@ -415,6 +436,28 @@ impl CoreQuery {
             Self::Unplanned { limit, contexts } => Query::Unplanned { limit, contexts },
         }
     }
+}
+
+/// One task another waits on.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BlockerItem {
+    /// The blocker.
+    pub task: EntityRef,
+    /// Its title; `None` when it was deleted or is not on this device.
+    pub title: Option<String>,
+    /// Whether it still holds the task back.
+    pub open: bool,
+}
+
+/// One task that can be picked as a blocker.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BlockerChoiceItem {
+    /// The task.
+    pub task: EntityRef,
+    /// Its title.
+    pub title: String,
+    /// Whether picking it would close a cycle, which the core refuses.
+    pub cycles: bool,
 }
 
 /// What a query returned.
@@ -630,6 +673,21 @@ pub enum CoreQueryResult {
         /// The rows.
         rows: Vec<crate::lateness::TaskLatenessItem>,
     },
+    /// The tasks that wait on something still open.
+    Blocked {
+        /// The tasks.
+        ids: Vec<EntityRef>,
+    },
+    /// What a task waits on, open blockers first.
+    Blockers {
+        /// The rows.
+        rows: Vec<BlockerItem>,
+    },
+    /// The tasks it could be made to wait on.
+    BlockerChoices {
+        /// The rows.
+        rows: Vec<BlockerChoiceItem>,
+    },
     /// The triage queue, in its order.
     Triage {
         /// The rows.
@@ -794,6 +852,27 @@ impl CoreQueryResult {
                 rows: rows
                     .iter()
                     .map(crate::lateness::TaskLatenessItem::from)
+                    .collect(),
+            },
+            QueryResult::Blocked(ids) => Self::Blocked { ids: ids.clone() },
+            QueryResult::Blockers(rows) => Self::Blockers {
+                rows: rows
+                    .iter()
+                    .map(|r| BlockerItem {
+                        task: r.task,
+                        title: r.title.clone(),
+                        open: r.open,
+                    })
+                    .collect(),
+            },
+            QueryResult::BlockerChoices(rows) => Self::BlockerChoices {
+                rows: rows
+                    .iter()
+                    .map(|r| BlockerChoiceItem {
+                        task: r.task,
+                        title: r.title.clone(),
+                        cycles: r.cycles,
+                    })
                     .collect(),
             },
             QueryResult::Triage(rows) => Self::Triage {

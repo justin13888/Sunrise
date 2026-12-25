@@ -741,7 +741,10 @@ impl Core {
         }
         if matches!(
             q,
-            Query::Search { .. } | Query::SearchGrouped { .. } | Query::SavedView(_)
+            Query::Search { .. }
+                | Query::SearchGrouped { .. }
+                | Query::SavedView(_)
+                | Query::BlockerChoices { .. }
         ) {
             if let Some(answer) = self.search_apart(&q) {
                 return Ok(answer?);

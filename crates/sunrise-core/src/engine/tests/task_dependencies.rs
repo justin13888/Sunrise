@@ -282,3 +282,93 @@ fn unblock_cascade_reports_what_a_completion_released() {
     assert_eq!(cascade.released, vec![qa]);
     assert!(cascade.still_blocked.is_empty());
 }
+
+// ---- what a reader is told about blockers (#1477) ----
+
+fn blocked(e: &Engine, db: &Db) -> Vec<EntityRef> {
+    match e.query(db, Query::Blocked).unwrap() {
+        QueryResult::Blocked(ids) => ids,
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+fn blockers(e: &Engine, db: &Db, task: EntityRef) -> Vec<BlockerRow> {
+    match e.query(db, Query::Blockers(task)).unwrap() {
+        QueryResult::Blockers(rows) => rows,
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+fn choices(e: &Engine, db: &Db, task: EntityRef, text: &str) -> Vec<BlockerChoice> {
+    let q = Query::BlockerChoices {
+        task,
+        text: text.into(),
+        limit: 10,
+    };
+    match e.query(db, q).unwrap() {
+        QueryResult::BlockerChoices(rows) => rows,
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+/// A task is blocked while one blocker is open, and each blocker says whether
+/// it is: a done, cancelled or deleted one holds nothing back.
+#[test]
+fn a_reader_is_told_which_blockers_are_open() {
+    let mut db = db();
+    let e = engine();
+    let paint = new_task(&e, &mut db, "buy paint");
+    let brush = new_task(&e, &mut db, "find the brush");
+    let fence = new_task(&e, &mut db, "paint the fence");
+    set_blockers(&e, &mut db, fence, vec![paint, brush]).unwrap();
+    assert_eq!(blocked(&e, &db), [fence]);
+
+    e.apply(&mut db, Command::CompleteTask(paint)).unwrap();
+    assert_eq!(blocked(&e, &db), [fence], "one is still open");
+    let rows = blockers(&e, &db, fence);
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].task, rows[0].open), (brush, true), "open first");
+    assert_eq!((rows[1].task, rows[1].open), (paint, false));
+    assert_eq!(rows[1].title.as_deref(), Some("buy paint"));
+
+    e.apply(&mut db, Command::DeleteTask(brush)).unwrap();
+    assert!(blocked(&e, &db).is_empty());
+    let rows = blockers(&e, &db, fence);
+    assert!(rows.iter().all(|r| !r.open));
+    assert!(rows.iter().any(|r| r.task == brush && r.title.is_none()));
+}
+
+/// The picker lists open tasks that are not blockers yet, by what is typed or
+/// by last touched, and marks one that would close a cycle.
+#[test]
+fn blocker_choices_leave_out_what_cannot_help_and_mark_a_cycle() {
+    let mut db = db();
+    let e = engine();
+    let paint = new_task(&e, &mut db, "buy paint");
+    let fence = new_task(&e, &mut db, "paint the fence");
+    let gate = new_task(&e, &mut db, "paint the gate");
+    let done = new_task(&e, &mut db, "paint the door");
+    e.apply(&mut db, Command::CompleteTask(done)).unwrap();
+    set_blockers(&e, &mut db, fence, vec![paint]).unwrap();
+    set_blockers(&e, &mut db, gate, vec![fence]).unwrap();
+
+    let all = choices(&e, &db, fence, "");
+    assert_eq!(
+        all.len(),
+        1,
+        "not itself, its blocker or a done one: {all:?}"
+    );
+    assert_eq!((all[0].task, all[0].cycles), (gate, true));
+
+    let found = choices(&e, &db, paint, "pai");
+    let mut found: Vec<_> = found.iter().map(|c| (c.title.as_str(), c.cycles)).collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [("paint the fence", true), ("paint the gate", true)],
+        "a cycle through another task counts"
+    );
+    let far = new_task(&e, &mut db, "sand the wood");
+    let free = choices(&e, &db, fence, "sand");
+    assert_eq!((free[0].task, free[0].cycles), (far, false));
+}

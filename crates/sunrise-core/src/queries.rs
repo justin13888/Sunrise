@@ -397,6 +397,26 @@ pub enum Query {
     /// occurrence; flagged rows come first
     /// (`docs/02-domain/scheduling-constraints.md` §Hard and soft, #1084).
     Triage,
+    /// Every open task that waits on at least one task still open, by id:
+    /// what a list marks as blocked (#1477). A task whose blockers are all
+    /// done, cancelled or deleted is not in it.
+    Blocked,
+    /// Every task the named one was told to wait on, open ones first, each
+    /// with whether it still holds it back.
+    Blockers(EntityRef),
+    /// The open tasks the named one could be made to wait on: what a
+    /// blocker picker lists. The hits of `text`, or with none the tasks
+    /// touched last. One that would close a cycle is listed and says so, so
+    /// the picker can explain why it cannot be chosen.
+    BlockerChoices {
+        /// The task that would wait.
+        task: EntityRef,
+        /// What was typed, read as `Search` reads it, the last word as a
+        /// prefix.
+        text: String,
+        /// The most to return.
+        limit: u32,
+    },
     /// The routine occurrences the catch-up policy lapses now: past, open
     /// and untouched occurrences that Today, the stream and context lists
     /// leave out (`docs/02-domain/routines-and-recurrence.md` §Catch-up for
@@ -523,6 +543,12 @@ pub enum QueryResult {
     Lateness(Vec<TaskLateness>),
     /// `Triage` returns the queue, in its order.
     Triage(Vec<TriageRow>),
+    /// `Blocked` returns the ids.
+    Blocked(Vec<EntityRef>),
+    /// `Blockers` returns one row per blocker, open ones first.
+    Blockers(Vec<BlockerRow>),
+    /// `BlockerChoices` returns the tasks that can be picked.
+    BlockerChoices(Vec<BlockerChoice>),
     /// `Places` returns the live places; `EntityById` of a `plc_` id returns
     /// the one place, deleted or not.
     Places(Vec<Place>),
@@ -545,6 +571,30 @@ pub struct Unplanned {
     pub total: u32,
     /// The newest of them, at most the `limit` asked for.
     pub tasks: Vec<Task>,
+}
+
+/// One row of [`Query::Blockers`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockerRow {
+    /// The blocker.
+    pub task: EntityRef,
+    /// Its title, or `None` when it was deleted or this replica does not hold
+    /// it.
+    pub title: Option<String>,
+    /// Whether it still holds the task back. A done, cancelled or deleted
+    /// blocker does not; one this replica does not hold yet does.
+    pub open: bool,
+}
+
+/// One row of [`Query::BlockerChoices`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockerChoice {
+    /// The task that can be waited on.
+    pub task: EntityRef,
+    /// Its title.
+    pub title: String,
+    /// Whether waiting on it would close a cycle, which the core refuses.
+    pub cycles: bool,
 }
 
 /// One row of [`Query::Triage`].
