@@ -146,11 +146,11 @@ final class MorningSummaryModel {
     func complete(_ task: TaskItem) async { await write(.complete, to: [task]) }
 
     func snooze(_ task: TaskItem, _ span: SnoozeSpan) async {
-        await write(.snooze(span), to: [task])
+        await write(.snooze(span: span), to: [task])
     }
 
     func apply(_ edit: TaskEdit, to task: TaskItem) async {
-        await write(.edit(edit), to: [task])
+        await write(.edit(edit: edit), to: [task])
     }
 
     func delete(_ task: TaskItem) async {
@@ -160,7 +160,7 @@ final class MorningSummaryModel {
     /// As ``TaskListModel`` writes a row's action: whole, and one undo step.
     private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
         do {
-            try await bridge.apply(change, to: tasks, timeZone: TimeZone.current.identifier)
+            try await bridge.change(tasks, by: change, timeZone: TimeZone.current.identifier)
             await refresh()
         } catch {
             errorMessage = error.localizedDescription
@@ -270,7 +270,7 @@ final class EndOfDayPlanModel {
 
     /// Move a task out by a civil span. The evening's whole verb.
     func snooze(_ task: TaskItem, _ span: SnoozeSpan) async {
-        await write(.snooze(span), to: [task])
+        await write(.snooze(span: span), to: [task])
     }
 
     /// Push everything still open today to tomorrow, in one pass.
@@ -279,11 +279,11 @@ final class EndOfDayPlanModel {
     /// did not happen is the friction that makes people stop planning at all.
     func moveEverythingToTomorrow() async {
         guard let open = plan?.stillOpen, !open.isEmpty else { return }
-        await write(.snooze(.tomorrow), to: open)
+        await write(.snooze(span: .tomorrow), to: open)
     }
 
     func apply(_ edit: TaskEdit, to task: TaskItem) async {
-        await write(.edit(edit), to: [task])
+        await write(.edit(edit: edit), to: [task])
     }
 
     func delete(_ task: TaskItem) async {
@@ -293,7 +293,7 @@ final class EndOfDayPlanModel {
     /// As ``TaskListModel`` writes a row's action: whole, and one undo step.
     private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
         do {
-            try await bridge.apply(change, to: tasks, timeZone: TimeZone.current.identifier)
+            try await bridge.change(tasks, by: change, timeZone: TimeZone.current.identifier)
             await refresh()
         } catch {
             errorMessage = error.localizedDescription

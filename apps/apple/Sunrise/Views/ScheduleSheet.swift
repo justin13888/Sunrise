@@ -1,51 +1,21 @@
 import SwiftUI
 
-/// What the Schedule sheet opens on, and what was picked in it.
-struct SchedulePick: Equatable {
-    var date: Date
-    /// Whether the plan has a time of day. Without one it is for the day,
-    /// whatever time ``date`` happens to hold.
-    var hasTime: Bool
-
-    /// One task's own plan, so picking another day keeps the time it had, and
-    /// an all-day plan stays one. A plan already behind starts from today. For
-    /// several tasks, or one with no plan: today, no time.
-    init(for tasks: [TaskItem], now: Date, calendar: Calendar = .current) {
-        self.init(date: now, hasTime: false)
-        guard tasks.count == 1, let plan = tasks[0].scheduledAt else { return }
-        let ms = timeValueMs(value: plan, tz: calendar.timeZone.identifier)
-        let planned = Date(timeIntervalSince1970: Double(ms) / 1000)
-        switch plan {
-        case .allDay, .unknown: hasTime = false
-        case .instant, .zoned, .floating: hasTime = true
-        }
-        date = planned
-        if planned < calendar.startOfDay(for: now) {
-            let time = calendar.dateComponents([.hour, .minute], from: planned)
-            date = calendar.date(
-                bySettingHour: time.hour ?? 0, minute: time.minute ?? 0, second: 0, of: now
-            ) ?? now
-        }
-    }
-
-    private init(date: Date, hasTime: Bool) {
-        self.date = date
-        self.hasTime = hasTime
-    }
-}
-
 /// `S`: give the selection a day, and a time when it needs one.
 struct ScheduleSheet: View {
     let count: Int
-    let commit: (SchedulePick) async -> Void
+    let commit: (Date, _ hasTime: Bool) async -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var pick: SchedulePick
+    @State private var date: Date
+    @State private var hasTime: Bool
 
-    init(tasks: [TaskItem], commit: @escaping (SchedulePick) async -> Void) {
+    init(tasks: [TaskItem], now: UInt64, commit: @escaping (Date, _ hasTime: Bool) async -> Void) {
         count = tasks.count
         self.commit = commit
-        _pick = State(initialValue: SchedulePick(for: tasks, now: Date()))
+        let pick = try? schedulePick(tasks: tasks, nowMs: now, tz: TimeZone.current.identifier)
+        let ms = pick?.atMs ?? Int64(clamping: now)
+        _date = State(initialValue: Date(timeIntervalSince1970: Double(ms) / 1000))
+        _hasTime = State(initialValue: pick?.hasTime ?? false)
     }
 
     var body: some View {
@@ -54,12 +24,12 @@ struct ScheduleSheet: View {
                 .font(.headline)
             DatePicker(
                 L10n.Tasks.when,
-                selection: $pick.date,
-                displayedComponents: pick.hasTime ? [.date, .hourAndMinute] : [.date]
+                selection: $date,
+                displayedComponents: hasTime ? [.date, .hourAndMinute] : [.date]
             )
             .datePickerStyle(.graphical)
             .labelsHidden()
-            Toggle(L10n.Tasks.scheduleTime, isOn: $pick.hasTime)
+            Toggle(L10n.Tasks.scheduleTime, isOn: $hasTime)
                 .accessibilityIdentifier("schedule.time")
             HStack {
                 Spacer()
@@ -67,7 +37,7 @@ struct ScheduleSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button(L10n.Tasks.schedule) {
                     Task {
-                        await commit(pick)
+                        await commit(date, hasTime)
                         dismiss()
                     }
                 }

@@ -98,6 +98,7 @@ pub mod settings;
 pub mod shares;
 pub mod shifts;
 pub mod sync_status;
+pub mod task_change;
 pub mod task_order;
 pub mod task_row;
 pub mod types;

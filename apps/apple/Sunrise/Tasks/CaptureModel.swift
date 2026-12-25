@@ -125,3 +125,22 @@ extension CaptureIssue {
         }
     }
 }
+
+extension CaptureLanding {
+    /// What to tell the user about a task that is not on the screen it was
+    /// typed on. `nil` when its stream is one this device cannot name.
+    func note(on title: String, streams: [EntityRef: String], timeZone: String) -> String? {
+        switch self {
+        case let .stream(id):
+            return streams[id].map { L10n.Capture.savedInStream(title: title, stream: $0) }
+        case let .day(at):
+            let formatter = DateFormatter()
+            formatter.timeZone = TimeZone(identifier: timeZone)
+            formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMy")
+            let day = Date(timeIntervalSince1970: Double(timeValueMs(value: at, tz: timeZone)) / 1000)
+            return L10n.Capture.savedForDay(title: title, day: formatter.string(from: day))
+        case .inbox:
+            return L10n.Capture.savedInInbox(title: title)
+        }
+    }
+}

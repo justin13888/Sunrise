@@ -34,8 +34,8 @@ struct KeyboardSurfaces: ViewModifier {
                 )
             }
             .sheet(item: $sheets.scheduling) { batch in
-                ScheduleSheet(tasks: batch.tasks) { pick in
-                    await list.schedule(batch.tasks, at: pick.date, hasTime: pick.hasTime)
+                ScheduleSheet(tasks: batch.tasks, now: list.nowMs) { date, hasTime in
+                    await list.schedule(batch.tasks, at: date, hasTime: hasTime)
                 }
             }
             .sheet(item: $sheets.moving) { batch in

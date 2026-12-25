@@ -149,42 +149,6 @@ struct ListActionTests {
         await vault.bridge.shutdown()
     }
 
-    /// The sheet opens on the plan the task has, so moving the day keeps the
-    /// time; a plan already behind offers today.
-    @Test
-    func theScheduleSheetOpensOnThePlanTheTaskHas() async throws {
-        let vault = try await TestVault()
-        let device = Device()
-        let nine = try at("09:00:00", "2026-07-03")
-        let model = await list([
-            ("timed", .instant(at: Int64(nine.timeIntervalSince1970 * 1000))),
-            ("all day", .allDay(date: "2026-07-03")),
-            ("undated", nil)
-        ], in: vault, on: device)
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try #require(TimeZone(identifier: Self.newYork))
-        let before = try at("12:00:00", "2026-07-01")
-        let after = try at("12:00:00", "2026-07-20")
-
-        let timed = try task("timed", in: model)
-        let ahead = SchedulePick(for: [timed], now: before, calendar: calendar)
-        #expect(ahead.hasTime)
-        #expect(ahead.date == nine)
-        let behind = SchedulePick(for: [timed], now: after, calendar: calendar)
-        #expect(behind.date == (try at("09:00:00", "2026-07-20")))
-
-        let day = SchedulePick(for: [try task("all day", in: model)], now: before, calendar: calendar)
-        #expect(!day.hasTime)
-        #expect(calendar.isDate(day.date, inSameDayAs: nine))
-
-        for tasks in [[try task("undated", in: model)], model.tasks] {
-            let pick = SchedulePick(for: tasks, now: before, calendar: calendar)
-            #expect(!pick.hasTime)
-            #expect(pick.date == before)
-        }
-        await vault.bridge.shutdown()
-    }
-
     // MARK: - Undo
 
     /// ⌘Z takes back the row action just made, by name, and not the capture

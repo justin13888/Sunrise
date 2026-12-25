@@ -308,7 +308,7 @@ final class TaskListModel {
     /// the kind of its plan.
     func defer_(_ task: TaskItem, byDays days: Int) async { await defer_([task], byDays: days) }
 
-    func apply(_ edit: TaskEdit, to task: TaskItem) async { await write(.edit(edit), to: [task]) }
+    func apply(_ edit: TaskEdit, to task: TaskItem) async { await write(.edit(edit: edit), to: [task]) }
 
     /// Bind a task to a time block, which is what a drop onto the grid does
     /// from the other direction.
@@ -410,13 +410,13 @@ final class TaskListModel {
     func delete(_ tasks: [TaskItem]) async { await write(.delete, to: tasks) }
 
     func defer_(_ tasks: [TaskItem], byDays days: Int) async {
-        await write(.postpone(days: days), to: tasks)
+        await write(.deferBy(days: Int32(clamping: days)), to: tasks)
     }
 
     /// Plan the rows for `date`: at its time, or, with no time picked, for the
     /// day.
     func schedule(_ tasks: [TaskItem], at date: Date, hasTime: Bool) async {
-        await write(.schedule(date, hasTime: hasTime), to: tasks)
+        await write(.schedule(atMs: Int64(date.timeIntervalSince1970 * 1000), hasTime: hasTime), to: tasks)
     }
 
     func move(_ tasks: [TaskItem], toStream stream: EntityRef) async {
@@ -467,15 +467,18 @@ final class TaskListModel {
             ).outcome.entity
         }
         guard let created else { return false }
-        if !(ordered + tasks).contains(where: { $0.id == created }) {
-            captureNote = await whereabouts(of: created)
+        if !(ordered + tasks).contains(where: { $0.id == created }),
+           case let .task(task)? = try? await bridge.query(.entityById(id: created)) {
+            let fromStream = if case .stream = kind { true } else { false }
+            captureNote = captureLanding(task: task, fromStreamList: fromStream)
+                .note(on: task.title, streams: names.streams, timeZone: timeZone)
         }
         return true
     }
 
     private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
         guard !tasks.isEmpty else { return }
-        await commit { try await bridge.apply(change, to: tasks, timeZone: currentZone()) }
+        await commit { try await bridge.change(tasks, by: change, timeZone: currentZone()) }
     }
 
     /// `accepted` runs once the core has taken the command and before the
