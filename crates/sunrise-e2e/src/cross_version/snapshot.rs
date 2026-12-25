@@ -2,12 +2,16 @@
 //! log and publishes the record, and a device of the other build, away past
 //! what the relay kept, catches up from it (ADR-0059, ADR-0068).
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ciborium::Value;
 use sunrise_core::{Clock, SystemClock};
+use sunrise_crypto::keys::StreamKey;
+use sunrise_crypto::{decode_envelope, open_envelope_unverified};
 use sunrise_domain::INBOX_STREAM_BYTES;
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_server::metrics::Metrics;
@@ -16,6 +20,7 @@ use sunrise_server::relay_log::{account_key, DurableCaps};
 use sunrise_server::store::MetadataStore;
 use sunrise_server::ServerConfig;
 use sunrise_sync::{SseTransport, Transport};
+use sunrise_wire_protocol::{decode_frame, OpBatchPayload};
 use tokio::task::JoinHandle;
 
 use super::baseline::BaselineReplica;
@@ -63,6 +68,11 @@ pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
         .await
         .unwrap_or_else(|(_, refusal)| panic!("the account did not open: {refusal:?}"));
     let device_b = b.device_id();
+    // Nothing here rotates the Inbox's key, which both devices were paired with.
+    let keys: Vec<StreamKey> = b.held_stream_keys()[&INBOX_STREAM_BYTES]
+        .values()
+        .map(|key| StreamKey::from_bytes(*key))
+        .collect();
     let mut pair = Two {
         a,
         b: Box::new(HeadReplica(b)),
@@ -101,7 +111,7 @@ pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
         Side::A => device_a,
         Side::B => device_b,
     };
-    nothing_left_behind(&mut pair, away, away_device, store.as_ref()).await;
+    nothing_left_behind(&mut pair, away, away_device, store.as_ref(), &keys).await;
     std::mem::replace(pair.side(away), Box::new(Closed))
         .close()
         .await;
@@ -176,21 +186,17 @@ async fn forgetful_relay() -> (SocketAddr, JoinHandle<()>, Metrics, Arc<dyn Meta
 /// its tasks say, and stays so unless the returning side is elected to publish
 /// (#1530). That is not what this crossing is about, so the digest goes out
 /// first and an edit follows it: a replay is in order from the cursor, so the
-/// compactor holding the edit holds the digest too.
+/// compactor holding the edit holds the digest too. The digest itself is looked
+/// for, since any other op of the device's would say nothing about it.
 async fn nothing_left_behind(
     pair: &mut Two,
     leaving: Side,
     device: [u8; 16],
     store: &dyn MetadataStore,
+    keys: &[StreamKey],
 ) {
     pair.wait("the leaving side's Inbox digest", async |_| {
-        let accounts = store.account_summaries().await.expect("the accounts");
-        let [account] = accounts.as_slice() else {
-            panic!("one account on the relay: {accounts:?}");
-        };
-        let inbox = (account_key(&account.account_id), INBOX_STREAM_BYTES);
-        let heads = store.relay_device_heads(inbox).await.expect("the heads");
-        heads.get(&device).is_some_and(|seq| *seq > 0)
+        relay_holds_digest_of(store, device, keys).await
     })
     .await;
     let shared = pair.tasks[0];
@@ -202,6 +208,44 @@ async fn nothing_left_behind(
         pair.equal().await && pair.drained().await && pair.holds(shared, Field::Priority, "3").await
     })
     .await;
+}
+
+/// Whether the relay's log of the Inbox holds a stream digest `device` wrote,
+/// read under the Inbox's `keys`.
+async fn relay_holds_digest_of(
+    store: &dyn MetadataStore,
+    device: [u8; 16],
+    keys: &[StreamKey],
+) -> bool {
+    let accounts = store.account_summaries().await.expect("the accounts");
+    let [account] = accounts.as_slice() else {
+        panic!("one account on the relay: {accounts:?}");
+    };
+    let inbox = (account_key(&account.account_id), INBOX_STREAM_BYTES);
+    let (frames, _) = store
+        .relay_replay_after(inbox, 0, &HashMap::new())
+        .await
+        .expect("the relay's log");
+    frames.iter().any(|frame| {
+        let (_, payload) = decode_frame(&frame.bytes).expect("a stored frame");
+        let batch = OpBatchPayload::decode(&payload).expect("a stored batch");
+        batch.ops.iter().any(|op| {
+            let env = decode_envelope(op).expect("a stored op");
+            env.device_id == device
+                && keys.iter().any(|key| {
+                    open_envelope_unverified(&env, key).is_ok_and(|op| is_stream_digest(&op))
+                })
+        })
+    })
+}
+
+/// Whether an opened op is a stream digest: a map of one entry, keyed by the
+/// op's kind.
+fn is_stream_digest(op: &[u8]) -> bool {
+    let op: Value = ciborium::from_reader(op).expect("an op this run wrote");
+    op.as_map()
+        .and_then(|entries| entries.first())
+        .is_some_and(|(kind, _)| kind.as_text() == Some("StreamDigest"))
 }
 
 /// Rename the shared task on the compactor, write past what the relay keeps,
