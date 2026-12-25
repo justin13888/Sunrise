@@ -335,6 +335,15 @@ published is remembered in memory per process, so a record is uploaded once,
 and the first publish after a restart asks the relay what it pins before
 uploading.
 
+A pin deletes the blob it replaces, so a record is published only over one it
+covers: before replacing a pin, the driver fetches the pinned record and
+compares the two frontiers, which travel in clear. If the pinned one reaches
+further for any device, or a newer build wrote it, it stays and
+`sync.snapshot.withheld` is logged. Without that rule a returning device with
+the least id, which is the compactor again and writes a record on its first
+tick, could replace the only copy of the ops it had missed. What it withholds
+it publishes once a later compaction has written a record that covers the pin.
+
 **What the relay keeps.** One record per stream, the last one pinned: a new pin
 deletes the blob the old one named. Pins are not op retention's, so a record
 outlives every op it covers, and they go only with the account. The relay
@@ -377,7 +386,8 @@ certs and key envelopes the other streams' records need.
 **What it does not cover.** A record is as fresh as the compactor's cadence,
 one day. Under the relay's age bound that is always enough; under its size
 bound a stream busy enough to evict 256 MiB in a day can outrun its record. A
-returning device that is itself the compactor finds only its own last record.
+returning device that is itself the compactor finds only its own last record,
+unless it was away long enough for another to be elected and publish.
 Both leave the device `Degraded`, as before.
 
 ## What stays forever

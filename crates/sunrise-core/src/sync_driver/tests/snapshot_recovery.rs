@@ -414,7 +414,12 @@ struct EvictingRelay {
     pinned: Option<Vec<u8>>,
     /// Never finish an Inbox replay.
     hold_inbox: bool,
+    /// Do not report the Inbox's gap: it is still on its way.
+    silent_gap: bool,
+    /// The chunks of each upload, whose id is its index here.
+    uploads: Vec<Vec<u8>>,
     connects: u32,
+    fetches: u32,
 }
 
 struct EvictingTransport(Arc<parking_lot::Mutex<EvictingRelay>>);
@@ -449,7 +454,7 @@ impl Transport for EvictingTransport {
                         let held = entry.cursors.iter().find(|c| c.device_id == device);
                         inbox && held.map_or(0, |c| c.last_applied_seq) < through
                     });
-                    if gapped {
+                    if gapped && !relay.silent_gap {
                         let gap = ErrorPayload {
                             code: ErrorCode::SyncCursorGap,
                             reason: "evicted".into(),
@@ -510,7 +515,59 @@ impl Transport for EvictingTransport {
     }
 
     async fn blob_fetch(&mut self, _: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
-        Ok(self.0.lock().pinned.clone())
+        let mut relay = self.0.lock();
+        relay.fetches += 1;
+        Ok(relay.pinned.clone())
+    }
+
+    async fn blob_init(&mut self, _: &[u8; 16], _: u32, _: u64) -> Result<String, TransportError> {
+        let mut relay = self.0.lock();
+        relay.uploads.push(Vec::new());
+        Ok((relay.uploads.len() - 1).to_string())
+    }
+
+    async fn blob_put_chunk(
+        &mut self,
+        upload: &str,
+        _: u32,
+        bytes: &[u8],
+    ) -> Result<(), TransportError> {
+        let upload: usize = upload.parse().unwrap();
+        self.0.lock().uploads[upload].extend_from_slice(bytes);
+        Ok(())
+    }
+
+    async fn blob_finalize(
+        &mut self,
+        upload: &str,
+        _: &[u8; 32],
+        chunks: &[[u8; 32]],
+    ) -> Result<sunrise_sync::BlobCommit, TransportError> {
+        let upload: usize = upload.parse().unwrap();
+        let bytes = &self.0.lock().uploads[upload];
+        Ok(sunrise_sync::BlobCommit {
+            blob_id: crate::snapshot_sync::blob_id_of(bytes),
+            size_bytes: bytes.len() as u64,
+            chunk_count: u32::try_from(chunks.len()).unwrap(),
+        })
+    }
+
+    async fn snapshot_pin(
+        &mut self,
+        stream_id: &[u8; 16],
+        blob_id: &[u8; 16],
+    ) -> Result<sunrise_sync::SnapshotPin, TransportError> {
+        let mut relay = self.0.lock();
+        let named = |b: &&Vec<u8>| crate::snapshot_sync::blob_id_of(b) == *blob_id;
+        let bytes = relay.uploads.iter().find(named).unwrap().clone();
+        let size_bytes = bytes.len() as u64;
+        if *stream_id == sunrise_domain::INBOX_STREAM_BYTES {
+            relay.pinned = Some(bytes);
+        }
+        Ok(sunrise_sync::SnapshotPin {
+            blob_id: *blob_id,
+            size_bytes,
+        })
     }
 }
 
@@ -522,14 +579,19 @@ async fn syncing(
 ) -> (Arc<Core>, Arc<parking_lot::Mutex<EvictingRelay>>) {
     let core = Arc::new(behind_with(writer, dir, Duration::from_millis(100)).await);
     let relay = Arc::new(parking_lot::Mutex::new(relay));
-    let served = Arc::clone(&relay);
+    connect(&core, &relay);
+    (core, relay)
+}
+
+/// Start `core`'s sync with `relay`.
+fn connect(core: &Arc<Core>, relay: &Arc<parking_lot::Mutex<EvictingRelay>>) {
+    let served = Arc::clone(relay);
     let factory: TransportFactory = Arc::new(move |_: CredentialRead| {
         served.lock().connects += 1;
         let t = EvictingTransport(Arc::clone(&served));
         Box::pin(async move { Ok(Box::new(t) as BoxTransport) }) as ConnectFuture
     });
     core.start_sync(factory).unwrap();
-    (core, relay)
 }
 
 /// #1530: the record a gap needs is pinned after the gap was reported, while
@@ -570,6 +632,89 @@ async fn a_record_pinned_later_is_applied_in_the_session_and_live_waits_for_the_
         wait_state(&core, SyncState::Live).await;
         assert_eq!(relay.lock().connects, 1, "in the one session");
         core.shutdown().await;
+    }
+}
+
+/// #1530: a device back from an absence, which elects itself compactor and has
+/// a record of its own, ticks before it has read what it missed. It leaves
+/// alone the pinned record that covers those ops, and is caught up from it.
+/// Replacing it would delete the relay's only copy of them.
+#[tokio::test(start_paused = true)]
+async fn a_returning_compactor_does_not_replace_a_record_that_covers_more() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let core = Arc::new(behind_with(&writer, dir.path(), Duration::from_millis(100)).await);
+    let stale = own_inbox_record(&core).await;
+    let record = own_inbox_record(&writer).await;
+    let relay = Arc::new(parking_lot::Mutex::new(EvictingRelay {
+        evicted: Some((writer.device_id(), 1)),
+        pinned: Some(record.clone()),
+        hold_inbox: true,
+        silent_gap: true,
+        ..EvictingRelay::default()
+    }));
+    connect(&core, &relay);
+    // Several ticks pass before the gap report arrives.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(inbox_len(&core).await, 1, "it has not caught up yet");
+    {
+        let mut relay = relay.lock();
+        assert_eq!(relay.pinned.as_ref(), Some(&record), "the pin stands");
+        // The first tick's compaction wrote the one it holds now.
+        assert_eq!(relay.fetches, 1, "compared once, and not on every tick");
+        relay.hold_inbox = false;
+        relay.silent_gap = false;
+    }
+    wait_state(&core, SyncState::Live).await;
+    assert_eq!(inbox_len(&core).await, 2, "nothing was lost");
+    assert_ne!(relay.lock().pinned, Some(stale));
+    core.shutdown().await;
+}
+
+/// #1530: what a pinned record may be replaced with. One that covers it, or
+/// anything where it is not a record, but never one that reaches less far, nor
+/// any where only a newer build can tell.
+#[tokio::test]
+async fn a_pin_is_replaced_only_by_a_record_that_covers_it() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let core = behind(&writer, dir.path()).await;
+    let theirs = own_inbox_record(&writer).await;
+    let older = own_inbox_record(&core).await;
+    let own = own_inbox_record(&core).await;
+    let (_, newer_build) = newer_records(&core, &older).swap_remove(0);
+    let own_id = crate::snapshot_sync::blob_id_of(&own);
+
+    for (what, pinned, replaced) in [
+        ("nothing", None, true),
+        ("its own older record", Some(older), true),
+        ("not a record", Some(b"not a record".to_vec()), true),
+        ("another device's ops", Some(theirs), false),
+        ("a newer build's", Some(newer_build), false),
+    ] {
+        // As a process that has published nothing yet sees it.
+        core.note_snapshot_published(sunrise_domain::INBOX_STREAM_BYTES, [0; 16]);
+        let relay = Arc::new(parking_lot::Mutex::new(EvictingRelay {
+            pinned: pinned.clone(),
+            ..EvictingRelay::default()
+        }));
+        let mut withheld = crate::snapshot_sync::Withheld::new();
+        for _ in 0..3 {
+            crate::snapshot_sync::publish(
+                &core,
+                &mut EvictingTransport(Arc::clone(&relay)),
+                &mut withheld,
+            )
+            .await;
+        }
+        let relay = relay.lock();
+        let now = relay
+            .pinned
+            .as_deref()
+            .map(crate::snapshot_sync::blob_id_of);
+        assert_eq!(now == Some(own_id), replaced, "{what}");
+        assert_eq!(relay.pinned == pinned, !replaced, "{what}");
+        assert_eq!(relay.fetches, u32::from(pinned.is_some()), "{what}");
     }
 }
 

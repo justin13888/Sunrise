@@ -923,7 +923,7 @@ async fn session(
         transport.as_mut(),
         &subscribed,
         &caught_up,
-        &mut recovery.key_bundle_tried,
+        &mut recovery,
     )
     .await;
 
@@ -1043,7 +1043,8 @@ async fn session(
                     core.sync_publish_due_digests();
                     // The compactor's daily record rides the same tick as the
                     // compaction that wrote it (ADR-0068).
-                    crate::snapshot_sync::publish(core, transport.as_mut()).await;
+                    crate::snapshot_sync::publish(core, transport.as_mut(), &mut recovery.withheld)
+                        .await;
                     // And the account's key bundle, when this device holds
                     // keys the pinned one lacks (ADR-0069).
                     crate::key_bundle_sync::publish(core, transport.as_mut()).await;
@@ -1141,7 +1142,7 @@ async fn session(
                     transport.as_mut(),
                     &subscribed,
                     &caught_up,
-                    &mut recovery.key_bundle_tried,
+                    &mut recovery,
                 )
                 .await;
             }
@@ -1519,7 +1520,7 @@ async fn maybe_live<T: Transport + ?Sized>(
     transport: &mut T,
     subscribed: &HashSet<[u8; 16]>,
     caught_up: &HashSet<[u8; 16]>,
-    key_bundle_tried: &mut bool,
+    recovery: &mut GapRecovery,
 ) {
     if shared.current_state() != SyncState::CatchingUp {
         return;
@@ -1538,12 +1539,12 @@ async fn maybe_live<T: Transport + ?Sized>(
         // epochs before a rotation are sealed to an identity it does not
         // hold, and the account's key bundle, sealed to the identity in
         // force, carries them (ADR-0070 §4). Once a session, as for a gap.
-        if !*key_bundle_tried && core.wants_key_bundle_for_parked_ops() {
-            *key_bundle_tried = true;
+        if !recovery.key_bundle_tried && core.wants_key_bundle_for_parked_ops() {
+            recovery.key_bundle_tried = true;
             crate::key_bundle_sync::recover_if_pinned(core, transport).await;
         }
         core.sync_compact_if_due();
-        crate::snapshot_sync::publish(core, transport).await;
+        crate::snapshot_sync::publish(core, transport, &mut recovery.withheld).await;
         crate::key_bundle_sync::publish(core, transport).await;
         crate::identity_chain_sync::publish(core, transport).await;
         if shared.current_state() != SyncState::CatchingUp {
