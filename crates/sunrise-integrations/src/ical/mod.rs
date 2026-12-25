@@ -18,6 +18,8 @@
 //!   to one instant is the classic calendar-import bug, and
 //!   [`sunrise_domain::SunriseTime`] models exactly the same four cases, so
 //!   the distinction survives all the way into the vault.
+//! * A `TZID` against the bundled IANA database, then as a Windows zone name,
+//!   then by the document's own `VTIMEZONE` — see `zones`.
 //! * Line unfolding (RFC 5545 §3.1) and `\\`-escapes (§3.3.11), both
 //!   directions, and CRLF or LF line endings on input.
 //!
@@ -38,9 +40,8 @@
 //! calendar is missing.
 //!
 //! Specifically unmodelled: `VTODO`, `VJOURNAL`, `VFREEBUSY`, `VALARM`,
-//! `VTIMEZONE` (a `TZID` is resolved against the bundled IANA tzdb instead of
-//! against an inline definition), `RDATE`, `ATTACH`, `ATTENDEE`,
-//! `ORGANIZER`, `CATEGORIES`, `GEO`, `URL`, and any `X-` property. A
+//! `RDATE`, `ATTACH`, `ATTENDEE`, `ORGANIZER`, `CATEGORIES`, `GEO`, `URL`,
+//! and any `X-` property. A
 //! `RECURRENCE-ID` carrying `RANGE=THISANDFUTURE` is read as an override of
 //! its one occurrence, and the range is reported.
 //!
@@ -57,17 +58,29 @@
 //! # Layout
 //!
 //! This file holds the component parser and writer. The content-line lexer
-//! (unfolding, folding, property splitting, TEXT escaping) is `lex`, and the
-//! `DTSTART` / `DTEND` value grammar is `time`.
+//! (unfolding, folding, property splitting, TEXT escaping) is `lex`, the
+//! `DTSTART` / `DTEND` value grammar is `time`, what a `TZID` names is `zones`,
+//! and `windows` is the table of Windows zone names it looks in.
 
 mod lex;
 mod time;
+mod windows;
+mod zones;
 
 use crate::IntegrationError;
 use jiff::{civil, Timestamp};
 use lex::{escape, param, push_line, split_property, unescape, unfold_lines};
 pub(crate) use time::{bare_time_value, parse_bare_time};
 use time::{read_time, write_time};
+use zones::Zones;
+
+/// The largest document [`parse`] reads, in bytes: 32 MiB, about a hundred
+/// thousand events.
+///
+/// Parsing holds several copies of the text, so a file far past any real
+/// calendar would take the memory of the process with it. A caller that reads
+/// a file or a pipe stops there too, rather than reading it whole to be told.
+pub const MAX_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
 
 /// Properties that exist to bookkeep an iCalendar object rather than to carry
 /// anything a user typed. Dropped without a notice, except that
@@ -168,7 +181,8 @@ pub enum NoticeCode {
     UnsupportedComponent,
     /// A property carrying user content that the Block schema cannot hold.
     UnmappedProperty,
-    /// A `TZID` that is not in the bundled IANA tzdb.
+    /// A `TZID` whose zone was lost: one nothing says the rules of, read as
+    /// UTC, or one only the file defines, read as the moment it gives.
     UnknownTimezone,
     /// A value that did not parse as the type its property requires.
     BadValue,
@@ -228,9 +242,18 @@ pub struct Calendar {
 ///
 /// [`IntegrationError::Decode`] when the input contains no `VCALENDAR` at all
 /// — that is a file that is not iCalendar, which is worth failing on rather
-/// than reporting as an import of zero events.
+/// than reporting as an import of zero events — and
+/// [`IntegrationError::TooLarge`] past [`MAX_DOCUMENT_BYTES`].
 pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
-    let lines = unfold_lines(input);
+    if input.len() > MAX_DOCUMENT_BYTES {
+        return Err(IntegrationError::TooLarge {
+            limit: MAX_DOCUMENT_BYTES,
+        });
+    }
+    // A byte-order mark, which some Windows exporters write, is not part of
+    // the first line.
+    let lines = unfold_lines(input.strip_prefix('\u{feff}').unwrap_or(input));
+    let mut zones = Zones::read(&lines);
     let mut out = Calendar::default();
     let mut saw_calendar = false;
     // Component names, outermost first. The stack is what distinguishes a
@@ -253,7 +276,11 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
             }
             if comp == "VEVENT" && stack.last().map(String::as_str) == Some("VCALENDAR") {
                 current = Some(ICalEvent::new(String::new()));
-            } else if !READ_COMPONENTS.contains(&comp.as_str()) && !inside_unread(&stack) {
+            } else if !READ_COMPONENTS.contains(&comp.as_str())
+                // Already read, by `Zones::read`.
+                && comp != "VTIMEZONE"
+                && !inside_unread(&stack)
+            {
                 out.notices.push(ICalNotice::new(
                     NoticeCode::UnsupportedComponent,
                     current
@@ -285,7 +312,7 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
             continue;
         }
 
-        // Inside something we do not read (VTIMEZONE, VALARM, VTODO, …). The
+        // Inside something we do not read here (VALARM, VTODO, …). The
         // component itself was already reported; its properties are not
         // reported one by one, which would bury the notice that matters.
         if inside_unread(&stack) {
@@ -297,7 +324,7 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
             continue;
         };
 
-        read_event_property(ev, &upper, params, value, &mut out.notices);
+        read_event_property(ev, &upper, params, value, &mut zones, &mut out.notices);
     }
 
     if !saw_calendar {
@@ -319,6 +346,7 @@ fn read_event_property(
     name: &str,
     params: &str,
     value: &str,
+    zones: &mut Zones,
     notices: &mut Vec<ICalNotice>,
 ) {
     let uid = || Some(ev.uid.clone()).filter(|u| !u.is_empty());
@@ -329,13 +357,13 @@ fn read_event_property(
         "LOCATION" => ev.location = Some(unescape(value)),
         "DURATION" => ev.duration = Some(value.trim().to_string()),
         "RRULE" => ev.rrule = Some(value.trim().to_string()),
-        "DTSTART" => ev.dtstart = read_time(name, params, value, uid(), notices),
-        "DTEND" => ev.dtend = read_time(name, params, value, uid(), notices),
+        "DTSTART" => ev.dtstart = read_time(name, params, value, uid(), zones, notices),
+        "DTEND" => ev.dtend = read_time(name, params, value, uid(), zones, notices),
         // A list: one line may carry several values, and a file may carry
         // several lines.
         "EXDATE" => {
             for one in value.split(',').filter(|v| !v.trim().is_empty()) {
-                if let Some(t) = read_time(name, params, one, uid(), notices) {
+                if let Some(t) = read_time(name, params, one, uid(), zones, notices) {
                     ev.exdates.push(t);
                 }
             }
@@ -351,7 +379,7 @@ fn read_event_property(
                     ),
                 ));
             }
-            ev.recurrence_id = read_time(name, params, value, uid(), notices);
+            ev.recurrence_id = read_time(name, params, value, uid(), zones, notices);
         }
         // The one `STATUS` value that says something about the event rather
         // than about its bookkeeping: an override cancelling its occurrence.
@@ -455,6 +483,14 @@ END:VCALENDAR\r\n";
             "BEGIN:VEVENT\r\nUID:ev1\r\n{body}END:VEVENT\r\n"
         )))
         .unwrap()
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn zoned(y: i16, m: i8, d: i8, h: i8, tz: &str) -> Option<ICalTime> {
+        Some(ICalTime::Zoned {
+            civil: civil::date(y, m, d).at(h, 0, 0, 0),
+            tz: tz.into(),
+        })
     }
 
     #[test]
@@ -574,6 +610,90 @@ DTSTART:-202 0302T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         assert_eq!(cal.notices.len(), 1);
         assert_eq!(cal.notices[0].code, NoticeCode::UnknownTimezone);
         assert!(cal.notices[0].detail.contains("Mars/Olympus"));
+    }
+
+    /// Outlook and Exchange name zones as Windows does, which no IANA
+    /// database holds; read as UTC, every such meeting landed hours off.
+    #[test]
+    fn a_windows_zone_name_is_the_iana_zone_it_stands_for() {
+        for (name, iana) in [
+            ("W. Europe Standard Time", "Europe/Berlin"),
+            ("Eastern Standard Time", "America/New_York"),
+            ("india standard time", "Asia/Kolkata"),
+        ] {
+            let cal = one(&format!("DTSTART;TZID={name}:20260702T090000\r\n"));
+            assert_eq!(cal.events[0].dtstart, zoned(2026, 7, 2, 9, iana), "{name}");
+            assert!(cal.notices.is_empty(), "{name}: {:?}", cal.notices);
+        }
+    }
+
+    /// Lotus, Mozilla and Evolution prefix the IANA name with a registry.
+    #[test]
+    fn a_registry_prefixed_zone_name_is_the_iana_zone_it_ends_with() {
+        for prefix in [
+            "/mozilla.org/20050126_1/",
+            "/freeassociation.sourceforge.net/",
+        ] {
+            for iana in ["Europe/Berlin", "America/Indiana/Knox"] {
+                let cal = one(&format!("DTSTART;TZID={prefix}{iana}:20260702T090000\r\n"));
+                assert_eq!(cal.events[0].dtstart, zoned(2026, 7, 2, 9, iana));
+                assert!(cal.notices.is_empty(), "{:?}", cal.notices);
+            }
+        }
+    }
+
+    /// Outlook's shape of a zone nobody else knows: rules from 1601, with the
+    /// name escaped in the definition and quoted in the parameter. The
+    /// definition may follow the events that use it.
+    #[test]
+    fn a_zone_the_file_defines_is_read_by_its_own_rules() {
+        const ZONE: &str = "BEGIN:VTIMEZONE\r\n\
+TZID:(UTC-05:00) Eastern Time\\, office\r\n\
+BEGIN:STANDARD\r\nDTSTART:16010101T020000\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\n\
+RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=1SU;BYMONTH=11\r\nEND:STANDARD\r\n\
+BEGIN:DAYLIGHT\r\nDTSTART:16010101T020000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\n\
+RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=2SU;BYMONTH=3\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\n";
+        const EVENT: &str = "BEGIN:VEVENT\r\nUID:ev1\r\n\
+DTSTART;TZID=\"(UTC-05:00) Eastern Time, office\":20260702T090000\r\nEND:VEVENT\r\n";
+        for body in [format!("{ZONE}{EVENT}"), format!("{EVENT}{ZONE}")] {
+            let cal = parse(&wrap(&body)).unwrap();
+            // New York's clock, in summer and in winter, and so a recurring
+            // event keeps its wall-clock time across the change.
+            assert_eq!(
+                cal.events[0].dtstart,
+                zoned(2026, 7, 2, 9, "America/New_York")
+            );
+            assert!(cal.notices.is_empty(), "{:?}", cal.notices);
+        }
+    }
+
+    /// Rules no known zone follows still give the right moment. What is lost
+    /// is the zone, and that is said.
+    #[test]
+    fn a_zone_with_rules_of_its_own_gives_the_moment_and_says_the_zone_is_lost() {
+        let zone = "BEGIN:VTIMEZONE\r\nTZID:Moon Base\r\nBEGIN:STANDARD\r\n\
+DTSTART:20200101T000000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0317\r\n\
+END:STANDARD\r\nEND:VTIMEZONE\r\n";
+        let cal = parse(&wrap(&format!(
+            "{zone}BEGIN:VEVENT\r\nUID:ev1\r\nDTSTART;TZID=Moon Base:20260702T090000\r\n\
+END:VEVENT\r\n"
+        )))
+        .unwrap();
+        assert_eq!(
+            cal.events[0].dtstart,
+            Some(ICalTime::Utc("2026-07-02T05:43:00Z".parse().unwrap()))
+        );
+        assert_eq!(cal.notices.len(), 1, "{:?}", cal.notices);
+        assert_eq!(cal.notices[0].code, NoticeCode::UnknownTimezone);
+        assert!(cal.notices[0].detail.contains("Moon Base"));
+    }
+
+    #[test]
+    fn a_document_over_the_size_limit_is_refused_before_it_is_read() {
+        let fits = format!("{SAMPLE}{}", " ".repeat(MAX_DOCUMENT_BYTES - SAMPLE.len()));
+        assert_eq!(parse(&fits).unwrap().events.len(), 1);
+        let err = parse(&format!("{fits} ")).unwrap_err();
+        assert!(matches!(err, IntegrationError::TooLarge { .. }), "{err}");
     }
 
     #[test]
@@ -770,5 +890,11 @@ RECURRENCE-ID;VALUE=DATE:20260305\r\n");
     fn lf_only_input_parses() {
         let lf = SAMPLE.replace("\r\n", "\n");
         assert_eq!(parse(&lf).unwrap().events.len(), 1);
+    }
+
+    #[test]
+    fn a_leading_byte_order_mark_is_passed_over() {
+        let marked = format!("\u{feff}{SAMPLE}");
+        assert_eq!(parse(&marked).unwrap().events.len(), 1);
     }
 }

@@ -25,10 +25,8 @@ user can actually take today, and the only one that creates Blocks.
 >
 > Where this document and the build disagree:
 >
-> - **`VTIMEZONE` is not parsed or emitted.** §Time zones below describes the
->   target. A `TZID` is resolved against the **bundled IANA tzdb** instead; a
->   `TZID` the tzdb does not know is read as UTC and reported. An inline
->   `VTIMEZONE` raises an unsupported-component notice.
+> - **`VTIMEZONE` is read on import and not emitted on export.** A `TZID`
+>   resolves by the rules in §Edge cases, Time zones.
 > - **A recurring event imports as one recurring Block** when a Block can
 >   repeat it: `RRULE`, `EXDATE` and `RECURRENCE-ID` overrides map onto its
 >   series (§Recurrence below). A rule outside the engine subset, a
@@ -187,8 +185,8 @@ nothing:
 | `20260301T090000` (no zone) | `SunriseTime::Floating` |
 | `VALUE=DATE:20260301` | `SunriseTime::AllDay` |
 
-A `TZID` the bundled IANA tzdb does not know falls back to UTC and is reported;
-see §Edge cases.
+A `TZID` that is not an IANA name is resolved to one, or read as the moment the
+file's own definition gives; see §Edge cases, Time zones.
 
 ### `Block` → `VEVENT`
 
@@ -254,9 +252,8 @@ discovers, weeks later, that half their calendar is missing. Every one of the
 following raises an `ICalNotice` that the caller shows — the CLI prints them,
 and the macOS app groups them by code:
 
-`VTODO`, `VJOURNAL`, `VFREEBUSY`, `VALARM`, `VTIMEZONE`, `RDATE`, `ATTACH`,
-`ATTENDEE`, `ORGANIZER`, `CATEGORIES`, `GEO`, `URL`, and **any `X-`
-property**.
+`VTODO`, `VJOURNAL`, `VFREEBUSY`, `VALARM`, `RDATE`, `ATTACH`, `ATTENDEE`,
+`ORGANIZER`, `CATEGORIES`, `GEO`, `URL`, and **any `X-` property**.
 
 Two deliberate carve-outs:
 
@@ -277,9 +274,16 @@ Two deliberate carve-outs:
 - **Attached files (`ATTACH`):** dropped on import. The UI shows `"This event had attachments which were not imported."` once per event. Documented in user-facing help. Not produced on export (attachments are heavy and require separate handling).
 - **Time zones:**
   - *Target state:* `VTIMEZONE` blocks emitted on export. The exporter does not emit them; zoned times go out as TZID references without an accompanying definition.
-  - *Target state:* parsing an inline `VTIMEZONE` on import and using it to resolve VEVENT TZID values. The parser skips `VTIMEZONE` bodies entirely (`crates/sunrise-integrations/src/ical/mod.rs:40-42,280-285`); a `TZID` is resolved against the **bundled IANA tzdb** instead, and the skipped component is reported as an `ICalNotice` rather than dropped silently.
-  - A TZID that the bundled IANA tzdb does not know is read as UTC and reported as an `unknown_timezone` notice.
+  - A `TZID` is resolved on import in this order (`crates/sunrise-integrations/src/ical/zones.rs`), and the first that answers wins:
+    1. A name in the **bundled IANA tzdb**.
+    2. A Windows zone name, which is what Outlook and Exchange write (`W. Europe Standard Time` is `Europe/Berlin`), by the Unicode CLDR's table (`ical/windows.rs`).
+    3. The IANA name at the end of a registry-prefixed id (`/mozilla.org/20050126_1/Europe/Berlin`), or in the `X-LIC-LOCATION` of the file's own definition.
+    4. The file's own `VTIMEZONE`, wherever in the file it stands. When its clock agrees with a known zone's all through the year of the time and the year after, the time is read in that zone, so a recurring event keeps its wall-clock time across a clock change. The zone may be a neighbour that keeps the same time.
+    5. Otherwise the time is the **moment** the `VTIMEZONE`'s rules give, and an `unknown_timezone` notice says the zone was lost.
+  - A `TZID` nothing above answers is read as UTC and reported as an `unknown_timezone` notice. So is one whose `VTIMEZONE` holds a rule other than one day every year: half a definition would give a confident wrong time.
   - Floating times (no TZID) are stored as `tz: floating` and treated as user-local on each device.
+
+- **Size:** a document over 32 MiB is refused, before it is parsed, by `ical::parse` (`ical::MAX_DOCUMENT_BYTES`). The CLI, reading a file or stdin, and the apps stop reading one byte past that.
 
 ## Subscribed `.ics` URLs — not implemented
 
@@ -317,8 +321,9 @@ above: re-import updates rather than duplicates
 (`re_importing_the_same_file_updates_rather_than_duplicates`), and does so
 across a vault close/reopen; the same UID under two sources is two Blocks; the
 four RFC 5545 time kinds survive into `SunriseTime` and back; export followed by
-re-import is the identity; a `VTODO` and an unknown `TZID` are **reported**
-rather than silently dropped. `google/recurring.ics` pins the recurring
+re-import is the identity; an Outlook meeting keeps its hour
+(`an_outlook_meeting_lands_at_the_hour_it_was_set_for`); a `VTODO` and an unknown
+`TZID` are **reported** rather than silently dropped. `google/recurring.ics` pins the recurring
 mapping: a recurring event imports as one series with its `EXDATE` and its
 moved occurrence (`a_recurring_event_imports_as_one_series_with_its_exceptions`),
 re-importing it rewrites the same series
