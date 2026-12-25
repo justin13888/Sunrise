@@ -153,10 +153,7 @@ pub use planner::{
     PlanPosition, PlanRule, PlanSeverity, PlanTask, PlanUnscheduled, PlanViolation, SlotTarget,
     UnscheduleKeep, UnscheduleReason,
 };
-pub use planning::{
-    is_overdue, is_overdue_in, today_group, today_section, today_section_in, TodayGroup,
-    TodayRowDeadline, TodaySection,
-};
+pub use planning::{is_overdue, is_overdue_in, today_group, TodayGroup, TodayRowDeadline};
 pub use preferences::{
     pref_spec, preferences_ref, resolve as resolve_preference, resolve_all as resolve_preferences,
     DeviceClass, PrefDefault, PrefEntries, PrefScope, PrefSource, PrefSpec, PrefTarget, PrefType,

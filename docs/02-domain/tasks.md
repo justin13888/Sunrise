@@ -43,6 +43,7 @@ Task = {
     sort_order?:   tstr,              ; fractional index within the task's stream (or the no-stream set)
     triaged_at?:   timestamp,         ; explicit "looked at, belongs nowhere, no date"
     late_acknowledged_at?: timestamp, ; Keep in the triage queue
+    never_stale?:  bool,              ; exempt from Stale; omitted when false; a deadline overrides it when read
     blocks:        [* entity-ref],    ; blk_ refs: derived from block_tasks, read-only
     blocked_by:    [* entity-ref],    ; tsk_ refs: OR-set of tasks this depends on
     assignee?:     entity-ref,        ; prs_ ref; informational only
@@ -125,6 +126,7 @@ user-facing write surface:
 | `deferred_count` | `+1` from each defer. No command resets it. |
 | `triaged_at` | `MarkTriaged` sets it to now; `ReturnToInbox` clears it. |
 | `late_acknowledged_at` | `Triage` with `Keep` sets it to now. |
+| `never_stale` | `TaskPatch`, and `Triage` with `NeverStale`, which is refused for a task with a deadline. |
 | `sort_order` | `MoveTasks`, and the undo of one, which puts back the key it replaced (`TaskPatch.sort_order`). No client computes a key. |
 | `blocks` | Derived read-only from the `block_tasks` index; see [`time-blocks.md`](./time-blocks.md) §Symmetry. |
 | `routine_id` / `routine_occurrence` | Set only by routine materialization. No patch field in either direction. |
@@ -159,7 +161,7 @@ reader's zone and the day schedule, and is never stored:
 |---|---|
 | `LateHard` | `hard_due_at` has been missed |
 | `LateSoft` | `target_at` has been missed |
-| `Stale` | no deadline, and untouched for `stale_after_days` planner days (default 14) |
+| `Stale` | no deadline, not `never_stale`, and untouched for `stale_after_days` planner days (default 14) |
 | `OnTrack` | otherwise |
 
 An `all_day` deadline is missed at the **end** of its planner day. A slipped
@@ -168,10 +170,17 @@ An `all_day` deadline is missed at the **end** of its planner day. A slipped
 every open task that is late or stale and not acknowledged since its current
 state began, excluding paused streams and lapsed routine occurrences. Its
 actions are Defer (to a time, or to the next free slot), Already done
-(backdated), Drop (with an optional reason) and Keep. Nothing is ever changed
-automatically. Keep restarts the stale clock, so an open-ended task comes back;
-a per-task flag that exempts it is planned ([#1473](https://github.com/justin13888/Sunrise/issues/1473)). [ADR-0047](../11-adr/0047-deadlines-and-lateness.md) is the
-normative definition.
+(backdated), Drop (with an optional reason), Keep and Never stale. Nothing is
+ever changed automatically. [ADR-0047](../11-adr/0047-deadlines-and-lateness.md)
+is the normative definition.
+
+Keep restarts the stale clock, so an open-ended task comes back. **Never stale**
+sets `never_stale`, which exempts the task for good. It speaks only of a task
+held to no date: any `target_at` or `hard_due_at` overrides it. That is decided
+where lateness is read, never where either is written, because two devices can
+write the flag and a deadline concurrently and per-field merges keep both. So
+the triage action refuses a task with a deadline, a `TaskPatch` does not, and a
+deadline cleared later leaves the flag in force again.
 
 ## State machine
 
@@ -238,20 +247,25 @@ and the current state of the referenced blockers.
 - **Restored** sets `deleted = false`. Edits made while the task was deleted
   are kept, and a restore shows them.
 
-## What clients cannot do yet
+## In the clients
 
-The model above is built in the core. These parts of it have no way in from a
-client:
+Every field above can be seen and set on macOS, iOS and the CLI, and each client
+renders the core's answer rather than working one out:
 
-- adding a dependency, on any client ([#1477](https://github.com/justin13888/Sunrise/issues/1477));
-- a time-of-day, weekday or date requirement, on any client ([#1478](https://github.com/justin13888/Sunrise/issues/1478));
-- seeing or editing `target_at` in the Apple editor, rows and Today
-  ([#1479](https://github.com/justin13888/Sunrise/issues/1479)); capture and the CLI can set it;
-- filing a task as deliberately stream-less in the Apple apps ([#1494](https://github.com/justin13888/Sunrise/issues/1494)).
+| What | Apple apps | CLI |
+|---|---|---|
+| Target and deadline, apart | the editor's Dates section, two chips on a row | `target:`, `due:` in `sunrise edit`, `show` |
+| Never stale | the editor's Dates section, triage | `stale:never`, `sunrise triage never` |
+| Blockers | the editor's Waiting on section, which searches (`Query::BlockerChoices`) and shows why a task that would close a cycle cannot be picked | `blocked:<id>`, `blocked:-<id>` |
+| Whether a blocker is open | `Query::Blocked`, `Query::Blockers` | the same |
+| When and where it may be done | one editor for tasks and routines ([`scheduling-constraints.md`](./scheduling-constraints.md) §Editing) | `only:`, `prefer:` |
+| No stream, on purpose | "Keep without a stream" on an Inbox row (`MarkTriaged`) | `sunrise triage <id>` |
 
-The Apple apps also write an `instant` when deferring or scheduling, which loses
-the plan's kind ([#1481](https://github.com/justin13888/Sunrise/issues/1481)), and `sunrise drop` deletes where triage's Drop
-cancels ([#1493](https://github.com/justin13888/Sunrise/issues/1493)).
+A task is **blocked** while at least one task it waits on, by an edge the cycle
+rule keeps, is open: `todo` or `in_progress`, not archived and not deleted. A
+blocker this device does not hold is counted open.
+
+`sunrise drop` cancels a task, as triage's Drop does; `sunrise delete` deletes it.
 
 ## Validation
 
@@ -294,7 +308,7 @@ Per [ADR-0044](../11-adr/0044-per-field-ops.md):
 
 | Field | Merge |
 |---|---|
-| scalars (`title`, `state`, `priority`, `energy`, `stream_id`, the three times, `completed_at`, `cancel_reason`, `sort_order`, `triaged_at`, `late_acknowledged_at`, …) | per-field LWW register on `(hlc, device_id, seq)` |
+| scalars (`title`, `state`, `priority`, `energy`, `stream_id`, the three times, `completed_at`, `cancel_reason`, `sort_order`, `triaged_at`, `late_acknowledged_at`, `never_stale`, …) | per-field LWW register on `(hlc, device_id, seq)` |
 | `contexts`, `blocked_by` | add/remove OR-sets |
 | `blocks` | derived from `block_tasks`, not merged on the Task |
 | `deferred_count` | PN-counter |

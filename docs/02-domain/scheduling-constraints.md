@@ -162,6 +162,31 @@ no write is rejected for it. A planner preview may annotate a slot with it at
 dimension drives the "here now" view, arrival notifications, and the "not
 actionable here" flag for a `hard` violation.
 
+## Editing
+
+One editor serves tasks and routines: `sunrise_client_core::constraint_rules`
+holds what a rule may be, and `sunrise_client_core::places::requirement` the
+places. Each rule restricts one dimension (time of day, weekdays or dates), so
+two of a kind are alternatives and two kinds both apply, by §Combination. A rule
+a newer build or another client wrote with several dimensions is shown in one
+line, and can be removed or have its severity changed. A rule that is not valid
+yet (no day picked, two equal times, an end before its start) stays on screen
+and nothing is written until it is.
+
+The CLI's `sunrise edit <id>` and `sunrise routines create|edit --rules` read the
+same rules as tokens:
+
+| Token | Meaning |
+|---|---|
+| `only:<rule>` | a `hard` requirement |
+| `prefer:<rule>` | a `soft` one |
+| `only:-<rule>`, `prefer:-<rule>` | remove that rule, or that place |
+| `only:-`, `prefer:-` | remove every one of that severity |
+
+A `<rule>` is a time window (`9am-12pm`, `22:00-02:00`), weekdays (`mon,wed`,
+`mon-fri`, `weekdays`, `weekends`), dates (`2026-08-03..2026-08-17`, or
+`today..` with no end), or a place (`at:office`).
+
 ## Dependencies
 
 `blocked_by` is an add/remove OR-set on each Task

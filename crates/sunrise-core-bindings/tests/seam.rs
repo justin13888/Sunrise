@@ -21,12 +21,11 @@ use sunrise_core_bindings::dto::{
     AttachPreviewIn, CaptureIssue, CommandOutcome, Constraint, TaskDraftIn, TaskEdit, TimeValue,
 };
 use sunrise_core_bindings::vocab::{
-    constraint_summary, duration_clock, energy_label, relative_day, short_duration, today_section,
+    constraint_summary, duration_clock, energy_label, relative_day, short_duration,
 };
 use sunrise_core_bindings::{
     BindingError, ChangeEvent, ChangeListener, CoreCommand, CoreQuery, CoreQueryResult, SunriseCore,
 };
-use sunrise_domain::TodaySection::{Due, Overdue};
 use sunrise_domain::{ConstraintSeverity, Energy, TaskState};
 use sunrise_id::{EntityKind, EntityRef};
 
@@ -746,28 +745,6 @@ async fn inbox_len(core: &SunriseCore) -> usize {
     }
 }
 
-/// The overdue boundary is `due_at < start_of_today_local`. A client that
-/// wrote `due_at < now` would fail exactly this case, which is why the
-/// function is exported instead of documented.
-#[test]
-fn a_deadline_earlier_today_crosses_as_due_not_overdue() {
-    let tz = "America/New_York";
-    let due = TimeValue::Zoned {
-        civil: jiff::civil::date(2026, 3, 10).at(9, 0, 0, 0),
-        tz: tz.into(),
-    };
-    let now_ms = ms_at(2026, 3, 10, 17, tz);
-    assert_eq!(today_section(None, Some(due), now_ms, tz.into()), Due);
-
-    let yesterday = TimeValue::AllDay {
-        date: jiff::civil::date(2026, 3, 9),
-    };
-    assert_eq!(
-        today_section(None, Some(yesterday), now_ms, tz.into()),
-        Overdue
-    );
-}
-
 /// An unknown zone must not take the screen down; the seam falls back to UTC
 /// the same way `capture` does.
 #[test]
@@ -777,8 +754,8 @@ fn an_unknown_zone_falls_back_rather_than_failing_the_row() {
         date: jiff::civil::date(2026, 3, 10),
     };
     assert_eq!(
-        today_section(None, Some(due), now_ms, "Mars/Olympus_Mons".into()),
-        Due
+        relative_day(due, now_ms, "Mars/Olympus_Mons".into()).text,
+        "today"
     );
 }
 

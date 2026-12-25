@@ -6,7 +6,7 @@
 //!
 //! Ported from the Apple app's `TaskRowView.swift`, with its tests.
 
-/// A day a task is due or scheduled on, already worded by the shared
+/// A day a task is due, aimed for or scheduled on, already worded by the shared
 /// vocabulary ("tomorrow", "overdue").
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RowDay {
@@ -24,7 +24,7 @@ pub struct RowFacts {
     pub is_done: bool,
     /// 1 is highest.
     pub priority: Option<u8>,
-    /// Waiting on another task.
+    /// Waiting on a task that is still open (`Query::Blocked`).
     pub is_blocked: bool,
     /// A `hard` place requirement known not to be met where the user is.
     pub not_actionable_here: bool,
@@ -32,7 +32,9 @@ pub struct RowFacts {
     pub stream: Option<String>,
     /// The contexts' names.
     pub contexts: Vec<String>,
-    /// When it is due.
+    /// The day it is aimed for: its target, which is not a deadline.
+    pub target: Option<RowDay>,
+    /// When it is due: its hard deadline.
     pub due: Option<RowDay>,
     /// When it is scheduled.
     pub scheduled: Option<RowDay>,
@@ -61,6 +63,13 @@ pub enum RowChip {
         /// Its name.
         name: String,
     },
+    /// The day it is aimed for, worded apart from a deadline.
+    Target {
+        /// The day's words.
+        text: String,
+        /// Drawn late.
+        late: bool,
+    },
     /// When it is due.
     Due {
         /// The day's words.
@@ -68,7 +77,7 @@ pub enum RowChip {
         /// Drawn late.
         late: bool,
     },
-    /// When it is scheduled; only when it has no due day.
+    /// When it is scheduled; only when it has neither a target nor a due day.
     Scheduled {
         /// The day's words.
         text: String,
@@ -103,7 +112,9 @@ impl RowChip {
     pub const fn is_late(&self) -> bool {
         match self {
             Self::NotActionableHere => true,
-            Self::Due { late, .. } | Self::Scheduled { late, .. } => *late,
+            Self::Target { late, .. } | Self::Due { late, .. } | Self::Scheduled { late, .. } => {
+                *late
+            }
             _ => false,
         }
     }
@@ -111,9 +122,10 @@ impl RowChip {
 
 /// The chips a row draws, in order. "Not actionable here" is first: it is the
 /// one fact on the row about where the user is now, and it blocks nothing. A
-/// scheduled day shows only when there is no due day, and a deferral count
-/// only from the second, where it stops being noise and starts being a
-/// pattern.
+/// target and a deadline are two chips, the deadline first, since missing one
+/// is not missing the other. A scheduled day shows only when there is neither,
+/// and a deferral count only from the second, where it stops being noise and
+/// starts being a pattern.
 #[must_use]
 pub fn row_chips(facts: &RowFacts) -> Vec<RowChip> {
     let mut chips = Vec::new();
@@ -129,16 +141,23 @@ pub fn row_chips(facts: &RowFacts) -> Vec<RowChip> {
             .iter()
             .map(|name| RowChip::Context { name: name.clone() }),
     );
-    match (&facts.due, &facts.scheduled) {
-        (Some(due), _) => chips.push(RowChip::Due {
+    if let Some(due) = &facts.due {
+        chips.push(RowChip::Due {
             text: due.text.clone(),
             late: due.is_past,
-        }),
-        (None, Some(day)) => chips.push(RowChip::Scheduled {
+        });
+    }
+    if let Some(target) = &facts.target {
+        chips.push(RowChip::Target {
+            text: target.text.clone(),
+            late: target.is_past,
+        });
+    }
+    if let (None, None, Some(day)) = (&facts.due, &facts.target, &facts.scheduled) {
+        chips.push(RowChip::Scheduled {
             text: day.text.clone(),
             late: day.is_past,
-        }),
-        (None, None) => {}
+        });
     }
     if let Some(text) = &facts.estimate {
         chips.push(RowChip::Estimate { text: text.clone() });
@@ -221,15 +240,18 @@ pub enum RowAction {
     Schedule,
     /// Move it to another stream.
     Move,
+    /// Take it out of the Inbox, leaving it with no stream and no date.
+    KeepWithoutStream,
 }
 
 /// What a row offers, in the menu's order. A done or cancelled task is
-/// reopened where an open one is completed, as the menu swaps the two. Every
+/// reopened where an open one is completed, as the menu swaps the two. An open
+/// one in the Inbox can also leave it with no stream (ADR-0046 §3). Every
 /// one writes the task, so a vault whose edit gate locks tasks offers none:
 /// the menu disables them, and an action list has no disabled entry to show
 /// instead.
 #[must_use]
-pub fn row_actions(is_done: bool, editable: bool) -> Vec<RowAction> {
+pub fn row_actions(is_done: bool, in_inbox: bool, editable: bool) -> Vec<RowAction> {
     if !editable {
         return Vec::new();
     }
@@ -238,12 +260,16 @@ pub fn row_actions(is_done: bool, editable: bool) -> Vec<RowAction> {
     } else {
         RowAction::Complete
     };
-    vec![
+    let mut actions = vec![
         first,
         RowAction::DeferTomorrow,
         RowAction::Schedule,
         RowAction::Move,
-    ]
+    ];
+    if in_inbox && !is_done {
+        actions.push(RowAction::KeepWithoutStream);
+    }
+    actions
 }
 
 #[cfg(test)]
@@ -253,7 +279,7 @@ mod tests {
     #[test]
     fn an_open_task_offers_complete_defer_schedule_and_move() {
         assert_eq!(
-            row_actions(false, true),
+            row_actions(false, false, true),
             [
                 RowAction::Complete,
                 RowAction::DeferTomorrow,
@@ -265,16 +291,51 @@ mod tests {
 
     #[test]
     fn a_done_task_offers_reopen_in_place_of_complete() {
-        let offered = row_actions(true, true);
+        let offered = row_actions(true, true, true);
         assert_eq!(offered[0], RowAction::Reopen);
         assert!(!offered.contains(&RowAction::Complete));
         assert_eq!(offered.len(), 4);
     }
 
+    /// An Inbox row can be kept with no stream; a list it is not in offers
+    /// nothing it is already out of.
+    #[test]
+    fn an_inbox_task_can_be_kept_without_a_stream() {
+        let offered = row_actions(false, true, true);
+        assert_eq!(offered.last(), Some(&RowAction::KeepWithoutStream));
+        assert!(!row_actions(false, false, true).contains(&RowAction::KeepWithoutStream));
+    }
+
+    /// A target and a deadline are never one chip, and either stands in for
+    /// the plan.
+    #[test]
+    fn a_target_is_not_drawn_as_a_deadline() {
+        let both = RowFacts {
+            target: Some(day("yesterday", true)),
+            due: Some(day("tomorrow", false)),
+            scheduled: Some(day("today", false)),
+            ..RowFacts::default()
+        };
+        let (target, due) = (
+            RowChip::Target {
+                text: "yesterday".into(),
+                late: true,
+            },
+            RowChip::Due {
+                text: "tomorrow".into(),
+                late: false,
+            },
+        );
+        assert_eq!(row_chips(&both), [due, target.clone()]);
+        assert!(target.is_late());
+        let aimed = RowFacts { due: None, ..both };
+        assert_eq!(row_chips(&aimed), [target]);
+    }
+
     #[test]
     fn a_locked_vault_offers_no_action() {
-        assert!(row_actions(false, false).is_empty());
-        assert!(row_actions(true, false).is_empty());
+        assert!(row_actions(false, true, false).is_empty());
+        assert!(row_actions(true, false, false).is_empty());
     }
 
     #[test]

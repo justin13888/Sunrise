@@ -20,7 +20,7 @@
 
 use sunrise_domain::{
     EnergyFit, ExportDataset, ExportFormat, InterruptionReason, RRule, ScheduleConstraint,
-    SessionLength, SunriseTime, TodaySection,
+    SessionLength, SunriseTime,
 };
 
 use sunrise_client_core::vocab;
@@ -29,18 +29,6 @@ use crate::dto::{
     BlockDraftIn, BlockGridRow, Constraint, Recurrence, RoutineItem, SessionRow, TimeValue,
 };
 use crate::BindingError;
-
-/// See [`sunrise_domain::TodaySection`].
-///
-/// Declared remotely rather than mirrored so that adding a section upstream
-/// fails this crate's build instead of silently producing a value the app
-/// cannot name.
-#[uniffi::remote(Enum)]
-pub enum TodaySection {
-    Scheduled,
-    Due,
-    Overdue,
-}
 
 /// `relative_day`'s two answers, as a record.
 ///
@@ -54,27 +42,6 @@ pub struct RelativeDay {
     pub text: String,
     /// Whether the day is behind the caller's `now_ms`.
     pub is_past: bool,
-}
-
-/// Which section of Today a row belongs in.
-///
-/// See [`sunrise_domain::today_section`]: the overdue boundary is
-/// `due_at < start_of_today_local`, which is **not** `due_at < now_ms`.
-///
-/// `tz` is an IANA zone name; an unknown one falls back to UTC, for the same
-/// reason [`crate::SunriseCore::capture`] does — showing a row in the wrong
-/// section is a smaller failure than showing no rows at all.
-#[uniffi::export]
-#[must_use]
-pub fn today_section(
-    scheduled_at: Option<TimeValue>,
-    due_at: Option<TimeValue>,
-    now_ms: u64,
-    tz: String,
-) -> TodaySection {
-    let scheduled = scheduled_at.map(SunriseTime::from);
-    let due = due_at.map(SunriseTime::from);
-    vocab::today_section(scheduled.as_ref(), due.as_ref(), now_ms, &tz)
 }
 
 /// `yesterday` / `today` / `tomorrow` / `+3d`, in whole civil days.

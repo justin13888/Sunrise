@@ -1,17 +1,19 @@
-//! The two place editors, lowered onto UniFFI:
+//! The place editors and the scheduling rules, lowered onto UniFFI:
 //! [`sunrise_client_core::places::requirement`] (the task editor's `at_place`
-//! requirement) and [`sunrise_client_core::places::editor`] (the Place
-//! editor's form and its fixed point).
+//! requirement), with [`sunrise_client_core::constraint_rules`] over the same
+//! list, and [`sunrise_client_core::places::editor`] (the Place editor's form
+//! and its fixed point).
 //!
 //! Both are values across the seam: each edit takes the state and returns
 //! the next one, so a client that keeps the state in view state sees every
 //! change. Nothing is computed here.
 
+use sunrise_client_core::constraint_rules::{self, RuleKind, RuleProblem};
 use sunrise_client_core::places::editor::{self, PlaceFields, PlaceForm, PlaceWrite};
 use sunrise_client_core::places::requirement::{
     self, PlaceAddLimit, PlaceRequirement, RequiredPlace,
 };
-use sunrise_domain::{ConstraintSeverity, ScheduleConstraint};
+use sunrise_domain::{ConstraintSeverity, ScheduleConstraint, Weekday};
 use sunrise_id::EntityRef;
 
 use crate::dto::Constraint;
@@ -74,7 +76,12 @@ pub struct PlaceRequirementSummary {
     pub is_hard_elsewhere: bool,
     /// The limit that stops another place; absent while there is room.
     pub add_limit: Option<PlaceAddLimit>,
-    /// The constraint list to write; absent when nothing changed.
+    /// Whether the list is not what the task held.
+    pub changed: bool,
+    /// Whether there is room for another rule.
+    pub can_add_rule: bool,
+    /// The constraint list to write; absent when nothing changed, or while a
+    /// rule in it is not finished.
     pub edited: Option<Vec<Constraint>>,
 }
 
@@ -137,6 +144,8 @@ pub fn place_requirement_summary(state: PlaceRequirementState) -> PlaceRequireme
         has_owned_places: r.has_owned_places(),
         is_hard_elsewhere: r.is_hard_elsewhere(),
         add_limit: r.add_limit(),
+        changed: r.is_changed(),
+        can_add_rule: constraint_rules::can_add_rule(&r.constraints),
         edited: r
             .edited()
             .map(|list| list.iter().map(Constraint::from).collect()),
@@ -199,6 +208,113 @@ pub fn place_requirement_remove(
     place: EntityRef,
 ) -> PlaceRequirementState {
     edit(state, |r| r.remove(&place))
+}
+
+/// See [`sunrise_client_core::constraint_rules::RuleKind`].
+#[uniffi::remote(Enum)]
+pub enum RuleKind {
+    TimeOfDay,
+    Weekdays,
+    Dates,
+}
+
+/// See [`sunrise_client_core::constraint_rules::RuleProblem`].
+#[uniffi::remote(Enum)]
+pub enum RuleProblem {
+    Empty,
+    SameTimes,
+    DatesReversed,
+    Invalid,
+}
+
+/// One rule of the list, as the editor shows it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SchedulingRuleRow {
+    /// Where it is in the list, which names it to the calls below.
+    pub index: u32,
+    /// The rule.
+    pub rule: Constraint,
+    /// It in words, places named: `09:00–12:00, weekdays`.
+    pub phrase: String,
+    /// What stops it from being saved.
+    pub problem: Option<RuleProblem>,
+}
+
+/// Every rule in the list: each constraint that is not a place on its own.
+/// `unnamed` is what a place `catalogue` lacks is called.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rules(
+    state: PlaceRequirementState,
+    catalogue: Vec<PlaceItem>,
+    unnamed: String,
+) -> Vec<SchedulingRuleRow> {
+    let list = PlaceRequirement::from(state).constraints;
+    let name = |id: EntityRef| {
+        catalogue
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| unnamed.clone(), |p| p.name.clone())
+    };
+    constraint_rules::rules(&list)
+        .into_iter()
+        .map(|i| SchedulingRuleRow {
+            index: u32::try_from(i).unwrap_or(u32::MAX),
+            phrase: sunrise_domain::phrase::constraint_phrase(&list[i], &name),
+            problem: constraint_rules::rule_problem(&list[i]),
+            rule: Constraint::from(&list[i]),
+        })
+        .collect()
+}
+
+/// Add a rule of `kind`, starting from the commonest answer; dates start on
+/// `today`. Unchanged when there is no room.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rule_add(
+    state: PlaceRequirementState,
+    kind: RuleKind,
+    today: jiff::civil::Date,
+) -> PlaceRequirementState {
+    edit(state, |r| {
+        r.constraints = constraint_rules::add_rule(std::mem::take(&mut r.constraints), kind, today);
+    })
+}
+
+/// Replace the rule at `index`.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rule_set(
+    state: PlaceRequirementState,
+    index: u32,
+    rule: Constraint,
+) -> PlaceRequirementState {
+    edit(state, |r| {
+        r.constraints = constraint_rules::set_rule(
+            std::mem::take(&mut r.constraints),
+            index as usize,
+            rule.into(),
+        );
+    })
+}
+
+/// Take the rule at `index` out. A place it also names stays required.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rule_remove(state: PlaceRequirementState, index: u32) -> PlaceRequirementState {
+    edit(state, |r| {
+        r.constraints =
+            constraint_rules::remove_rule(std::mem::take(&mut r.constraints), index as usize);
+    })
+}
+
+/// `rule` with `day` added to its days, or taken out when it is there.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rule_toggle_day(rule: Constraint, day: Weekday) -> Constraint {
+    let mut rule = ScheduleConstraint::from(rule);
+    rule.days_of_week = constraint_rules::toggle_day(&rule.days_of_week, &day);
+    Constraint::from(&rule)
 }
 
 /// The core's limits on a requirement, for the editor's message.

@@ -6,7 +6,7 @@
 use super::*;
 use crate::civil::reader_zone;
 use jiff::civil::date;
-use sunrise_domain::{TodaySection, Unknowns};
+use sunrise_domain::Unknowns;
 use sunrise_id::EntityKind;
 
 const DAY_MS: i64 = 86_400_000;
@@ -158,7 +158,7 @@ fn a_scheduled_time_is_floating_unless_a_kind_is_asked_for() {
     );
 }
 
-/// A capture into Today is dated today, and Today then lists it.
+/// A capture into Today is dated the reader's today.
 #[test]
 fn a_today_capture_is_planned_for_today_all_day() {
     let tz = toronto();
@@ -166,9 +166,4 @@ fn a_today_capture_is_planned_for_today_all_day() {
     let late = Timestamp::from_millisecond(1_772_944_200_000).unwrap();
     let plan = today_capture_plan(late, &tz);
     assert_eq!(plan, SunriseTime::all_day(date(2026, 3, 7)));
-    let now_ms = u64::try_from(late.as_millisecond()).unwrap();
-    assert_eq!(
-        crate::vocab::today_section(Some(&plan), None, now_ms, "America/Toronto"),
-        TodaySection::Scheduled
-    );
 }

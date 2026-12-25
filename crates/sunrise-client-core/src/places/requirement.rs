@@ -10,6 +10,9 @@
 //! off a task whichever constraint names it. A constraint that named only
 //! places and has none left is dropped rather than written empty.
 //!
+//! The other constraints in the list, a time window or a weekday set, are
+//! edited by [`crate::constraint_rules`].
+//!
 //! Ported from the Apple app's `TaskPlaceRequirementModel.swift` with its
 //! tests. A value: every edit returns the requirement it makes, so a client
 //! that keeps it in view state sees each one.
@@ -246,11 +249,21 @@ impl PlaceRequirement {
             .collect();
     }
 
+    /// Whether the list is not what the task held.
+    #[must_use]
+    pub fn is_changed(&self) -> bool {
+        self.constraints != self.seed
+    }
+
     /// The whole constraint list to write, or `None` when nothing changed, so
-    /// an edit that never touched places sends no `scheduling_constraints`.
+    /// an edit that never touched it sends no `scheduling_constraints`, or
+    /// when a rule in it is not finished
+    /// ([`crate::constraint_rules::rule_problem`]): the core refuses the whole
+    /// list for one, and with it the editor's other changes.
     #[must_use]
     pub fn edited(&self) -> Option<&[ScheduleConstraint]> {
-        (self.constraints != self.seed).then_some(self.constraints.as_slice())
+        (self.is_changed() && sunrise_domain::validate_constraint_list(&self.constraints).is_ok())
+            .then_some(self.constraints.as_slice())
     }
 }
 

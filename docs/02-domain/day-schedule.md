@@ -164,10 +164,8 @@ trigger #301 asks for.
   day's bounds and membership), `Query::MorningSummary` (`since` and
   `today_start` are planner-day starts), `Query::EndOfDayPlan` (the day and
   the seven planner days after it), `DailyReview`'s Today list (it is
-  `Query::Today`), the time-zone change's lateness count, and Today's
-  sections (`sunrise_domain::today_section_in`, and
-  `sunrise_client_core::vocab::today_section_in` for a client holding the
-  schedule).
+  `Query::Today`), the time-zone change's lateness count, and Today's groups
+  (`Query::TodayView`, `sunrise_domain::today_group`).
 - **Still civil midnight, on purpose:** the calendar grid (`DayBlocks`,
   `WeekBlocks`, through `civil_span`), because a grid column is a calendar
   date; the search grammar's date operators (`due:today`), which name
