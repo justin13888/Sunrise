@@ -912,9 +912,11 @@ until its row says so.
   `bearer` alone is a caller that has no device row yet; a signature it does
   send is checked. `+session` also needs the caller's own sync session,
   `+step-up` a recent and strong enough sign-in.
-- **Body.** Nothing larger than `[server] max_body_bytes` (2 MiB) is read on
-  any route, one that takes no body included. A smaller number is the
-  handler's own.
+- **Body.** Nothing larger than `[server] max_body_bytes` (2 MiB) reaches a
+  handler on any route, one that takes no body included. It is refused from its
+  declared length, and what the client still sends, up to 16 MiB, is read and
+  discarded so that the refusal reaches it. A smaller number is the handler's
+  own.
 - **Budgets.** The first is the route's per-address group; the rest are charged
   after authentication, per device or account. Each is the `reason` a refusal
   is counted under.
