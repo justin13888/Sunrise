@@ -254,6 +254,7 @@ struct IcalImportSummaryTests {
                 failed: 1,
                 notices: [
                     notice(.unmappedProperty, "b@example.com", "DESCRIPTION not held"),
+                    notice(.conflictingTimezone, "b@example.com", "America/New_York defined as +0900"),
                     notice(.unknownTimezone, "b@example.com", "Mars/Olympus read as UTC"),
                     notice(.skipped, "a@example.com", "VTODO is not a time block"),
                     notice(.unmappedProperty, "c@example.com", "ATTENDEE not held"),
@@ -263,11 +264,11 @@ struct IcalImportSummaryTests {
         )
 
         #expect(summary.notices.map(\.code) == [
-            .skipped, .unsupportedComponent, .unknownTimezone, .unmappedProperty
+            .skipped, .unsupportedComponent, .unknownTimezone, .conflictingTimezone, .unmappedProperty
         ])
         #expect(summary.notices.prefix(2).allSatisfy { $0.isLoss })
-        #expect(summary.notices.suffix(2).allSatisfy { !$0.isLoss })
-        #expect(summary.noticeCount == 5)
+        #expect(summary.notices.suffix(3).allSatisfy { !$0.isLoss })
+        #expect(summary.noticeCount == 6)
         #expect(summary.notices.first?.lines == ["a@example.com: VTODO is not a time block"])
         // No `UID` means no prefix, rather than a dangling colon.
         #expect(summary.notices[1].lines == ["VALARM ignored"])

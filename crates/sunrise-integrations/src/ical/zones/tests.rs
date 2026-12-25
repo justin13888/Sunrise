@@ -128,3 +128,109 @@ fn a_definition_that_cannot_be_followed_is_not_used() {
         assert!(matches!(zones(&bad).resolve("Here", at), Reading::Unknown));
     }
 }
+
+/// A definition of `tzid` that keeps one offset.
+fn fixed(tzid: &str, offset: &str) -> Zones {
+    let lines: Vec<String> = format!(
+        "BEGIN:VTIMEZONE\nTZID:{tzid}\nBEGIN:STANDARD\nTZOFFSETFROM:{offset}\n\
+TZOFFSETTO:{offset}\nDTSTART:19700101T000000\nEND:STANDARD\nEND:VTIMEZONE"
+    )
+    .lines()
+    .map(str::to_string)
+    .collect();
+    Zones::read(&lines)
+}
+
+/// The zone `tzid` is read in, and whether its definition contradicts it.
+fn named(zones: &mut Zones, tzid: &str, at: DateTime) -> (String, bool) {
+    match zones.resolve(tzid, at) {
+        Reading::Zone(name) => (name, false),
+        Reading::Contradicted(name) => (name, true),
+        Reading::Moment(_) | Reading::Unknown => panic!("{tzid} is a known zone"),
+    }
+}
+
+/// The name decides, and a definition of some other zone is told apart from
+/// it, at a time the two agree on as at one they do not.
+#[test]
+fn a_definition_of_another_zone_contradicts_the_name() {
+    let summer = date(2026, 7, 2).at(9, 0, 0, 0);
+    let winter = date(2026, 1, 2).at(9, 0, 0, 0);
+    let mut tokyo = fixed("Eastern Standard Time", "+0900");
+    let eastern = "America/New_York".to_owned();
+    for at in [summer, winter] {
+        assert_eq!(
+            named(&mut tokyo, "Eastern Standard Time", at),
+            (eastern.clone(), true)
+        );
+    }
+    // Chicago's clock in winter, and in summer New York's own in winter.
+    let mut chicago = fixed("America/New_York", "-0600");
+    assert_eq!(
+        named(&mut chicago, "America/New_York", winter),
+        (eastern, true)
+    );
+    // Lagos keeps Berlin's winter clock: nothing read in winter is wrong.
+    let mut lagos = fixed("Africa/Lagos", "+0100");
+    assert!(!named(&mut lagos, "Africa/Lagos", winter).1);
+    let mut here = zones(EU);
+    let berlin = here.defined.remove("Here").unwrap();
+    here.defined.insert("Europe/London".to_owned(), berlin);
+    for at in [summer, winter] {
+        let read = named(&mut here, "Europe/London", at);
+        assert_eq!(read, ("Europe/London".to_owned(), true), "{at}");
+    }
+}
+
+/// What ordinary files hold is an hour out at times and contradicts nothing:
+/// today's American rule written as if from 1970, for a meeting in 2005; a
+/// clock change Turkey and Brazil have since dropped, for one still to come;
+/// and a zone cut down to its standard time.
+#[test]
+fn an_old_or_simplified_definition_contradicts_nothing() {
+    const NEW_YORK: &str = "\
+BEGIN:DAYLIGHT\nTZOFFSETFROM:-0500\nTZOFFSETTO:-0400\nDTSTART:19700308T020000\n\
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\nEND:DAYLIGHT\n\
+BEGIN:STANDARD\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\nDTSTART:19701101T020000\n\
+RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\nEND:STANDARD\n";
+    const ISTANBUL: &str = "\
+BEGIN:DAYLIGHT\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0300\nDTSTART:19700329T030000\n\
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\nEND:DAYLIGHT\n\
+BEGIN:STANDARD\nTZOFFSETFROM:+0300\nTZOFFSETTO:+0200\nDTSTART:19701025T040000\n\
+RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\nEND:STANDARD\n";
+    const SAO_PAULO: &str = "\
+BEGIN:DAYLIGHT\nTZOFFSETFROM:-0300\nTZOFFSETTO:-0200\nDTSTART:19701018T000000\n\
+RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=3SU\nEND:DAYLIGHT\n\
+BEGIN:STANDARD\nTZOFFSETFROM:-0200\nTZOFFSETTO:-0300\nDTSTART:19700215T000000\n\
+RRULE:FREQ=YEARLY;BYMONTH=2;BYDAY=3SU\nEND:STANDARD\n";
+    const PARIS: &str = "BEGIN:STANDARD\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0100\n\
+DTSTART:19700101T000000\nEND:STANDARD\n";
+    for (tzid, iana, body, at) in [
+        (
+            "Eastern Standard Time",
+            "America/New_York",
+            NEW_YORK,
+            date(2005, 3, 20),
+        ),
+        (
+            "Europe/Istanbul",
+            "Europe/Istanbul",
+            ISTANBUL,
+            date(2026, 1, 5),
+        ),
+        (
+            "America/Sao_Paulo",
+            "America/Sao_Paulo",
+            SAO_PAULO,
+            date(2026, 1, 5),
+        ),
+        ("Europe/Paris", "Europe/Paris", PARIS, date(2026, 7, 2)),
+    ] {
+        let at = at.at(9, 0, 0, 0);
+        let mut file = zones(body);
+        let definition = file.defined.remove("Here").unwrap();
+        assert!(definition.reads_apart(iana, at), "{tzid} is an hour out");
+        file.defined.insert(tzid.to_owned(), definition);
+        assert_eq!(named(&mut file, tzid, at), (iana.to_owned(), false));
+    }
+}

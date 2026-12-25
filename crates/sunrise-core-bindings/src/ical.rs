@@ -44,6 +44,7 @@ pub enum NoticeCode {
     UnsupportedComponent,
     UnmappedProperty,
     UnknownTimezone,
+    ConflictingTimezone,
     BadValue,
     Skipped,
 }

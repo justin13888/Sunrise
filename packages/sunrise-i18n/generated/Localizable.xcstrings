@@ -5039,6 +5039,17 @@
         }
       }
     },
+    "apple.ical.heading_conflicting_timezone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time zones the file defines differently"
+          }
+        }
+      }
+    },
     "apple.ical.heading_skipped": {
       "extractionState": "manual",
       "localizations": {

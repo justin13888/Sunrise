@@ -19,10 +19,17 @@ const MAX_LISTED_ONSETS: usize = 1_000;
 /// every known zone. A real file defines a handful of zones.
 const MAX_MATCHES: usize = 64;
 
+/// How many changes of a known zone's offset are looked at, from 1970 on:
+/// past every one a database lists, and into the rule that repeats after them.
+const MAX_CHANGES: usize = 400;
+
 /// What a `TZID` means for one wall-clock time.
 pub(super) enum Reading {
     /// A zone the bundled database knows, by its IANA name.
     Zone(String),
+    /// The same, beside a definition in the file that is some other zone's
+    /// ([`Definition::contradicts`]). The name still decides.
+    Contradicted(String),
     /// The moment the file's own definition gives. The zone itself has no
     /// name anything else would know.
     Moment(Timestamp),
@@ -37,6 +44,9 @@ pub(super) struct Zones {
     /// Per zone and year of the time being read: the known zone that keeps
     /// the same clock.
     matched: HashMap<(String, i16), Option<&'static str>>,
+    /// Per zone and year of the time being read: whether the file's
+    /// definition keeps an offset the zone it is named for never has.
+    foreign: HashMap<(String, i16), bool>,
 }
 
 impl Zones {
@@ -66,6 +76,7 @@ impl Zones {
         Self {
             defined,
             matched: HashMap::new(),
+            foreign: HashMap::new(),
         }
     }
 
@@ -73,17 +84,28 @@ impl Zones {
     ///
     /// A name a database knows wins over the file's definition of it: the
     /// definition is a copy, usually of one year's rules, and the zone's own
-    /// history and future are in the database.
+    /// history and future are in the database. Where the two are plainly
+    /// different zones, the reading says so.
     pub(super) fn resolve(&mut self, tzid: &str, at: DateTime) -> Reading {
-        if let Some(name) = known_name(tzid) {
-            return Reading::Zone(name);
+        let defined = self.defined.get(tzid);
+        let named = known_name(tzid).or_else(|| defined?.location.as_deref().and_then(known_name));
+        if let Some(name) = named {
+            let contradicted = defined.is_some_and(|definition| {
+                definition.reads_apart(&name, at)
+                    && *self
+                        .foreign
+                        .entry((tzid.to_string(), at.year()))
+                        .or_insert_with(|| definition.contradicts(&name, at.year()))
+            });
+            return if contradicted {
+                Reading::Contradicted(name)
+            } else {
+                Reading::Zone(name)
+            };
         }
-        let Some(definition) = self.defined.get(tzid) else {
+        let Some(definition) = defined else {
             return Reading::Unknown;
         };
-        if let Some(name) = definition.location.as_deref().and_then(known_name) {
-            return Reading::Zone(name);
-        }
         let key = (tzid.to_string(), at.year());
         let matched = match self.matched.get(&key) {
             Some(found) => *found,
@@ -125,6 +147,21 @@ fn known_name(tzid: &str) -> Option<String> {
     None
 }
 
+/// Every offset the zone `name` has kept since 1970, or is due to.
+fn offsets_kept(name: &str) -> Vec<Offset> {
+    let Ok(tz) = TimeZone::get(name) else {
+        return Vec::new();
+    };
+    let start = Timestamp::UNIX_EPOCH;
+    let mut kept = vec![tz.to_offset(start)];
+    for change in tz.following(start).take(MAX_CHANGES) {
+        if !kept.contains(&change.offset()) {
+            kept.push(change.offset());
+        }
+    }
+    kept
+}
+
 /// A `VTIMEZONE` whose rules this build can follow.
 struct Definition {
     /// `X-LIC-LOCATION`: the IANA name libical writes beside its own `TZID`.
@@ -155,6 +192,31 @@ impl Definition {
             },
             |(_, offset)| offset,
         )
+    }
+
+    /// Whether the zone `name` and this definition of it read `at` as two
+    /// different moments.
+    fn reads_apart(&self, name: &str, at: DateTime) -> bool {
+        // `X-LIC-LOCATION` may have been all there was to read.
+        !self.observances.is_empty()
+            && TimeZone::get(name).is_ok_and(|tz| {
+                tz.to_timestamp(at).ok() != self.offset_at(at).to_timestamp(at).ok()
+            })
+    }
+
+    /// Whether this is not the zone `name` at all: in `year` it keeps an
+    /// offset that zone has not once kept since 1970.
+    ///
+    /// Reading one time apart is not enough. Google and Outlook write one
+    /// year's rules as if they had always held, so a time before a country
+    /// moved its clock changes, or after it dropped them, reads an hour apart
+    /// in a file with nothing wrong in it. Such a definition is old or
+    /// simplified, and its offsets are ones the zone did keep.
+    fn contradicts(&self, name: &str, year: i16) -> bool {
+        let kept = offsets_kept(name);
+        (1..=12)
+            .filter_map(|month| Date::new(year, month, 1).ok())
+            .any(|day| !kept.contains(&self.offset_at(day.at(12, 0, 0, 0))))
     }
 
     /// The known zone whose clocks agree with this definition's all through

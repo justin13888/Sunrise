@@ -1651,6 +1651,8 @@ enum L10n {
         static var headingBadValue: String { L10n.tr("apple.ical.heading_bad_value") }
         /// Time zones Sunrise does not know
         static var headingUnknownTimezone: String { L10n.tr("apple.ical.heading_unknown_timezone") }
+        /// Time zones the file defines differently
+        static var headingConflictingTimezone: String { L10n.tr("apple.ical.heading_conflicting_timezone") }
         /// Details that did not come across
         static var headingUnmappedProperty: String { L10n.tr("apple.ical.heading_unmapped_property") }
         /// Time blocks written

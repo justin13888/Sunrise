@@ -19,7 +19,8 @@
 //!   [`sunrise_domain::SunriseTime`] models exactly the same four cases, so
 //!   the distinction survives all the way into the vault.
 //! * A `TZID` against the bundled IANA database, then as a Windows zone name,
-//!   then by the document's own `VTIMEZONE` — see `zones`.
+//!   then by the document's own `VTIMEZONE` — see `zones`. A name wins over
+//!   a `VTIMEZONE` that contradicts it, and the contradiction is reported.
 //! * Line unfolding (RFC 5545 §3.1) and `\\`-escapes (§3.3.11), both
 //!   directions, and CRLF or LF line endings on input.
 //!
@@ -184,6 +185,9 @@ pub enum NoticeCode {
     /// A `TZID` whose zone was lost: one nothing says the rules of, read as
     /// UTC, or one only the file defines, read as the moment it gives.
     UnknownTimezone,
+    /// A `TZID` naming a zone the file's own `VTIMEZONE` contradicts, read in
+    /// the zone it names.
+    ConflictingTimezone,
     /// A value that did not parse as the type its property requires.
     BadValue,
     /// The whole item was dropped.
@@ -198,6 +202,7 @@ impl NoticeCode {
             Self::UnsupportedComponent => "unsupported_component",
             Self::UnmappedProperty => "unmapped_property",
             Self::UnknownTimezone => "unknown_timezone",
+            Self::ConflictingTimezone => "conflicting_timezone",
             Self::BadValue => "bad_value",
             Self::Skipped => "skipped",
         }

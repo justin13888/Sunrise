@@ -36,21 +36,28 @@ fn is_ical_date_time(value: &str) -> bool {
     is_ical_date(date) && time.len() == 6 && time.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// A `TZID` whose zone did not survive, and what its time was read as.
-pub(super) enum LostZone {
+/// What has to be said about a `TZID`: its zone did not survive, or it is
+/// not the zone the file goes on to define.
+pub(super) enum ZoneTrouble {
     /// Nothing says what the zone is: read as UTC.
     Unknown(String),
     /// The file defines it, with rules no known zone follows: read as the
     /// moment those rules give.
     Unnamed(String),
+    /// The file defines it as some other zone: read in the one it names.
+    Contradicted {
+        /// As the file writes it.
+        tzid: String,
+        /// The IANA zone it names.
+        read_in: String,
+    },
 }
 
 /// Read a `DTSTART` / `DTEND` value in the light of its parameters and of the
 /// zones its document defines.
 ///
-/// Returns the value, plus the zone when a `TZID` had to be abandoned —
-/// which the caller reports as a [`super::NoticeCode::UnknownTimezone`] notice
-/// (`docs/09-integrations/icalendar.md` §Time zones).
+/// Returns the value, plus what the caller has to report of its `TZID`, if
+/// anything (`docs/09-integrations/icalendar.md` §Edge cases, Time zones).
 ///
 /// The value is held to RFC 5545's grammar exactly (see [`is_ical_date`]);
 /// anything else is an `Err`, which the caller turns into a
@@ -59,7 +66,7 @@ pub(super) fn parse_time(
     params: &str,
     value: &str,
     zones: &mut Zones,
-) -> Result<(ICalTime, Option<LostZone>), String> {
+) -> Result<(ICalTime, Option<ZoneTrouble>), String> {
     let value = value.trim();
     if param(params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE")) || is_ical_date(value)
     {
@@ -104,14 +111,27 @@ pub(super) fn parse_time(
         // rather than becoming an instant that silently drifts the next time
         // that zone's DST rule changes.
         Reading::Zone(tz) => Ok((ICalTime::Zoned { civil: dt, tz }, None)),
-        Reading::Moment(at) => Ok((ICalTime::Utc(at), Some(LostZone::Unnamed(tzid.to_string())))),
+        Reading::Contradicted(tz) => {
+            let trouble = ZoneTrouble::Contradicted {
+                tzid: tzid.to_string(),
+                read_in: tz.clone(),
+            };
+            Ok((ICalTime::Zoned { civil: dt, tz }, Some(trouble)))
+        }
+        Reading::Moment(at) => Ok((
+            ICalTime::Utc(at),
+            Some(ZoneTrouble::Unnamed(tzid.to_string())),
+        )),
         // Spec'd fallback: UTC, and say so.
         Reading::Unknown => {
             let at = dt
                 .to_zoned(TimeZone::UTC)
                 .map(|z| z.timestamp())
                 .map_err(|e| e.to_string())?;
-            Ok((ICalTime::Utc(at), Some(LostZone::Unknown(tzid.to_string()))))
+            Ok((
+                ICalTime::Utc(at),
+                Some(ZoneTrouble::Unknown(tzid.to_string())),
+            ))
         }
     }
 }
@@ -160,7 +180,7 @@ pub(super) fn write_time(t: &ICalTime) -> (String, String) {
 }
 
 /// One time value of property `name`, or `None` with the reason reported. A
-/// `TZID` whose zone is lost is reported too.
+/// `TZID` there is something to say about is reported too.
 pub(super) fn read_time(
     name: &str,
     params: &str,
@@ -170,19 +190,32 @@ pub(super) fn read_time(
     notices: &mut Vec<ICalNotice>,
 ) -> Option<ICalTime> {
     match parse_time(params, value, zones) {
-        Ok((t, lost)) => {
-            if let Some(lost) = lost {
-                let detail = match lost {
-                    LostZone::Unknown(zone) => format!(
-                        "{name} names TZID={zone}, which is not a known time zone and which the \
-                         file does not define; read as UTC"
+        Ok((t, trouble)) => {
+            if let Some(trouble) = trouble {
+                let (code, detail) = match trouble {
+                    ZoneTrouble::Unknown(zone) => (
+                        NoticeCode::UnknownTimezone,
+                        format!(
+                            "{name} names TZID={zone}, which is not a known time zone and which \
+                             the file does not define; read as UTC"
+                        ),
                     ),
-                    LostZone::Unnamed(zone) => format!(
-                        "{name} names TZID={zone}, which only this file defines; read as the \
-                         moment its rules give, and no longer tied to that zone"
+                    ZoneTrouble::Unnamed(zone) => (
+                        NoticeCode::UnknownTimezone,
+                        format!(
+                            "{name} names TZID={zone}, which only this file defines; read as the \
+                             moment its rules give, and no longer tied to that zone"
+                        ),
+                    ),
+                    ZoneTrouble::Contradicted { tzid, read_in } => (
+                        NoticeCode::ConflictingTimezone,
+                        format!(
+                            "{name} names TZID={tzid}, which this file defines with UTC offsets \
+                             {read_in} does not keep; read in {read_in}"
+                        ),
                     ),
                 };
-                notices.push(ICalNotice::new(NoticeCode::UnknownTimezone, uid, detail));
+                notices.push(ICalNotice::new(code, uid, detail));
             }
             Some(t)
         }

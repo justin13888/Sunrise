@@ -226,6 +226,33 @@ END:VEVENT\r\n"
     assert!(cal.notices[0].detail.contains("Moon Base"));
 }
 
+/// A file that names one zone and defines another is read in the one it names,
+/// and the contradiction is said for each time it reaches.
+#[test]
+fn a_definition_that_contradicts_the_name_is_reported_and_the_name_kept() {
+    let zone = "BEGIN:VTIMEZONE\r\nTZID:Eastern Standard Time\r\nBEGIN:STANDARD\r\n\
+DTSTART:16010101T000000\r\nTZOFFSETFROM:+0900\r\nTZOFFSETTO:+0900\r\n\
+END:STANDARD\r\nEND:VTIMEZONE\r\n";
+    let cal = parse(&wrap(&format!(
+        "{zone}BEGIN:VEVENT\r\nUID:ev1\r\n\
+DTSTART;TZID=Eastern Standard Time:20260702T090000\r\nEND:VEVENT\r\n"
+    )))
+    .unwrap();
+    assert_eq!(
+        cal.events[0].dtstart,
+        zoned(2026, 7, 2, 9, "America/New_York")
+    );
+    assert_eq!(cal.notices.len(), 1, "{:?}", cal.notices);
+    let notice = &cal.notices[0];
+    assert_eq!(notice.code, NoticeCode::ConflictingTimezone);
+    assert_eq!(notice.uid.as_deref(), Some("ev1"));
+    assert!(
+        notice.detail.contains("Eastern Standard Time"),
+        "{notice:?}"
+    );
+    assert!(notice.detail.contains("America/New_York"), "{notice:?}");
+}
+
 #[test]
 fn a_document_over_the_size_limit_is_refused_before_it_is_read() {
     let fits = format!("{SAMPLE}{}", " ".repeat(MAX_DOCUMENT_BYTES - SAMPLE.len()));

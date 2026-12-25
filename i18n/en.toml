@@ -1272,6 +1272,7 @@ heading_skipped = "Events not imported"
 heading_unsupported_component = "Parts of the file a time block cannot hold"
 heading_bad_value = "Values that could not be read"
 heading_unknown_timezone = "Time zones Sunrise does not know"
+heading_conflicting_timezone = "Time zones the file defines differently"
 heading_unmapped_property = "Details that did not come across"
 # The import report's list of blocks it wrote.
 blocks_written = "Time blocks written"
