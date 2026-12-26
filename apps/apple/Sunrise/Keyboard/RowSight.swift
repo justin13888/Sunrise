@@ -37,20 +37,28 @@ struct RowPlace: Equatable {
         }
     }
 
+    /// Where it ends: the edge of the list, or of what is laid over its end.
+    private var bottom: CGFloat {
+        over.sorted { $0.maxY > $1.maxY }.reduce(clear.maxY) { edge, cover in
+            cover.maxY >= edge - 8 ? min(edge, cover.minY) : edge
+        }
+    }
+
     /// Whether the user can read the row. All of it is in the open, or, if it
     /// is taller than the room, its first line and half a screenful are.
     var isReadable: Bool {
-        guard !isCut, clear.width > 0, clear.maxY > top else { return false }
+        let (top, bottom) = (top, bottom)
+        guard !isCut, clear.width > 0, bottom > top else { return false }
         let across = min(row.maxX, clear.maxX) - max(row.minX, clear.minX)
         guard row.width > 0, across >= row.width * 0.75 else { return false }
         let slack = min(Self.slack, row.height / 4)
         var text = row.insetBy(dx: 0, dy: slack)
         guard text.minY >= clear.minY else { return false }
-        if row.height > clear.maxY - top {
-            text.size.height = min(text.maxY, clear.maxY) - text.minY
-            guard text.height >= max(line, (clear.maxY - top) / 2) else { return false }
+        if row.height > bottom - top {
+            text.size.height = min(text.maxY, bottom) - text.minY
+            guard text.height >= max(line, (bottom - top) / 2) else { return false }
         }
-        return text.maxY <= clear.maxY && !over.contains { $0.minY < text.maxY && $0.maxY > text.minY }
+        return text.maxY <= bottom && !over.contains { $0.minY < text.maxY && $0.maxY > text.minY }
     }
 
     /// Whether one of ``covers`` is all that hides the row.
@@ -68,8 +76,8 @@ struct RowPlace: Equatable {
         guard !isReadable else { return 0 }
         let above = row.minY < clear.minY
         let start = above ? max(top, clear.minY + heading) : top
-        if row.minY < top || row.height > clear.maxY - start { return row.minY - start }
-        return max(0, row.maxY - clear.maxY)
+        if row.minY < top || row.height > bottom - start { return row.minY - start }
+        return max(0, row.maxY - bottom)
     }
 }
 
@@ -94,6 +102,12 @@ final class RowSight {
     /// A marker behind each thing drawn over the rows.
     @ObservationIgnored private let covers = NSHashTable<CoverMarker>.weakObjects()
     @ObservationIgnored private var scrolling: Task<Void, Never>?
+
+    init() {
+        #if os(iOS)
+        _ = SoftwareKeyboard.shared // listening from now on
+        #endif
+    }
 
     func add(_ marker: RowMarker) {
         marker.sight = self
@@ -128,28 +142,57 @@ final class RowSight {
         }
     }
 
-    /// Scroll until `row` can be read. `draw` has the list draw it, wherever
-    /// it is: a lazy list has no view, and so no place, for a row far away.
+    /// Scroll until `row` can be read.
+    ///
+    /// `order` is every row of the list from the top, and `draw` asks the list
+    /// to draw this one, wherever it is: a lazy list has no view, and so no
+    /// place, for a row far away. SwiftUI's guess at where such a row is can
+    /// leave it undrawn, so after two asks the list is paged towards it.
     ///
     /// Measured again for a moment after the first scroll, because the lists
     /// lay out late: a heading is pinned, and rows drawn on the way turn out
     /// taller than was guessed, only once they have been scrolled to.
-    func bring(_ row: EntityRef, draw: @escaping () -> Void) {
+    func bring(_ row: EntityRef, among order: [EntityRef], draw: @escaping () -> Void) {
         scrolling?.cancel()
         if !step(to: row, first: true) { draw() }
         scrolling = Task { [weak self] in
-            var still = 0
-            for tick in 1...20 where still < 3 {
+            var (still, waited, asked) = (0, 0, 1)
+            for _ in 1...60 + order.count where still < 3 {
                 try? await Task.sleep(for: .milliseconds(16))
                 guard let self, !Task.isCancelled else { return }
                 if canSee(row) {
                     still += 1
+                    continue
+                }
+                still = 0
+                if step(to: row, first: false) {
+                    waited += 1
+                    if waited > 20 { return } // as clear as a scroll can make it
+                } else if asked > 2 {
+                    page(towards: row, among: order)
                 } else {
-                    still = 0
-                    if !step(to: row, first: false), tick.isMultiple(of: 4) { draw() }
+                    waited += 1
+                    if waited.isMultiple(of: 4) {
+                        asked += 1
+                        draw()
+                    }
                 }
             }
         }
+    }
+
+    /// Most of a screenful towards a row that is not drawn, from the row that
+    /// is and comes nearest to it in the list.
+    private func page(towards row: EntityRef, among order: [EntityRef]) {
+        let places = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let wanted = places[row] else { return }
+        let drawn = markers.allObjects.compactMap { marker in
+            marker.place.flatMap { place in places[marker.row].map { (marker, $0, place.clear.height) } }
+        }
+        guard let (marker, index, height) = drawn.min(by: { abs($0.1 - wanted) < abs($1.1 - wanted) }) else {
+            return
+        }
+        marker.scroll(by: height * (wanted < index ? -0.8 : 0.8))
     }
 
     /// One scroll towards the nearest place `row` is drawn. `false` if it is
@@ -413,9 +456,33 @@ private extension UIScrollView {
     var inside: UIView { self }
 }
 
+/// Where the software keyboard is. The lists are inset for it, but only once
+/// they have been laid out again, and not for one that floats.
+@MainActor
+private final class SoftwareKeyboard: NSObject {
+    static let shared = SoftwareKeyboard()
+    /// In the screen's coordinates.
+    private(set) var frame = CGRect.zero
+
+    override private init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(moved),
+            name: UIResponder.keyboardWillChangeFrameNotification, object: nil
+        )
+    }
+
+    @objc private func moved(_ note: Notification) {
+        frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+    }
+}
+
 private extension UIWindow {
-    /// What is presented over an iOS window is in it, and takes the keys.
-    var windowsOver: [CGRect] { [] }
+    /// The software keyboard is a window over this one. Anything presented is
+    /// in this one, and takes the keys.
+    var windowsOver: [CGRect] {
+        [convert(SoftwareKeyboard.shared.frame, from: screen.coordinateSpace)]
+    }
 
     func view(at point: CGPoint) -> UIView? { hitTest(point, with: nil) }
 }

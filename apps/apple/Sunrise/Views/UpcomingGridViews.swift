@@ -28,6 +28,11 @@ struct UpcomingDropActions {
 }
 
 extension TaskRows {
+    /// The grid is one item of the lazy stack, drawn whole or not at all. So
+    /// it has an identity: while it is not drawn, none of its chips has one to
+    /// scroll to.
+    static let gridID = "upcoming-grid"
+
     /// Upcoming on a Mac and an iPad at regular width: the Unplanned section,
     /// then the span as a grid, chosen by the span chips (``UpcomingGrid``).
     /// The keyboard walks the same rows as the agenda's, a day at a time
@@ -58,6 +63,7 @@ extension TaskRows {
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 24)
+            .id(Self.gridID)
         }
         .overlay(alignment: .top) { UpcomingPlanSummary(summary: summary, sight: sight) }
         // The next planning key has to act on a row that can still be read.

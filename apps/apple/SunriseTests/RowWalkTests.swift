@@ -92,6 +92,7 @@ struct RowWalkTests {
         #expect(await Stage.eventually { selection.ids.count > 9 })
         var unread: [String] = []
         func check(_ step: String) async {
+            guard unread.count < 3 else { return } // each takes seconds, and three tell enough
             guard let cursor = selection.cursor else { return unread.append("\(step): no cursor") }
             if await !Stage.eventually({ sight.canSee(cursor) }) {
                 let places = stage.all(RowMarker.self).filter { $0.row == cursor }.map(\.place)
@@ -122,6 +123,52 @@ struct RowWalkTests {
         #expect(!sight.admits(cursor: first))
         #expect(await Stage.eventually { sight.canSee(first) })
         #expect(sight.admits(cursor: first))
+
+        stage.close()
+        await vault.bridge.shutdown()
+    }
+
+    /// ⌥→ puts what the move would do over the top of the grid. The chip it is
+    /// about comes out from under it, so the next ⌥→ is not refused.
+    @Test
+    func thePlansSummaryDoesNotStayOverTheCursorsChip() async throws {
+        let vault = try await TestVault()
+        let model = try await fill(vault)
+        for day in 7...13 { // so one is in the middle column, whatever today is
+            let date = UpcomingLayout.adding(day, to: model.upcomingToday)
+            _ = try await vault.bridge.submit(.createTask(draft: draft("Report", at: .allDay(date: date))))
+        }
+        await model.show(.upcoming(span: 14))
+        let (selection, sight) = (ListSelection(), RowSight())
+        let stage = Stage(width: 700, height: 420) {
+            Rows(model: model, selection: selection, sight: sight)
+                .environment(\.horizontalSizeClass, .regular)
+        }
+        // The middle of the grid, whose summary is at the middle of its top.
+        #expect(await Stage.eventually { selection.ids.count > 9 })
+        let markers = { stage.all(RowMarker.self) }
+        selection.moveToEdge(.last)
+        #expect(await Stage.eventually { sight.canSee(selection.cursor ?? "") })
+        let middle = try #require(markers().first { marker in
+            marker.place.map { abs($0.row.midX - 350) < 60 && $0.row.width < 200 } ?? false
+        })
+        let chip = middle.row
+        selection.focus(chip)
+        #expect(await Stage.eventually { sight.canSee(chip) })
+        try await Task.sleep(for: .milliseconds(200))
+        let place = try #require(markers().first { $0.row == chip }?.place)
+        stage.scroll(by: place.row.minY - place.clear.minY)
+        await Stage.settle()
+        let state = { "\(markers().filter { $0.row == chip }.map(\.place)), \(place)" }
+        #expect(sight.canSee(chip), "at the very top: \(state())")
+
+        await model.moveUpcoming([chip], days: 1)
+        #expect(model.upcomingPlanner.summary != nil)
+        #expect(await Stage.eventually {
+            stage.all(CoverMarker.self).contains { $0.place.map { $0.minY < 60 && $0.width < 400 } ?? false }
+        }, "the summary is up")
+        await Stage.settle()
+        #expect(sight.canSee(chip), "\(state())")
 
         stage.close()
         await vault.bridge.shutdown()

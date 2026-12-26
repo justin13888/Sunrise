@@ -186,11 +186,13 @@ extension TaskRows {
 
     /// Everything `row` can be drawn as here, since Upcoming keys a row by its
     /// section as well (``SwiftUI/View/upcomingIdentity(_:)``) and draws a grid
-    /// of chips. Asking to scroll to one that is not drawn does nothing.
+    /// of chips. Asking to scroll to one that is not drawn does nothing. An
+    /// unplanned task is on no day, and asking for the grid too would leave the
+    /// list on the grid.
     func scrollTargets(of row: EntityRef) -> [String] {
         guard model.kind.isUpcoming else { return [row] }
-        return [row, UpcomingTaskChip.scrollID(row), "unplanned/\(row)"]
-            + model.upcoming.map { "\($0.id)/\(row)" }
+        if model.unplannedTasks.contains(where: { $0.id == row }) { return ["unplanned/\(row)"] }
+        return [Self.gridID, UpcomingTaskChip.scrollID(row)] + model.upcoming.map { "\($0.id)/\(row)" }
     }
 
     /// What sees a key press before the list's own bindings: Upcoming's

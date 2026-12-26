@@ -67,6 +67,8 @@ struct RowPlaceTests {
         #expect(place(60).distance() == -40)
         #expect(place(60).distance(heading: 30) == -70, "clear of the heading that will be pinned")
         #expect(place(110, covers: [heading]).distance() == -20)
+        let bar = CGRect(x: 0, y: 460, width: 300, height: 40)
+        #expect(place(430, covers: [bar]).distance() == 10, "and of a bar over the end")
         #expect(place(450, 900).distance() == 350, "a tall row goes to the top")
         #expect(place(450, 900, covers: [heading]).distance() == 320)
     }
@@ -77,7 +79,8 @@ struct RowPlaceTests {
     func oneScrollIsAlwaysEnough() {
         for height in stride(from: 10, through: 1_000, by: 45) {
             for y in stride(from: -1_200, through: 1_200, by: 35) {
-                for covers in [[], [heading]] {
+                let bar = CGRect(x: 0, y: 460, width: 300, height: 90)
+                for covers in [[], [heading], [bar], [bar, heading]] {
                     var row = place(CGFloat(y), CGFloat(height), covers: covers)
                     row.row.origin.y -= row.distance()
                     #expect(row.isReadable, "\(height) tall at \(y)")
@@ -225,24 +228,23 @@ struct RowSightTests {
         defer { stage.close() }
         #expect(await Stage.eventually { seen(sight) == Array(0...12) })
 
-        stage.window.rootViewController?.additionalSafeAreaInsets.bottom = 100
+        stage.window.rootViewController?.additionalSafeAreaInsets.bottom += 100
         #expect(await Stage.eventually { seen(sight) == Array(0...9) }, "\(seen(sight))")
 
         // The keyboard says where it is in the screen's coordinates.
         let screen = try #require(stage.window.windowScene?.screen)
         let top = stage.window.frame.minY + 200
         let keyboard = CGRect(x: 0, y: top, width: screen.bounds.width, height: screen.bounds.height - top)
-        NotificationCenter.default.post(
-            name: UIResponder.keyboardWillShowNotification, object: screen,
-            userInfo: [
-                UIResponder.keyboardFrameBeginUserInfoKey: keyboard,
-                UIResponder.keyboardFrameEndUserInfoKey: keyboard,
-                UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
-                UIResponder.keyboardAnimationCurveUserInfoKey: 7,
-                UIResponder.keyboardIsLocalUserInfoKey: true
-            ]
-        )
-        #expect(await Stage.eventually { seen(sight) == Array(0...5) }, "\(seen(sight))")
+        func moveKeyboard(to frame: CGRect) {
+            NotificationCenter.default.post(
+                name: UIResponder.keyboardWillChangeFrameNotification, object: screen,
+                userInfo: [UIResponder.keyboardFrameEndUserInfoKey: frame]
+            )
+        }
+        moveKeyboard(to: keyboard)
+        #expect(seen(sight) == Array(0...5), "\(seen(sight))")
+        moveKeyboard(to: keyboard.offsetBy(dx: 0, dy: keyboard.height))
+        #expect(seen(sight) == Array(0...9))
     }
     #endif
 }

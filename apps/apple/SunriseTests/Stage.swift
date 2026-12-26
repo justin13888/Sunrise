@@ -23,10 +23,17 @@ final class Stage {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first else { preconditionFailure("the test host has a scene") }
         window = UIWindow(windowScene: scene)
-        // Clear of the status bar and the home indicator, so nothing is inset.
         window.frame = CGRect(x: 0, y: 100, width: width, height: height)
-        window.rootViewController = UIHostingController(rootView: content())
+        let controller = UIHostingController(rootView: content())
+        window.rootViewController = controller
         window.isHidden = false
+        // A window is inset for the status bar and the home indicator even
+        // where it is not under them. Undone, so the room is the window.
+        window.layoutIfNeeded()
+        let insets = controller.view.safeAreaInsets
+        controller.additionalSafeAreaInsets = UIEdgeInsets(
+            top: -insets.top, left: -insets.left, bottom: -insets.bottom, right: -insets.right
+        )
         #endif
     }
 
@@ -60,6 +67,17 @@ final class Stage {
         #else
         guard let scroller = all(UIScrollView.self).first else { return }
         scroller.setContentOffset(CGPoint(x: 0, y: y - scroller.adjustedContentInset.top), animated: false)
+        #endif
+    }
+
+    /// Scroll it `distance` further down by hand.
+    func scroll(by distance: CGFloat) {
+        #if os(macOS)
+        guard let clip = all(NSScrollView.self).first?.contentView else { return }
+        scroll(to: clip.bounds.minY + clip.contentInsets.top + distance)
+        #else
+        guard let scroller = all(UIScrollView.self).first else { return }
+        scroll(to: scroller.contentOffset.y + scroller.adjustedContentInset.top + distance)
         #endif
     }
 

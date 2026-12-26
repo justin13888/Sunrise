@@ -147,7 +147,7 @@ struct TaskRows: View {
                 }
                 .onChange(of: sight.request) { _, request in
                     guard let request else { return }
-                    sight.bring(request.row) {
+                    sight.bring(request.row, among: selection.ids) {
                         for target in scrollTargets(of: request.row) { proxy.scrollTo(target) }
                     }
                 }
