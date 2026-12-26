@@ -155,22 +155,44 @@ pub struct TaskDaysItem {
     pub due: Option<RelativeDay>,
 }
 
-/// The days `task`'s row names, for a reader in `tz` at `now_ms` on the
+/// What [`task_days`] reads of a task. Not the task itself: a row asks on
+/// every redraw, and a task carries its note.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TaskDatesItem {
+    /// `planned_at`.
+    pub scheduled_at: Option<TimeValue>,
+    /// `target_at`.
+    pub target_at: Option<TimeValue>,
+    /// `hard_due_at`.
+    pub due_at: Option<TimeValue>,
+    /// Lifecycle state.
+    pub state: TaskState,
+    /// Archived.
+    pub archived: bool,
+    /// Tombstoned.
+    pub deleted: bool,
+}
+
+/// The days a row names for `task`, for a reader in `tz` at `now_ms` on the
 /// vault's `schedule` (`CoreQuery.daySchedule`).
 #[uniffi::export]
 #[must_use]
 #[allow(clippy::needless_pass_by_value)] // UniFFI hands over owned values.
 pub fn task_days(
-    task: TaskItem,
+    task: TaskDatesItem,
     now_ms: u64,
     tz: String,
     schedule: DayScheduleItem,
 ) -> TaskDaysItem {
     let (now, tz) = (vocab::instant_at(now_ms), vocab::zone_or_utc(&tz));
     let schedule = DaySchedule::from(&schedule);
+    // `Task::is_open`, which a client holds no `Task` to ask.
     let open = !task.archived
         && !task.deleted
-        && matches!(task.state, TaskState::Todo | TaskState::InProgress);
+        && matches!(
+            task.state.effective(),
+            TaskState::Todo | TaskState::InProgress
+        );
     let word = |(text, is_past)| RelativeDay { text, is_past };
     let deadline = |at: TimeValue| {
         word(deadline_day(
