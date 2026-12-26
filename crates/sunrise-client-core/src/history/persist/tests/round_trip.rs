@@ -727,6 +727,7 @@ fn step() -> impl Strategy<Value = UndoEntry> {
             label,
             forward,
             backward,
+            held: Vec::new(),
         },
     )
 }

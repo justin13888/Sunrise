@@ -154,6 +154,30 @@ impl From<UndoLabels> for UndoState {
     }
 }
 
+/// What an undo or a redo did with one step.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReplayedStep {
+    /// The step's label.
+    pub label: String,
+    /// Whether anything was written. When nothing was, the step is spent, it
+    /// left nothing to replay the other way, and a client must not say it was
+    /// undone or redone.
+    pub wrote: bool,
+    /// How many rows were left as they are, in whole or in part, because the
+    /// vault has changed since.
+    pub left_out: u32,
+}
+
+impl From<sunrise_client_core::history::ReplayedStep> for ReplayedStep {
+    fn from(step: sunrise_client_core::history::ReplayedStep) -> Self {
+        Self {
+            label: step.label,
+            wrote: step.wrote,
+            left_out: u32::try_from(step.left_out).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Saved views
 // ---------------------------------------------------------------------------
