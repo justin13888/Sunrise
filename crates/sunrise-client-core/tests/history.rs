@@ -79,7 +79,12 @@ async fn undo_reopens_a_completion_and_redo_finishes_it_again() {
     assert_eq!(history.labels().undo.as_deref(), Some("complete"));
 
     assert_eq!(
-        history.undo(&core).await.unwrap().as_deref(),
+        history
+            .undo(&core)
+            .await
+            .unwrap()
+            .map(|s| s.label)
+            .as_deref(),
         Some("complete")
     );
     assert_eq!(task_state(&core, task).await, Some(TaskState::Todo));
@@ -92,7 +97,12 @@ async fn undo_reopens_a_completion_and_redo_finishes_it_again() {
     );
 
     assert_eq!(
-        history.redo(&core).await.unwrap().as_deref(),
+        history
+            .redo(&core)
+            .await
+            .unwrap()
+            .map(|s| s.label)
+            .as_deref(),
         Some("complete")
     );
     assert_eq!(task_state(&core, task).await, Some(TaskState::Done));
@@ -155,7 +165,12 @@ async fn undo_of_a_delete_is_a_restore() {
     assert_eq!(refused, None::<NotUndoable>, "a delete is undoable");
     assert_eq!(task_state(&core, task).await, None);
     assert_eq!(
-        history.undo(&core).await.unwrap().as_deref(),
+        history
+            .undo(&core)
+            .await
+            .unwrap()
+            .map(|s| s.label)
+            .as_deref(),
         Some("delete")
     );
     assert_eq!(
@@ -164,7 +179,12 @@ async fn undo_of_a_delete_is_a_restore() {
         "restored"
     );
     assert_eq!(
-        history.redo(&core).await.unwrap().as_deref(),
+        history
+            .redo(&core)
+            .await
+            .unwrap()
+            .map(|s| s.label)
+            .as_deref(),
         Some("delete")
     );
     assert_eq!(task_state(&core, task).await, None, "and deleted again");
@@ -292,12 +312,22 @@ async fn a_triage_is_undone_and_redone() {
     assert!(!in_inbox(&core, task).await);
 
     assert_eq!(
-        history.undo(&core).await.unwrap().as_deref(),
+        history
+            .undo(&core)
+            .await
+            .unwrap()
+            .map(|s| s.label)
+            .as_deref(),
         Some("triage")
     );
     assert!(in_inbox(&core, task).await, "undo returned it to the Inbox");
     assert_eq!(
-        history.redo(&core).await.unwrap().as_deref(),
+        history
+            .redo(&core)
+            .await
+            .unwrap()
+            .map(|s| s.label)
+            .as_deref(),
         Some("triage")
     );
     assert!(!in_inbox(&core, task).await, "redo triaged it again");
@@ -450,7 +480,7 @@ async fn undo_of_a_reopen_restores_the_ending_the_task_had() {
         );
 
         let undone = history.undo(&core).await.unwrap();
-        assert_eq!(undone.as_deref(), Some("reopen"));
+        assert_eq!(undone.unwrap().label, "reopen");
         let after = whole_task(&core, task).await;
         assert_eq!(after.state, before.state);
         assert_eq!(after.completed_at, before.completed_at);
@@ -569,7 +599,15 @@ async fn an_undo_with_nothing_left_to_reverse_leaves_the_older_step() {
         .await
         .unwrap();
 
-    assert_eq!(history.undo(&core).await.unwrap().as_deref(), Some("newer"));
+    assert_eq!(
+        history
+            .undo(&core)
+            .await
+            .unwrap()
+            .map(|s| s.label)
+            .as_deref(),
+        Some("newer")
+    );
     assert_eq!(task_state(&core, one).await, Some(TaskState::Done));
     assert_eq!(history.labels().undo.as_deref(), Some("older"));
     core.shutdown().await;

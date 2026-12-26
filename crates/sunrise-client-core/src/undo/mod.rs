@@ -16,8 +16,11 @@
 //!
 //! * It is a **new write**, not a rollback. Undo of a completion is a re-open
 //!   op, and it converges like any other. Two devices undoing the same thing
-//!   is idempotent; a device undoing what another has since changed loses the
-//!   LWW tie exactly as a manual edit would. That is the honest behaviour.
+//!   is idempotent; a device undoing a field another has since changed writes
+//!   over it, as a manual edit would. That is the honest behaviour. An ending
+//!   or a deletion that is no longer the step's own, a row the vault refuses
+//!   as it stands, and one the step never changed are left out when the step
+//!   is replayed ([`crate::history`]).
 //! * A **create is undone by deleting what it minted** ([`invert_create`]).
 //!   That inverse is the one that cannot be built by [`invert`]: the id to
 //!   delete does not exist until the core has minted it, so it is read off
@@ -60,8 +63,9 @@ mod inverse;
 mod tests;
 
 use inverse::invert_one;
+use serde::{Deserialize, Serialize};
 use sunrise_core::queries::{ContextRow, StreamRow};
-use sunrise_core::Command;
+use sunrise_core::{Command, Facet, Mark};
 use sunrise_domain::{Place, RoutineRow, SavedView, Shift, Task};
 use sunrise_id::EntityRef;
 
@@ -122,6 +126,24 @@ pub struct UndoEntry {
     pub forward: Vec<Command>,
     /// The commands that put things back.
     pub backward: Vec<Command>,
+    /// The endings and deletions the step wrote, and which writes they are.
+    /// One it does not list is not its own to take back.
+    pub held: Vec<Held>,
+}
+
+/// An ending or a deletion a step wrote. The step takes it back only while
+/// the vault still holds that write (`crate::history`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    /// The entity.
+    pub id: EntityRef,
+    /// Which of the two.
+    pub facet: Facet,
+    /// The write the step made last, the way it was last replayed.
+    pub wrote: Mark,
+    /// The write that one replaced. The same as `wrote` for an entity the
+    /// step created.
+    pub replaced: Mark,
 }
 
 impl UndoEntry {
@@ -132,6 +154,7 @@ impl UndoEntry {
             label: self.label,
             forward: self.backward,
             backward: self.forward,
+            held: self.held,
         }
     }
 }

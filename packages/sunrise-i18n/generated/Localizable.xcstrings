@@ -15284,6 +15284,39 @@
         }
       }
     },
+    "apple.undo.left_out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg item was left as it is, because the vault has changed since"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg items were left as they are, because the vault has changed since"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.undo.move_task": {
       "extractionState": "manual",
       "localizations": {
@@ -15357,6 +15390,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "new stream “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.undo.not_redone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was left to redo of %1$@"
+          }
+        }
+      }
+    },
+    "apple.undo.not_undone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was left to undo of %1$@"
           }
         }
       }
