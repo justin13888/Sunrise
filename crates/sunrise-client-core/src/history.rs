@@ -43,13 +43,15 @@ use sunrise_core::{
     BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Facet, Query,
     QueryResult, Submitted,
 };
-use sunrise_domain::{Routine, Task, TaskPatch};
+use sunrise_domain::{OccurrenceKey, Routine, Task, TaskPatch};
 use sunrise_id::EntityRef;
 
 pub mod persist;
 mod reconcile;
 
-use self::reconcile::{entry_of, facets, hold_created, pairs, replay, Part, Renewed, Replayed};
+use self::reconcile::{
+    entry_of, facets, hold_created, is_skip, pairs, replay, Part, Renewed, Replayed,
+};
 
 use crate::undo::{
     invert, invert_create, is_create, EntityLookup, Held, NotUndoable, UndoEntry, MAX_DEPTH,
@@ -326,6 +328,11 @@ pub async fn record(
     let rows = snapshot_for(core, &cmds)
         .await
         .map_err(|_| NotUndoable::Unsupported)?;
+    for cmd in &cmds {
+        if skips_nothing(core, cmd).await {
+            return Err(NotUndoable::Unsupported);
+        }
+    }
     let backward = invert(&rows, &cmds)?;
     Ok(UndoEntry {
         label,
@@ -333,6 +340,41 @@ pub async fn record(
         backward,
         held: Vec::new(),
     })
+}
+
+/// Whether `cmd` skips an occurrence that is not there to be taken: its task
+/// was deleted, or it came due and none was made. An un-skip gives such an
+/// occurrence back, since the user names it, so as an undo it would bring back
+/// what this step never took.
+async fn skips_nothing(core: &Core, cmd: &Command) -> bool {
+    if !matches!(cmd, Command::SkipRoutineOccurrence { .. }) {
+        return false;
+    }
+    let Some((routine, key, task)) = occurrence_of(core, cmd).await else {
+        return false;
+    };
+    if let Ok(QueryResult::Task(t)) = core.query(Query::EntityById(task)).await {
+        return t.deleted;
+    }
+    let due = routine
+        .occurrence_civil(&key)
+        .and_then(|c| routine.occurrence_instant(c, &core.reader_zone()));
+    due.is_some_and(|at| at <= crate::vocab::instant_at(core.now_ms()))
+}
+
+/// The routine a skip or an un-skip is of, the key it names and the task of
+/// that occurrence.
+async fn occurrence_of(core: &Core, cmd: &Command) -> Option<(Routine, OccurrenceKey, EntityRef)> {
+    let (Command::SkipRoutineOccurrence { id, occurrence_key }
+    | Command::UnskipRoutineOccurrence { id, occurrence_key }) = cmd
+    else {
+        return None;
+    };
+    let Ok(QueryResult::Routine(r)) = core.query(Query::EntityById(*id)).await else {
+        return None;
+    };
+    let task = r.routine.occurrence_task_id(occurrence_key);
+    Some((r.routine, occurrence_key.clone(), task))
 }
 
 /// Build the step that undoes a create, from the id the core just minted.
@@ -410,7 +452,12 @@ impl UndoHistory {
         } else {
             // Read before write. The order is the whole correctness argument.
             let recorded = record(core, label, vec![cmd.clone()]).await;
-            let written = facets(&cmd);
+            let mut written = facets(&cmd);
+            if is_skip(&cmd) {
+                if let Some((_, _, task)) = occurrence_of(core, &cmd).await {
+                    written = vec![(task, Facet::Deletion), (task, Facet::Ending)];
+                }
+            }
             let done = core.submit_marked(cmd, &written).await?;
             if recorded.is_ok() && done.result.logged_nothing() {
                 return Ok((done.result, None));
