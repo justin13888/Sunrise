@@ -69,7 +69,7 @@ struct ConstraintsModelTests {
         #expect(!model.isValid)
         #expect(model.edited == nil)
 
-        model.markSaved()
+        model.markSaved(as: model)
         model.rebase(onto: [atPlace([gym])])
         #expect(model.rules(catalogue: []).count == 1)
 
@@ -92,7 +92,7 @@ struct ConstraintsModelTests {
         #expect(model.rules(catalogue: []).map(\.problem) == [.outsidePlan])
         #expect(model.edited == nil)
 
-        model.markSaved()
+        model.markSaved(as: model)
         model.rebase(onto: [], plan: planned("2026-06-06"))
         #expect(model.rules(catalogue: []).count == 1, "still on screen")
         model.rebase(onto: [], plan: planned("2026-06-08"))

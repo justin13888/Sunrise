@@ -153,27 +153,17 @@ struct ConstraintsModel {
         if let edited { edit.schedulingConstraints = edited }
     }
 
-    /// The list as edited was just written: start measuring changes from it,
-    /// so a later save that changes nothing here writes no constraint list.
-    /// Nothing to do when nothing was written, which also keeps a severity
-    /// picked before any place was added.
-    mutating func markSaved() {
-        guard edited != nil else { return }
-        state = placeRequirementNew(constraints: state.constraints, plan: state.plan)
+    /// The list as `sent` held it was just written: changes are measured from
+    /// it, so a later save that changes nothing here writes no constraint
+    /// list. Nothing to do when nothing was written.
+    mutating func markSaved(as sent: ConstraintsModel) {
+        if let written = sent.edited { state.seed = written }
     }
 
-    /// The constraints changed under the editor: take them, unless the user
-    /// changed the list and it has not been written yet, when the list as
-    /// edited stays and the next save writes it whole. A severity picked
-    /// before any place was added changes no list, so it carries across: the
-    /// next first place is still added at it.
+    /// The constraints changed under the editor. The core keeps what the user
+    /// changed and has not saved, and takes the rest, so the whole list the
+    /// next save writes loses no rule another device added.
     mutating func rebase(onto constraints: [Constraint], plan: RequirementPlan? = nil) {
-        // A plan is not the editor's to keep: a rule it refused may be one the
-        // new plan allows.
-        state.plan = plan
-        guard !summary.changed else { return }
-        let pending = state.pendingSeverity
-        state = placeRequirementNew(constraints: constraints, plan: plan)
-        state.pendingSeverity = pending
+        state = placeRequirementRebase(state: state, constraints: constraints, plan: plan)
     }
 }

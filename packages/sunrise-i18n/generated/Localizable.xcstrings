@@ -2438,7 +2438,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Its tasks, blocks and routines move there. Archive the stream instead to leave them where they are."
+            "value": "Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream, but leaves all of these where they moved. To keep everything in place, archive the stream instead."
           }
         }
       }
@@ -3956,7 +3956,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This task is planned outside this rule. Plan it again, or make the rule Preferred."
+            "value": "This task is planned outside this rule. Plan it again, or make the rule Preferred. Not saved yet."
           }
         }
       }
@@ -14465,6 +14465,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "The day you aim for."
+          }
+        }
+      }
+    },
+    "apple.task_editor.target_time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a time"
           }
         }
       }

@@ -50,4 +50,42 @@ struct BlockersModelTests {
         #expect(model.rows.isEmpty)
         await vault.bridge.shutdown()
     }
+
+    /// Two editors that have read nothing yet, or whose copy is old, each add
+    /// one blocker and take away only their own.
+    @Test
+    func aBlockerNotReadYetIsKept() async throws {
+        let vault = try await TestVault()
+        let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
+        let paint = try await add("Buy paint", list)
+        let brush = try await add("Find the brush", list)
+        let fence = try await add("Paint the fence", list)
+
+        let first = BlockersModel(bridge: vault.bridge, task: fence.id)
+        let second = BlockersModel(bridge: vault.bridge, task: fence.id)
+        await first.add(paint.id, title: paint.title)
+        await second.add(brush.id, title: brush.title)
+        #expect(Set(second.rows.map(\.task)) == [paint.id, brush.id])
+
+        await first.remove(paint.id)
+        #expect(first.rows.map(\.task) == [brush.id])
+        await vault.bridge.shutdown()
+    }
+
+    /// A list that cannot be read says so, and a refusal is still said after
+    /// the read that follows it.
+    @Test
+    func aFailedReadIsSaid() async throws {
+        let vault = try await TestVault()
+        let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
+        let fence = try await add("Paint the fence", list)
+        let model = BlockersModel(bridge: vault.bridge, task: fence.id)
+        await model.add(fence.id, title: fence.title)
+        #expect(model.errorMessage != nil, "a task cannot wait on itself")
+
+        let unread = BlockersModel(bridge: vault.bridge, task: fence.id)
+        await vault.bridge.shutdown()
+        await unread.refresh()
+        #expect(unread.errorMessage != nil)
+    }
 }

@@ -4,8 +4,8 @@ import Foundation
 struct DayLabel: Equatable {
     /// `yesterday` / `today` / `tomorrow` / `+3d` / `-3d`.
     let text: String
-    /// Whether it is behind now. Not derivable from `text` without parsing it,
-    /// which is why the seam returns both.
+    /// Whether it is drawn late: a plan whose day has passed, or a target or
+    /// deadline the core reads as missed, which can still be `today`.
     let isPast: Bool
 
     init(_ day: RelativeDay) {
@@ -14,30 +14,36 @@ struct DayLabel: Equatable {
     }
 }
 
-/// Which open tasks carry a mark a row cannot read off its own task: both are
-/// the core's answers, read once for a list and never worked out here.
+/// What a row needs that is not in its own task: the core's answers, read once
+/// for a list and never worked out here.
 struct RowMarks: Equatable {
     /// Waiting on a task that is still open (`CoreQuery.blocked`).
     var blocked: Set<EntityRef> = []
     /// A `hard` place requirement known unmet where the user is
     /// (`TaskPlaceStatusItem.notActionableHere`).
     var notActionableHere: Set<EntityRef> = []
+    /// When the vault's days begin, so a row says the day its group does.
+    /// Empty is midnight.
+    var schedule = DayScheduleItem(weekday: [], monthDay: [], date: [])
 
-    /// Read both. Advisory: a read that fails marks no row rather than failing
-    /// the screen.
+    /// Read them all. Advisory: a read that fails marks no row rather than
+    /// failing the screen.
     static func read(from bridge: CoreBridge) async -> RowMarks {
         var marks = RowMarks()
         if case let .blocked(ids)? = try? await bridge.query(.blocked) { marks.blocked = Set(ids) }
         marks.notActionableHere = Set(((try? await bridge.placeRequirements()) ?? [])
             .filter(\.notActionableHere)
             .map(\.task))
+        if case let .daySchedule(day)? = try? await bridge.query(.daySchedule(atMs: bridge.nowMs())) {
+            marks.schedule = day.schedule
+        }
         return marks
     }
 }
 
 /// Everything one task row shows.
 ///
-/// Built entirely out of the exported vocabulary — `relativeDay`,
+/// Built entirely out of the exported vocabulary — `taskDays`,
 /// `shortDuration`, `energyLabel`, `constraintSummary`. Nothing here decides
 /// what a fact *means*; it decides only which facts a row has room for.
 struct TaskFacets: Equatable {
@@ -84,15 +90,16 @@ struct TaskFacets: Equatable {
         priority = task.priority
         energy = task.energy.map { energyLabel(energy: $0) }
         estimate = task.estimatedDurationS.map { shortDuration(secs: $0) }
-        scheduled = task.scheduledAt.map {
-            DayLabel(relativeDay(at: $0, nowMs: nowMs, tz: timeZone))
-        }
-        target = task.targetAt.map {
-            DayLabel(relativeDay(at: $0, nowMs: nowMs, tz: timeZone))
-        }
-        due = task.dueAt.map {
-            DayLabel(relativeDay(at: $0, nowMs: nowMs, tz: timeZone))
-        }
+        let days = taskDays(
+            task: TaskDatesItem(
+                scheduledAt: task.scheduledAt, targetAt: task.targetAt, dueAt: task.dueAt,
+                state: task.state, archived: task.archived, deleted: task.deleted
+            ),
+            nowMs: nowMs, tz: timeZone, schedule: marks.schedule
+        )
+        scheduled = days.scheduled.map(DayLabel.init)
+        target = days.target.map(DayLabel.init)
+        due = days.due.map(DayLabel.init)
         streamName = names.stream(task.streamId)
         contextNames = names.contextNames(task.contexts)
         let summary = task.schedulingConstraints.isEmpty

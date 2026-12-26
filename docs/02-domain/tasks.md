@@ -256,7 +256,7 @@ renders the core's answer rather than working one out:
 |---|---|---|
 | Target and deadline, apart | the editor's Dates section, two chips on a row | `target:`, `due:` in `sunrise edit`, `show` |
 | Never stale | the editor's Dates section, triage | `stale:never`, `sunrise triage never` |
-| Blockers | the editor's Waiting on section, which searches (`Query::BlockerChoices`) and shows why a task that would close a cycle cannot be picked | `blocked:<id>`, `blocked:-<id>` |
+| Blockers | the editor's Waiting on section, which searches (`Query::BlockerChoices`) and shows why a task that would close a cycle cannot be picked; each is added or taken away on its own (`SetBlocker`) | `blocked:<id>`, `blocked:-<id>` |
 | Whether a blocker is open | `Query::Blocked`, `Query::Blockers` | the same |
 | When and where it may be done | one editor for tasks and routines ([`scheduling-constraints.md`](./scheduling-constraints.md) §Editing) | `only:`, `prefer:` |
 | No stream, on purpose | "Keep without a stream" on an Inbox row (`MarkTriaged`) | `sunrise triage <id>` |
@@ -264,6 +264,10 @@ renders the core's answer rather than working one out:
 A task is **blocked** while at least one task it waits on, by an edge the cycle
 rule keeps, is open: `todo` or `in_progress`, not archived and not deleted. A
 blocker this device does not hold is counted open.
+
+An open editor reads its task again by id on every change, wherever it was
+opened from, and a save writes only the fields changed in it. A field with
+unsaved text keeps that text when another device changes the same field.
 
 `sunrise drop` cancels a task, as triage's Drop does; `sunrise delete` deletes it.
 

@@ -439,7 +439,7 @@ struct NoteEditorEditingTests {
         let ids = model.blocks.map(\.id)
         let focused = model.focusedBlock
         let edit = saved(model)
-        model.markSaved()
+        model.markSaved(as: model.noteBlocks)
 
         model.follow(body: edit.setBody)
 
@@ -456,7 +456,7 @@ struct NoteEditorEditingTests {
         model.blocks[0].text = AttributedString()
         let id = model.blocks[0].id
         #expect(saved(model).clearBody)
-        model.markSaved()
+        model.markSaved(as: model.noteBlocks)
 
         model.follow(body: nil)
 

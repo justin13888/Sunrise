@@ -1356,7 +1356,8 @@ delete_stream_title = "Delete “{name}”?"
 delete_stream_into = "Move its tasks to"
 # The picker's first choice.
 delete_stream_into_none = "No stream"
-delete_stream_message = "Its tasks, blocks and routines move there. Archive the stream instead to leave them where they are."
+# Under it: what moves, and what an undo does not bring back.
+delete_stream_message = "Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream, but leaves all of these where they moved. To keep everything in place, archive the stream instead."
 # Confirmation dialog for deleting a context. The @ before {name} is the
 # capture syntax for a context and must stay attached to it.
 delete_context_title = "Delete @{name}?"
@@ -1524,6 +1525,8 @@ estimate_none = "none"
 dates_section = "Dates"
 has_target = "Target"
 target_caption = "The day you aim for."
+# Under the target's date: the switch that adds a time of day to it.
+target_time = "Set a time"
 target = "Aim for"
 has_deadline = "Deadline"
 deadline_caption = "The day it must be done by."
@@ -1598,7 +1601,7 @@ problem_same_times = "The two times are the same. Not saved yet."
 problem_dates_reversed = "It ends before it starts. Not saved yet."
 problem_invalid = "This rule cannot be saved as it is."
 # The task is already planned at a time, or on a day, the rule does not allow.
-problem_outside_plan = "This task is planned outside this rule. Plan it again, or make the rule Preferred."
+problem_outside_plan = "This task is planned outside this rule. Plan it again, or make the rule Preferred. Not saved yet."
 
 # The task editor's list of the tasks this one waits on.
 [apple.blockers]

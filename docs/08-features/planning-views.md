@@ -38,6 +38,10 @@ Composition, in order:
    ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)). Folded by default,
    with a count badge, and a link to **Needs decision**.
 
+A row names a date by its planner day, so at 00:30 with a 01:00 bedtime a task
+under **Due today** still reads "today". It colours a target or deadline late
+once the core calls it missed, which can be earlier the same day.
+
 Above them, the pinned **Unplanned** section (§Unplanned) lists the open
 tasks that carry no date at all.
 

@@ -16,6 +16,10 @@ final class TaskEditorRulesUITests: SunriseUITestCase {
         shot("40-task-page")
 
         activate(reveal(app.switches["taskEditor.hasTarget"].switches.firstMatch), named: "the Target switch")
+        activate(
+            reveal(app.switches["taskEditor.targetTime"].switches.firstMatch),
+            named: "the time switch"
+        )
         shot("41-task-page-target")
 
         activate(reveal(app.buttons["taskEditor.blockers.add"]), named: "Wait on a Task")

@@ -227,6 +227,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Tasks/NameBook.swift": SEAM,
     "apps/apple/Sunrise/Tasks/SearchModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/SharedCapture.swift": moving("share::share_draft (the filing stays)"),
+    "apps/apple/Sunrise/Tasks/TaskEditorModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/TaskFacets.swift": SEAM,
     "apps/apple/Sunrise/Tasks/TaskListModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/ThumbnailRenderer.swift": PLATFORM,

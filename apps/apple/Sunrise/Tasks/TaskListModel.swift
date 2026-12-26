@@ -305,7 +305,11 @@ final class TaskListModel {
     /// the kind of its plan.
     func defer_(_ task: TaskItem, byDays days: Int) async { await defer_([task], byDays: days) }
 
-    func apply(_ edit: TaskEdit, to task: TaskItem) async { await write(.edit(edit: edit), to: [task]) }
+    /// Write an editor's changes; `false`, with ``errorMessage``, if refused.
+    @discardableResult
+    func apply(_ edit: TaskEdit, to task: TaskItem) async -> Bool {
+        await write(.edit(edit: edit), to: [task])
+    }
 
     /// Bind a task to a time block, which is what a drop onto the grid does
     /// from the other direction.
@@ -481,9 +485,9 @@ final class TaskListModel {
         return true
     }
 
-    private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
-        guard !tasks.isEmpty else { return }
-        await commit { try await bridge.change(tasks, by: change, timeZone: currentZone()) }
+    @discardableResult private func write(_ change: TaskChange, to tasks: [TaskItem]) async -> Bool {
+        guard !tasks.isEmpty else { return false }
+        return await commit { try await bridge.change(tasks, by: change, timeZone: currentZone()) }
     }
 
     /// `accepted` runs once the core has taken the command and before the
@@ -501,7 +505,7 @@ final class TaskListModel {
     /// on the click rather than one broadcast hop later. It runs after a
     /// failure too, and the message is set afterwards, because a successful
     /// re-read clears it.
-    private func commit(_ body: () async throws -> Void) async {
+    @discardableResult private func commit(_ body: () async throws -> Void) async -> Bool {
         captureNote = nil
         var failure: String?
         do {
@@ -511,5 +515,6 @@ final class TaskListModel {
         }
         await refresh()
         if let failure { errorMessage = failure }
+        return failure == nil
     }
 }

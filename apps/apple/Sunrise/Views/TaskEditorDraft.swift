@@ -33,28 +33,40 @@ struct TaskEditorDraft {
         return edit
     }
 
-    /// The edit was written: the details, the note and the constraints measure
-    /// their next change from here.
+    /// The edit `sent` made was written: what it changed is what the user sees
+    /// stored, and their next change is measured from there. What they typed
+    /// since is still unsaved.
     @MainActor
-    mutating func markSaved() {
-        fields.markSaved()
-        note.markSaved()
-        constraints.markSaved()
+    mutating func markSaved(as sent: Sent) {
+        fields.markSaved(as: sent.fields)
+        if let written = sent.note { note.markSaved(as: written) }
+        constraints.markSaved(as: sent.constraints)
     }
 
-    /// The task changed under the editor, from `old` to `task`: an undo of
-    /// one of its saves, or an edit synced from another device. What the user
-    /// changed and has not saved stays as typed; everything else shows the
-    /// task as it now is, so the next save does not write the old values back.
+    /// The form as a save sent it. The note is a model of its own that goes on
+    /// changing, so its blocks are copied, when they were part of the save.
+    struct Sent {
+        let fields: TaskEditorFields
+        let constraints: ConstraintsModel
+        let note: [NoteBlock]?
+    }
+
     @MainActor
-    mutating func rebase(from old: TaskItem, onto task: TaskItem) {
+    var sent: Sent {
+        Sent(fields: fields, constraints: constraints, note: note.isDirty ? note.noteBlocks : nil)
+    }
+
+    /// The task is now `task`: an undo of one of the editor's saves, or an
+    /// edit synced from another device. What the user changed and has not
+    /// saved stays as typed; everything else shows the task as it now is, so
+    /// the next save does not write the old values back.
+    @MainActor
+    mutating func rebase(onto task: TaskItem) {
         fields = fields.rebased(onto: task)
         constraints.rebase(onto: task.schedulingConstraints, plan: RequirementPlan(of: task))
-        if old.body != task.body, !note.isDirty {
-            // `follow`, not `load`: the editor's own save returns here too,
-            // and reloading it would drop the caret (#1410).
-            note.follow(body: task.body)
-        }
+        // `follow`, not `load`: the editor's own save returns here too, and
+        // reloading it would drop the caret (#1410).
+        if !note.isDirty, !note.hasRead(task.body) { note.follow(body: task.body) }
     }
 }
 
@@ -66,50 +78,71 @@ struct TaskEditorDraft {
 /// neither `setDueAt` nor `clearDueAt`, and an all-day, zoned, floating or
 /// unknown deadline survives it (#515, ADR-0045 §6, ADR-0066 §4). Split from
 /// the view so a save is testable without a window.
+@dynamicMemberLookup
 struct TaskEditorFields {
-    var title: String
-    /// 1...5, or 0 for none.
-    var priority: Int
-    var energy: Energy?
-    /// Whole minutes; 0 is no estimate.
-    var estimateMinutes: Int
-    var hasDue: Bool
-    /// The deadline picker. Seeded from the task's own deadline — starting it
-    /// at "now" moved every deadline to today the moment anyone opened the
-    /// sheet to change something else — and from now only when there is none.
-    var due: Date
-    /// The day aimed for (`target_at`, ADR-0047 §1): a date missed quietly,
-    /// set apart from the deadline that must not be.
-    var hasTarget: Bool
-    var target: Date
-    /// Never ask about this task for lying untouched. A target or a deadline
-    /// overrides it, so the form offers it only while there is neither.
-    var neverStale: Bool
+    /// The fields the form shows.
+    struct Values: Equatable {
+        var title: String
+        /// 1...5, or 0 for none.
+        var priority: Int
+        var energy: Energy?
+        /// Whole minutes; 0 is no estimate.
+        var estimateMinutes: Int
+        var hasDue: Bool
+        /// The deadline picker. Seeded from the task's own deadline — starting
+        /// it at "now" moved every deadline to today the moment anyone opened
+        /// the sheet to change something else — and from now only when there
+        /// is none.
+        var due: Date
+        /// The day aimed for (`target_at`, ADR-0047 §1): a date missed
+        /// quietly, set apart from the deadline that must not be.
+        var hasTarget: Bool
+        var target: Date
+        /// Whether the target is a time and not only a day. A first one is a
+        /// day: what is aimed for is seldom a minute.
+        var targetHasTime: Bool
+        /// Never ask about this task for lying untouched. A target or a
+        /// deadline overrides it, so the form offers it only while there is
+        /// neither.
+        var neverStale: Bool
 
-    /// Whether the target is a time and not only a day. One picked here is a
-    /// day: what is aimed for is seldom a minute.
-    let targetHasTime: Bool
+        /// These values with every change made between `old` and `new` laid
+        /// over them. A date and the switch it hangs on are one change: a
+        /// deadline cleared elsewhere does not take the date being picked.
+        func with(changesFrom old: Values, to new: Values) -> Values {
+            var out = self
+            if new.title != old.title { out.title = new.title }
+            if new.priority != old.priority { out.priority = new.priority }
+            if new.energy != old.energy { out.energy = new.energy }
+            if new.estimateMinutes != old.estimateMinutes { out.estimateMinutes = new.estimateMinutes }
+            if (new.hasDue, new.due) != (old.hasDue, old.due) {
+                (out.hasDue, out.due) = (new.hasDue, new.due)
+            }
+            if (new.hasTarget, new.target, new.targetHasTime)
+                != (old.hasTarget, old.target, old.targetHasTime) {
+                (out.hasTarget, out.target, out.targetHasTime)
+                    = (new.hasTarget, new.target, new.targetHasTime)
+            }
+            if new.neverStale != old.neverStale { out.neverStale = new.neverStale }
+            return out
+        }
+    }
+
+    /// What is on screen.
+    var values: Values
+    /// What was last read or saved, so the user's changes can be told from
+    /// what they left alone.
+    private var base: Values
 
     /// The form the seam seeded. A save posts it back with the fields above
     /// laid over it.
     private let seed: TaskEditorForm
-    /// The IANA zone the seam reads and writes the deadline in.
+    /// The IANA zone the seam reads and writes the dates in.
     private let zone: String
-    /// The fields as they were seeded or last saved, so a rebase can tell
-    /// what the user changed from what they left alone.
-    private var base: Values
 
-    /// The fields the form shows, as one comparable value.
-    private struct Values {
-        var title: String
-        var priority: Int
-        var energy: Energy?
-        var estimateMinutes: Int
-        var hasDue: Bool
-        var due: Date
-        var hasTarget: Bool
-        var target: Date
-        var neverStale: Bool
+    subscript<Value>(dynamicMember path: WritableKeyPath<Values, Value>) -> Value {
+        get { values[keyPath: path] }
+        set { values[keyPath: path] = newValue }
     }
 
     init(task: TaskItem, zone: String = TimeZone.current.identifier) {
@@ -126,47 +159,51 @@ struct TaskEditorFields {
             targetAt: task.targetAt.map { PickedTime(ms: timeValueMs(value: $0, tz: zone), kind: nil) }
         )
         self.seed = seed
-        title = seed.title
-        priority = Int(seed.priority ?? 0)
-        energy = seed.energy
-        estimateMinutes = Int((seed.estimatedDurationS ?? 0) / 60)
-        hasDue = seed.dueAt != nil
-        due = seed.dueAt.map { Date(timeIntervalSince1970: Double($0.ms) / 1000) } ?? Date()
-        hasTarget = seed.targetAt != nil
-        target = seed.targetAt.map { Date(timeIntervalSince1970: Double($0.ms) / 1000) } ?? Date()
-        targetHasTime = switch task.targetAt {
+        let date = { (at: PickedTime?) in
+            at.map { Date(timeIntervalSince1970: Double($0.ms) / 1000) } ?? Date()
+        }
+        values = Values(
+            title: seed.title,
+            priority: Int(seed.priority ?? 0),
+            energy: seed.energy,
+            estimateMinutes: Int((seed.estimatedDurationS ?? 0) / 60),
+            hasDue: seed.dueAt != nil,
+            due: date(seed.dueAt),
+            hasTarget: seed.targetAt != nil,
+            target: date(seed.targetAt),
+            targetHasTime: Self.hasTime(task.targetAt),
+            neverStale: task.neverStale
+        )
+        base = values
+    }
+
+    /// Whether `target` is a time. One of a kind this build does not know
+    /// may be, so it is shown whole.
+    private static func hasTime(_ target: TimeValue?) -> Bool {
+        switch target {
         case nil, .allDay: false
         default: true
         }
-        neverStale = task.neverStale
-        base = Values(
-            title: title,
-            priority: priority,
-            energy: energy,
-            estimateMinutes: estimateMinutes,
-            hasDue: hasDue,
-            due: due,
-            hasTarget: hasTarget,
-            target: target,
-            neverStale: neverStale
-        )
     }
 
-    /// What is on screen was just written: a rebase measures the user's
-    /// changes from here, so an undo of this save is taken rather than
-    /// written over.
-    mutating func markSaved() {
-        base = Values(
-            title: title,
-            priority: priority,
-            energy: energy,
-            estimateMinutes: estimateMinutes,
-            hasDue: hasDue,
-            due: due,
-            hasTarget: hasTarget,
-            target: target,
-            neverStale: neverStale
-        )
+    /// Give the target a time, or make it a whole day again. A day has no time
+    /// to keep, and starting at midnight or now would be late at once, so a
+    /// first time is 17:00.
+    mutating func setTargetHasTime(_ hasTime: Bool) {
+        guard hasTime != values.targetHasTime else { return }
+        values.targetHasTime = hasTime
+        guard hasTime else { return }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zone) ?? .current
+        values.target = calendar.date(bySettingHour: 17, minute: 0, second: 0, of: values.target)
+            ?? values.target
+    }
+
+    /// What `sent` changed was just written: a rebase measures the user's
+    /// changes from it, so an undo of this save is taken rather than written
+    /// over.
+    mutating func markSaved(as sent: TaskEditorFields) {
+        base = base.with(changesFrom: sent.base, to: sent.values)
     }
 
     /// These fields over `task` as it now is: what the user changed since
@@ -179,15 +216,7 @@ struct TaskEditorFields {
     /// against the new task and write them back.
     func rebased(onto task: TaskItem) -> TaskEditorFields {
         var next = TaskEditorFields(task: task, zone: zone)
-        if title != base.title { next.title = title }
-        if priority != base.priority { next.priority = priority }
-        if energy != base.energy { next.energy = energy }
-        if estimateMinutes != base.estimateMinutes { next.estimateMinutes = estimateMinutes }
-        if hasDue != base.hasDue { next.hasDue = hasDue }
-        if due != base.due { next.due = due }
-        if hasTarget != base.hasTarget { next.hasTarget = hasTarget }
-        if target != base.target { next.target = target }
-        if neverStale != base.neverStale { next.neverStale = neverStale }
+        next.values = next.values.with(changesFrom: base, to: values)
         return next
     }
 
@@ -198,30 +227,30 @@ struct TaskEditorFields {
     /// or a moment no timestamp holds.
     func edit(of task: TaskItem) throws -> TaskEdit {
         var form = seed
-        form.title = title
-        form.priority = priority == 0 ? nil : UInt8(priority)
-        form.energy = energy
+        form.title = values.title
+        form.priority = values.priority == 0 ? nil : UInt8(values.priority)
+        form.energy = values.energy
         // Minutes left where they were seeded post back the seed's own
         // seconds, so an untouched 90 s estimate is not rewritten as 60.
         let seededMinutes = Int((seed.estimatedDurationS ?? 0) / 60)
-        form.estimatedDurationS = estimateMinutes == seededMinutes
+        form.estimatedDurationS = values.estimateMinutes == seededMinutes
             ? seed.estimatedDurationS
-            : (estimateMinutes > 0 ? UInt64(estimateMinutes * 60) : nil)
+            : (values.estimateMinutes > 0 ? UInt64(values.estimateMinutes * 60) : nil)
         // Rounded, not truncated: the seed's milliseconds survive the trip
         // through `Date`'s floating seconds, so an untouched picker compares
         // equal to its seed and the seam sends no deadline at all.
-        form.dueAt = hasDue
-            ? PickedTime(ms: Int64((due.timeIntervalSince1970 * 1000).rounded()), kind: nil)
-            : nil
-        // A first target is a whole day; one the task holds keeps its kind.
-        form.targetAt = hasTarget
+        let ms = { (date: Date) in Int64((date.timeIntervalSince1970 * 1000).rounded()) }
+        form.dueAt = values.hasDue ? PickedTime(ms: ms(values.due), kind: nil) : nil
+        // One the task holds keeps its kind until the switch changes it.
+        let keepsKind = task.targetAt != nil && values.targetHasTime == Self.hasTime(task.targetAt)
+        form.targetAt = values.hasTarget
             ? PickedTime(
-                ms: Int64((target.timeIntervalSince1970 * 1000).rounded()),
-                kind: task.targetAt == nil ? .allDay : nil
+                ms: ms(values.target),
+                kind: keepsKind ? nil : (values.targetHasTime ? .floating : .allDay)
             )
             : nil
         var edit = try taskEditorEdit(task: task, form: form, tz: zone)
-        if neverStale != task.neverStale { edit.neverStale = neverStale }
+        if values.neverStale != task.neverStale { edit.neverStale = values.neverStale }
         return edit
     }
 }
@@ -230,7 +259,8 @@ struct TaskEditorFields {
 ///
 /// The core answers everything here: which blockers are still open, which
 /// tasks can be picked, and which would make two tasks wait on each other.
-/// Each change is written at once, as its own step to undo.
+/// Each change is written at once, as its own step to undo, and names the one
+/// task it adds or takes away, so what this list has not read yet is safe.
 @MainActor
 @Observable
 final class BlockersModel {
@@ -238,8 +268,11 @@ final class BlockersModel {
     private(set) var rows: [BlockerItem] = []
     /// What the picker lists for ``search``.
     private(set) var choices: [BlockerChoiceItem] = []
-    /// Why the last change was refused.
-    private(set) var errorMessage: String?
+    /// Why the last change was refused, or the list could not be read.
+    var errorMessage: String? { refused ?? unread }
+
+    private var refused: String?
+    private var unread: String?
 
     /// How many tasks the picker lists.
     static let choiceLimit: UInt32 = 30
@@ -253,8 +286,11 @@ final class BlockersModel {
     }
 
     func refresh() async {
-        if case let .blockers(rows)? = try? await bridge.query(.blockers(task: task)) {
-            self.rows = rows
+        do {
+            if case let .blockers(rows) = try await bridge.query(.blockers(task: task)) { self.rows = rows }
+            unread = nil
+        } catch {
+            unread = error.localizedDescription
         }
     }
 
@@ -275,21 +311,21 @@ final class BlockersModel {
     }
 
     func add(_ blocker: EntityRef, title: String) async {
-        await write(rows.map(\.task) + [blocker], undo: L10n.Undo.addBlocker(title: title))
+        await write(blocker, waits: true, undo: L10n.Undo.addBlocker(title: title))
     }
 
     func remove(_ blocker: EntityRef) async {
-        await write(rows.map(\.task).filter { $0 != blocker }, undo: L10n.Undo.removeBlocker)
+        await write(blocker, waits: false, undo: L10n.Undo.removeBlocker)
     }
 
-    private func write(_ blockers: [EntityRef], undo label: String) async {
-        var edit = TaskEdit()
-        edit.blockedBy = blockers
+    private func write(_ blocker: EntityRef, waits: Bool, undo label: String) async {
         do {
-            _ = try await bridge.submitUndoable(.updateTask(id: task, edit: edit), label: label)
-            errorMessage = nil
+            _ = try await bridge.submitUndoable(
+                .setBlocker(id: task, blocker: blocker, waits: waits), label: label
+            )
+            refused = nil
         } catch {
-            errorMessage = error.localizedDescription
+            refused = error.localizedDescription
         }
         await refresh()
     }

@@ -62,6 +62,9 @@ final class NoteEditorModel {
 
     /// What the note was when it was opened, for the dirty check.
     private var loaded: [NoteBlock] = []
+    /// The stored body last read here, or `.none` once a save has written
+    /// over it and it has not been read back: an undo may come first.
+    private var source: NoteBody??
 
     init(body: NoteBody? = nil) {
         load(body: body)
@@ -71,6 +74,7 @@ final class NoteEditorModel {
 
     /// Read a body, deciding as it goes whether it may be edited.
     func load(body: NoteBody?) {
+        source = .some(body)
         let document = decodeNoteBody(body: body ?? NoteBody())
         loaded = document.blocks
         blocks = document.blocks.map(NoteEditorBlock.init(from:))
@@ -96,6 +100,12 @@ final class NoteEditorModel {
         focusedBlock = blocks.first?.id
     }
 
+    /// Whether `body` is the one last read here.
+    func hasRead(_ body: NoteBody?) -> Bool {
+        guard case let .some(read) = source else { return false }
+        return read == body
+    }
+
     /// Show `body`, which the task now holds, keeping the blocks on screen
     /// when they already say the same thing.
     ///
@@ -114,6 +124,7 @@ final class NoteEditorModel {
             load(body: body)
             return
         }
+        source = .some(body)
         loaded = shown
     }
 
@@ -165,11 +176,13 @@ final class NoteEditorModel {
         }
     }
 
-    /// What is on screen was just written: the dirty check now measures from
-    /// here, so an editor that saves as it goes sends each change once rather
-    /// than the whole note again with every later keystroke.
-    func markSaved() {
-        loaded = noteBlocks
+    /// `blocks` were just written: the dirty check now measures from them, so
+    /// an editor that saves as it goes sends each change once rather than the
+    /// whole note again with every later keystroke.
+    func markSaved(as blocks: [NoteBlock]) {
+        guard !isReadOnly, blocks != loaded else { return }
+        loaded = blocks
+        source = .none
     }
 
     // MARK: - Block edits

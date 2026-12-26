@@ -48,25 +48,27 @@ enum TaskEditorPresentation {
 /// is one step on the vault's undo stack, so ⌘Z takes it back. There is no
 /// Save and no Cancel.
 struct TaskEditorView: View {
-    let task: TaskItem
+    /// The task as whatever opened the editor held it, which only starts the
+    /// form: ``TaskEditorModel`` reads it by its id from then on.
+    private let opened: TaskItem
     let presentation: TaskEditorPresentation
     /// A request to put the keyboard in the title field, answered once.
     let focusRequest: DetailRequest?
     let focusTaken: (DetailRequest) -> Void
     /// Esc in the inspector: hand the keyboard back to the list.
     let returnFocus: () -> Void
-    let apply: (TaskEdit) async -> Void
+    let apply: (TaskEdit, TaskItem) async -> Bool
     let delete: () async -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.editGate) private var editGate
     @State private var pane: TaskEditorPane
-    /// The form, built when the editor first appears rather than in `init`.
-    /// SwiftUI rebuilds this struct on every redraw of whatever holds it, and
+    /// The task and the form over it, built when the editor first appears
+    /// rather than in `init`. SwiftUI rebuilds this struct on every redraw of whatever holds it, and
     /// an initial `@State` value is evaluated on every one of those even
     /// though only the first is kept: seeding the form there ran the seam's
     /// reads on each keystroke into the list behind it.
-    @State private var draft: TaskEditorDraft?
+    @State private var model: TaskEditorModel?
     /// Built the first time their pane is shown: each runs its own query and
     /// follows its own change feed, which a task whose Activity nobody opens
     /// has no reason to pay for.
@@ -76,9 +78,6 @@ struct TaskEditorView: View {
     /// The live places, read when the details pane appears; a ref the task
     /// holds that is not here shows as a deleted place.
     @State private var catalogue: [PlaceItem] = []
-    /// Bumped by every edit; a save catches `saved` up to it.
-    @State private var revision = 0
-    @State private var saved = 0
     /// Set once the task is deleted, so the editor going away writes nothing
     /// to a task that is gone.
     @State private var deleted = false
@@ -93,10 +92,10 @@ struct TaskEditorView: View {
         focusRequest: DetailRequest? = nil,
         focusTaken: @escaping (DetailRequest) -> Void = { _ in },
         returnFocus: @escaping () -> Void = {},
-        apply: @escaping (TaskEdit) async -> Void,
+        apply: @escaping (TaskEdit, TaskItem) async -> Bool,
         delete: @escaping () async -> Void
     ) {
-        self.task = task
+        opened = task
         self.bridge = bridge
         self.presentation = presentation
         _pane = State(initialValue: pane)
@@ -109,28 +108,21 @@ struct TaskEditorView: View {
 
     var body: some View {
         Group {
-            if let draft = Binding($draft) {
-                editor(draft)
+            if let model {
+                editor(model)
             } else {
                 Color.clear
             }
         }
         .onAppear(perform: load)
-        // The task changed under the editor (an undo, a synced edit): the
-        // form follows it, keeping only what the user has typed and not saved.
-        .onChange(of: task) { old, new in
-            let held = draft?.constraints.edited
-            draft?.rebase(from: old, onto: new)
-            // A rule the old plan broke and the new one allows is saved now.
-            if held == nil, draft?.constraints.edited != nil { revision += 1 }
-        }
+        .task(id: model != nil) { await model?.follow() }
         // The editor going away is a selection that moved on or a panel that
         // closed: what was typed is kept, not dropped.
         .onDisappear(perform: save)
         // A pause after the last edit. Each edit restarts the wait, and the
         // editor going away cancels it, which `onDisappear` covers.
-        .task(id: revision) {
-            guard revision != saved else { return }
+        .task(id: model?.revision) {
+            guard model?.hasEdits == true else { return }
             do {
                 try await Task.sleep(for: .milliseconds(600))
             } catch {
@@ -142,14 +134,14 @@ struct TaskEditorView: View {
         .modifier(EditorFrame(isSheet: presentation == .sheet))
     }
 
-    private func editor(_ draft: Binding<TaskEditorDraft>) -> some View {
+    private func editor(_ model: TaskEditorModel) -> some View {
         VStack(spacing: 0) {
             PanePicker(pane: $pane)
                 .padding([.horizontal, .top], 12)
 
             switch pane {
-            case .details: details(draft)
-            case .notes: NoteBodyEditor(model: draft.wrappedValue.note)
+            case .details: details(model)
+            case .notes: NoteBodyEditor(model: model.draft.note)
             case .attachments:
                 if let attachments { AttachmentsView(model: attachments) }
             case .activity:
@@ -171,52 +163,52 @@ struct TaskEditorView: View {
         .onChange(of: pane, initial: true) { _, pane in openPane(pane) }
         // The note editor edits its own model, so its changes are read here
         // rather than through a binding.
-        .onChange(of: draft.wrappedValue.note.noteBlocks) { revision += 1 }
+        .onChange(of: model.draft.note.noteBlocks) { model.edited() }
         .onChange(of: titleFocused) { _, focused in
             if !focused { save() }
         }
         .modifier(EscapeToList(enabled: presentation == .inspector, perform: returnFocus))
     }
 
-    private func details(_ draft: Binding<TaskEditorDraft>) -> some View {
-        Form {
-            TextField(L10n.TaskEditor.titleField, text: tracked(draft.fields.title))
+    private func details(_ model: TaskEditorModel) -> some View {
+        let fields = model.draft.fields.values
+        return Form {
+            TextField(L10n.TaskEditor.titleField, text: field(model, \.title))
                 .focused($titleFocused)
                 .onSubmit(save)
                 .accessibilityIdentifier("taskEditor.title")
 
-            Picker(L10n.TaskEditor.priority, selection: tracked(draft.fields.priority)) {
+            Picker(L10n.TaskEditor.priority, selection: field(model, \.priority)) {
                 Text(L10n.TaskEditor.priorityNone).tag(0)
                 ForEach(1...5, id: \.self) { Text("!\($0)").tag($0) }
             }
 
-            Picker(L10n.TaskEditor.energy, selection: tracked(draft.fields.energy)) {
+            Picker(L10n.TaskEditor.energy, selection: field(model, \.energy)) {
                 Text(energyLabel(energy: nil)).tag(nil as Energy?)
                 Text(energyLabel(energy: .low)).tag(Energy.low as Energy?)
                 Text(energyLabel(energy: .med)).tag(Energy.med as Energy?)
                 Text(energyLabel(energy: .high)).tag(Energy.high as Energy?)
                 // An energy a newer client wrote: offered as itself, so saving
                 // without touching it keeps it.
-                if let held = task.energy, case .unknown = held {
+                if let held = model.task.energy, case .unknown = held {
                     Text(energyLabel(energy: held)).tag(held as Energy?)
                 }
             }
 
             LabeledContent(L10n.TaskEditor.estimate) {
                 HStack {
-                    MinutesField(minutes: tracked(draft.fields.estimateMinutes))
+                    MinutesField(minutes: field(model, \.estimateMinutes))
                         .frame(width: 60)
-                    let minutes = draft.wrappedValue.fields.estimateMinutes
-                    Text(minutes > 0
-                        ? shortDuration(secs: UInt64(minutes * 60))
+                    Text(fields.estimateMinutes > 0
+                        ? shortDuration(secs: UInt64(fields.estimateMinutes * 60))
                         : L10n.TaskEditor.estimateNone)
                         .foregroundStyle(.muted)
                 }
             }
 
-            datesSection(draft)
+            datesSection(model)
             if let blockers { BlockersSection(model: blockers) }
-            ConstraintSections(model: tracked(draft.constraints), catalogue: catalogue)
+            ConstraintSections(model: tracked(model, \.constraints), catalogue: catalogue)
 
             Section {
                 Button(L10n.Action.delete, role: .destructive) {
@@ -243,10 +235,10 @@ struct TaskEditorView: View {
 
     /// The two dates a task can be held to, each saying what missing it means,
     /// and the switch for a task held to neither.
-    private func datesSection(_ draft: Binding<TaskEditorDraft>) -> some View {
-        let fields = draft.wrappedValue.fields
+    private func datesSection(_ model: TaskEditorModel) -> some View {
+        let fields = model.draft.fields.values
         return Section {
-            Toggle(isOn: tracked(draft.fields.hasTarget)) {
+            Toggle(isOn: field(model, \.hasTarget)) {
                 Text(L10n.TaskEditor.hasTarget)
                 Text(L10n.TaskEditor.targetCaption)
             }
@@ -254,11 +246,18 @@ struct TaskEditorView: View {
             if fields.hasTarget {
                 DatePicker(
                     L10n.TaskEditor.target,
-                    selection: tracked(draft.fields.target),
+                    selection: field(model, \.target),
                     displayedComponents: fields.targetHasTime ? [.date, .hourAndMinute] : [.date]
                 )
+                Toggle(L10n.TaskEditor.targetTime, isOn: Binding {
+                    fields.targetHasTime
+                } set: { hasTime in
+                    model.draft.fields.setTargetHasTime(hasTime)
+                    model.edited()
+                })
+                .accessibilityIdentifier("taskEditor.targetTime")
             }
-            Toggle(isOn: tracked(draft.fields.hasDue)) {
+            Toggle(isOn: field(model, \.hasDue)) {
                 Text(L10n.TaskEditor.hasDeadline)
                 Text(L10n.TaskEditor.deadlineCaption)
             }
@@ -266,11 +265,11 @@ struct TaskEditorView: View {
             if fields.hasDue {
                 DatePicker(
                     L10n.TaskEditor.due,
-                    selection: tracked(draft.fields.due),
+                    selection: field(model, \.due),
                     displayedComponents: [.date, .hourAndMinute]
                 )
             }
-            Toggle(isOn: tracked(draft.fields.neverStale)) {
+            Toggle(isOn: field(model, \.neverStale)) {
                 Text(L10n.TaskEditor.neverStale)
                 Text(fields.hasTarget || fields.hasDue
                     ? L10n.TaskEditor.neverStaleOverridden
@@ -435,22 +434,31 @@ private struct BlockerPicker: View {
 // Loading, saving and the keyboard: what the form's controls call, apart
 // from the form so the type's own body stays one read.
 extension TaskEditorView {
-    /// A binding that counts as an edit when it is written.
-    private func tracked<Value>(_ binding: Binding<Value>) -> Binding<Value> {
-        Binding(
-            get: { binding.wrappedValue },
-            set: { value in
-                binding.wrappedValue = value
-                revision += 1
-            }
-        )
+    /// A binding to part of the form that counts as an edit when it is
+    /// written.
+    private func tracked<Value>(
+        _ model: TaskEditorModel, _ path: WritableKeyPath<TaskEditorDraft, Value>
+    ) -> Binding<Value> {
+        Binding {
+            model.draft[keyPath: path]
+        } set: { value in
+            model.draft[keyPath: path] = value
+            model.edited()
+        }
     }
 
-    /// Seed the form, once. A later change to the task rebases it rather
-    /// than seeding it again (`TaskEditorDraft.rebase`).
+    private func field<Value>(
+        _ model: TaskEditorModel, _ path: WritableKeyPath<TaskEditorFields.Values, Value>
+    ) -> Binding<Value> {
+        let values: WritableKeyPath<TaskEditorDraft, TaskEditorFields.Values> = \.fields.values
+        return tracked(model, values.appending(path: path))
+    }
+
+    /// Open the form, once. A later change to the task is laid under it
+    /// (`TaskEditorDraft.rebase`).
     private func load() {
-        guard draft == nil else { return }
-        draft = TaskEditorDraft(task: task)
+        guard model == nil else { return }
+        model = TaskEditorModel(task: opened, bridge: bridge, apply: apply)
     }
 
     /// Build a pane's model the first time the pane is shown.
@@ -458,37 +466,27 @@ extension TaskEditorView {
         switch pane {
         case .attachments where attachments == nil:
             attachments = AttachmentsModel(
-                bridge: bridge, task: task.id, syncs: AppSettings().syncIsConfigured
+                bridge: bridge, task: opened.id, syncs: AppSettings().syncIsConfigured
             )
         case .details where blockers == nil:
-            blockers = BlockersModel(bridge: bridge, task: task.id)
+            blockers = BlockersModel(bridge: bridge, task: opened.id)
         case .activity where activity == nil:
-            activity = ActivityModel(bridge: bridge, entity: task.id)
+            activity = ActivityModel(bridge: bridge, entity: opened.id)
         default:
             break
         }
     }
 
-    /// Write what changed since the last save, if anything did and it can be
-    /// written.
-    ///
-    /// A form the seam cannot write (an empty title, a zone it does not know,
-    /// a moment no timestamp holds) writes nothing and stays as typed; the
-    /// next edit tries again. So does a vault that locks tasks on this build
-    /// (ADR-0045 §8).
+    /// Write what changed, unless the vault locks tasks on this build
+    /// (ADR-0045 §8). The model outlives the editor until it is written.
     private func save() {
-        guard !deleted, revision != saved, editGate?.allows(.task) ?? true,
-              var draft, let edit = draft.edit(of: task) else { return }
-        saved = revision
-        guard edit != TaskEdit() else { return }
-        draft.markSaved()
-        self.draft = draft
-        Task { await apply(edit) }
+        guard let model, !deleted, model.hasEdits, editGate?.allows(.task) ?? true else { return }
+        Task { await model.save() }
     }
 
     /// Answer a request for the keyboard, when it is for this task.
     private func takeFocus() async {
-        guard let request = focusRequest, request.task == task.id else { return }
+        guard let request = focusRequest, request.task == opened.id else { return }
         load()
         pane = .details
         // One turn of the run loop, so the title field exists to take it.

@@ -29,6 +29,8 @@ struct RoutineEditorView: View {
     /// When and where each task it makes may be done.
     @State private var constraints: ConstraintsModel
     @State private var catalogue: [PlaceItem] = []
+    /// Why the last save was not made.
+    @State private var saveError: String?
 
     init(
         routine: RoutineItem?,
@@ -149,6 +151,11 @@ struct RoutineEditorView: View {
             ConstraintSections(model: $constraints, catalogue: catalogue)
 
             Section {
+                if let saveError {
+                    Label(saveError, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                }
                 HStack {
                     Spacer()
                     Button(L10n.Action.cancel) { dismiss() }
@@ -183,23 +190,30 @@ struct RoutineEditorView: View {
 
     private func save() {
         guard let rule = recurrence.rule else { return }
-        let template = Template(
-            title: title.trimmed,
-            streamId: streamID,
-            contexts: routine?.template.contexts ?? [],
-            energy: energy,
-            priority: priority == 0 ? nil : UInt8(priority),
-            estimatedDurationS: estimateMinutes > 0 ? UInt64(estimateMinutes * 60) : nil,
-            body: routine?.template.body,
-            // The edit replaces the whole template, so the fields a newer
-            // build wrote go back as they arrived (ADR-0045 §6).
-            extra: routine?.template.extra
-        )
-        let end = hasEnd ? Timestamp(endsAt.timeIntervalSince1970 * 1000) : nil
+        let end = hasEnd ? Timestamp((endsAt.timeIntervalSince1970 * 1000).rounded()) : nil
         Task {
-            if isCreating {
+            if let routine {
+                do {
+                    let form = form(of: routine, rule: rule, end: end)
+                    await commit(nil, try await Self.edit(
+                        opened: routine, form: form, constraints: constraints, bridge: bridge
+                    ))
+                } catch {
+                    saveError = error.localizedDescription
+                    return
+                }
+            } else {
                 await commit(RoutineDraftIn(
-                    template: template,
+                    template: Template(
+                        title: title.trimmed,
+                        streamId: streamID,
+                        contexts: [],
+                        energy: energy,
+                        priority: priority == 0 ? nil : UInt8(priority),
+                        estimatedDurationS: estimateMinutes > 0 ? UInt64(estimateMinutes * 60) : nil,
+                        body: nil,
+                        extra: nil
+                    ),
                     rrule: rule,
                     timezone: timeZone,
                     // The anchor is now: a routine created today starts today,
@@ -209,22 +223,46 @@ struct RoutineEditorView: View {
                     schedulingConstraints: constraints.constraints,
                     catchupPolicy: catchup
                 ), nil)
-            } else {
-                var edit = RoutineEdit()
-                edit.template = template
-                edit.rrule = rule
-                edit.timezone = timeZone
-                edit.catchupPolicy = catchup
-                edit.schedulingConstraints = constraints.edited
-                if let end {
-                    edit.setEndsAt = end
-                } else {
-                    edit.clearEndsAt = true
-                }
-                await commit(nil, edit)
             }
             dismiss()
         }
+    }
+
+    /// What the sheet shows, as the seam's form for `routine`.
+    private func form(of routine: RoutineItem, rule: Recurrence, end: Timestamp?) -> RoutineEditorForm {
+        var form = routineEditorForm(routine: routine)
+        // Minutes left alone post back the stored seconds, as in the task
+        // editor, and an end left alone its own kind.
+        if estimateMinutes != Int((form.estimatedDurationS ?? 0) / 60) {
+            form.estimatedDurationS = estimateMinutes > 0 ? UInt64(estimateMinutes * 60) : nil
+        }
+        if routine.endsAt != end { (form.endsAt, form.endsAtTime) = (end, nil) }
+        form.title = title.trimmed
+        form.streamId = streamID
+        form.priority = priority == 0 ? nil : UInt8(priority)
+        form.energy = energy
+        form.rrule = rule
+        form.timezone = timeZone
+        form.catchupPolicy = catchup
+        return form
+    }
+
+    /// The edit `form`, opened on `opened`, makes to the routine as it is
+    /// stored now: only what the user changed. The template and the rules are
+    /// each written whole, so from the copy the sheet opened on they would put
+    /// back what another device changed since. Throws when the routine cannot
+    /// be read, and nothing is written.
+    static func edit(
+        opened: RoutineItem, form: RoutineEditorForm, constraints: ConstraintsModel, bridge: CoreBridge
+    ) async throws -> RoutineEdit {
+        guard case let .routine(stored) = try await bridge.query(.entityById(id: opened.id)) else {
+            return RoutineEdit()
+        }
+        var edit = try routineEditorEditOnto(opened: opened, form: form, stored: stored)
+        var constraints = constraints
+        constraints.rebase(onto: stored.schedulingConstraints)
+        edit.schedulingConstraints = constraints.edited
+        return edit
     }
 }
 

@@ -1753,7 +1753,7 @@ enum L10n {
         static var deleteStreamInto: String { L10n.tr("apple.browse.delete_stream_into") }
         /// No stream
         static var deleteStreamIntoNone: String { L10n.tr("apple.browse.delete_stream_into_none") }
-        /// Its tasks, blocks and routines move there. Archive the stream instead to leave them where they are.
+        /// Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream, but leaves all of these where they moved. To keep everything in place, archive the stream instead.
         static var deleteStreamMessage: String { L10n.tr("apple.browse.delete_stream_message") }
         /// Delete @{name}?
         static func deleteContextTitle(name: String) -> String {
@@ -2006,6 +2006,8 @@ enum L10n {
         static var hasTarget: String { L10n.tr("apple.task_editor.has_target") }
         /// The day you aim for.
         static var targetCaption: String { L10n.tr("apple.task_editor.target_caption") }
+        /// Set a time
+        static var targetTime: String { L10n.tr("apple.task_editor.target_time") }
         /// Aim for
         static var target: String { L10n.tr("apple.task_editor.target") }
         /// Deadline
@@ -2099,7 +2101,7 @@ enum L10n {
         static var problemDatesReversed: String { L10n.tr("apple.constraints.problem_dates_reversed") }
         /// This rule cannot be saved as it is.
         static var problemInvalid: String { L10n.tr("apple.constraints.problem_invalid") }
-        /// This task is planned outside this rule. Plan it again, or make the rule Preferred.
+        /// This task is planned outside this rule. Plan it again, or make the rule Preferred. Not saved yet.
         static var problemOutsidePlan: String { L10n.tr("apple.constraints.problem_outside_plan") }
     }
 

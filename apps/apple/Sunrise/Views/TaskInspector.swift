@@ -73,7 +73,7 @@ struct TaskInspector: ViewModifier {
                     focusRequest: sheets.detailRequest,
                     focusTaken: { sheets.detailRequestTaken($0) },
                     returnFocus: { focus.wrappedValue = .rows },
-                    apply: { await list.apply($0, to: task) },
+                    apply: { await list.apply($0, to: $1) },
                     delete: { await list.delete(task) }
                 )
                 // A new editor for each task, so one task's half-typed title
@@ -142,18 +142,13 @@ struct TaskDetailPage: View {
     let pushed: TaskItem
     let list: TaskListModel
 
-    /// The list's copy when it still holds the task, since that one follows
-    /// the change feed and a save diffs against it; the pushed one otherwise.
-    private var task: TaskItem { list.rows(for: [pushed.id]).first ?? pushed }
-
     var body: some View {
-        let task = task
-        return TaskEditorView(
-            task: task,
+        TaskEditorView(
+            task: pushed,
             bridge: list.bridge,
             presentation: .page,
-            apply: { await list.apply($0, to: task) },
-            delete: { await list.delete(task) }
+            apply: { await list.apply($0, to: $1) },
+            delete: { await list.delete(pushed) }
         )
         .navigationTitle(L10n.TaskEditor.pageTitle)
         .accessibilityIdentifier("task-detail")

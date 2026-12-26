@@ -28,7 +28,7 @@ struct InspectorWidthTests {
         let taken = Taken()
         let editor = TaskEditorView(
             task: task, bridge: vault.bridge, presentation: .inspector, pane: pane,
-            apply: { _ in }, delete: {}
+            apply: { _, _ in true }, delete: {}
         )
         .onGeometryChange(for: Double.self) {
             Double($0.size.width)
