@@ -58,7 +58,7 @@ use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use sunrise_sync::transport::{
     BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RevokeOutcome, SnapshotPin, Transport, TransportError,
+    RevokeOutcome, SnapshotPin, SnapshotPinned, Transport, TransportError,
 };
 use sunrise_wire_protocol::{decode_frame, MsgKind};
 
@@ -411,9 +411,10 @@ impl<T: Transport> Transport for Toxic<T> {
         &mut self,
         stream_id: &[u8; 16],
         blob_id: &[u8; 16],
-    ) -> Result<SnapshotPin, TransportError> {
+        replaces: Option<&[u8; 16]>,
+    ) -> Result<SnapshotPinned, TransportError> {
         self.refuse_if_partitioned()?;
-        self.inner.snapshot_pin(stream_id, blob_id).await
+        self.inner.snapshot_pin(stream_id, blob_id, replaces).await
     }
 
     async fn key_bundle_latest(&mut self) -> Result<Option<KeyBundlePin>, TransportError> {

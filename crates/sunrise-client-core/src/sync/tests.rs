@@ -208,7 +208,8 @@ impl Transport for Echo {
         &mut self,
         _stream_id: &[u8; 16],
         _blob_id: &[u8; 16],
-    ) -> Result<sunrise_sync::SnapshotPin, TransportError> {
+        _replaces: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::SnapshotPinned, TransportError> {
         Err(echoed("snapshot_pin"))
     }
     async fn key_bundle_latest(
@@ -299,7 +300,10 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
             t.snapshot_latest_granted(&id, &id).await.map(drop),
         ),
         ("snapshot_latest", t.snapshot_latest(&id).await.map(drop)),
-        ("snapshot_pin", t.snapshot_pin(&id, &id).await.map(drop)),
+        (
+            "snapshot_pin",
+            t.snapshot_pin(&id, &id, None).await.map(drop),
+        ),
         ("key_bundle_latest", t.key_bundle_latest().await.map(drop)),
         (
             "key_bundle_pin",

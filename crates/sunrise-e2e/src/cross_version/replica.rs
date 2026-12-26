@@ -39,6 +39,11 @@ pub(crate) trait Replica: Send {
     async fn apply_remote(&mut self, envelope: &[u8]) -> Applied;
     async fn task(&mut self, id: EntityRef) -> Option<Task>;
     async fn status(&mut self) -> Result<(String, u32), String>;
+    /// Everything this replica can say about its sync state, for a wait that
+    /// timed out. The baseline's driver answers only [`Self::status`].
+    async fn status_detail(&mut self) -> String {
+        format!("{:?}", self.status().await)
+    }
     async fn knows(&mut self, devices: &[[u8; 16]]) -> bool;
     /// Whether this replica holds a `DeviceFeatures` naming `core.field_ops`
     /// from each of `devices`.
@@ -106,7 +111,12 @@ impl Replica for HeadReplica {
         match self.0.apply_remote(envelope).await {
             Ok(_) => Applied::Accepted,
             Err(e) => Applied::Refused {
-                corruption: matches!(e, CoreError::Engine(EngineError::RemoteOpInvalid(_))),
+                corruption: matches!(
+                    e,
+                    CoreError::Engine(
+                        EngineError::RemoteOpInvalid(_) | EngineError::RemoteOpWrongKey
+                    )
+                ),
                 error: e.to_string(),
             },
         }
@@ -125,6 +135,14 @@ impl Replica for HeadReplica {
             Ok(other) => Err(format!("expected SyncStatus, got {other:?}")),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    async fn status_detail(&mut self) -> String {
+        format!(
+            "{:?}, {:?}",
+            self.0.query(Query::SyncStatus).await,
+            self.0.chain_integrity()
+        )
     }
 
     async fn knows(&mut self, devices: &[[u8; 16]]) -> bool {

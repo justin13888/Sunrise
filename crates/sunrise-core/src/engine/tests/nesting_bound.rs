@@ -135,9 +135,12 @@ fn a_snapshot_record_is_read_under_the_framing_bound() {
     };
     let bound = sunrise_cbor::MAX_VALUE_DEPTH;
     let mut refusal = |levels| match e.apply_snapshot(&mut db, &record(levels)) {
-        Err(EngineError::Invalid(why)) => why,
+        Err(EngineError::SnapshotRefused {
+            kind: crate::engine::SnapshotRefusal::Malformed,
+            why,
+        }) => why,
         other => panic!("a nest is no snapshot: {other:?}"),
     };
-    assert_eq!(refusal(bound), "snapshot: not a map");
-    assert_eq!(refusal(bound + 1), "snapshot: not canonical CBOR");
+    assert_eq!(refusal(bound), "not a map");
+    assert_eq!(refusal(bound + 1), "not canonical CBOR");
 }

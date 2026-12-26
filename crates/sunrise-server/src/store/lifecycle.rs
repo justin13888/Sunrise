@@ -553,9 +553,16 @@ mod tests {
             published_by: None,
             published_at_ms: NOW,
         };
-        s.pin_snapshot(&a, &pin(BLOB)).unwrap();
+        s.pin_snapshot(&a, &pin(BLOB), crate::store::Replaces::Anything)
+            .unwrap();
         assert!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().is_empty());
-        assert_eq!(s.pin_snapshot(&a, &pin([0xee; 16])).unwrap(), Some(BLOB));
+        assert_eq!(
+            s.pin_snapshot(&a, &pin([0xee; 16]), crate::store::Replaces::Anything)
+                .unwrap(),
+            crate::store::SnapshotPinned::Pinned {
+                released: Some(BLOB)
+            }
+        );
         assert_eq!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().len(), 1);
     }
 

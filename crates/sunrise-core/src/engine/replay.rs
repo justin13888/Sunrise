@@ -112,6 +112,8 @@ impl EngineError {
             | Self::InnerOp(_)
             | Self::NewerBuild(_)
             | Self::RemoteOpInvalid(_)
+            | Self::RemoteOpWrongKey
+            | Self::SnapshotRefused { .. }
             | Self::UnknownDevice
             | Self::Keychain(_)
             | Self::FeatureMissing { .. }

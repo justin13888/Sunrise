@@ -404,11 +404,7 @@ impl Engine {
         let inner_cbor = keys
             .iter()
             .find_map(|k| open_envelope(&env, &d_s_pub, Some(k)).ok())
-            .ok_or_else(|| {
-                EngineError::RemoteOpInvalid(
-                    "no key at this (stream, epoch) opens the envelope".into(),
-                )
-            })?;
+            .ok_or(EngineError::RemoteOpWrongKey)?;
         //    Field 13 against this build's registry (ADR-0045 §3), before the
         //    payload is read under a version the writer may mean differently.
         //    A version this build registers must carry that entry's prefix:

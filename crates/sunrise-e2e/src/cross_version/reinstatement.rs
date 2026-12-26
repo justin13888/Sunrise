@@ -3,6 +3,7 @@
 //! runs (ADR-0056 §4, #1550).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use sunrise_core::feature::REVOKE_WITHDRAW_FEATURE;
 use sunrise_core::{Clock, Command, RevokeReason, SystemClock, WithdrawalOutcome};
@@ -11,11 +12,12 @@ use sunrise_id::{EntityKind, EntityRef};
 use sunrise_server::ServerConfig;
 
 use super::events::{take_head_events, LoggedEvent};
-use super::open_pair;
 use super::replica::{HeadReplica, Replica};
-use super::snapshot::wait;
 use super::step::Mode;
-use super::Pair;
+use super::{open_pair, Pair, POLL};
+
+/// How long any one wait may take.
+const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// C, a `HEAD` device, revokes A, a paired device of the build `mode` names,
 /// writes a task A cannot read, withdraws, and writes another. A reads both.
@@ -95,4 +97,15 @@ pub async fn reinstatement_crossing(mode: &Mode) -> Option<String> {
     Box::new(c).close().await;
     relay.abort();
     baseline_ref
+}
+
+async fn wait(what: &str, mut done: impl AsyncFnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while !done().await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        tokio::time::sleep(POLL).await;
+    }
 }

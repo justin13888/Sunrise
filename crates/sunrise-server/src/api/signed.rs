@@ -55,7 +55,8 @@
 //!
 //! **The target is `path_and_query`, so a query is signed with the path.** Two signed reads
 //! take one, `?grant=` on `GET /api/v1/blobs/{blob_id}` and `GET /api/v1/snapshots/{stream_id}`
-//! (ADR-0074): a client signs the target it sends, query included, and one that signed only the
+//! (ADR-0074), and so does one signed write, `?replaces=` on `PUT /api/v1/snapshots/{stream_id}`
+//! (ADR-0068). A client signs the target it sends, query included, and one that signed only the
 //! path fails verification loudly rather than reading under a grant it did not sign for.
 
 use crate::api::auth::{AccountToken, Principal};
