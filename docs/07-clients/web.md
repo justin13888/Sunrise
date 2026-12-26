@@ -6,7 +6,8 @@ status: accepted
 
 A React (TS) PWA running the Sunrise core compiled to WebAssembly. Offline-capable; installable; runs without a browser session-by-session.
 
-> **Status — the WASM core runs, locally and unencrypted
+> **Status — the WASM core runs, locally and with no protection
+> at rest
 > ([ADR-0055](../11-adr/0055-web-wasm-core.md)); deployable to Cloudflare
 > Pages, and not yet deployed
 > ([#11](https://github.com/justin13888/Sunrise/issues/11)).**
@@ -27,9 +28,14 @@ A React (TS) PWA running the Sunrise core compiled to WebAssembly. Offline-capab
 >
 > What the architecture below describes and the build does not yet do:
 >
-> - **Encryption at rest.** The vault is **plaintext SQLite in OPFS**, and its
->   root is stored beside it; ADR-0055 §4 states the gap and what the product
->   tells a user about it. Encryption waits on the passphrase unlock below.
+> - **Protection at rest.** The database is encrypted with SQLCipher, but **its
+>   key, the vault root, is stored unprotected beside it** in the same OPFS.
+>   Anyone who can read this origin's storage can open the vault, so treat a
+>   web vault as readable by whoever can use the browser profile.
+>   [ADR-0055's amendment](../11-adr/0055-web-wasm-core.md#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it)
+>   states the gap and what the product tells a user about it. Protection
+>   waits on the passphrase unlock below
+>   ([#1549](https://github.com/justin13888/Sunrise/issues/1549)).
 > - **Sync.** The worker opens a local vault only; the SSE transport is
 >   native-only. The server to sync with is already chosen
 >   (§Self-host vs managed cloud); nothing reads it yet.
@@ -72,7 +78,7 @@ React UI ──▶ Web Worker (sunrise-core WASM)
 
 ### SQLite in the browser
 
-- `sqlite-wasm-rs` (SQLite compiled for `wasm32-unknown-unknown`, FTS5 included), bound by `rusqlite`'s `ffi-sqlite-wasm-rs`, so the core's storage layer runs unchanged; persisted through `sqlite-wasm-vfs`'s OPFS `SyncAccessHandle` pool, which needs a dedicated worker ([ADR-0055](../11-adr/0055-web-wasm-core.md)). Synchronous inside the worker; the page reaches it by message only. Not `wa-sqlite`: a second SQLite would put the storage layer behind a different API on one platform.
+- `sqlite-wasm-rs` (SQLCipher's SQLite compiled for `wasm32-unknown-unknown`, FTS5 included), bound by `rusqlite`'s `ffi-sqlite-wasm-rs`, so the core's storage layer runs unchanged; persisted through `sqlite-wasm-vfs`'s OPFS `SyncAccessHandle` pool, which needs a dedicated worker ([ADR-0055](../11-adr/0055-web-wasm-core.md)). Synchronous inside the worker; the page reaches it by message only. Not `wa-sqlite`: a second SQLite would put the storage layer behind a different API on one platform.
 - We are not using the browser's built-in WebSQL or any other sync API.
 
 ### Service Worker
@@ -129,6 +135,8 @@ Two open tabs sharing a vault would otherwise corrupt SQLite. Solution:
 Deep links arriving before the Service Worker is ready are queued in `localStorage.deeplink_queue` (max 8 entries, FIFO) and replayed on the first SW-activated event. Entries older than 5 minutes are discarded.
 
 ### Authentication unlock
+
+*Not built.* Today the worker stores the vault root in OPFS with nothing wrapping it, and opens the vault without asking for anything. What follows is the design.
 
 - No OS keystore equivalent. The web client stores the unlock material as:
   - **OPFS-stored, passphrase-wrapped** (Argon2id) by default.

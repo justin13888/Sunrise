@@ -9,7 +9,8 @@
 //!   X25519 DH pair `D_D`. Re-rotated on demand.
 //! - **Vault root key**: 32 random bytes released by the OS keystore (or
 //!   derived via Argon2id from a passphrase). Kept in process memory; zeroized
-//!   on lock/exit.
+//!   on lock/exit. The web client has no keystore and reads it from OPFS, where
+//!   it lies unprotected beside the database (ADR-0055's amendment).
 //! - **Stream key**: per-Stream, per-epoch 32 random bytes. Wrapped under
 //!   the vault root for at-rest storage.
 //! - **Recovery key**: 32 bytes from `Argon2id(recovery_seed, salt)`; only
