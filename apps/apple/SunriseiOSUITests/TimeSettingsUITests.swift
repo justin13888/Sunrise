@@ -145,7 +145,6 @@ final class TimeSettingsUITests: SunriseUITestCase {
     private func openSettingsOnAnyDevice() {
         open("Browse")
         activate(app.buttons["more"], named: "Browse's More menu")
-        activate(app.buttons["Settings"].firstMatch, named: "Settings in the More menu")
-        XCTAssertTrue(app.navigationBars["Settings"].appears(within: 10), "Settings is presented")
+        chooseSettingsInTheMenu()
     }
 }

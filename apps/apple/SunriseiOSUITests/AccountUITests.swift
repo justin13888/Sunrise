@@ -159,18 +159,23 @@ extension SunriseUITestCase {
     func openSettings(file: StaticString = #filePath, line: UInt = #line) {
         activate(app.tabBars.buttons["Browse"], named: "the Browse tab", file: file, line: line)
         activate(app.buttons["more"], named: "Browse's More menu", file: file, line: line)
-        activate(
-            app.buttons["Settings"].firstMatch,
-            named: "Settings in the More menu",
-            file: file,
-            line: line
-        )
-        XCTAssertTrue(
-            app.navigationBars["Settings"].waitForExistence(timeout: 10),
-            "the Settings sheet is presented",
-            file: file,
-            line: line
-        )
+        chooseSettingsInTheMenu(file: file, line: line)
+    }
+
+    /// Choose Settings in Browse's open More menu, and wait for its sheet.
+    ///
+    /// Settings is the last item, below the fold of a phone's menu. In CI run
+    /// 51881238701 a tap on it, sent as the menu finished opening, was lost:
+    /// the recording shows the menu open and untouched for the ten seconds the
+    /// test then waited. So a menu that is still open is asked again.
+    func chooseSettingsInTheMenu(file: StaticString = #filePath, line: UInt = #line) {
+        let item = app.buttons["Settings"].firstMatch
+        let sheet = app.navigationBars["Settings"]
+        activate(item, named: "Settings in the More menu", file: file, line: line)
+        for _ in 0..<2 where !sheet.appears(within: 5) && item.exists {
+            activate(item, named: "Settings in the More menu, again", file: file, line: line)
+        }
+        XCTAssertTrue(sheet.appears(within: 10), "the Settings sheet is presented", file: file, line: line)
     }
 
     /// Scroll the Settings form until `element` is built and hittable.
