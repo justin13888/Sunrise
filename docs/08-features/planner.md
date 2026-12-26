@@ -454,12 +454,15 @@ The name match serves this annotation and nothing else.
    (`PlanUnscheduled`), rather than into another day. A block has no such lane,
    and neither has a task whose own hard rules exclude it: one may instead
    stay where it is, under the drop, and the overlap is reported. An
-   arrangement with no overlap is always preferred to that, however many items
-   it moves, and then the one that leaves the fewest items under the drop. An
-   item whose place a moved one has taken may not stay, so the only overlaps a
-   drop makes are between it and what it landed on. Only the few nearest slots
-   of each item are tried at first; where that leaves an item under the drop,
-   the rest of the budget goes to every slot of the day.
+   arrangement that leaves nothing there is preferred, however many items it
+   moves; then the one that leaves the fewest items overlapping the drop; then
+   the one that leaves the fewest closer to it than the gap. That holds among
+   the arrangements the search reaches: one it would take more than
+   `search_budget` to find is missed, and `truncated` is set. An item whose
+   place a moved one has taken may not stay, so the only overlaps a drop makes
+   are between it and what it landed on. Only the few nearest slots of each
+   item are tried at first; where that leaves an item under the drop, the rest
+   of the budget goes to every slot of the day.
 7. **Report** every violation in the window after the diff, marking the ones the
    diff introduced.
 

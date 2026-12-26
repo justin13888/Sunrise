@@ -87,11 +87,17 @@ allowed to move, the solver picks the one that minimizes, in order:
 5. the ordered list of moved ids (a stable tie-break on `EntityRef` bytes).
 
 *Amended (2026-12,
-[#1541](https://github.com/justin13888/Sunrise/issues/1541)): between 1 and 2
-comes the number of items left where they are under the drop, overlapping it or
-closer to it than the gap. A block has no no-time lane to be unscheduled to, so
-one with no room stays where it is, and an arrangement where everything fits is
-preferred to that however many items it moves.*
+[#1541](https://github.com/justin13888/Sunrise/issues/1541),
+[#1562](https://github.com/justin13888/Sunrise/issues/1562)): between 1 and 2
+come two more terms, in this order: the number of items left where they are
+overlapping the drop, and then the number left where they are closer to it than
+the gap. So one item overlapping the drop loses to any number that are only too
+close to it. An item may stay where it is only if it has no no-time lane to be
+unscheduled to: a block, which never has one, or a task whose own `hard` time
+constraint excludes it from the lane too. An arrangement where everything fits
+is preferred to one that leaves an item there however many items it moves, but
+only among the arrangements the search reaches: one that needs more than
+`search_budget` to find is missed, and the diff is then `truncated`.*
 
 Fixed items are not in the objective at all, because they are not movable:
 external calendar events are always fixed, `fixed` blocks are fixed, and so is
