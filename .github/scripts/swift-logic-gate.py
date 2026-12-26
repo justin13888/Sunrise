@@ -98,6 +98,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/App/AppSurfaceStates.swift": SHELL,
     "apps/apple/Sunrise/App/AppSurfaces+QuickCapture.swift": SHELL,
     "apps/apple/Sunrise/App/AppSurfaces.swift": SHELL,
+    "apps/apple/Sunrise/App/ShellRequests.swift": SHELL,
     "apps/apple/Sunrise/App/VaultModels.swift": SHELL,
     "apps/apple/Sunrise/App/WidgetPublisher.swift": PLATFORM,
     "apps/apple/Sunrise/Browse/BrowseModel.swift": SEAM,

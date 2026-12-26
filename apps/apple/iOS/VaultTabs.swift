@@ -48,16 +48,16 @@ struct VaultTabs: View {
 
     var body: some View {
         tabs
-            .modifier(CaptureSheet(surfaces: surfaces))
+            .modifier(CaptureSheet(session: session, surfaces: surfaces))
             .modifier(rowSheets)
             .sheet(isPresented: $showingSettings) { settingsSheet }
             .modifier(library)
-            .modifier(Routing(surfaces: surfaces, triage: models.triage, show: show, reveal: reveal,
-                              perform: perform, showSettings: { showingSettings = true }))
+            .modifier(Routing(
+                bridge: bridge, session: session, surfaces: surfaces, triage: models.triage,
+                show: show, reveal: reveal, perform: perform, showSettings: { showingSettings = true }
+            ))
             .modifier(Lifecycle(
-                bridge: bridge, session: session,
-                models: models,
-                surfaces: surfaces,
+                bridge: bridge, session: session, models: models, surfaces: surfaces,
                 deviceID: $deviceID,
                 startSync: startSync
             ))

@@ -14,11 +14,13 @@ extension VaultTabs {
     /// Every route into the app, delivered to the shell.
     ///
     /// A `sunrise://` link, a tapped reminder, an App Intent, the Control Center
-    /// control and the widget all set `pendingDestination` or `pendingCommand` on
-    /// the shared ``AppSurfaces``; the macOS window takes the same values into its
-    /// sidebar selection. Split into a modifier because `body` could not be
+    /// control and the widget all leave a ``ShellRequest`` on the shared
+    /// ``AppSurfaces``; the macOS window takes the same ones into its sidebar
+    /// selection. Split into a modifier because `body` could not be
     /// type-checked with it inline.
     struct Routing: ViewModifier {
+        let bridge: CoreBridge
+        let session: SessionModel
         let surfaces: AppSurfaces
         /// The queue a `sunrise://triage` link opens, presented here as the
         /// Mac presents it on its window.
@@ -34,34 +36,7 @@ extension VaultTabs {
 
         func body(content: Content) -> some View {
             content
-                .onChange(of: surfaces.pendingDestination) { _, destination in
-                    guard let destination else { return }
-                    show(destination)
-                    surfaces.destinationTaken()
-                }
-                .onChange(of: surfaces.pendingReveal) { _, entity in
-                    guard let entity else { return }
-                    surfaces.revealTaken()
-                    reveal(entity)
-                }
-                .onChange(of: surfaces.pendingCommand) { _, command in
-                    guard let command else { return }
-                    surfaces.commandTaken()
-                    guard keyboard?.runs(command) != false else { return }
-                    perform(command)
-                }
-                // A sync or security notification asked for Settings, where
-                // sync status, the devices and the recovery code live; the
-                // triage nudge or Open Triage asked for the triage queue.
-                .onChange(of: surfaces.pendingSheet) { _, sheet in
-                    guard let sheet else { return }
-                    surfaces.sheetTaken()
-                    switch sheet {
-                    case .settings: showSettings()
-                    case .triage: showingTriage = true
-                    case .places: showingPlaces = true
-                    }
-                }
+                .modifier(RunsShellRequests(bridge: bridge, session: session, surfaces: surfaces, run: run))
                 .sheet(isPresented: $showingTriage) { TriageSheet(model: triage) }
                 // "Here now" and the places, from `place_arrival` or the
                 // overflow menu.
@@ -73,6 +48,22 @@ extension VaultTabs {
                 .onChange(of: surfaces.notifications.policy) {
                     Task { await surfaces.reminders?.reconcile() }
                 }
+        }
+
+        private func run(_ request: ShellRequest) {
+            switch request {
+            case let .command(action):
+                guard keyboard?.runs(action) != false else { return }
+                perform(action)
+            case let .destination(destination, entity):
+                show(destination)
+                if let entity { reveal(entity) }
+            // A sync or security notification asks for Settings, where sync
+            // status, the devices and the recovery code live.
+            case .sheet(.settings): showSettings()
+            case .sheet(.triage): showingTriage = true
+            case .sheet(.places): showingPlaces = true
+            }
         }
     }
 
@@ -225,15 +216,21 @@ extension VaultTabs {
     /// be presented by a view that is already on screen. `.presentationDetents`
     /// keeps it to the height a single field needs — a full-screen sheet for one
     /// line of text is the thing that makes quick capture stop feeling quick.
+    ///
+    /// It waits for the recovery-code and restore sheets, which are over the
+    /// whole window: a capture link held until the first vault was made asks
+    /// for this sheet at the moment that vault's recovery code goes up.
     struct CaptureSheet: ViewModifier {
+        let session: SessionModel
         let surfaces: AppSurfaces
 
         func body(content: Content) -> some View {
             content.sheet(
                 isPresented: Binding(
-                    get: { surfaces.isCapturing },
+                    get: { surfaces.isCapturing && !session.coversTheShell },
                     set: { if !$0 { surfaces.captureDismissed() } }
-                )
+                ),
+                onDismiss: surfaces.openNextCapture
             ) {
                 if let capture = surfaces.capture {
                     QuickCaptureView(
