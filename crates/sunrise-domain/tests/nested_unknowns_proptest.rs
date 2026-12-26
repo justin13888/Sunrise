@@ -165,6 +165,8 @@ fn routine() -> Routine {
         priority: Some(2),
         estimated_duration_s: Some(60),
         body: None,
+        target_offset: None,
+        hard_due_offset: None,
         unknown: Unknowns::new(),
     };
     let mut r: Routine = serde_json::from_value(serde_json::json!({

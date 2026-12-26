@@ -1154,6 +1154,7 @@ Every seed comes from something the tree already had:
 | `rrule` | nine rule bodies | Every distinct valid `RRULE` the workspace's own tests and `.ics` fixtures use, plus `regression_interval_overflow` (below). |
 | `ical` | `apple.ics`, `google.ics`, `fastmail.ics`, `outlook.ics` | `crates/sunrise-integrations/testdata/<vendor>/basic.ics`, unmodified. Four vendors fold, escape and time-zone their output differently, so the fuzzer starts from four shapes of line folding rather than one. |
 | `ical` | `regression_negative_year.ics` | The minimized reproducer for the second finding (below). Not a vendor shape — a `DTSTART` no client emits, kept because the round trip it broke is the property the target asserts. |
+| `ical` | `regression_byday_ordinal_overflow.ics` | A small file written around the one deciding line of the fourth finding (below), not the 1009-byte input the fuzzer saved. |
 | `capture` | `full_line`, `deadlines`, `unresolved`, `regression_duration_overflow`, `regression_non_ascii_relative` | Hand-written lines in the token forms `capture`'s own documentation and tests use: every token resolving, the deadline tokens, and every token failing to resolve. `regression_duration_overflow` carries `~` durations too large for the checked seconds arithmetic, and `regression_non_ascii_relative` a relative date ending in a multi-byte character (`^+3é`), the case `parse_relative` reads by character rather than byte. |
 | `annotate` | `full_line`, `clears`, `errors`, `regression_non_ascii_relative` | Hand-written lines in the token forms `annotate`'s own documentation and tests use: every token set, every token cleared, and every token rejected. `regression_non_ascii_relative` ends `^`, `~` and `due:` values in a multi-byte character. |
 | `oauth_state` | `rs256_full`, `no_keys`, `symmetric_jwks` | Hand-built `<bearer>\0<discovery>\0<JWKS>` triples: a well-formed RS256 token against a 2048-bit RSA key set, the same token against an empty key set, and the same token against an `oct` key set — the algorithm-confusion branch. |
@@ -1169,7 +1170,7 @@ Every seed comes from something the tree already had:
 | `core_snapshot` | `regression_newer_format` | The input that failed the target once a newer record format was refused as `NewerBuild` (issue #1524), as CI uploaded it: the fuzzer's mutation of a record, cut short, whose prefix names format version 0x2e00. The refusal was intended and the target's assertion was out of date, so it is not one of the findings below. |
 
 Any new crash a target finds opens a P1 bug, and the minimized input joins the
-seed corpus. That has happened three times.
+seed corpus. That has happened four times.
 
 `fuzz/seeds/ical/regression_negative_year.ics` carries `DTSTART:-202
 0302T100000` (issue #190). `jiff`'s `%Y` implements a superset of RFC 5545's
@@ -1208,6 +1209,10 @@ Fixed in `crates/sunrise-cbor/src/bounded.rs`: `decode_value` holds an item to
 `MAX_VALUE_DEPTH` (8) levels, and the op envelope decoder, the relay's envelope
 header decoder and both device-cert decoders go through it. The regression
 tests are `crates/sunrise-crypto/tests/nesting_bound.rs`.
+
+The fourth finding (issue #1552) was a `VTIMEZONE` rule with `BYDAY=-128SU`.
+Its range check took `abs` of an `i8`, and `i8::MIN` has none. Fixed in
+`crates/sunrise-integrations/src/ical/zones.rs` by naming the two ranges.
 
 #### CI shape
 

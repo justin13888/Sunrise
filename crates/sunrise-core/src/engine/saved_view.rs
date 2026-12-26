@@ -272,7 +272,11 @@ impl super::Engine {
                 }
                 (all, false)
             }
-            ViewKind::Stream => (super::review::read_live_tasks(db.conn())?, false),
+            ViewKind::Stream => {
+                let mut all = super::review::read_live_tasks(db.conn())?;
+                self.show_as_routines_do(db.conn(), &mut all, now_ms)?;
+                (all, false)
+            }
             ViewKind::Search if filter.text.trim().is_empty() => (Vec::new(), true),
             // A saved search is a stored query, not one being typed: no prefix.
             ViewKind::Search => (

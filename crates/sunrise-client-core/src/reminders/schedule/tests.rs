@@ -467,6 +467,8 @@ async fn a_routine_is_skipped_and_a_blocks_task_is_focused_on() {
             priority: None,
             estimated_duration_s: None,
             body: None,
+            target_offset: None,
+            hard_due_offset: None,
             unknown: sunrise_domain::Unknowns::new(),
         },
         rrule: sunrise_domain::RRule::parse("FREQ=DAILY").unwrap(),

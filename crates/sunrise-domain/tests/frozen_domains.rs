@@ -66,7 +66,7 @@ fn imported_task_id_vectors_hold() {
 fn occurrence_task_id_vectors_hold() {
     for v in protocol::OCCURRENCE_TASK_ID_VECTORS {
         let routine = EntityRef::new(EntityKind::Routine, v.routine_id);
-        let got = occurrence_task_id(&routine, v.key);
+        let got = occurrence_task_id(&routine, &v.key.into());
         assert_eq!(got.kind(), EntityKind::Task);
         assert_eq!(
             *got.bytes(),

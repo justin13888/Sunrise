@@ -255,7 +255,6 @@ fn unknown_routine_fields_survive_the_materialized_row() {
         .unwrap()
         .expect("routine exists");
     routine.unknown = future_fields();
-    let routine = e.routine_op_form(&mut db, &routine).unwrap();
     log_and_fold(
         &e,
         &mut db,
@@ -432,13 +431,9 @@ fn a_routine_with_an_unknown_frequency_is_kept_and_generates_nothing() {
     };
     let stored = rows.iter().find(|r| r.id == rid).unwrap();
     assert_eq!(stored.rrule, rule, "the stored rule reads back verbatim");
-    let row = sunrise_domain::routine_rows(
-        std::slice::from_ref(stored),
-        ms_to_ts(NOW),
-        &jiff::tz::TimeZone::UTC,
-    )
-    .pop()
-    .unwrap();
+    let row = sunrise_domain::routine_rows(std::slice::from_ref(stored))
+        .pop()
+        .unwrap();
     assert!(
         row.rrule.starts_with("unrecognised schedule"),
         "{}",
@@ -449,7 +444,7 @@ fn a_routine_with_an_unknown_frequency_is_kept_and_generates_nothing() {
     e.apply(
         &mut db,
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid,
             patch: RoutinePatch {
                 paused: Some(true),
@@ -703,10 +698,10 @@ fn the_actionable_scan_reads_an_unknown_state_as_open() {
     assert_eq!(d.effective_state, EffectiveTaskState::Blocked);
 }
 
-/// Editing a routine's rule regenerates an untouched future task in an
-/// unknown state as it does a `todo` one, and keeps an in-progress one.
+/// A future occurrence in a state this build does not know was put there by a
+/// user of a newer one, so a rule change keeps it as it keeps any edited one.
 #[test]
-fn update_routine_regenerates_a_future_task_in_an_unknown_state() {
+fn a_rule_change_keeps_a_future_task_in_an_unknown_state() {
     let mut db = db();
     let e = engine();
     let d = routine_draft(
@@ -733,7 +728,7 @@ fn update_routine_regenerates_a_future_task_in_an_unknown_state() {
     e.apply(
         &mut db,
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid,
             patch,
         },
@@ -744,10 +739,7 @@ fn update_routine_regenerates_a_future_task_in_an_unknown_state() {
         QueryResult::Task(t) => *t,
         _ => panic!(),
     };
-    assert!(
-        t.deleted,
-        "an unknown state is regenerated away like `todo`"
-    );
+    assert!(!t.deleted, "a newer build's edit is lost");
 }
 
 /// A focus session of a kind this build does not know counts as work: it
@@ -887,10 +879,10 @@ fn an_unknown_catchup_policy_materializes_no_backlog() {
     );
 }
 
-/// Skipping an occurrence tombstones its untouched task when that task is in
-/// a state this build does not know, as it does a `todo` one.
+/// Skipping an occurrence keeps its task when that is in a state this build
+/// does not know: a user of a newer one put it there.
 #[test]
-fn skipping_an_occurrence_tombstones_its_task_in_an_unknown_state() {
+fn skipping_an_occurrence_keeps_its_task_in_an_unknown_state() {
     let mut db = db();
     let e = engine();
     let d = routine_draft(
@@ -923,7 +915,7 @@ fn skipping_an_occurrence_tombstones_its_task_in_an_unknown_state() {
         QueryResult::Task(t) => *t,
         _ => panic!(),
     };
-    assert!(t.deleted, "an unknown state is tombstoned like `todo`");
+    assert!(!t.deleted, "a newer build's edit is lost");
 }
 
 /// A scheduled task in a state this build does not know is open, so it still

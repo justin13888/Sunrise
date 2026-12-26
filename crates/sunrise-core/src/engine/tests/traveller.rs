@@ -93,6 +93,8 @@ fn routine(e: &Engine, db: &mut Db, title: &str, anchor: SunriseTime, tz: &str) 
             priority: None,
             estimated_duration_s: None,
             body: None,
+            target_offset: None,
+            hard_due_offset: None,
             unknown: Unknowns::new(),
         },
         rrule: sunrise_domain::RRule::parse("FREQ=DAILY").unwrap(),
@@ -105,8 +107,8 @@ fn routine(e: &Engine, db: &mut Db, title: &str, anchor: SunriseTime, tz: &str) 
     e.apply(db, Command::CreateRoutine(draft)).unwrap().entity
 }
 
-fn key(d: Date, h: i8, m: i8) -> String {
-    format!("{d}T{h:02}:{m:02}")
+fn key(d: Date, h: i8, m: i8) -> sunrise_domain::OccurrenceKey {
+    format!("{d}T{h:02}:{m:02}").into()
 }
 
 fn materialize(e: &Engine, db: &mut Db) {
@@ -304,12 +306,14 @@ fn a_traveller_and_a_desk_at_home_agree_on_every_routine_occurrence() {
     for (e, db) in [(&ea, &dba), (&eb, &dbb)] {
         let s = routine_of(e, db, stretch);
         assert_eq!(
-            s.streak_counter, stretch_done,
+            s.derived_streak().streak_counter,
+            stretch_done,
             "the habit's streak never reset"
         );
         let u = routine_of(e, db, standup);
         assert_eq!(
-            u.streak_counter, standup_done,
+            u.derived_streak().streak_counter,
+            standup_done,
             "the standup's streak never reset"
         );
     }
@@ -347,7 +351,10 @@ fn a_traveller_and_a_desk_at_home_agree_on_every_routine_occurrence() {
         let rb = routine_of(&eb, &dbb, rid);
         assert_eq!(ra.starts_at, rb.starts_at);
         assert_eq!(ra.streak_keys, rb.streak_keys);
-        assert_eq!(ra.streak_counter, rb.streak_counter);
+        assert_eq!(
+            ra.derived_streak().streak_counter,
+            rb.derived_streak().streak_counter
+        );
     }
 }
 
@@ -371,7 +378,7 @@ fn rezoning_a_routine_keeps_its_wall_clock_and_its_occurrences() {
     e.apply(
         &mut db,
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid,
             patch: RoutinePatch {
                 timezone: Some("America/New_York".into()),

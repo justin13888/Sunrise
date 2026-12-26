@@ -347,7 +347,17 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 ///
 /// `36` adds `unplanned` to `ViewKind` (#1416), unknown to v35, which keeps
 /// such a view verbatim and evaluates it to no tasks: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 36;
+///
+/// `37` rebuilds the routine (#1465). `TaskTemplate` gains `target_offset` and
+/// `hard_due_offset`, each a `CivilOffset`, under the feature
+/// `routine.deadlines`; `Frequency` gains `AFTER_COMPLETION` and `RRule` gains
+/// `unit`, under `routine.after_completion` (ADR-0082). `Routine` loses
+/// `skip_dates`, which nothing wrote since skips have keys, `split_from`, and
+/// the four streak fields, which the keys add up to. A v36 build defaults
+/// every field that is gone, and a v37 one keeps what it wrote in them as
+/// unknown fields: the root a split routine names is still what its
+/// occurrences are keyed on. The floor does not move.
+pub const DOC_SCHEMA_V: u16 = 37;
 
 mod fingerprint;
 #[cfg(test)]
@@ -744,7 +754,12 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `63` is migration `0063_search_terms.sql` (#1492): `search_terms`, the
 /// words search corrects a typo to. It starts empty and is written with both
 /// full-text indexes at the next open, whose layout version changed. Not wire.
-pub const STORAGE_V: u16 = 63;
+///
+/// `64` is migration `0064_routine_derived_columns.sql` (#1465): `routines`
+/// loses `skip_dates`, `streak_counter`, `split_from` and the four columns of
+/// `last_completed_at`. The next open folds the vault again, which moves what
+/// an older build wrote in those fields to `extra`.
+pub const STORAGE_V: u16 = 64;
 
 #[cfg(test)]
 mod tests;

@@ -117,13 +117,15 @@ impl Engine {
         let mut candidates = Vec::new();
 
         // The open tasks as Today shows them (#331): a routine occurrence
-        // that lapsed under its catch-up policy has no reminder, and the one
-        // a `merge` policy shows for several is titled for all of them.
+        // that lapsed under its catch-up policy, or that a context shift
+        // holds back, has no reminder, one a shift re-anchors is reminded of
+        // there, and the one a `merge` policy shows for several is titled for
+        // all of them.
         let mut open: Vec<_> = read_live_tasks(db.conn())?
             .into_iter()
             .filter(|t| matches!(t.state.effective(), TaskState::Todo | TaskState::InProgress))
             .collect();
-        self.apply_catchup(db.conn(), &mut open, since_ms.max(self.clock.now_ms()))?;
+        self.show_as_routines_do(db.conn(), &mut open, since_ms.max(self.clock.now_ms()))?;
         for t in open {
             let Some(at) = t.planned_at.clone() else {
                 continue;

@@ -203,7 +203,7 @@ impl From<AwaySummary> for AwaySummaryItem {
                 .into_iter()
                 .map(|m| MissedOccurrenceItem {
                     routine: m.routine,
-                    key: m.key,
+                    key: m.key.into_string(),
                     at: m.at,
                 })
                 .collect(),

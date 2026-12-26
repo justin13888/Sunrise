@@ -116,26 +116,32 @@ struct RoutineModelTests {
         await vault.bridge.shutdown()
     }
 
-    /// Skipping uses an occurrence key in the **routine's** zone, not the
-    /// device's — that is what makes a skip survive a tzdb change.
+    /// A skip takes the next occurrence by the key the core gave it, and an
+    /// un-skip gives the same one back.
     @Test
-    func skippingRecordsAnOccurrenceKeyInTheRoutinesZone() async throws {
+    func aSkippedOccurrenceCanBeGivenBack() async throws {
         let vault = try await TestVault()
         let model = RoutineModel(bridge: vault.bridge)
         let rule = try #require(RecurrenceField(text: "every day").rule)
         await model.create(draft("Water the plants", rule: rule, timezone: "Asia/Tokyo"))
         let routine = try #require(model.visible.first)
+        let next = try #require(routine.next)
+        #expect(model.givesBack(routine).isEmpty)
 
         await model.skipNext(routine)
 
+        #expect(model.errorMessage == nil)
         let after = try #require(model.visible.first)
-        #expect(after.skippedKeys.count == 1)
-        let key = try #require(after.skippedKeys.first)
-        #expect(key.count == 16, "\(key)")
-        // The same instant in the device's zone would produce a different key
-        // whenever the two zones disagree about the date or the hour.
-        let atMs = try #require(nextOccurrenceMs(routine: routine, nowMs: model.nowMs))
-        #expect(RoutineModel.occurrenceKey(atMs: atMs, timeZone: "Asia/Tokyo") == key)
+        #expect(after.next?.key != next.key)
+        let skipped = try #require(model.givesBack(after).first)
+        #expect(skipped.key == next.key)
+
+        await model.unskip(skipped, of: after)
+
+        #expect(model.errorMessage == nil)
+        let back = try #require(model.visible.first)
+        #expect(back.next?.key == next.key)
+        #expect(model.givesBack(back).isEmpty)
         await vault.bridge.shutdown()
     }
 

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use jiff::Timestamp;
 use sunrise_cli::i18n::strings;
 use sunrise_core::{Command, Query, QueryResult};
-use sunrise_domain::{AwaySummary, Routine, Shift, ShiftDraft, SunriseTime};
+use sunrise_domain::{AwaySummary, Shift, ShiftDraft, SunriseTime};
 use sunrise_id::{EntityKind, EntityRef};
 
 use super::{flag_value, id_of, positionals, read_task, CmdResult, Ctx};
@@ -158,7 +158,7 @@ async fn print_away(ctx: &Ctx<'_>, summary: &AwaySummary) -> CmdResult {
         titles.extend(
             routines
                 .into_iter()
-                .map(|r: Routine| (r.id, r.template.title)),
+                .map(|r| (r.id, r.routine.template.title)),
         );
     }
     for id in summary.deadlines_passed.iter().chain(&summary.captured) {

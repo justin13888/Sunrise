@@ -1,12 +1,10 @@
 //! Routine drift: how far a Routine's completions have fallen behind its own
 //! cadence, the number the spec's tuning step keys on.
 
-use crate::routine::Routine;
-use crate::routine_gen::{occurrence_key_at, ExpandError};
+use crate::routine_gen::{ExpandError, RoutineView};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use sunrise_id::EntityRef;
 
 /// Drift window for routine tuning: the last 4 weeks.
@@ -55,12 +53,12 @@ pub struct RoutineDrift {
 /// Measure one Routine's drift over `window`, for a reader in `reader` (where
 /// a floating routine's occurrences fall).
 ///
-/// Pure: the occurrence set comes from [`Routine::series_in`], completion comes from the
+/// Pure: the occurrence set comes from [`crate::Routine::series_in`], completion comes from the
 /// Routine's own `streak_keys` (the idempotency-key set the streak mechanics
-/// already maintain), and explicit skips from `skipped_keys` / `skip_dates`.
+/// already maintain), and explicit skips from `skipped_keys`.
 /// No database, no clock.
 pub fn routine_drift(
-    routine: &Routine,
+    routine: &RoutineView,
     window: (Timestamp, Timestamp),
     threshold: f64,
     reader: &TimeZone,
@@ -70,21 +68,12 @@ pub fn routine_drift(
     // skipped occurrence is a data point, and `occurrences_in` drops exactly
     // those.
     let occurrences = routine.series_in(window, reader)?;
-    // `skip_dates` is matched by civil minute in the routine's zone, the same
-    // way `Routine::is_skipped` does it — a stored instant that a tzdb update
-    // moved must still match the occurrence it was meant to skip.
-    let skip_keys: BTreeSet<String> = routine
-        .skip_dates
-        .iter()
-        .filter_map(|d| occurrence_key_at(&routine.timezone, *d).ok())
-        .collect();
-
     let mut completed = 0u32;
     let mut skipped = 0u32;
     for occ in &occurrences {
         if routine.streak_key_seen(&occ.key) {
             completed = completed.saturating_add(1);
-        } else if routine.skipped_keys.contains(&occ.key) || skip_keys.contains(&occ.key) {
+        } else if routine.is_skipped(&occ.key) {
             skipped = skipped.saturating_add(1);
         }
     }
@@ -104,8 +93,9 @@ pub fn routine_drift(
         missed,
         drift,
         over_threshold: expected > 0 && drift > threshold,
-        streak: routine.streak_counter,
+        streak: routine.streak.streak_counter,
         last_completed_at_ms: routine
+            .streak
             .last_completed_at
             .as_ref()
             .and_then(|t| t.resolve_in(reader))
@@ -119,7 +109,8 @@ mod tests {
     use super::super::fixtures::{eref, ts, utc, MON, WEEK_MS};
     use super::*;
     use crate::common::Energy;
-    use crate::routine::{RoutineCatchupPolicy, TaskTemplate};
+    use crate::routine::{Routine, RoutineCatchupPolicy, TaskTemplate};
+    use crate::routine_gen::OccurrenceKey;
     use crate::rrule::RRule;
     use crate::unknown::Unknowns;
     use sunrise_id::EntityKind;
@@ -137,6 +128,8 @@ mod tests {
                 priority: None,
                 estimated_duration_s: None,
                 body: None,
+                target_offset: None,
+                hard_due_offset: None,
                 unknown: crate::Unknowns::new(),
             },
             rrule: RRule::parse("FREQ=DAILY").unwrap(),
@@ -144,16 +137,10 @@ mod tests {
             starts_at: ts(MON).into(),
             ends_at: None,
             scheduling_constraints: Vec::new(),
-            skip_dates: Vec::new(),
             skipped_keys: Vec::new(),
             catchup_policy: RoutineCatchupPolicy::Skip,
-            streak_counter: 0,
-            last_completed_at: None,
             grace_window_s: None,
             forgiveness_enabled: true,
-            streak_started_at: None,
-            forgivenesses_in_window: 0,
-            split_from: None,
             shift_policy: crate::ShiftPolicy::Pause,
             streak_keys: Vec::new(),
             paused: false,
@@ -164,13 +151,25 @@ mod tests {
         }
     }
 
+    /// [`super::routine_drift`] of `r` as a view reads it at the window's end.
+    fn routine_drift(
+        r: &Routine,
+        window: (Timestamp, Timestamp),
+        threshold: f64,
+        reader: &TimeZone,
+    ) -> Result<RoutineDrift, ExpandError> {
+        let none: [(u8, crate::Shift); 0] = [];
+        let view = r.clone().view(window.1, reader, &none);
+        super::routine_drift(&view, window, threshold, reader)
+    }
+
     /// The 7 occurrence keys a daily routine anchored at `MON` produces in the
     /// week that starts there.
-    fn week_keys() -> Vec<String> {
+    fn week_keys() -> Vec<OccurrenceKey> {
         (0..7)
             .map(|d| {
                 let z = ts(MON + d * 86_400_000).to_zoned(utc());
-                format!("{:04}-{:02}-{:02}T00:00", z.year(), z.month(), z.day())
+                format!("{:04}-{:02}-{:02}T00:00", z.year(), z.month(), z.day()).into()
             })
             .collect()
     }
@@ -180,7 +179,6 @@ mod tests {
         let mut r = daily_routine();
         r.streak_keys = week_keys();
         r.streak_keys.sort();
-        r.streak_counter = 7;
         let d = routine_drift(
             &r,
             (ts(MON), ts(MON + WEEK_MS)),
@@ -221,10 +219,10 @@ mod tests {
     fn exactly_at_the_threshold_does_not_trip_it() {
         let mut r = daily_routine();
         // 7 of 10 done over 10 days → drift exactly 0.30, which is not "> 30%".
-        let keys: Vec<String> = (0..10)
+        let keys: Vec<OccurrenceKey> = (0..10)
             .map(|d| {
                 let z = ts(MON + d * 86_400_000).to_zoned(utc());
-                format!("{:04}-{:02}-{:02}T00:00", z.year(), z.month(), z.day())
+                format!("{:04}-{:02}-{:02}T00:00", z.year(), z.month(), z.day()).into()
             })
             .take(7)
             .collect();
@@ -283,11 +281,12 @@ mod tests {
     fn drift_carries_the_routines_title_last_completion_and_paused_flag() {
         let mut r = daily_routine();
         r.template.title = "Water the ferns".into();
-        r.last_completed_at = Some(ts(MON + 3 * 86_400_000).into());
+        r.streak_keys = week_keys()[..4].to_vec();
         r.paused = true;
-        r.streak_counter = 4;
+        let none: [(u8, crate::Shift); 0] = [];
+        let r = r.view(ts(MON + 3 * 86_400_000), &TimeZone::UTC, &none);
 
-        let d = routine_drift(
+        let d = super::routine_drift(
             &r,
             (ts(MON), ts(MON + WEEK_MS)),
             DEFAULT_DRIFT_THRESHOLD,
@@ -302,7 +301,7 @@ mod tests {
         assert_eq!(
             d.last_completed_at_ms,
             Some(MON + 3 * 86_400_000),
-            "epoch milliseconds, straight off the Routine"
+            "epoch milliseconds, of the newest counted occurrence"
         );
         assert!(
             d.paused,
@@ -313,23 +312,6 @@ mod tests {
         // calls `expand` rather than `Routine::occurrences_in` on purpose, so a
         // paused routine still reports the drift that led to the pause.
         assert_eq!(d.expected, 7, "a paused routine is still measured");
-    }
-
-    /// A completion recorded before the epoch cannot be expressed in the
-    /// unsigned field, and is reported as "no completion" rather than as a
-    /// wrapped instant. Only reachable from a corrupt or hostile row.
-    #[test]
-    fn a_pre_epoch_last_completion_is_reported_as_none_not_wrapped() {
-        let mut r = daily_routine();
-        r.last_completed_at = Some(Timestamp::from_millisecond(-1).unwrap().into());
-        let d = routine_drift(
-            &r,
-            (ts(MON), ts(MON + WEEK_MS)),
-            DEFAULT_DRIFT_THRESHOLD,
-            &TimeZone::UTC,
-        )
-        .unwrap();
-        assert_eq!(d.last_completed_at_ms, None);
     }
 
     /// `ends_at` truncates the occurrence set, so a routine that finished
@@ -372,73 +354,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!((d2.expected, d2.missed), (7, 3));
-    }
-
-    /// `skip_dates` holds *instants*, and they are matched by rendering each
-    /// one to a civil-minute key in the routine's own zone — the same way
-    /// `Routine::is_skipped` does it. The comment in `routine_drift` says this
-    /// is so a stored instant a tzdb update moved still matches the occurrence
-    /// it was meant to skip; nothing asserted that the path runs at all.
-    #[test]
-    fn a_skip_date_instant_is_matched_by_civil_key_not_by_equality() {
-        let mut r = daily_routine();
-        // Wednesday of the anchored week, as an instant rather than a key.
-        r.skip_dates = vec![ts(MON + 2 * 86_400_000)];
-
-        let d = routine_drift(
-            &r,
-            (ts(MON), ts(MON + WEEK_MS)),
-            DEFAULT_DRIFT_THRESHOLD,
-            &TimeZone::UTC,
-        )
-        .unwrap();
-        assert_eq!(d.expected, 7);
-        assert_eq!(
-            d.skipped, 1,
-            "the instant resolved to an occurrence key and matched it"
-        );
-        assert_eq!(
-            d.missed, 7,
-            "an explicit skip is still a missed occurrence — `skipped` only says why"
-        );
-        // The key it must have produced, spelled out: the same civil minute
-        // the expansion names that occurrence by.
-        assert_eq!(
-            occurrence_key_at("UTC", ts(MON + 2 * 86_400_000)).unwrap(),
-            week_keys()[2]
-        );
-    }
-
-    /// The key is a civil **minute**, which decides how close a stored instant
-    /// has to be. A second's drift still names the same occurrence; a minute's
-    /// names none, and is ignored rather than skipping something adjacent.
-    #[test]
-    fn a_skip_dates_precision_is_the_civil_minute() {
-        let mut within = daily_routine();
-        within.skip_dates = vec![ts(MON + 2 * 86_400_000 + 1_000)];
-        let d = routine_drift(
-            &within,
-            (ts(MON), ts(MON + WEEK_MS)),
-            DEFAULT_DRIFT_THRESHOLD,
-            &TimeZone::UTC,
-        )
-        .unwrap();
-        assert_eq!(d.skipped, 1, "a second's drift is the same civil minute");
-
-        let mut outside = daily_routine();
-        outside.skip_dates = vec![ts(MON + 2 * 86_400_000 + 60_000)];
-        let d = routine_drift(
-            &outside,
-            (ts(MON), ts(MON + WEEK_MS)),
-            DEFAULT_DRIFT_THRESHOLD,
-            &TimeZone::UTC,
-        )
-        .unwrap();
-        assert_eq!(
-            d.skipped, 0,
-            "a minute's drift names no occurrence, and skips nothing rather than \
-             skipping the nearest one"
-        );
     }
 
     /// A routine whose zone this build does not know is not read in UTC: its

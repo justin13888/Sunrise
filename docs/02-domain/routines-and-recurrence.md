@@ -29,7 +29,6 @@ Routine = {
     rrule:             RRule,               ; a STRUCTURED MAP, not an RFC 5545 string
     anchor:            stime,               ; "zoned" (default) or "floating": the first occurrence's wall clock
     ends_at?:          stime,               ; "floating" or "all_day"; no occurrence after it
-    split_from?:       entity-ref,          ; rtn_ ref of the root of the series this one continues (§Edit scope)
     skipped_keys:      [* occurrence-key],  ; OR-set; the skip list
     streak_keys:       [* occurrence-key],  ; OR-set; occurrences completed within the grace window
     catchup_policy:    CatchupPolicy,
@@ -53,10 +52,11 @@ ShiftPolicy = "pause"         ; covered occurrences are not generated, and never
             / "unchanged"     ; generated as if there were no shift
             / tstr            ; unknown: preserved; generates as "pause"
 
-; The intended civil start of an occurrence, minute precision, no zone.
-; It is the single identity of an occurrence: task id, skip, streak and merge
-; all use it. See §Occurrence key.
-occurrence-key = tstr .regexp "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
+; What an occurrence is called: its intended civil start, minute precision, no
+; zone, or, of a routine that repeats after completion, its place in the
+; series. It is the single identity of an occurrence: task id, skip, streak and
+; merge all use it. Only the core makes one. See §Occurrence key.
+occurrence-key = tstr .regexp "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}|#[1-9][0-9]*"
 
 TaskTemplate = {
     title:             text<512>,
@@ -66,8 +66,14 @@ TaskTemplate = {
     priority?:         1..5,
     estimated_duration_s?: uint,            ; SECONDS, matching Task
     body?:             NoteBody,
-    target_offset_s?:  uint,                ; if set, each occurrence's target_at = occurrence + offset
-    hard_due_offset_s?: uint,               ; if set, each occurrence's hard_due_at = occurrence + offset
+    target_offset?:    CivilOffset,         ; each occurrence's target_at, after its plan (§Deadlines)
+    hard_due_offset?:  CivilOffset,         ; each occurrence's hard_due_at, after its plan
+    unknown-fields,
+}
+
+CivilOffset = {
+    days:              0..366,              ; civil days after the planned day; 0 is the day itself
+    time?:             time,                ; the time of day; absent = by the end of the day
     unknown-fields,
 }
 
@@ -86,10 +92,14 @@ RRule = {
     count?:            uint,
     until?:            stime,               ; "floating" or "all_day", in the anchor's civil frame; inclusive
     wkst?:             Weekday,
+    unit?:             CompletionUnit,      ; what `interval` counts; only with "AFTER_COMPLETION"
     unknown-fields,
 }
 
-Frequency = "DAILY" / "WEEKLY" / "MONTHLY" / "YEARLY" / tstr
+Frequency = "DAILY" / "WEEKLY" / "MONTHLY" / "YEARLY"
+          / "AFTER_COMPLETION"              ; no by_*, count, until or wkst (§After-completion routines)
+          / tstr
+CompletionUnit = "day" / "week" / "month" / tstr
 ; Weekday is defined once, in ../10-cross-cutting/time.md §1.
 
 CatchupPolicy = "skip"        ; past open occurrences lapse
@@ -99,8 +109,8 @@ CatchupPolicy = "skip"        ; past open occurrences lapse
 ```
 
 **Removed from the previous shape.** `timezone` and `starts_at` are replaced by
-`anchor` (a zoned anchor carries its own zone). `skip_dates` is gone: its
-entries migrate into `skipped_keys` (below). `streak_counter`,
+`anchor` (a zoned anchor carries its own zone). `skip_dates` is gone, and so is
+`split_from`: a routine is no longer split (§Edit scope). `streak_counter`,
 `last_completed_at`, `streak_started_at` and `forgivenesses_in_window` are no
 longer stored: they are derived from `streak_keys` (§Streak), because a stored
 counter beside the set it counts is two values that can disagree.
@@ -137,22 +147,24 @@ It is never derived from the resolved instant. So on a spring-forward night a
 - the task records the occurrence's instant in `routine_occurrence`, and the key
   is derived from the task id.
 
+A routine that repeats after completion has no date to name an occurrence by, so
+its keys are places, `#1`, `#2` and so on, compared as numbers.
+
+**Only the core makes a key.** It is a type of its own
+(`OccurrenceKey`, `crates/sunrise-domain/src/routine_gen/key.rs`), and clients
+hand back the ones they were given: a routine is read as a `RoutineView`, which
+carries the key and the time of its next occurrence and of each skipped one
+ahead. A command that names an occurrence refuses a key that is none of the
+routine's with `NotFound`.
+
 A key is resolved to an instant only when something needs an instant: in the
 anchor's `tz` for a `zoned` anchor, and in the reader's zone for a `floating`
 anchor, by the DST rule in [`time.md` §3](../10-cross-cutting/time.md#3-one-dst-rule).
 
-**`series_root`** is the id of the first routine in a chain of splits
-(§Edit scope): a routine with no `split_from` is its own root, and a split
-routine's `split_from` names the root directly
-(`crates/sunrise-domain/src/routine_gen/edit.rs#series_root`). Keying task ids
-on the root is what lets a split series adopt occurrences its predecessor
-already materialized instead of duplicating them, and naming the root rather
-than the routine split means no reader walks a chain whose links may not have
-arrived.
-
-A task's `routine_id` names the routine that owns its key: the one that
-generated it, or the continuation that adopted it at a split. The streak and
-the skip of an occurrence go to that routine.
+**`series_root`** is the routine's own id. A routine an older build split off
+another still carries that one's id in `split_from`, which is kept as an unknown
+field and read as its root, so its occurrences keep their task ids
+(`crates/sunrise-domain/src/routine_gen/series.rs#series_root`).
 
 ### Anchors are civil
 
@@ -168,19 +180,26 @@ across devices because they are civil.
 `skipped_keys` is an **OR-set** of occurrence keys
 ([ADR-0044](../11-adr/0044-per-field-ops.md)):
 
-- `Command::SkipRoutineOccurrence { routine, key }` adds the key.
-- `Command::UnskipRoutineOccurrence { routine, key }` removes it, so a skip is
-  no longer permanent. Two devices skipping and unskipping concurrently resolve
-  add-wins.
-- A skipped key generates no task. If the occurrence was already materialized
-  and is untouched, skipping it also tombstones that task in the same command;
-  a touched one is left alone and shown as skipped.
+- `Command::SkipRoutineOccurrence { id, occurrence_key }` adds the key.
+- `Command::UnskipRoutineOccurrence { id, occurrence_key }` removes it, and
+  gives the occurrence back, a past one too, since the user named it. Two devices
+  skipping and unskipping concurrently resolve add-wins. Undo of a skip is an
+  un-skip, and the other way round. An un-skip gives the occurrence back whichever
+  build skipped it: `core-v0.2.0` skipped by deleting the task as a user would,
+  so a task the user deleted comes back too when its occurrence is un-skipped.
+- A skipped key generates no task. If the occurrence was already generated and
+  is untouched (§Untouched occurrences), skipping it takes that task back in the
+  same command; a touched one is left alone. One whose only user writes deleted it
+  or gave it back, which is all an un-skip and a restore write, is taken back too,
+  so a skip after an un-skip does what the first one did. The device that gave it
+  back does so when it hears of a later skip; an occurrence restored after its skip
+  stays.
+- A paused or archived routine makes nothing, but an un-skip gives back the task a
+  skip took from it, since the routine had that one before it stopped.
+- A skipped occurrence is not a miss: the streak passes over it.
 
-**Migration.** The deprecated `skip_dates` instants are converted to keys by
-expanding the rule over each instant's civil day in the routine's zone and
-taking the occurrence whose task id matches; an entry that matches no
-occurrence is dropped with a `core.routine.skip_date_unmatched` log line. iCal
-`EXDATE` values map to keys the same way.
+iCal `EXDATE` values map to keys. What an older build left in `skip_dates` is
+kept as an unknown field and not read.
 
 ## Recurrence rule
 
@@ -208,12 +227,12 @@ Sunrise extensions, specified and **not** modelled (each would add a field):
 - **Floating windows.** "Within a 3-day window starting Monday." Useful for
   non-anchored habits ("3 workouts a week, any 3 days").
 
-### After-completion rules (planned)
+### After-completion rules
 
 "Three days after I last did it" is a second kind of rule in the same `rrule`
 register: `freq: "AFTER_COMPLETION"` with an `interval` and a `unit` of day, week
-or month. A routine is one kind or the other, never both. §After-completion
-routines says how it behaves. Not built ([#1471](https://github.com/justin13888/Sunrise/issues/1471)).
+or month. A routine is one kind or the other, never both. It is typed as
+`3 days after completion`. §After-completion routines says how it behaves.
 
 ## Generation
 
@@ -228,20 +247,35 @@ function of `FREQ` (`materialization_horizon_days` in
 | `MONTHLY` | 180 days |
 | `YEARLY` | 540 days |
 
-For each key in `[watermark, now + horizon]`, in the series that owns the key
-(§Edit scope):
+The future is expanded whole on every run, from now to the horizon, so nothing
+that changes what a routine generates (its rule, its zone, a shift, an un-skip)
+can leave a gap. The past is looked at once, from the later of two moments:
+
+- **the routine's last change**, read off its merged registers: the rule, the
+  anchor, the end, the zone, the pause, archiving, deletion, the shift policy, the
+  catch-up policy and the hard deadline, and any context shift. It is synced, so
+  every device agrees on it, a newly paired one included. What came due before it
+  was due under a routine nothing now describes, and is not called missed;
+- **the marker**, the moment generation last ran here, which is local.
+
+A routine just created is the exception: its own first run starts at the anchor.
+
+Each run first settles what is there (§After a merge). Then, for each key from that
+moment to the horizon:
 
 1. Skip it if it is in `skipped_keys`, or the routine is paused at that key
    (§Pausing), or the effective stream of the template is paused.
-2. Skip it if a task with `occurrence_task_id(series_root, key)` exists, live
-   or tombstoned. **Generation is idempotent**, which is critical because it
-   runs on every device.
-3. If the key is already in the past beyond the grace window (a device that was
-   offline, or a routine created with a past anchor), apply the catch-up policy
-   at generation: `skip` generates nothing; `merge` generates only the latest
-   such key; `queue` generates every one.
-4. Otherwise create the Task from the template, with `routine_id =
-   series_root`, `routine_occurrence` = the key's instant, `planned_at` = the key in the
+2. Skip it if a task with `occurrence_task_id(series_root, key)` exists.
+   **Generation is idempotent**, which is critical because it runs on every
+   device. A tombstone counts as existing when a user made it. One the engine
+   made itself, taking back an occurrence nobody had touched, does not: a key
+   still ahead that the routine has again is given back.
+3. If the key is already in the past, apply the catch-up policy at generation:
+   `skip` generates nothing; `merge` generates only the latest such key, and only
+   when it is after every one that exists; `queue` generates every one. A routine
+   with a hard deadline generates every one, whatever the policy (§Deadlines).
+4. Otherwise create the Task from the template, with `routine_id` = the routine,
+   `routine_occurrence` = the key's instant, `planned_at` = the key in the
    anchor's kind (`zoned` with the anchor's `tz`, or `floating`), `target_at`
    and `hard_due_at` from the template's offsets if set, and the template's
    `stream_id` resolved through `effective_stream`
@@ -249,6 +283,67 @@ For each key in `[watermark, now + horizon]`, in the series that owns the key
 
 Tasks are never generated into a deleted stream: a template naming a deleted
 stream generates into whatever the tombstone re-homes it to, or into no stream.
+
+### Deadlines
+
+`target_offset` and `hard_due_offset` give each occurrence a soft target and a
+hard deadline ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)), counted
+from its key's date in civil days: "the next day at 18:00" is at 18:00 on the
+days the clocks change too, which a number of seconds would miss. The deadline is
+an `all_day` date, or, with a time, a wall-clock time of the plan's kind, so it
+follows the reader or stays in a zone as its occurrence does. A deadline on the
+same day may not be before the anchor's time. The two offsets are separate
+registers and need the feature `routine.deadlines`, because a build that does
+not know them would generate occurrences without them.
+
+**An occurrence with a hard deadline is missed, not lapsed.** It stays in view,
+late, until it is done or dropped, whatever the catch-up policy. That needs the
+routine to have been active, with that deadline, when the occurrence came due:
+
+- a deadline added now is not given to an occurrence already due;
+- one that comes due while the routine is paused lapses as the policy says, and
+  resuming takes back the untouched ones.
+
+### Untouched occurrences
+
+An occurrence is **untouched** while every version of its task came from the
+routine engine (`"origin": "generated"`,
+[ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) §1, §3) **and nothing
+refers to it**: no attachment, block, focus session or dependency names it. Those
+point at the task from outside and write no version of it. One predicate decides
+for all of a skip, a rule change, a zone change, an archive and a deletion (`UNTOUCHED` in
+`crates/sunrise-core/src/engine/routine/occurrences.rs`): only an untouched
+occurrence is taken back, re-planned or hidden. A touched one stays as an
+ordinary task and keeps its `routine_id`.
+
+The engine may give back what it took back itself. It never undoes a tombstone a
+user made.
+
+### After a merge
+
+A device that was offline may have generated from the routine as it was, or changed
+it too. Two rules make the merged state right
+([ADR-0082](../11-adr/0082-completion-relative-routines.md) §9):
+
+- **A touched occurrence stands.** The engine's tombstone hides an occurrence only
+  while it is untouched, so an edit, a completion, an attachment, a block, a focus
+  session or a dependency made elsewhere at the same moment brings it back on every
+  device. It is decided when the task is projected
+  (`crates/sunrise-core/src/engine/merge/touched.rs`): nothing is written. A user's
+  own deletion stands. Two occurrences may come to wait on each other through edits
+  made apart; each of those edits is what holds its own task, so no occurrence's
+  row depends on another's in turn and a cycle settles like anything else.
+- **The untouched rest is the merged routine's.** Every run of generation goes over
+  every routine with open occurrences, archived and deleted ones included
+  (`crates/sunrise-core/src/engine/routine/settle.rs`), and takes back each
+  untouched one that the routine does not have: planned after the change that
+  dropped it, skipped, of a series that ended with a change of kind, made for a
+  time the routine was paused by a device that had not heard, or called late for a
+  time before the routine's last change. The ones it keeps ahead are planned in the
+  routine's zone and hold its template.
+
+What is taken back and what is given back never overlap, so devices settle after
+one exchange. A rule this build cannot read takes back nothing.
 
 ### Catch-up for occurrences already materialized
 
@@ -258,10 +353,10 @@ catch-up policy therefore **also** applies to open occurrences at read time, as
 a derived state that writes nothing (nothing changes a task automatically,
 [ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4):
 
-An occurrence is **open** while it is untouched (§Template propagation) and
+An occurrence is **open** while it is untouched (§Untouched occurrences) and
 neither started, done nor cancelled, and **past** when its plan's resolved
 instant plus the grace window is before `now`
-(`crates/sunrise-core/src/engine/routine.rs#catchup_now`). For the routine's
+(`crates/sunrise-core/src/engine/routine/view.rs#occurrence_view`). For the routine's
 past open occurrences, oldest first
 (`crates/sunrise-domain/src/routine_gen/edit.rs#catchup_view`):
 
@@ -272,8 +367,8 @@ past open occurrences, oldest first
 | `queue` | all of them, as ordinary tasks. |
 
 A lapsed occurrence that the user edits, completes or drops is no longer open
-and leaves the lapsed set by the same predicate. Today (and so the Today
-view), the stream lists, the context lists and the triage queue
+and leaves the lapsed set by the same predicate. One with a hard deadline is
+never in it. Today (and so the Today view), Upcoming, the stream lists, the context lists and the triage queue
 ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §3) apply it; `Query::LapsedOccurrences`
 lists the lapsed set for the routine's "Lapsed".
 
@@ -288,9 +383,9 @@ generated, never silently dropped, and carries the **persisted** flag
 `Task.hard_constraint_violated` (#331):
 
 - Generation sets it, by evaluating the occurrence's plan against its copied
-  constraints (`crates/sunrise-core/src/engine/routine.rs#build_routine_task`).
-- A template or constraint propagation (§Template propagation) and a split's
-  adoption re-evaluate it on the untouched occurrences they write.
+  constraints (`crates/sunrise-core/src/engine/routine/generate.rs#build_routine_task`).
+- A template or constraint propagation (§Template propagation) and a re-plan
+  re-evaluate it on the untouched occurrences they write.
 - A plan the user chooses clears it: a user's plan that breaks a `hard`
   constraint is refused, so after any re-plan the occurrence breaks none.
 - It is one quiet register, absent on the wire when false. A build before
@@ -308,78 +403,51 @@ Editing a generated Task touches only that task. Editing the Routine takes an
 explicit scope:
 
 ```rust
-enum EditScope {
-    This { key: OccurrenceKey },           // one occurrence
-    ThisAndFuture { key: OccurrenceKey },  // split the series at `key`
-    All,                                   // the whole series
+enum RoutineScope {
+    This { key: OccurrenceKey },  // one occurrence
+    All,                          // the routine
 }
 ```
 
-- **This** writes the change onto that occurrence's Task only (materializing it
-  first if it is inside the horizon but not yet generated). A time change moves
-  its `planned_at`; the occurrence keeps its key.
-- **This and future** splits the series. In one command, written as one
-  group ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) §6):
-  1. the old routine's `rrule.until` is set to the civil start of the last
-     occurrence before `key` (or, if there is none, the old routine is
-     archived);
-  2. a new routine is created with `split_from` = the series root, `anchor` =
-     `key` in the anchor's kind (with the edit applied), the edited template
-     and rule, a `count` reduced by the occurrences the old routine keeps, and
-     the old routine's `skipped_keys` and `streak_keys` at or after `key`;
-  3. the new routine's id is derived from `(series_root, key)`
-     (`split_routine_id`), so two devices that split the same series at the
-     same occurrence create **one** routine and merge its fields, and a second
-     split at the same key edits that routine;
-  4. of the old routine's occurrences at or after `key`, each untouched open
-     one the new routine has is **adopted**: same task id (both are keyed on
-     the root), `routine_id` = the new routine, the new template written onto
-     it. Each untouched one the new routine does not have (its time or rule
-     moved) is tombstoned. A touched one is left as it is.
-  The key must be one the series produces; any other is refused. A split
-  carries `split_from`, which the feature `routine.series` gates: it is
-  refused while a paired device has not advertised it, since that device
-  would key the new routine's occurrences on its own id and generate them a
-  second time. The new routine's streak starts at the split.
+- **This** writes the change onto that occurrence's Task only, generating it
+  first when it is not there yet. A time change moves its `planned_at`; the
+  occurrence keeps its key. It takes only the template, the anchor's time and
+  the constraint list (`RoutinePatch::is_occurrence_edit`), and returns the task.
 - **All** edits the routine itself.
 
 `Command::UpdateRoutine { id, scope, patch }` carries the scope; an absent
-scope is **All**. **This** takes only the template, the anchor's time and the
-constraint list (`RoutinePatch::is_occurrence_edit`), and returns the task;
-**This and future** returns the new routine.
+scope is **All**. There is no "this and future": it made a second routine that
+continued the first, and every rule on this page then had to say which of the
+two an occurrence belonged to. To change a routine from a date on, edit it: what
+is done and what was touched stays as it is. A recurring Block keeps its
+"this and future" ([`time-blocks.md`](./time-blocks.md) §Recurring blocks).
 
-**Which series owns a key.** Keys are identified against the series root, so a
-split can leave two routines whose ranges overlap after a concurrent edit (two
-devices splitting at different keys). For each key, the owning routine is the
-live routine in the root's chain with the **latest anchor at or before the
-key**, ties broken by id. Only the owner's template and rule apply to that key,
-so every replica generates each key once, from one template.
+Undo of an edit puts back every field it wrote. Undo does not reverse an edit of
+one occurrence.
 
 ### Template propagation
 
-A template edit with scope *This and future* or *All* propagates to occurrences
-that already exist:
+An edit of the routine reaches occurrences that already exist:
 
-- It reaches every **open** occurrence in scope (for *All*, past open ones
-  included) and never a completed or cancelled one.
-- It is **per occurrence**: it reaches an occurrence only while the
-  occurrence is **untouched**, which is to have no version but the routine
-  engine's own: its generated create, and any propagation, adoption or re-pin
-  since, all `"origin": "generated"`
-  ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) §1, §3;
-  `UNTOUCHED` in `crates/sunrise-core/src/engine/routine.rs`). An occurrence
-  the user edited in any field keeps every field as it is. A propagation is
-  written as a generated `Patch` of the fields it changes, so it yields to a
-  concurrent user edit and leaves the occurrence untouched for the next one.
+- A changed template or constraint list reaches every **open** occurrence no user
+  has edited, past ones included, and never a completed or cancelled one. One
+  that only has a block or an attachment is still reached: nothing is lost by it.
+- It is written as a generated `Patch` of the fields it changes, so it yields to
+  a concurrent user edit and leaves the occurrence untouched for the next one.
 - The fields it writes are the template's (`title`, `body`, `stream_id`,
-  `contexts`, `priority`, `energy`, `estimated_duration_s`) and the
-  constraint list, and it re-evaluates the hard-constraint flag.
-- A rule or anchor change re-keys nothing. An untouched open occurrence whose
-  key is no longer produced by the new rule is tombstoned; a touched one stays
-  as an ordinary task, keeps its `routine_id`, and is shown as "no longer in
-  the series".
-- Propagation writes are made by the device that issued the edit, in the same
-  transaction as the edit.
+  `contexts`, `priority`, `energy`, `estimated_duration_s`), the two deadlines and
+  the constraint list, and it re-evaluates the hard-constraint flag.
+- A rule or anchor change re-keys nothing. An untouched open occurrence the new
+  rule no longer produces is taken back, however far ahead it is, and one both
+  rules have stays.
+- A zone change re-plans the untouched occurrences ahead at the same wall clock
+  in the new zone.
+- Archiving or deleting the routine takes back its untouched future
+  occurrences; a pause does not (§Pausing). Resuming it generates them again, and
+  does not treat what came due meanwhile as missed.
+- These writes are made by the device that issued the edit, in the same
+  transaction as the edit. What another device made meanwhile is settled by the
+  next generation (§After a merge).
 
 ## Streak
 
@@ -404,8 +472,8 @@ fn streak(routine: &Routine, now: Timestamp, zone: &TimeZone) -> StreakState
 struct StreakState { current: u32, started_at: Option<OccurrenceKey>, last_completed: Option<OccurrenceKey>, forgiveness_used: u32 }
 ```
 
-`streak` walks the series' expected keys (the rule's expansion across the
-split chain, minus `skipped_keys` and paused keys) up to the last key whose
+`streak` walks the series' expected keys (the rule's expansion, minus
+`skipped_keys` and paused keys) up to the last key whose
 grace window has closed at `now`, newest first, and counts consecutive keys in
 `streak_keys`. A key not in `streak_keys` ends the streak, unless forgiveness
 covers it:
@@ -422,26 +490,14 @@ A streak is deliberately not a PN-counter: a streak resets, and a counter that
 must be reset by subtracting its current value is not convergent under
 concurrent completions. A set of keys is.
 
-**What the code does today** ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md)
-§7, D17). The streak fields are still stored, and two ways write them:
-
-- A full-state routine op carries them, computed by the completion rule in
-  `crates/sunrise-domain/src/streak.rs` (`record_occurrence_completion`),
-  which anchors the forgiveness window at `streak_started_at`. Until a
-  `Patch` writes a key, a routine shows exactly these.
-- In a vault that requires `core.field_ops`, an on-time completion is a
-  `Patch` adding its key, in one group with the completion, and a late one
-  writes nothing. Once a `Patch` has
-  written `streak_keys` or `skipped_keys`, `project` derives the four fields
-  from the keys (`Routine::derived_streak`), oldest occurrence first up to the
-  newest key: a keyed occurrence counts, a skipped one is neutral, and any
-  other spends the forgiveness allowance or ends the run, the window anchored
-  as above. A read (`Query::Routine(s)`, the weekly review, the streak export)
-  then applies as misses the occurrences after the newest key whose grace
-  window has closed (`Routine::streak_as_of`).
-
-The walk newest-first over expected keys, with no stored anchor, described
-above, is the target; the read-time miss rule is the part of it that ships.
+**What the code does today.** `Routine::derived_streak`
+(`crates/sunrise-domain/src/streak.rs`) walks oldest first up to the newest key:
+a keyed occurrence counts, a skipped one is neutral, and any other spends the
+forgiveness allowance or ends the run, with the window anchored at the run's
+start. A read then applies as misses the occurrences after the newest key whose
+grace window has closed (`Routine::streak_as_of`). Nothing is stored but the
+keys, so a late completion writes nothing to the routine. The walk newest first
+with no anchor, described above, is the target.
 
 ## Pausing
 
@@ -450,10 +506,11 @@ is absent or `k` is before `paused_until`, compared by the rule in
 [`time.md`](../10-cross-cutting/time.md) §1 and §6: in the anchor's civil frame
 for a `floating` value, by resolved instant for `instant` and `zoned` ones, and
 for an `all_day` value of `d`, against the start of planner day `d` (a key is
-paused when it resolves before `boundary(d)`). Paused keys are not generated and are not expected by the
-streak. Nothing writes `paused = false` when the pause ends: the comparison
-simply stops holding. Already-generated occurrences are not deleted by a
-pause.
+paused when it resolves before `boundary(d)`). Paused keys are not generated and
+are not expected by the streak. Nothing writes `paused = false` when the pause
+ends: the comparison simply stops holding. A pause takes back nothing already
+generated. An occurrence for a paused time that a device made after the pause,
+not having heard of it, is taken back while untouched (§After a merge).
 
 ### Context shifts
 
@@ -464,17 +521,22 @@ occurrence the routine itself would generate (its own pause and skips first),
 as ADR-0073 §4 says. An occurrence `pause` or `skip` holds back is not
 generated, is never missed and never becomes a catch-up, and the streak
 excuses it. Because ending a shift early, or deleting it, gives back the
-occurrences after its new end, generation does not advance past the first
-future occurrence a shift holds back; it sees it again on the next pass.
+occurrences after its new end, generation expands the future whole on every pass.
+
+An untouched occurrence generated before the shift started is read through the
+same policy, and nothing is written: views hide it under `pause` and `skip`, and
+show it at its wall clock in the shift's zone under `shift_tz`
+(`crates/sunrise-core/src/engine/routine/view.rs`). It is as it was once the
+shift ends or is deleted.
 
 ## After-completion routines
 
-> **Planned, not built** ([#1471](https://github.com/justin13888/Sunrise/issues/1471)).
-> [ADR-0082](../11-adr/0082-completion-relative-routines.md) is the decision and
-> replaces the "adaptive cadence" rule this section used to record.
+[ADR-0082](../11-adr/0082-completion-relative-routines.md) is the decision. The
+code is `crates/sunrise-core/src/engine/routine/completion.rs`.
 
-- **One open occurrence.** The first is planned at the anchor. Completing,
-  dropping or skipping the highest one creates the next, in the same atomic group.
+- **One open occurrence.** The first is planned at the anchor. Whatever resolves
+  the highest one, completing, dropping, skipping, deleting or archiving it, on
+  any path a task is written by, creates the next in the same atomic group.
 - **The key is the occurrence's place in the series** (`#1`, `#2`, …), not a
   date, so two devices completing `#7` offline mint the same `#8`. Its
   `planned_at` is an ordinary register: if they computed different dates, one wins
@@ -482,12 +544,21 @@ future occurrence a shift holds back; it sees it again on the next pass.
 - **The next date** is the civil date the occurrence was resolved, plus the
   interval, at the anchor's time of day. A backdated completion counts from the
   date given.
+- **Reopening takes the next one back** while it is untouched; otherwise both are
+  open, and the next is made when the highest is resolved.
 - **Any device fills a gap.** A routine whose highest occurrence is resolved and
   has no successor gets one, whichever build resolved it.
-- Catch-up policy and the skip list do not apply. Edit scope is *this one* or
-  *all*.
+- **A skip** drops the open occurrence and records its key, so the streak passes
+  over it, and an un-skip reopens it.
+- The catch-up policy does not apply: the open occurrence stays in view until it
+  is resolved.
+- **Changing the kind of rule** ends the series and starts another, no earlier
+  than today: its counted and skipped keys are dropped, since the keys of the two
+  kinds cannot be compared. The day is left with one open occurrence, in either
+  direction and after an undo, unless the user touched the old one and the
+  calendar rule still has one ahead today.
 - A build that does not know the rule keeps the routine and generates nothing
-  from it.
+  from it. Writing one needs the feature `routine.after_completion`.
 
 ## Merge mapping
 
@@ -498,6 +569,11 @@ future occurrence a shift holds back; it sees it again on the next pass.
 | `scheduling_constraints` | one register for the list |
 | `skipped_keys`, `streak_keys` | add/remove OR-sets |
 | streak, lapsed, catch-up title | derived; not stored |
+
+Each register merges on its own, so two devices can together leave `ends_at` before
+the anchor. Such a routine has no occurrences, and an edit is checked only for the
+times it writes (`crates/sunrise-domain/src/routine_gen/edit.rs#apply_to`): it can
+still be paused, archived or renamed, and a new end or start sets it right.
 
 ## Status in the tree
 
@@ -514,40 +590,12 @@ tree stores differently, or does not do yet, is below:
   ([`../10-cross-cutting/time.md`](../10-cross-cutting/time.md) §1).
 - `paused_until` is honoured as §Pausing says
   (`crates/sunrise-domain/src/routine_gen/series.rs#is_paused_at`).
-- Catch-up applies at generation to keys first scanned in the past, and at
-  read time to occurrences generated earlier and left open
-  (`crates/sunrise-core/src/engine/routine.rs#catchup_now`, #331), as
-  §Catch-up for occurrences already materialized says.
 - The streak key, the skip and the task id share the intended key: the streak
   recovers it from the task id
   (`crates/sunrise-domain/src/routine_gen/series.rs#occurrence_key_of`).
-- In a field-ops vault a completion adds its key to the `streak_keys`
-  OR-set, so concurrent completions of different occurrences both count
-  ([ADR-0065](../11-adr/0065-copy-on-write-entity-versions.md) D17); §Streak
-  says what is still stored.
-- Edit scopes, the split and template propagation are as §Edit scope says
-  (`Command::UpdateRoutine`'s `scope`, `crates/sunrise-domain/src/routine_gen/edit.rs`),
-  and an occurrence that breaks a `hard` constraint carries
-  `Task.hard_constraint_violated`. A split routine's streak starts at the
-  split rather than walking the chain (§Streak), and undo does not reverse a
-  split or an edit of one occurrence.
-- There is no un-skip, any string is accepted as a key to skip, and `skip_dates`
-  is still read ([#1472](https://github.com/justin13888/Sunrise/issues/1472)).
-- `target_offset_s` and `hard_due_offset_s` are not fields yet, so no occurrence
-  has a target or a deadline ([#1470](https://github.com/justin13888/Sunrise/issues/1470)).
-- "Untouched" is narrower in the code than in this page: a skip or a rule change
-  looks at state, defers and the plan, not at an edited title, note or attachment, so
-  such an occurrence is deleted ([#1465](https://github.com/justin13888/Sunrise/issues/1465)).
 - The Apple editor sets no time of day, reads its zone picker as a floating
-  time, and always edits the whole series ([#1480](https://github.com/justin13888/Sunrise/issues/1480)).
-- `shift_policy` is stored (`routines.shift_policy`, migration 0054) and
-  settable through `Command::UpdateRoutine`; generation and the streak a read
-  shows take the vault's shifts (§Context shifts,
-  `crates/sunrise-core/src/engine/routine.rs#shifted_window`,
-  `#streak_now`). The stored streak fields are derived with no shift, and a
-  read derives them again across the shifts. An occurrence generated before a
-  shift started is not yet read through the policy by the views, and undo of
-  an edit does not put a policy back.
+  time, always edits the whole routine, and shows no deadline or
+  after-completion choice ([#1480](https://github.com/justin13888/Sunrise/issues/1480)).
 - Unknown enum values already follow §Fields: an unknown `Frequency` or
   `Weekday` no longer fails the op, the rule is kept and generates nothing, and
   its flag is the rule's summary rather than a field of its own

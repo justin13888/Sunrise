@@ -227,6 +227,8 @@ pub(super) fn routine_draft(
             priority: None,
             estimated_duration_s: None,
             body: None,
+            target_offset: None,
+            hard_due_offset: None,
             unknown: Unknowns::new(),
         },
         rrule: RRule::parse(rrule).unwrap(),
@@ -871,16 +873,10 @@ pub(super) fn seed_bare_routine(db: &mut Db) -> EntityRef {
         starts_at: d.starts_at,
         ends_at: None,
         scheduling_constraints: Vec::new(),
-        skip_dates: Vec::new(),
         skipped_keys: Vec::new(),
         catchup_policy: d.catchup_policy,
-        streak_counter: 0,
-        last_completed_at: None,
         grace_window_s: None,
         forgiveness_enabled: true,
-        streak_started_at: None,
-        forgivenesses_in_window: 0,
-        split_from: None,
         shift_policy: sunrise_domain::ShiftPolicy::Pause,
         streak_keys: Vec::new(),
         paused: false,
@@ -1354,7 +1350,7 @@ pub(super) fn engine_clocked(clock: Arc<FakeClock>) -> Engine {
     Engine::from_clock(clock, seeded_rng(), keychain)
 }
 
-pub(super) fn routine_of(e: &Engine, db: &Db, rid: EntityRef) -> Routine {
+pub(super) fn routine_of(e: &Engine, db: &Db, rid: EntityRef) -> sunrise_domain::RoutineView {
     match e.query(db, Query::EntityById(rid)).unwrap() {
         QueryResult::Routine(r) => *r,
         _ => panic!("expected Routine"),

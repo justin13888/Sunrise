@@ -6,7 +6,7 @@ use sunrise_domain::AwaySummary;
 use sunrise_domain::{
     ActivityEvent, Attachment, Block, Context, DailyReview, EffectiveTaskState, EndOfDayPlan,
     Energy, EnergyFit, ExportDataset, ExportFormat, FocusSession, FocusStats, MorningSummary,
-    Place, ResolvedPref, ReviewSnapshot, Routine, SavedView, SessionPlan, Shift, Stream,
+    Place, ResolvedPref, ReviewSnapshot, RoutineView, SavedView, SessionPlan, Shift, Stream,
     StreamColor, Task, Trends, UnblockCascade, WeeklyReview,
 };
 use sunrise_id::EntityRef;
@@ -427,11 +427,11 @@ pub enum QueryResult {
     /// `EntityById` may return a task.
     Task(Box<Task>),
     /// `EntityById` may return a routine.
-    Routine(Box<Routine>),
+    Routine(Box<RoutineView>),
     /// `EntityById` may return a context.
     Context(Box<Context>),
     /// `Routines` returns all live routines.
-    Routines(Vec<Routine>),
+    Routines(Vec<RoutineView>),
     /// `DeviceList` returns one [`DeviceRow`] per device this replica knows
     /// of, revoked ones included.
     Devices(Vec<DeviceRow>),
