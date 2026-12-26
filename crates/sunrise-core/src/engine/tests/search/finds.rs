@@ -225,6 +225,19 @@ fn what_matches_as_typed_ranks_above_a_corrected_word() {
     );
 }
 
+/// A correction of one word does not make a hit a corrected one when it
+/// matches as typed by another: it ranks by what was typed.
+#[test]
+fn a_hit_that_also_matches_as_typed_is_not_ranked_as_a_correction() {
+    let (e, mut db) = (engine(), db());
+    new_task(&e, &mut db, "Water bill");
+    new_task(&e, &mut db, "Pay the passport bill");
+    assert_eq!(
+        hits(&e, &db, "pasport OR bill OR pay"),
+        ["task:Pay the passport bill", "task:Water bill"]
+    );
+}
+
 #[test]
 fn a_typo_is_looked_past_only_in_a_bare_word_the_user_asked_for() {
     let (e, mut db) = (engine(), db());
