@@ -466,7 +466,9 @@ private final class SoftwareKeyboard: NSObject {
 
     override private init() {
         super.init()
-        let moves = [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification]
+        let moves = [
+            UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification
+        ]
         for name in moves {
             NotificationCenter.default.addObserver(self, selector: #selector(moved), name: name, object: nil)
         }

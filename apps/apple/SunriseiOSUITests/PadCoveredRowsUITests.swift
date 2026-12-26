@@ -18,8 +18,7 @@ final class PadCoveredRowsUITests: PadKeyboardTestCase {
             }),
             "⇧⌘N opened the capture sheet"
         )
-        activate(field, named: "the sheet's field")
-        field.typeText("tea")
+        enter("tea", into: field, named: "the sheet's field")
         for key in ["1", "2", "3"] {
             app.typeKey(key, modifierFlags: .command)
             app.typeKey("x", modifierFlags: [])
@@ -60,6 +59,7 @@ final class PadCoveredRowsUITests: PadKeyboardTestCase {
         putCursorOnTheOnlyRow()
         let field = openPalette()
 
+        // Not `enter`, which taps the field: it has the keyboard as it opens.
         field.typeText("x?")
 
         XCTAssertEqual(field.value as? String, "x?")
@@ -73,7 +73,7 @@ final class PadCoveredRowsUITests: PadKeyboardTestCase {
         capture("Renew passport")
         let field = openPalette()
 
-        field.typeText("Today")
+        enter("Today", into: field, named: "the palette's field")
         activate(app.buttons["Go to Today, ⌘1"], named: "the palette's Go to Today")
         XCTAssertTrue(waitUntil(timeout: 5) { !field.exists }, "the command closed the palette")
         let opened = pressing(until: cheatSheetIsOpen) { app.typeKey("/", modifierFlags: .shift) }

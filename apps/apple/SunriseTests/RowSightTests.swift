@@ -245,6 +245,33 @@ struct RowSightTests {
         #expect(seen(sight) == Array(0...5), "\(seen(sight))")
         moveKeyboard(to: keyboard.offsetBy(dx: 0, dy: keyboard.height))
         #expect(seen(sight) == Array(0...9))
+
+        // With a hardware keyboard it is last said to be somewhere on screen,
+        // and then to be gone.
+        moveKeyboard(to: keyboard)
+        #expect(seen(sight) == Array(0...5))
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: screen)
+        #expect(seen(sight) == Array(0...9), "\(seen(sight))")
+    }
+
+    /// The buttons of a sheet stay below what scrolls in it.
+    @Test
+    func aSheetsButtonsHideTheRowsUnderThem() async {
+        let sight = RowSight()
+        let stage = Stage {
+            SheetScaffold(step: 0, spacing: 0) {
+                VStack(spacing: 0) { rows(0..<60, sight) }
+            } actions: {
+                Text(verbatim: "Done").frame(height: 40)
+            }
+        }
+        defer { stage.close() }
+
+        // 28 points of padding, then rows down to the buttons' 64.
+        #expect(await Stage.eventually { seen(sight) == Array(0...9) }, "\(seen(sight))")
+        stage.scroll(to: 310)
+        await Stage.settle()
+        #expect(seen(sight) == Array(10...19), "\(seen(sight))")
     }
     #endif
 }
