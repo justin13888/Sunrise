@@ -186,6 +186,7 @@ struct BlockEditReachTests {
             row: occurrence(),
             startMs: ms("2026-03-11T09:00:00"),
             endMs: ms("2026-03-11T10:00:00"),
+            clock: ClockBounds(topMs: 9 * 3_600_000, bottomMs: 10 * 3_600_000),
             lane: 0,
             laneCount: 1
         )

@@ -3,11 +3,11 @@
 //!
 //! A grid is drawn in epoch milliseconds, and every decision behind it is a
 //! civil one: a day is 23 or 25 hours across a DST change, a week starts on
-//! the `week_start` preference, a snap step counts from the day's own
-//! midnight (so a half-hour zone snaps to :00 and :15), and a block dragged
-//! an hour keeps the kind of time it was. The Apple app made each of these
-//! decisions in Swift (`CalendarModel`, `BlockLayout`, `BlockDrag`); they are
-//! here so every client draws the same grid.
+//! the `week_start` preference, a height on a column is a time on the clock
+//! ([`ClockSpan`]), and a block dragged an hour keeps the kind of time it was.
+//! The Apple app made each of these decisions in Swift (`CalendarModel`,
+//! `BlockLayout`, `BlockDrag`); they are here so every client draws the same
+//! grid.
 //!
 //! The overlap rule and the merged block's time kind stay the domain's
 //! ([`sunrise_domain::overlaps`], [`sunrise_domain::merge_blocks`]).
@@ -24,16 +24,18 @@ use crate::civil::{instant, value_at, CivilError, TimeKind};
 use crate::editor::{block_form, block_patch, EditorError};
 
 pub mod chip;
+mod clock;
+
+pub use clock::{
+    clock_changes, clock_span, dragged_edge, drawn_range, dropped_start, snap, ClockChange,
+    ClockChangeKind, ClockSpan, DragMode,
+};
 
 /// The kind a block drawn on the grid, or made by dropping a task on it, is
 /// written as unless the user picks another: 09:00 in this zone, named
 /// (`docs/02-domain/time-blocks.md`). A one-off block is a commitment in a
 /// place; a habit that follows the user is a routine (ADR-0066 §1).
 pub const NEW_BLOCK_KIND: TimeKind = TimeKind::Zoned;
-
-/// A dropped task's block is at least this long, in minutes, whatever the
-/// snap step.
-pub const MIN_DROP_MINUTES: i64 = 30;
 
 /// Day or week.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,105 +180,6 @@ pub struct GridRange {
     pub end_ms: i64,
 }
 
-/// `ms` snapped to the nearest `minutes` boundary of the day that starts at
-/// `day_start_ms`, half a step rounding up.
-///
-/// Relative to the day's start rather than the epoch, so a half-hour zone
-/// (India, Newfoundland) snaps to :00 and :15 on screen, not :00 and :45.
-/// `docs/07-clients/interaction-patterns.md` §Drag-and-drop UX tokens sets
-/// the default at 15 minutes and the choices at {5, 10, 15, 30, 60}; a step
-/// under one minute is one minute.
-#[must_use]
-pub fn snap(ms: i64, minutes: i64, day_start_ms: i64) -> i64 {
-    let step = step_ms(minutes);
-    let offset = ms.saturating_sub(day_start_ms);
-    let down = offset.div_euclid(step) * step;
-    let up = if offset.rem_euclid(step) >= step / 2 {
-        step
-    } else {
-        0
-    };
-    day_start_ms.saturating_add(down).saturating_add(up)
-}
-
-/// The block a drag from `from_ms` to `to_ms` on one day's column draws:
-/// both ends snapped, in order, and never shorter than one step — a flick
-/// that snapped to one slot becomes one slot long rather than nothing.
-#[must_use]
-pub fn drawn_range(from_ms: i64, to_ms: i64, minutes: i64, day_start_ms: i64) -> GridRange {
-    let a = snap(from_ms, minutes, day_start_ms);
-    let b = snap(to_ms, minutes, day_start_ms);
-    let start_ms = a.min(b);
-    GridRange {
-        start_ms,
-        end_ms: a.max(b).max(start_ms.saturating_add(step_ms(minutes))),
-    }
-}
-
-/// The block a task dropped at `at_ms` makes: from the snapped drop point,
-/// one step or [`MIN_DROP_MINUTES`] long, whichever is longer.
-#[must_use]
-pub fn dropped_range(at_ms: i64, minutes: i64, day_start_ms: i64) -> GridRange {
-    let start_ms = snap(at_ms, minutes, day_start_ms);
-    GridRange {
-        start_ms,
-        end_ms: start_ms.saturating_add(step_ms(minutes.max(MIN_DROP_MINUTES))),
-    }
-}
-
-/// Which end of a block a drag holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DragMode {
-    /// Both ends: the block keeps its length and changes when it is.
-    Move,
-    /// The end only: the block keeps its start and changes its length.
-    ResizeEnd,
-}
-
-/// Where a block drawn at `range` ends up after a drag of `delta_ms` in
-/// `mode` on the day `day`.
-///
-/// Snapped, and clamped inside the day: a block dragged off the bottom of a
-/// column stops at the next midnight rather than becoming tomorrow's. A move
-/// is clamped by its start with its length kept (clamping each end alone is
-/// how a dragged block arrives three minutes long), and a resize never
-/// shortens a block past one step. `day` is a [`CalendarDay`], so the day's
-/// end is the next civil midnight; the Apple grid used `start + 24 h`, an
-/// hour off on the two DST days.
-#[must_use]
-pub fn dragged_range(
-    mode: DragMode,
-    range: GridRange,
-    delta_ms: i64,
-    minutes: i64,
-    day: &CalendarDay,
-) -> GridRange {
-    let step = step_ms(minutes);
-    let snapped = |ms: i64| snap(ms, minutes, day.start_ms);
-    match mode {
-        DragMode::Move => {
-            let length = step.max(range.end_ms.saturating_sub(range.start_ms));
-            let latest = day.start_ms.max(day.end_ms.saturating_sub(length));
-            let start_ms = snapped(range.start_ms.saturating_add(delta_ms))
-                .max(day.start_ms)
-                .min(latest);
-            GridRange {
-                start_ms,
-                end_ms: start_ms.saturating_add(length),
-            }
-        }
-        DragMode::ResizeEnd => {
-            let lowest = range.start_ms.saturating_add(step).min(day.end_ms);
-            GridRange {
-                start_ms: range.start_ms,
-                end_ms: snapped(range.end_ms.saturating_add(delta_ms))
-                    .max(lowest)
-                    .min(day.end_ms),
-            }
-        }
-    }
-}
-
 /// One block placed on one day's column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlacedBlock {
@@ -286,80 +189,160 @@ pub struct PlacedBlock {
     pub start_ms: i64,
     /// Its end, clamped to the column.
     pub end_ms: i64,
+    /// Where the two are drawn down the column.
+    pub clock: ClockSpan,
     /// Which column it takes among the blocks it overlaps, from 0.
     pub lane: u32,
     /// How many columns its cluster of overlapping blocks needs.
     pub lane_count: u32,
 }
 
-/// Where `blocks` go on the column `day`.
+/// Where `blocks` go on the column `day`: [`place_spans`] with each bound
+/// resolved in `reader`.
 ///
-/// Each bound is resolved in `reader`; a block with a bound that has no
-/// instant there cannot be drawn and is left out, rather than drawn at a
-/// stand-in time. A block is on the column when it overlaps it (half-open,
-/// so one ending at midnight is not on the next day) and is clamped to it,
-/// so one running in from yesterday is drawn from the top.
-///
-/// Overlapping blocks share the width: blocks are split into runs that
-/// overlap **transitively** (A overlaps B and B overlaps C puts all three in
-/// one run, even when A and C do not touch), and each takes the first column
-/// whose last occupant has finished, so back-to-back blocks reuse a column.
-/// Ordered by start, then id.
+/// A block with a bound that has no instant there cannot be drawn and is left
+/// out, rather than drawn at a stand-in time.
 #[must_use]
 pub fn place_blocks(blocks: &[Block], day: &CalendarDay, reader: &TimeZone) -> Vec<PlacedBlock> {
-    let mut items: Vec<(EntityRef, i64, i64)> = blocks
-        .iter()
-        .filter_map(|b| {
-            let start = b.starts_at.resolve_in(reader)?.as_millisecond();
-            let end = b.ends_at.resolve_in(reader)?.as_millisecond();
-            (end > day.start_ms && start < day.end_ms)
-                .then(|| (b.id, start.max(day.start_ms), end.min(day.end_ms)))
+    let spans = blocks.iter().filter_map(|b| {
+        Some(GridSpan {
+            key: b.id,
+            start_ms: b.starts_at.resolve_in(reader)?.as_millisecond(),
+            end_ms: b.ends_at.resolve_in(reader)?.as_millisecond(),
+        })
+    });
+    let window = GridRange {
+        start_ms: day.start_ms,
+        end_ms: day.end_ms,
+    };
+    place_spans(spans, window, reader)
+        .into_iter()
+        .map(|p| PlacedBlock {
+            id: p.key,
+            start_ms: p.start_ms,
+            end_ms: p.end_ms,
+            clock: p.clock,
+            lane: p.lane,
+            lane_count: p.lane_count,
+        })
+        .collect()
+}
+
+/// Something with a time on the grid, before it has a place: a block, a
+/// planned task, a plan's preview of either.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GridSpan<K> {
+    /// What the caller knows it by. Two spans that start together are ordered
+    /// by it, so it must not depend on the order a query answered in.
+    pub key: K,
+    /// Start, epoch milliseconds.
+    pub start_ms: i64,
+    /// End.
+    pub end_ms: i64,
+}
+
+/// One [`GridSpan`] placed on one day's column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedSpan<K> {
+    /// The span's key.
+    pub key: K,
+    /// Its start, clamped to the column, epoch milliseconds.
+    pub start_ms: i64,
+    /// Its end, clamped to the column.
+    pub end_ms: i64,
+    /// Where the two are drawn down the column.
+    pub clock: ClockSpan,
+    /// Which lane it takes among what it overlaps, from 0.
+    pub lane: u32,
+    /// How many lanes its cluster needs: it is drawn `1 / lane_count` of the
+    /// column wide.
+    pub lane_count: u32,
+}
+
+/// Where everything timed goes on the column covering `day`, blocks and
+/// planned tasks alike, in one set of lanes.
+///
+/// A span is on the column when it overlaps it (half-open, so one ending at
+/// midnight is not on the next day) and is clamped to it, so one running in
+/// from yesterday is drawn from the top.
+///
+/// Overlapping spans share the width and nothing else does: they are split
+/// into runs that overlap **transitively** (A overlaps B and B overlaps C
+/// puts all three in one run, even when A and C do not touch), and each takes
+/// the first lane whose last occupant has finished, so back-to-back spans
+/// reuse a lane. A span nothing overlaps is alone in its run and has the
+/// column to itself. Ordered by where they are drawn, then key.
+///
+/// What overlaps is judged on the clock, where the spans are drawn, and not on
+/// the timeline: the two passes through an hour the clocks repeat are drawn in
+/// one place, so a span in each shares the width although neither is on while
+/// the other is.
+#[must_use]
+pub fn place_spans<K: Ord>(
+    spans: impl IntoIterator<Item = GridSpan<K>>,
+    day: GridRange,
+    reader: &TimeZone,
+) -> Vec<PlacedSpan<K>> {
+    let mut spans: Vec<PlacedSpan<K>> = spans
+        .into_iter()
+        .filter(|s| s.end_ms > day.start_ms && s.start_ms < day.end_ms)
+        .filter_map(|s| {
+            let on_day = GridRange {
+                start_ms: s.start_ms.max(day.start_ms),
+                end_ms: s.end_ms.min(day.end_ms),
+            };
+            Some(PlacedSpan {
+                key: s.key,
+                start_ms: on_day.start_ms,
+                end_ms: on_day.end_ms,
+                clock: clock_span(on_day, day, reader).ok()?,
+                lane: 0,
+                lane_count: 1,
+            })
         })
         .collect();
-    items.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    spans.sort_by(|a, b| {
+        (a.clock.top_ms, a.start_ms)
+            .cmp(&(b.clock.top_ms, b.start_ms))
+            .then_with(|| a.key.cmp(&b.key))
+    });
 
-    let mut placed = Vec::with_capacity(items.len());
-    let mut cluster: Vec<(EntityRef, i64, i64)> = Vec::new();
+    let mut placed = Vec::with_capacity(spans.len());
+    let mut cluster: Vec<PlacedSpan<K>> = Vec::new();
     let mut cluster_end = i64::MIN;
-    for item in items {
-        if !cluster.is_empty() && item.1 >= cluster_end {
-            pack(&cluster, &mut placed);
-            cluster.clear();
+    for span in spans {
+        if !cluster.is_empty() && span.clock.top_ms >= cluster_end {
+            pack(std::mem::take(&mut cluster), &mut placed);
+            cluster_end = i64::MIN;
         }
-        cluster_end = if cluster.is_empty() {
-            item.2
-        } else {
-            cluster_end.max(item.2)
-        };
-        cluster.push(item);
+        cluster_end = cluster_end.max(span.clock.bottom_ms);
+        cluster.push(span);
     }
-    pack(&cluster, &mut placed);
+    pack(cluster, &mut placed);
     placed
 }
 
-/// Greedy column packing of one transitively-overlapping run.
-fn pack(cluster: &[(EntityRef, i64, i64)], out: &mut Vec<PlacedBlock>) {
-    let mut column_ends: Vec<i64> = Vec::new();
-    let mut lanes = Vec::with_capacity(cluster.len());
-    for &(_, start, end) in cluster {
-        if let Some(free) = column_ends.iter().position(|e| *e <= start) {
-            column_ends[free] = end;
-            lanes.push(free);
-        } else {
-            column_ends.push(end);
-            lanes.push(column_ends.len() - 1);
-        }
+/// Greedy lane packing of one transitively-overlapping run.
+fn pack<K>(mut cluster: Vec<PlacedSpan<K>>, out: &mut Vec<PlacedSpan<K>>) {
+    let mut lane_ends: Vec<i64> = Vec::new();
+    for span in &mut cluster {
+        let clock = span.clock;
+        let lane = lane_ends
+            .iter()
+            .position(|end| *end <= clock.top_ms)
+            .unwrap_or_else(|| {
+                lane_ends.push(clock.bottom_ms);
+                lane_ends.len() - 1
+            });
+        lane_ends[lane] = clock.bottom_ms;
+        span.lane = u32::try_from(lane).unwrap_or(u32::MAX);
     }
-    let lane_count = u32::try_from(column_ends.len()).unwrap_or(u32::MAX);
-    for (&(id, start_ms, end_ms), lane) in cluster.iter().zip(lanes) {
-        out.push(PlacedBlock {
-            id,
-            start_ms,
-            end_ms,
-            lane: u32::try_from(lane).unwrap_or(u32::MAX),
-            lane_count,
-        });
-    }
+    let lane_count = u32::try_from(lane_ends.len()).unwrap_or(u32::MAX);
+    out.extend(
+        cluster
+            .into_iter()
+            .map(|span| PlacedSpan { lane_count, ..span }),
+    );
 }
 
 /// Why a merge did not happen. A merge is one commit, so nothing of it is
@@ -441,12 +424,6 @@ fn day_start_ms(date: Date, reader: &TimeZone) -> Result<i64, CivilError> {
 fn add_days(date: Date, days: i32) -> Result<Date, CivilError> {
     date.checked_add(Span::new().days(days))
         .map_err(|_| out_of_range(date))
-}
-
-/// A snap step of `minutes`, at least one minute, in milliseconds.
-const fn step_ms(minutes: i64) -> i64 {
-    let minutes = if minutes < 1 { 1 } else { minutes };
-    minutes.saturating_mul(60_000)
 }
 
 /// The domain's out-of-range error for a date.

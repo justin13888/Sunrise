@@ -15,7 +15,11 @@ extension TaskRows {
     @ViewBuilder
     func upcomingSection(_ section: UpcomingSection) -> some View {
         let planner = model.upcomingPlanner
-        let events = UpcomingLayout.plan(of: section, timeZone: model.timeZone).events
+        let events = UpcomingLayout.plan(
+            of: section,
+            defaultDurationS: timeSettings.defaultTaskDurationS,
+            timeZone: model.timeZone
+        ).events
         Section {
             if section.isEmpty {
                 Text(L10n.Upcoming.nothingPlanned)
@@ -30,7 +34,7 @@ extension TaskRows {
             ForEach(section.rows) { item in
                 let event = item.mark == .planned ? events.first { $0.id == item.id } : nil
                 row(item.task, day: section.target)
-                    .upcomingMark(UpcomingMark(row: item, time: event.map(timeSpan)))
+                    .upcomingMark(UpcomingMark(row: item, time: event.map(timeMark)))
                     .accessibilityIdentifier("upcoming-row-\(section.id)")
                     .upcomingCell(
                         highlighted: selection.cursor == item.task.id
@@ -297,14 +301,38 @@ extension View {
     /// A row's mark beside it, glyph and word (``UpcomingMark``). Outside a
     /// `List` a `badge` draws nothing, so it is drawn here.
     func upcomingMark(_ mark: UpcomingMark?) -> some View {
-        HStack(spacing: 8) {
-            self
+        modifier(UpcomingMarked(mark: mark))
+    }
+}
+
+/// A row with its mark (`upcomingMark(_:)`): at the trailing edge, as wide as
+/// its words, and under the row at accessibility text sizes, where it wraps.
+/// "20:00–21:00 at home" is wider than a phone there, and beside the title it
+/// left the title nothing.
+private struct UpcomingMarked: ViewModifier {
+    let mark: UpcomingMark?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        let stacks = dynamicTypeSize.isAccessibilitySize
+        // One layout whose axis changes, not two views, so the accessibility
+        // audit follows the text as it grows (#1438).
+        let layout = stacks
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            content
             if let mark {
-                Label(mark.label, systemImage: mark.symbol)
-                    .font(.callout)
-                    .foregroundStyle(.muted)
-                    .labelStyle(.titleAndIcon)
-                    .fixedSize()
+                VStack(alignment: stacks ? .leading : .trailing, spacing: 1) {
+                    Label(mark.label, systemImage: mark.symbol)
+                        .font(.callout)
+                        .labelStyle(.titleAndIcon)
+                    if let home = mark.home {
+                        Text(home).font(.caption)
+                    }
+                }
+                .foregroundStyle(.muted)
+                .fixedSize(horizontal: !stacks, vertical: true)
             }
         }
     }
@@ -456,32 +484,24 @@ struct UpcomingSectionHeader: View {
 struct UpcomingBlockLine: View {
     let row: BlockGridRow
     let timeZone: String
+    @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "rectangle.inset.filled")
                 .foregroundStyle(.muted)
                 .accessibilityHidden(true)
-            Text(span)
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.muted)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(UpcomingClock.span(of: row, timeZone: timeZone))
+                    .font(.callout.monospacedDigit())
+                if let home = UpcomingClock.home(of: row, home: timeSettings.homeZone, timeZone: timeZone) {
+                    Text(home).font(.caption.monospacedDigit())
+                }
+            }
+            .foregroundStyle(.muted)
             Text(row.title ?? L10n.Calendar.untitledBlock)
                 .font(.callout)
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private var span: String {
-        let start = timeValueMs(value: row.block.startsAt, tz: timeZone)
-        let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
-        return UpcomingClock.span(fromMs: start, toMs: end, timeZone: timeZone)
-    }
-}
-
-/// A span of time as Upcoming writes it: "9:00–10:00".
-enum UpcomingClock {
-    static func span(fromMs: Int64, toMs: Int64, timeZone: String) -> String {
-        "\(PrintStamp.time(msSinceEpoch: fromMs, timeZone: timeZone))–"
-            + PrintStamp.time(msSinceEpoch: toMs, timeZone: timeZone)
     }
 }

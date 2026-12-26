@@ -13,8 +13,7 @@ struct TaskListView: View {
     var body: some View {
         VStack(spacing: 0) {
             // A context or search list is where capture has nowhere to land: a
-            // capture writes to a stream, and there is no annotation for
-            // "give this the context I am looking at". A Today narrowed by
+            // capture writes to a stream, not to a context. A Today narrowed by
             // contexts is the same list under a different name, and refused
             // for the same reason — see ``TaskListKind/acceptsCapture``.
             if model.kind.acceptsCapture {
@@ -71,6 +70,7 @@ struct TaskRows: View {
     @Environment(\.editGate) private var editGate
     @State var sight = RowSight()
     @Environment(RowKeyboard.self) var keyboard: RowKeyboard?
+    @Environment(\.timeSettings) var timeSettings
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif

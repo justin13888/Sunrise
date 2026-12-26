@@ -80,6 +80,7 @@ struct VaultTabs: View {
                     CalendarView(model: models.calendar)
                         .navigationTitle(L10n.Tabs.calendar)
                         .toolbar { captureButton }
+                        .dateHoursMenu(models)
                 }
                 .tint(ThemedColor.accent)
             }
@@ -291,6 +292,7 @@ struct VaultTabs: View {
             .task(id: kind) { await models.list.show(kind) }
         case .calendar:
             CalendarView(model: models.calendar).navigationTitle(L10n.Tabs.calendar)
+                .dateHoursMenu(models)
         case .focus:
             FocusView(model: models.focus).navigationTitle(L10n.Tabs.focus)
         case .routines:
@@ -311,8 +313,7 @@ struct VaultTabs: View {
     /// Put `destination` on screen, wherever it belongs.
     ///
     /// The stack is *replaced* rather than appended to. A link arriving while
-    /// the user is three screens deep should land them on what the link named,
-    /// not on what the link named on top of wherever they happened to be.
+    /// the user is three screens deep should land them on what the link named.
     private func show(_ destination: Destination) {
         let route = TabRoute.route(to: destination)
         tab = route.tab
@@ -515,6 +516,5 @@ extension VaultTabs {
     }
 }
 
-/// What ``RootView`` builds once the vault is open — see the macOS twin in
-/// `macOS/VaultWindow.swift` for what this name is for.
+/// What ``RootView`` builds; `macOS/VaultWindow.swift` says what this name is for.
 typealias VaultShell = VaultTabs

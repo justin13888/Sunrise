@@ -43,9 +43,10 @@ struct UpcomingDayDrop: ViewModifier {
 struct UpcomingBlockEvent: View {
     let row: BlockGridRow
     let timeZone: String
-    /// The time, written under the title where the block is a line of a
-    /// day cell rather than placed at its time.
-    var span: String?
+    /// Whether the time is written under the title: where the block is a line
+    /// of a day cell rather than placed at its time.
+    var writesTime = false
+    @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -58,7 +59,7 @@ struct UpcomingBlockEvent: View {
                     .accessibilityHidden(true)
                 Text(row.title ?? L10n.Calendar.untitledBlock)
                     .font(.caption)
-                    .lineLimit(span == nil ? 2 : 1)
+                    .lineLimit(writesTime ? 1 : 2)
                 Spacer(minLength: 0)
             }
             // On a line of its own under the title, and in the label colour
@@ -67,16 +68,23 @@ struct UpcomingBlockEvent: View {
             // cut the title to "S…"; muted on the block's accent fill, it
             // fell under 4.5:1. It shrinks a little before it truncates, so
             // "04:00–05:00" fits a narrow cell whole.
-            if let span {
-                Text(span)
-                    .font(.caption2.monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+            if writesTime {
+                Group {
+                    Text(UpcomingClock.span(of: row, timeZone: timeZone))
+                    if let home = UpcomingClock.home(
+                        of: row, home: timeSettings.homeZone, timeZone: timeZone
+                    ) {
+                        Text(home)
+                    }
+                }
+                .font(.caption2.monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
-        .frame(maxWidth: .infinity, maxHeight: span == nil ? .infinity : nil, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: writesTime ? nil : .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 4)
                 .fill(Color.accentColor.opacity(row.isFixed ? 0.3 : 0.14))
@@ -160,7 +168,7 @@ struct UpcomingTaskChip: View {
         .buttonStyle(.plain)
         .draggable(chips.lend(task.id))
         .contextMenu { chips.menu(task) }
-        .accessibilityLabel(mark.map { "\(task.title), \($0.label)" } ?? task.title)
+        .accessibilityLabel(mark.map { "\(task.title), \($0.spoken)" } ?? task.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("upcoming-chip-day-\(date)")
         .modifier(RowSighting(row: task.id, sight: chips.sight))
@@ -210,11 +218,14 @@ struct UpcomingTaskChip: View {
                 Spacer(minLength: 0)
             }
             if showsLabel, let mark {
-                Text(mark.label)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                Group {
+                    Text(mark.label)
+                    if let home = mark.home { Text(home) }
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             }
         }
     }

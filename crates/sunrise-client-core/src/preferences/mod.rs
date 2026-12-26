@@ -30,7 +30,24 @@ use std::io::Write as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sunrise_domain::ResolvedPref;
+use sunrise_domain::{PrefValue, ResolvedPref};
+
+/// The value `key` resolves to: from `prefs` when it is there, else the key
+/// table's default.
+pub(crate) fn resolved(prefs: &[ResolvedPref], key: &str) -> Option<PrefValue> {
+    match prefs.iter().find(|p| p.key == key) {
+        Some(p) => p.value.clone(),
+        None => sunrise_domain::pref_spec(key).and_then(|spec| {
+            sunrise_domain::resolve_preference(
+                spec,
+                None,
+                None,
+                sunrise_domain::DeviceClass::Desktop,
+            )
+            .value
+        }),
+    }
+}
 
 /// Why the bootstrap file could not be read or written.
 #[derive(Debug, thiserror::Error)]

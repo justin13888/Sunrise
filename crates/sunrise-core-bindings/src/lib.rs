@@ -101,6 +101,7 @@ pub mod sync_status;
 pub mod task_change;
 pub mod task_order;
 pub mod task_row;
+pub mod time_settings;
 pub mod types;
 pub mod upcoming;
 pub mod vault_card;
@@ -759,6 +760,19 @@ impl SunriseCore {
         let _guard = self.rt.enter();
         self.inner
             .start_routine_timer(std::time::Duration::from_millis(interval_ms))?;
+        Ok(())
+    }
+
+    /// Keep search's word index in the content language while the vault is
+    /// open: [`Self::reindex_search`] in the background now, and again after
+    /// every change to the preferences, from this device or another.
+    ///
+    /// # Errors
+    ///
+    /// None on an open vault: a second call while it runs is a no-op.
+    pub fn start_search_upkeep(&self) -> Result<(), BindingError> {
+        let _guard = self.rt.enter();
+        self.inner.start_search_upkeep()?;
         Ok(())
     }
 }

@@ -209,6 +209,7 @@ impl Core {
             sync_credential: TokenSource::empty(),
             sync_handle: parking_lot::Mutex::new(None),
             routine_handle: parking_lot::Mutex::new(None),
+            search_upkeep: parking_lot::Mutex::new(None),
             blob_fetch: Arc::new(crate::blob_fetch::BlobFetchSignals::new()),
             cache: crate::blob_cache::CacheSignals::default(),
             compaction_policy: parking_lot::Mutex::new(crate::engine::CompactionPolicy::default()),
