@@ -155,6 +155,7 @@ fn a_routine_split_in_an_older_vault_is_not_generated_twice() {
     db.conn()
         .execute_batch(
             "DELETE FROM schema_history WHERE storage_v >= 64;
+             ALTER TABLE tasks DROP COLUMN never_stale;
              ALTER TABLE routines ADD COLUMN streak_counter INTEGER NOT NULL DEFAULT 0;
              ALTER TABLE routines ADD COLUMN last_completed_at_ms INTEGER;
              ALTER TABLE routines ADD COLUMN last_completed_at_kind TEXT;
