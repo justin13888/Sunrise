@@ -352,6 +352,10 @@ pub const DOC_SCHEMA_REGISTRY: &[(u16, [u8; 32])] = &[
     ),
     (
         38,
-        crate::hex("06c30aa89ca1083ddeee08ae71bede4d2e079fd69c94166f457ed13d759e22e0"),
+        crate::hex("2e18736886ae6e49353920d636151d8200cef19154470a32e5385d201e49fcd7"),
+    ),
+    (
+        39,
+        crate::hex("fe9b206702c5201d4c32602def784b8eb8ba483f527984fc07920960a45d4e96"),
     ),
 ];

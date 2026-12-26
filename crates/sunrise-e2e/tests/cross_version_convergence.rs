@@ -17,7 +17,9 @@
 //!
 //! Beside the property, fixed scenarios each run in both modes: the ones that
 //! once broke an older baseline, two devices editing different fields of one
-//! task, and a snapshot and a compaction crossing the two builds.
+//! task, a snapshot and a compaction crossing the two builds, and a device of
+//! the baseline reinstated by one of `HEAD`, with and without keys a revoked
+//! device planted.
 //!
 //! A violation a known gap explains is an expected failure naming its issue;
 //! the table is `sunrise_e2e::cross_version::gaps::KNOWN_GAPS`. Each gap also
@@ -35,7 +37,8 @@ use sunrise_e2e::cross_version::events::install_event_capture;
 use sunrise_e2e::cross_version::future::{FutureWrite, STAMP_LEAD_MS};
 use sunrise_e2e::cross_version::gaps::expected_gaps;
 use sunrise_e2e::cross_version::{
-    run_with_stamp_lead, snapshot_crossing, Mode, Report, Side, Step,
+    reinstatement_crossing, run_with_stamp_lead, snapshot_crossing, Mode, Planted, Report, Side,
+    Step,
 };
 
 /// One run at a time in this binary: the `HEAD` cores share one captured log,
@@ -344,6 +347,53 @@ fn every_fixed_scenario_runs_clean_between_head_devices() {
             gap.issue,
             describe(&report)
         );
+    }
+}
+
+/// Withdraw a revocation of a paired device of the build `mode` names.
+fn assert_a_reinstated_device_reads(mode: &Mode, planted: Planted) {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(install_event_capture(), "another subscriber owns the log");
+    let baseline = runtime().block_on(reinstatement_crossing(mode, planted));
+    assert_eq!(baseline.is_some(), matches!(mode, Mode::Baseline(_)));
+}
+
+/// A paired device whose revocation is withdrawn reads, over a relay, what was
+/// written while it was out and since (#1550).
+#[test]
+fn a_reinstated_head_device_reads_what_it_missed() {
+    assert_a_reinstated_device_reads(&Mode::HeadOnly, Planted::No);
+}
+
+/// The same of a baseline device: it opens the keys `HEAD` seals to it, and
+/// the older epoch they come under, as ordinary ones.
+#[test]
+#[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
+fn a_reinstated_baseline_device_reads_what_it_missed() {
+    assert_a_reinstated_device_reads(&baseline_mode(), Planted::No);
+}
+
+/// The keys a device revoked for good plants with the withdrawing one.
+const PLANTED: [Planted; 2] = [Planted::BesideTheLiveKey, Planted::AboveTheLiveKey];
+
+/// A reinstated device writes nothing under a key a device revoked for good
+/// planted with the one that took it back (ADR-0041 §Decision 4).
+#[test]
+fn a_reinstated_head_device_writes_under_no_planted_key() {
+    for planted in PLANTED {
+        assert_a_reinstated_device_reads(&Mode::HeadOnly, planted);
+    }
+}
+
+/// Nor does a baseline device, whose build credits every key to its sender and
+/// ignores the holders the envelope names.
+#[test]
+#[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
+fn a_reinstated_baseline_device_writes_under_no_planted_key() {
+    for planted in PLANTED {
+        assert_a_reinstated_device_reads(&baseline_mode(), planted);
     }
 }
 

@@ -2358,6 +2358,10 @@
                     "type": "u32"
                 },
                 {
+                    "name": "held_by",
+                    "type": "Vec<KeyHolder>"
+                },
+                {
                     "name": "hpke_ciphertext",
                     "type": "Vec<u8>"
                 },
@@ -2376,6 +2380,17 @@
             ],
             "keeps_unknowns": false,
             "name": "KeyEnvelopePayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "device_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "KeyHolder",
             "shape": "record"
         },
         {

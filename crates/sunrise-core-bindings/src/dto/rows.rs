@@ -499,8 +499,9 @@ impl From<sunrise_core::RelayReinstatement> for RelayReinstatementKind {
 pub struct WithdrawalReport {
     /// Whether the device is back, and if not, why not.
     pub outcome: WithdrawalOutcomeKind,
-    /// Whether this device released the device's read bound, so it is sent
-    /// keys again.
+    /// Whether the device's read bound is released on this replica, by this
+    /// withdrawal or before it, so it is sent keys. `false` beside
+    /// `Reinstated` means the device is current and is sent nothing.
     pub read_bound_released: bool,
     /// How many keys this device sent it, including the keys minted while it
     /// was revoked. A client says so: the device can read what was written

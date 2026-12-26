@@ -358,9 +358,14 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// unknown fields: the root a split routine names is still what its
 /// occurrences are keyed on. The floor does not move.
 ///
-/// `38` adds `Task.never_stale` (#1473), omitted when false. A v37 build keeps
+/// `38` adds `held_by` to `KeyEnvelope` (#1550), absent when empty: the devices
+/// known to hold the key, which a recipient records so that it does not write
+/// under a key a revoked device planted. A v37 build ignores the field and
+/// stores the key as it always did: no feature or floor.
+///
+/// `39` adds `Task.never_stale` (#1473), omitted when false. A v38 build keeps
 /// it as an unknown field and still calls the task stale: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 38;
+pub const DOC_SCHEMA_V: u16 = 39;
 
 mod fingerprint;
 #[cfg(test)]
