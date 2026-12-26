@@ -57,6 +57,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
         let monday = app.switches["day-schedule.2"].firstMatch
         reveal(monday, named: "Monday's switch")
         monday.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { monday.value as? String == "1" }, "switched on")
         XCTAssertTrue(
             app.buttons["day-schedule.wake"].firstMatch.appears(within: 10),
             "Monday now has a wake time to choose"
