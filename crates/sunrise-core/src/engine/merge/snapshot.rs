@@ -81,7 +81,7 @@ use super::state::{
     write_meta, Meta,
 };
 use super::versions::recompute;
-use super::{project_and_write, OpRef, Stamp};
+use super::{project_and_write, OpRef, Reach, Stamp};
 use crate::engine::groups::record_joined;
 use crate::engine::ids::blob16;
 use crate::engine::EngineError;
@@ -1126,7 +1126,7 @@ pub(in crate::engine) fn join_stream_state(
         let Some(mut meta) = read_meta(tx, id)? else {
             continue;
         };
-        project_and_write(tx, spec, *target, &mut meta)?;
+        project_and_write(tx, spec, *target, &mut meta, Reach::Named)?;
         write_meta(tx, id, spec.tag, &meta)?;
     }
     Ok(targets.into_iter().map(|(t, _)| t).collect())

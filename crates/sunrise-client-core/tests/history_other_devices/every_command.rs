@@ -117,7 +117,7 @@ fn rename(id: EntityRef) -> Command {
         },
         EntityKind::Routine => Command::UpdateRoutine {
             id,
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             patch: RoutinePatch {
                 paused: Some(true),
                 ..RoutinePatch::default()

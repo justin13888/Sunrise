@@ -1,5 +1,4 @@
 use super::*;
-use crate::split_routine_id;
 use jiff::civil;
 
 /// An edit that moves the anchor, and the exceptions that move with it.
@@ -366,7 +365,7 @@ fn block_keys_are_routine_keys() {
     let routine: Vec<String> = expand(&s.rrule, at(2026, 3, 3, 9, 0), &tz, win)
         .unwrap()
         .into_iter()
-        .map(|o| o.key)
+        .map(|o| o.key.into_string())
         .collect();
     let block: Vec<String> = expand_block(&s, win, &tz)
         .unwrap()
@@ -482,10 +481,6 @@ fn the_split_id_is_a_function_of_root_and_key() {
     assert_eq!(a, split_block_id(&root, "2026-03-17T09:00"));
     assert_eq!(a.kind(), EntityKind::Block);
     assert_ne!(a, split_block_id(&root, "2026-03-24T09:00"));
-    assert_ne!(
-        a.bytes(),
-        split_routine_id(&root, "2026-03-17T09:00").bytes()
-    );
 }
 
 /// An occurrence's rule bounds are the anchor's length at its wall clock,

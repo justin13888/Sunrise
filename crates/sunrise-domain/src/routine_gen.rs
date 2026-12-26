@@ -49,7 +49,7 @@
 
 use crate::rrule::{Frequency, RRule, Weekday};
 use crate::time::SunriseTime;
-use jiff::civil::{Date, DateTime, Time, Weekday as JiffWeekday};
+use jiff::civil::{Date, DateTime, Weekday as JiffWeekday};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use sunrise_id::{EntityKind, EntityRef};
@@ -70,10 +70,9 @@ pub const MAX_PERIODS: usize = 100_000;
 /// One materialized occurrence of a routine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Occurrence {
-    /// Stable, tzdb-drift-immune key: the intended civil datetime formatted as
-    /// `YYYY-MM-DDTHH:MM` (minute precision). The task id, a skip and a
-    /// streak entry all use it (#331).
-    pub key: String,
+    /// Stable, tzdb-drift-immune key: the intended civil datetime at the
+    /// minute. The task id, a skip and a streak entry all use it (#331).
+    pub key: OccurrenceKey,
     /// The intended wall-clock value the key names, before any DST shift: an
     /// occurrence's planned time is this, of the anchor's kind
     /// ([`Routine::occurrence_time`](crate::Routine::occurrence_time)).
@@ -101,18 +100,6 @@ fn week_start(date: Date, wkst: JiffWeekday) -> Date {
     let start = i64::from(wkst.to_monday_zero_offset());
     let back = ((cur - start) % 7 + 7) % 7;
     date.checked_sub(Span::new().days(back)).unwrap_or(date)
-}
-
-/// Format the stable occurrence key from an intended civil date + time.
-pub(crate) fn format_key(date: Date, tod: Time) -> String {
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}",
-        date.year(),
-        date.month(),
-        date.day(),
-        tod.hour(),
-        tod.minute(),
-    )
 }
 
 /// Does `date` satisfy the `BYMONTH` filter (empty list = no constraint)?
@@ -207,7 +194,7 @@ fn period_start_date(
             i16::try_from(y).ok().and_then(|y| Date::new(y, 1, 1).ok())
         }
         // `expand` never gets here with one; no period is the safe answer.
-        Frequency::Unknown(_) => None,
+        Frequency::AfterCompletion | Frequency::Unknown(_) => None,
     }
 }
 
@@ -290,7 +277,7 @@ fn period_candidates(
             }
             out
         }
-        Frequency::Unknown(_) => Vec::new(),
+        Frequency::AfterCompletion | Frequency::Unknown(_) => Vec::new(),
     }
 }
 
@@ -430,7 +417,9 @@ pub(crate) fn civil_frame_rule(rrule: &RRule, zone: Option<&TimeZone>) -> RRule 
 /// A rule holding a `FREQ`, `BYDAY` or `WKST` value this build does not know
 /// ([`RRule::is_understood`]), or an `UNTIL` of a kind it does not know,
 /// expands to **no occurrences** (ADR-0045 §6): any schedule this build
-/// guessed for it could be the wrong one.
+/// guessed for it could be the wrong one. Neither has a rule that repeats
+/// after completion (ADR-0082): its next occurrence depends on when the last
+/// was done, which no rule says.
 ///
 /// # Errors
 ///
@@ -442,7 +431,10 @@ pub fn expand(
     tz: &TimeZone,
     window: (Timestamp, Timestamp),
 ) -> Result<Vec<Occurrence>, ExpandError> {
-    if !rrule.is_understood() || rrule.until.as_ref().is_some_and(SunriseTime::is_unknown) {
+    if rrule.freq == Frequency::AfterCompletion
+        || !rrule.is_understood()
+        || rrule.until.as_ref().is_some_and(SunriseTime::is_unknown)
+    {
         return Ok(Vec::new());
     }
     let (win_start, win_end) = window;
@@ -509,7 +501,7 @@ pub fn expand(
             count_seen += 1;
             if inst >= win_start && inst < win_end {
                 out.push(Occurrence {
-                    key: format_key(d, tod),
+                    key: OccurrenceKey::of_civil(dt),
                     civil: dt,
                     at: inst,
                 });
@@ -530,11 +522,11 @@ pub fn expand(
 /// occurrence key. Every device computes the same id for the same
 /// `(routine, key)` pair, so the CRDT layer dedups concurrent materializations.
 #[must_use]
-pub fn occurrence_task_id(routine_id: &EntityRef, key: &str) -> EntityRef {
+pub fn occurrence_task_id(routine_id: &EntityRef, key: &OccurrenceKey) -> EntityRef {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"sunrise.routine_task.v1");
     hasher.update(routine_id.bytes());
-    hasher.update(key.as_bytes());
+    hasher.update(key.as_str().as_bytes());
     let hash = hasher.finalize();
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&hash.as_bytes()[..16]);
@@ -552,18 +544,21 @@ pub fn occurrence_task_id(routine_id: &EntityRef, key: &str) -> EntityRef {
 /// # Errors
 ///
 /// [`ExpandError::InvalidTimeZone`] if `tz` does not resolve.
-pub fn occurrence_key_at(tz: &str, at: Timestamp) -> Result<String, ExpandError> {
+pub fn occurrence_key_at(tz: &str, at: Timestamp) -> Result<OccurrenceKey, ExpandError> {
     let zone = TimeZone::get(tz).map_err(|_| ExpandError::InvalidTimeZone(tz.to_string()))?;
-    let dt = at.to_zoned(zone).datetime();
-    Ok(format_key(dt.date(), dt.time()))
+    Ok(OccurrenceKey::of_civil(at.to_zoned(zone).datetime()))
 }
 
+mod completion;
 mod edit;
+mod key;
 mod series;
+mod view;
 
+pub use completion::PastPlace;
 pub use edit::{
-    catchup_title, catchup_view, split_routine_id, CatchupView, EditScope, PatchEffect,
-    SeriesSplit, SplitError,
+    catchup_title, catchup_view, CatchupView, EditScope, PatchEffect, RoutineScope, SplitError,
 };
-
-pub use series::{parse_occurrence_key, routine_rows, RoutineRow};
+pub use key::OccurrenceKey;
+pub use series::parse_occurrence_key;
+pub use view::{routine_rows, DueOccurrence, RoutineRow, RoutineView, SkippedOccurrence};

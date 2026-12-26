@@ -128,8 +128,8 @@ its rows go, when all of:
    log, so it is never delivered again or refolded by a rebuild;
 2. **not read:** it is not a head, not its device's newest version of the
    entity (the next version's previous one, D2), not a register's winner or
-   loser, and not the newest `Patch` that wrote `streak_keys` or
-   `skipped_keys` (what a routine's derived streak reads, D17);
+   loser, and not the newest version a user wrote (what tells an occurrence
+   the engine may still take back from one it may not);
 3. **its readers went with it:** every version that names it as a parent,
    and its device's next version, is in its stream and compacted, so no
    rebuild and no replica joining the stream's snapshot folds one again;

@@ -17,8 +17,10 @@
 //! 3. **A late ancestor.** A version that arrives after one that reaches it
 //!    makes the stored frontiers between them stale, and the recompute walks
 //!    the rows to bring them up.
-//! 4. **Projection.** A routine derives its streak once a `Patch` above the
-//!    legacy floor wrote its keys (D17), which it reads off the rows.
+//! 4. **Whether a user wrote it.** The routine engine rewrites or takes back
+//!    only an occurrence every version of which it wrote itself
+//!    (`crate::engine::routine`), which it reads off the rows; and a skip
+//!    takes back one a user did no more to than delete or restore.
 //! 5. **A rebuild or a joiner.** A rebuild refolds every op still in the log
 //!    over the compacted base, and a replica that joins this one's
 //!    `doc_state` folds the ops it receives over the rows the snapshot
@@ -37,8 +39,9 @@
 //!   delivery at a covered position is a duplicate (ADR-0059 §2), and no
 //!   rebuild refolds it.
 //! - **(b) Not read.** It is not a head, not its device's newest version of
-//!   the entity, not a register's winner or loser, and not the newest
-//!   `Patch` that wrote `streak_keys` or `skipped_keys`. That is (2) and (4).
+//!   the entity, not a register's winner or loser, and neither the newest
+//!   version a user wrote nor the newest in which they wrote anything beside
+//!   `deleted`. That is (2) and (4).
 //! - **(c) Its readers went with it.** Every version that names it as a
 //!   parent, and its device's next version of the entity, is in its stream
 //!   and is itself compacted by (a). Those are the only versions whose
@@ -224,7 +227,14 @@ pub(in crate::engine) fn passed(
     }
     // (b): each device's newest is the last `previous` holds.
     let newest: BTreeSet<OpRef> = previous.into_values().collect();
-    let witness = nodes.iter().rev().find(|n| n.keys).map(|n| n.at.op_ref());
+    let newest_by_user = |of: fn(&Node) -> bool| {
+        let found = nodes.iter().rev().find(|n| n.by_user && of(n));
+        found.map(|n| n.at.op_ref())
+    };
+    let witnesses = [
+        newest_by_user(|_| true),
+        newest_by_user(|n| n.beyond_deleted),
+    ];
 
     // (e): how far the versions each writer acknowledged reach.
     let reach: Vec<Reach> = passage
@@ -252,7 +262,7 @@ pub(in crate::engine) fn passed(
             !p.head
                 && !newest.contains(&me)
                 && !members.contains(&me)
-                && witness != Some(me)
+                && !witnesses.contains(&Some(me))
                 && compacted.contains(&me)
                 && readers.get(&me).is_none_or(|rs| {
                     rs.iter()

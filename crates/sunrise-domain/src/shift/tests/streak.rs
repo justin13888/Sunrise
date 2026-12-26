@@ -8,7 +8,7 @@ fn streak_across_a_trip() -> (Routine, [(u8, Shift); 1]) {
     let mut r = daily("UTC", date(2026, 8, 1).at(9, 0, 0, 0), false);
     r.streak_keys = (1..=5)
         .chain(11..=15)
-        .map(|d| format!("2026-08-{d:02}T09:00"))
+        .map(|d| format!("2026-08-{d:02}T09:00").into())
         .collect();
     let trip = shift(
         "Trip",
@@ -50,7 +50,7 @@ fn a_streak_holds_across_a_skip_window() {
 #[test]
 fn a_miss_outside_the_shift_still_counts() {
     let (mut r, shifts) = streak_across_a_trip();
-    r.streak_keys.retain(|k| k != "2026-08-12T09:00");
+    r.streak_keys.retain(|k| *k != "2026-08-12T09:00");
     let s = r.derived_streak_across(&shifts, &ShiftPolicy::Skip);
     assert_eq!(s.streak_counter, 9);
     assert_eq!(s.forgivenesses_in_window, 1);
@@ -61,9 +61,10 @@ fn a_miss_outside_the_shift_still_counts() {
 #[test]
 fn a_running_skip_shift_keeps_the_streak_from_lapsing() {
     let mut r = daily("UTC", date(2026, 8, 1).at(9, 0, 0, 0), false);
-    r.streak_keys = (1..=5).map(|d| format!("2026-08-{d:02}T09:00")).collect();
-    r.derived_streak().apply_to(&mut r);
-    assert_eq!(r.streak_counter, 5);
+    r.streak_keys = (1..=5)
+        .map(|d| format!("2026-08-{d:02}T09:00").into())
+        .collect();
+    assert_eq!(r.derived_streak().streak_counter, 5);
     let shifts = [(1u8, shift("Trip", utc(2026, 8, 6, 0, 0), None, None))];
     let now = utc(2026, 8, 10, 12, 0);
     let utc_tz = TimeZone::UTC;

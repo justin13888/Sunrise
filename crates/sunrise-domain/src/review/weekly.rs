@@ -7,7 +7,7 @@ use super::{ts_to_ms, ReviewWindow, StreakRow};
 use crate::activity::{ActivityEvent, ActivityKind};
 use crate::focus::{FocusStats, StreamFocus};
 use crate::inbox::inbox_stream_ref;
-use crate::routine::Routine;
+use crate::routine_gen::RoutineView;
 use crate::stats::{RoutineDrift, Trends, WeekBucket};
 use crate::stream::Stream;
 use crate::task::{Task, TaskState};
@@ -133,7 +133,7 @@ pub struct WeeklyReviewInput {
     /// The activity feed covering the window, ascending.
     pub activity: Vec<ActivityEvent>,
     /// Every live Routine.
-    pub routines: Vec<Routine>,
+    pub routines: Vec<RoutineView>,
     /// Per-Routine drift over the tuning window.
     pub drift: Vec<RoutineDrift>,
     /// Focus fold for the window.
@@ -296,8 +296,9 @@ pub fn build_weekly_review(input: WeeklyReviewInput) -> WeeklyReview {
         .map(|r| StreakRow {
             routine: r.id,
             title: r.template.title.clone(),
-            streak: r.streak_counter,
+            streak: r.streak.streak_counter,
             last_completed_at_ms: r
+                .streak
                 .last_completed_at
                 .as_ref()
                 .and_then(|t| t.resolve_in(&zone))

@@ -496,7 +496,7 @@ fn no_command_emits_a_full_state_op() {
     apply(
         &mut db,
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid,
             patch: sunrise_domain::RoutinePatch {
                 rrule: Some(sunrise_domain::RRule::parse("FREQ=WEEKLY").unwrap()),
@@ -811,7 +811,7 @@ fn every_command_writes_only_the_fields_it_changed() {
         (
             "tune a routine",
             |f| Command::UpdateRoutine {
-                scope: sunrise_domain::EditScope::All,
+                scope: sunrise_domain::RoutineScope::All,
                 id: f.rid,
                 patch: sunrise_domain::RoutinePatch {
                     grace_window_s: Some(Some(600)),
@@ -1012,7 +1012,7 @@ fn clearing_a_field_writes_what_its_absence_reads_as() {
 
     let (rid, _) = seed_routine(&e, &mut db);
     let forgiveness = |on: bool| Command::UpdateRoutine {
-        scope: sunrise_domain::EditScope::All,
+        scope: sunrise_domain::RoutineScope::All,
         id: rid,
         patch: sunrise_domain::RoutinePatch {
             forgiveness_enabled: Some(on),
@@ -1386,7 +1386,7 @@ fn a_re_key_and_its_tombstones_are_one_group_of_generated_writes() {
     e.apply(
         &mut db,
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid,
             patch: sunrise_domain::RoutinePatch {
                 rrule: Some(sunrise_domain::RRule::parse("FREQ=WEEKLY").unwrap()),
@@ -1432,7 +1432,7 @@ fn a_focus_completion_and_its_streak_key_are_one_group() {
     let mut want = vec![occ[0].0, rid];
     want.sort();
     assert_eq!(members, want);
-    assert_eq!(routine_of(&e, &db, rid).streak_counter, 1);
+    assert_eq!(routine_of(&e, &db, rid).streak.streak_counter, 1);
     e.assert_rebuild_identity(&db);
 }
 

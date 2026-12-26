@@ -118,6 +118,13 @@ fn a_definition_that_cannot_be_followed_is_not_used() {
         EU.replace("FREQ=YEARLY;BYMONTH=3", "FREQ=MONTHLY;BYMONTH=3"),
         EU.replace("BYMONTH=3;BYDAY=-1SU", "BYMONTH=3;BYDAY=SU"),
         EU.replace("BYMONTH=3;BYDAY=-1SU", "BYMONTH=3;BYDAY=-1SU;COUNT=4"),
+        EU.replace("BYMONTH=3;", "BYMONTH=0;"),
+        EU.replace("BYMONTH=3;", "BYMONTH=13;"),
+        EU.replace("BYDAY=-1SU", "BYMONTHDAY=32"),
+        EU.replace("BYDAY=-1SU", "BYMONTHDAY=-32"),
+        EU.repeat(25),
+        EU.replace("BYDAY=-1SU", "BYMONTHDAY=31,32;BYDAY=SU"),
+        EU.replace("BYMONTH=3;BYDAY=-1SU", "BYMONTH=2;BYMONTHDAY=30"),
         EU.replace("TZOFFSETTO:+0100", "TZOFFSETTO:one hour"),
         EU.replace("TZOFFSETTO:+0100", "TZOFFSETTO:+0160"),
         EU.replace("TZOFFSETFROM:+0200\n", ""),
@@ -126,6 +133,103 @@ fn a_definition_that_cannot_be_followed_is_not_used() {
         String::new(),
     ] {
         assert!(matches!(zones(&bad).resolve("Here", at), Reading::Unknown));
+    }
+}
+
+/// The ends of the year, and the days that come only in some years.
+#[test]
+fn a_rule_for_a_day_some_year_has_is_followed() {
+    for day in [
+        "1;BYMONTHDAY=1",
+        "12;BYMONTHDAY=31",
+        "2;BYMONTHDAY=29",
+        "2;BYDAY=5SU",
+    ] {
+        let rule = EU.replace("3;BYDAY=-1SU", day);
+        assert!(zones(&rule).defined.contains_key("Here"), "{day}");
+    }
+}
+
+/// `-1` is the last day of the month, and a day listed again is not kept.
+#[test]
+fn month_days_count_from_either_end_and_only_once() {
+    let day = |month_days: &str| {
+        let rule = format!("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY={month_days}");
+        yearly(&rule, date(1970, 1, 1).at(2, 0, 0, 0)).map(|rule| rule.day)
+    };
+    for (rule, last) in [("-1", [28, 29]), ("-1,-4;BYDAY=SA", [28, 26])] {
+        let read = [2026, 2028].map(|year| day(rule)?.in_year(year));
+        assert_eq!(read.map(|on| on.map(Date::day)), last.map(Some), "{rule}");
+    }
+    let long = format!("{}7;BYDAY=SU", "1,".repeat(1_000));
+    assert!(matches!(day(&long), Some(YearDay::Among { days, .. }) if days == [1, 7]));
+    assert!(zones(&EU.repeat(20)).defined.contains_key("Here"));
+    let deep = "/a".repeat(200) + "/Asia/Tokyo";
+    assert_eq!(known_name(&deep), None);
+}
+
+/// A `BYDAY` ordinal is refused outside the five weeks a month can hold, down
+/// to the least an `i8` can: `-128` has no positive counterpart to compare.
+#[test]
+fn a_weekday_ordinal_outside_a_month_is_refused() {
+    for nth in [-5, -1, 1, 5] {
+        let read = weekday_value(&format!("{nth}SU"));
+        assert_eq!(read, Some((Some(nth), Weekday::Sunday)), "{nth}SU");
+    }
+    for nth in ["-129", "-128", "-127", "-6", "0", "6", "127", "128"] {
+        assert_eq!(weekday_value(&format!("{nth}SU")), None, "{nth}SU");
+        let rule = EU.replace("BYMONTH=3;BYDAY=-1SU", &format!("BYMONTH=3;BYDAY={nth}SU"));
+        let at = date(2026, 1, 1).at(0, 0, 0, 0);
+        assert!(
+            matches!(zones(&rule).resolve("Here", at), Reading::Unknown),
+            "{nth}SU"
+        );
+    }
+}
+
+/// Every other number a definition supplies, at the ends of what it can spell:
+/// none may overflow, whatever the answer is.
+#[test]
+fn a_definition_of_extreme_numbers_is_read_without_overflow() {
+    let swing = "\
+BEGIN:DAYLIGHT\nTZOFFSETFROM:-255959\nTZOFFSETTO:+255959\nDTSTART:00000101T000000\n\
+RRULE:FREQ=YEARLY;BYMONTH=1;BYDAY=-5SU\nEND:DAYLIGHT\n\
+BEGIN:STANDARD\nTZOFFSETFROM:+255959\nTZOFFSETTO:-255959\nDTSTART:00000701T000000\n\
+RDATE:99991231T235959\nRRULE:FREQ=YEARLY;UNTIL=99991231T235959\nEND:STANDARD\n";
+    let rules = [
+        "BYMONTH=-128",
+        "BYMONTH=127",
+        "BYMONTHDAY=127",
+        "BYMONTHDAY=-128",
+        "BYMONTH=1;BYMONTHDAY=127;BYDAY=SU",
+        "UNTIL=00000101",
+        "UNTIL=99991231T235959Z",
+        "INTERVAL=-9223372036854775808",
+        "COUNT=18446744073709551616",
+        "BYSETPOS=-2147483648",
+    ];
+    let ruled = rules.map(|rule| swing.replace("BYMONTH=1;BYDAY=-5SU", rule));
+    for body in ruled.iter().map(String::as_str).chain([swing]) {
+        for at in [
+            date(0, 1, 1).at(0, 0, 0, 0),
+            date(2026, 7, 1).at(0, 0, 0, 0),
+            date(9998, 1, 1).at(0, 0, 0, 0),
+            date(9999, 12, 31).at(23, 59, 59, 0),
+        ] {
+            zones(body).resolve("Here", at);
+            // The same definition, held against the zone it is named for.
+            let named = body.replacen("BEGIN", "X-LIC-LOCATION:Europe/Berlin\nBEGIN", 1);
+            zones(&named).resolve("Here", at);
+        }
+    }
+    // One past the widest offset `jiff` holds, and the most the digits spell.
+    for (value, seconds) in [
+        ("+255959", Some(93_599)),
+        ("-255959", Some(-93_599)),
+        ("+260000", None),
+        ("-995959", None),
+    ] {
+        assert_eq!(offset_value(value).map(Offset::seconds), seconds, "{value}");
     }
 }
 

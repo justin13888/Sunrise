@@ -356,6 +356,9 @@ pub const ENVELOPE_INNER: &[u8] = b"inner-op-canonical-cbor";
 /// The 35 → 36 re-freeze (#1416, the saved view of Unplanned) moved the same
 /// three regions and nothing else.
 ///
+/// The 36 → 37 re-freeze (#1465, routine deadlines and after-completion rules)
+/// moved the same three regions and nothing else.
+///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 7,
 /// hlc = [1_700_000_000_000, 0], AeadAlgId::None, epoch = 0, nonce = [0; 24],
 /// stream_key = None, DEVICE_SIGNING_SECRET)`.
@@ -373,10 +376,10 @@ pub mod signed_only_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040705821b0000018bcfe56800000600",
         "070108000958180000000000000000000000000000000000000000000000",
-        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b584082",
-        "c0e9f837019bbff716beac53b6dd5dd8020ab9ba1e618101516e9d28b772",
-        "04cfdb882e074401a1730d133089dc32911d35a57f769c09e34dd55096b9",
-        "5f02050c18240d48ccae036a1282be23",
+        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b58400a",
+        "9233ead28dabe3112c16e1d97b99d2dd9e34a2b8eee1a8dfde3e9a060996",
+        "c64d2d9e7d367a8f5cef90a241ae65c8ec43d92fa3222f8dfe59b2bbb62c",
+        "f5e0010c18250d48d36ad105fc0b513f",
     ));
 }
 
@@ -493,6 +496,9 @@ pub mod signed_only_envelope {
 /// The 35 → 36 re-freeze (#1416, the saved view of Unplanned) moved the same
 /// four regions; the ciphertext at `[94..117]` is again untouched.
 ///
+/// The 36 → 37 re-freeze (#1465, routine deadlines and after-completion rules)
+/// moved the same four regions; the ciphertext at `[94..117]` is again untouched.
+///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 9,
 /// hlc = [1_700_000_000_001, 0], AeadAlgId::XChaCha20Poly1305, epoch = 3,
 /// nonce = [0x55; 24], stream_key = STREAM_KEY, DEVICE_SIGNING_SECRET)`.
@@ -512,11 +518,11 @@ pub mod sealed_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040905821b0000018bcfe56801000601",
         "070108030958185555555555555555555555555555555555555555555555",
-        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb88447ec",
-        "c1de8af46f00f0cc8a42f099660b584087adb889664b9f6d2a632a007aab",
-        "c869c707cbeaf132075129f123e89c1b78dd9f3832f0de9a9ce8fe78fc59",
-        "275c4c011bd9810f7c70e0d30ba0841067c742000c18240d48ccae036a12",
-        "82be23",
+        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb8c0bf62",
+        "d80d44bccb7b70971081ff81530b58403a33f013ff5349046d5a174abe36",
+        "5d46e2527069696ec970bd7c0d7ca4924806e683b8f6c13d67850a6d4158",
+        "60db577be5b40890c3a62b4bdcfdea69c5efea040c18250d48d36ad105fc",
+        "0b513f",
     ));
 }
 
