@@ -456,8 +456,8 @@ private extension UIScrollView {
     var inside: UIView { self }
 }
 
-/// Where the software keyboard is. The lists are inset for it, but only once
-/// they have been laid out again, and not for one that floats.
+/// Where the software keyboard is, while it is up. The lists are inset for it,
+/// but only once they have been laid out again, and not for one that floats.
 @MainActor
 private final class SoftwareKeyboard: NSObject {
     static let shared = SoftwareKeyboard()
@@ -466,14 +466,24 @@ private final class SoftwareKeyboard: NSObject {
 
     override private init() {
         super.init()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(moved),
-            name: UIResponder.keyboardWillChangeFrameNotification, object: nil
-        )
+        let moves = [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification]
+        for name in moves {
+            NotificationCenter.default.addObserver(self, selector: #selector(moved), name: name, object: nil)
+        }
+        let ends = [UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification]
+        for name in ends {
+            NotificationCenter.default.addObserver(self, selector: #selector(left), name: name, object: nil)
+        }
     }
 
     @objc private func moved(_ note: Notification) {
         frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+    }
+
+    /// With a hardware keyboard the last frame said before it goes is not the
+    /// one it goes to: a strip along the bottom that is not on screen.
+    @objc private func left(_ note: Notification) {
+        frame = .zero
     }
 }
 
