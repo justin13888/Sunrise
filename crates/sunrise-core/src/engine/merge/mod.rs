@@ -433,13 +433,31 @@ fn fold_patch(
     Ok(())
 }
 
+/// How far writing one entity's row reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// To the tasks it names that the routine engine took back ([`touched`]).
+    Named,
+    /// To no other task's row.
+    Alone,
+}
+
 /// Re-project one entity from its state, folding nothing new.
 fn refresh(tx: &Transaction<'_>, target: EntityRef) -> Result<(), EngineError> {
+    refresh_to(tx, target, Reach::Named)
+}
+
+/// [`refresh`] a task that another entity names, and no task that it names.
+fn refresh_alone(tx: &Transaction<'_>, target: EntityRef) -> Result<(), EngineError> {
+    refresh_to(tx, target, Reach::Alone)
+}
+
+fn refresh_to(tx: &Transaction<'_>, target: EntityRef, reach: Reach) -> Result<(), EngineError> {
     let spec = target.kind().spec();
     let Some(mut meta) = read_meta(tx, target.bytes())? else {
         return Ok(());
     };
-    project_and_write(tx, spec, target, &mut meta)?;
+    project_and_write(tx, spec, target, &mut meta, reach)?;
     write_meta(tx, target.bytes(), spec.tag, &meta)?;
     Ok(())
 }
@@ -541,11 +559,12 @@ fn project_and_write(
     spec: &'static EntitySpec,
     target: EntityRef,
     meta: &mut Meta,
+    reach: Reach,
 ) -> Result<(), EngineError> {
     let Some(value) = project(tx, spec, target, meta)? else {
         return Ok(());
     };
-    write_projection(tx, spec, target, &value, &meta.head.lww())?;
+    write_projection(tx, spec, target, &value, &meta.head.lww(), reach)?;
     Ok(())
 }
 
@@ -688,7 +707,7 @@ fn merge_op_inner(
             regs.flush(tx)?;
         }
     }
-    project_and_write(tx, spec, target, &mut meta)?;
+    project_and_write(tx, spec, target, &mut meta, Reach::Named)?;
     write_meta(tx, id, spec.tag, &meta)?;
     Ok(())
 }

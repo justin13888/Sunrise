@@ -176,6 +176,9 @@ mod occurrences;
 /// Occurrences across a merge: touched, taken back and missed (#1465).
 mod routine_merge;
 
+/// Occurrences that wait on each other in a cycle (#1465).
+mod routine_cycles;
+
 /// Devices offline at random over one routine: they agree, and lose nothing.
 mod routine_fleet;
 

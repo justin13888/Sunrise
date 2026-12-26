@@ -14,8 +14,8 @@ use super::rows::{
     upsert_preferences_row, upsert_saved_view_row, upsert_shift_row,
 };
 use super::state::{dec, enc, hlc_of, Meta};
-use super::touched::{refresh_named, stands};
-use super::{refresh, to_sql, OpRef, Stamp, GENERATED};
+use super::touched::{generated_tombstone, refresh_named, stands};
+use super::{refresh, to_sql, OpRef, Reach, Stamp};
 use crate::engine::ids::{blob16, ms_to_ts};
 use crate::engine::lww::{read_row_lww, LwwStamp, RowLww};
 use crate::engine::stream::stream_fate;
@@ -84,17 +84,6 @@ fn load_stamp(r: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<Stamp> {
         seq: u64::try_from(r.get::<_, i64>(from + 3)?.max(0)).unwrap_or(0),
         stream: blob16(&r.get::<_, Vec<u8>>(from + 4)?),
     })
-}
-
-/// Whether what deletes task `id` is the routine engine taking an occurrence
-/// back, and no user.
-pub(super) fn generated_tombstone(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<bool> {
-    tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM merge_registers
-             WHERE entity_id = ? AND field = 'deleted' AND value = ? AND origin = ?)",
-        params![&id[..], enc(&Value::Bool(true))?, GENERATED],
-        |r| r.get(0),
-    )
 }
 
 /// The merged entity as a CBOR map, or `None` while it is not created.
@@ -428,7 +417,8 @@ fn row_exists(
 
 /// Write the merged entity to its row. Returns `false` when the merged state
 /// does not yet deserialize as the entity (a `Patch` create that left out a
-/// required field), in which case nothing is written.
+/// required field), in which case nothing is written. `reach` says whether the
+/// tasks a task names are projected again after it.
 #[allow(clippy::too_many_lines)]
 pub(super) fn write_projection(
     tx: &Transaction<'_>,
@@ -436,6 +426,7 @@ pub(super) fn write_projection(
     target: EntityRef,
     value: &Value,
     head: &LwwStamp,
+    reach: Reach,
 ) -> rusqlite::Result<bool> {
     let id = target.bytes();
     let present = row_exists(tx, spec, id)?;
@@ -494,8 +485,13 @@ pub(super) fn write_projection(
             } else {
                 ftsr_upsert_task(tx, &t)?;
             }
-            // What a task waits on is referred to by it, while it is live.
-            refresh_named(tx, named.into_iter().chain(t.blocked_by))?;
+            // What a task waits on is referred to by it, while it is live. One
+            // that waits on itself is written already, and its merge state
+            // may not be stored yet, so a second write would be a stale one.
+            if reach == Reach::Named {
+                let named = named.into_iter().chain(t.blocked_by);
+                refresh_named(tx, named.filter(|on| *on != target))?;
+            }
         }
         EntityKind::Stream => {
             let s: Stream = decode!(Stream);

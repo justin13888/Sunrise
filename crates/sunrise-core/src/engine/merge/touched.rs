@@ -13,9 +13,19 @@
 //! An edit is a version of the task, so folding it projects the task again.
 //! What refers to the task from outside is not, so each writer of such a row
 //! hands the tasks it names, or named, to [`refresh_named`].
+//!
+//! # One row never waits on another
+//!
+//! A merge can leave tasks that wait on each other, or on themselves
+//! (ADR-0065 D18). So what an occurrence's row depends on is only ever
+//! something no other row decides: a task that waits on it counts when that
+//! task is live by its own versions alone, and not when the engine took it
+//! back too and something else is what keeps it. Only a user makes a task
+//! wait, and that edit is such a version, so nothing a person did is missed.
+//! [`refresh_named`] can then stop after one step, whatever the merged edges
+//! are.
 
-use super::project::generated_tombstone;
-use super::{refresh, to_sql};
+use super::{refresh_alone, to_sql};
 use rusqlite::{params, Transaction};
 use sunrise_id::{EntityKind, EntityRef};
 
@@ -26,6 +36,34 @@ macro_rules! edited {
                      WHERE v.entity_id = ",
             $id,
             " AND v.origin != 'generated')"
+        )
+    };
+}
+
+/// Whether a user wrote anything of the task beside whether it is deleted.
+/// The blob is `["deleted"]` in CBOR, all that a deletion, a restore and an un-skip
+/// write.
+macro_rules! worked_on {
+    ($id:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM entity_versions v
+                     WHERE v.entity_id = ",
+            $id,
+            " AND v.origin != 'generated'
+                       AND v.fields != X'816764656C65746564')"
+        )
+    };
+}
+
+/// Whether what deletes the task is the routine engine and no user.
+macro_rules! taken_back {
+    ($id:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM merge_registers r
+                     WHERE r.entity_id = ",
+            $id,
+            " AND r.field = 'deleted' AND r.value = X'F5'
+                       AND r.origin = 'generated')"
         )
     };
 }
@@ -63,7 +101,12 @@ macro_rules! referred {
                      JOIN tasks w ON w.id = d.task_id AND w.deleted = 0
                      WHERE d.blocker_id = ",
             $id,
-            "))"
+            "
+                       AND (",
+            worked_on!("w.id"),
+            " OR NOT ",
+            taken_back!("w.id"),
+            ")))"
         )
     };
 }
@@ -85,6 +128,16 @@ pub(in crate::engine) const UNTOUCHED: &str = concat!(
     referred!("tasks.id")
 );
 
+/// Whether what deletes task `id` is the routine engine taking an occurrence
+/// back, and no user.
+pub(super) fn generated_tombstone(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<bool> {
+    tx.query_row(
+        concat!("SELECT ", taken_back!("?1")),
+        params![&id[..]],
+        |r| r.get(0),
+    )
+}
+
 /// Whether task `id` stands although the engine took it back: a user wrote a
 /// version of it, or something refers to it.
 pub(super) fn stands(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<bool> {
@@ -98,15 +151,15 @@ pub(super) fn stands(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<bo
 /// Project again each of `tasks` that the engine took back: something that
 /// refers to it, or did, has just been written.
 ///
-/// It ends: a task it changes is one no user has written, so it waits on no
-/// other task and hands none on.
+/// Each is projected alone, and hands on none of the tasks it names: whether
+/// such a task is there decides nothing about another (the module docs).
 pub(in crate::engine) fn refresh_named(
     tx: &Transaction<'_>,
     tasks: impl IntoIterator<Item = EntityRef>,
 ) -> rusqlite::Result<()> {
     for task in tasks {
         if task.kind() == EntityKind::Task && generated_tombstone(tx, task.bytes())? {
-            refresh(tx, task).map_err(to_sql)?;
+            refresh_alone(tx, task).map_err(to_sql)?;
         }
     }
     Ok(())

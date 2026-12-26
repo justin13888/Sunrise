@@ -324,7 +324,9 @@ it too. Two rules make the merged state right
   session or a dependency made elsewhere at the same moment brings it back on every
   device. It is decided when the task is projected
   (`crates/sunrise-core/src/engine/merge/touched.rs`): nothing is written. A user's
-  own deletion stands.
+  own deletion stands. Two occurrences may come to wait on each other through edits
+  made apart; each of those edits is what holds its own task, so no occurrence's
+  row depends on another's in turn and a cycle settles like anything else.
 - **The untouched rest is the merged routine's.** Every run of generation goes over
   every routine with open occurrences, archived and deleted ones included
   (`crates/sunrise-core/src/engine/routine/settle.rs`), and takes back each

@@ -9,6 +9,7 @@
 use super::prune::missing_envs;
 use super::*;
 use proptest::prelude::*;
+use std::collections::BTreeMap;
 use sunrise_domain::rrule::CompletionUnit;
 use sunrise_domain::{CivilOffset, OccurrenceKey, RoutineScope};
 
@@ -63,6 +64,9 @@ enum Touch {
 
 #[derive(Debug, Clone)]
 enum Step {
+    /// One occurrence is made to wait on another, or on itself. Two devices
+    /// that each do it the other way round make a cycle.
+    WaitOn(usize, usize, usize),
     Edit(usize, Edit),
     Touch(usize, prop::sample::Index, Touch),
     /// Hours pass everywhere.
@@ -118,6 +122,8 @@ fn arb_step() -> impl Strategy<Value = Step> {
         5 => (0..3usize, arb_edit()).prop_map(|(who, e)| Step::Edit(who, e)),
         4 => (0..3usize, any::<prop::sample::Index>(), arb_touch())
             .prop_map(|(who, which, t)| Step::Touch(who, which, t)),
+        // Few of them, so that a cycle comes about.
+        3 => (0..3usize, 0..3usize, 0..3usize).prop_map(|(who, a, b)| Step::WaitOn(who, a, b)),
         2 => (1..200u64).prop_map(Step::Wait),
         2 => (0..3usize).prop_map(Step::Generate),
         2 => (0..3usize, 0..3usize).prop_map(|(a, b)| Step::Sync(a, b)),
@@ -133,6 +139,11 @@ struct Fleet {
     /// deleted, on any device.
     touched: BTreeSet<EntityRef>,
     deleted: BTreeSet<EntityRef>,
+    /// Which occurrence was made to wait on which.
+    waits: BTreeSet<(EntityRef, EntityRef)>,
+    /// When an occurrence was last skipped, and last given back.
+    skipped: BTreeMap<EntityRef, u64>,
+    given: BTreeMap<EntityRef, u64>,
 }
 
 impl Fleet {
@@ -165,6 +176,9 @@ impl Fleet {
             routine: stream_ref(0),
             touched: BTreeSet::new(),
             deleted: BTreeSet::new(),
+            waits: BTreeSet::new(),
+            skipped: BTreeMap::new(),
+            given: BTreeMap::new(),
         };
         fleet.sync_all();
         let mut draft = routine_draft(
@@ -242,6 +256,7 @@ impl Fleet {
         match step {
             Step::Edit(who, edit) => self.edit(who % n, edit),
             Step::Touch(who, which, how) => self.touch(who % n, *which, *how),
+            Step::WaitOn(who, a, b) => self.wait_on(who % n, *a, *b),
             Step::Wait(hours) => {
                 for c in &self.clocks {
                     *c.0.lock() += hours * HOUR_MS;
@@ -327,7 +342,10 @@ impl Fleet {
                     .collect();
                 if !keys.is_empty() {
                     let occurrence_key = which.get(&keys).clone();
-                    self.run(who, Command::SkipRoutineOccurrence { id, occurrence_key });
+                    let task = view.routine.occurrence_task_id(&occurrence_key);
+                    if self.run(who, Command::SkipRoutineOccurrence { id, occurrence_key }) {
+                        self.skipped.insert(task, self.clocks[who].now_ms());
+                    }
                 }
                 return;
             }
@@ -339,6 +357,7 @@ impl Fleet {
                     // Asking for it back undoes a deletion too.
                     if self.run(who, Command::UnskipRoutineOccurrence { id, occurrence_key }) {
                         self.deleted.insert(task);
+                        self.given.insert(task, self.clocks[who].now_ms());
                     }
                 }
                 return;
@@ -349,6 +368,26 @@ impl Fleet {
         }
         let scope = RoutineScope::All;
         self.run(who, Command::UpdateRoutine { id, scope, patch });
+    }
+
+    /// Make the `a`th open occurrence `who` holds wait on the `b`th too. A
+    /// device refuses to close a cycle it can see.
+    fn wait_on(&mut self, who: usize, a: usize, b: usize) {
+        let mut held = self.occurrences(who);
+        held.retain(|t| !t.deleted && t.is_open());
+        let (Some(waiter), Some(on)) = (held.get(a), held.get(b)) else {
+            return;
+        };
+        let (id, on) = (waiter.id, on.id);
+        let blocked_by = waiter.blocked_by.iter().copied().chain([on]).collect();
+        let patch = TaskPatch {
+            blocked_by: Some(blocked_by),
+            ..Default::default()
+        };
+        if self.run(who, Command::UpdateTask { id, patch }) {
+            self.touched.insert(id);
+            self.waits.insert((id, on));
+        }
     }
 
     fn touch(&mut self, who: usize, which: prop::sample::Index, how: Touch) {
@@ -459,6 +498,27 @@ impl Fleet {
             let t = find(id).expect("a touched occurrence has a row");
             assert!(!t.deleted, "lost {} {:?}", t.title, t.planned_at);
         }
+        // What a live one waits on is kept with it.
+        let mut waited_on = BTreeSet::new();
+        for (waiter, on) in &self.waits {
+            if !find(waiter).expect("it has a row").deleted {
+                waited_on.insert(*on);
+                let t = find(on).expect("it has a row");
+                assert!(!t.deleted || self.deleted.contains(on), "lost a blocker");
+            }
+        }
+        // One skipped well after it was last given back is gone, unless a
+        // person worked on it. A new series forgets the skips of the old.
+        for (id, at) in &self.skipped {
+            let since = self.given.get(id).is_none_or(|g| g + 1_000 < *at);
+            let t = find(id).expect("it has a row");
+            let skips = merged
+                .occurrence_key_of(id, t.routine_occurrence.unwrap())
+                .is_some_and(|k| merged.is_skipped(&k));
+            if since && skips && !self.touched.contains(id) && !waited_on.contains(id) {
+                assert!(t.deleted || !t.is_open(), "{:?} is skipped", t.planned_at);
+            }
+        }
 
         let stopped = merged.archived || merged.deleted;
         let after_completion = merged.repeats_after_completion();
@@ -473,7 +533,8 @@ impl Fleet {
         };
         let mut places = 0;
         for t in &held {
-            if !t.is_open() || self.touched.contains(&t.id) || self.deleted.contains(&t.id) {
+            let asked = |ids: &BTreeSet<EntityRef>| ids.contains(&t.id);
+            if !t.is_open() || asked(&self.touched) || asked(&self.deleted) || asked(&waited_on) {
                 continue;
             }
             if !merged.places(&[t.id]).is_empty() {
