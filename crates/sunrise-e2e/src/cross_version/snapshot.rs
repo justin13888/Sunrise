@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ciborium::Value;
-use sunrise_core::{Clock, SystemClock};
+use sunrise_core::{Clock, Core, SystemClock};
 use sunrise_crypto::keys::StreamKey;
 use sunrise_crypto::{decode_envelope, open_envelope_unverified};
 use sunrise_domain::INBOX_STREAM_BYTES;
@@ -68,11 +68,7 @@ pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
         .await
         .unwrap_or_else(|(_, refusal)| panic!("the account did not open: {refusal:?}"));
     let device_b = b.device_id();
-    // Nothing here rotates the Inbox's key, which both devices were paired with.
-    let keys: Vec<StreamKey> = b.held_stream_keys()[&INBOX_STREAM_BYTES]
-        .values()
-        .map(|key| StreamKey::from_bytes(*key))
-        .collect();
+    let keys = inbox_keys(&b);
     let mut pair = Two {
         a,
         b: Box::new(HeadReplica(b)),
@@ -155,9 +151,19 @@ pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
     baseline_ref
 }
 
+/// The keys of the Inbox `core` holds. Nothing in these crossings rotates them,
+/// and both devices were paired with them.
+pub(super) fn inbox_keys(core: &Core) -> Vec<StreamKey> {
+    core.held_stream_keys()[&INBOX_STREAM_BYTES]
+        .values()
+        .map(|key| StreamKey::from_bytes(*key))
+        .collect()
+}
+
 /// A relay that keeps [`KEPT_BYTES`] per channel and next to nothing in
 /// memory, with its registry and its store.
-async fn forgetful_relay() -> (SocketAddr, JoinHandle<()>, Metrics, Arc<dyn MetadataStore>) {
+pub(super) async fn forgetful_relay(
+) -> (SocketAddr, JoinHandle<()>, Metrics, Arc<dyn MetadataStore>) {
     let mut seen = None;
     let (addr, relay) = crate::spawn_relay_with(ServerConfig::default(), |s| {
         seen = Some((s.metrics.clone(), Arc::clone(&s.store)));
@@ -188,7 +194,7 @@ async fn forgetful_relay() -> (SocketAddr, JoinHandle<()>, Metrics, Arc<dyn Meta
 /// first and an edit follows it: a replay is in order from the cursor, so the
 /// compactor holding the edit holds the digest too. The digest itself is looked
 /// for, since any other op of the device's would say nothing about it.
-async fn nothing_left_behind(
+pub(super) async fn nothing_left_behind(
     pair: &mut Two,
     leaving: Side,
     device: [u8; 16],
@@ -255,7 +261,7 @@ fn is_stream_digest(op: &[u8]) -> bool {
 /// The outbox drains every [`BATCH`] tasks. A relay always keeps its newest
 /// frame, so all forty in one batch would evict nothing the returning side
 /// needs, and it would be caught up by replay.
-async fn work_and_publish(pair: &mut Two, inbox: EntityRef, addr: SocketAddr) {
+pub(super) async fn work_and_publish(pair: &mut Two, inbox: EntityRef, addr: SocketAddr) {
     let compactor = pair.compactor;
     let shared = pair.tasks[0];
     pair.side(compactor)
@@ -287,7 +293,7 @@ async fn work_and_publish(pair: &mut Two, inbox: EntityRef, addr: SocketAddr) {
 }
 
 /// Reopen the side that was away with the build it had.
-async fn come_back(
+pub(super) async fn come_back(
     mode: &Mode,
     side: Side,
     dir: &Path,
@@ -316,15 +322,15 @@ async fn come_back(
     }
 }
 
-struct Two {
-    a: Box<dyn Replica>,
-    b: Box<dyn Replica>,
+pub(super) struct Two {
+    pub(super) a: Box<dyn Replica>,
+    pub(super) b: Box<dyn Replica>,
     /// Every task the crossing has made.
-    tasks: Vec<EntityRef>,
+    pub(super) tasks: Vec<EntityRef>,
     /// The side that writes the snapshot.
-    compactor: Side,
+    pub(super) compactor: Side,
     /// The relay's registry.
-    metrics: Metrics,
+    pub(super) metrics: Metrics,
 }
 
 impl Two {
@@ -337,12 +343,12 @@ impl Two {
 
     /// How many times the relay has told a device its cursor predates what is
     /// kept.
-    fn gaps(&self) -> u64 {
+    pub(super) fn gaps(&self) -> u64 {
         self.metrics.get("sunrise_relay_cursor_gap_total")
     }
 
     /// Whether both hold every task, alike in every field.
-    async fn equal(&mut self) -> bool {
+    pub(super) async fn equal(&mut self) -> bool {
         for task in self.tasks.clone() {
             let a = self.a.task(task).await.as_ref().map(project);
             let b = self.b.task(task).await.as_ref().map(project);
@@ -354,7 +360,7 @@ impl Two {
     }
 
     /// Panic if either side logged an op as corruption.
-    async fn assert_nothing_corrupt(&mut self) {
+    pub(super) async fn assert_nothing_corrupt(&mut self) {
         let mut logged = self.a.take_events().await;
         logged.extend(self.b.take_events().await);
         logged.extend(take_head_events());
@@ -368,11 +374,11 @@ impl Two {
         );
     }
 
-    async fn drained(&mut self) -> bool {
+    pub(super) async fn drained(&mut self) -> bool {
         matches!(self.a.status().await, Ok((_, 0))) && matches!(self.b.status().await, Ok((_, 0)))
     }
 
-    async fn live(&mut self) -> bool {
+    pub(super) async fn live(&mut self) -> bool {
         let live =
             |s: &Result<(String, u32), String>| matches!(s, Ok((state, 0)) if state == "Live");
         live(&self.a.status().await) && live(&self.b.status().await)
@@ -394,7 +400,7 @@ impl Two {
     /// # Panics
     /// After [`TIMEOUT`], with [`Self::report`]: which side was at fault, and
     /// whether it was still moving, cannot be told from the wait alone.
-    async fn wait(&mut self, what: &str, mut done: impl AsyncFnMut(&mut Self) -> bool) {
+    pub(super) async fn wait(&mut self, what: &str, mut done: impl AsyncFnMut(&mut Self) -> bool) {
         let started = tokio::time::Instant::now();
         let mut seen: Vec<String> = Vec::new();
         let mut sample_at = started + SAMPLE;
@@ -454,7 +460,7 @@ impl Two {
 
     /// What both sides hold and say, for a wait that timed out. It drains the
     /// captured events, so it is for a run that is about to end.
-    async fn report(&mut self) -> String {
+    pub(super) async fn report(&mut self) -> String {
         let differ = self.differences().await;
         let mut logged = self.a.take_events().await;
         logged.extend(self.b.take_events().await);

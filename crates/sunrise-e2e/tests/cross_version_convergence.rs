@@ -35,7 +35,7 @@ use sunrise_e2e::cross_version::events::install_event_capture;
 use sunrise_e2e::cross_version::future::{FutureWrite, STAMP_LEAD_MS};
 use sunrise_e2e::cross_version::gaps::expected_gaps;
 use sunrise_e2e::cross_version::{
-    run_with_stamp_lead, snapshot_crossing, Mode, Report, Side, Step,
+    incomplete_pin_crossing, run_with_stamp_lead, snapshot_crossing, Mode, Report, Side, Step,
 };
 
 /// One run at a time in this binary: the `HEAD` cores share one captured log,
@@ -296,6 +296,16 @@ fn assert_snapshots_cross(mode: &Mode) {
     }
 }
 
+/// Run the leg in which a pin that lacks evicted ops is repaired.
+fn assert_an_incomplete_pin_is_repaired(mode: &Mode) {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(install_event_capture(), "another subscriber owns the log");
+    let baseline = runtime().block_on(incomplete_pin_crossing(mode));
+    assert_eq!(baseline.is_some(), matches!(mode, Mode::Baseline(_)));
+}
+
 fn assert_gaps_reproduce(mode: &Mode, baseline: Option<&str>) {
     for gap in expected_gaps(baseline) {
         let report = execute(mode, &(gap.reproduction)());
@@ -338,6 +348,20 @@ fn every_fixed_scenario_runs_clean_between_head_devices() {
 #[test]
 fn a_snapshot_and_a_compaction_cross_head_devices() {
     assert_snapshots_cross(&Mode::HeadOnly);
+}
+
+/// The control of the repair leg.
+#[test]
+fn an_incomplete_pin_is_repaired_between_head_devices() {
+    assert_an_incomplete_pin_is_repaired(&Mode::HeadOnly);
+}
+
+/// #1538: a `core-v0.2.0` compactor whose own record replaced the complete one
+/// catches up, once a device of this build has put back what that one lacks.
+#[test]
+#[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
+fn a_pin_the_baseline_left_incomplete_is_repaired() {
+    assert_an_incomplete_pin_is_repaired(&baseline_mode());
 }
 
 /// Every regression runs clean between the baseline and `HEAD`: the vault

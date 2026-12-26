@@ -580,6 +580,8 @@ the op log, so they reach back as far as the retention window and no further.
   repairing devices settle; and a property that devices writing, reading each
   other with gaps and pinning over each other unread, in any order, end with
   every task everywhere.
+- `crates/sunrise-e2e/src/cross_version/repair.rs`: the same between a
+  `core-v0.2.0` compactor and this build, over the real relay.
 - `crates/sunrise-bench/benches/compaction.rs`: the op log at 10k and 100k
   tasks before and after a fold, the snapshot record that replaces it, and
   what both cost; and a report of the version rows an entity keeps against
