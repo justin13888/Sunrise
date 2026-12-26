@@ -73,6 +73,33 @@ async fn a_file_goes_in_and_comes_out_whole() {
     assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
 }
 
+/// Open pressed twice: both saves are of the whole file, and neither takes the
+/// other's away.
+#[tokio::test]
+async fn two_saves_to_one_path_do_not_share_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(&dir.path().join("vault")).await;
+    let task = a_task(&core).await;
+    let bytes: Vec<u8> = (0..900_000u32).map(|i| (i % 251) as u8).collect();
+    let from = dir.path().join("form.pdf");
+    std::fs::write(&from, &bytes).unwrap();
+    let mime = "application/pdf".to_owned();
+    let att = attach_path(&core, task, &from, None, mime, AttachPreview::default())
+        .await
+        .unwrap();
+
+    let to = dir.path().join("out");
+    std::fs::create_dir(&to).unwrap();
+    let path = to.join("copy.pdf");
+    let (one, two) = tokio::join!(
+        save_to_path(&core, att.id, &path),
+        save_to_path(&core, att.id, &path)
+    );
+    assert_eq!((one.unwrap(), two.unwrap()), (900_000, 900_000));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
+}
+
 #[tokio::test]
 async fn what_is_not_a_readable_file_is_refused() {
     let dir = tempfile::tempdir().unwrap();

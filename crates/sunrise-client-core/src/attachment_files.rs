@@ -8,6 +8,7 @@
 //! off it.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sunrise_core::{AttachError, AttachPreview, Core, NewAttachment};
 use sunrise_domain::Attachment;
@@ -56,7 +57,8 @@ pub async fn attach_path(
 ///
 /// The bytes go to a file beside it that takes its name once every one of them
 /// has been checked, so `path` never holds part of an attachment, and what was
-/// there before stays when this fails.
+/// there before stays when this fails. Every call has a file of its own, so
+/// two saves to one `path` at once each write the whole attachment.
 ///
 /// # Errors
 /// [`Core::write_attachment_to`]'s, with [`AttachError::File`] for `path`.
@@ -78,6 +80,7 @@ struct Partial {
 
 impl Partial {
     fn beside(path: &Path) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         // Shortened, since the name it is for may already be as long as the
         // filesystem allows.
         let name: String = path
@@ -88,7 +91,11 @@ impl Partial {
             .take(40)
             .collect();
         Self {
-            path: path.with_file_name(format!(".{name}.partial")),
+            path: path.with_file_name(format!(
+                ".{name}.{}-{}.partial",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            )),
             kept: false,
         }
     }
