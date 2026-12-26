@@ -140,7 +140,9 @@ pub(crate) use self::revocation::{adopt_sponsor_read_bounds, read_bounds_for_pai
 pub use self::search::SearchReindex;
 pub use self::share_grant::{EndedShare, ShareEnd, StreamShare};
 pub(crate) use self::shared_replica::ReplicaApply;
-pub use self::snapshot::{SnapshotApplied, StreamRecord, SNAPSHOT_FORMAT_V};
+pub(crate) use self::snapshot::covers;
+pub(crate) use self::snapshot::RevisedBy;
+pub use self::snapshot::{SnapshotApplied, SnapshotRefusal, StreamRecord, SNAPSHOT_FORMAT_V};
 
 /// Vault-meta op-log stream id: 16 zero bytes.
 ///
@@ -193,12 +195,29 @@ pub enum EngineError {
     /// it.
     #[error("a newer version of Sunrise wrote this stream's snapshot ({0})")]
     NewerBuild(&'static str),
+    /// A stream snapshot record was refused, and nothing it states was
+    /// applied. `kind` says whether it can ever apply here; `why` is for a
+    /// person.
+    #[error("invalid: snapshot: {why}")]
+    SnapshotRefused {
+        /// Which check failed.
+        kind: SnapshotRefusal,
+        /// The check in words.
+        why: String,
+    },
     /// A remote op envelope was malformed, failed verification, or failed to
     /// decrypt (bad magic / signature / AEAD / non-canonical inner CBOR).
     ///
     /// Maps to [`sunrise_error::ErrorCode::SyncOpInvalid`] at the public API.
     #[error("remote op invalid: {0}")]
     RemoteOpInvalid(String),
+    /// This vault holds keys at a remote op's `(stream, epoch)`, and none opens
+    /// it. Two devices can have minted one epoch, so the key that does may
+    /// still arrive; an op of an epoch no key is held at waits for it instead.
+    ///
+    /// Maps to [`sunrise_error::ErrorCode::SyncOpInvalid`] at the public API.
+    #[error("remote op invalid: no key at this (stream, epoch) opens the envelope")]
+    RemoteOpWrongKey,
     /// A remote op envelope names a `device_id` that is not present in the
     /// local `devices` table.
     ///

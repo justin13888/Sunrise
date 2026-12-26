@@ -160,7 +160,7 @@ fn wrong_stream_key_rejected() {
 
     assert!(matches!(
         eb.apply_remote(&mut dbb, &env),
-        Err(EngineError::RemoteOpInvalid(_))
+        Err(EngineError::RemoteOpWrongKey)
     ));
     assert_eq!(op_count(&dbb), 0);
 }

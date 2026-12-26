@@ -3,7 +3,7 @@
 //! read back (#774).
 
 use super::*;
-use crate::transport::{IdentityChainPinned, KeyBundlePinned, ReinstateOutcome};
+use crate::transport::{IdentityChainPinned, KeyBundlePinned, ReinstateOutcome, SnapshotPinned};
 use base64::Engine as _;
 
 fn key_bundle_pin() -> String {
@@ -219,6 +219,7 @@ async fn a_snapshot_pin_is_read_absent_and_pinned() {
         relay::Canned::json(200, &pin),
         relay::Canned::empty(404),
         relay::Canned::json(200, &pin),
+        relay::Canned::json(409, r#"{"code":"SNAPSHOT_SUPERSEDED"}"#),
     ])
     .await;
     let mut t = dial(&relay);
@@ -231,8 +232,12 @@ async fn a_snapshot_pin_is_read_absent_and_pinned() {
     assert_eq!(read.blob_id, [0x0f; 16]);
     assert_eq!(read.size_bytes, 42);
     assert_eq!(t.snapshot_latest(&stream).await.expect("no pin"), None);
-    let pinned = t.snapshot_pin(&stream, &[0x0f; 16]).await.expect("pinned");
-    assert_eq!(pinned.size_bytes, 42);
+    let pinned = t.snapshot_pin(&stream, &[0x0f; 16], None).await;
+    assert_eq!(pinned.expect("pinned"), SnapshotPinned::Pinned);
+    let raced = t
+        .snapshot_pin(&stream, &[0x0f; 16], Some(&[0x01; 16]))
+        .await;
+    assert_eq!(raced.expect("told"), SnapshotPinned::Superseded);
 
     let seen = relay.seen();
     assert_eq!(
@@ -240,8 +245,14 @@ async fn a_snapshot_pin_is_read_absent_and_pinned() {
         format!("/api/v1/snapshots/{}", "5a".repeat(16))
     );
     assert_json_binding(&seen[0]);
-    assert_eq!(seen[2].method, "PUT");
-    assert_json_binding(&seen[2]);
+    for (put, replaces) in [(2, "none"), (3, "blb_01010101010101010101010101010101")] {
+        assert_eq!(seen[put].method, "PUT");
+        assert_eq!(
+            seen[put].path,
+            format!("/api/v1/snapshots/{}?replaces={replaces}", "5a".repeat(16)),
+        );
+        assert_json_binding(&seen[put]);
+    }
 }
 
 /// A shared Stream's pin and blob are read through the viewer grant: each

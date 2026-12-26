@@ -125,6 +125,8 @@ struct ChannelTransport {
     /// address: a relay whose pin and blob disagree. `None` derives it
     /// from `pinned`, as an honest relay's does.
     pinned_blob_id: Option<[u8; 16]>,
+    /// How many blobs were fetched.
+    blob_fetches: usize,
     /// The fake relay this transport answers account calls for, if it is the
     /// client end of a `harness` connection.
     relay: Option<SharedServer>,
@@ -160,6 +162,7 @@ impl Transport for ChannelTransport {
         if !self.serves_snapshots {
             return Err(TransportError::Unsupported);
         }
+        self.blob_fetches += 1;
         Ok(self.pinned.clone())
     }
     async fn send_frame(&mut self, frame: Vec<u8>) -> Result<(), TransportError> {
@@ -193,6 +196,7 @@ fn duplex() -> (ChannelTransport, ChannelTransport) {
             serves_snapshots: false,
             pinned: None,
             pinned_blob_id: None,
+            blob_fetches: 0,
             relay: None,
         },
         ChannelTransport {
@@ -202,6 +206,7 @@ fn duplex() -> (ChannelTransport, ChannelTransport) {
             serves_snapshots: false,
             pinned: None,
             pinned_blob_id: None,
+            blob_fetches: 0,
             relay: None,
         },
     )

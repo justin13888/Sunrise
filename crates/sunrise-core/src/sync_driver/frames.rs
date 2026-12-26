@@ -72,8 +72,19 @@ pub(super) fn encode_hello(h: &Hello) -> Result<Vec<u8>, ()> {
 /// Identical in shape to the one the handshake sends, and safe to repeat: the
 /// relay replaces the session's stream set with the one named here, and
 /// replays only what the cursors do not already cover.
-pub(crate) fn encode_subscribe_all(core: &Core) -> Result<Vec<u8>, ()> {
-    SubscribeSet::of(core, &HashSet::new())?.encode_recorded(core)
+///
+/// `subscribed` becomes the set it names. A stream the vault no longer lists,
+/// such as an empty one deleted since, leaves both at once: the relay will say
+/// nothing more of it, so a session still waiting for its `CaughtUp` would wait
+/// for good.
+pub(crate) fn encode_subscribe_all(
+    core: &Core,
+    subscribed: &mut HashSet<[u8; 16]>,
+) -> Result<Vec<u8>, ()> {
+    let set = SubscribeSet::of(core, &HashSet::new())?;
+    let frame = set.encode_recorded(core)?;
+    *subscribed = set.own.iter().map(|e| e.stream_id).collect();
+    Ok(frame)
 }
 
 /// A `Subscribe` for the whole of `subscribed`: every stream the vault knows,
