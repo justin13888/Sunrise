@@ -10,7 +10,7 @@
 //! The path of a scheduled notification is `sources` (what there is to
 //! notify about, and when it is due), `plan` (its snooze, the focus sessions
 //! and quiet hours, then the earliest kept), [`reconcile`] (against what the
-//! OS holds). The on-event kinds are `alerts`. [`press`] is the way back: a
+//! OS holds). The on-event kinds are `alerts`. [`press()`] is the way back: a
 //! button, checked against the same sources, so one on a notification that no
 //! longer stands does nothing.
 //!
