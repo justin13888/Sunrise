@@ -361,6 +361,7 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     removals::a_removal_waits_for_every_device_in_use(store).await;
     removals::an_unsigned_removal_waits_longer(store).await;
     removals::a_restore_wins_until_the_bytes_go(store).await;
+    removals::a_removal_the_restore_undid_starts_over(store).await;
     removals::a_collected_blob_is_removed_again_like_any_other(store).await;
     removals::a_pinned_blob_is_never_collected(store).await;
     erasure_is_whole_and_touches_no_other_account(store).await;

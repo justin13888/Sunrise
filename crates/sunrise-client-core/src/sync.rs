@@ -243,6 +243,10 @@ impl Transport for KickableTransport {
         self.inner.blob_restore(blob_id).await
     }
 
+    async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        self.inner.blob_restores_told(as_of_ms).await
+    }
+
     /// Unwrapped: a kick ends the session, and the transfers with it.
     fn blob_channel(&self, bearer: Option<&str>) -> Option<BoxTransport> {
         self.inner.blob_channel(bearer)

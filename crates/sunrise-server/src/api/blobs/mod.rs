@@ -494,7 +494,7 @@ async fn commit(
     let account_id = &caller.principal.account.account_id;
     if !state
         .store
-        .admit_blob(account_id, &blob, claimed_since_ms)
+        .admit_blob(account_id, &blob, now_ms, claimed_since_ms)
         .await?
     {
         return Err(ApiError::unavailable(

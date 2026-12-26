@@ -99,4 +99,8 @@ impl Transport for ToxicChannel {
     async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.link()?.blob_restore(blob_id).await
     }
+
+    async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        self.link()?.blob_restores_told(as_of_ms).await
+    }
 }

@@ -131,7 +131,8 @@ const SUMMARY: &str = "SELECT a.account_id, a.created_at_ms, a.delete_requested_
         (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND d.revoked = 0),
         (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND d.revoked = 1),
         (SELECT COUNT(*) FROM blob_tombstones t
-          WHERE t.account_id = a.account_id AND t.collected_at_ms IS NULL)
+          WHERE t.account_id = a.account_id AND t.collected_at_ms IS NULL
+            AND t.tombstoned_at_ms < 9223372036854775807)
    FROM accounts a";
 
 fn row_to_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<AccountSummary> {
@@ -343,7 +344,8 @@ impl Store {
                 (SELECT COUNT(*) FROM devices WHERE revoked = 0),
                 (SELECT COUNT(*) FROM devices WHERE revoked = 1),
                 (SELECT COUNT(*) FROM push_tokens),
-                (SELECT COUNT(*) FROM blob_tombstones WHERE collected_at_ms IS NULL),
+                (SELECT COUNT(*) FROM blob_tombstones
+                  WHERE collected_at_ms IS NULL AND tombstoned_at_ms < 9223372036854775807),
                 (SELECT COALESCE(SUM(size_bytes), 0) FROM committed_blobs),
                 (SELECT finished_at_ms FROM last_backup),
                 (SELECT duration_ms FROM last_backup)",

@@ -8,9 +8,11 @@
 //!    passed already.
 //! 2. **Confirmed** (`confirmed_at_ms`): the period is over, and a device that
 //!    is up to date said again that the blob is removed, once every other
-//!    device in use had been heard from since the period ended. Whatever one
-//!    of them restored while it was away has arrived by then, so it would have
-//!    been called off.
+//!    device in use had said, since the period ended, that this relay knows of
+//!    all it restored. Whatever one of them restored while it was away would
+//!    have called the removal off by then. Being connected is not enough: a
+//!    session can end after the relay has heard from the device and before it
+//!    has heard of the restore.
 //! 3. **Collecting** (`collecting_at_ms`): one maintenance pass has taken the
 //!    row and is deleting the bytes. Neither a restore nor an upload may take
 //!    it from there.
@@ -18,23 +20,34 @@
 //!    which is how a restore that comes later learns that the file was here
 //!    and is erased, rather than never uploaded.
 //!
-//! A restore deletes a row in either of the first two, and an upload of the
-//! same bytes in any but the third.
+//! A restore takes a row out of either of the first two, and an upload of the
+//! same bytes out of any but the third. The row stays and says when
+//! (`restored_at_ms`), for as long as the period: another device may be saying
+//! at this moment that the blob is removed, by an op the restore undid and it
+//! has not heard so. No removal is counted from before the last restore, so one
+//! that is really over again has a whole period, and one that is not is called
+//! off long before that.
 //!
 //! A device may still hold a collected blob, restore it and delete it again.
 //! That is another removal, of copies this relay never sees go, so the row
 //! passes through the first two states again before its answer says that they
 //! may.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 
 use super::{unsigned, Store, StoreError};
 
-/// SQLite migration 0012, and therefore frozen: the states after the mark.
+/// SQLite migration 0012, and therefore frozen: the states after the mark, the
+/// last time the blob was restored, and how far each device has told of its
+/// restores ([`Store::restores_told`]).
+///
+/// A restore keeps a row of its own, with [`NOT_MARKED`] for its mark.
 pub(super) const SCHEMA: &str = r"
 ALTER TABLE blob_tombstones ADD COLUMN confirmed_at_ms INTEGER;
 ALTER TABLE blob_tombstones ADD COLUMN collecting_at_ms INTEGER;
-ALTER TABLE blob_tombstones ADD COLUMN collected_at_ms INTEGER;";
+ALTER TABLE blob_tombstones ADD COLUMN collected_at_ms INTEGER;
+ALTER TABLE blob_tombstones ADD COLUMN restored_at_ms INTEGER;
+ALTER TABLE devices ADD COLUMN restores_told_at_ms INTEGER;";
 
 /// What a device says of a blob it holds to be removed, as
 /// `DELETE /blobs/{blob_id}` carries it.
@@ -138,6 +151,10 @@ fn signed(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
 
+/// The mark of a blob that is not removed: one restored, or uploaded again. It
+/// is later than any other, so the next mark replaces it.
+pub(super) const NOT_MARKED: i64 = i64::MAX;
+
 /// SQL for "no stream's snapshot pin and no key bundle pin names the blob of
 /// tombstone `t`". A pinned blob is not an attachment, and only a newer pin
 /// releases it. The same text in both dialects.
@@ -158,8 +175,11 @@ impl Store {
     /// The removal is confirmed once the period is over and no other device in
     /// use is outstanding. A device is **in use** when it is unrevoked and has
     /// declared a cursor within `device_wait_ms`, so a lost phone does not hold
-    /// a blob for ever. It is **outstanding** until it has acknowledged
-    /// the removing op and has declared a cursor since the period ended.
+    /// a blob for ever. It is **outstanding** until it has acknowledged the
+    /// removing op and has said that this relay knows of everything it had
+    /// restored at some moment since the period ended
+    /// ([`Store::restores_told`]). A device that never says so, because it is
+    /// older or was cut off, holds the blob for as long as it is in use.
     pub fn mark_blob_removed(
         &self,
         account_id: &str,
@@ -173,12 +193,12 @@ impl Store {
                  (account_id, blob_key, stream_id, origin_device, seq, deleted_by, tombstoned_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (account_id, blob_key) DO UPDATE
-                SET tombstoned_at_ms = CASE
+                SET tombstoned_at_ms = MAX(COALESCE(t.restored_at_ms, 0), CASE
                         WHEN t.stream_id = excluded.stream_id
                          AND t.origin_device = excluded.origin_device
                          AND t.seq = excluded.seq
                         THEN MIN(t.tombstoned_at_ms, excluded.tombstoned_at_ms)
-                        ELSE excluded.tombstoned_at_ms END,
+                        ELSE excluded.tombstoned_at_ms END),
                     confirmed_at_ms = CASE
                         WHEN t.stream_id = excluded.stream_id
                          AND t.origin_device = excluded.origin_device
@@ -235,9 +255,7 @@ impl Store {
                                         WHERE c.device_id = d.device_id
                                           AND c.reported_at_ms >= ?5)
                            AND NOT (
-                               EXISTS (SELECT 1 FROM device_cursors c
-                                        WHERE c.device_id = d.device_id
-                                          AND c.reported_at_ms >= ?6)
+                               COALESCE(d.restores_told_at_ms, 0) >= ?6
                                AND EXISTS (SELECT 1 FROM device_cursors c
                                             WHERE c.device_id = d.device_id
                                               AND c.stream_id = t.stream_id
@@ -260,46 +278,113 @@ impl Store {
     /// Call a blob's removal off, returning whether it is too late: the bytes
     /// are gone or going.
     ///
-    /// The row of a collected blob stays, unconfirmed and with no start, so
-    /// that whatever removes the blob next has a period of its own.
-    pub fn restore_blob(&self, account_id: &str, blob_key: &[u8; 16]) -> Result<bool, StoreError> {
+    /// The row stays, unconfirmed and with no start, and says when: whatever
+    /// removes the blob next has a period of its own, from now at the earliest.
+    /// Rows from more than `grace_ms` ago no longer change that and go.
+    pub fn restore_blob(
+        &self,
+        account_id: &str,
+        blob_key: &[u8; 16],
+        now_ms: u64,
+        grace_ms: u64,
+    ) -> Result<bool, StoreError> {
         let mut conn = self.tx("store.restore_blob");
         let tx = conn.transaction()?;
         tx.execute(
-            "DELETE FROM blob_tombstones
-              WHERE account_id = ?1 AND blob_key = ?2
-                AND collecting_at_ms IS NULL AND collected_at_ms IS NULL",
-            params![account_id, &blob_key[..]],
+            "INSERT INTO blob_tombstones AS t
+                 (account_id, blob_key, stream_id, origin_device, seq, tombstoned_at_ms,
+                  restored_at_ms)
+             VALUES (?1, ?2, ?3, ?3, 0, ?4, ?5)
+             ON CONFLICT (account_id, blob_key) DO UPDATE
+                SET confirmed_at_ms = NULL,
+                    tombstoned_at_ms = excluded.tombstoned_at_ms,
+                    restored_at_ms = excluded.restored_at_ms
+              WHERE t.collecting_at_ms IS NULL",
+            params![
+                account_id,
+                &blob_key[..],
+                &[0u8; 16][..],
+                NOT_MARKED,
+                signed(now_ms),
+            ],
         )?;
         tx.execute(
-            "UPDATE blob_tombstones SET confirmed_at_ms = NULL, tombstoned_at_ms = ?3
-              WHERE account_id = ?1 AND blob_key = ?2 AND collecting_at_ms IS NULL",
-            params![account_id, &blob_key[..], i64::MAX],
+            "DELETE FROM blob_tombstones
+              WHERE account_id = ?1 AND tombstoned_at_ms = ?2 AND restored_at_ms < ?3
+                AND collecting_at_ms IS NULL AND collected_at_ms IS NULL",
+            params![
+                account_id,
+                NOT_MARKED,
+                signed(now_ms.saturating_sub(grace_ms)),
+            ],
         )?;
-        let erased = tombstoned(&tx, account_id, blob_key)?;
+        let erased = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM blob_tombstones
+              WHERE account_id = ?1 AND blob_key = ?2
+                AND (collecting_at_ms IS NOT NULL OR collected_at_ms IS NOT NULL))",
+            params![account_id, &blob_key[..]],
+            |r| r.get(0),
+        )?;
         tx.commit()?;
         Ok(erased)
+    }
+
+    /// Record that this relay knows of everything `device_id` had restored by
+    /// `as_of_ms`, on the relay's clock: the ops, and the blobs they brought
+    /// back. Only ever moves forward.
+    pub fn restores_told(&self, device_id: &str, as_of_ms: u64) -> Result<(), StoreError> {
+        self.tx("store.restores_told").execute(
+            "UPDATE devices SET restores_told_at_ms = MAX(COALESCE(restores_told_at_ms, 0), ?2)
+              WHERE device_id = ?1",
+            params![device_id, signed(as_of_ms)],
+        )?;
+        Ok(())
     }
 
     /// Forget every removal of a blob whose bytes are being committed again,
     /// returning whether they may be: `false` while a pass that took it at or
     /// after `claimed_since_ms` is still deleting the old ones.
+    ///
+    /// A blob that was collected or restored keeps its row, for the reason
+    /// [`Store::restore_blob`]'s does.
     pub fn admit_blob(
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
         claimed_since_ms: u64,
     ) -> Result<bool, StoreError> {
         let mut conn = self.tx("store.admit_blob");
         let tx = conn.transaction()?;
         tx.execute(
             "DELETE FROM blob_tombstones
-              WHERE account_id = ?1 AND blob_key = ?2
-                AND (collected_at_ms IS NOT NULL OR collecting_at_ms IS NULL
-                     OR collecting_at_ms < ?3)",
-            params![account_id, &blob_key[..], signed(claimed_since_ms)],
+              WHERE account_id = ?1 AND blob_key = ?2 AND restored_at_ms IS NULL
+                AND collecting_at_ms IS NULL AND collected_at_ms IS NULL",
+            params![account_id, &blob_key[..]],
         )?;
-        let busy = tombstoned(&tx, account_id, blob_key)?;
+        tx.execute(
+            "UPDATE blob_tombstones
+                SET restored_at_ms = CASE
+                        WHEN collected_at_ms IS NULL AND collecting_at_ms IS NULL
+                        THEN restored_at_ms ELSE ?4 END,
+                    tombstoned_at_ms = ?5, confirmed_at_ms = NULL,
+                    collecting_at_ms = NULL, collected_at_ms = NULL
+              WHERE account_id = ?1 AND blob_key = ?2
+                AND (collecting_at_ms IS NULL OR collecting_at_ms < ?3)",
+            params![
+                account_id,
+                &blob_key[..],
+                signed(claimed_since_ms),
+                signed(now_ms),
+                NOT_MARKED,
+            ],
+        )?;
+        let busy: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM blob_tombstones
+              WHERE account_id = ?1 AND blob_key = ?2 AND collecting_at_ms IS NOT NULL)",
+            params![account_id, &blob_key[..]],
+            |r| r.get(0),
+        )?;
         tx.commit()?;
         Ok(!busy)
     }
@@ -374,19 +459,4 @@ impl Store {
         )?;
         Ok(())
     }
-}
-
-fn tombstoned(
-    conn: &rusqlite::Connection,
-    account_id: &str,
-    blob_key: &[u8; 16],
-) -> rusqlite::Result<bool> {
-    Ok(conn
-        .query_row(
-            "SELECT 1 FROM blob_tombstones WHERE account_id = ?1 AND blob_key = ?2",
-            params![account_id, &blob_key[..]],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
 }

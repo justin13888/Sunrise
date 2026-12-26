@@ -392,7 +392,9 @@ pub(super) async fn stamp(client: &Client, v: i32) {
 const TOMBSTONE_STATES: &str = r"
 ALTER TABLE blob_tombstones ADD COLUMN confirmed_at_ms BIGINT;
 ALTER TABLE blob_tombstones ADD COLUMN collecting_at_ms BIGINT;
-ALTER TABLE blob_tombstones ADD COLUMN collected_at_ms BIGINT;";
+ALTER TABLE blob_tombstones ADD COLUMN collected_at_ms BIGINT;
+ALTER TABLE blob_tombstones ADD COLUMN restored_at_ms BIGINT;
+ALTER TABLE devices ADD COLUMN restores_told_at_ms BIGINT;";
 
 /// The SQLite history this baseline matches. A new SQLite migration fails
 /// [`tests::a_new_sqlite_migration_has_a_postgres_counterpart`] until this

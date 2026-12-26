@@ -358,9 +358,30 @@ async fn a_deleted_account_is_erased_completely_after_the_grace_period() {
     }
 }
 
+/// `POST /api/v1/blobs/told` as a signed device, and the relay's time.
+async fn tell(
+    h: &Harness,
+    device: &(String, ed25519_dalek::SigningKey),
+    as_of_ms: Option<u64>,
+) -> u64 {
+    let res = send_signed_with(
+        &h.client,
+        "POST",
+        "/api/v1/blobs/told",
+        &device.0,
+        &device.1,
+        Some(&serde_json::json!({ "as_of_ms": as_of_ms })),
+        &[],
+    )
+    .await;
+    res.assert_status(StatusCode::OK);
+    res.json()["now_ms"].as_u64().unwrap()
+}
+
 /// **GC, one condition at a time**, on the injected clock: a removed blob is
 /// kept and readable for its 30 days, and after them until a device asks again
-/// with every other one heard from since. An hour later it goes, and what is
+/// with every other one having said since that it told of all it restored. An
+/// hour later it goes, and what is
 /// asked of it from then on is answered as gone.
 #[tokio::test]
 async fn a_removed_blob_waits_for_its_period_and_its_quorum() {
@@ -406,6 +427,19 @@ async fn a_removed_blob_waits_for_its_period_and_its_quorum() {
     assert_eq!(h.fetch(&blob).await, StatusCode::OK);
 
     declare(&h, &peer, 5).await;
+    ask().await;
+    h.at(end + 2 * DAY_MS + HOUR_MS);
+    assert_eq!(
+        h.pass().await.blobs_collected,
+        0,
+        "it was cut off before it could say so"
+    );
+    h.at(end + 2 * DAY_MS);
+    let now_ms = tell(&h, &peer, None).await;
+    ask().await;
+    assert_eq!(now_ms, end + 2 * DAY_MS);
+    // A time ahead of the relay's own is one it never gave out.
+    tell(&h, &peer, Some(now_ms + DAY_MS)).await;
     ask().await;
     assert_eq!(h.pass().await.blobs_collected, 0, "a restore may be coming");
     h.at(end + 2 * DAY_MS + HOUR_MS);

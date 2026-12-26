@@ -428,6 +428,11 @@ impl<T: Transport> Transport for Toxic<T> {
         self.inner.blob_restore(blob_id).await
     }
 
+    async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        self.refuse_if_partitioned()?;
+        self.inner.blob_restores_told(as_of_ms).await
+    }
+
     /// Partitioned with this one, and otherwise clean: the frame faults are
     /// drawn per frame, and a blob channel carries none.
     fn blob_channel(&self, bearer: Option<&str>) -> Option<Box<dyn Transport>> {

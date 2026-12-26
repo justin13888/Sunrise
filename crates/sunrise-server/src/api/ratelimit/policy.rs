@@ -118,6 +118,7 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
             "POST",
             "/api/v1/blobs/init"
             | "/api/v1/blobs/finalize"
+            | "/api/v1/blobs/told"
             | "/api/v1/blobs/{blob_id}/restore",
         )
         | ("PUT", "/api/v1/blobs/{upload_id}/{chunk_idx}")

@@ -625,3 +625,27 @@ async fn an_upload_the_relay_named_nothing_is_a_protocol_error() {
         "{err}"
     );
 }
+
+/// Two requests: one that asks for the relay's time and says nothing, and one
+/// that names it. A relay with no such route has heard neither.
+#[tokio::test]
+async fn a_device_says_it_has_told_of_its_restores() {
+    let relay = relay::start(vec![
+        relay::Canned::json(200, r#"{"now_ms":77}"#),
+        relay::Canned::json(200, r#"{"now_ms":78}"#),
+        relay::Canned::empty(404),
+    ])
+    .await;
+    let mut t = dial(&relay);
+    assert_eq!(t.blob_restores_told(None).await.expect("the time"), 77);
+    assert_eq!(t.blob_restores_told(Some(77)).await.expect("said"), 78);
+    t.blob_restores_told(Some(78))
+        .await
+        .expect_err("no such route");
+    let body = |n: usize| -> serde_json::Value {
+        serde_json::from_slice(&relay.seen()[n].body).expect("JSON")
+    };
+    assert_eq!(relay.seen()[1].path, "/api/v1/blobs/told");
+    assert_eq!(body(0)["as_of_ms"], serde_json::Value::Null);
+    assert_eq!(body(1), serde_json::json!({ "as_of_ms": 77 }));
+}

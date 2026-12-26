@@ -7,7 +7,7 @@
 use tokio_postgres::Transaction;
 
 use super::{key16, signed, unavailable, unsigned, PgStore};
-use crate::store::tombstones::{Row, NOT_PINNED};
+use crate::store::tombstones::{Row, NOT_MARKED, NOT_PINNED};
 use crate::store::tx::op;
 use crate::store::{BlobRemoval, BlobRemovals, MetadataError, NewTombstone, RemovalTerms};
 
@@ -26,12 +26,12 @@ impl PgStore {
                  (account_id, blob_key, stream_id, origin_device, seq, deleted_by, tombstoned_at_ms)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (account_id, blob_key) DO UPDATE
-                SET tombstoned_at_ms = CASE
+                SET tombstoned_at_ms = GREATEST(COALESCE(t.restored_at_ms, 0), CASE
                         WHEN t.stream_id = EXCLUDED.stream_id
                          AND t.origin_device = EXCLUDED.origin_device
                          AND t.seq = EXCLUDED.seq
                         THEN LEAST(t.tombstoned_at_ms, EXCLUDED.tombstoned_at_ms)
-                        ELSE EXCLUDED.tombstoned_at_ms END,
+                        ELSE EXCLUDED.tombstoned_at_ms END),
                     confirmed_at_ms = CASE
                         WHEN t.stream_id = EXCLUDED.stream_id
                          AND t.origin_device = EXCLUDED.origin_device
@@ -91,9 +91,7 @@ impl PgStore {
                                         WHERE c.device_id = d.device_id
                                           AND c.reported_at_ms >= $5)
                            AND NOT (
-                               EXISTS (SELECT 1 FROM device_cursors c
-                                        WHERE c.device_id = d.device_id
-                                          AND c.reported_at_ms >= $6)
+                               COALESCE(d.restores_told_at_ms, 0) >= $6
                                AND EXISTS (SELECT 1 FROM device_cursors c
                                             WHERE c.device_id = d.device_id
                                               AND c.stream_id = t.stream_id
@@ -119,34 +117,81 @@ impl PgStore {
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
+        grace_ms: u64,
     ) -> Result<bool, MetadataError> {
         let _op = op("store.restore_blob");
         let mut c = self.client().await?;
         let tx = c.transaction().await.map_err(unavailable)?;
         tx.execute(
-            "DELETE FROM blob_tombstones
-              WHERE account_id = $1 AND blob_key = $2
-                AND collecting_at_ms IS NULL AND collected_at_ms IS NULL",
-            &[&account_id, &&blob_key[..]],
+            "INSERT INTO blob_tombstones AS t
+                 (account_id, blob_key, stream_id, origin_device, seq, tombstoned_at_ms,
+                  restored_at_ms)
+             VALUES ($1, $2, $3, $3, 0, $4, $5)
+             ON CONFLICT (account_id, blob_key) DO UPDATE
+                SET confirmed_at_ms = NULL,
+                    tombstoned_at_ms = EXCLUDED.tombstoned_at_ms,
+                    restored_at_ms = EXCLUDED.restored_at_ms
+              WHERE t.collecting_at_ms IS NULL",
+            &[
+                &account_id,
+                &&blob_key[..],
+                &&[0u8; 16][..],
+                &NOT_MARKED,
+                &signed(now_ms),
+            ],
         )
         .await
         .map_err(unavailable)?;
         tx.execute(
-            "UPDATE blob_tombstones SET confirmed_at_ms = NULL, tombstoned_at_ms = $3
-              WHERE account_id = $1 AND blob_key = $2 AND collecting_at_ms IS NULL",
-            &[&account_id, &&blob_key[..], &i64::MAX],
+            "DELETE FROM blob_tombstones
+              WHERE account_id = $1 AND tombstoned_at_ms = $2 AND restored_at_ms < $3
+                AND collecting_at_ms IS NULL AND collected_at_ms IS NULL",
+            &[
+                &account_id,
+                &NOT_MARKED,
+                &signed(now_ms.saturating_sub(grace_ms)),
+            ],
         )
         .await
         .map_err(unavailable)?;
-        let erased = tombstoned(&tx, account_id, blob_key).await?;
+        let erased = exists(
+            &tx,
+            "SELECT EXISTS (SELECT 1 FROM blob_tombstones
+              WHERE account_id = $1 AND blob_key = $2
+                AND (collecting_at_ms IS NOT NULL OR collected_at_ms IS NOT NULL))",
+            account_id,
+            blob_key,
+        )
+        .await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(erased)
+    }
+
+    pub(super) async fn restores_told(
+        &self,
+        device_id: &str,
+        as_of_ms: u64,
+    ) -> Result<(), MetadataError> {
+        let _op = op("store.restores_told");
+        self.client()
+            .await?
+            .execute(
+                "UPDATE devices
+                    SET restores_told_at_ms = GREATEST(COALESCE(restores_told_at_ms, 0), $2)
+                  WHERE device_id = $1",
+                &[&device_id, &signed(as_of_ms)],
+            )
+            .await
+            .map_err(unavailable)?;
+        Ok(())
     }
 
     pub(super) async fn admit_blob(
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
         claimed_since_ms: u64,
     ) -> Result<bool, MetadataError> {
         let _op = op("store.admit_blob");
@@ -154,14 +199,39 @@ impl PgStore {
         let tx = c.transaction().await.map_err(unavailable)?;
         tx.execute(
             "DELETE FROM blob_tombstones
-              WHERE account_id = $1 AND blob_key = $2
-                AND (collected_at_ms IS NOT NULL OR collecting_at_ms IS NULL
-                     OR collecting_at_ms < $3)",
-            &[&account_id, &&blob_key[..], &signed(claimed_since_ms)],
+              WHERE account_id = $1 AND blob_key = $2 AND restored_at_ms IS NULL
+                AND collecting_at_ms IS NULL AND collected_at_ms IS NULL",
+            &[&account_id, &&blob_key[..]],
         )
         .await
         .map_err(unavailable)?;
-        let busy = tombstoned(&tx, account_id, blob_key).await?;
+        tx.execute(
+            "UPDATE blob_tombstones
+                SET restored_at_ms = CASE
+                        WHEN collected_at_ms IS NULL AND collecting_at_ms IS NULL
+                        THEN restored_at_ms ELSE $4 END,
+                    tombstoned_at_ms = $5, confirmed_at_ms = NULL,
+                    collecting_at_ms = NULL, collected_at_ms = NULL
+              WHERE account_id = $1 AND blob_key = $2
+                AND (collecting_at_ms IS NULL OR collecting_at_ms < $3)",
+            &[
+                &account_id,
+                &&blob_key[..],
+                &signed(claimed_since_ms),
+                &signed(now_ms),
+                &NOT_MARKED,
+            ],
+        )
+        .await
+        .map_err(unavailable)?;
+        let busy = exists(
+            &tx,
+            "SELECT EXISTS (SELECT 1 FROM blob_tombstones
+              WHERE account_id = $1 AND blob_key = $2 AND collecting_at_ms IS NOT NULL)",
+            account_id,
+            blob_key,
+        )
+        .await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(!busy)
     }
@@ -245,19 +315,18 @@ impl PgStore {
     }
 }
 
-async fn tombstoned(
+/// The one yes or no that `sql` answers about a blob.
+async fn exists(
     tx: &Transaction<'_>,
+    sql: &str,
     account_id: &str,
     blob_key: &[u8; 16],
 ) -> Result<bool, MetadataError> {
     Ok(tx
-        .query_opt(
-            "SELECT 1 FROM blob_tombstones WHERE account_id = $1 AND blob_key = $2",
-            &[&account_id, &&blob_key[..]],
-        )
+        .query_one(sql, &[&account_id, &&blob_key[..]])
         .await
         .map_err(unavailable)?
-        .is_some())
+        .get(0))
 }
 
 #[async_trait::async_trait]
@@ -274,16 +343,22 @@ impl BlobRemovals for PgStore {
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
+        grace_ms: u64,
     ) -> Result<bool, MetadataError> {
-        Self::restore_blob(self, account_id, blob_key).await
+        Self::restore_blob(self, account_id, blob_key, now_ms, grace_ms).await
+    }
+    async fn restores_told(&self, device_id: &str, as_of_ms: u64) -> Result<(), MetadataError> {
+        Self::restores_told(self, device_id, as_of_ms).await
     }
     async fn admit_blob(
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
         claimed_since_ms: u64,
     ) -> Result<bool, MetadataError> {
-        Self::admit_blob(self, account_id, blob_key, claimed_since_ms).await
+        Self::admit_blob(self, account_id, blob_key, now_ms, claimed_since_ms).await
     }
     async fn claim_blob(
         &self,

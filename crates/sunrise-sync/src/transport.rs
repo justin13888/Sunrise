@@ -390,6 +390,16 @@ pub trait Transport: Send + Sync {
         Err(TransportError::Unsupported)
     }
 
+    /// `POST /api/v1/blobs/told`: say that the relay knows of everything this
+    /// device had restored by `as_of_ms`, ops and blobs, and hear the relay's
+    /// time. `as_of_ms` is the time an earlier call answered with, from before
+    /// the device looked for anything untold; `None` says nothing and asks for
+    /// one. Until it is said, the relay keeps every file this device might be
+    /// bringing back.
+    async fn blob_restores_told(&mut self, _as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
     /// A second transport to the same relay, for the blob operations alone,
     /// so a long transfer runs beside this one's frames rather than between
     /// them. `bearer` replaces the credential this transport was dialled with,
@@ -678,6 +688,13 @@ mod tests {
                 Err(TransportError::Unsupported)
             ),
             "an answer here would send a whole file again, or report it lost"
+        );
+        assert!(
+            matches!(
+                t.blob_restores_told(Some(1)).await,
+                Err(TransportError::Unsupported)
+            ),
+            "an answer here would stand for a relay that heard nothing"
         );
         assert!(
             t.blob_channel(None).is_none(),

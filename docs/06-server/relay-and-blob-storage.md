@@ -132,7 +132,7 @@ it is under the database key at rest:
 | `relay_frames.stream_id` | **raw 16-byte id** | as the subscriber named it |
 | `relay_frame_heads.device_id` | **raw 16-byte id** | read from the envelope's cleartext routing header |
 | `account_delete_tokens.token_h` | BLAKE3 | of a pending deletion phrase; the phrase itself is never stored |
-| `blob_tombstones` | **raw ids** | blob key, stream id, publishing device and `seq` of the removing op, as `DELETE /blobs/{blob_id}` named them, and when it was marked, confirmed, taken by a pass and collected |
+| `blob_tombstones` | **raw ids** | blob key, stream id, publishing device and `seq` of the removing op, as `DELETE /blobs/{blob_id}` named them, and when it was marked, confirmed, taken by a pass and collected, and last restored. A blob that was restored keeps a row for `gc_grace_days`, with no removal in it. |
 | `committed_blobs` | **raw ids** | per account, each readable blob's key and its ciphertext size, which `sunrise_blob_storage_bytes` sums |
 | `device_cursors` | **raw ids** | per device, stream and originating device, the `seq` it declared applied on `POST /sync/subscribe`; a Stream read through a viewer grant declares none |
 | `viewer_grants` | **raw ids**, account ids, a hash | per grant, its random id, the owning account, the owner's `stream_id`, the BLAKE3 of the claim token (never the token), the recipient account once claimed, the expiry, and when it was made and claimed: the sharing graph at account granularity (ADR-0074) |
@@ -187,7 +187,7 @@ how far along it is in `PRAGMA user_version`. On open, `Store::open`:
 | 0009 `devices_revoked_by_key` | Adds `devices.revoked_by_key` and `devices.revoked_signed_at_ms`, who revoked a device and when they signed it (ADR-0056 §5). |
 | 0010 `viewer_grants` | Adds the relay viewer grants, cascading from both the owning and the recipient account (ADR-0074). Created empty. |
 | 0011 `last_backup` | Adds the row `admin backup` records its last success in. Created empty. |
-| 0012 `tombstone_states` | Adds `blob_tombstones.confirmed_at_ms`, `.collecting_at_ms` and `.collected_at_ms`. A tombstone already there is unconfirmed. |
+| 0012 `tombstone_states` | Adds `blob_tombstones.confirmed_at_ms`, `.collecting_at_ms`, `.collected_at_ms` and `.restored_at_ms`, and `devices.restores_told_at_ms`. A tombstone already there is unconfirmed, and no device has said that it told of its restores. |
 
 A shipped migration is never edited: migration 0001 executes the tenants'
 `SCHEMA` constants, so those are frozen with it, and a test builds a database

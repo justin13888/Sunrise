@@ -23,7 +23,8 @@ const SUMMARY: &str = "SELECT a.account_id, a.created_at_ms, a.delete_requested_
         (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND NOT d.revoked),
         (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND d.revoked),
         (SELECT COUNT(*) FROM blob_tombstones t
-          WHERE t.account_id = a.account_id AND t.collected_at_ms IS NULL)
+          WHERE t.account_id = a.account_id AND t.collected_at_ms IS NULL
+            AND t.tombstoned_at_ms < 9223372036854775807)
    FROM accounts a";
 
 fn summary(r: &Row) -> AccountSummary {
@@ -251,7 +252,8 @@ impl PgStore {
                     (SELECT COUNT(*) FROM devices WHERE NOT revoked),
                     (SELECT COUNT(*) FROM devices WHERE revoked),
                     (SELECT COUNT(*) FROM push_tokens),
-                    (SELECT COUNT(*) FROM blob_tombstones WHERE collected_at_ms IS NULL),
+                    (SELECT COUNT(*) FROM blob_tombstones
+                  WHERE collected_at_ms IS NULL AND tombstoned_at_ms < 9223372036854775807),
                     (SELECT COALESCE(SUM(size_bytes), 0)::BIGINT FROM committed_blobs),
                     (SELECT COUNT(*) FROM relay_frames),
                     (SELECT COALESCE(SUM(n_bytes), 0)::BIGINT FROM relay_frames)",

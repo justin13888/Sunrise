@@ -221,6 +221,24 @@ impl SseTransport {
         }
     }
 
+    /// `POST /api/v1/blobs/told`, and the relay's time.
+    pub(super) async fn declare_restores_told(
+        &self,
+        as_of_ms: Option<u64>,
+    ) -> Result<u64, TransportError> {
+        let body = types::BlobsToldRequest {
+            as_of_ms: as_of_ms.map(wire_int).transpose()?,
+        };
+        let binding = self.sign_json("POST", "/api/v1/blobs/told", Some(&body))?;
+        let exchange = self.exchange(DOCUMENT_CALL)?;
+        let params = bind!(api::DeclareRestoresToldParams::default(), binding);
+        let result = exchange.client().declare_restores_told(params, &body).await;
+        match settle(&exchange, result)? {
+            Settled::Value(said) => reply_int(said.now_ms, "now_ms"),
+            Settled::Refused(reply) => Err(self.refuse(&reply)),
+        }
+    }
+
     /// `GET /api/v1/snapshots/{stream_id}`, through the viewer grant `grant`
     /// where one is given (ADR-0074 §6). The query is signed with the path.
     pub(super) async fn latest_snapshot(

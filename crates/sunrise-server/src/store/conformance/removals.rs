@@ -77,6 +77,11 @@ impl<'a> Account<'a> {
             .unwrap();
     }
 
+    /// `device` saying that the relay knows of all it restored by `at`.
+    async fn told(&self, device: &str, at: u64) {
+        self.store.restores_told(device, at).await.unwrap();
+    }
+
     /// Ask, and return when the period ends.
     async fn mark(&self, t: &NewTombstone, at: u64) -> u64 {
         self.store
@@ -149,9 +154,11 @@ pub(super) async fn a_period_runs_from_the_newest_removal(store: &dyn MetadataSt
     );
 }
 
-/// A device in use holds a blob until it has been heard from since the period
-/// ended, and has the removing op. One silent for twice the period, or
-/// revoked, does not.
+/// A device in use holds a blob until it has said, since the period ended, that
+/// it has told of all it restored, and has the removing op. Its session alone
+/// says neither: this is one that was cut off after its first message, with a
+/// restore still to send. One silent for twice the period, or revoked, does
+/// not hold it.
 pub(super) async fn a_removal_waits_for_every_device_in_use(store: &dyn MetadataStore) {
     let a = Account::new(store, "removal-quorum").await;
     let me = a.device("me").await;
@@ -162,6 +169,14 @@ pub(super) async fn a_removal_waits_for_every_device_in_use(store: &dyn Metadata
     a.declare(&peer, 7, NOW + 20 * DAY).await;
     a.mark(&ask, END).await;
     assert!(!a.due(END).await, "it may hold a restore nobody has seen");
+    a.declare(&peer, 7, END).await;
+    a.mark(&ask, END).await;
+    assert!(!a.due(END).await, "connected is not told");
+    a.told(&peer, END - 1).await;
+    a.mark(&ask, END).await;
+    assert!(!a.due(END).await, "one made since would be untold");
+    a.told(&peer, END).await;
+    a.told(&peer, END - 2).await;
     a.declare(&peer, 6, END).await;
     a.mark(&ask, END).await;
     assert!(
@@ -212,37 +227,100 @@ pub(super) async fn an_unsigned_removal_waits_longer(store: &dyn MetadataStore) 
 pub(super) async fn a_restore_wins_until_the_bytes_go(store: &dyn MetadataStore) {
     let a = Account::new(store, "removal-restored").await;
     let me = a.device("me").await;
-    let confirm = || async {
-        a.mark(&ask(&me, 7), NOW).await;
-        a.mark(&ask(&me, 7), END).await;
+    // Removed at `at`, for good a period later.
+    let confirm = |at| {
+        let (a, ask) = (&a, ask(&me, 7));
+        async move {
+            a.mark(&ask, at).await;
+            a.mark(&ask, at + PERIOD).await;
+            assert!(a.due(at + PERIOD).await);
+        }
     };
-    let restore = || async { store.restore_blob(&a.id, &BLOB).await.unwrap() };
-    let account = a.id.as_str();
-    let admit = |since| async move { store.admit_blob(account, &BLOB, since).await.unwrap() };
+    let id = a.id.as_str();
+    let restore = |at| async move { store.restore_blob(id, &BLOB, at, PERIOD).await.unwrap() };
+    let admit = |at, since| async move { store.admit_blob(id, &BLOB, at, since).await.unwrap() };
 
-    assert!(!restore().await, "never removed is not erased");
-    confirm().await;
-    assert!(a.due(END).await);
-    assert!(!restore().await, "not too late");
+    assert!(!restore(NOW).await, "never removed is not erased");
+    confirm(NOW).await;
+    assert!(!restore(END).await, "not too late");
     assert!(!a.claim(END, 0).await, "and no pass can take it now");
-    confirm().await;
-    assert!(admit(0).await);
-    assert!(!a.due(END).await, "an upload calls it off as well");
+    confirm(END).await;
+    let next = END + PERIOD;
+    assert!(admit(next, 0).await);
+    assert!(!a.due(next).await, "an upload calls it off as well");
 
-    confirm().await;
-    assert!(a.claim(END, 0).await);
-    assert!(!a.claim(END, 0).await, "one pass at a time");
-    assert!(restore().await, "too late");
-    assert!(!admit(END).await, "the pass is still deleting");
+    confirm(next).await;
+    let next = next + PERIOD;
+    assert!(a.claim(next, 0).await);
+    assert!(!a.claim(next, 0).await, "one pass at a time");
+    assert!(restore(next).await, "too late");
+    assert!(!admit(next, next).await, "the pass is still deleting");
     assert!(
-        a.claim(END + 1, END + 1).await,
+        a.claim(next + 1, next + 1).await,
         "it died, and another goes on"
     );
-    store.blob_collected(&a.id, &BLOB, END + 2).await.unwrap();
-    assert!(!a.due(END + 400 * DAY).await, "collected once");
-    assert!(restore().await);
-    assert!(admit(END + 2).await);
-    assert!(!restore().await, "here again");
+    store.blob_collected(id, &BLOB, next + 2).await.unwrap();
+    assert!(!a.due(next + 400 * DAY).await, "collected once");
+    assert!(restore(next + 2).await);
+    assert!(admit(next + 2, next + 2).await);
+    assert!(!restore(next + 2).await, "here again");
+}
+
+/// A restore reaches this relay from one device while another, which has not
+/// heard of it, says again that the blob is removed, for long enough and with
+/// everybody accounted for. That one has a period from the restore to hear of
+/// it, and so has one that says so of an upload that brought the blob back.
+pub(super) async fn a_removal_the_restore_undid_starts_over(store: &dyn MetadataStore) {
+    let a = Account::new(store, "removal-stale").await;
+    let me = a.device("me").await;
+    let old = NewTombstone {
+        removed_for_ms: 40 * DAY,
+        ..ask(&me, 7)
+    };
+    let id = &a.id;
+    let restore = |at| async move { store.restore_blob(id, &BLOB, at, PERIOD).await.unwrap() };
+    a.mark(&ask(&me, 7), NOW).await;
+    assert!(!restore(END).await);
+    assert_eq!(a.mark(&old, END + 1).await, END + PERIOD);
+    assert!(!a.due(END + 400 * DAY).await);
+    assert!(!restore(END + 2).await, "whichever came first");
+    assert_eq!(a.mark(&ask(&me, 9), END + 3).await, END + 3 + PERIOD);
+
+    let late = END + 2 + PERIOD;
+    a.mark(&old, late).await;
+    a.mark(&old, late + 40 * DAY).await;
+    let gone = late + 40 * DAY;
+    assert!(a.claim(gone, 0).await);
+    store.blob_collected(&a.id, &BLOB, gone).await.unwrap();
+    assert!(store.admit_blob(&a.id, &BLOB, gone, gone).await.unwrap());
+    assert_eq!(a.mark(&old, gone + 1).await, gone + PERIOD);
+
+    // A restored blob is no tombstone, and its row goes once it says nothing.
+    let other = Account::new(store, "removal-restored-rows").await;
+    let counted = || async {
+        let all = store.account_summaries().await.unwrap();
+        let of = |a: &Account<'_>| {
+            all.iter()
+                .find(|s| s.account_id == a.id)
+                .unwrap()
+                .tombstones
+        };
+        of(&other)
+    };
+    other.mark(&ask(&me, 7), NOW).await;
+    assert_eq!(counted().await, 1);
+    let again = |blob: [u8; 16], at| {
+        let id = other.id.as_str();
+        async move { store.restore_blob(id, &blob, at, PERIOD).await.unwrap() }
+    };
+    assert!(!again(BLOB, NOW).await);
+    assert_eq!(counted().await, 0);
+    assert!(!again([0x44; 16], NOW + PERIOD).await);
+    assert_eq!(other.mark(&old, NOW + PERIOD).await, NOW + PERIOD);
+    assert!(!again(BLOB, NOW).await);
+    assert!(!again([0x44; 16], NOW + PERIOD + 1).await);
+    let since = NOW + PERIOD + 1 - 40 * DAY;
+    assert_eq!(other.mark(&old, NOW + PERIOD + 1).await, since + PERIOD);
 }
 
 /// Deleted again after the bytes went, a file may still be on a device that
@@ -276,7 +354,7 @@ pub(super) async fn a_collected_blob_is_removed_again_like_any_other(store: &dyn
         (0, false),
         "a peer is away"
     );
-    a.declare(&peer, 9, again + SETTLE).await;
+    a.told(&peer, again + SETTLE).await;
     assert_eq!(answer(9, again + SETTLE).await, (0, false), "confirmed now");
     assert_eq!(answer(9, again + 2 * SETTLE).await, (0, true));
     assert!(
@@ -284,7 +362,7 @@ pub(super) async fn a_collected_blob_is_removed_again_like_any_other(store: &dyn
         "there is nothing to collect"
     );
 
-    let restored = store.restore_blob(&a.id, &BLOB).await.unwrap();
+    let restored = store.restore_blob(&a.id, &BLOB, END, PERIOD).await.unwrap();
     assert!(restored, "still known to have been erased");
     let late = again + 3 * SETTLE;
     assert_eq!(answer(9, late).await, (PERIOD, false), "called off");
@@ -342,10 +420,25 @@ impl BlobRemovals for Unreachable {
     ) -> Result<BlobRemoval, MetadataError> {
         Err(down())
     }
-    async fn restore_blob(&self, _: &str, _: &[u8; 16]) -> Result<bool, MetadataError> {
+    async fn restore_blob(
+        &self,
+        _: &str,
+        _: &[u8; 16],
+        _: u64,
+        _: u64,
+    ) -> Result<bool, MetadataError> {
         Err(down())
     }
-    async fn admit_blob(&self, _: &str, _: &[u8; 16], _: u64) -> Result<bool, MetadataError> {
+    async fn restores_told(&self, _: &str, _: u64) -> Result<(), MetadataError> {
+        Err(down())
+    }
+    async fn admit_blob(
+        &self,
+        _: &str,
+        _: &[u8; 16],
+        _: u64,
+        _: u64,
+    ) -> Result<bool, MetadataError> {
         Err(down())
     }
     async fn claim_blob(

@@ -1,5 +1,6 @@
 //! `DELETE /api/v1/blobs/{blob_id}`: a device says that nothing names the blob
-//! any more, and `POST /api/v1/blobs/{blob_id}/restore`: it is named again.
+//! any more, `POST /api/v1/blobs/{blob_id}/restore`: it is named again, and
+//! `POST /api/v1/blobs/told`: this device has no such news left to give.
 
 use super::{account, BlobIdPath};
 use crate::api::error::ApiError;
@@ -70,8 +71,9 @@ pub struct BlobRestoreResponse {
 /// The first request starts the retention period. The ciphertext stays, and
 /// stays readable, for all of it, and after it until a device asks again: only
 /// that says that nobody has restored the blob meanwhile. The relay then lets
-/// it go once every other device in use has been heard from since the period
-/// ended (`docs/02-domain/attachments.md` §Deletion).
+/// it go once every other device in use has said, since the period ended, that
+/// it has told of everything it restored ([`told`];
+/// `docs/02-domain/attachments.md` §Deletion).
 ///
 /// A blob the relay does not hold is answered like any other, so the answer is
 /// no oracle for what another account holds.
@@ -149,7 +151,15 @@ pub async fn restore(
 ) -> Result<Json<BlobRestoreResponse>, ApiError> {
     let blob = parse_blob_id(&path.blob_id.0)?;
     let account_id = &caller.principal.account.account_id;
-    let erased = state.store.restore_blob(account_id, &blob).await?;
+    let erased = state
+        .store
+        .restore_blob(
+            account_id,
+            &blob,
+            state.clock.now_ms(),
+            state.config.retention().gc_grace_ms,
+        )
+        .await?;
     let held = !erased
         && state
             .blobs
@@ -157,4 +167,52 @@ pub async fn restore(
             .await?
             .is_some();
     Ok(Json(BlobRestoreResponse { held, erased }))
+}
+
+/// `POST /api/v1/blobs/told` request body.
+#[derive(Debug, Clone, Serialize, Deserialize, kynos::Schema)]
+#[serde(deny_unknown_fields)]
+pub struct BlobsToldRequest {
+    /// The `now_ms` of an earlier answer: every restore made here up to then
+    /// has reached the relay, the ops and the blobs they brought back. `null`
+    /// asks for the time and says nothing.
+    pub as_of_ms: Option<u64>,
+}
+
+/// `POST /api/v1/blobs/told` response body.
+#[derive(Debug, Clone, Serialize, Deserialize, kynos::Schema)]
+#[serde(deny_unknown_fields)]
+pub struct BlobsToldResponse {
+    /// The relay's clock, in ms since the epoch, to look for what is untold
+    /// after and to name in the next request.
+    pub now_ms: u64,
+}
+
+/// Say that the relay knows of everything this device has restored.
+///
+/// Only this counts as hearing from a device when a removal is confirmed. A
+/// session does not: it can end between the relay hearing from the device and
+/// the device getting to what it had to say.
+///
+/// It takes two requests, because a restore made while the only one was on its
+/// way would be covered by it unsaid. The first asks for the relay's time; the
+/// device then looks for anything untold, and if there is nothing names that
+/// time in the second.
+#[kynos::post("/api/v1/blobs/told", operation_id = "declareRestoresTold")]
+pub async fn told(
+    Inject(state): Inject<ServerState>,
+    Signed {
+        caller,
+        value: body,
+    }: Signed<BlobsToldRequest>,
+) -> Result<Json<BlobsToldResponse>, ApiError> {
+    let now_ms = state.clock.now_ms();
+    // A device nobody signs for is not waited for by name either.
+    if let (Some(device), Some(as_of_ms)) = (&caller.device, body.as_of_ms) {
+        state
+            .store
+            .restores_told(&device.device_id, as_of_ms.min(now_ms))
+            .await?;
+    }
+    Ok(Json(BlobsToldResponse { now_ms }))
 }

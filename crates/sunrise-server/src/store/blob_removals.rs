@@ -19,12 +19,17 @@ pub trait BlobRemovals: Send + Sync {
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
+        grace_ms: u64,
     ) -> Result<bool, MetadataError>;
+    /// [`Store::restores_told`].
+    async fn restores_told(&self, device_id: &str, as_of_ms: u64) -> Result<(), MetadataError>;
     /// [`Store::admit_blob`].
     async fn admit_blob(
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
         claimed_since_ms: u64,
     ) -> Result<bool, MetadataError>;
     /// [`Store::claim_blob`].
@@ -65,19 +70,28 @@ impl BlobRemovals for Store {
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
+        grace_ms: u64,
     ) -> Result<bool, MetadataError> {
-        Ok(Self::restore_blob(self, account_id, blob_key)?)
+        Ok(Self::restore_blob(
+            self, account_id, blob_key, now_ms, grace_ms,
+        )?)
+    }
+    async fn restores_told(&self, device_id: &str, as_of_ms: u64) -> Result<(), MetadataError> {
+        Ok(Self::restores_told(self, device_id, as_of_ms)?)
     }
     async fn admit_blob(
         &self,
         account_id: &str,
         blob_key: &[u8; 16],
+        now_ms: u64,
         claimed_since_ms: u64,
     ) -> Result<bool, MetadataError> {
         Ok(Self::admit_blob(
             self,
             account_id,
             blob_key,
+            now_ms,
             claimed_since_ms,
         )?)
     }

@@ -483,6 +483,7 @@ it is the **content address** of bytes the server has not seen yet.
 | GET | `/api/v1/blobs/<blob_id>` | — | the concatenated ciphertext, `application/octet-stream`; for `core-v0.2.0` clients only |
 | DELETE | `/api/v1/blobs/<blob_id>` | `{ stream_id, device_id, seq, removed_for_ms, period_over }` | `202 { period_ends_in_ms, held, collected }`; a tombstone, collected later (below) |
 | POST | `/api/v1/blobs/<blob_id>/restore` | — | `{ held, erased }`; the removal is called off |
+| POST | `/api/v1/blobs/told` | `{ as_of_ms }`, or `null` in it | `{ now_ms }`; this device has told of every restore it made up to `as_of_ms` |
 
 Every route is authenticated and device-bound like the rest of the REST API —
 `api/blobs/` takes a signed extractor on all of them — `Signed` for a JSON body, `SignedBinary` for the raw chunk `PUT`, `SignedParts` where there is no body — so the bearer, the binding and the body are verified before a handler sees the value. `init`
@@ -580,8 +581,9 @@ way, because its uploader may be on the way.
 A request made once the period is over **confirms** the removal, if `period_over`
 is true and no other device in use is outstanding. A device is in use while it is
 unrevoked and has declared a cursor in the last 60 days. It is outstanding until
-it has declared one since the period ended, and has declared that it applied the
-op. Cursors come with `POST /sync/subscribe`. A request no device signed has
+it has said, as of a moment after the period ended, that it told of every restore
+it made, and has declared that it applied the op. Cursors come with `POST
+/sync/subscribe`, the other with `POST /blobs/told`. A request no device signed has
 nobody to excuse and nobody to wait for by name, so it confirms 30 days later
 than a signed one.
 
@@ -599,11 +601,26 @@ pass takes the blob. It answers `200` for every blob: `held` when the relay has
 it, `erased` when it has let it go, and neither when it never arrived. A device
 that still holds the chunks uploads them again unless `held`. Finalizing the same
 ciphertext also calls the removal off, and answers a retryable `503` for the
-moment in which a pass is deleting the old copy.
+moment in which a pass is deleting the old copy. The relay keeps the time of the
+last restore for as long as the period, and starts no later removal of that blob
+before it: a device that has not heard of the restore can ask again for the
+deletion it undid, and must not have it confirmed at once.
+
+`POST /api/v1/blobs/told` is how a device is heard from. A declared cursor would
+not do: a session can end after the relay has read it and before the device has
+sent the restore it made while it was away. The device sends the request twice.
+With `as_of_ms: null` it only asks for `now_ms`. It then checks that no op waits
+to be sent and that every blob it restored was answered for, and if so names that
+time in the second request. The relay records the smaller of that and its own
+time, and never moves it back. It accepts the request from a caller no device
+signed for, and records nothing.
 
 **An older relay** knows neither the two new fields nor this answer and refuses
-the request with a `400`. The client then keeps the file and asks again a day
-later, so a relay is updated before the apps.
+the request with a `400`, and `POST /blobs/told` with a `404`. The client then
+keeps the file and asks again later, and says in its sync status that the relay
+is too old, so a relay is updated before the apps. **An older client** never
+sends `POST /blobs/told`, so the relay keeps every removed file while one is in
+use.
 
 #### Blob errors
 
@@ -994,6 +1011,7 @@ until its row says so.
 | `GET /api/v1/blobs/{blob_id}` | bearer+sig | — | `blob`, `blob_down` |
 | `DELETE /api/v1/blobs/{blob_id}` | bearer+sig | 2 MiB | `blob` |
 | `POST /api/v1/blobs/{blob_id}/restore` | bearer+sig | — | `blob` |
+| `POST /api/v1/blobs/told` | bearer+sig | 2 MiB | `blob` |
 | `GET /api/v1/snapshots/{stream_id}` | bearer+sig | — | `blob` |
 | `PUT /api/v1/snapshots/{stream_id}` | bearer+sig | 2 MiB | `blob` |
 | `GET /api/v1/accounts/me/key_bundle` | bearer+sig | — | `blob` |
@@ -1045,7 +1063,7 @@ refills continuously.
 | `meta` | `GET /api/v1/meta` | none | 60 / min (`meta_per_min`) |
 | `bootstrap` | `POST /api/v1/accounts`, `POST /api/v1/devices` | bearer | 10 / min (`bootstrap_per_min`) |
 | `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate`, `PUT /api/v1/devices/me/nickname`, `POST /api/v1/devices/push-tokens`, `POST /api/v1/sync/grants`, `POST /api/v1/sync/grants/claim`, `GET /api/v1/sync/grants`, `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | 60 / min (`account_per_min`) |
-| `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/uploads/{upload_id}`, `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `POST /api/v1/blobs/{blob_id}/restore`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 2,816 / min (`blob_per_min`): two devices spending both byte budgets below in 256 KiB chunks |
+| `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/uploads/{upload_id}`, `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `POST /api/v1/blobs/{blob_id}/restore`, `POST /api/v1/blobs/told`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 2,816 / min (`blob_per_min`): two devices spending both byte budgets below in 256 KiB chunks |
 | `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events` | bearer+sig (+session) | 12,000 / min (`sync_per_min`), a backstop: one device is held to `sync_requests_per_min` below |
 | `pairing` | `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort`, `POST /api/v1/pairing/resolve` | bearer | 600 / min (`pairing_per_min`) |
 

@@ -556,6 +556,7 @@ async fn every_blob_route_requires_a_bearer() {
             Method::POST,
             "/api/v1/blobs/blb_00000000000000000000000000000000/restore",
         ),
+        (Method::POST, "/api/v1/blobs/told"),
     ] {
         let res = client.send_as(method.clone(), path, None, None).await;
         assert_eq!(
