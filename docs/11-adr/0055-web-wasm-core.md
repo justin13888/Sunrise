@@ -1,10 +1,19 @@
-# 0055 — The web client runs `sunrise-core` compiled to wasm, over plaintext SQLite in OPFS, one tab at a time
+# 0055 — The web client runs `sunrise-core` compiled to wasm, over SQLite in OPFS, one tab at a time
 
 **Status:** accepted
 
 **Supersedes** the decision of [ADR-0012](./0012-web-wasm-deferred.md): the
 `localStorage` stub stops being the web story and becomes the fallback. Its
 hard gate and its account of the rejected integration paths still stand.
+
+**Amended (2026-12):** the database is no longer plaintext. Since `rusqlite`
+0.43 the wasm build is SQLCipher too, keyed from the vault root. **The vault is
+still not safe at rest**: that root lies unprotected in the same OPFS, so
+whoever can read the database can open it. The title said "over plaintext
+SQLite" until then. §1, §4 and the first row of
+Alternatives considered below are left as they were decided; where they say
+"plaintext" or "without SQLCipher", read the
+[Amendment](#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it).
 
 **Tracked by** [#52](https://github.com/justin13888/Sunrise/issues/52).
 
@@ -136,3 +145,52 @@ The read-only-view tabs `docs/07-clients/web.md` describes are not built.
   change that makes the core unbuildable for the web goes red.
 - The vault root is not recoverable on the web: clearing the origin's storage
   loses the vault, and there is no pairing or recovery flow to restore it from.
+
+## Amendment (2026-12): the database is encrypted, and its key lies beside it
+
+**What changed.** §1 said `bundled-sqlcipher` does nothing on wasm32. That was
+true of `rusqlite` 0.40. `rusqlite` 0.43, which the workspace took for a
+security advisory on 2026-11-19 (#1207), makes the same feature turn on
+`sqlite-wasm-rs`'s `sqlcipher` feature. The browser build now compiles
+SQLCipher, `PRAGMA key` takes effect, and `vault.db` in OPFS is ciphertext
+under the key `sunrise-storage` derives from the vault root, as it is on native.
+Nobody decided this for the web; it came with the dependency (#1516).
+
+**What did not change.** The gap §4 accepts. The worker still writes the
+32-byte vault root to `sunrise-vault-root` in the same OPFS, with nothing
+wrapping it, and that root is all it takes to open the database. Everyone §4
+names can read both files: the browser itself, its extensions with storage
+access, and anyone with the device's unlocked user account. So can anyone
+holding a copy of the browser profile that no disk encryption protects. The
+encryption withholds nothing from any of them. It would help only somebody who
+got the database file without the file next to it, which is not a case to plan
+for. No document or screen may call a web vault encrypted without saying in the
+same place that its key is stored with it.
+
+**The notice.** §4's text tells the user the right thing for a reason that is
+no longer true. It becomes:
+
+> Sunrise on the web **does not protect** the tasks it stores on this device.
+> Anyone who can use this browser profile can read them. To protect them on
+> this device, use the Sunrise app.
+
+It is still not in the web client, and the sentence §4 adds once the client
+syncs still holds.
+
+**The rejected alternative.** Encrypting with a key stored beside the database
+was rejected because it "would only make the gap harder to see". The dependency
+has now done that, and the reasoning stands: this wording, and the browser spec
+below, are what keep the gap visible. The encryption is kept rather than turned
+off. It makes the web database the same format as the native one, and it is the
+half that a passphrase unlock needs in place. What closes the gap is wrapping
+the root, which
+[#1549](https://github.com/justin13888/Sunrise/issues/1549) tracks.
+
+**What holds it.** `apps/web/e2e/core.e2e.ts` reads `vault.db` out of the
+browser's OPFS and fails if it is a plaintext SQLite file or holds a task's
+title. The same spec opens the vault with the stored root and is refused with
+another, so it also states that the root is the key.
+
+**Older web vaults.** A vault written by a build from before `rusqlite` 0.43 is
+plaintext and does not open now. No migration is written for it: the web client
+had not been deployed.

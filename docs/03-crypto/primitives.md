@@ -31,7 +31,7 @@ HKDF-SHA-256 is used **only** as the HPKE-internal KDF; it is not exposed at the
 Every algorithm above is frozen in crypto suite v1, and most are live. Two rows describe capability that no code exercises, and one is narrower in practice than the row implies:
 
 * **HPKE has one consumer of four roles.** `sunrise-crypto` depends on `hpke` and `hpke_seal.rs` implements the single-shot Base construction; **key envelopes** use it. Share grants, recovery upload and pairing transport still do not — sharing is unbuilt, the recovery blob uses its own AEAD-under-Argon2id seal, and pairing's transport is Noise XX, not HPKE.
-* **Argon2id runs on one path, not two.** It is used only to stretch the recovery code in `crates/sunrise-crypto/src/recovery.rs`. There is no passphrase unlock: the vault root is 32 random bytes from a keystore, never derived (see [`identity-and-device-keys.md`](./identity-and-device-keys.md)).
+* **Argon2id runs on one path, not two.** It is used only to stretch the recovery code in `crates/sunrise-crypto/src/recovery.rs`. There is no passphrase unlock: the vault root is 32 random bytes from a keystore, or on the web from [an unprotected file beside the database](../11-adr/0055-web-wasm-core.md#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it), and never derived (see [`identity-and-device-keys.md`](./identity-and-device-keys.md)).
 * **Noise XX is implemented** in `crates/sunrise-pairing`, with the exact pattern string in `handshake.rs::NOISE_PARAMS`, and so is its relay transport: three typed `POST`s to the relay's pairing rendezvous, exercised end to end by `crates/sunrise-e2e/tests/pairing_over_the_relay.rs`; see [`pairing-and-onboarding.md`](./pairing-and-onboarding.md).
 
 ## Usage rules
@@ -73,7 +73,7 @@ The 192-bit random nonce gives a comfortable safety margin without needing per-k
   **True in code since [ADR-0024](../11-adr/0024-key-hierarchy.md).** `DeviceSigningKeyPair` and `DeviceDhKeyPair` are newtypes in `crates/sunrise-crypto/src/keys.rs`, not aliases of the identity types, so `DeviceCert::issue` cannot be handed a device key and `sign_envelope` cannot be handed an identity key. Both zeroize on drop and redact in `Debug`.
 - All key types implement zeroize-on-drop.
 - Versions are pinned in `Cargo.lock` and vendored at release.
-- `cargo-deny` runs in CI as `cargo deny --all-features check` (the flag is global, so it precedes the subcommand), which covers the RustSec advisory scan; there is no separate `cargo-audit` job. New versions of crypto deps get a security-focused review before they are proposed — see [testing.md §Security-review gate](../10-cross-cutting/testing.md#security-review-gate).
+- `cargo-deny` runs in CI as `cargo deny --all-features check` (the flag is global, so it precedes the subcommand), which covers the RustSec advisory scan, and again for advisories only over the two lockfiles outside the root workspace, `fuzz/Cargo.lock` and `tools/uniffi-bindgen/Cargo.lock` (`mise run rust-deny` runs all three); there is no separate `cargo-audit` job. New versions of crypto deps get a security-focused review before they are proposed — see [testing.md §Security-review gate](../10-cross-cutting/testing.md#security-review-gate).
 
 ## Constant-time guarantees
 
