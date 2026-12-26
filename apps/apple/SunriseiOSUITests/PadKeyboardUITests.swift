@@ -60,8 +60,7 @@ final class PadKeyboardUITests: SunriseUITestCase {
         app.typeKey("k", modifierFlags: .command)
         let field = app.textFields["search.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 10), "⌘K showed Search")
-        field.tap()
-        field.typeText("ferry")
+        enter("ferry", into: field, named: "the search field")
         app.typeKey(.return, modifierFlags: []) // the field hands the keyboard to the results
 
         app.typeKey("k", modifierFlags: .command)

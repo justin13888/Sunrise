@@ -55,8 +55,7 @@ final class AppNavigationUITests: SunriseUITestCase {
             named: "the search row in the sidebar"
         )
         let field = app.textFields["search.field"]
-        activate(field, named: "the search field")
-        field.typeText("ferry")
+        enter("ferry", into: field, named: "the search field")
 
         XCTAssertTrue(
             app.staticTexts["Book the ferry"].appears(within: 10),
@@ -90,8 +89,7 @@ final class AppNavigationUITests: SunriseUITestCase {
         // `staticTexts["Travel"]` assertion off the capture preview. Green
         // test, empty vault.
         let name = app.textFields["stream.name"]
-        activate(name, named: "the new stream sheet's name field")
-        name.typeText("Travel")
+        enter("Travel", into: name, named: "the new stream sheet's name field")
         activate(app.buttons["Create"], named: "the new stream sheet's Create button")
 
         XCTAssertTrue(
@@ -117,8 +115,7 @@ final class AppNavigationUITests: SunriseUITestCase {
             "the new stream sheet shows its title"
         )
         let name = app.textFields["stream.name"]
-        activate(name, named: "the new stream sheet's name field")
-        name.typeText("Travel")
+        enter("Travel", into: name, named: "the new stream sheet's name field")
         activate(app.buttons["Create"], named: "the new stream sheet's Create button")
 
         let row = app.descendants(matching: .any)["sidebar.stream.travel"].firstMatch

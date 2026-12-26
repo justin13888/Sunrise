@@ -92,13 +92,17 @@ struct StartFreshButton: View {
 /// with **Put back** and **Delete permanently…**.
 struct SetAsideSection: View {
     let session: SessionModel
+    @State private var showsList = false
 
     var body: some View {
         Section(L10n.SetAside.title) {
             VaultFactsView(facts: CoreBridge.facts(in: session.location.directory))
             if !session.setAside.items.isEmpty {
                 // No identifier on the group: it would replace every row's own.
-                DisclosureGroup(L10n.SetAside.list(count: String(session.setAside.items.count))) {
+                FoldingGroup(
+                    title: L10n.SetAside.list(count: String(session.setAside.items.count)),
+                    isExpanded: $showsList
+                ) {
                     SetAsideRows(session: session)
                 }
             }

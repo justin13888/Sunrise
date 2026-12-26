@@ -1,14 +1,16 @@
 //! The world one solve works in: every item the gesture can touch, its
 //! class and position, and the report a solve's final positions make.
 
+use super::civil::{end_at, retime, second_passes, shift_with};
 use super::encode::{diff_id, plan_base};
 use super::{
-    intent_items, retime, rules, to_ts, MoveRole, OccurrenceScope, PlanDay, PlanDiff, PlanDiffId,
-    PlanInputs, PlanIntent, PlanIntentError, PlanMove, PlanPosition, PlanRule, PlanSeverity,
-    PlanTask, PlanUnscheduled, PlanViolation, UnscheduleReason,
+    intent_items, rules, to_ts, Edge, MoveRole, OccurrenceScope, PlanDay, PlanDiff, PlanDiffId,
+    PlanInputs, PlanIntent, PlanIntentError, PlanMove, PlanOccurrence, PlanPosition, PlanRule,
+    PlanSeverity, PlanTask, PlanUnscheduled, PlanViolation, UnscheduleReason,
 };
 use crate::time::SunriseTime;
 use jiff::civil::Date;
+use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_id::EntityRef;
 
@@ -67,6 +69,10 @@ pub(crate) struct Item<'a> {
     pub(crate) task: Option<&'a PlanTask>,
 }
 
+/// The second passes of repeated time on an item's start's clock, and on its
+/// end's ([`second_passes`]).
+type Passes = (Vec<(i64, i64)>, Vec<(i64, i64)>);
+
 #[derive(Debug)]
 pub(crate) struct World<'a> {
     pub(crate) inputs: &'a PlanInputs,
@@ -81,6 +87,11 @@ pub(crate) struct World<'a> {
     pub(crate) dependents: BTreeMap<EntityRef, Vec<usize>>,
     pub(crate) snap: i64,
     pub(crate) gap: i64,
+    /// The kind a task with no time is placed in.
+    fresh: SunriseTime,
+    /// Each item's second passes in the window, empty for one no search
+    /// places.
+    passes: Vec<Passes>,
 }
 
 impl<'a> World<'a> {
@@ -245,7 +256,37 @@ impl<'a> World<'a> {
                 }
             }
         }
+        // Every bound a searched slot can have. A plannable window opens
+        // before its planner day where the night before ran past this day's
+        // wake.
+        let bounds = || {
+            window
+                .iter()
+                .flat_map(|d| [d.day.0, d.day.1, d.plannable.0, d.plannable.1])
+                .map(Timestamp::as_second)
+        };
+        let span = (bounds().min().unwrap_or(0), bounds().max().unwrap_or(0));
+        let fresh = match zone.iana_name() {
+            Some(name) => SunriseTime::zoned(to_ts(span.0).to_zoned(zone.clone()).datetime(), name),
+            None => SunriseTime::instant(to_ts(span.0)),
+        };
+        let passes = items
+            .iter()
+            .map(|item| {
+                if !matches!(item.class, Class::Movable | Class::Subject) {
+                    return (Vec::new(), Vec::new());
+                }
+                let start = item.start_kind.as_ref().unwrap_or(&fresh);
+                let end = item.end_kind.as_ref().unwrap_or(start);
+                (
+                    second_passes(start, span, zone),
+                    second_passes(end, span, zone),
+                )
+            })
+            .collect();
         Ok(Self {
+            fresh,
+            passes,
             inputs,
             window,
             items,
@@ -283,6 +324,19 @@ impl<'a> World<'a> {
             )
     }
 
+    /// The kind an edge of block `i` is written in where a drag names an
+    /// instant: the one the edge has, or the reader's wall clock for a kind
+    /// that has no time of day.
+    pub(super) fn edge_kind(&self, i: usize, edge: Edge) -> &SunriseTime {
+        let item = &self.items[i];
+        match edge {
+            Edge::Start => item.start_kind.as_ref(),
+            Edge::End => item.end_kind.as_ref(),
+        }
+        .filter(|t| !matches!(t, SunriseTime::AllDay { .. } | SunriseTime::Unknown { .. }))
+        .unwrap_or(&self.fresh)
+    }
+
     /// The window day an instant is in.
     pub(crate) fn day_at(&self, s: i64) -> Option<usize> {
         self.window
@@ -290,19 +344,51 @@ impl<'a> World<'a> {
             .position(|d| d.day.0.as_second() <= s && s < d.day.1.as_second())
     }
 
-    /// A slot `[s, e)` for item `i`, written in the kinds its times have.
+    /// Whether item `i` placed at `[s, e)` is stored as values that read back
+    /// as exactly that: neither bound is in the second pass of a repeated
+    /// hour. The search places nothing anywhere else.
+    pub(super) fn reads_back(&self, i: usize, s: i64, e: i64) -> bool {
+        let (starts, ends) = &self.passes[i];
+        let within = |passes: &[(i64, i64)], x| passes.iter().any(|&(a, b)| a <= x && x < b);
+        !within(starts, s) && !within(ends, e)
+    }
+
+    /// The end of block `i` moved to `to_start`, which resolves to `s`, and
+    /// the instant that end reads back as.
+    ///
+    /// A block keeps its length on the timeline ([`end_at`]). An event whose
+    /// drag moves its series ends where the moved series puts it, as far from
+    /// its start on the wall clock as every other event.
+    pub(super) fn moved_end(
+        &self,
+        i: usize,
+        to_start: &SunriseTime,
+        s: i64,
+        occurrence: Option<&PlanOccurrence>,
+    ) -> (SunriseTime, i64) {
+        let zone = &self.inputs.zone;
+        let item = &self.items[i];
+        let kind = item.end_kind.as_ref().unwrap_or(to_start);
+        occurrence
+            .filter(|o| o.scope != OccurrenceScope::This)
+            .and_then(|_| {
+                let end = shift_with(kind, item.start_kind.as_ref()?, to_start, zone)?;
+                let e = end.resolve_in(zone)?.as_second();
+                Some((end, e))
+            })
+            .unwrap_or_else(|| end_at(kind, s + item.dur, zone))
+    }
+
+    /// A slot `[s, e)` for item `i` that [`Self::reads_back`], written in the
+    /// kinds its times have.
     pub(super) fn slot_out(&self, i: usize, s: i64, e: i64) -> PlanPosition {
         let zone = &self.inputs.zone;
         let item = &self.items[i];
-        let fresh = || match zone.iana_name() {
-            Some(name) => SunriseTime::zoned(to_ts(s).to_zoned(zone.clone()).datetime(), name),
-            None => SunriseTime::instant(to_ts(s)),
-        };
-        let start_kind = item.start_kind.clone().unwrap_or_else(fresh);
-        let end_kind = item.end_kind.clone().unwrap_or_else(|| start_kind.clone());
+        let start_kind = item.start_kind.as_ref().unwrap_or(&self.fresh);
+        let end_kind = item.end_kind.as_ref().unwrap_or(start_kind);
         PlanPosition::Slot {
-            start: retime(&start_kind, s, zone),
-            end: retime(&end_kind, e, zone),
+            start: retime(start_kind, s, zone),
+            end: retime(end_kind, e, zone),
         }
     }
 
@@ -314,7 +400,7 @@ impl<'a> World<'a> {
                 start: start.clone(),
                 end: match (&item.end_kind, item.is_task) {
                     (Some(end), false) => end.clone(),
-                    _ => retime(start, *e, &self.inputs.zone),
+                    _ => end_at(start, *e, &self.inputs.zone).0,
                 },
             },
             (Pos::Slot(s, e), None) => PlanPosition::Slot {
