@@ -636,8 +636,9 @@ dependencies). The bench `plan_preview` in `sunrise-bench` measures a
 single-block move dropped onto three tasks (the ripple chains through the
 day's own tasks), a cross-day move, an `AutoPlace` of 20 tasks, and a drag of
 one event of a daily recurring stand-in, over that fixture with five
-recurring stand-ins added, and joins the baseline set; the measured figures are in
-`performance-budgets.md` §Planner preview.
+recurring stand-ins added. The nightly run fails over a limit on each; the
+limits and the measured figures are in `performance-budgets.md` §Planner
+preview.
 
 ## Tests
 
