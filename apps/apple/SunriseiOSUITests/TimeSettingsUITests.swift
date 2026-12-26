@@ -120,6 +120,8 @@ final class TimeSettingsUITests: SunriseUITestCase {
         XCTAssertTrue(added.appears(within: 10), "the date is listed")
         XCTAssertTrue(added.label.contains("No schedule"), "with none: \(added.label)")
 
+        // The new row can push the button off the end of the screen.
+        reveal(add, named: "Add a date again")
         activate(add, named: "Add a date again")
         XCTAssertTrue(now.appears(within: 10), "the sheet is back, on the same date")
         XCTAssertTrue(now.label.contains("No schedule"), "it shows what the date has: \(now.label)")
