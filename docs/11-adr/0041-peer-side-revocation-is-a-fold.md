@@ -437,7 +437,13 @@ the rotation is what bounds the keys it was *given*.
   recipient mints instead, which costs an epoch. The vault-meta stream never
   mints on a write, so there the recipient falls back to an older vault-meta
   epoch, which a device revoked earlier may hold, until the next rotation. The
-  sender is a current member, which can read all of it and pass it on anyway.
+  sender is a current member, which can read all of it and pass it on anyway. One
+  about to be revoked can gain by it: it names a device already cut off, the
+  recipient mints, and the epoch is sealed to every member, the sender included.
+  If the revocation comes from a device that has not seen that epoch, the
+  rotation lands no higher, and the epoch stays live
+  ([#1558](https://github.com/justin13888/Sunrise/issues/1558)). Two devices
+  could do the same before `held_by`, where one was already cut off.
 - *Keys absorbed before `STORAGE_V` 29.* No sender was recorded for them, and
   none can be reconstructed. Each stops being live at its stream's next
   rotation.

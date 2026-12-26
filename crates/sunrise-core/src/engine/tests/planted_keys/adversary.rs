@@ -12,7 +12,7 @@
 //!   (ADR-0041 §Decision 4, the propagation half). Its writes are checked from
 //!   the moment it hears. So that no such device mints an epoch and seals it
 //!   to R (#1558), the devices that stayed hear both revocations before the
-//!   withdrawal.
+//!   withdrawal, and R does not tell such a device that B holds its key.
 //! - **Only B runs an older build**, and it only receives. One that sends a key
 //!   on cannot name its holders (ADR-0041 §Decision 4).
 //! - **R's keys climb by less than `MAX_EPOCH_LEAP` in all.** One replica driven
@@ -59,7 +59,8 @@ enum Step {
 #[derive(Debug, Clone, Copy)]
 enum Names {
     Nobody,
-    /// Every device of the account but R.
+    /// Every device of the account but R, B too once the target knows R is cut
+    /// off.
     TheOthers,
     /// As many ids nobody has as an envelope may name, then the others.
     AFlood,
@@ -200,8 +201,13 @@ impl Run {
             Names::Nobody | Names::TheOthers => Vec::new(),
         };
         if !matches!(names, Names::Nobody) {
-            let others = [FOUNDER, A, B, C].map(|i| self.n[i].id());
-            held_by.extend(others.map(|device_id| KeyHolder { device_id }));
+            // Naming B, whom the target may bound, makes it mint. Before it
+            // hears of R that hands R the epoch (#1558).
+            let others = [FOUNDER, A, C, B];
+            let count = if self.knows_r_is_cut(to) { 4 } else { 3 };
+            held_by.extend(others[..count].iter().map(|&i| KeyHolder {
+                device_id: self.n[i].id(),
+            }));
         }
         let (r, to) = two(&mut self.n, R, to);
         plant_naming(r, to, (stream, epoch), &key, held_by);
