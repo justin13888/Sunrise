@@ -157,9 +157,9 @@ final class AppSurfaces {
     /// owned by the object that owns the hotkey, which is what lets ⌘⇧N work
     /// with every window closed, so ``showCaptureField()`` presents it.
     var isCapturing = false
-    /// Whether what is in the field came from a link, and so is held again if
-    /// the vault closes before it is sent.
-    @ObservationIgnored var captureTextIsALinks = false
+    /// The text a link last put in the field. The field still holding exactly
+    /// that is the link's, and goes to the next vault; anything else was typed.
+    @ObservationIgnored var captureLinkText: String?
 
     #if os(macOS)
     /// The windows a request can be granted in.
@@ -307,7 +307,6 @@ final class AppSurfaces {
         #endif
         let label = L10n.Undo.captureTask(title: draft.title)
         _ = try await vault.submitUndoable(.createTask(draft: draft), label: label)
-        captureTextIsALinks = false
         fillCaptureField()
     }
 
@@ -367,7 +366,7 @@ final class AppSurfaces {
     /// panel left on screen over the new vault would take a line and write it
     /// nowhere.
     func releaseVault() {
-        requests.vaultClosed(unsent: isCapturing && captureTextIsALinks ? capture?.text : nil)
+        requests.vaultClosed(unsent: isCapturing && capture?.text == captureLinkText ? captureLinkText : nil)
         #if os(macOS)
         panel?.close()
         panel = nil

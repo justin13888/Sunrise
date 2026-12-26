@@ -128,4 +128,42 @@ struct CaptureFieldTests: ShellTesting {
         await vault.bridge.shutdown()
         await next.bridge.shutdown()
     }
+
+    /// Once someone edits a link's text it is their half-typed line, meant for
+    /// the vault they typed it into (#1563).
+    @Test
+    func aLinksTextSomeoneEditedGoesWithTheVault() async throws {
+        let vault = try await TestVault()
+        let surfaces = AppSurfaces()
+        surfaces.attach(bridge: vault.bridge)
+        surfaces.open(.capture(text: "Buy milk"))
+        surfaces.capture?.text = "Buy milk for Alex"
+
+        surfaces.releaseVault()
+        #expect(surfaces.requests.heldLinks.isEmpty)
+        surfaces.detach()
+        await vault.bridge.shutdown()
+    }
+
+    /// A link that fills the field while the line before it is being written
+    /// is still a link's text when the vault closes (#1563).
+    @Test
+    func aLinkThatFilledTheFieldDuringAWriteOutlivesTheVault() async throws {
+        let vault = try await TestVault()
+        let surfaces = AppSurfaces()
+        surfaces.attach(bridge: vault.bridge)
+        surfaces.openQuickCapture()
+        let field = try #require(surfaces.capture)
+        field.text = "One"
+
+        #expect(field.takeLine() == "One")
+        surfaces.open(.capture(text: "Buy milk"))
+        try await surfaces.commitCapture(draft("One"))
+        #expect(field.text == "Buy milk")
+
+        surfaces.releaseVault()
+        #expect(surfaces.requests.heldLinks == [.capture(text: "Buy milk")])
+        surfaces.detach()
+        await vault.bridge.shutdown()
+    }
 }

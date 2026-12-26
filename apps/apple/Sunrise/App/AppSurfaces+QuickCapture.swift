@@ -30,7 +30,7 @@ extension AppSurfaces {
         if !prefill.isEmpty, !isInTheField { requests.queue(captureText: prefill) }
         if !isCapturing {
             capture.clear()
-            captureTextIsALinks = false
+            captureLinkText = nil
             isCapturing = true
         }
         showCaptureField()
@@ -52,7 +52,7 @@ extension AppSurfaces {
         guard isCapturing, let capture, capture.text.trimmed.isEmpty,
               let text = requests.takeCaptureText() else { return }
         capture.text = text
-        captureTextIsALinks = true
+        captureLinkText = text
     }
 
     /// The field has been dismissed.
