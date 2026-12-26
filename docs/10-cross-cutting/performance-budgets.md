@@ -203,7 +203,7 @@ state filter, a typed prefix and a mistyped word, which is compared with a vocab
 by one made-up word for every two tasks, 20 rounds each, and prints the p95 over all of them, the bytes the
 indexes occupy (`dbstat`) and the process's peak RSS. It fails when that p95 is over the budget for
 its size. Nightly it runs at 10k only (`SUNRISE_BENCH_FTS_TASKS`), where the runners measured 12 to
-25 ms.
+26 ms.
 
 Typo correction roughly doubled the bench's rare-word query: one runner measured its p99 at 0.57 ms
 before [#1492](https://github.com/justin13888/Sunrise/issues/1492) and 1.39 ms after. A word of five
@@ -343,7 +343,9 @@ from 44 measurements of the suite on Linux and 22 on macOS, taken by CI from 202
 | `vault_open_prime_hlc_scan_100k_ops_p99_ms` | 277, 341 | 214, 382 | 1500 |
 | `vault_open_prime_hlc_scan_10k_ops_p99_ms` | 26.7, 32.8 | 21.6, 27.9 | 150 |
 
-The unit is the end of each name.
+The unit is the end of each name. Only one of those macOS runs was after
+[#1492](https://github.com/justin13888/Sunrise/issues/1492), which made `fts_query` slower. Three more
+runs of that bench on `macos-15` measured 3.08, 3.63 and 4.08 ms.
 
 A limit is at least twice the worst value measured, so that a slow runner does not fail the job, and it
 is the budget itself where that leaves this room. Memory is the exception, because it does not swing
