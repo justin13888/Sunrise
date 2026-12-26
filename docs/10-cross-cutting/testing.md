@@ -948,8 +948,7 @@ something any check here can catch.
 
 **≥ 90 % caught, in each of the five scored crates, is the release sign-off
 requirement, and the baseline is what climbs toward it.** The two are deliberately separate. A gate that failed from
-day one would be switched off within a week, and then it would protect nothing —
-the same failure mode this document records for the bench gate below. So the
+day one would be switched off within a week, and then it would protect nothing. So the
 floor ratchets: a run may hold or improve it and may not fall below it, and
 moving it up is an explicit `mise run mutants-baseline --expect-shards
 sunrise-sync=1` — the counts are required, see "Running it" below — in a commit
@@ -1019,7 +1018,9 @@ affect.
 - All CI green.
 - No P1 a11y regression.
 - No new unfamiliar crash (per crash reporting baseline).
-- Performance regression ≤5% on every benchmark.
+- The latest nightly run is within every hard performance limit
+  ([`performance-budgets.md`](./performance-budgets.md#regression-policy)). Nothing checks for a
+  smaller slowdown: the runners' own noise is larger than one of 5%.
 - Sync convergence test: green across the version pair (current vs N-1).
 
 ## Security testing
