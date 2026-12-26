@@ -76,6 +76,7 @@ struct ShellRequestsTests {
         let surfaces = AppSurfaces()
 
         surfaces.open(.focus(task))
+        try await settle()
         surfaces.attach(bridge: vault.bridge)
 
         #expect(try await eventually {
