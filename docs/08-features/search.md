@@ -309,8 +309,10 @@ resident memory counts against each platform's ceiling (iOS 200 MB). The
 Criterion bench (`crates/sunrise-bench/benches/fts.rs`) measures both vault
 sizes with notes, blocks and streams in proportion (no build has calendar
 events yet), prints the p95 over a mix of query shapes, the index's bytes and
-the peak RSS beside Criterion's own numbers, and feeds `fts_query_10k_p99_ms`
-to the nightly baseline. The measured numbers are in the budget page.
+the peak RSS beside Criterion's own numbers, and fails when that p95 is over
+the budget. The nightly run does so at 10k tasks, and holds
+`fts_query_10k_p99_ms` to a limit of its own. The measured numbers are in the
+budget page.
 
 Phone constraints this design respects:
 

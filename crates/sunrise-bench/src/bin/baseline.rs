@@ -29,31 +29,22 @@
 //!
 //! Usage:
 //! - `baseline [CRITERION_DIR] [BASELINE_JSON]` — merge current samples in.
-//! - `baseline --check [CRITERION_DIR] [BASELINE_JSON] [TOLERANCE_PCT]` —
-//!   compare without writing, exiting non-zero if any metric regressed by more
-//!   than the tolerance, or if a row's directory is missing or a directory no
-//!   row names is present. Both are printed in either mode; only `--check`
-//!   fails on them, because merging the results of `cargo bench --bench
-//!   submit` alone is a legitimate partial update.
-//! - `baseline --compare BASE_DIR HEAD_DIR [TOLERANCE_PCT]` — compare two
-//!   Criterion output directories taken on one machine, the base's and the
-//!   head's, so runner variance cancels (#474). The head must be complete; a
-//!   bench only the head has is reported and skipped. With no tolerance it
-//!   reports every move and the widest one, which is how an A/A run measures
-//!   the spread the CI tolerance is chosen from
-//!   (`docs/10-cross-cutting/testing.md` §Perf-bench CI integration).
+//! - `baseline --check [CRITERION_DIR] [BASELINE_JSON]` — write nothing, and
+//!   exit non-zero if a metric is over its hard limit, this platform's `limits`
+//!   in `baseline.json`, or has none, or if a row's directory is missing or a
+//!   directory no row names is present. The last two are printed in either
+//!   mode; only `--check` fails on them, because merging the results of `cargo
+//!   bench --bench submit` alone is a legitimate partial update.
 //!
 //! Not every metric is a time. `rss` records bytes through a custom Criterion
 //! measurement, so its `sample.json` holds bytes where the others hold
 //! nanoseconds, and its row's [`Unit`] converts accordingly.
 //!
-//! On the tolerance: `docs/10-cross-cutting/testing.md` specifies a 5% gate.
-//! That figure assumes stable hardware. On GitHub's shared runners, run-to-run
-//! variance on these benches routinely exceeds 5%, so a 5% gate there would
-//! fail constantly on noise — which is worse than no gate, because a check
-//! that cries wolf gets ignored. CI therefore runs this with a wide tolerance
-//! to catch order-of-magnitude regressions, and the spec's 5% gate belongs on
-//! dedicated hardware. The default here is the spec's 5%.
+//! A limit is absolute, and set per platform at about 4.5 times the slowest
+//! value its runner has measured, or lower
+//! (`docs/10-cross-cutting/performance-budgets.md` §Regression policy). A
+//! percentage of the recorded value was tried first and could not gate: runs of
+//! one commit on GitHub's shared runners differ by more than 60%.
 
 // This is a developer CLI tool, not a core hot path: printing a human-readable
 // summary to stdout is intended, and the percentile math casts freely between
@@ -73,9 +64,9 @@ use serde_json::Value;
 
 // Beside this file rather than in `src/bin/`, where Cargo would take it for a
 // binary of its own.
-#[path = "baseline/compare.rs"]
-mod compare;
-use compare::{check_against, compare_main};
+#[path = "baseline/check.rs"]
+mod check;
+use check::check_against;
 
 // The check that `BENCHES` and `benches/*.rs` name the same benches, with
 // the readers it parses those sources by.
@@ -83,20 +74,10 @@ use compare::{check_against, compare_main};
 #[path = "baseline/registry.rs"]
 mod registry;
 
-/// Default regression tolerance, per `testing.md`.
-const DEFAULT_TOLERANCE_PCT: f64 = 5.0;
-
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().collect();
     let check_mode = raw.iter().any(|a| a == "--check");
-    let compare_mode = raw.iter().any(|a| a == "--compare");
-    let args: Vec<String> = raw
-        .into_iter()
-        .filter(|a| a != "--check" && a != "--compare")
-        .collect();
-    if compare_mode {
-        return compare_main(&args);
-    }
+    let args: Vec<String> = raw.into_iter().filter(|a| a != "--check").collect();
     let criterion_dir = args
         .get(1)
         .cloned()
@@ -105,10 +86,6 @@ fn main() -> ExitCode {
         .get(2)
         .cloned()
         .unwrap_or_else(|| "bench/baseline.json".to_string());
-    let tolerance_pct: f64 = args
-        .get(3)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(DEFAULT_TOLERANCE_PCT);
 
     let platform = platform_key();
     println!("baseline: platform = {platform}");
@@ -139,12 +116,7 @@ fn main() -> ExitCode {
     }
 
     if check_mode {
-        let compared = check_against(
-            Path::new(&baseline_path),
-            &platform,
-            &metrics,
-            tolerance_pct,
-        );
+        let verdict = check_against(Path::new(&baseline_path), &platform, &metrics);
         if !missing.is_empty() || !unknown.is_empty() {
             println!(
                 "::error::baseline: {} missing and {} unknown bench director(ies); see above",
@@ -153,7 +125,7 @@ fn main() -> ExitCode {
             );
             return ExitCode::FAILURE;
         }
-        return compared;
+        return verdict;
     }
 
     merge_into(Path::new(&baseline_path), &platform, &metrics)
@@ -588,8 +560,8 @@ mod tests {
     }
 
     /// Every key in `bench/baseline.json` is one this tool writes, and every
-    /// key it writes is recorded for every platform: a key only one side has
-    /// is a comparison that silently compares nothing on the other.
+    /// key it writes has a limit and is recorded on every platform: a key only
+    /// one side has is a metric nothing holds, or a limit that holds nothing.
     #[test]
     fn committed_baseline_carries_exactly_the_collected_keys() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/baseline.json");
@@ -601,17 +573,39 @@ mod tests {
             .flat_map(|b| b.p50.into_iter().chain([b.p99]))
             .collect();
         expected.sort_unstable();
-        let platforms = doc["platforms"].as_object().expect("platforms object");
-        assert!(!platforms.is_empty());
-        for (platform, metrics) in platforms {
-            let mut keys: Vec<&str> = metrics
-                .as_object()
-                .expect("platform object")
-                .keys()
-                .map(String::as_str)
-                .collect();
-            keys.sort_unstable();
-            assert_eq!(keys, expected, "{platform}'s keys differ from BENCHES");
+        for table in ["limits", "platforms"] {
+            let platforms = doc[table].as_object().expect("an object of platforms");
+            let named: Vec<&str> = platforms.keys().map(String::as_str).collect();
+            assert_eq!(named, ["darwin-aarch64", "linux-x86_64"], "{table}");
+            for (platform, metrics) in platforms {
+                let mut keys: Vec<&str> = metrics
+                    .as_object()
+                    .expect("an object of metrics")
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                keys.sort_unstable();
+                assert_eq!(keys, expected, "{table}.{platform} differs from BENCHES");
+            }
+        }
+    }
+
+    /// A recorded value over its limit is a run that would have failed, so one
+    /// of the two was written down wrong.
+    #[test]
+    fn every_committed_limit_is_above_what_is_recorded() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/baseline.json");
+        let doc: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read baseline.json"))
+                .expect("baseline.json parses");
+        for (platform, limits) in doc["limits"].as_object().expect("limits object") {
+            for (key, limit) in limits.as_object().expect("an object of metrics") {
+                let limit = limit.as_f64().expect("a limit is a number");
+                let recorded = doc["platforms"][platform][key]
+                    .as_f64()
+                    .expect("a recorded number");
+                assert!(recorded < limit, "{platform} {key}: {recorded} of {limit}");
+            }
         }
     }
 
@@ -663,6 +657,7 @@ mod tests {
         let fixture = r#"{
     "_comment": "keep me",
     "schema_version": 1,
+    "limits": { "linux-x86_64": { "sync_session_p99_ms": 2.5 } },
     "platforms": {
         "darwin-aarch64": {
             "submit_create_task_p50_us": null,
@@ -687,6 +682,7 @@ mod tests {
         // Schema + comment preserved.
         assert_eq!(out["_comment"], "keep me");
         assert_eq!(out["schema_version"], 1);
+        assert_eq!(out["limits"]["linux-x86_64"]["sync_session_p99_ms"], 2.5);
         // Target platform updated.
         assert_eq!(
             out["platforms"]["linux-x86_64"]["submit_create_task_p50_us"],

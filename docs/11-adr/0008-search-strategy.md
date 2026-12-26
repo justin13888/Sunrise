@@ -7,6 +7,10 @@ indexed twice (words and trigrams), the query grammar is parsed in Rust, and
 the index has a memory budget. The decision here, that all search runs locally
 over an FTS5 index inside the vault, stands.
 
+**Amended by:** [ADR-0055](./0055-web-wasm-core.md) — the web client uses
+`sqlite-wasm-rs`, not the `wa-sqlite` named under Consequences. Without OPFS it
+falls back to a `localStorage` stub that has no index, not to memory.
+
 ## Context
 
 Search is a core flow for multi-stream operators. The server can't see plaintext, but a usable productivity app must search across thousands of items in <100ms.

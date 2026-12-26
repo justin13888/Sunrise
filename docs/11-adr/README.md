@@ -25,7 +25,7 @@ ADRs are numbered sequentially (`0001`, `0002`, …) and never renumbered.
 | 0005 | [WebSocket as default sync transport](./0005-sync-transport.md) | superseded by 0023 |
 | 0006 | [TUI built with Ratatui](./0006-tui-framework.md) | superseded by 0019 |
 | 0007 | [Native-per-platform UI vs shared UI framework](./0007-mobile-strategy.md) | accepted (0019 defers every platform but macOS; the shared-core half is unchanged) |
-| 0008 | [Local FTS over server-side search](./0008-search-strategy.md) | accepted (amended by 0052) |
+| 0008 | [Local FTS over server-side search](./0008-search-strategy.md) | accepted (amended by 0052, 0055) |
 | 0009 | [Explicit protocol versioning spec](./0009-protocol-versioning-spec.md) | accepted (amended by 0015: the envelope container is versioned separately from the doc schema); amended by 0045: fingerprints, parking, `vault_requires` |
 | 0010 | [Layered structured logging](./0010-logging-strategy.md) | accepted (amended 2026-08: `tracing` carries the transport) |
 | 0011 | [Datetime library: jiff](./0011-datetime-jiff.md) | accepted |
@@ -72,7 +72,7 @@ ADRs are numbered sequentially (`0001`, `0002`, …) and never renumbered.
 | 0052 | [Search indexes every entity kind twice (words and trigrams), parses an operator grammar in Rust, and stays inside the vault](./0052-search-v2.md) | accepted (amends 0008) |
 | 0053 | [The source device makes a JPEG or PNG thumbnail as its own blob, clients render only what their platform decodes natively, and a core-owned LRU bounds the local copy](./0053-attachment-thumbnails-and-native-rendering.md) | accepted |
 | 0054 | [User-visible strings are compiled from one TOML catalog into committed bindings, in a MessageFormat subset every client renders the same way](./0054-string-catalog-pipeline.md) | accepted (amends `i18n.md` §String catalog and §Plural-rule test coverage; follows 0029) |
-| 0055 | [The web client runs `sunrise-core` compiled to wasm, over plaintext SQLite in OPFS, one tab at a time](./0055-web-wasm-core.md) | accepted (supersedes 0012) |
+| 0055 | [The web client runs `sunrise-core` compiled to wasm, over SQLite in OPFS, one tab at a time](./0055-web-wasm-core.md) | accepted (supersedes 0012; amended: the database is SQLCipher, its key stored unprotected beside it) |
 | 0056 | [A revocation is withdrawn only by the device that made it, and the withdrawal waits for unknown op kinds to be parked](./0056-a-revocation-is-withdrawn-only-by-its-author.md) | accepted (amends 0041 §"What a user sees" item 4; depends on 0045 §4 and §7; built by #383) |
 | 0057 | [Cross-version merges are tested by driving a pinned baseline build out of process](./0057-cross-version-merge-harness.md) | accepted (tests 0042 §2 and 0045; baselines start at the 0042 floor; built by #326); amended by 0083 |
 | 0058 | [The account identity is the authority for membership, and its revocations are never gated and never discounted](./0058-the-account-identity-is-the-membership-authority.md) | accepted (amends 0041 §"What a user sees" item 4; answers 0056's revisit item 4; depends on 0045 §4 and §7; answers #394) |

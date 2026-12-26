@@ -16,13 +16,6 @@ on:
     - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
-      bench_ab_base:
-        description: >-
-          The commit `Bench A/B` compares the dispatched ref against. Empty
-          means its parent. The dispatched ref itself makes an A/A run, which
-          measures the spread of the runner itself.
-        required: false
-        default: ""
       # Off, a dispatched run does what a push to `master` does. On, it also
       # runs the jobs held to `schedule`: about 47 of them, for hours. Such a
       # job's `if:` reads `inputs.nightly`, never the dispatch event itself.
@@ -30,14 +23,14 @@ on:
       nightly:
         description: >-
           Also run the nightly jobs: mutation testing, every fuzz target, the
-          bench regression report and sync latency.
+          benches against their limits, and sync latency.
         required: false
         type: boolean
         default: false
 
 # The whole scope this workflow needs, stated where it can be read. Every job
 # below checks out, and `actions/checkout` wants `contents: read` and nothing
-# more. One `run:` step reads `GITHUB_TOKEN` — `bench-ab`'s base choice, which
+# more. One `run:` step reads `GITHUB_TOKEN` — `mutants-core-changed-plan`'s, which
 # lists earlier runs of this workflow under a job-level grant that says why —
 # and none reads a secret. Two actions read the token without being asked to — `oven-sh/setup-bun`
 # and `taiki-e/install-action` each default an input to `github.token` — and
@@ -1123,11 +1116,11 @@ jobs:
           retention-days: 7
 
   bench-regression:
-    name: Bench regression (informational, ${{ matrix.platform }})
+    name: Bench limits (${{ matrix.platform }})
     # One leg per platform key in bench/baseline.json. The macOS image is
     # pinned rather than `macos-latest`, so a runner-image change is a commit
-    # here and a re-recorded `darwin-aarch64` baseline, not a silent shift in
-    # what the numbers mean.
+    # here and a look at the limits, not a silent shift in what the numbers
+    # mean.
     strategy:
       fail-fast: false
       matrix:
@@ -1137,41 +1130,24 @@ jobs:
           - platform: darwin-aarch64
             os: macos-15
     runs-on: ${{ matrix.os }}
-    # Not measured at this shape. The one nightly run with real steps took
-    # 12m00s on a cold cache, mostly compilation: run 33491168956 spent 9m22s
-    # in `cargo bench` and 2m19s compiling and running the `baseline` binary.
-    # Since then the suite gained `vault_open` (10k and 100k rows, two arms
-    # each) and `compaction` (seeding 10k tasks through the command path takes
-    # minutes on its own), and the macOS leg compiles with no cache at all.
-    # 45 is that 12 minutes plus those, with room; if it trips, check what the
-    # crate now compiles and seeds before assuming a hang.
+    # The 137 legs from 2026-11-06 to 2026-12-26 took 11 to 28 minutes. If
+    # this trips, check what the crate now compiles and seeds before
+    # assuming a hang.
     timeout-minutes: 45
-    # Nightly and on a dispatch with `nightly` set, not on every push. It costs
-    # ~9 minutes and, per the note below, produces a report rather than a
-    # verdict — paying that on every commit for something nobody can act on is
-    # waste. testing.md frames the auto-update as a nightly job anyway.
+    # Nightly and on a dispatch with `nightly` set, not on every push: two legs
+    # of about twenty minutes, one of them on a Mac.
     if: github.event_name == 'schedule' || inputs.nightly
-    # NOT a merge gate, deliberately. docs/10-cross-cutting/testing.md specifies
-    # a required check that blocks on a >5% regression, and that figure assumes
-    # stable hardware. Measured on this runner, the same binary against its own
-    # recorded baseline reports swings of +270% (ws_handshake, now
-    # sync_session) and -39% (submit_create_task) purely from scheduling noise
-    # and a short measurement window. A gate that red-lights on noise gets ignored within a week, and
-    # then it protects nothing — the determinism and log-redaction gates in this
-    # very file spent months green and unenforceable.
+    # Each metric is held to its platform's hard limit, the `limits` of
+    # bench/baseline.json, and one over it fails this job and the run. A limit
+    # is about 4.5 times the slowest value that runner has measured, or lower,
+    # and that slowest value is itself up to 12 times the usual one. So a
+    # latency has to become 2.5 to 20 times its usual value to fail, depending
+    # on the metric, and nothing finer is caught. The range of each is in
+    # docs/10-cross-cutting/performance-budgets.md section Regression policy.
     #
-    # So: run it, print the comparison, annotate the outliers, and let a human
-    # read it. Promoting this to a blocking check needs dedicated hardware and
-    # full-length measurement runs, at which point drop `continue-on-error` and
-    # tighten the tolerance to the spec's 5%. What does gate nightly is the
-    # `sync-latency` job below: an absolute budget with an order of magnitude
-    # of headroom, which runner noise does not reach.
-    #
-    # The comparison step does fail, on this job's own terms, when a bench in
-    # `baseline.rs`'s table did not run or a directory it does not know
-    # appeared: that is the job measuring something other than what it says,
-    # not noise.
-    continue-on-error: true
+    # It fails too when a bench in `baseline.rs`'s table did not run or a
+    # directory it does not know appeared: that is the job measuring something
+    # other than what it says.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
@@ -1195,9 +1171,7 @@ jobs:
           # This job must not be that job. The `rust` gate's
           # `cargo test --workspace --all-targets` already compiles
           # `sunrise-bench`'s criterion dependency graph, so there is nothing
-          # here to contribute — and this job is `continue-on-error`, so a
-          # cache shaped by a run that was allowed to fail is not one the gate
-          # should inherit.
+          # here to contribute.
           save-if: false
       - name: cargo bench
         # `--benches` alone still includes the lib's unittest harness, which
@@ -1213,153 +1187,27 @@ jobs:
           SUNRISE_BENCH_COMPACT_TASKS: "10000"
           SUNRISE_BENCH_REBUILD_TASKS: "10000"
           SUNRISE_BENCH_FTS_TASKS: "10000"
-        run: cargo bench -p sunrise-bench --benches -- --warm-up-time 2 --measurement-time 5
-      - name: Compare against bench/baseline.json
-        run: cargo run -q -p sunrise-bench --bin baseline -- --check target/criterion bench/baseline.json 60
-
-  # The comparison that can gate (#474): the base and the head benched one
-  # after the other in one job on one runner, then compared with each other
-  # rather than with a number recorded on other hardware at another time, so
-  # the runner's speed cancels out. What is left is the runner's drift within
-  # the job, and an A/A run measures that: dispatch this workflow with
-  # `bench_ab_base` set to the dispatched commit, and the comparison step
-  # prints every metric's move and the widest one. The tolerance is chosen
-  # from that spread and recorded in docs/10-cross-cutting/testing.md
-  # §Perf-bench CI integration.
-  #
-  # Until an A/A run has been recorded, BENCH_AB_TOLERANCE_PCT is empty and the
-  # comparison reports without judging any move (#1250). It still fails, on its
-  # own terms, when the head did not run a bench in `baseline.rs`'s table or
-  # ran one the table does not name, as `bench-regression`'s does.
-  #
-  # After the merge, never on a pull request (#1117): two full bench runs cost
-  # about twice `bench-regression`'s leg, and master is where the slow work runs.
-  # On a push the base is the head the last successful `bench-ab` on master
-  # benched, not the commit master moved from: that commit's own run may have
-  # failed, been cancelled by hand or still be going, since push runs overlap,
-  # and what it brought might then never pass a comparison. On a dispatch the
-  # base is the `bench_ab_base` input, or the dispatched commit's parent.
-  bench-ab:
-    name: Bench A/B (base vs head)
-    runs-on: ubuntu-latest
-    # Not observed on a runner yet. Two `cargo bench` runs of the suite at
-    # `bench-regression`'s sizes, each about that job's 12 minutes, the second
-    # compiling only what the head changed; 90 leaves room for both to run
-    # slower than that.
-    timeout-minutes: 90
-    if: >-
-      github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
-    # `actions: read` on top of the workflow's `contents: read`, for one step:
-    # the base choice lists this workflow's earlier push runs on master and
-    # reads which of them finished this job. Read-only; nothing here writes
-    # through the token.
-    permissions:
-      contents: read
-      actions: read
-    env:
-      # The sizes `baseline.rs` records, as in `bench-regression`.
-      SUNRISE_BENCH_COMPACT_TASKS: "10000"
-      SUNRISE_BENCH_REBUILD_TASKS: "10000"
-      SUNRISE_BENCH_FTS_TASKS: "10000"
-      # Empty until an A/A run on this runner is recorded (#1250); then the
-      # tolerance testing.md derives from it, and the job gates.
-      BENCH_AB_TOLERANCE_PCT: ""
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          # The base is any earlier commit, so the whole history.
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
-        with:
-          # A reader of the `rust` gate's entry, as `bench-regression` is, and
-          # for the same reasons.
-          shared-key: rust
-          save-if: false
-      - name: Choose the base
-        id: base
-        # On a push: of the last 20 completed push runs on master, the newest
-        # that was not cancelled, whose `Bench A/B` job succeeded and whose head
-        # is an ancestor of this one. An earlier push's run that is still going
-        # is not completed, so the base is an older head and this comparison
-        # covers that push's commits as well. A cancelled run is passed over, so
-        # its commits are compared here too, but it still takes one of the 20
-        # places: the query fetches 20 and drops the cancelled ones afterwards.
-        # A failed comparison is passed over as well, so a range that failed
-        # stays under comparison until a run passes. With no such run among the
-        # 20 (the first run, or twenty in a row that were cancelled, failed or
-        # were not ancestors of this head) it falls back to the commit master
-        # moved from, and says so.
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          INPUT_BASE: ${{ inputs.bench_ab_base }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          JOB_NAME: Bench A/B (base vs head)
-        run: |
-          if [ "$EVENT" = push ]; then
-            base=""
-            runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=master&event=push&status=completed&per_page=20" \
-              --jq ".workflow_runs[] | select(.id != $RUN_ID and .conclusion != \"cancelled\") | \"\(.id) \(.head_sha)\"")
-            while read -r id sha; do
-              [ -n "$id" ] || continue
-              git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || continue
-              conclusion=$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
-                --jq ".jobs[] | select(.name == env.JOB_NAME) | .conclusion")
-              if [ "$conclusion" = success ]; then
-                base="$sha"
-                echo "Last benched head: $sha (run $id)"
-                break
-              fi
-            done <<< "$runs"
-            if [ -z "$base" ]; then
-              echo "::warning::no earlier successful Bench A/B run found; comparing against the commit master moved from"
-              base="$BEFORE"
-            fi
-          else
-            base="${INPUT_BASE:-HEAD^}"
-          fi
-          sha=$(git rev-parse --verify --quiet "${base}^{commit}") || {
-            echo "::error::no commit to compare against: '$base'"
-            exit 1
-          }
-          echo "Base $sha, head $(git rev-parse HEAD)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Bench the base
-        env:
-          BASE: ${{ steps.base.outputs.sha }}
-        run: |
-          git checkout --quiet --detach "$BASE"
-          cargo bench -p sunrise-bench --benches -- --warm-up-time 2 --measurement-time 5
-          mv target/criterion "$RUNNER_TEMP/criterion-base"
-      - name: Bench the head
-        run: |
-          git checkout --quiet --detach "$GITHUB_SHA"
-          cargo bench -p sunrise-bench --benches -- --warm-up-time 2 --measurement-time 5
-      - name: Compare the head with the base
-        run: >-
-          cargo run -q -p sunrise-bench --bin baseline --
-          --compare "$RUNNER_TEMP/criterion-base" target/criterion "$BENCH_AB_TOLERANCE_PCT"
+        # One bench that fails, as `fts` does over its budget, leaves the rest
+        # to be measured and judged below.
+        run: cargo bench -p sunrise-bench --benches --no-fail-fast -- --warm-up-time 2 --measurement-time 5
+      - name: Hold each metric to its limit
+        if: ${{ !cancelled() }}
+        run: cargo run -q -p sunrise-bench --bin baseline -- --check target/criterion bench/baseline.json
 
   # The end-to-end sync budget, measured: two cores and a real relay on
   # loopback, injected RTT, ten thousand ops per RTT, p99 against 500 ms
   # (docs/10-cross-cutting/performance-budgets.md section Sync propagation).
-  # Unlike the job above it gates: the budget is absolute and the measured p99
-  # sits far below it, so a red run is a regression rather than a noisy
-  # neighbour. Nightly and on a dispatch with `nightly` set, because it commits
+  # The budget is absolute and the measured p99 sits far below it, so a red run
+  # is a regression rather than a noisy neighbour. Nightly and on a dispatch with `nightly` set, because it commits
   # 10 000 ops per RTT at 10 a second, about 17 minutes of measurement with the
   # three legs running side by side.
   sync-latency:
     name: Sync latency
     runs-on: ubuntu-latest
-    # Not observed on a runner yet. About 17 minutes of measurement (1 000 s
-    # per leg, legs concurrent, plus setup), a cold release build of
-    # `sunrise-e2e`'s graph, and room for both to run slower than a laptop.
+    # The 65 passing runs from 2026-11-06 to 2026-12-25 took 21 to 32 minutes,
+    # usually 24. About 17 of those are the measurement (1 000 s per leg, legs
+    # concurrent, plus setup), and most of the rest is a cold release build of
+    # `sunrise-e2e`'s graph.
     timeout-minutes: 45
     if: github.event_name == 'schedule' || inputs.nightly
     steps:
@@ -1989,9 +1837,9 @@ jobs:
     name: Helm chart
     runs-on: ubuntu-24.04
     # Three pinned downloads, then `helm lint`, about forty `helm template`
-    # runs and `kubeconform` over three renders. No cluster and no build, so
-    # it runs on a pull request as well: a chart that does not render is a
-    # gate failure, not a test result.
+    # runs and `kubeconform` over three renders, twice. No cluster and no
+    # build, so it runs on a pull request as well: a chart that does not render
+    # is a gate failure, not a test result.
     timeout-minutes: 10
     env:
       HELM_VERSION: v4.3.3
@@ -2024,13 +1872,22 @@ jobs:
           tar -xzf prometheus.tgz --strip-components 1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           install -m 0755 promtool "$bin/promtool"
           echo "$bin" >> "$GITHUB_PATH"
+      - name: Cache the schemas kubeconform downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/kubeconform
+          # The whole chart: render.py pins both schema sources to a commit,
+          # and the templates and values decide which schemas are asked for.
+          # No `restore-keys`: a cache is only saved under a new key, and it
+          # should then hold what this key's run asked for and nothing older.
+          key: ${{ runner.os }}-kubeconform-${{ env.KUBECONFORM_VERSION }}-${{ hashFiles('deploy/helm/sunrise-server/**') }}
       - name: Lint, render, validate and refuse
         # `helm lint --strict` and `kubeconform -strict` over every example;
         # the properties the chart promises, read from what it renders; and
         # every contradictory or missing value refused by values.schema.json
         # with a message naming it. The script's docstring lists them.
         timeout-minutes: 5
-        run: python3 deploy/helm/sunrise-server/tests/render.py
+        run: python3 deploy/helm/sunrise-server/tests/render.py --schema-cache ~/.cache/kubeconform
       - name: Check the alert rules and fire each one
         timeout-minutes: 2
         run: |
