@@ -20,7 +20,7 @@
 //! maintenance pass instead of under pressure. A peek writes nothing.
 
 use super::{signed, PgStore};
-use crate::api::ratelimit::bucket::{Outcome, Quota};
+use crate::api::ratelimit::bucket::{Outcome, Quota, Unenforced};
 use crate::api::ratelimit::store::LimiterStore;
 
 /// The one statement a charge is. `$2` now, `$3` the bucket, `$4` what must
@@ -105,6 +105,7 @@ impl Terms {
                 retry_after_ms: 0,
                 remaining: u64::try_from(remaining).unwrap_or(u64::MAX),
                 first_refusal: false,
+                unenforced: None,
             }
         } else {
             let base = tat.max(self.now);
@@ -114,6 +115,7 @@ impl Terms {
                 retry_after_ms: self.ms_ceil(wait),
                 remaining: 0,
                 first_refusal,
+                unenforced: None,
             }
         }
     }
@@ -135,7 +137,7 @@ fn failed_open(quota: Quota, e: &impl std::fmt::Display) -> Outcome {
         cause = %e,
         "the shared rate store did not answer; admitting untracked"
     );
-    Outcome::untracked(quota.limit)
+    Outcome::failed_open(quota.limit, Unenforced::StoreFailed)
 }
 
 #[async_trait::async_trait]

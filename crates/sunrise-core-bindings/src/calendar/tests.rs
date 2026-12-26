@@ -44,28 +44,54 @@ fn floating(day: i8, hour: i8) -> SunriseTime {
     SunriseTime::floating(date(2026, 3, day).at(hour, 0, 0, 0))
 }
 
+/// 2026-03-08 in Toronto: an item, the line it is beside and where a drag to
+/// that line lands are one time, across the seam too.
 #[test]
-fn the_spring_forward_day_is_23_hours_and_a_drag_stops_at_its_end() {
+fn the_spring_forward_day_is_drawn_and_dragged_by_the_clock() {
     // Noon on Sunday 2026-03-08 in Toronto.
-    let days = calendar_days(
+    let day = calendar_days(
         1_772_985_600_000,
         CalendarGridSpan::Day,
         Weekday::Su,
         TZ.into(),
     )
-    .unwrap();
-    let day = days[0];
+    .unwrap()[0];
     assert_eq!(day.end_ms - day.start_ms, 23 * HOUR);
-    let late = BlockBounds {
-        start_ms: day.end_ms - HOUR,
-        end_ms: day.end_ms,
-    };
-    let moved = drag_block_bounds(BlockDragGesture::Move, late, 3 * HOUR, 15, day);
-    assert_eq!(moved, late);
     assert_eq!(
         calendar_step(day.start_ms, CalendarGridSpan::Day, 1, TZ.into()).unwrap(),
         day.end_ms
     );
+    let column = BlockBounds {
+        start_ms: day.start_ms,
+        end_ms: day.end_ms,
+    };
+    let nine = BlockBounds {
+        start_ms: day.start_ms + 8 * HOUR,
+        end_ms: day.start_ms + 9 * HOUR,
+    };
+    let clock = clock_bounds(nine, column, TZ.into()).unwrap();
+    assert_eq!((clock.top_ms, clock.bottom_ms), (9 * HOUR, 10 * HOUR));
+    assert_eq!(
+        drawn_block_bounds(9 * HOUR, 10 * HOUR, 15, day.start_ms, TZ.into()).unwrap(),
+        nine
+    );
+    assert_eq!(
+        dropped_task_start(9 * HOUR, 15, day.start_ms, TZ.into()).unwrap(),
+        nine.start_ms
+    );
+    let edge = |gesture, delta| {
+        dragged_block_edge(gesture, nine, delta, 15, day.start_ms, TZ.into()).unwrap()
+    };
+    assert_eq!(edge(BlockDragGesture::Move, -8 * HOUR), day.start_ms + HOUR);
+    assert_eq!(edge(BlockDragGesture::ResizeEnd, HOUR), nine.end_ms + HOUR);
+    let changes = clock_changes(column, TZ.into()).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert!(!changes[0].repeated);
+    assert_eq!(changes[0].clock.top_ms, 2 * HOUR);
+    assert!(matches!(
+        clock_bounds(nine, column, "Not/AZone".into()),
+        Err(BindingError::BadTime { .. })
+    ));
 }
 
 #[test]
@@ -82,6 +108,7 @@ fn layout_and_a_moved_block_keep_to_the_readers_zone_and_the_blocks_kind() {
     assert_eq!(placed.len(), 1);
     // 09:00 on the 23-hour day is eight real hours after midnight.
     assert_eq!(placed[0].start_ms - days[0].start_ms, 8 * HOUR);
+    assert_eq!(placed[0].clock.top_ms, 9 * HOUR);
 
     let edit = moved_block_edit(
         r.block,
@@ -98,7 +125,7 @@ fn layout_and_a_moved_block_keep_to_the_readers_zone_and_the_blocks_kind() {
 }
 
 #[test]
-fn a_drawn_block_is_zoned_by_default_and_snapped() {
+fn a_drawn_block_is_zoned_in_the_readers_zone() {
     let draft = grid_block_draft(
         1_772_985_600_000,
         1_772_985_600_000 + HOUR,
@@ -113,15 +140,4 @@ fn a_drawn_block_is_zoned_by_default_and_snapped() {
         draft.starts_at,
         TimeValue::Zoned { ref tz, civil } if tz == TZ && civil == date(2026, 3, 8).at(12, 0, 0, 0)
     ));
-    let day_start = 1_772_946_000_000;
-    let drawn = drawn_block_bounds(day_start + 61_000, day_start, 15, day_start);
-    assert_eq!(drawn.end_ms - drawn.start_ms, 15 * 60_000);
-    assert_eq!(
-        dropped_task_bounds(day_start, 15, day_start).end_ms,
-        day_start + HOUR / 2
-    );
-    assert_eq!(
-        snap_to_grid(day_start + 8 * 60_000, 15, day_start),
-        day_start + 15 * 60_000
-    );
 }

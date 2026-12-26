@@ -183,20 +183,21 @@ trigger #301 asks for.
   call, so a zone change replaces it. The seam exports it as
   `SunriseCore::wind_down_plan`, and the Apple apps' `ReminderScheduler`
   schedules it.
-- **iOS** has no editor for it yet ([#1500](https://github.com/justin13888/Sunrise/issues/1500)).
-- **The Mac** edits it in two places, both through
+- **The Mac, the iPhone and the iPad** edit it in two places, both through
   `apps/apple/Sunrise/Calendar/DayScheduleModel.swift`, which reads
   `Query::DaySchedule`, writes each entry with `SetPreference` /
   `ClearPreference` under the key `day_schedule_key` names, and re-reads on
   every change batch. Settings → Day schedule switches each weekday on or off
   and sets its wake and sleep, and adds or removes day-of-month entries,
-  `-1` included (`DayScheduleSections`). The calendar's Day schedule menu sets
+  `-1` included, and lists the dates still to come that have hours of their
+  own, and yesterday's until its planner day ends, with a way to add one
+  (`DayScheduleSections`). The sheet that sets a date shows what the date has
+  now, and Save writes nothing over an entry the sheet has not shown. The calendar's Day schedule menu sets
   a column's civil date to its own hours, to no schedule, or back to the
   usual schedule (`DateOverrideMenu`); both are in
   `apps/apple/Sunrise/Views/DayScheduleViews.swift`. Which entry wins for a
   date is never decided in Swift, and a window the core refuses
-  (`wake == sleep`) comes back as an error banner. iOS does not draw either
-  yet.
+  (`wake == sleep`) comes back as an error banner.
 - **The CLI** reads and writes it with `sunrise day-schedule`, and
   `sunrise prefs get day_schedule.…` reads one entry
   (`crates/sunrise-e2e/tests/cli_day_schedule.rs` drives both against a

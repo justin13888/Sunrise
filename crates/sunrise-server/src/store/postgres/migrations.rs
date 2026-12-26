@@ -387,8 +387,11 @@ pub(super) async fn stamp(client: &Client, v: i32) {
 /// [`tests::a_new_sqlite_migration_has_a_postgres_counterpart`] until this
 /// list has its counterpart and this number moves with it: nothing else would
 /// notice the Postgres schema falling behind.
+///
+/// SQLite's 0011, `last_backup`, has none on purpose: `admin backup` writes it,
+/// and that command copies a SQLite database only.
 #[cfg(test)]
-const SQLITE_COVERED: u32 = 10;
+const SQLITE_COVERED: u32 = 11;
 
 #[cfg(test)]
 mod tests {

@@ -33,6 +33,7 @@ extension VaultTabs {
                     session: session,
                     devices: models.devices,
                     storage: models.storage,
+                    time: models.time,
                     reminders: surfaces.reminders,
                     snapshots: SnapshotSettings(model: models.snapshots) {
                         viewing = SnapshotWindowRequest($0)

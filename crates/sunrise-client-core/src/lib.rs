@@ -45,6 +45,10 @@
 //!   in civil days and in the kind the plan already has.
 //! * [`calendar`] — the grid's days and week start, block layout, snapping,
 //!   drags, the Resolve menu's merge, and what a block's label says.
+//! * [`time_settings`] — the time preferences every screen shares, and the
+//!   home zone's clock beside the reader's while the user is away from it.
+//! * [`day_turn`] — whether the day changed under an open client, and when it
+//!   will next.
 //! * [`relay_url`] — the one rule for what a relay URL is, shared with the
 //!   web client through `vectors/relay-url.json`.
 //! * [`sync_status`] — the sync badge and the sync plan, as codes.
@@ -105,6 +109,7 @@ pub mod account_session;
 pub mod brief;
 pub mod calendar;
 pub mod civil;
+pub mod day_turn;
 pub mod editor;
 pub mod export;
 pub mod focus;
@@ -138,6 +143,7 @@ pub mod task_order;
 pub mod task_row;
 #[cfg(test)]
 mod test_support;
+pub mod time_settings;
 pub mod undo;
 pub mod vault_session;
 pub mod views;

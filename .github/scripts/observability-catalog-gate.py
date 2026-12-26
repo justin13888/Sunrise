@@ -67,14 +67,19 @@ Scope
 -----
 
 **In:** the two extracted blocks in `docs/06-server/observability.md`, their
-stated counts, and their provenance markers.
+stated counts, and their provenance markers; the catalogue tables of
+`docs/06-server/metrics.md` against the same source, both ways; and every query
+in the shipped alert rules and dashboard against that catalogue, by metric,
+histogram series, label, and the value of a label whose values are a closed set.
+The alerts `metrics.md` lists and the ones the rule file holds are the same.
 
 **Out, and deliberately:**
 
-* **Every other list in that document, and every other document.** A gate that
-  tried to keep all prose in step with the tree would be a gate nobody could
-  keep green. These two blocks are marked as extracted, which is what makes
-  them checkable.
+* **Prose.** A gate that tried to keep every sentence in step with the tree
+  would be a gate nobody could keep green. The blocks are marked as extracted
+  and the catalogue is a table, which is what makes them checkable.
+* **Whether a query is right.** `promtool` parses the rules and
+  `deploy/helm/sunrise-server/tests/alerts_test.yaml` fires them.
 * **`docs/10-cross-cutting/log-events.md`.** The event catalogue there is
   already enforced from the other side, by
   `crates/sunrise-log/tests/event_catalog/`, which fails when an emitted event
@@ -91,6 +96,7 @@ Exit 0 clean, 1 on a violation, 2 if the gate could not run at all.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -98,6 +104,10 @@ import sys
 from dataclasses import dataclass
 
 DOC = "docs/06-server/observability.md"
+# The metrics catalogue, and what queries it.
+CATALOGUE = "docs/06-server/metrics.md"
+ALERTS = "deploy/helm/sunrise-server/files/alerts.yaml"
+DASHBOARD = "deploy/helm/sunrise-server/files/dashboard.json"
 
 # The marker comment, and the two facts read out of it.
 MARKER = re.compile(
@@ -292,6 +302,228 @@ def check_counts(text: str, blocks: list[Block]) -> list[str]:
     return problems
 
 
+# --- the metrics catalogue, and the queries over it ---------------------------
+
+# Metric names as the source and the documents write them. The process
+# collector's names are the ones Prometheus itself fixes.
+METRIC = r"(?:sunrise|process)_[a-z0-9_]+"
+METRIC_LITERAL = re.compile(rf'"({METRIC})"')
+CODE = re.compile(r"`([^`]+)`")
+# Labels no call site supplies: the scraper's own, and a histogram's bound.
+TARGET_LABELS = {"job", "instance", "namespace", "pod"}
+SERIES = re.compile(rf"\b({METRIC})\b\s*(?:\{{([^}}]*)\}})?")
+MATCHER = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"')
+GROUPING = re.compile(r"\b(?:by|without|on|ignoring)\s*\(([^)]*)\)")
+# The labels whose allowlist row names every value one can take. The others
+# (a status code, an error code, a route) are open sets the row describes.
+CLOSED = {"scope", "result", "kind", "provider", "direction", "state"}
+
+
+@dataclass(frozen=True)
+class Metric:
+    """One catalogued metric."""
+
+    type: str
+    labels: frozenset[str]
+    current: bool
+
+
+def section(text: str, title: str) -> str | None:
+    """The body of the `## title` section, down to the next heading as high."""
+    match = re.search(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return match.group(1) if match else None
+
+
+def table_rows(body: str) -> list[list[str]]:
+    """Every table row in `body` but the headings, as its cells."""
+    rows: list[list[str]] = []
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        if not line.startswith("|") or set(line) <= set("|-: "):
+            continue
+        if index + 1 < len(lines) and lines[index + 1].startswith("|-"):
+            continue
+        rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+    return rows
+
+
+def parse_catalogue(text: str) -> tuple[dict[str, Metric], dict[str, set[str]], list[str]]:
+    """The metrics `metrics.md` catalogues, the values of each closed label,
+    and everything in the tables this gate cannot read."""
+    problems: list[str] = []
+    metrics: dict[str, Metric] = {}
+    body = section(text, "Catalogue")
+    if body is None:
+        return {}, {}, [f"{CATALOGUE}: there is no `## Catalogue` section."]
+    for row in table_rows(body):
+        if len(row) != 5:
+            problems.append(f"{CATALOGUE}: the row for {row[0]} has {len(row)} cells, not 5.")
+            continue
+        names, kind, labels, status, meaning = row
+        if status not in ("current", "target"):
+            problems.append(f"{CATALOGUE}: the row for {names} is `{status}`, neither current nor target.")
+        # One row may stand for the whole process collector, whose names its
+        # meaning lists; each is typed by its suffix.
+        whole = CODE.findall(names)
+        if whole == ["process_*"]:
+            whole = list(dict.fromkeys(n for n in CODE.findall(meaning) if re.fullmatch(METRIC, n)))
+        for name in whole:
+            if not re.fullmatch(METRIC, name):
+                problems.append(f"{CATALOGUE}: `{name}` is not a whole metric name. Write it out.")
+                continue
+            if name in metrics:
+                problems.append(f"{CATALOGUE}: `{name}` is catalogued twice.")
+            metrics[name] = Metric(
+                type=kind.split()[0] if kind != "standard" else "standard",
+                labels=frozenset(CODE.findall(labels)),
+                current=status == "current",
+            )
+    if not metrics:
+        problems.append(f"{CATALOGUE}: the Catalogue section lists no metric.")
+    values = {}
+    for row in table_rows(section(text, "Label allowlist") or ""):
+        for label in CODE.findall(row[0]):
+            if label in CLOSED and len(row) > 1:
+                values[label] = set(CODE.findall(row[1]))
+    return metrics, values, problems
+
+
+def compare_catalogue(metrics: dict[str, Metric], tree: set[str]) -> list[str]:
+    """`metrics.md` against the names in the source, both ways."""
+    problems = [
+        f"{CATALOGUE}: `{name}` is in the source and not in the catalogue. Add its row."
+        for name in sorted(tree - metrics.keys())
+    ]
+    for name, metric in sorted(metrics.items()):
+        if metric.current and name not in tree:
+            problems.append(f"{CATALOGUE}: `{name}` is catalogued as current and is not in the source.")
+        if not metric.current and name in tree:
+            problems.append(f"{CATALOGUE}: `{name}` is catalogued as a target, and the source emits it.")
+    return problems
+
+
+def check_query(
+    where: str, query: str, metrics: dict[str, Metric], values: dict[str, set[str]]
+) -> list[str]:
+    """One PromQL query against the catalogue: the metrics it reads, how it
+    reads a histogram, and the labels and closed values it asks for."""
+    problems: list[str] = []
+    known = set(TARGET_LABELS)
+    seen = False
+    for name, selector in SERIES.findall(query):
+        seen = True
+        base, suffix = name, ""
+        for tail in ("_bucket", "_sum", "_count"):
+            if name.endswith(tail) and name not in metrics:
+                base, suffix = name[: -len(tail)], tail
+        metric = metrics.get(base)
+        if metric is None:
+            problems.append(f"{where}: `{name}` is not in the catalogue.")
+            continue
+        if not metric.current:
+            problems.append(f"{where}: `{name}` is a target the relay does not emit yet.")
+        if (metric.type == "histogram") != bool(suffix):
+            problems.append(f"{where}: `{name}` is no series of a {metric.type}.")
+        allowed = TARGET_LABELS | metric.labels | ({"le"} if suffix == "_bucket" else set())
+        known |= allowed
+        for label, operator, value in MATCHER.findall(selector):
+            if label not in allowed:
+                problems.append(f"{where}: `{base}` has no label `{label}`.")
+            elif label in values and "$" not in value:
+                wanted = value.split("|") if operator in ("=~", "!~") else [value]
+                for one in wanted:
+                    if one not in values[label]:
+                        problems.append(f"{where}: `{label}` is never `{one}`.")
+    if not seen:
+        problems.append(f"{where}: the query reads no metric this gate knows: {query!r}")
+    for group in GROUPING.findall(query):
+        for label in filter(None, (part.strip() for part in group.split(","))):
+            if label not in known:
+                problems.append(f"{where}: no metric in the query has the label `{label}` it groups by.")
+    return problems
+
+
+def alert_queries(text: str) -> list[tuple[str, str]]:
+    """Every alert in a Prometheus rule file with its query.
+
+    Read by indentation rather than with a YAML parser, which the standard
+    library lacks: `promtool check rules` is what holds the file's syntax.
+    """
+    out: list[tuple[str, str]] = []
+    alert = None
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        named = re.match(r"\s*- alert:\s*(\S+)", line)
+        if named:
+            alert = named.group(1)
+        found = re.match(r"(\s*)expr:\s*(.*)", line)
+        if not found or alert is None:
+            continue
+        query = [] if found.group(2) in (">-", ">", "|", "|-") else [found.group(2)]
+        for after in lines[index + 1 :]:
+            if after.strip() and len(after) - len(after.lstrip()) <= len(found.group(1)):
+                break
+            query.append(after.strip())
+        out.append((alert, " ".join(filter(None, query))))
+    return out
+
+
+def panel_queries(document: object, title: str = "dashboard") -> list[tuple[str, str]]:
+    """Every query in a Grafana dashboard, with the panel it belongs to."""
+    out: list[tuple[str, str]] = []
+    if isinstance(document, dict):
+        title = str(document.get("title") or document.get("name") or title)
+        for key, value in document.items():
+            if key == "expr" and isinstance(value, str):
+                out.append((title, value))
+            elif key == "definition" and isinstance(value, str):
+                out.append((title, value))
+            else:
+                out += panel_queries(value, title)
+    elif isinstance(document, list):
+        for item in document:
+            out += panel_queries(item, title)
+    return out
+
+
+def check_catalogue(root: str, source: str) -> list[str]:
+    """`metrics.md`, the source it catalogues, and what queries it."""
+
+    def read(path: str) -> str:
+        with open(os.path.join(root, path), encoding="utf-8") as handle:
+            return handle.read()
+
+    try:
+        text, rules, board = read(CATALOGUE), read(ALERTS), json.loads(read(DASHBOARD))
+    except (OSError, ValueError) as error:
+        return [f"the catalogue, the alert rules or the dashboard cannot be read: {error}"]
+    metrics, values, problems = parse_catalogue(text)
+    tree: set[str] = set()
+    for directory, _, files in os.walk(os.path.join(root, source)):
+        for name in files:
+            if name.endswith(".rs"):
+                with open(os.path.join(directory, name), encoding="utf-8") as handle:
+                    tree |= set(METRIC_LITERAL.findall(handle.read()))
+    problems += compare_catalogue(metrics, tree)
+
+    alerts, panels = alert_queries(rules), panel_queries(board)
+    for path, queries in ((ALERTS, alerts), (DASHBOARD, panels)):
+        if not queries:
+            problems.append(f"{path}: no query was found, so none was checked.")
+        for title, query in queries:
+            problems += check_query(f"{path}: {title}", query, metrics, values)
+    listed = set(re.findall(r"`(Sunrise[A-Za-z]+)`", section(text, "Alerts") or ""))
+    shipped = {alert for alert, _ in alerts}
+    for name in sorted(shipped ^ listed):
+        there, absent = (ALERTS, f"{CATALOGUE} §Alerts") if name in shipped else (f"{CATALOGUE} §Alerts", ALERTS)
+        problems.append(f"the alert `{name}` is in {there} and not in {absent}.")
+    print(
+        f"observability-catalog: {len(metrics)} metrics catalogued, {len(tree)} in `{source}`, "
+        f"{len(alerts)} alert and {len(panels)} panel queries."
+    )
+    return problems
+
+
 def landing_ref() -> str:
     """The ref a `Last extracted` commit has to be reachable from.
 
@@ -392,12 +624,13 @@ def check(root: str, landing: str = "HEAD") -> int:
         print(f"observability-catalog: {block.kind} block — {len(block.names)} listed, {len(found)} in `{block.path}`.")
 
     problems += check_counts(text, blocks)
+    problems += check_catalogue(root, blocks[1].path)
     problems += check_provenance(root, blocks, landing)
 
     if problems:
         for problem in problems:
             print(f"::error::observability-catalog: {problem}")
-        print(f"::error::observability-catalog: {len(problems)} problem(s) in {DOC}.")
+        print(f"::error::observability-catalog: {len(problems)} problem(s).")
         return 1
     print("OK: observability-catalog clean.")
     return 0
@@ -494,7 +727,7 @@ def self_test() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Check observability.md's extracted blocks.")
+    parser = argparse.ArgumentParser(description="Check the server's metric and event catalogues, and what queries them.")
     parser.add_argument("--root", default=None, help="repository root (default: the working tree this script is in)")
     parser.add_argument("--self-test", action="store_true", help="assert the parsing and comparison rules and exit")
     parser.add_argument(

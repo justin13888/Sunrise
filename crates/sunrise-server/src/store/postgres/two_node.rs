@@ -147,6 +147,18 @@ async fn a_batch_published_on_one_node_reaches_a_stream_on_the_other() {
         "no cross-node fan-out: {body}"
     );
     assert_eq!(ids(live).len(), 1, "one frame, with its log id: {body}");
+    // Timed where it was delivered, from when that node heard of it, and never
+    // under the single node's name.
+    let timed = |client: &Client, name| client.metrics.histogram_count(name, &[]);
+    assert_eq!(timed(&two, "sunrise_sync_bus_fanout_latency_seconds"), 1);
+    assert_eq!(timed(&one, "sunrise_sync_bus_fanout_latency_seconds"), 0);
+    for node in [&one, &two] {
+        assert_eq!(timed(node, "sunrise_sync_fanout_latency_seconds"), 0);
+        let waits = node
+            .metrics
+            .histogram_count("sunrise_db_pool_wait_seconds", &[("result", "ok")]);
+        assert!(waits > 0, "no wait for a pooled connection was timed");
+    }
 
     assert_eq!(
         publish(&two, &writer, 2).await,
