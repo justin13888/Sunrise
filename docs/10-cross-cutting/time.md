@@ -325,7 +325,25 @@ first revisit trigger ("recurring blocks or tasks with a floating anchor").
   [`../08-features/notifications.md`](../08-features/notifications.md)), the device posts one local notification naming the new zone and
   the count of tasks whose time or status changed. When `home_timezone` is set
   and differs from the new zone, views show times in both zones for `zoned`
-  values. *Not built:* nothing reads `home_timezone` yet ([#1488](https://github.com/justin13888/Sunrise/issues/1488)).
+  values.
+
+In the tree, `crates/sunrise-client-core/src/time_settings.rs` decides both
+halves of that: `shows_home_time` for one value, and `home_hours` for a grid's
+hour lines. Both compare what the two clocks read at the instant rather than
+the zones' names, so two zones that agree show one time. The Apple apps write
+the home reading under each hour of the calendar and of Upcoming's week grid,
+and beside a `zoned` block's or task's own time.
+
+A day grid is ruled by the clock, not by elapsed time
+(`crates/sunrise-client-core/src/calendar/clock.rs`): every day column is 24
+equal hours, so an item, the hour label beside it and the place a drag lands
+are one time on every day, and the days of a week stay level. An hour the
+clocks skip is drawn empty and marked: an item ending at the change stops above
+it, one starting there starts below it, and anything dropped in it lands on the
+change. An hour that happens twice is one marked row holding both passes, with
+items in different passes side by side. A place in it is the first pass, but a
+moved item stays on its side of the change and an end is never put before its
+start.
 
 In the tree, the entry point is `Core::on_time_zone_changed`
 (`crates/sunrise-core/src/core/mod.rs`), which returns a `TimeZoneChange`
@@ -350,6 +368,16 @@ The report is a one-off; `Query::Triage` recomputes the same rule on every
 read and flags each such task in the queue (`TriageRow::hard_violation`,
 #1084), so a flag nobody acted on at the change is still there on the next
 launch.
+
+**The day turns too.** Nothing in the vault changes at midnight, or at the
+wake that ends a planner day, but Today, lateness and every "today" on a
+screen does. `crates/sunrise-client-core/src/day_turn.rs` names the day a
+client is drawing and when it ends (`day_mark`), and says whether it has
+turned since. `TimeZoneWatch` asks when that moment comes, and on a clock
+change, a wake from sleep and every foreground, and publishes
+`CoreChange.dayTurned`, on which every screen re-reads. The calendar's grid
+stays on today when it was on today, and on its date otherwise
+(`time_settings::follow_anchor`), over a zone change as over a midnight.
 
 A name the tzdb does not know is refused with `CoreError::UnknownTimeZone`.
 The reader's zone stays as it was (§2), and nothing is published. The reminder

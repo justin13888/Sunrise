@@ -32,8 +32,9 @@ use sunrise_domain::{
 use sunrise_id::EntityRef;
 
 use super::ledger::{NotificationLedger, NudgeRecord};
-use super::policy::{flag, value};
+use super::policy::flag;
 use super::{ClockStyle, PendingNotification, ReminderPolicy};
+use crate::preferences::resolved as value;
 
 /// Every scheduled catalog identifier starts with it.
 pub const CATALOG_PREFIX: &str = "sunrise.notify.";

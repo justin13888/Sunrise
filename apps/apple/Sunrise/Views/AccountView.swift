@@ -43,9 +43,8 @@ struct AccountView: View {
     /// for the reason `devices` is optional: a screen with no open vault has
     /// no cache to describe.
     var storage: AttachmentCacheModel?
-    /// The day schedule, for Settings → Day schedule. Defaulted for the same
-    /// reason; the Mac passes it and iOS does not yet.
-    var daySchedule: DayScheduleModel?
+    /// For Settings → Time and calendar, and → Day schedule.
+    var time: TimePreferences?
     /// The scheduler, for one switch per kind of notification. Defaulted for
     /// the reason `storage` is: with no open vault there is no catalog policy
     /// to show, and the section is left out.
@@ -125,8 +124,9 @@ struct AccountView: View {
 
             notificationSections
 
-            if let daySchedule {
-                DayScheduleSections(model: daySchedule)
+            if let time {
+                TimeSettingsSection(model: time, reminders: reminders)
+                DayScheduleSections(model: time.schedule)
             }
 
             if let bridge = session?.bridge {

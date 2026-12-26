@@ -168,7 +168,7 @@ The graded MUSTs live in three columns: macOS, the CLI and iOS.
 | Today / Inbox / Stream views | met | `Destination.fixed` + per-stream tags → `TaskListView` |
 | Upcoming | met *(no context filter)* | sidebar → `TaskListKind.upcoming(span:)` (⌘3) → `TaskListView` with `UpcomingLayout` under the pinned Unplanned section ([#1386](https://github.com/justin13888/Sunrise/issues/1386)); drag onto a day is previewed through `plan_preview` and committed as one undo step (`UpcomingPlanner`) |
 | Focus mode | met | sidebar → `FocusView` → `FocusModel` (plan, start, interrupt, cascade) |
-| Time-blocking on calendar grid | met | sidebar → `CalendarView` → `CalendarModel`; day and week |
+| Time-blocking on calendar grid | met | sidebar → `CalendarView` → `CalendarModel`; day and week; a date's own hours in the toolbar's **Day schedule** menu |
 | Notes (rich text) | met | task editor → Notes pane → `NoteBodyEditor`; scope per ADR-0020 |
 | Attachments — view image/PDF | met *(bytes this device can get)* | task editor → Attachments pane; `PDFKit` and images inline. Over the auto-fetch threshold the row is a **Download** button → `AttachmentsModel.download(_:)` → `Core::fetch_attachment` ([#227](https://github.com/justin13888/Sunrise/issues/227)); a cancelled transfer restarts from byte 0, as [attachments.md](../02-domain/attachments.md) §Lazy fetch specifies |
 | Attachments — upload | met | `Attach…` file importer and a drop target on the pane → `AttachmentsModel.attach(contentsOf:)` → `Core::attach_file`; the sync driver uploads the queued blob ([#176](https://github.com/justin13888/Sunrise/issues/176), proven by `crates/sunrise-e2e/tests/attachment_bytes_round_trip.rs`) |
@@ -231,7 +231,7 @@ Measured against `apps/apple/iOS/` and the shared `apps/apple/Sunrise/`.
 | Upcoming | met *(no context filter)* | Browse → **Upcoming** → the shared `TaskListView` in a `ScrollView` stack (`UpcomingStack`, [#1234](https://github.com/justin13888/Sunrise/issues/1234)); long-press drag onto a day through `UpcomingPlanner`; `UpcomingUITests` |
 | Today / Inbox / Stream views | met | Today is a tab root; Inbox, stream and context push onto Browse |
 | Focus mode | met | Focus tab → the shared `FocusView`; **Start focus session** on any row |
-| Time-blocking on calendar grid | met | Calendar tab → the shared `CalendarView`: drag-to-create, move, resize, `BlockEditorView` |
+| Time-blocking on calendar grid | met | Calendar tab → the shared `CalendarView`: drag-to-create, move, resize, `BlockEditorView`; the Mac's **Day schedule** menu |
 | Notes (rich text) | met | task editor → Notes pane → `NoteBodyEditor`; scope per ADR-0020 |
 | Attachments — view image/PDF | met *(bytes this device can get)* | task editor → Attachments pane; `PDFView` via `UIViewRepresentable`; the Mac's Download and Cancel ([#227](https://github.com/justin13888/Sunrise/issues/227)) |
 | Attachments — upload | met | `.fileImporter` and a drop target; the Mac's `AttachmentsModel` and core path ([#176](https://github.com/justin13888/Sunrise/issues/176)) |

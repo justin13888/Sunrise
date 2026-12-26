@@ -14,9 +14,11 @@ struct PlacedBlock: Equatable, Identifiable {
     let startMs: Int64
     /// Resolved end, epoch ms.
     let endMs: Int64
-    /// Which column this block sits in, among the blocks it overlaps.
+    /// Where the two are drawn down the column.
+    let clock: ClockBounds
+    /// Which lane this block sits in, among the blocks and tasks it overlaps.
     let lane: Int
-    /// How many columns that cluster of overlapping blocks needs.
+    /// How many lanes that run of overlapping blocks and tasks needs.
     let laneCount: Int
 
     /// The row's grid key: one event of a repeating block is its own chip,
@@ -29,8 +31,8 @@ struct PlacedBlock: Equatable, Identifiable {
 }
 
 /// One timed task, placed on the grid: a task whose `planned_at` is a time
-/// (`docs/08-features/planner.md` §`PlanIntent`), drawn in a track of its
-/// own beside the blocks rather than among them.
+/// (`docs/08-features/planner.md` §`PlanIntent`), drawn among the blocks and
+/// sharing the column's width only with what is on at the same time.
 ///
 /// Its span is the slot the planner gives it: from `planned_at`, as long as
 /// its estimate, or the `planner.default_task_duration_s` preference when it
@@ -41,35 +43,98 @@ struct PlacedTask: Equatable, Identifiable {
     let startMs: Int64
     /// Resolved end, epoch ms, clamped to the column.
     let endMs: Int64
-    /// Which column of the task track it sits in, among the tasks it overlaps.
+    /// Where the two are drawn down the column.
+    let clock: ClockBounds
+    /// Which lane it sits in, among the blocks and tasks it overlaps.
     let lane: Int
-    /// How many columns that cluster of overlapping tasks needs.
+    /// How many lanes that run of overlapping blocks and tasks needs.
     let laneCount: Int
 
     var id: EntityRef { task.id }
 }
 
-/// How a day column shares its width between blocks and timed tasks.
+/// One day's column, ruled by the clock: 9:00 is at one height on every day,
+/// the two a year the clocks change included. What that does to the hour they
+/// skip or repeat, and which moment a place on the column is, are the core's
+/// (`sunrise_client_core::calendar::clock`).
+struct DayClock: Equatable {
+    let fromMs: Int64
+    let toMs: Int64
+    let timeZone: String
+
+    private var day: BlockBounds { BlockBounds(startMs: fromMs, endMs: toMs) }
+
+    /// Where `[startMs, endMs)` is drawn, clamped to the column.
+    func place(startMs: Int64, endMs: Int64) -> ClockBounds {
+        (try? clockBounds(range: BlockBounds(startMs: startMs, endMs: endMs), day: day, tz: timeZone))
+            ?? ClockBounds(topMs: 0, bottomMs: 0)
+    }
+
+    /// The hours the clocks skip or repeat on this day.
+    var changes: [ClockChangeItem] { (try? clockChanges(day: day, tz: timeZone)) ?? [] }
+
+    /// The block a drag between two heights draws, snapped.
+    func drawn(from: Int64, to: Int64, snapMinutes: Int) -> GridSpan? {
+        (try? drawnBlockBounds(
+            fromClockMs: from, toClockMs: to, minutes: Int64(snapMinutes), dayStartMs: fromMs, tz: timeZone
+        )).map { GridSpan(startMs: $0.startMs, endMs: $0.endMs) }
+    }
+
+    /// When a task dropped at the height `clockMs` starts, snapped.
+    func dropped(at clockMs: Int64, snapMinutes: Int) -> Int64 {
+        (try? droppedTaskStart(
+            clockMs: clockMs, minutes: Int64(snapMinutes), dayStartMs: fromMs, tz: timeZone
+        )) ?? fromMs
+    }
+
+    /// The moment the edge a drag holds is over once `item` has been dragged
+    /// `delta` down the clock, snapped: its start, or its end for a resize.
+    func dragged(_ mode: BlockDragMode, _ item: GridSpan, by delta: Int64, snapMinutes: Int) -> Int64 {
+        (try? draggedBlockEdge(
+            gesture: mode == .move ? .move : .resizeEnd,
+            bounds: BlockBounds(startMs: item.startMs, endMs: item.endMs),
+            deltaClockMs: delta,
+            minutes: Int64(snapMinutes),
+            dayStartMs: fromMs,
+            tz: timeZone
+        )) ?? (mode == .move ? item.startMs : item.endMs)
+    }
+}
+
+/// A lane as a day column draws it: how far in, and how wide.
 ///
-/// A task is not a block and is not laid out among them: a column that has a
-/// timed task, or a plan that moves one onto it, gives the trailing part of
-/// its width to a task track, and the blocks keep the rest. A column with
-/// neither gives the blocks all of it, as before the grid drew tasks.
-struct TaskTrack: Equatable {
+/// Blocks, tasks and a plan's ghosts all take their place from here, on the
+/// calendar and on Upcoming's week grid, so an item the core gave a lane of
+/// its own is as wide as the column on both.
+struct LaneFrame: Equatable {
+    /// From the column's leading edge, in points.
+    let x: CGFloat
     let width: CGFloat
-    let shown: Bool
 
-    /// The share of the column the task track takes when it is shown.
-    static let share: CGFloat = 0.4
+    /// The narrowest a chip is drawn while the column has room for it.
+    static let narrowest: CGFloat = 24
+    /// The space left either side of a chip, so two lanes do not touch.
+    static let gutter: CGFloat = 1
 
-    var blockWidth: CGFloat { shown ? width * (1 - Self.share) : width }
-    /// Where the task track starts, in points from the column's leading edge.
-    var taskX: CGFloat { blockWidth }
-    var taskWidth: CGFloat { width - blockWidth }
+    /// Lane `lane` of `count` in a column `columnWidth` wide. Lanes share the
+    /// width evenly; where an even share is under ``narrowest`` they overlap
+    /// one another instead, and the last still ends at the column's edge
+    /// rather than on the next day.
+    init(lane: Int, of count: Int, columnWidth: CGFloat) {
+        let count = max(1, count)
+        let share = min(columnWidth, max(Self.narrowest, columnWidth / CGFloat(count)))
+        let step = count > 1 ? (columnWidth - share) / CGFloat(count - 1) : 0
+        x = step * CGFloat(lane) + Self.gutter
+        width = max(0, share - 2 * Self.gutter)
+    }
+}
 
-    /// A ghost is drawn in the track of what it moves.
-    func x(of ghost: PlanGhost) -> CGFloat { ghost.isTask ? taskX : 0 }
-    func width(of ghost: PlanGhost) -> CGFloat { ghost.isTask ? taskWidth : blockWidth }
+/// Everything timed on one day's column, in one set of lanes.
+struct DayLayout: Equatable {
+    let blocks: [PlacedBlock]
+    let tasks: [PlacedTask]
+    /// What the plan on screen moves, where the drop would leave it.
+    var ghosts: [PlacedGhost] = []
 }
 
 /// A shaded conflict region, placed on the grid.
@@ -80,88 +145,141 @@ struct PlacedConflict: Equatable, Identifiable {
     var id: String { "\(conflict.a)|\(conflict.b)" }
 }
 
-/// A block with its start and end already resolved to instants, before lanes
-/// are assigned. Named rather than a tuple because it is passed between three
-/// functions and a positional `.0` at the third one is how a start and an end
-/// get swapped.
-private struct Resolved<Item> {
-    let item: Item
-    /// Breaks a tie between two items that start together, so the same rows
-    /// always take the same lanes.
-    let key: String
-    let start: Int64
-    let end: Int64
-}
-
-/// Where blocks go on a time grid, and how wide they are.
+/// Where blocks and timed tasks go on a time grid.
 ///
-/// Pure and synchronous, so the interesting decisions — that overlapping
-/// blocks share the width rather than hiding each other, and that a block
-/// running past midnight is clamped to the day it is drawn on rather than
-/// dropped — are testable without a vault, a window, or a clock.
+/// The lanes are the core's (`placeOnGrid`): what overlaps what, who shares
+/// the width, and that an item running past midnight is clamped to the day it
+/// is drawn on. This resolves each item to instants, asks once for the whole
+/// column, and hands each answer back to the row or the task it is about.
 enum BlockLayout {
-    /// Place `rows` on a grid covering `[fromMs, toMs)`.
-    ///
-    /// Blocks are clamped to the window. `Query::DayBlocks` returns anything
-    /// *overlapping* the day, so a block that started yesterday evening and
-    /// runs into this morning arrives here with a start before the window —
-    /// and must be drawn from the top of the day, not off the top of the view.
+    /// Place `rows` and `tasks` together on a column covering `[fromMs, toMs)`.
+    static func layOut(
+        rows: [BlockGridRow],
+        tasks: [UpcomingEvent],
+        fromMs: Int64,
+        toMs: Int64,
+        timeZone: String
+    ) -> DayLayout {
+        layOut(rows: rows, tasks: tasks, extra: [], fromMs: fromMs, toMs: toMs, timeZone: timeZone).layout
+    }
+
+    /// Place `rows` alone, where a caller has only blocks.
     static func place(
         rows: [BlockGridRow],
         fromMs: Int64,
         toMs: Int64,
         timeZone: String
     ) -> [PlacedBlock] {
-        let resolved = rows.map { row in
-            Resolved(
-                item: row,
-                key: row.gridKey,
-                start: timeValueMs(value: row.block.startsAt, tz: timeZone),
-                end: timeValueMs(value: row.block.endsAt, tz: timeZone)
-            )
-        }
-        return pack(clamp(resolved, fromMs: fromMs, toMs: toMs)) { item, lane, count in
-            PlacedBlock(row: item.item, startMs: item.start, endMs: item.end, lane: lane, laneCount: count)
-        }
+        layOut(rows: rows, tasks: [], fromMs: fromMs, toMs: toMs, timeZone: timeZone).blocks
     }
 
-    /// Place the timed tasks among `tasks` on a column covering
-    /// `[fromMs, toMs)`, packed into lanes among themselves as blocks are.
+    /// The column with the plan on screen applied to it, as the drop would
+    /// leave it: what the plan does not move makes room for what it does, and
+    /// each ghost takes the lane its item will have.
     ///
-    /// A task with no time (no `planned_at`, or an all-day one) has no place
-    /// on a time grid and is left out. Its length is its estimate, or
-    /// `defaultDurationS` — the `planner.default_task_duration_s` preference,
-    /// the same slot the planner moves it in.
-    static func placeTasks(
-        _ tasks: [TaskItem],
-        defaultDurationS: UInt64,
+    /// What the plan moves keeps the place it has now, faded by the view, so
+    /// a drag's chip does not change width under the pointer. `moving` holds
+    /// their ids.
+    static func preview(
+        _ current: DayLayout,
+        ghosts: [PlanGhost],
+        moving: Set<String>,
         fromMs: Int64,
         toMs: Int64,
         timeZone: String
-    ) -> [PlacedTask] {
-        let resolved = tasks.compactMap { task -> Resolved<TaskItem>? in
-            guard let start = timedStartMs(of: task, timeZone: timeZone) else { return nil }
-            let seconds = task.estimatedDurationS.flatMap { $0 > 0 ? $0 : nil } ?? defaultDurationS
-            // Capped as the planner caps the slot it moves the task in; a
-            // column is a day, and the part on it is clamped to it below.
-            let lengthMs = Int64(min(max(1, seconds), maxTaskLengthS)) * 1000
-            return Resolved(item: task, key: task.id, start: start, end: start + lengthMs)
+    ) -> DayLayout {
+        guard !ghosts.isEmpty else { return current }
+        let staying = layOut(
+            rows: current.blocks.filter { !moving.contains($0.id) }.map(\.row),
+            tasks: current.tasks
+                .filter { !moving.contains($0.id) }
+                .map { UpcomingEvent(task: $0.task, startMs: $0.startMs, endMs: $0.endMs) },
+            extra: ghosts.compactMap { ghost in
+                ghost.after.map {
+                    GridSpanItem(key: ghost.laneKey, startMs: $0.startMs, endMs: $0.endMs)
+                }
+            },
+            fromMs: fromMs,
+            toMs: toMs,
+            timeZone: timeZone
+        )
+        return DayLayout(
+            blocks: staying.layout.blocks + current.blocks.filter { moving.contains($0.id) },
+            tasks: staying.layout.tasks + current.tasks.filter { moving.contains($0.id) },
+            ghosts: ghosts.map { ghost in
+                PlacedGhost(
+                    ghost: ghost,
+                    before: current.lane(of: ghost),
+                    after: staying.extra[ghost.laneKey] ?? GridLane()
+                )
+            }
+        )
+    }
+
+    /// One call for the whole column. `extra` is what has a span and no chip,
+    /// a plan's ghosts, whose lanes come back by key.
+    private static func layOut(
+        rows: [BlockGridRow],
+        tasks: [UpcomingEvent],
+        extra: [GridSpanItem],
+        fromMs: Int64,
+        toMs: Int64,
+        timeZone: String
+    ) -> (layout: DayLayout, extra: [String: GridLane]) {
+        let blocks = Dictionary(rows.map { (Self.key(block: $0.gridKey), $0) }) { first, _ in first }
+        let timed = Dictionary(tasks.map { (Self.key(task: $0.id), $0.task) }) { first, _ in first }
+        let spans = blocks.map { key, row in
+            GridSpanItem(
+                key: key,
+                startMs: timeValueMs(value: row.block.startsAt, tz: timeZone),
+                endMs: timeValueMs(value: row.block.endsAt, tz: timeZone)
+            )
+        } + tasks.map { GridSpanItem(key: Self.key(task: $0.id), startMs: $0.startMs, endMs: $0.endMs) }
+        var placed = (blocks: [PlacedBlock](), tasks: [PlacedTask](), extra: [String: GridLane]())
+        let day = BlockBounds(startMs: fromMs, endMs: toMs)
+        for place in (try? placeOnGrid(spans: spans + extra, day: day, tz: timeZone)) ?? [] {
+            let (lane, count) = (Int(place.lane), Int(place.laneCount))
+            if let row = blocks[place.key] {
+                placed.blocks.append(PlacedBlock(
+                    row: row, startMs: place.startMs, endMs: place.endMs, clock: place.clock,
+                    lane: lane, laneCount: count
+                ))
+            } else if let task = timed[place.key] {
+                placed.tasks.append(PlacedTask(
+                    task: task, startMs: place.startMs, endMs: place.endMs, clock: place.clock,
+                    lane: lane, laneCount: count
+                ))
+            } else {
+                placed.extra[place.key] = GridLane(lane: lane, count: count)
+            }
         }
-        return pack(clamp(resolved, fromMs: fromMs, toMs: toMs)) { item, lane, count in
-            PlacedTask(task: item.item, startMs: item.start, endMs: item.end, lane: lane, laneCount: count)
+        return (DayLayout(blocks: placed.blocks, tasks: placed.tasks), placed.extra)
+    }
+
+    /// A block's and a task's keys on the grid. Two that start together are
+    /// ordered by them, so a block takes the leading lane.
+    static func key(block gridKey: String) -> String { "block/\(gridKey)" }
+    static func key(task id: EntityRef) -> String { "task/\(id)" }
+
+    /// The timed tasks among `tasks` with the span each is drawn for.
+    static func timed(_ tasks: [TaskItem], defaultDurationS: UInt32, timeZone: String) -> [UpcomingEvent] {
+        tasks.compactMap { task in
+            taskSpan(of: task, defaultDurationS: defaultDurationS, timeZone: timeZone)
+                .map { UpcomingEvent(task: task, startMs: $0.startMs, endMs: $0.endMs) }
         }
     }
 
-    /// Place Upcoming's time-blocked tasks on a column covering
-    /// `[fromMs, toMs)`, packed into lanes among themselves as the calendar's
-    /// timed tasks are. Each already carries its span
-    /// (``UpcomingLayout/eventSpan(of:blocks:timeZone:)``): a bound block's,
-    /// or the planner's slot for its time.
-    static func placeEvents(_ events: [UpcomingEvent], fromMs: Int64, toMs: Int64) -> [PlacedTask] {
-        let resolved = events.map { Resolved(item: $0.task, key: $0.id, start: $0.startMs, end: $0.endMs) }
-        return pack(clamp(resolved, fromMs: fromMs, toMs: toMs)) { item, lane, count in
-            PlacedTask(task: item.item, startMs: item.start, endMs: item.end, lane: lane, laneCount: count)
-        }
+    /// The span `task` is drawn for: from the time it is planned for, as long
+    /// as its estimate, or `defaultDurationS` — the
+    /// `planner.default_task_duration_s` preference, the same slot the
+    /// planner moves it in. `nil` for a task with no time of day, which has no
+    /// place on a time grid.
+    static func taskSpan(of task: TaskItem, defaultDurationS: UInt32, timeZone: String) -> GridSpan? {
+        guard let start = timedStartMs(of: task, timeZone: timeZone) else { return nil }
+        let seconds = task.estimatedDurationS.flatMap { $0 > 0 ? $0 : nil } ?? UInt64(defaultDurationS)
+        // Capped as the planner caps the slot it moves the task in; a column
+        // is a day, and the part on it is clamped to it.
+        return GridSpan(startMs: start, endMs: start + Int64(min(max(1, seconds), maxTaskLengthS)) * 1000)
     }
 
     /// The longest a task is drawn: seven days, the cap the planner puts on
@@ -189,81 +307,6 @@ enum BlockLayout {
         }
     }
 
-    /// The items overlapping `[fromMs, toMs)`, clamped to it, in start order.
-    ///
-    /// Half-open: an item that ends exactly when the window starts is not on
-    /// it.
-    private static func clamp<Item>(
-        _ items: [Resolved<Item>],
-        fromMs: Int64,
-        toMs: Int64
-    ) -> [Resolved<Item>] {
-        items
-            .compactMap { item in
-                guard item.end > fromMs, item.start < toMs else { return nil }
-                return Resolved(
-                    item: item.item, key: item.key, start: max(item.start, fromMs), end: min(item.end, toMs)
-                )
-            }
-            .sorted { lhs, rhs in
-                lhs.start == rhs.start ? lhs.key < rhs.key : lhs.start < rhs.start
-            }
-    }
-
-    /// Each item, made into `Placed` with its lane and how many lanes its
-    /// cluster needs.
-    private static func pack<Item, Placed>(
-        _ resolved: [Resolved<Item>],
-        _ make: (Resolved<Item>, Int, Int) -> Placed
-    ) -> [Placed] {
-        var placed: [Placed] = []
-        for cluster in clusters(of: resolved) {
-            // Greedy column packing: an item takes the first column whose last
-            // occupant has already finished. Items that do not overlap each
-            // other therefore reuse a column, so three blocks where only two
-            // ever overlap cost two columns rather than three.
-            var columnEnds: [Int64] = []
-            var lanes: [Int] = []
-            for item in cluster {
-                if let free = columnEnds.firstIndex(where: { $0 <= item.start }) {
-                    columnEnds[free] = item.end
-                    lanes.append(free)
-                } else {
-                    columnEnds.append(item.end)
-                    lanes.append(columnEnds.count - 1)
-                }
-            }
-            for (item, lane) in zip(cluster, lanes) {
-                placed.append(make(item, lane, columnEnds.count))
-            }
-        }
-        return placed
-    }
-
-    /// Split into runs of blocks that transitively overlap.
-    ///
-    /// Transitively, not pairwise: A overlaps B and B overlaps C means all
-    /// three share the width, even when A and C do not touch. Sizing each pair
-    /// independently would give A and C the same column and draw them on top
-    /// of one another.
-    private static func clusters<Item>(of items: [Resolved<Item>]) -> [[Resolved<Item>]] {
-        var out: [[Resolved<Item>]] = []
-        var current: [Resolved<Item>] = []
-        var clusterEnd = Int64.min
-        for item in items {
-            if current.isEmpty || item.start < clusterEnd {
-                current.append(item)
-                clusterEnd = max(clusterEnd, item.end)
-            } else {
-                out.append(current)
-                current = [item]
-                clusterEnd = item.end
-            }
-        }
-        if !current.isEmpty { out.append(current) }
-        return out
-    }
-
     /// The conflicts that fall inside `[fromMs, toMs)`, clamped to it.
     ///
     /// The conflicts themselves come from `blockConflicts`, which is the
@@ -277,22 +320,6 @@ enum BlockLayout {
         conflicts
             .filter { $0.toMs > fromMs && $0.fromMs < toMs }
             .map { PlacedConflict(conflict: $0) }
-    }
-
-    /// Snap `ms` to the nearest `minutes` boundary within the day starting at
-    /// `dayStartMs`.
-    ///
-    /// `docs/07-clients/interaction-patterns.md` §Drag-and-drop UX tokens sets
-    /// the default at 15 minutes and the choices at {5, 10, 15, 30, 60}.
-    /// Snapping relative to the day's start rather than to the epoch is what
-    /// makes a half-hour zone (India, Newfoundland) snap to :00 and :15 on
-    /// screen instead of :00 and :45.
-    static func snap(ms: Int64, toMinutes minutes: Int, dayStartMs: Int64) -> Int64 {
-        let step = Int64(max(1, minutes)) * 60_000
-        let offset = ms - dayStartMs
-        let snapped = (offset.quotientAndRemainder(dividingBy: step).quotient * step)
-            + (offset % step >= step / 2 ? step : 0)
-        return dayStartMs + snapped
     }
 }
 
@@ -331,9 +358,41 @@ struct PlanGhost: Equatable, Identifiable {
 
     var id: EntityRef { item }
 
-    /// Whether the item is a task, drawn in the task track, rather than a
-    /// block.
+    /// Whether the item is a task rather than a block.
     var isTask: Bool { !DropPayload.taskIDs([item]).isEmpty }
+
+    /// The key its item takes on the grid.
+    var laneKey: String { isTask ? BlockLayout.key(task: item) : BlockLayout.key(block: item) }
+}
+
+/// A lane, and how many share the width with it. One of one is the whole
+/// column.
+struct GridLane: Equatable {
+    var lane = 0
+    var count = 1
+}
+
+/// A ghost with the lanes its two outlines take: `before` where the item is
+/// drawn now, `after` where the drop would draw it.
+struct PlacedGhost: Equatable, Identifiable {
+    let ghost: PlanGhost
+    let before: GridLane
+    let after: GridLane
+    var id: EntityRef { ghost.id }
+}
+
+extension DayLayout {
+    /// The lane the item `ghost` moves is drawn in now. A repeating block has
+    /// an event a day, so the one on this column is the one meant.
+    func lane(of ghost: PlanGhost) -> GridLane {
+        if ghost.isTask {
+            return tasks.first { $0.id == ghost.item }.map { GridLane(lane: $0.lane, count: $0.laneCount) }
+                ?? GridLane()
+        }
+        let same = blocks.filter { $0.blockId == ghost.item }
+        return (same.first { $0.startMs == ghost.before?.startMs } ?? same.first)
+            .map { GridLane(lane: $0.lane, count: $0.laneCount) } ?? GridLane()
+    }
 }
 
 /// A previewed plan, laid out for the grid and put into words.

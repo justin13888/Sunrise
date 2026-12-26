@@ -186,42 +186,23 @@ struct BlockLayoutTests {
         #expect(shaded.map(\.id) == ["blk_a|blk_b"])
     }
 
-    @Test
-    func snappingRoundsToTheNearestSlot() {
-        #expect(BlockLayout.snap(ms: at(9, 7), toMinutes: 15, dayStartMs: Self.dayStart) == at(9))
-        #expect(BlockLayout.snap(ms: at(9, 8), toMinutes: 15, dayStartMs: Self.dayStart) == at(9, 15))
-        #expect(BlockLayout.snap(ms: at(9, 20), toMinutes: 30, dayStartMs: Self.dayStart) == at(9, 30))
-        #expect(BlockLayout.snap(ms: at(9, 4), toMinutes: 5, dayStartMs: Self.dayStart) == at(9, 5))
-    }
-
-    /// Snapping is relative to the day, not the epoch. India is UTC+5:30, so
-    /// epoch-relative snapping would offer :00 and :45 on a 15-minute grid.
-    @Test
-    func snappingIsRelativeToTheDayNotTheEpoch() {
-        let halfHourZone = Self.dayStart - 30 * 60_000
-        #expect(
-            BlockLayout.snap(ms: halfHourZone + 9 * 3_600_000 + 60_000,
-                             toMinutes: 15,
-                             dayStartMs: halfHourZone)
-                == halfHourZone + 9 * 3_600_000
-        )
-    }
-
     // MARK: - Timed tasks
 
     private func task(_ id: String, at start: Int64?, estimateS: UInt64? = nil) -> TaskItem {
         Fixture.task(id: "tsk_\(id)", estimateS: estimateS, scheduledAt: start.map { .instant(at: $0) })
     }
 
-    private func placeTasks(_ tasks: [TaskItem]) -> [PlacedTask] {
-        BlockLayout.placeTasks(
-            tasks,
-            defaultDurationS: 30 * 60,
+    private func layOut(_ rows: [BlockGridRow] = [], tasks: [TaskItem] = []) -> DayLayout {
+        BlockLayout.layOut(
+            rows: rows,
+            tasks: BlockLayout.timed(tasks, defaultDurationS: 30 * 60, timeZone: Self.tz),
             fromMs: Self.dayStart,
             toMs: Self.dayStart + 86_400_000,
             timeZone: Self.tz
         )
     }
+
+    private func placeTasks(_ tasks: [TaskItem]) -> [PlacedTask] { layOut(tasks: tasks).tasks }
 
     /// A timed task is drawn as long as the planner's slot for it: its
     /// estimate, or the default duration when it has none.
@@ -250,10 +231,9 @@ struct BlockLayoutTests {
         #expect(placed.map(\.id) == ["tsk_d"])
     }
 
-    /// Two tasks that overlap share the task track's width, as two blocks
-    /// share the column's; one running past midnight is clamped to the day.
+    /// Two tasks that overlap share the column's width, as two blocks do; one running past midnight is clamped to the day.
     @Test
-    func overlappingTasksShareTheTrackAndALateOneIsClamped() {
+    func overlappingTasksShareTheWidthAndALateOneIsClamped() {
         let placed = placeTasks([
             task("a", at: at(9), estimateS: 3_600),
             task("b", at: at(9, 30)),
@@ -275,23 +255,111 @@ struct BlockLayoutTests {
         #expect(placeTasks([task("b", at: at(9) - 8 * day, estimateS: 30 * 86_400)]).isEmpty)
     }
 
-    /// A task's ghost is drawn in the task track, a block's beside it.
+    // MARK: - Widths
+
+    /// #1449: a task beside no block at its time is as wide as the column,
+    /// however many blocks the rest of the day has, and one that overlaps a
+    /// block shares the width with it alone.
+    @Test
+    func aTaskIsNarrowedOnlyByWhatItOverlaps() throws {
+        let day = layOut(
+            [row("standup", at(9), at(10)), row("review", at(13), at(14))],
+            tasks: [
+                task("dentist", at: at(17, 30), estimateS: 3_600),
+                task("notes", at: at(13, 30), estimateS: 3_600)
+            ]
+        )
+        func width(_ lane: Int, _ count: Int) -> CGFloat {
+            LaneFrame(lane: lane, of: count, columnWidth: 160).width
+        }
+        let dentist = try #require(day.tasks.first { $0.id == "tsk_dentist" })
+        #expect(width(dentist.lane, dentist.laneCount) == 158, "the column, less a point either side")
+        let standup = try #require(day.blocks.first { $0.id == "blk_standup" })
+        #expect(width(standup.lane, standup.laneCount) == 158, "a block no task overlaps keeps it too")
+        let notes = try #require(day.tasks.first { $0.id == "tsk_notes" })
+        let review = try #require(day.blocks.first { $0.id == "blk_review" })
+        #expect(width(notes.lane, notes.laneCount) == 78)
+        #expect(width(review.lane, review.laneCount) == 78)
+        #expect(Set([notes.lane, review.lane]) == [0, 1], "side by side, not one over the other")
+    }
+
+    /// Lanes share the width evenly, and where a share would be too thin to
+    /// read they overlap instead of running onto the next day's column.
+    @Test
+    func lanesNeverLeaveTheirColumn() {
+        let halves = (0..<2).map { LaneFrame(lane: $0, of: 2, columnWidth: 100) }
+        #expect(halves.map(\.x) == [1, 51])
+        #expect(halves.map(\.width) == [48, 48])
+        for column in [CGFloat(20), 40, 100] {
+            for count in 1...8 {
+                let last = LaneFrame(lane: count - 1, of: count, columnWidth: column)
+                #expect(last.x + last.width <= column, "\(count) lanes in \(column) points")
+            }
+        }
+    }
+
+    // MARK: - A plan's preview
+
+    private func preview(_ day: DayLayout, _ ghosts: [PlanGhost], moving: Set<String>) -> DayLayout {
+        BlockLayout.preview(
+            day,
+            ghosts: ghosts,
+            moving: moving,
+            fromMs: Self.dayStart,
+            toMs: Self.dayStart + 86_400_000,
+            timeZone: Self.tz
+        )
+    }
+
+    /// With a plan on screen, what it does not move makes room for where the
+    /// item would land, the ghost takes the lane it would have there, and the
+    /// dragged chip keeps the place it has.
+    @Test
+    func aPlansGhostTakesTheLaneTheDropWouldGiveIt() throws {
+        let day = layOut([row("fixed", at(9), at(10))], tasks: [task("moved", at: at(14))])
+        #expect(day.blocks.first?.laneCount == 1)
+        let ghost = PlanGhost(
+            item: "tsk_moved",
+            role: .subject,
+            before: GridSpan(startMs: at(14), endMs: at(14, 30)),
+            after: GridSpan(startMs: at(9), endMs: at(9, 30)),
+            severity: nil
+        )
+        let after = preview(day, [ghost], moving: ["tsk_moved"])
+        let fixed = try #require(after.blocks.first)
+        #expect(fixed.laneCount == 2, "it makes room")
+        let moved = try #require(after.tasks.first)
+        #expect(moved.startMs == at(14) && moved.laneCount == 1, "the chip has not moved")
+        let placed = try #require(after.ghosts.first)
+        #expect(placed.before == GridLane(lane: 0, count: 1))
+        #expect(placed.after.count == 2)
+        #expect(placed.after.lane != fixed.lane, "beside the block, not over it")
+    }
+
+    /// Moving the item away hands its lane back to what it overlapped.
+    @Test
+    func aPlanThatMovesAnItemAwayGivesItsWidthBack() throws {
+        let day = layOut([row("fixed", at(9), at(10))], tasks: [task("moved", at: at(9))])
+        #expect(day.blocks.first?.laneCount == 2)
+        let ghost = PlanGhost(
+            item: "tsk_moved",
+            role: .subject,
+            before: GridSpan(startMs: at(9), endMs: at(9, 30)),
+            after: GridSpan(startMs: at(15), endMs: at(15, 30)),
+            severity: nil
+        )
+        let after = preview(day, [ghost], moving: ["tsk_moved"])
+        #expect(after.blocks.first?.laneCount == 1)
+        #expect(after.ghosts.first?.before.count == 2)
+        #expect(after.ghosts.first?.after == GridLane(lane: 0, count: 1))
+        #expect(preview(day, [], moving: []) == day, "no plan, no change")
+    }
+
     @Test
     func aGhostKnowsWhetherItIsATask() {
         let task = PlanGhost(item: "tsk_a", role: .subject, before: nil, after: nil, severity: nil)
         let block = PlanGhost(item: "blk_a", role: .rippled, before: nil, after: nil, severity: nil)
         #expect(task.isTask)
         #expect(!block.isTask)
-        let track = TaskTrack(width: 100, shown: true)
-        #expect(track.x(of: task) == 60 && track.width(of: task) == 40)
-        #expect(track.x(of: block) == 0 && track.width(of: block) == 60)
-    }
-
-    /// A column with no task gives its blocks all of its width.
-    @Test
-    func aColumnWithNoTaskKeepsItsWholeWidthForBlocks() {
-        let track = TaskTrack(width: 100, shown: false)
-        #expect(track.blockWidth == 100)
-        #expect(track.taskWidth == 0)
     }
 }
