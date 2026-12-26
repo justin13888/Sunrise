@@ -5,11 +5,11 @@
 //! that a fall-back night repeats reads as its first pass. An instant in the
 //! second pass therefore has no value that reads back as it.
 
-use super::to_ts;
+use super::{to_ts, Edge};
 use crate::time::SunriseTime;
 use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::Timestamp;
 
 /// How far before a span a clock change can lie and still repeat a time in
 /// it: more than any zone has ever turned its clocks back.
@@ -48,10 +48,13 @@ fn with_civil(template: &SunriseTime, civil: DateTime) -> SunriseTime {
     }
 }
 
-/// The second passes of repeated wall-clock time that meet `[from, to)`,
-/// epoch seconds, on `template`'s clock: each half open, in order. An instant
-/// in one is written as a wall clock that reads back earlier, and every other
-/// instant reads back as itself.
+/// The second passes of repeated wall-clock time that hold an instant of
+/// `[from, to]`, epoch seconds, on `template`'s clock: each half open, in
+/// order. An instant in one is written as a wall clock that reads back
+/// earlier, and every other instant reads back as itself.
+///
+/// `to` is one of the instants: an item may end where a search window does,
+/// and a pass that starts there makes that end read back earlier.
 pub(super) fn second_passes(
     template: &SunriseTime,
     (from, to): (i64, i64),
@@ -62,14 +65,21 @@ pub(super) fn second_passes(
     };
     clock
         .following(to_ts(from.saturating_sub(LONGEST_REPEAT_S)))
-        .map(|change| (change.timestamp(), change.offset()))
-        .take_while(|(at, _)| at.as_second() < to)
-        .filter_map(|(at, offset)| {
-            let before = clock.to_offset(at.checked_sub(SignedDuration::from_secs(1)).ok()?);
-            let repeated = i64::from(before.seconds()) - i64::from(offset.seconds());
-            Some((at.as_second(), at.as_second() + repeated))
+        .map(|change| change.timestamp())
+        .take_while(|at| at.as_second() <= to)
+        .filter_map(|at| {
+            // Read as a stored value is, not from the offsets either side of
+            // the change, so a pass here is one a value cannot say.
+            let civil = at.to_zoned(clock.clone()).datetime();
+            match clock.to_ambiguous_timestamp(civil).offset() {
+                AmbiguousOffset::Fold { before, after } => {
+                    let repeated = i64::from(before.seconds()) - i64::from(after.seconds());
+                    Some((at.as_second(), at.as_second() + repeated))
+                }
+                _ => None,
+            }
         })
-        .filter(|&(start, end)| start < end && from < end)
+        .filter(|&(_, end)| from < end)
         .collect()
 }
 
@@ -80,10 +90,30 @@ pub(super) fn second_passes(
 /// at which that hour finishes, the first that reads after it: the item is
 /// longer by at most the time repeated, never shorter and never empty.
 pub(super) fn end_at(template: &SunriseTime, at: i64, zone: &TimeZone) -> (SunriseTime, i64) {
-    let at = second_passes(template, (at, at.saturating_add(1)), zone)
+    let at = second_passes(template, (at, at), zone)
         .first()
         .map_or(at, |&(_, finished)| finished);
     (retime(template, at, zone), at)
+}
+
+/// A resized `edge` dragged to `to`, epoch seconds, in the kind `template` is,
+/// and the instant that value reads back as.
+///
+/// An end follows [`end_at`]. A start in the second pass of a repeated hour is
+/// written as it is and reads as the first. Either way the item is no shorter
+/// than it was dragged to.
+pub(super) fn edge_at(
+    edge: Edge,
+    template: &SunriseTime,
+    to: i64,
+    zone: &TimeZone,
+) -> (SunriseTime, i64) {
+    if edge == Edge::End {
+        return end_at(template, to, zone);
+    }
+    let start = retime(template, to, zone);
+    let at = start.resolve_in(zone).map_or(to, Timestamp::as_second);
+    (start, at)
 }
 
 /// `t`, a wall-clock time, moved by the wall-clock distance from `from` to

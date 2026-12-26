@@ -75,7 +75,7 @@ pub enum PlanIntent {
         /// Its new start: the occurrence's, for a recurring block.
         to_start: SunriseTime,
     },
-    /// Drag a block's top or bottom edge.
+    /// Drag a block's top or bottom edge, to the instant `to` names.
     ResizeBlock {
         /// The block.
         block: EntityRef,
@@ -84,7 +84,9 @@ pub enum PlanIntent {
         occurrence: Option<PlanOccurrence>,
         /// Which edge.
         edge: Edge,
-        /// Where the edge lands.
+        /// Where the edge lands. An instant is written in the kind the edge
+        /// has, and says which pass of a repeated hour it is in, which a
+        /// wall clock cannot; any other kind is written as it is.
         to: SunriseTime,
     },
     /// Move many tasks to a day. `place` = false keeps them date-only on that
@@ -546,6 +548,13 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
         } => {
             let i = world.subject_index(*block)?;
             let at = resolve(to, &inputs.zone)?;
+            let kind = world.edge_kind(i, *edge);
+            let instant = |t: &SunriseTime| matches!(t, SunriseTime::Instant { .. });
+            let (to, at) = if instant(to) && !instant(kind) {
+                civil::edge_at(*edge, kind, at, &inputs.zone)
+            } else {
+                (to.clone(), at)
+            };
             let Pos::Slot(s, e) = world.items[i].before else {
                 return Err(PlanIntentError::Unresolvable);
             };

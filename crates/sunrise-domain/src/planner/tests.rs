@@ -3,6 +3,7 @@ use crate::constraint::{ConstraintSeverity, TimeOfDayRange};
 use jiff::civil::{date, time, DateTime};
 
 mod clock_changes;
+mod clock_properties;
 mod constraints;
 mod occurrences;
 mod properties;
@@ -337,7 +338,6 @@ fn nothing_is_placed_past_sleep_and_a_full_evening_unschedules() {
     assert_eq!(diff.unscheduled[0].reason, UnscheduleReason::NoRoomInDay);
 }
 
-#[test]
 /// A block has no no-time lane, so one with nowhere else to go stays where it
 /// is and overlaps: a diff that unscheduled it could not be committed.
 #[test]
@@ -362,6 +362,7 @@ fn a_block_with_no_room_in_its_day_stays_where_it_is() {
     );
 }
 
+#[test]
 fn a_sleep_past_midnight_is_part_of_the_day() {
     // Plannable 09:00 to 01:00 the next morning; the only free time is
     // 00:00–01:00, which still belongs to D.

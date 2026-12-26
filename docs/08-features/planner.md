@@ -162,7 +162,8 @@ pub enum PlanIntent {
     /// names the event dragged and how far the drag reaches, and `to_start`
     /// is that event's; it is `None` for a block with no rule.
     MoveBlock { block: EntityRef, occurrence: Option<PlanOccurrence>, to_start: SunriseTime },
-    /// Drag a block's top or bottom edge.
+    /// Drag a block's top or bottom edge. A `to` that is an `Instant` is
+    /// written in the kind the edge has.
     ResizeBlock { block: EntityRef, occurrence: Option<PlanOccurrence>, edge: Edge, to: SunriseTime },
     /// Move many tasks to a day (Upcoming drag, triage Defer, "Move to tomorrow").
     /// `place` = false keeps them date-only on that day; true slots them into
@@ -211,7 +212,9 @@ pub enum UnscheduleKeep {
 `SunriseTime` keeps its kind through the planner
 ([`../10-cross-cutting/time.md`](../10-cross-cutting/time.md)): a drop onto a
 zoned grid writes a `Zoned` time in the grid's zone, and a drop onto a day
-writes `AllDay`. The solver never flattens a kind to `Instant`.
+writes `AllDay`. The solver never flattens a kind to `Instant`. A resize sends
+the instant its edge was dragged to, which the planner writes in the kind that
+edge has: a wall clock could not say which pass of a repeated hour was meant.
 
 A moved block keeps its elapsed length, so its end is an instant the planner
 works out, and on a night the clock goes back a `Zoned` or `Floating` value may
@@ -221,6 +224,11 @@ hour finishes (`crates/sunrise-domain/src/planner/civil.rs#end_at`). The block
 is longer by at most the time repeated, never shorter and never empty, and the
 rules judge the end that is stored. A task stores no end, so its rules read the
 one its estimate gives, and only the slot drawn for it is rounded.
+
+A resized end follows the same rule: dragged into the second pass, it is stored
+where the repeated hour finishes, so the block is never shorter than it was
+dragged to. A start dragged there is stored as it reads, in the first pass,
+which makes the block longer and not shorter.
 
 ### `PlanDiff`
 
@@ -435,7 +443,9 @@ The name match serves this annotation and nothing else.
    [ADR-0048](../11-adr/0048-interactive-planner.md) §Decision 4. Items pushed
    into by a candidate join the conflict set, so a ripple chains. A slot that
    starts or ends in the second pass of a repeated hour is never a candidate,
-   here or for `AutoPlace`: stored, it would read as another slot.
+   here or for `AutoPlace`: stored, it would read as another slot. That holds
+   for a slot that ends on the window's last instant too, which can be the
+   change itself in the item's own zone.
 5. **Stop** when the space is exhausted or `search_budget` (a count of
    evaluated assignments, **4096**) is spent. Keep the best assignment found;
    set `truncated` if the budget ran out.

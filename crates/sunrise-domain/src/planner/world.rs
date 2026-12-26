@@ -4,12 +4,13 @@
 use super::civil::{end_at, retime, second_passes, shift_with};
 use super::encode::{diff_id, plan_base};
 use super::{
-    intent_items, rules, to_ts, MoveRole, OccurrenceScope, PlanDay, PlanDiff, PlanDiffId,
+    intent_items, rules, to_ts, Edge, MoveRole, OccurrenceScope, PlanDay, PlanDiff, PlanDiffId,
     PlanInputs, PlanIntent, PlanIntentError, PlanMove, PlanOccurrence, PlanPosition, PlanRule,
     PlanSeverity, PlanTask, PlanUnscheduled, PlanViolation, UnscheduleReason,
 };
 use crate::time::SunriseTime;
 use jiff::civil::Date;
+use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_id::EntityRef;
 
@@ -255,10 +256,16 @@ impl<'a> World<'a> {
                 }
             }
         }
-        let span = match (window.first(), window.last()) {
-            (Some(a), Some(b)) => (a.day.0.as_second(), b.day.1.as_second()),
-            _ => (0, 0),
+        // Every bound a searched slot can have. A plannable window opens
+        // before its planner day where the night before ran past this day's
+        // wake.
+        let bounds = || {
+            window
+                .iter()
+                .flat_map(|d| [d.day.0, d.day.1, d.plannable.0, d.plannable.1])
+                .map(Timestamp::as_second)
         };
+        let span = (bounds().min().unwrap_or(0), bounds().max().unwrap_or(0));
         let fresh = match zone.iana_name() {
             Some(name) => SunriseTime::zoned(to_ts(span.0).to_zoned(zone.clone()).datetime(), name),
             None => SunriseTime::instant(to_ts(span.0)),
@@ -315,6 +322,19 @@ impl<'a> World<'a> {
                 || to_ts(s).to_zoned(self.inputs.zone.clone()).date(),
                 |d| d.date,
             )
+    }
+
+    /// The kind an edge of block `i` is written in where a drag names an
+    /// instant: the one the edge has, or the reader's wall clock for a kind
+    /// that has no time of day.
+    pub(super) fn edge_kind(&self, i: usize, edge: Edge) -> &SunriseTime {
+        let item = &self.items[i];
+        match edge {
+            Edge::Start => item.start_kind.as_ref(),
+            Edge::End => item.end_kind.as_ref(),
+        }
+        .filter(|t| !matches!(t, SunriseTime::AllDay { .. } | SunriseTime::Unknown { .. }))
+        .unwrap_or(&self.fresh)
     }
 
     /// The window day an instant is in.

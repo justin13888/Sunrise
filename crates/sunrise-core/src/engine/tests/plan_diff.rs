@@ -8,6 +8,8 @@ use crate::inner_op::InnerOp;
 use sunrise_domain::planner::{PlanIntent, PlanPosition, PlanRule, PlanSeverity, SlotTarget};
 use sunrise_domain::{BlockKind, BlockSource};
 
+mod clock_properties;
+
 const NOW_MS: u64 = 1_700_000_000_000;
 
 fn at(h: i8, m: i8) -> SunriseTime {
@@ -1562,6 +1564,82 @@ mod clock_changes {
             };
             commit(&e, &mut db, &intent);
             assert_eq!(slot(&db, id), (on(first, want.0), on(first, want.1)));
+        }
+    }
+
+    /// Midnight in Mexico City on 2026-11-01 is the instant New York's clock
+    /// goes back. A New York block rippled in the last hour of that reader's
+    /// day keeps its length once committed: it is not put to end at midnight,
+    /// where it would be stored to 01:00 EDT, an hour before.
+    #[test]
+    fn a_ripple_at_the_end_of_another_zones_day_keeps_its_length() {
+        let e = engine_in("America/Mexico_City");
+        let day = date(2026, 10, 31);
+        let ny = |d: Date, h, m| SunriseTime::zoned(d.at(h, m, 0, 0), NY);
+        for (end, long, to, want) in [
+            // 90 minutes: a drop on 21:30-22:30 leaves 22:30-24:00 free.
+            ((1, 30), (10, 0), (21, 30), ((22, 0), (23, 30))),
+            // 60 minutes: a drop on 21:45-23:00 leaves 23:00-24:00 free.
+            ((1, 0), (10, 15), (21, 45), ((22, 45), (23, 45))),
+        ] {
+            let mut db = db();
+            let dragged = block_of_kind(&e, &mut db, on(day, (9, 0)), on(day, long), None, None);
+            let (from, until) = (ny(NY_FALL, 0, 0), ny(NY_FALL, end.0, end.1));
+            let rippled = block_of_kind(&e, &mut db, from, until, Some(BlockKind::Flexible), None);
+            let intent = PlanIntent::MoveBlock {
+                block: dragged,
+                occurrence: None,
+                to_start: on(day, to),
+            };
+            commit(&e, &mut db, &intent);
+            let (from, until) = want;
+            assert_eq!(
+                slot(&db, rippled),
+                (ny(day, from.0, from.1), ny(day, until.0, until.1))
+            );
+        }
+    }
+
+    /// A block's end dragged to an instant in the second pass is stored to
+    /// where the repeated hour finishes, for a block with no rule, for one
+    /// event of a series and for every event.
+    #[test]
+    fn an_end_dragged_into_the_second_pass_is_never_stored_short() {
+        for (zone, d, to) in [
+            (NY, NY_FALL, "2026-11-01T06:00:00Z"),
+            (NY, NY_FALL, "2026-11-01T06:45:00Z"),
+            (LORD_HOWE, LH_FALL, "2026-04-04T15:15:00Z"),
+        ] {
+            let e = engine_in(zone);
+            let to = SunriseTime::instant(to.parse().unwrap());
+            let resize = |block, occurrence| PlanIntent::ResizeBlock {
+                block,
+                occurrence,
+                edge: Edge::End,
+                to: to.clone(),
+            };
+            let bounds = ((0, 30), (1, 45));
+            let mut plain = db();
+            let id = block_of_kind(&e, &mut plain, on(d, bounds.0), on(d, bounds.1), None, None);
+            commit(&e, &mut plain, &resize(id, None));
+            assert_eq!(slot(&plain, id), (on(d, (0, 30)), on(d, (2, 0))));
+            for scope in [OccurrenceScope::This, OccurrenceScope::All] {
+                let mut db = db();
+                let (id, first) = daily(&e, &mut db, d, bounds);
+                let key = occurrence(d, (0, 30), scope);
+                let diff = commit(&e, &mut db, &resize(id, Some(key.clone())));
+                let after = PlanPosition::Slot {
+                    start: on(d, (0, 30)),
+                    end: on(d, (2, 0)),
+                };
+                assert_eq!(diff.moves[0].after, after, "{zone} {scope:?}");
+                if scope == OccurrenceScope::All {
+                    assert_eq!(slot(&db, id), (on(first, (0, 30)), on(first, (2, 0))));
+                } else {
+                    let x = &read_block_row(&db, id).exceptions[&key.key];
+                    assert_eq!(x.ends_at, Some(on(d, (2, 0))));
+                }
+            }
         }
     }
 
