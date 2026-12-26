@@ -5,7 +5,7 @@
 //! fetches its bytes a chunk at a time, under the
 //! share's relay grant, on the policy the account's own attachments are
 //! fetched on: thumbnails, then originals under the auto-fetch threshold
-//! ([`crate::blob_sync::fetch_candidates`]).
+//! ([`crate::blob_sync::blobs_wanted`]).
 //!
 //! What arrives is checked as the account's own is
 //! ([`crate::blob_transfer::download`]), and written in a blob store of the

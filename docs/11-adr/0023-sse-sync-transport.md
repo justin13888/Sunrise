@@ -189,6 +189,12 @@ carried as whole frames, and a P2P or WebTransport path still re-enters here.
 What changed is that the seam also carries the account API, and a new
 transport either implements it or answers `Unsupported`.
 
+**Since then (2026-12, #1490).** `blob_fetch` became `blob_fetch_chunk`, and
+the blob routes that resume a transfer and erase a file joined it:
+`blob_upload_status`, `blob_delete` and `blob_restore`. `blob_channel` gives the
+driver a second connection to the same relay under the same binding, so a large
+file never holds the one the ops travel on.
+
 **The account and blob routes use the generated client.** When the trait
 widened, `SseTransport` reached every route it calls through its own `hyper`
 client in `crates/sunrise-sync/src/sse/`, so the first Consequence held for the

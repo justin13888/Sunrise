@@ -154,6 +154,11 @@ projections.
 * **Blob cache** — `blob_cache`, `blob_cache_backfill` (migration 0038). This
   device's index of its sealed blobs for the LRU, never an op and never synced.
   See [`blob-store.md`](./blob-store.md) §Cache eviction.
+* **Blob lifecycle** — `blob_staging`, `blob_removals` (migration 0064). The
+  blobs an attach is still writing, whose chunks a launch deletes when it finds
+  the row, and the ones nothing live names, with when each was removed and which
+  copies have been erased. Local to this device. See
+  [`../02-domain/attachments.md`](../02-domain/attachments.md) §Deletion.
 * **Devices** — `devices`, `device_revocations`, `device_revoke_ops`,
   `device_read_bounds`, `device_features`, `device_preferences`. The known
   devices, the revocation register, the ledger it is derived from, the monotone

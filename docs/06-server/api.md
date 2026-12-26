@@ -544,8 +544,9 @@ release is no longer supported.
 
 **The client is `sunrise_sync::Transport`'s blob methods**, implemented by
 `SseTransport` and driven by `sunrise_core::sync_driver` out of the
-`blob_uploads` queue; `crates/sunrise-core/src/blob_sync.rs` records where the
-upload is driven from, what a retry re-uses, and every bound on it.
+`blob_uploads` queue; `crates/sunrise-core/src/blob_upload.rs` records where the
+upload is driven from and what a retry re-uses, and `blob_sync.rs` every bound
+on a pass.
 
 All of them go through the generated relay client
 ([#774](https://github.com/justin13888/Sunrise/issues/774)):

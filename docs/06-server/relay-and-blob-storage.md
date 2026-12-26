@@ -60,7 +60,7 @@ fan-out are the same machinery on the owner's channel (`Session::channel`).
 - **The owner's snapshot and blobs, through the same grant.**
   `GET /snapshots/{stream_id}?grant=…` answers the owner's pin for that
   Stream, so a viewer whose cursor fell behind retention resolves its
-  `SYNC_CURSOR_GAP` from it, and `GET /blobs/{blob_id}?grant=…` reads the
+  `SYNC_CURSOR_GAP` from it, and `GET /blobs/{blob_id}/chunks/{idx}?grant=…` reads the
   owner's blob tree (`account_key(owner)`), for the record and for the Stream's
   attachments. The grant is checked first and refused with the same
   `403 RELAY_GRANT_REVOKED` whatever the case, so neither read says which
@@ -394,7 +394,7 @@ under [Schema versions and pragmas](#schema-versions-and-pragmas-implemented).
 | Init upload | **As built:** server returns N *relative* URLs, `/api/v1/blobs/<upload_id>/<i>`, which it serves itself. Presigned PUT URLs and their 1-hour expiry are the unbuilt managed shape. |
 | Upload chunks | **As built:** `PUT` to the relay, 1..=1 MiB per chunk, at most 4096 chunks, 100 MB per blob. |
 | Finalize | Client posts `chunk_hashes` — one `BLAKE3(ciphertext_chunk)` per entry, lowercase hex, **64 characters** (32 bytes), plus a `content_hash` over the concatenation. The server re-reads every stored chunk and re-hashes it; a mismatch on any chunk or on the concatenation is `400 BLOB_HASH_MISMATCH`, and a chunk that never arrived is `409 BLOB_CHUNK_MISSING` (see [`api.md`](./api.md)). No ETag shortcut is taken — the check is always a real re-hash. There is no `plaintext_hash` server-side; that's a client-only concept. |
-| Download | **As built:** `GET /api/v1/blobs/<blob_id>` reassembles the chunks and returns `application/octet-stream` from the relay. Presigned GET URLs and their 24-hour expiry are the unbuilt managed shape. |
+| Download | **As built:** `GET /api/v1/blobs/<blob_id>/chunks/<i>` returns one chunk as `application/octet-stream` from the relay, so a client resumes at the chunk it lacks. `GET /api/v1/blobs/<blob_id>` still returns them all, for `core-v0.2.0`. Presigned GET URLs and their 24-hour expiry are the unbuilt managed shape. |
 | Delete | **As built:** `DELETE /api/v1/blobs/<blob_id>` writes a tombstone naming the op that detached the blob. The ciphertext stays readable until the maintenance pass collects it, after `gc_grace_days` and once every active device has acknowledged that op through its subscribe cursors. See [`api.md`](./api.md) §Blobs. |
 
 Persisted blob payloads carry the uniform 5-byte magic prefix from [`../10-cross-cutting/protocol-versioning.md`](../10-cross-cutting/protocol-versioning.md) §3, but the server stores opaque bytes and does not introspect.

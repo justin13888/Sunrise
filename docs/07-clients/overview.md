@@ -135,7 +135,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `blocks [day\|week]` | array of `{id, title, stream, starts_at, ends_at, tasks}` |
 | `devices` | array of `{id, nickname, platform, this_device, revoked, read_bounded, current, admitted_after_revocation, revoked_by_authority, withdrawable}` |
 | `identity [status]` | `{account, current, rotations, this_device_is_current, holds_recovery_key, can_sponsor}` |
-| `attachments <task>` | array of `{id, filename, mime_type, size_bytes, state, upload_pending, upload_hold}`, `state` one of `here`, `downloading`, `partial`, `fetchable`, `never_uploaded`; `upload_pending` is `true` while a file attached on this device has not reached the relay, and `upload_hold` says why when the relay did: `relay_limit`, `refused` or `null` |
+| `attachments <task>` | array of `{id, filename, mime_type, size_bytes, state, upload_hold, upload_pending}`, `state` one of `here`, `downloading`, `partial`, `fetchable`, `never_uploaded`; `upload_pending` is `true` while a file attached on this device has not reached the relay, and `upload_hold` says why when the relay did: `relay_limit`, `refused` or `null` |
 | `review` | `{window: {start_ms, end_ms}, totals: {completed, deferred, dropped, created, reopened}, streams: [{id, name, completed, deferred, untouched}], slipped: [task]}` |
 | `review daily` | `{since_ms, inbox, today, blocked}`, each an array of tasks |
 | `brief morning\|evening` | `{brief, headline, sections: [{id, title, tasks}]}` |
@@ -453,7 +453,9 @@ because those call for different things: offline retries on its own, the
 other two do not. `sync status` prints that badge and the outbox depth, offline
 or not. `SUNRISE_SYNC_URL` is checked by the client layer's relay-URL rule
 (`relay_url::parse_relay_url`: `https://`, or `http://` to this machine, and
-nothing past the port) before `sync`, `bootstrap` or `recover` dial it.
+nothing past the port) before `sync`, `bootstrap` or `recover` dial it. Attachments
+on their way get a bound of their own, five minutes: what is left goes on in the
+next run.
 
 The CLI is also how the whole stack is proven without any UI —
 `cargo test -p sunrise-cli` drives the real binary against a real vault, and a

@@ -173,7 +173,7 @@ attached (`apps/apple/Sunrise/Tasks/ThumbnailRenderer.swift`), with QuickLook
 Thumbnailing for the image and ImageIO for the original's pixel size and the
 encoding. It redraws into a fresh sRGB bitmap, so none of the original's
 metadata survives; ImageIO's JPEG encoder adds three Exif tags of its own
-about the thumbnail (sRGB and its pixel size). `Core::attach_file_with` checks
+about the thumbnail (sRGB and its pixel size). `Core::attach_from` checks
 the type, the leading bytes and the size again, seals the thumbnail as a
 one-chunk blob under a fresh key and id, and queues it for upload beside the
 original. A receiver's sync driver fetches it unasked, before any original,
@@ -211,15 +211,16 @@ until the preview closes. A row shows its thumbnail once it has arrived.
 Attachments are not pre-fetched on sync. Each device pulls on first view,
 verifies and keeps the sealed chunks in its local blob store.
 
-- **Auto-fetch threshold: 10 MiB** (`crates/sunrise-core/src/blob_sync.rs:204#AUTO_FETCH_MAX_BYTES`).
+- **Auto-fetch threshold: 10 MiB** (`crates/sunrise-core/src/blob_sync.rs#AUTO_FETCH_MAX_BYTES`).
   Smaller attachments fetch without asking on first view.
 - Larger attachments show an inline placeholder with file name, size and a
-  **Download** button. **Cancel** during transfer aborts and marks the request
-  `partial: true`.
-- Re-tapping a `partial: true` attachment retries from byte 0. Chunks are
-  256 KiB each ([`../03-crypto/data-encryption-format.md`](../03-crypto/data-encryption-format.md)
-  §Blob chunks); resume from a partial transfer is not part of the design,
-  because a cancelled transfer's chunks are discarded.
+  **Download** button. **Cancel** during transfer stops it and marks the
+  request `partial: true`.
+- A transfer that stops for any reason (cancelled, a dropped link, the app
+  quitting) keeps the chunks it has, and the next attempt goes on from there.
+  Chunks are 256 KiB each
+  ([`../03-crypto/data-encryption-format.md`](../03-crypto/data-encryption-format.md)
+  §Blob chunks), so an interruption costs at most one.
 - **Cellular:** the client reports the network class (`unmetered`, `cellular`,
   `constrained`) and the Rust fetch drain decides. The device-local preference
   `attachments.auto_fetch_on_cellular` (default **off**) gates unasked fetches on
@@ -243,16 +244,39 @@ verifies and keeps the sealed chunks in its local blob store.
   including a background one with no window, can drain; and its Download asks first, naming the size, when the
   attachment is over the threshold and the path is cellular.
 
-**What is built** ([#176](https://github.com/justin13888/Sunrise/issues/176)).
-The byte path is: `Core::attach_file` seals the chunks into the local
-`BlobStore` and queues the blob in `blob_uploads`; `sunrise_core::sync_driver`
-drains that queue over the relay's `init` → `PUT` → `finalize`, retrying a
-failed upload at growing intervals of up to an hour and never giving it up; and a device
-that holds an attachment's metadata and not its chunks fetches them with
-`GET /blobs/{blob_id}`, checking the AEAD tag on every chunk and the
-`content_hash` on the whole before anything is written.
-`crates/sunrise-core/src/blob_sync.rs` carries the reasoning; the end-to-end
-proof is `crates/sunrise-e2e/tests/attachment_bytes_round_trip.rs`.
+### The byte path
+
+One pipeline moves every attachment, a chunk at a time, in both directions and
+at both ends. No device and no relay holds more than a chunk of a file in
+memory for it (`crates/sunrise-e2e/tests/attachment_memory.rs`).
+
+| Step | What happens | If it is interrupted |
+|---|---|---|
+| **Attach** | `Core::attach_from` reads the file, seals each chunk into the local blob store, then writes the attachment and its `blob_uploads` row in one transaction | nothing is attached, and the chunks written so far are deleted then or at the next launch |
+| **Upload** | the sync driver drains `blob_uploads` over the relay's `init`, `PUT` and `finalize` | the next attempt asks the relay which chunks it has and sends the others |
+| **Download** | each chunk is fetched, opened under its AEAD tag and stored | the next attempt fetches the chunks that are missing |
+| **Read** | `Core::write_attachment_to` opens the chunks one by one and checks `content_hash` at the end | |
+
+A download stores the last chunk only after the whole file matched
+`content_hash`, so a blob with every chunk in the store is the file its author
+sealed.
+
+**Ordinary sync does not wait for a file.** Transfers run beside the session on
+connections of their own, one for each direction, so ops keep flowing while
+100 MB does (`crates/sunrise-core/src/blob_sync.rs`).
+
+**A failed upload is never given up**, because this device may hold the only
+copy. Attempts are spaced up to an hour apart, and an attempt that moved any
+chunk starts again at the shortest wait. A relay that limits how many bytes an
+account may send therefore slows a file and never stops it, even when the limit
+is far below the file's size. The row says which it was
+(`Core::attachment_upload_hold`): the relay is limiting uploads, or it refused
+the file.
+
+**Progress** is `Core::attachment_transfers`: every running transfer with the
+bytes that have arrived, those of an earlier attempt included. The change feed
+names the attachment when a transfer starts and when it ends. The Apple pane
+draws a bar in the row, and the CLI a line on stderr.
 
 The 10 MiB threshold bounds only what is fetched *unasked*
 ([#227](https://github.com/justin13888/Sunrise/issues/227)).
@@ -262,10 +286,13 @@ row, the sync driver drains it with no size predicate, and the call returns
 when the chunks are here. `Core::cancel_attachment_fetch`
 (`crates/sunrise-core/src/blob_fetch.rs#cancel_attachment_fetch`) is the
 Cancel button, and it marks the request `partial` without needing the relay to
-agree, because a stalled transfer is what people cancel. Both are on the seam,
-behind the pane's Download and Cancel controls
-(`apps/apple/Sunrise/Views/AttachmentsView.swift:99`) and behind
-`sunrise attachment get` / `cancel`.
+agree, because a stalled transfer is what people cancel. Both are behind the
+pane's Download and Cancel controls and behind `sunrise attachment get` /
+`cancel`.
+
+**A new device gets every thumbnail.** What to fetch is a query over every live
+attachment whose bytes are not here, thumbnails first, and not a scan of the
+newest rows, so a vault of any size finishes.
 
 `partial: true` lives on the local request row rather than on the attachment,
 because it is a fact about this device's cache, and the attachment row is a
@@ -304,8 +331,11 @@ thumbnail, and when it was evicted. Specifically:
   chunk, of every indexed blob not evicted, thumbnails and pending uploads
   included. `Core::attachment_cache_usage` reports it with the limit and the
   evictable part.
-- **Recency** is stamped by `Core::attachment_bytes`, which every preview and
-  open reads through, and by every store.
+- **A download that is not finished** is indexed too (`complete = 0`), so its
+  chunks count against the limit and **Clear cache** deletes them.
+- **Recency** is stamped by `Core::attachment_bytes` and
+  `Core::write_attachment_to`, which every preview and open reads through, and
+  by every store.
 - **Eviction** runs after each attach and each fetch, under the same hold of
   the database lock that indexed the new blob, so fetches finishing together
   cannot leave the cache over its limit. That pass spares the blob it just
@@ -342,7 +372,9 @@ thumbnail, and when it was evicted. Specifically:
   remove <id>`) and downloads them (`sunrise attachment get <id> [path]`,
   `sunrise attachment cancel <id>`), one file per command. `attachment` starts a
   sync driver, since a download with no driver is a request nothing can service.
-  Adding works offline: the next sync uploads the file.
+  Adding works offline: the next sync uploads the file. `sunrise sync --once`
+  waits up to five minutes for attachments on their way, and says so when some
+  are left for the next run.
 - The attachments *pane* is Apple-only today, and it is *shared* rather than
   macOS-only: `apps/apple/Sunrise/Views/AttachmentsView.swift` and
   `apps/apple/Sunrise/Tasks/AttachmentsModel.swift` compile into both targets
@@ -353,25 +385,54 @@ thumbnail, and when it was evicted. Specifically:
 
 ## Deletion
 
-`Command::DetachFile` performs the logical delete and is all of this that
-belongs in the core. The GC below needs the device-cursor quorum and the grace
-period, both of which are the relay's. The relay implements it:
-`DELETE /api/v1/blobs/<blob_id>` tombstones the blob, naming the detaching op by
-its stream, device and `seq`, and the relay's maintenance pass collects it
-([`../06-server/api.md`](../06-server/api.md) §Blobs). No client calls the
-route yet ([#1491](https://github.com/justin13888/Sunrise/issues/1491)).
+`Command::DetachFile` removes an attachment, and deleting its task removes it
+with the task. Either way the file is **erased 30 days later**, here and on the
+relay.
 
-Logical delete sets `deleted=true`. The encrypted blob — and its thumbnail blob —
-is **garbage-collected** when:
+| When | On this device | On the relay |
+|---|---|---|
+| At once | A queued upload is withheld, and a running one stops at its next chunk | Nothing |
+| 30 days after this device first saw the removal | The sealed chunks, and every row about them, are deleted | `DELETE /api/v1/blobs/<blob_id>`, naming the op that removed it by its stream, device and `seq` |
+| After the relay's grace period, once every active device has acknowledged that op | | The ciphertext is reclaimed ([`../06-server/api.md`](../06-server/api.md) §Blobs) |
 
-1. All active devices have acknowledged the tombstone, AND
-2. A grace period of 30 days has elapsed.
+(`crates/sunrise-core/src/blob_removal.rs`.) The thumbnail goes with the
+original.
+
+**A file is removed when nothing live names its blob.** That is a query, not an
+event: two attachments of one blob keep it until both are gone, and it does not
+matter which device deleted what or in which order the ops arrived.
+
+**Taking it back.** Restoring the task, or redoing the attach, within the 30
+days finds the bytes where they were. After a restore the device also asks the
+relay to lift a tombstone another device may have placed (`POST
+/api/v1/blobs/<blob_id>/restore`). If the relay no longer has the file, a device
+that still holds the chunks uploads them again. If no copy is left, opening it
+says it was erased (`AttachError::Erased`) rather than offering to try again.
+
+**A device that was away** starts its own 30 days when it learns of the removal,
+so it neither brings the file back nor loses it unseen.
+
+**Nothing is erased by a device that may be behind**, because the restore could
+be the next op to arrive. A device erases only while its session is live. The
+exception is a vault no other device has joined, which erases at launch and may
+never have a session.
+
+The relay's grace period, `[storage] gc_grace_days`, is counted from the
+`DELETE` and is 30 days by default. So ciphertext can stay on a relay for about
+60 days after the user removed the file.
+
+### What the relay waits for
+
+The relay collects a tombstoned blob when:
+
+1. All active devices have acknowledged the removing op, AND
+2. The grace period has elapsed.
 
 Acknowledgement is **explicit** via a `device_op_cursor` op emitted by each device every 24 hours and on shutdown. The op carries `(device_id, max_op_seq_observed_per_stream)`. A blob is GC-eligible when:
 
 ```
 all_active_devices.every(d => d.cursor[stream_id] >= tombstone_op.seq)
-  AND now - tombstone_op.ts_ms >= 30 days
+  AND now - tombstone.created_at >= gc_grace_days
 ```
 
 `active_device` = a device that has emitted a cursor op in the last 30 days. A device silent for > 30 days is considered abandoned and excluded from the quorum; re-pairing or re-syncing produces a fresh cursor that takes effect immediately.

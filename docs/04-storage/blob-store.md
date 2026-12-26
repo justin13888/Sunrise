@@ -122,19 +122,17 @@ chunk, `POST /blobs/finalize` verifies and commits. The per-blob key never goes
 near any of them — it rides inside the attachment op envelope.
 
 The client is `sunrise_core::sync_driver`, draining the `blob_uploads` queue
-`Core::attach_file` writes. Two consequences of that shape are worth knowing
+`Core::attach_from` writes. Two consequences of that shape are worth knowing
 from this side of the wire. The `up_…` id is reserved **once per blob**, not
 once per attempt, and persisted before the first chunk goes out, so a retry
-re-`PUT`s into the same pending directory rather than stranding one per
-attempt. Attempts are spaced from 5 seconds up to an hour and never stop, since
-the uploading device may hold the only copy. And what a reader asks `GET /blobs/{blob_id}` for is derived on the
+asks which chunks that upload already holds (`GET /blobs/uploads/{upload_id}`)
+and sends the others. Attempts are spaced from 5 seconds up to an hour and never stop, since
+the uploading device may hold the only copy. And what a reader asks `GET /blobs/{blob_id}/chunks/{idx}` for is derived on the
 reading device: the blob's address is the first sixteen bytes of BLAKE3 over its
 ciphertext, which the *sealing* device computed while writing the chunks and
 recorded on the attachment op, because a device that has only the metadata
 cannot hash ciphertext it does not have.
-`crates/sunrise-core/src/blob_sync.rs` carries the rest. A failed upload is
-abandoned after ten attempts today, which is a defect ([#1461](https://github.com/justin13888/Sunrise/issues/1461)): the bytes
-are then on one device only.
+`crates/sunrise-core/src/blob_upload.rs` carries the rest.
 
 ## Lazy fetch
 
@@ -160,20 +158,23 @@ or open. Evicted blobs can be re-fetched; eviction does not affect the metadata
 or the user's logical "this attachment exists" state. It never evicts a blob
 with an upload pending, a thumbnail, or a blob open in a preview.
 
-A chunk's cache row has a `state` field: `absent | downloading | cached | partial | evict_pending`.
+An unfinished download keeps its chunks, so that the next attempt resumes. They
+are indexed as incomplete, count against the limit, and go with eviction and
+**Clear cache** like any other.
 
-- Eviction targets `cached` rows least recently used first; `downloading` rows are never evicted.
-- If a `cached` row would be evicted but a fetch references it, eviction is skipped and the row stays.
-- A `downloading` row's bytes are kept on disk until either completion (→ `cached`) or cancellation (→ `partial`); a partial row may be GC'd after 7 days unreferenced.
+A removed file is not the cache's: it is kept for 30 days whatever the limit,
+then erased here and on the relay
+([`../02-domain/attachments.md`](../02-domain/attachments.md) §Deletion).
 
 ## Server-side chunk GC
 
-The server retains a chunk while:
-
-- Any unrevoked attachment op in any non-compacted Stream references its `blob_id`.
-- OR within 30 days of upload (regardless of references).
-
-A cron job runs every 4 hours; chunks not meeting either condition are deleted. Self-hosters can override `[blob] gc_grace_days = 30` and `[blob] gc_interval_hours = 4`.
+A client asks for a blob's removal with `DELETE /blobs/{blob_id}`, which places a
+tombstone. The relay's maintenance pass reclaims the ciphertext once
+`[storage] gc_grace_days` (default 30) has passed and every active device has
+acknowledged the op the tombstone names. A blob with no tombstone is kept: the
+relay cannot read which attachments exist. An upload never finalized is swept
+after an hour untouched
+([`../06-server/api.md`](../06-server/api.md) §Blobs).
 
 ## Integrity model
 

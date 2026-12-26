@@ -23,10 +23,10 @@
 //!
 //! The chunks are files and the attachment is rows, and nothing makes the two
 //! one transaction. So a `blob_staging` row is written before the first chunk,
-//! and [`commit_staged`] takes it away in the transaction that writes the
+//! and `commit_staged` takes it away in the transaction that writes the
 //! attachment, its upload and its place in the cache. Whatever stops an attach
 //! before that leaves the staging row, and what it names is deleted: by
-//! [`Staged`] when the attach itself ends early, and at the next launch when
+//! `Staged` when the attach itself ends early, and at the next launch when
 //! the process did.
 //!
 //! # What this does not do
