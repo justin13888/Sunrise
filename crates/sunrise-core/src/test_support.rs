@@ -121,6 +121,16 @@ pub(crate) fn redo_attach(att: &sunrise_domain::Attachment) -> Command {
     })
 }
 
+/// Takes back migration 0066, for a test that ages a vault to before it.
+pub(crate) const UNDO_0066: &str = "DROP TABLE blob_staging;
+     DROP TABLE blob_removals;
+     DROP TABLE blob_returns;
+     DROP TABLE blob_checks;
+     ALTER TABLE blob_cache DROP COLUMN complete;
+     ALTER TABLE blob_uploads DROP COLUMN last_error;
+     DROP INDEX attachments_by_blob;
+     DROP INDEX attachments_by_thumbnail_blob;";
+
 /// `chunks` chunks of a file that repeats at no chunk boundary.
 pub(crate) fn a_file_of(chunks: usize) -> Vec<u8> {
     (0..sunrise_crypto::blob_chunk::CHUNK_PLAINTEXT_LEN * chunks - 7)

@@ -1125,27 +1125,6 @@ impl Core {
         &self.cache
     }
 
-    /// Where the sync session is now.
-    pub(crate) fn sync_state(&self) -> sunrise_sync::SyncState {
-        self.sync_shared.current_state()
-    }
-
-    /// Say the session is in `state`, for a test that has none.
-    #[cfg(test)]
-    pub(crate) fn pretend_sync_state(&self, state: sunrise_sync::SyncState) {
-        self.sync_shared.set_state(state);
-    }
-
-    /// The live state of attachment transfers ([`crate::blob_transfer`]).
-    pub(crate) fn transfers(&self) -> &crate::blob_transfer::TransferSignals {
-        &self.transfers
-    }
-
-    /// What the passes over removed files remember ([`crate::blob_removal`]).
-    pub(crate) const fn removals(&self) -> &crate::blob_removal::Live {
-        &self.removals
-    }
-
     /// One preference, resolved as [`Query::Preferences`] resolves it, or
     /// `None` when it resolves to an absent default or cannot be read.
     pub(crate) fn resolved_preference(&self, key: &str) -> Option<sunrise_domain::PrefValue> {
@@ -1766,6 +1745,7 @@ fn format_iso8601(ms: u64) -> String {
 mod generation;
 mod identity_chain;
 mod key_bundle;
+mod live;
 mod notify;
 mod place;
 mod planner;

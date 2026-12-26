@@ -224,16 +224,11 @@ async fn a_snapshot_view_searches_on_its_own_connection() {
 fn age(path: &std::path::Path) {
     let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
     db.conn()
+        .execute_batch(crate::test_support::UNDO_0066)
+        .unwrap();
+    db.conn()
         .execute_batch(
-            "DROP TABLE blob_staging;
-             DROP TABLE blob_removals;
-             DROP TABLE blob_returns;
-             DROP TABLE blob_checks;
-             ALTER TABLE blob_cache DROP COLUMN complete;
-             ALTER TABLE blob_uploads DROP COLUMN last_error;
-             DROP INDEX attachments_by_blob;
-             DROP INDEX attachments_by_thumbnail_blob;
-             DROP TABLE search_terms;
+            "DROP TABLE search_terms;
              DELETE FROM schema_history WHERE storage_v >= 63;
              ALTER TABLE routines ADD COLUMN streak_counter INTEGER NOT NULL DEFAULT 0;
              ALTER TABLE routines ADD COLUMN last_completed_at_ms INTEGER;
