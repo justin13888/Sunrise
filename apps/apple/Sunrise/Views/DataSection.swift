@@ -33,6 +33,7 @@ struct DataSection: View {
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
+    @State private var showsSnapshots = false
 
     var body: some View {
         Section(L10n.Snapshots.title) {
@@ -53,7 +54,10 @@ struct DataSection: View {
             SettingsCaption(hint: L10n.Snapshots.hint)
             // Folded away, so Settings keeps its height while the list loads
             // and however many snapshots retention keeps.
-            DisclosureGroup(L10n.Snapshots.list(count: String(model.snapshots.count))) {
+            FoldingGroup(
+                title: L10n.Snapshots.list(count: String(model.snapshots.count)),
+                isExpanded: $showsSnapshots
+            ) {
                 ForEach(model.snapshots, id: \.id) { item in
                     row(item)
                 }

@@ -279,6 +279,24 @@ focused) the browser keeps the binding.
 - VoiceOver / TalkBack / NVDA traversal is keyboard-equivalent.
 - Focus indicators are *always* visible (no `outline: none` overrides). Contrast is WCAG 2.1 AA minimum (3:1 against adjacent colors). Every interactive element MUST have a visible focus indicator.
 
+### With no vault open
+
+A key command, a menu item and the global capture hotkey act on the open vault,
+and **are dropped while there is none**: before the first vault is created,
+while it is locked, and between closing one and opening the next. The refusal is
+the platform's own (a beep on the Mac, the error haptic on iOS) and nothing is
+kept: a ⌘Z that ran by itself after an unlock would be a surprise. The same key
+works as soon as the vault is open. A `sunrise://` link is held instead
+([`interaction-patterns.md`](../07-clients/interaction-patterns.md#a-link-that-arrives-with-no-vault-open)).
+
+"No vault open" is not "no window". On a Mac with every window closed and the
+vault still open, ⌘1 opens a window and shows Today in it. A command waits for a
+window that can run it: the vault window in front, once it is not covered by the
+recovery-code or restore sheet. A snapshot's window runs none, so with one in
+front the menu brings a vault window forward, or opens one, first. Exactly one window runs each press, and each
+press is run, so ⌘Z pressed twice before the window is up undoes twice.
+Commands still waiting when the vault closes go with it.
+
 ## Mobile keyboards
 
 - **An iPad with an attached keyboard runs the desktop set**, as

@@ -68,18 +68,17 @@ struct DeepLinkTests {
     /// (`ReminderScheduler.handle`), which asks the shell for the queue and
     /// leaves the screen underneath where it was.
     @Test @MainActor
-    func aTriageLinkAsksForTheQueueAndNotAScreen() {
+    func aTriageLinkAsksForTheQueueAndNotAScreen() async throws {
+        let vault = try await TestVault()
         let surfaces = AppSurfaces()
+        surfaces.attach(bridge: vault.bridge)
 
         surfaces.open(.triage)
-
-        #expect(surfaces.pendingSheet == .triage)
-        #expect(surfaces.pendingDestination == nil)
-        surfaces.sheetTaken()
-        #expect(surfaces.pendingSheet == nil)
-
         surfaces.open(.security)
-        #expect(surfaces.pendingSheet == .settings)
+
+        #expect(surfaces.requests.waiting == [.sheet(.triage), .sheet(.settings)])
+        surfaces.detach()
+        await vault.bridge.shutdown()
     }
 
     /// The whole point of a deep-linked view: the link names a screen.
@@ -261,15 +260,17 @@ struct DeepLinkRoutingTests {
 
     /// The request the shell takes: a screen, **and** the thing to show on it.
     @Test
-    func anEntityLinkAsksForAScreenAndForTheEntityOnIt() {
+    func anEntityLinkAsksForAScreenAndForTheEntityOnIt() async throws {
+        let vault = try await TestVault()
         let surfaces = AppSurfaces()
+        surfaces.attach(bridge: vault.bridge)
 
         surfaces.open(.entity(block))
 
-        #expect(surfaces.pendingDestination == .calendar)
-        #expect(surfaces.pendingReveal == block)
-        surfaces.revealTaken()
-        #expect(surfaces.pendingReveal == nil)
+        #expect(surfaces.requests.take() == .destination(.calendar, reveal: block))
+        #expect(surfaces.requests.take() == nil)
+        surfaces.detach()
+        await vault.bridge.shutdown()
     }
 
     @Test
@@ -433,8 +434,7 @@ extension DeepLinkTests {
         surfaces.open(.share(token: Self.shareToken))
 
         #expect(surfaces.shareInbox.pending?.token == Self.shareToken)
-        #expect(surfaces.pendingSheet == nil)
-        #expect(surfaces.pendingDestination == nil)
+        #expect(surfaces.requests == ShellRequests(), "nothing else is asked for, or held")
         let first = surfaces.shareInbox.pending?.id
         surfaces.open(.share(token: Self.shareToken))
         #expect(surfaces.shareInbox.pending?.id != first, "the same link twice is two requests")

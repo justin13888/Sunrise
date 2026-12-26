@@ -18,6 +18,7 @@ struct OnboardingView: View {
     let session: SessionModel?
 
     @State private var isWorking = false
+    @State private var showsSetAside = false
     @State private var pairing: PairingModel?
     @State private var settings = AppSettings()
     @State private var tips = KeyboardTips()
@@ -102,7 +103,10 @@ struct OnboardingView: View {
             // The way back from Start fresh, before a new vault exists.
             if let session, !session.setAside.items.isEmpty {
                 Divider().frame(maxWidth: 320)
-                DisclosureGroup(L10n.SetAside.list(count: String(session.setAside.items.count))) {
+                FoldingGroup(
+                    title: L10n.SetAside.list(count: String(session.setAside.items.count)),
+                    isExpanded: $showsSetAside
+                ) {
                     SetAsideRows(session: session)
                 }
                 .frame(maxWidth: 420)

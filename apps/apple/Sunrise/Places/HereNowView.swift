@@ -21,9 +21,7 @@ struct HereNowSheet: View {
                     }
                 }
         }
-        #if os(macOS)
-        .frame(minWidth: 520, minHeight: 520)
-        #endif
+        .macSheetFrame(minWidth: 520, minHeight: 520)
     }
 }
 
