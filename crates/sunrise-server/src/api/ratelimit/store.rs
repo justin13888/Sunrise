@@ -11,7 +11,7 @@
 //!   things this process is holding, released when it lets go of them. That is
 //!   per-node by nature, so [`Gate`] and [`UploadLedger`] are plain types.
 
-use super::bucket::{decide, Cell, Outcome, Quota};
+use super::bucket::{decide, Cell, Outcome, Quota, Unenforced};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -82,7 +82,7 @@ impl MemoryStore {
         if current.is_none() && cells.len() >= MAX_KEYS {
             cells.retain(|_, cell| !cell.is_idle(now_ms));
             if cells.len() >= MAX_KEYS {
-                return Outcome::untracked(quota.limit);
+                return Outcome::failed_open(quota.limit, Unenforced::TableFull);
             }
         }
         let (outcome, next) = decide(quota, current, now_ms, cost);
@@ -321,6 +321,7 @@ mod tests {
 
         let fresh = store.take("new", q, 1, T0).await;
         assert!(fresh.allowed, "an untracked key is admitted");
+        assert_eq!(fresh.unenforced, Some(Unenforced::TableFull));
         assert_eq!(store.len(), MAX_KEYS, "and not stored");
 
         // A minute later every bucket is full again, so all are evictable.

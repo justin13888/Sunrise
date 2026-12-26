@@ -85,9 +85,9 @@ extension TaskRows {
         )
     }
 
-    /// An event's time, as its chip writes it.
-    func timeSpan(_ event: UpcomingEvent) -> String {
-        UpcomingClock.span(fromMs: event.startMs, toMs: event.endMs, timeZone: model.timeZone)
+    /// An event's time, as its row's mark writes it.
+    func timeMark(_ event: UpcomingEvent) -> UpcomingMark {
+        UpcomingMark(event: event, homeZone: timeSettings.homeZone, timeZone: model.timeZone)
     }
 }
 
@@ -119,8 +119,8 @@ private struct UpcomingPlanSummary: View {
 /// The calendar's hours (``HourGutter``, ``HourLines``, ``CalendarMetrics``)
 /// down the side, a column per day from today, and above the hours an
 /// all-day strip. Blocks are drawn at their time as the calendar's blocks are,
-/// and time-blocked tasks as events in the column's task track beside them
-/// (``TaskTrack``), packed by ``BlockLayout/placeEvents(_:fromMs:toMs:)``.
+/// and time-blocked tasks as events among them, in the lanes the calendar's
+/// columns use (``BlockLayout/layOut(rows:tasks:fromMs:toMs:timeZone:)``).
 /// Every other task with that day goes in the strip, marked by glyph and word.
 private struct UpcomingWeekGrid: View {
     let days: [UpcomingSection]
@@ -134,10 +134,20 @@ private struct UpcomingWeekGrid: View {
     @ScaledMetric(relativeTo: .caption) private var hourLabelHeight: CGFloat = 16
     /// How tall a chip in the all-day strip is.
     @ScaledMetric(relativeTo: .caption) private var stripLine: CGFloat = 22
+    @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
-        let plans = days.map { UpcomingLayout.plan(of: $0, timeZone: timeZone) }
+        let plans = days.map {
+            UpcomingLayout.plan(
+                of: $0, defaultDurationS: timeSettings.defaultTaskDurationS, timeZone: timeZone
+            )
+        }
         let columns = UpcomingLayout.weekColumns(of: days, plans: plans, timeZone: timeZone)
+        let home = HomeClock(
+            zone: timeSettings.homeZone,
+            days: columns.map { CalendarDayBounds(date: $0.date, startMs: $0.fromMs, endMs: $0.toMs) },
+            timeZone: timeZone
+        )
         let lines = max(1, zip(plans, columns).map { $0.allDay.count + $1.unreachedCount }.max() ?? 0)
         let stripHeight = CGFloat(lines) * (max(stripLine, UpcomingTaskChip.minHeight) + 2) + 4
         HStack(alignment: .top, spacing: 0) {
@@ -151,13 +161,13 @@ private struct UpcomingWeekGrid: View {
                     .padding(.trailing, 4)
                     .padding(.top, 4)
                     .frame(height: stripHeight, alignment: .top)
-                HourGutter(timeZone: timeZone, topInset: 0)
+                HourGutter(home: home, topInset: 0)
             }
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                 column(day, plan: plans[index], hours: columns[index], stripHeight: stripHeight)
             }
         }
-        .environment(\.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight))
+        .environment(\.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight, homeLines: home.lines))
         .accessibilityElement(children: .contain)
         // Named, so VoiceOver says what it has entered and the auditor does
         // not find an unnamed container around the days (#1429).
@@ -186,17 +196,13 @@ private struct UpcomingWeekGrid: View {
                     )
                 }
                 ForEach(hours.unreachedBlocks, id: \.gridKey) { row in
-                    UpcomingBlockEvent(row: row, timeZone: timeZone, span: UpcomingClock.span(
-                        fromMs: timeValueMs(value: row.block.startsAt, tz: timeZone),
-                        toMs: timeValueMs(value: row.block.endsAt, tz: timeZone),
-                        timeZone: timeZone
-                    ))
+                    UpcomingBlockEvent(row: row, timeZone: timeZone, writesTime: true)
                 }
                 ForEach(hours.unreached) { event in
                     UpcomingTaskChip(
                         task: event.task,
-                        mark: .time(
-                            UpcomingClock.span(fromMs: event.startMs, toMs: event.endMs, timeZone: timeZone)
+                        mark: UpcomingMark(
+                            event: event, homeZone: timeSettings.homeZone, timeZone: timeZone
                         ),
                         date: day.date,
                         chips: chips,
@@ -227,40 +233,45 @@ private struct UpcomingEventColumn: View {
     let timeZone: String
     let chips: UpcomingChipActions
     @Environment(\.calendarMetrics) private var metrics
+    @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
         let (from, to) = (hours.fromMs, hours.toMs)
-        let blocks = BlockLayout.place(rows: hours.blocks, fromMs: from, toMs: to, timeZone: timeZone)
-        let placed = BlockLayout.placeEvents(hours.events, fromMs: from, toMs: to)
+        let layout = BlockLayout.layOut(
+            rows: hours.blocks, tasks: hours.events, fromMs: from, toMs: to, timeZone: timeZone
+        )
+        let marks = Dictionary(uniqueKeysWithValues: hours.events.map {
+            ($0.id, UpcomingMark(event: $0, homeZone: timeSettings.homeZone, timeZone: timeZone))
+        })
         GeometryReader { proxy in
-            let track = TaskTrack(width: proxy.size.width, shown: !placed.isEmpty)
             ZStack(alignment: .topLeading) {
-                HourLines()
-                ForEach(blocks) { block in
-                    let top = metrics.offset(ms: block.startMs, dayStartMs: from)
-                    let bottom = metrics.offset(ms: block.endMs, dayStartMs: from)
-                    let lane = max(24, track.blockWidth / CGFloat(block.laneCount))
+                HourLines(clock: DayClock(fromMs: from, toMs: to, timeZone: timeZone))
+                ForEach(layout.blocks) { block in
+                    let top = metrics.offset(clockMs: block.clock.topMs)
+                    let bottom = metrics.offset(clockMs: block.clock.bottomMs)
+                    let lane = LaneFrame(
+                        lane: block.lane, of: block.laneCount, columnWidth: proxy.size.width
+                    )
                     UpcomingBlockEvent(row: block.row, timeZone: timeZone)
-                        .frame(width: lane - 2, height: max(14, bottom - top))
-                        .offset(x: lane * CGFloat(block.lane) + 1, y: top)
+                        .frame(width: lane.width, height: max(14, bottom - top))
+                        .offset(x: lane.x, y: top)
                 }
-                ForEach(placed) { event in
-                    let top = metrics.offset(ms: event.startMs, dayStartMs: from)
-                    let bottom = metrics.offset(ms: event.endMs, dayStartMs: from)
-                    let lane = max(24, track.taskWidth / CGFloat(event.laneCount))
-                    let span = UpcomingClock.span(
-                        fromMs: event.startMs, toMs: event.endMs, timeZone: timeZone
+                ForEach(layout.tasks) { event in
+                    let top = metrics.offset(clockMs: event.clock.topMs)
+                    let bottom = metrics.offset(clockMs: event.clock.bottomMs)
+                    let lane = LaneFrame(
+                        lane: event.lane, of: event.laneCount, columnWidth: proxy.size.width
                     )
                     UpcomingTaskChip(
                         task: event.task,
-                        mark: .time(span),
+                        mark: marks[event.id],
                         date: day.date,
                         chips: chips,
                         isEvent: true,
                         showsLabel: false
                     )
-                    .frame(width: lane - 2, height: max(14, bottom - top))
-                    .offset(x: track.taskX + lane * CGFloat(event.lane) + 1, y: top)
+                    .frame(width: lane.width, height: max(14, bottom - top))
+                    .offset(x: lane.x, y: top)
                 }
             }
         }
@@ -280,16 +291,13 @@ private struct UpcomingDayGrid: View {
     let timeZone: String
     let chips: UpcomingChipActions
     let drops: UpcomingDropActions
+    @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
-        let calendar = Calendar.current
-        let weeks = UpcomingLayout.weeks(of: days, firstWeekday: calendar.firstWeekday)
-        let names = UpcomingLayout.weekdaySymbols(
-            firstWeekday: calendar.firstWeekday, symbols: calendar.shortWeekdaySymbols
-        )
-        let spoken = UpcomingLayout.weekdaySymbols(
-            firstWeekday: calendar.firstWeekday, symbols: calendar.weekdaySymbols
-        )
+        let (calendar, start) = (Calendar.current, timeSettings.weekStart)
+        let weeks = UpcomingLayout.weeks(of: days, weekStart: start)
+        let names = UpcomingLayout.weekdaySymbols(weekStart: start, symbols: calendar.shortWeekdaySymbols)
+        let spoken = UpcomingLayout.weekdaySymbols(weekStart: start, symbols: calendar.weekdaySymbols)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(names.indices, id: \.self) { index in
@@ -344,9 +352,12 @@ private struct UpcomingDayCell: View {
     let drops: UpcomingDropActions
 
     @State private var showsAll = false
+    @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
-        let items = UpcomingLayout.cellItems(of: day, timeZone: timeZone)
+        let items = UpcomingLayout.cellItems(
+            of: day, defaultDurationS: timeSettings.defaultTaskDurationS, timeZone: timeZone
+        )
         let cell = UpcomingLayout.visible(items, limit: grid.cellLimit, keeping: chips.cursor())
         VStack(alignment: .leading, spacing: 2) {
             UpcomingDayHeading(
@@ -418,17 +429,16 @@ private struct UpcomingCellView: View {
     let date: CivilDate
     let timeZone: String
     let chips: UpcomingChipActions
+    @Environment(\.timeSettings) private var timeSettings
 
     var body: some View {
         switch item {
-        case let .block(row, start, end):
-            UpcomingBlockEvent(row: row, timeZone: timeZone, span: UpcomingClock.span(
-                fromMs: start, toMs: end, timeZone: timeZone
-            ))
+        case let .block(row, _, _):
+            UpcomingBlockEvent(row: row, timeZone: timeZone, writesTime: true)
         case let .event(event):
             UpcomingTaskChip(
                 task: event.task,
-                mark: .time(UpcomingClock.span(fromMs: event.startMs, toMs: event.endMs, timeZone: timeZone)),
+                mark: UpcomingMark(event: event, homeZone: timeSettings.homeZone, timeZone: timeZone),
                 date: date,
                 chips: chips,
                 isEvent: true,

@@ -134,8 +134,8 @@ Types use the CDDL names from [`overview.md`](./overview.md) and
 
 | Key | Type | Default | Scope | Read by |
 |---|---|---|---|---|
-| `week_start` | `Weekday` | `"SU"` | `vault` | week views, the planner, reviews |
-| `home_timezone` | IANA zone name, or absent | absent | `vault` | dual-zone display when travelling ([`time.md`](../10-cross-cutting/time.md) §7); nothing reads it yet ([#1488](https://github.com/justin13888/Sunrise/issues/1488)) |
+| `week_start` | `Weekday` | `"SU"` | `vault` | the calendar's week, Upcoming's day grids, reviews, search's date spans |
+| `home_timezone` | IANA zone name, or absent | absent | `vault` | dual-zone display when travelling ([`time.md`](../10-cross-cutting/time.md) §7) |
 | `time_format` | `"locale"` / `"h12"` / `"h24"` | `"locale"` | `vault_overridable` | every time label |
 | `day_schedule` | `DaySchedule` ([`day-schedule.md`](./day-schedule.md)) | empty (unset) | `vault` | planner day, Today, lateness, wind-down. Held as three maps of entries, `day_schedule.weekday.<Weekday>`, `day_schedule.month_day.<-1, 1..31>` and `day_schedule.date.<civil-date>`, each its own register. |
 
@@ -271,7 +271,12 @@ Not built yet:
   (`crates/sunrise-core/src/blob_cache.rs`). The engine reads `week_start` for
   the week's blocks, the review's week grid and search's date spans
   (`crates/sunrise-core/src/engine/block.rs`, `engine/review.rs`,
-  `engine/search.rs`). `day_schedule` is read by every planner-day view and by the wind-down plan
+  `engine/search.rs`). The Apple apps set `week_start`, `home_timezone`,
+  `stale_after_days` and `search.content_language` in Settings → Time and
+  calendar, and every screen that draws by them reads one model
+  (`TimePreferences`, in `apps/apple/Sunrise/Calendar/DayScheduleModel.swift`)
+  over `crates/sunrise-client-core/src/time_settings.rs`. No client sets or
+  reads `time_format`. `day_schedule` is read by every planner-day view and by the wind-down plan
   ([#338](https://github.com/justin13888/Sunrise/issues/338),
   [`day-schedule.md`](./day-schedule.md) §In the tree).
 - **No cross-version run covers the entity.** The cross-version

@@ -552,3 +552,79 @@ fn a_rate_limit_refusal_is_logged_once_per_run_with_its_network() {
     // (`api::ratelimit::policy::address_net`).
     assert_eq!(rec["client_net"], "none");
 }
+
+/// The limits no bucket keeps log the first refusal of a run too: a client
+/// hammering a spent pairing window, or a full upload table, writes one line
+/// and not one per attempt. A refusal by address names the network, one by
+/// account the account.
+#[test]
+fn a_refused_pairing_or_upload_is_logged_once_per_run() {
+    use base64::Engine as _;
+    let pair_id = |n: u8| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([n; 16]);
+    let limits = |per_account, per_address| sunrise_server::config::LimitsConfig {
+        pair_attempts_per_hour: per_account,
+        pair_attempts_per_address_per_hour: per_address,
+        open_uploads: 1,
+        ..sunrise_server::config::LimitsConfig::default()
+    };
+    for (limits, named) in [(limits(1, 60), "account_h"), (limits(10, 1), "client_net")] {
+        let config = ServerConfig {
+            limits,
+            ..ServerConfig::default()
+        };
+        let out = captured("info", config, |server| async move {
+            let post = |path, body: serde_json::Value| {
+                let server = &server;
+                async move {
+                    let auth = [("authorization", "Bearer test")];
+                    server.send(Method::POST, path, Some(&body), &auth).await.0
+                }
+            };
+            let mut refused = [0; 3];
+            for n in 0..5 {
+                let open = serde_json::json!({
+                    "pair_id": pair_id(n), "role": "new_device", "index": 0, "message": "AAAA",
+                });
+                let look_up = serde_json::json!({ "code": "123456" });
+                let upload = serde_json::json!({
+                    "stream_id": "str_test", "chunk_count": 1, "size_bytes": 10,
+                });
+                for (i, status) in [
+                    post("/api/v1/pairing/send", open).await,
+                    post("/api/v1/pairing/resolve", look_up).await,
+                    post("/api/v1/blobs/init", upload).await,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    refused[i] += u32::from(status == StatusCode::TOO_MANY_REQUESTS);
+                }
+            }
+            assert_eq!(refused, [4, 4, 4], "all but the first of each is refused");
+        });
+
+        let records: Vec<serde_json::Value> = out
+            .lines()
+            .filter(|l| l.contains("srv.ratelimit.rejected"))
+            .map(|l| serde_json::from_str(l).expect("an ndjson record"))
+            .collect();
+        let mut reasons: Vec<&str> = records
+            .iter()
+            .map(|r| r["reason"].as_str().expect("a reason"))
+            .collect();
+        reasons.sort_unstable();
+        assert_eq!(
+            reasons,
+            ["open_uploads", "pair_attempts", "pair_lookups"],
+            "one line per run of refusals, not per request: {out}"
+        );
+        for rec in &records {
+            let named = if rec["reason"] == "open_uploads" {
+                "account_h"
+            } else {
+                named
+            };
+            assert!(rec[named].is_string(), "{rec} names no {named}");
+        }
+    }
+}

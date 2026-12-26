@@ -1,0 +1,164 @@
+# Prometheus alerting rules for the relay: a rule file as it stands, and what
+# the chart renders into a PrometheusRule (`metrics.prometheusRule.enabled`).
+#
+#   promtool check rules alerts.yaml
+#   promtool test rules ../tests/alerts_test.yaml
+#
+# docs/06-server/metrics.md §Alerts says what each one means. The Observability
+# catalogue gate holds every metric and label named here to that page.
+#
+# A counter gets its first sample when the thing it counts first happens, and
+# `increase()` over a series one sample old is nothing. So a rule that fires on
+# any increase also asks for a series that was not there before.
+groups:
+  - name: sunrise-server
+    rules:
+      - alert: SunriseFanoutSlow
+        expr: >-
+          histogram_quantile(0.99, sum by (job, namespace, le)
+          (rate(sunrise_sync_fanout_latency_seconds_bucket[5m]))) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sync fan-out p99 is over 100 ms
+          description: >-
+            The relay takes {{ $value | humanizeDuration }} at p99 to hand an
+            accepted op batch to its live subscribers. That is the relay's share
+            of the 500 ms end-to-end budget.
+      - alert: SunriseBusFanoutSlow
+        expr: >-
+          histogram_quantile(0.99, sum by (job, namespace, le)
+          (rate(sunrise_sync_bus_fanout_latency_seconds_bucket[5m]))) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Cross-node sync fan-out p99 is over 100 ms
+          description: >-
+            A node takes {{ $value | humanizeDuration }} at p99 to deliver a
+            batch the Postgres notice bus announced. Look at the database and at
+            the pool wait first.
+      - alert: SunriseServerErrors
+        expr: >-
+          sum by (job, namespace) (rate(sunrise_http_requests_total{status=~"5.."}[5m]))
+          / sum by (job, namespace) (rate(sunrise_http_requests_total[5m])) > 0.01
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 1% of requests fail with a 5xx
+          description: "{{ $value | humanizePercentage }} of requests answered a 5xx."
+      - alert: SunriseClientLooping
+        expr: >-
+          sum by (job, namespace, scope, reason)
+          (rate(sunrise_ratelimit_rejected_total{scope=~"account|device"}[5m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: A signed-in client keeps being rate limited
+          description: >-
+            Requests have been refused under the {{ $labels.reason }} budget of one
+            {{ $labels.scope }} for 15 minutes. A client that waits out
+            Retry-After stops within one; this one is looping. The
+            srv.ratelimit.rejected log line names the account's hash.
+      - alert: SunriseCursorGap
+        expr: >-
+          increase(sunrise_relay_cursor_gap_total[10m]) > 0
+          or (sunrise_relay_cursor_gap_total unless sunrise_relay_cursor_gap_total offset 10m) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: A device came back after its ops were evicted
+          description: >-
+            The relay no longer holds ops a device asked for. It will never get
+            them from here; another of the account's devices still has them.
+      - alert: SunriseBlobHashMismatch
+        expr: >-
+          increase(sunrise_blob_hash_mismatch_total[10m]) > 0
+          or (sunrise_blob_hash_mismatch_total unless sunrise_blob_hash_mismatch_total offset 10m) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: An attachment's bytes do not match their hash
+          description: >-
+            An upload was refused because its chunks did not add up to the hash
+            the client named, or its chunks were damaged at rest before finalize.
+      - alert: SunriseDatabaseBusy
+        expr: increase(sunrise_db_busy_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: SQLite stayed locked past the busy timeout
+          description: >-
+            {{ $value | humanize }} store calls gave up waiting for the database.
+            Another connection, an admin command or a backup, held it too long.
+      - alert: SunriseMetricsDropped
+        expr: increase(sunrise_metrics_series_dropped_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: The relay is dropping metric observations
+          description: >-
+            Its series table is full or a call site misuses a name, so other
+            alerts here may be blind. This is a defect in the relay; report it.
+      - alert: SunriseBackupStale
+        expr: >-
+          time() - max by (job, namespace)
+          (sunrise_backup_last_success_timestamp_seconds) > 2 * 86400
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: No backup has succeeded for two days
+          description: "The last successful admin backup finished {{ $value | humanizeDuration }} ago."
+      - alert: SunriseMaintenanceStale
+        expr: >-
+          time() - (max by (job, namespace)
+          (sunrise_maintenance_last_success_timestamp_seconds)
+          or max by (job, namespace) (sunrise_start_time_seconds)) > 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: No maintenance pass has succeeded for a day
+          description: >-
+            Account erasure and attachment collection are {{ $value | humanizeDuration }}
+            behind, counted from the start where none has succeeded since.
+            srv.maintenance.failed says what fails.
+      - alert: SunriseBlobStoreFailing
+        expr: >-
+          sum by (job, namespace, kind)
+          (rate(sunrise_blob_store_duration_seconds_count{result="failed"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: The attachment store is failing
+          description: >-
+            Calls of kind {{ $labels.kind }} to the disk or object store that holds
+            attachments have failed for 5 minutes.
+      - alert: SunriseDatabasePoolExhausted
+        expr: >-
+          sum by (job, namespace, result)
+          (rate(sunrise_db_pool_wait_seconds_count{result!="ok"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Requests cannot get a Postgres connection
+          description: >-
+            Waits for a pooled connection end in {{ $labels.result }}. The
+            database is down, or every connection is held.
+      - alert: SunriseRateLimitsUnenforced
+        expr: >-
+          sum by (job, namespace, reason)
+          (rate(sunrise_ratelimit_unenforced_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Rate limits are not being enforced
+          description: >-
+            The limiter admits requests it cannot decide ({{ $labels.reason }}).

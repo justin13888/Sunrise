@@ -1,0 +1,42 @@
+# The Gateway the `helm-kind` job puts in front of the chart: Envoy Gateway, on
+# a NodePort so that clients outside the cluster reach it under their own
+# addresses. The job creates the `ci-tls` certificate beside it.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: ci
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: NodePort
+        # `Cluster` would rewrite every client's address to the node's.
+        externalTrafficPolicy: Local
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: ci
+spec:
+  gatewayClassName: envoy
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: ci
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: sunrise.ci.invalid
+      tls:
+        certificateRefs:
+          - name: ci-tls

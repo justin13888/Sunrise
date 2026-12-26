@@ -10,6 +10,8 @@ enum CalendarSpan: String, CaseIterable, Identifiable {
     var title: String { self == .day ? L10n.Calendar.spanDay : L10n.Calendar.spanWeek }
     /// How many civil days the grid draws.
     var dayCount: Int { self == .day ? 1 : 7 }
+    /// The span as the core names it.
+    var grid: CalendarGridSpan { self == .day ? .day : .week }
 }
 
 /// How a newly drawn block records its time.
@@ -49,10 +51,9 @@ enum BlockTimeKind: String, CaseIterable, Identifiable {
 /// The calendar grid: day and week time-blocking.
 ///
 /// One query per span (`DayBlocks` / `WeekBlocks`) and one call to
-/// `blockConflicts` on the result. Neither the overlap rule nor the merge is
-/// computed here — both live in `sunrise-domain`, because "back-to-back is not
-/// a conflict" and "which time kind survives a union" are decisions two clients
-/// must not answer differently.
+/// `blockConflicts` on the result. The overlap rule, the merge, the days a
+/// week holds and the lanes are the core's: two clients must not answer them
+/// differently.
 ///
 /// Beside the blocks it draws the open tasks planned for a time of day, read
 /// through `Upcoming` (``timedTasks()``): a task dropped on the grid is
@@ -77,27 +78,47 @@ final class CalendarModel {
     /// The open tasks planned for a time of day in or around the window,
     /// drawn apart from blocks (``placedTasks(dayOffset:)``).
     private(set) var tasks: [TaskItem] = []
-    /// How long a task with no estimate is drawn: the
-    /// `planner.default_task_duration_s` preference, the slot the planner
-    /// gives it, read from the core on every refresh.
-    private(set) var defaultTaskDurationS: UInt64 = 30 * 60
     private(set) var conflicts: [BlockConflict] = []
     private(set) var names = NameBook()
     private(set) var nowMs: UInt64 = 0
     private(set) var timeZone: String = TimeZone.current.identifier
-    /// The first day of a week, read from the core on every refresh.
-    private(set) var weekStart: Weekday = .su
     private(set) var errorMessage: String?
     /// Set after a Resolve action, so the grid can say what it did.
     private(set) var note: String?
 
+    /// What ``days`` was last asked for, and the answer: every chip on the
+    /// grid asks where its day starts.
+    private struct DaysKey: Equatable {
+        let anchorMs: UInt64
+        let span: CalendarSpan
+        let weekStart: Weekday
+        let zone: String
+    }
+    @ObservationIgnored private var drawnDays: (key: DaysKey, days: [CalendarDayBounds])?
+
+    /// The clock and zone the grid was last read under, which decide where
+    /// ``anchorMs`` belongs once either has moved (``refresh()``).
+    @ObservationIgnored private var readAt: (ms: UInt64, zone: String)?
+
     /// The grid's drags, planned by the core: see ``CalendarPlanner``.
     @ObservationIgnored let planner: CalendarPlanner
+    /// Week start, home zone and the length of a task with no estimate: the
+    /// settings every other screen reads too.
+    let time: TimePreferences
 
     private let bridge: CoreBridge
+    /// What the clock and the device's zone say now. The core's clock and the
+    /// OS's zone; a test's own, to have a day turn or a device travel.
+    private let readClock: () async -> (ms: UInt64, zone: String)
 
-    init(bridge: CoreBridge) {
+    init(
+        bridge: CoreBridge,
+        time: TimePreferences? = nil,
+        readClock: (() async -> (ms: UInt64, zone: String))? = nil
+    ) {
         self.bridge = bridge
+        self.readClock = readClock ?? { (await bridge.nowMs(), TimeZone.current.identifier) }
+        self.time = time ?? TimePreferences(bridge: bridge)
         planner = CalendarPlanner(bridge: bridge)
         planner.afterWrite = { [weak self] in await self?.refresh() }
     }
@@ -105,10 +126,10 @@ final class CalendarModel {
     // MARK: - Reading
 
     func refresh() async {
-        timeZone = TimeZone.current.identifier
-        nowMs = await bridge.nowMs()
-        if anchorMs == 0 { anchorMs = nowMs }
-        (weekStart, defaultTaskDurationS) = await Self.gridPreferences(from: bridge)
+        await time.refresh()
+        let (now, zone) = await readClock()
+        followClock(to: now, zone: zone)
+        (nowMs, timeZone) = (now, zone)
         names = await NameBook.load(from: bridge)
         do {
             let query: CoreQuery = span == .day
@@ -142,25 +163,39 @@ final class CalendarModel {
         }
     }
 
+    /// Carry the anchor over a clock or a zone that has moved since the last
+    /// read: a grid left on today is on the new today, and one turned to
+    /// another date keeps that date in the new zone.
+    private func followClock(to now: UInt64, zone: String) {
+        defer { readAt = (now, zone) }
+        guard anchorMs != 0 else {
+            anchorMs = now
+            return
+        }
+        guard let readAt, let moved = try? followCalendarAnchor(
+            anchorMs: Int64(anchorMs),
+            thenMs: Int64(readAt.ms),
+            thenTz: readAt.zone,
+            nowMs: Int64(now),
+            tz: zone
+        ) else { return }
+        anchorMs = UInt64(max(0, moved))
+    }
+
     // MARK: - Navigating
 
-    /// Move by whole spans. Civil days, via `Calendar`, so a week that contains
-    /// a DST change is still seven days rather than 167 hours.
+    /// Move by whole spans, in civil days, so a week that contains a DST
+    /// change is still seven days rather than 167 hours.
     func step(_ direction: Int) async {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: timeZone) ?? .current
-        let anchor = Date(timeIntervalSince1970: Double(anchorMs) / 1000)
-        let moved = calendar.date(
-            byAdding: .day,
-            value: direction * span.dayCount,
-            to: anchor
-        ) ?? anchor
-        anchorMs = UInt64(max(0, moved.timeIntervalSince1970 * 1000))
+        let moved = try? calendarStep(
+            anchorMs: Int64(anchorMs), span: span.grid, direction: Int32(direction), tz: timeZone
+        )
+        anchorMs = UInt64(max(0, moved ?? Int64(anchorMs)))
         await refresh()
     }
 
     func goToToday() async {
-        anchorMs = await bridge.nowMs()
+        anchorMs = await readClock().ms
         await refresh()
     }
 
@@ -168,9 +203,8 @@ final class CalendarModel {
     ///
     /// What a `sunrise://entity/<blk_…>` link needs, which is the link every
     /// block reminder carries (`ReminderPlan/notification(for:timeZone:)`).
-    /// Opening the calendar was never the hard part; opening it on **today**
-    /// when the block is on Thursday is a link that lands somewhere plausible
-    /// and wrong, and nothing on the screen says so.
+    /// Opening the calendar on **today** when the block is on Thursday would
+    /// land somewhere plausible and wrong.
     ///
     /// `nil` when the vault has no such block — deleted elsewhere, or an id
     /// from another vault — and the grid then stays where it was, which
@@ -200,41 +234,25 @@ final class CalendarModel {
         dayStartMs(offset: span.dayCount)
     }
 
-    /// Start of the `offset`-th day of the grid.
-    ///
-    /// A week starts on the `week_start` preference, the one
-    /// `Query::WeekBlocks` reads (`docs/10-cross-cutting/time.md` §4).
-    /// Getting this wrong would draw the right blocks in the wrong columns —
-    /// the sort of bug that looks like a sync failure.
-    func dayStartMs(offset: Int) -> Int64 {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: timeZone) ?? .current
-        calendar.firstWeekday = Self.firstWeekday(weekStart)
-        let anchor = Date(timeIntervalSince1970: Double(anchorMs) / 1000)
-        let base: Date = span == .day
-            ? calendar.startOfDay(for: anchor)
-            : calendar.dateInterval(of: .weekOfYear, for: anchor)?.start
-                ?? calendar.startOfDay(for: anchor)
-        let day = calendar.date(byAdding: .day, value: offset, to: base) ?? base
-        return Int64(day.timeIntervalSince1970 * 1000)
+    /// The civil days on the grid, each from its first instant to the next
+    /// day's. The core's, on the `week_start` preference `Query::WeekBlocks`
+    /// reads (`docs/10-cross-cutting/time.md` §4), so columns and blocks agree.
+    var days: [CalendarDayBounds] {
+        let key = DaysKey(anchorMs: anchorMs, span: span, weekStart: time.settings.weekStart, zone: timeZone)
+        if let held = drawnDays, held.key == key { return held.days }
+        let days = (try? calendarDays(
+            anchorMs: Int64(anchorMs), span: span.grid, weekStart: key.weekStart, tz: timeZone
+        )) ?? []
+        drawnDays = (key, days)
+        return days
     }
 
-    /// The grid's two preferences, as the core resolves them: `week_start`
-    /// and `planner.default_task_duration_s`. Each keeps its default, Sunday
-    /// and 30 minutes, when the query fails or the value is missing.
-    static func gridPreferences(from bridge: CoreBridge) async -> (weekStart: Weekday, taskS: UInt64) {
-        var found: (weekStart: Weekday, taskS: UInt64) = (.su, 30 * 60)
-        guard case let .preferences(preferences: items)? = try? await bridge.query(.preferences) else {
-            return found
-        }
-        for item in items {
-            switch (item.key, item.value) {
-            case let ("week_start", .weekday(day)?): found.weekStart = day
-            case let ("planner.default_task_duration_s", .uint(secs)?) where secs > 0: found.taskS = secs
-            default: break
-            }
-        }
-        return found
+    /// Start of the `offset`-th day of the grid; at ``CalendarSpan/dayCount``,
+    /// the end of its last.
+    func dayStartMs(offset: Int) -> Int64 {
+        let days = days
+        guard !days.isEmpty else { return Int64(anchorMs) }
+        return days.indices.contains(offset) ? days[offset].startMs : days[days.count - 1].endMs
     }
 
     /// The open tasks planned for a time of day that the window can draw,
@@ -251,42 +269,36 @@ final class CalendarModel {
         return BlockLayout.timedTasks(in: report, timeZone: timeZone)
     }
 
-    /// `Calendar.firstWeekday` for a preference day: 1 is Sunday. A day token
-    /// this build does not know starts the week on the default, Sunday, as the
-    /// core does.
-    nonisolated static func firstWeekday(_ day: Weekday) -> Int {
-        switch day {
-        case .su: return 1
-        case .mo: return 2
-        case .tu: return 3
-        case .we: return 4
-        case .th: return 5
-        case .fr: return 6
-        case .sa: return 7
-        case .unknown: return 1
-        }
-    }
-
-    /// The blocks of the `offset`-th day, laid out.
-    func placed(dayOffset: Int) -> [PlacedBlock] {
-        BlockLayout.place(
+    /// Everything timed on the `offset`-th day, in one set of lanes, with the
+    /// plan on screen drawn into it (``BlockLayout/preview(_:ghosts:moving:fromMs:toMs:timeZone:)``).
+    func layout(dayOffset: Int) -> DayLayout {
+        let (from, to) = (dayStartMs(offset: dayOffset), dayStartMs(offset: dayOffset + 1))
+        let current = BlockLayout.layOut(
             rows: rows,
-            fromMs: dayStartMs(offset: dayOffset),
-            toMs: dayStartMs(offset: dayOffset + 1),
+            tasks: BlockLayout.timed(
+                tasks, defaultDurationS: time.settings.defaultTaskDurationS, timeZone: timeZone
+            ),
+            fromMs: from,
+            toMs: to,
+            timeZone: timeZone
+        )
+        let moving = current.blocks.filter { planner.moves($0.row) }.map(\.id)
+            + current.tasks.filter { planner.moves($0.id) }.map(\.id)
+        return BlockLayout.preview(
+            current,
+            ghosts: planner.ghosts(fromMs: from, toMs: to, timeZone: timeZone),
+            moving: Set(moving),
+            fromMs: from,
+            toMs: to,
             timeZone: timeZone
         )
     }
 
-    /// The timed tasks of the `offset`-th day, laid out in their own track.
-    func placedTasks(dayOffset: Int) -> [PlacedTask] {
-        BlockLayout.placeTasks(
-            tasks,
-            defaultDurationS: defaultTaskDurationS,
-            fromMs: dayStartMs(offset: dayOffset),
-            toMs: dayStartMs(offset: dayOffset + 1),
-            timeZone: timeZone
-        )
-    }
+    /// The blocks of the `offset`-th day.
+    func placed(dayOffset: Int) -> [PlacedBlock] { layout(dayOffset: dayOffset).blocks }
+
+    /// The timed tasks of the `offset`-th day.
+    func placedTasks(dayOffset: Int) -> [PlacedTask] { layout(dayOffset: dayOffset).tasks }
 
     /// The shaded conflict regions of the `offset`-th day.
     func shading(dayOffset: Int) -> [PlacedConflict] {
@@ -297,11 +309,12 @@ final class CalendarModel {
         )
     }
 
-    func snap(_ ms: Int64, dayOffset: Int) -> Int64 {
-        BlockLayout.snap(
-            ms: ms,
-            toMinutes: snapMinutes,
-            dayStartMs: dayStartMs(offset: dayOffset)
+    /// The clock the `offset`-th day's column is ruled by.
+    func clock(dayOffset: Int) -> DayClock {
+        DayClock(
+            fromMs: dayStartMs(offset: dayOffset),
+            toMs: dayStartMs(offset: dayOffset + 1),
+            timeZone: timeZone
         )
     }
 
@@ -484,27 +497,7 @@ final class CalendarModel {
 
     func dismissError() { errorMessage = nil }
 
-    // MARK: - Time values
-
-    /// An instant, expressed in the kind the user chose.
-    ///
-    /// The civil text is this device's calendar rendering of the instant; the
-    /// meaning of that text afterwards is the domain's, which is why the value
-    /// crosses as a `TimeValue` rather than a number.
-    func timeValue(ms: Int64, kind: BlockTimeKind) -> TimeValue {
-        switch kind {
-        case .instant:
-            return .instant(at: ms)
-        case .zoned:
-            return .zoned(civil: civilText(ms: ms), tz: timeZone)
-        case .floating:
-            return .floating(civil: civilText(ms: ms))
-        }
-    }
-
-    private func civilText(ms: Int64) -> String {
-        Self.civilText(ms: ms, tz: timeZone)
-    }
+    // MARK: - Submitting
 
     private func run(_ command: CoreCommand, label: String) async {
         do {
