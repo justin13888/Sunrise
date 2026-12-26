@@ -110,6 +110,7 @@ they cannot honour.
   - A row left out of an undo, or already as the undo would leave it, is left out of its redo too, and the same the other way round. When that is every row, the step is spent, it changes nothing, and the step before it is next.
 - The user is told how many items were left out, in the apps and in `sunrise undo` and `redo` (`--json`: `left_out`). When nothing was written, no client says "undone" or "redone".
 - A step is kept, to be tried again, only for a failure that may pass, such as a storage error, a closed vault or a build that has to be updated first. The engine says which it was (`EngineError::class` in `crates/sunrise-core/src/engine/replay.rs`); no client reads the error's text.
+- Undoing an un-skip takes the occurrence away again, also one that was edited and then deleted, and undoing a skip of an occurrence in progress leaves it in progress.
 - **Not undoable**: sync receipts (other-device ops), background routine generation, server-initiated ops, and a skip of an occurrence that was already deleted or was never made, since its un-skip would give one back.
 - Time-bound: undo within 5 min is one-tap. > 5 min: confirmation modal `"Undo this change from <Nm ago>?"`.
 - Per-device undo stack, 64 entries; not synced.

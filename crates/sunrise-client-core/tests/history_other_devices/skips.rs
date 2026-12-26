@@ -50,7 +50,14 @@ async fn there(v: &Vault, id: EntityRef) -> bool {
 async fn a_skip_and_an_unskip_go_back_and_forth() {
     let (past, ahead) = ("2025-12-28T09:00", "2026-01-04T09:00");
     for key in [past, ahead] {
-        for before in ["nothing", "given back", "deleted", "edited"] {
+        for before in [
+            "nothing",
+            "given back",
+            "deleted",
+            "edited",
+            "edited, deleted",
+            "paused",
+        ] {
             for first_skips in [true, false] {
                 let why = format!("{key}, {before}, skips: {first_skips}");
                 let v = Vault::new().await;
@@ -62,23 +69,29 @@ async fn a_skip_and_an_unskip_go_back_and_forth() {
                     occurrence_key: occurrence_key.clone(),
                 };
                 let unskip = Command::UnskipRoutineOccurrence { id, occurrence_key };
-                if before != "nothing" {
+                if !["nothing", "paused"].contains(&before) {
                     v.elsewhere(skip.clone()).await;
                     v.elsewhere(unskip.clone()).await;
                     assert!(there(&v, task).await, "{why}");
                 }
-                match before {
-                    "deleted" => {
-                        v.elsewhere(Command::DeleteTask(task)).await;
-                    }
-                    "edited" => {
-                        let patch = TaskPatch {
-                            title: Some("Mine".into()),
-                            ..TaskPatch::default()
-                        };
-                        v.elsewhere(Command::UpdateTask { id: task, patch }).await;
-                    }
-                    _ => {}
+                if before.starts_with("edited") {
+                    let patch = TaskPatch {
+                        title: Some("Mine".into()),
+                        ..TaskPatch::default()
+                    };
+                    v.elsewhere(Command::UpdateTask { id: task, patch }).await;
+                }
+                if before.ends_with("deleted") {
+                    v.elsewhere(Command::DeleteTask(task)).await;
+                }
+                if before == "paused" {
+                    let patch = sunrise_domain::RoutinePatch {
+                        paused: Some(true),
+                        ..Default::default()
+                    };
+                    let scope = sunrise_domain::RoutineScope::All;
+                    v.elsewhere(Command::UpdateRoutine { id, scope, patch })
+                        .await;
                 }
                 if !first_skips {
                     v.elsewhere(skip.clone()).await;
@@ -95,14 +108,21 @@ async fn a_skip_and_an_unskip_go_back_and_forth() {
                 let step = if first_skips { skip } else { unskip };
                 v.act(step, "step").await;
                 let left = there(&v, task).await;
-                assert_eq!(left, !first_skips || before == "edited", "{why}");
+                let expected = if first_skips {
+                    before == "edited"
+                } else {
+                    // A paused routine makes nothing, and that one was never
+                    // made.
+                    (key, before) != (past, "paused")
+                };
+                assert_eq!(left, expected, "{why}");
                 for round in 0..3 {
                     assert_eq!(v.undo("step").await, (true, 0), "{why}");
                     assert_eq!(there(&v, task).await, found, "undo {round}: {why}");
                     assert_eq!(v.redo("step").await, (true, 0), "{why}");
                     assert_eq!(there(&v, task).await, left, "redo {round}: {why}");
                 }
-                if before == "edited" {
+                if before.starts_with("edited") {
                     assert_eq!(v.read(task).await.title, "Mine");
                 }
             }
@@ -173,6 +193,12 @@ async fn a_later_deletion_by_another_device_stays() {
 /// and brings the next, and an undo gives the first back.
 #[tokio::test]
 async fn a_skip_of_an_open_occurrence_goes_back_and_forth() {
+    for state in [TaskState::Todo, TaskState::InProgress] {
+        skip_an_open_occurrence(state).await;
+    }
+}
+
+async fn skip_an_open_occurrence(state: TaskState) {
     let v = Vault::new().await;
     let id = daily(&v).await;
     let rrule = RRule::after_completion(3, sunrise_domain::rrule::CompletionUnit::Day);
@@ -186,6 +212,11 @@ async fn a_skip_of_an_open_occurrence_goes_back_and_forth() {
     let key = |place| OccurrenceKey::from(place);
     let first = occurrence(&v, id, &key("#1")).await;
     let second = occurrence(&v, id, &key("#2")).await;
+    let patch = TaskPatch {
+        state: (state != TaskState::Todo).then(|| state.clone()),
+        ..TaskPatch::default()
+    };
+    v.elsewhere(Command::UpdateTask { id: first, patch }).await;
     let occurrence_key = key("#1");
     v.act(
         Command::SkipRoutineOccurrence { id, occurrence_key },
@@ -196,7 +227,7 @@ async fn a_skip_of_an_open_occurrence_goes_back_and_forth() {
         assert_eq!(v.state(first).await, TaskState::Cancelled);
         assert!(there(&v, second).await);
         assert_eq!(v.undo("skip").await, (true, 0));
-        assert_eq!(v.state(first).await, TaskState::Todo);
+        assert_eq!(v.state(first).await, state);
         assert!(!there(&v, second).await);
         assert_eq!(v.redo("skip").await, (true, 0));
     }
