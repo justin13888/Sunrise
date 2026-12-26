@@ -77,7 +77,7 @@ struct RootView: View {
                         // grant needs the vault's identity key.
                         //
                         // Taken into this window's own state, as the shell
-                        // takes `pendingSheet`: with several macOS windows
+                        // takes its requests: with several macOS windows
                         // open, only the first to take the invite presents
                         // it, and dismissing it touches no other window.
                         // `initial` so a link that waited out the lock is

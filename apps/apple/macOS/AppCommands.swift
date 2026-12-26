@@ -34,6 +34,7 @@ struct AppMenuItems: View {
     }
 
     /// Capture needs no window; the two briefs are deep links, which open one.
+    /// Asked for as commands, so with no vault open they are dropped, not held.
     private func run(_ action: AppAction) {
         switch action {
         case .morningSummary: show(.morningSummary)
@@ -44,7 +45,7 @@ struct AppMenuItems: View {
 
     private func show(_ link: DeepLink) {
         openWindow.showMainWindow()
-        surfaces.open(link)
+        surfaces.request(link)
     }
 }
 

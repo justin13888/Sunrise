@@ -92,7 +92,7 @@ final class AppSurfaces {
     /// window is showing, or `nil` when it is available.
     ///
     /// Pushed here by the shell rather than read from it, and for the same
-    /// reason ``pendingDestination`` travels the other way: the File menu is a
+    /// reason ``requests`` travel the other way: the File menu is a
     /// *scene* command that exists with every window closed, and the selection
     /// it depends on is the window's own `@State`, which nothing outside that
     /// view can observe. It starts as a refusal, which is the truthful answer
@@ -107,32 +107,15 @@ final class AppSurfaces {
         printRefusal = reason
     }
 
-    /// Where a deep link, a notification tap or ⌘⌥M wants the window to be.
+    /// What a menu item, a key or a link has asked of the window, and the
+    /// links waiting for a vault.
     ///
-    /// Set here and consumed by the shell, because its selection is
-    /// the window's state: this object exists in scenes that have no sidebar
-    /// at all, and reaching into one from here would be reaching into a view
-    /// that may not be on screen.
-    private(set) var pendingDestination: Destination?
+    /// Left here and taken by a shell (``RunsShellRequests``), because its
+    /// selection, its palette and its sheets are the window's state: this
+    /// object exists in scenes that have none of them, and reaching into one
+    /// from here would be reaching into a view that may not be on screen.
+    var requests = ShellRequests()
 
-    /// The entity a link asked the shell to *show* on that screen.
-    ///
-    /// Beside ``pendingDestination`` rather than folded into it: the
-    /// destination is a selection the shell makes at once, and the entity has
-    /// to be read out of the vault first. See ``DeepLink/reveal``.
-    private(set) var pendingReveal: EntityRef?
-
-    /// What a menu item asked the window to do.
-    ///
-    /// The same shape as ``pendingDestination`` and for the same reason: the
-    /// menu bar exists in scenes that have no list, no palette and no capture
-    /// field, so a menu item cannot reach into one. It leaves the request here
-    /// and the window picks it up.
-    private(set) var pendingCommand: AppAction?
-
-    /// A link asked for a sheet (``DeepLink/sheet``): Settings, from a sync or security notification,
-    /// the triage queue, or Here Now. Taken and cleared like ``pendingDestination``, by the shell that presents it.
-    private(set) var pendingSheet: DeepLink.Sheet?
     /// A share link, for the accept sheet over an open vault; one window takes it (``ShareInviteInbox/take()``).
     var shareInbox = ShareInviteInbox()
 
@@ -157,7 +140,7 @@ final class AppSurfaces {
     /// object that owns the hotkey, which is what lets ⌘⇧N work with every
     /// window closed; a phone has neither a hotkey nor a second window, so
     /// capture is a sheet over the app and the request to show it travels the
-    /// same way ``pendingDestination`` does — set here, taken by the view that
+    /// same way ``requests`` do — set here, taken by the view that
     /// can actually present it.
     private(set) var isCapturing = false
     #endif
@@ -176,8 +159,13 @@ final class AppSurfaces {
     /// Still safe to call twice with the same bridge: tearing down and
     /// rebuilding costs one subscription, and the alternative is the silent
     /// data loss above.
+    ///
+    /// Every new window attaches the vault that is already open, so for the
+    /// same bridge the capture field and what is waiting for a window both
+    /// stay: the link that opened the window may be what filled them.
     func attach(bridge: CoreBridge) {
-        releaseVault()
+        let isAlreadyOpen = vault === bridge
+        if isAlreadyOpen { releaseServices() } else { releaseVault() }
         vault = bridge
         // Hand the live vault to the App Intents surface. Without this an
         // intent fired while Sunrise is open finds the one-vault-per-process
@@ -188,19 +176,7 @@ final class AppSurfaces {
         widgets?.start(bridge: bridge)
         ical = IcalModel(bridge: bridge)
         timeZone = TimeZoneWatch(bridge: bridge)
-        #if os(macOS)
-        // The panel owns the field on macOS because it owns the window the
-        // field lives in — see `macOS/QuickCapturePanel.swift`.
-        let panel = QuickCapturePanel(bridge: bridge) { [weak self] draft in
-            try await self?.commitCapture(draft)
-        }
-        self.panel = panel
-        capture = panel.capture
-        #else
-        // iOS presents the field in a sheet owned by the view hierarchy, so
-        // the model is built here and handed to whichever view is showing it.
-        capture = CaptureModel(bridge: bridge)
-        #endif
+        if !isAlreadyOpen { makeCaptureField(for: bridge) }
         reminders = ReminderScheduler(
             bridge: bridge,
             preferences: notifications
@@ -230,6 +206,23 @@ final class AppSurfaces {
         }
         #endif
         answerPendingCaptureRequest()
+        openHeldLinks()
+    }
+
+    private func makeCaptureField(for bridge: CoreBridge) {
+        #if os(macOS)
+        // The panel owns the field on macOS because it owns the window the
+        // field lives in — see `macOS/QuickCapturePanel.swift`.
+        let panel = QuickCapturePanel(bridge: bridge) { [weak self] draft in
+            try await self?.commitCapture(draft)
+        }
+        self.panel = panel
+        capture = panel.capture
+        #else
+        // iOS presents the field in a sheet owned by the view hierarchy, so
+        // the model is built here and handed to whichever view is showing it.
+        capture = CaptureModel(bridge: bridge)
+        #endif
     }
 
     /// Start the core's periodic routine materialization against the vault
@@ -334,29 +327,30 @@ final class AppSurfaces {
     /// ``DeepLink/destination``'s decision, not this method's; the split
     /// between "goes to a screen" and "runs and stays out of the way" is the
     /// interesting part and it is stated once, where it can be tested.
+    ///
+    /// With no vault open the link is held, and runs when one opens: whoever
+    /// followed it is on their way to unlocking. A window is still raised for
+    /// one with something to show, or there would be nothing to unlock in.
     func open(_ link: DeepLink, raisingAWindow: Bool = false) {
-        if case let .capture(text) = link {
-            openQuickCapture(prefill: text)
+        // Waits in an inbox of its own, which the accept sheet takes from.
+        if case let .share(token) = link {
+            shareInbox.post(ShareInvite(token: token))
             return
         }
-        if case let .task(entity, .complete) = link {
-            perform(.complete, on: entity)
-        }
-        if case let .task(entity, .snooze(span)) = link {
-            perform(.snooze(span), on: entity)
-        }
-        if case let .focus(entity) = link {
-            _Concurrency.Task { await beginFocus(on: entity) }
-        }
-        if case let .share(token) = link { shareInbox.post(ShareInvite(token: token)) }
-        if let sheet = link.sheet {
-            pendingSheet = sheet
-            if raisingAWindow { raiseWindow(for: link) }
+        guard vault != nil else {
+            requests.hold(link)
+            if raisingAWindow, link.request != nil { raiseWindow(for: link) }
             return
         }
-        guard let destination = link.destination else { return }
-        pendingDestination = destination
-        pendingReveal = link.reveal
+        switch link {
+        case let .capture(text): openQuickCapture(prefill: text)
+        case let .task(entity, .complete): perform(.complete, on: entity)
+        case let .task(entity, .snooze(span)): perform(.snooze(span), on: entity)
+        case let .focus(entity): _Concurrency.Task { await beginFocus(on: entity) }
+        default: break
+        }
+        guard let request = link.request else { return }
+        requests.post(request)
         if raisingAWindow { raiseWindow(for: link) }
     }
 
@@ -397,12 +391,13 @@ final class AppSurfaces {
         }
     }
 
-    /// Make sure something is on screen to receive ``pendingDestination``.
+    /// Make sure something is on screen to run what ``requests`` holds.
     ///
     /// SwiftUI opens a `WindowGroup` window only from inside a view, and a
     /// notification tap arrives outside every one, so the link goes back to
-    /// LaunchServices, which opens a window whose `onOpenURL` finds the
-    /// destination already set. Not recursive: `onOpenURL` omits the flag.
+    /// LaunchServices, which opens a window whose `onOpenURL` asks for
+    /// the same thing again, which ``ShellRequests`` counts once. Not
+    /// recursive: `onOpenURL` omits the flag.
     private func raiseWindow(for link: DeepLink) {
         #if os(macOS)
         let app = NSApplication.shared
@@ -415,40 +410,6 @@ final class AppSurfaces {
         #endif
         // Nothing to do on iOS: its one scene is already forward when a tap
         // launches or resumes the app, so there is always somewhere to land.
-    }
-
-    /// The window has taken the pending destination; stop offering it.
-    ///
-    /// Cleared rather than left set, so that navigating away from the morning
-    /// view and pressing ⌘⌥M again goes back to it instead of doing nothing —
-    /// the same value twice is two requests, not one.
-    func destinationTaken() {
-        pendingDestination = nil
-    }
-
-    /// The shell has presented the sheet a link asked for; stop asking.
-    func sheetTaken() {
-        pendingSheet = nil
-    }
-
-    /// The shell has taken the entity to reveal. Cleared for the reason
-    /// ``destinationTaken()`` clears its own request: the same link twice is
-    /// two requests, and the second one has to reopen what the first closed.
-    func revealTaken() {
-        pendingReveal = nil
-    }
-
-    /// Ask the window to run a keyboard action.
-    ///
-    /// Cleared by ``commandTaken()`` the moment the window has it, so pressing
-    /// ⌘⇧P twice opens the palette twice — the same value set twice with no
-    /// clearing in between is one change, and one change is one palette.
-    func request(_ action: AppAction) {
-        pendingCommand = action
-    }
-
-    func commandTaken() {
-        pendingCommand = nil
     }
 
     private func perform(_ action: ReminderAction, on entity: EntityRef) {
@@ -471,9 +432,8 @@ final class AppSurfaces {
     /// panel left on screen over the new vault would take a line and write it
     /// nowhere.
     func releaseVault() {
+        requests.vaultClosed()
         #if os(macOS)
-        hotkeyWatcher?.cancel()
-        hotkeyWatcher = nil
         panel?.close()
         panel = nil
         #else
@@ -484,6 +444,15 @@ final class AppSurfaces {
         isCapturing = false
         #endif
         capture = nil
+        releaseServices()
+    }
+
+    /// Everything `attach` rebuilds for each window, whichever vault it is for.
+    private func releaseServices() {
+        #if os(macOS)
+        hotkeyWatcher?.cancel()
+        hotkeyWatcher = nil
+        #endif
         menuBar = nil
         reminders?.stopObservingTimeChanges()
         reminders = nil

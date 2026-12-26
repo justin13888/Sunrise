@@ -338,6 +338,30 @@ A link naming an entity that does not exist resolves to the nearest sensible
 screen rather than an error dialog, because a notification tapped after its task
 was deleted elsewhere is an ordinary event, not a failure.
 
+### A link that arrives with no vault open
+
+A link, a tapped notification and a notification's button are **held while no
+vault is open, and each runs once when one opens**, in the order they arrived.
+That covers every row above. A second copy of a link already held is ignored,
+because the Mac can deliver one tap twice when it has to open a window. (A key
+command or a menu item is dropped instead:
+[`keyboard.md`](../08-features/keyboard.md#with-no-vault-open).)
+
+- **A snooze counts from when it runs.** "One hour" tapped on a locked vault is
+  an hour after the unlock.
+- **A link that changes a task runs only in the vault that holds the task.** The
+  task's id says which vault it was meant for. If a different vault opens first,
+  completing, snoozing or starting a focus session there changes nothing, and
+  the link is spent: it does not run later, when nobody is expecting it.
+- **A capture link fills the capture field and writes nothing**, so the person
+  sees which vault is open before they add it.
+- **Links held while nothing was open survive a failed unlock.** Links and
+  commands an open vault had not yet acted on are dropped when it closes or is
+  switched.
+
+The screen or sheet a link asks for waits, as a command does, for the window in
+front, and for the recovery-code and restore sheets to be dismissed.
+
 ### `sunrise://share/<token>` — accepted by the CLI and the Apple app
 
 The link an owner hands the person a Stream is shared with
