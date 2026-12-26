@@ -122,9 +122,10 @@ pub struct KeyEnvelopePayload {
     ///
     /// A key a revoked device planted would otherwise arrive as the sender's
     /// own, and the recipient would write under it (#1550, ADR-0041
-    /// §Decision 4). The recipient records each as if it had sent the key. A
-    /// claim, not a proof: it can only make a recipient decline to write under
-    /// the key. A build before `DOC_SCHEMA_V` 37 writes none and ignores it.
+    /// §Decision 4). The recipient records each that has a certificate there as
+    /// if it had sent the key. A claim, not a proof: it can only make a
+    /// recipient decline to write under the key. A build before `DOC_SCHEMA_V`
+    /// 37 writes none and ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_by: Vec<KeyHolder>,
 }

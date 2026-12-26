@@ -214,17 +214,18 @@ Where the epoch holds several keys, it is the one this device stored first,
 since a vault is created holding the account's and any other came later from a
 device that chose it. The withdrawal op and the other
 envelopes stay under the current epoch, and wait in `deferred_ops` until the
-vault-meta keys arrive. All the keys held at an epoch are sent, because two
-devices can mint one epoch at once.
+vault-meta keys arrive. All the keys the withdrawing device would write under
+at an epoch are sent, because two devices can mint one epoch at once.
 
 **Each envelope names the other devices known to hold its key**, in `held_by`.
 Some of those keys came from a device that has since been cut off, and sending
 one makes the withdrawing device its sender. The recipient records every device
 named as if it had delivered the key itself, so it reads with such a key and
-never writes under one
-([ADR-0041](./0041-peer-side-revocation-is-a-fold.md) §Decision 4). The
-withdrawing device mints nothing to achieve this, so several devices sending at
-once start no round of rotations.
+never writes under one. A build before `DOC_SCHEMA_V` 37 ignores the names, so
+the withdrawing device does not rely on them: such a key is sent only below a
+newer epoch, and that epoch is minted only where something was written under the
+key. [ADR-0041](./0041-peer-side-revocation-is-a-fold.md) §Decision 4 says which
+keys are never sent, and what the device then cannot read.
 
 This exposes one thing it did not before. Whoever holds the genesis key can now
 read, of each of these envelopes, that a named device was sent vault-meta epoch
@@ -254,7 +255,7 @@ costs ops and changes no state.
 
 **Repeating the withdrawal sends the keys again.** `sunrise device withdraw` on
 a device that already withdrew writes no new withdrawal. It re-seals every key
-it holds, provided the device is a member, no revocation of it is live and its
+a withdrawal would, provided the device is a member, no revocation of it is live and its
 bound is released on this replica. Those are the devices the next rotation would
 seal to anyway. It repairs a device a build before #1550 left without its keys,
 and one that missed an epoch a third device minted before it heard of the

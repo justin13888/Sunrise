@@ -11,10 +11,13 @@
 //! it cannot open.
 
 use super::*;
+use crate::control_op::KeyHolder;
 use crate::unlock::IdentitySeed;
 use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 
 mod adversary;
+mod holders;
+mod older_build;
 
 const FOUNDER: usize = 0;
 const A: usize = 1;
@@ -24,6 +27,17 @@ const R: usize = 3;
 /// R seals `key` to `to` as the key of `(stream, epoch)`, under the genesis
 /// vault-meta key it was never denied. R keeps the key too.
 fn plant(r: &mut Node, to: &mut Node, stream: [u8; 16], epoch: u32, key: &StreamKey) {
+    plant_naming(r, to, (stream, epoch), key, Vec::new());
+}
+
+/// [`plant`], with R naming whoever it likes as holding the key too.
+fn plant_naming(
+    r: &mut Node,
+    to: &mut Node,
+    (stream, epoch): ([u8; 16], u32),
+    key: &StreamKey,
+    held_by: Vec<KeyHolder>,
+) {
     let genesis = r.e.keychain.stream_keys_at(&META_STREAM, 1)[0].clone();
     let op = InnerOp::KeyEnvelope(KeyEnvelopePayload {
         stream_id: stream,
@@ -41,7 +55,7 @@ fn plant(r: &mut Node, to: &mut Node, stream: [u8; 16], epoch: u32, key: &Stream
                 r.e.rng.as_ref(),
             )
             .unwrap(),
-        held_by: Vec::new(),
+        held_by,
     });
     let (e, rng) = (&r.e, r.e.rng.as_ref());
     r.db.with_tx(|tx| {
@@ -50,16 +64,20 @@ fn plant(r: &mut Node, to: &mut Node, stream: [u8; 16], epoch: u32, key: &Stream
         e.emit_control_op(tx, &op, T0, Some(&(1, genesis.clone())))
     })
     .unwrap();
-    let env: Vec<u8> =
-        r.db.conn()
-            .query_row(
-                "SELECT envelope FROM ops WHERE device_id = ? AND stream_id = ?
-                 ORDER BY seq DESC LIMIT 1",
-                params![&e.keychain.device_id()[..], &META_STREAM[..]],
-                |row| row.get(0),
-            )
-            .unwrap();
+    let env = last_meta_op(r);
     to.e.apply_remote_all(&mut to.db, &env).unwrap();
+}
+
+/// The last vault-meta op `n` wrote.
+fn last_meta_op(n: &Node) -> Vec<u8> {
+    n.db.conn()
+        .query_row(
+            "SELECT envelope FROM ops WHERE device_id = ? AND stream_id = ?
+             ORDER BY seq DESC LIMIT 1",
+            params![&n.id()[..], &META_STREAM[..]],
+            |row| row.get(0),
+        )
+        .unwrap()
 }
 
 /// A key whose id sorts below `honest`'s: what a device tie-breaking on the
@@ -159,36 +177,9 @@ fn a_key_an_older_build_absorbed_below_the_genesis_is_only_read_with() {
 // Passed on by an honest device (D2)
 // ---------------------------------------------------------------------------
 
-/// **A key R planted beside the honest one at the live epoch is not one the
-/// reinstated device writes under**, though its id sorts first and A sent it.
-/// B still holds it, so what was sealed under it opens.
-#[test]
-fn a_backfill_does_not_make_a_planted_key_at_the_live_epoch_writable() {
-    let mut n = b_and_r_revoked();
-    for stream in [PRIVATE_DOMAIN_BYTES, META_STREAM] {
-        let (epoch, honest) = writes_under(&mut n[A], stream);
-        let planted = ground_below(&honest, 0x5a);
-        let (r, a) = two(&mut n, R, A);
-        plant(r, a, stream, epoch, &planted);
-    }
-    let b = n[B].id();
-    n[A].withdraw(b);
-    // R holds only its own key at that epoch, so it refuses an op under the
-    // other one where a device with neither would keep it for later.
-    settle_with(&mut n, false);
-    assert_eq!(deferred_rows(&n[B].db), 0);
-
-    for stream in [PRIVATE_DOMAIN_BYTES, META_STREAM] {
-        let (epoch, honest) = writes_under(&mut n[A], stream);
-        assert_eq!(writes_under(&mut n[B], stream), (epoch, honest));
-        assert_eq!(n[B].e.keychain.stream_keys_at(&stream, epoch).len(), 2);
-    }
-}
-
-/// **A key R planted above the live epoch is superseded, not written under.**
-/// On an ordinary stream B mints above it and hands the epoch to the others and
-/// not to R. On the vault-meta stream, which never mints on a write, B stays on
-/// the honest epoch below.
+/// **A key R planted above the live epoch is neither sent nor written under.**
+/// B is handed the epochs below it, and nobody mints one for it. The others
+/// read what B writes, and R does not. A's own next write is above R's key.
 #[test]
 fn a_backfill_does_not_make_a_planted_highest_epoch_writable() {
     let mut n = b_and_r_revoked();
@@ -207,8 +198,10 @@ fn a_backfill_does_not_make_a_planted_highest_epoch_writable() {
     settle(&mut n);
     assert!(n[A].reads(task) && n[FOUNDER].reads(task));
     assert!(!n[R].reads(task), "R opens nothing written since");
-    // One epoch was minted for it, not one per device that could have.
-    assert_eq!(n[A].held(), n[B].held());
+    let mut want = n[A].held();
+    let planted = [(PRIVATE_DOMAIN_BYTES, live + 3), (META_STREAM, meta.0 + 3)];
+    want.retain(|at| !planted.contains(at));
+    assert_eq!(n[B].held(), want);
     assert_eq!(writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES).0, live + 4);
 }
 
@@ -292,6 +285,53 @@ fn a_pairing_grant_carries_only_keys_the_sponsor_would_write_under() {
     assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), keys);
 }
 
+/// Damage the wrap of every key `n` holds at `(stream, epoch)`, as a corrupt
+/// page would, and open the vault again.
+fn damage(n: &mut Node, stream: [u8; 16], epoch: u32) {
+    let changed =
+        n.db.conn()
+            .execute(
+                "UPDATE stream_keys SET wrapped = zeroblob(length(wrapped))
+                 WHERE stream_id = ? AND epoch = ?",
+                params![&stream[..], epoch],
+            )
+            .unwrap();
+    assert!(changed > 0);
+    n.e.keychain.reload_cache_for_test(&n.db);
+}
+
+/// **One damaged row does not stop a pairing** (D6). A Stream whose live key
+/// does not open is left out of the grant, its older epochs too: the joiner
+/// would write under the highest of them, which a rotation superseded. The
+/// other Streams travel as before.
+#[test]
+fn a_pairing_grant_leaves_out_a_stream_whose_live_key_is_damaged() {
+    let mut n = account(2);
+    let lone = [0x77; 16];
+    let a = &mut n[A];
+    let whole = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    writes_under(a, lone);
+    let stream = EntityRef::new(EntityKind::Stream, lone);
+    a.e.apply(&mut a.db, Command::RotateStreamKey { stream })
+        .unwrap();
+    damage(a, lone, 2);
+    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), whole);
+}
+
+/// A damaged vault-meta key is left out alone. Without the genesis key the
+/// joiner could open nothing anybody sends it.
+#[test]
+fn a_pairing_grant_carries_the_vault_meta_keys_that_open() {
+    let mut n = b_and_r_revoked();
+    let a = &mut n[A];
+    let mut want = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let live = writes_under(a, META_STREAM).0;
+    damage(a, META_STREAM, live);
+    want.get_mut(&META_STREAM).unwrap().remove(&live).unwrap();
+    assert!(want[&META_STREAM].contains_key(&1));
+    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), want);
+}
+
 /// The key bundle leaves out a key R delivered, whichever honest device the
 /// publisher had it from, and one below the genesis.
 #[test]
@@ -301,9 +341,16 @@ fn a_key_bundle_leaves_out_a_planted_key_an_honest_device_passed_on() {
     let planted = ground_below(&honest, 0x5a);
     let (r, a) = two(&mut n, R, A);
     plant(r, a, PRIVATE_DOMAIN_BYTES, epoch, &planted);
+    // Superseded, so that A passes R's key on at all.
+    let a = &mut n[A];
+    let stream = EntityRef::new(EntityKind::Stream, PRIVATE_DOMAIN_BYTES);
+    a.e.apply(&mut a.db, Command::RotateStreamKey { stream })
+        .unwrap();
     let b = n[B].id();
     n[A].withdraw(b);
     settle_with(&mut n, false);
+    let held = n[B].e.keychain.stream_keys_at(&PRIVATE_DOMAIN_BYTES, epoch);
+    assert!(held.contains(&planted));
     absorb(&mut n[B], &PRIVATE_DOMAIN_BYTES, 0, &planted);
 
     let plan = plan_of(&mut n[B]);

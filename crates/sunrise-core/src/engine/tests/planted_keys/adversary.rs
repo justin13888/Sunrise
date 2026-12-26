@@ -3,7 +3,8 @@
 //!
 //! A revokes B, then R, then takes B back. In between, every device writes,
 //! any op reaches any device in any order and any number of times, and R plants
-//! keys of its own choosing at epochs of its own choosing.
+//! keys of its own choosing at epochs of its own choosing, naming holders of its
+//! own choosing or none. B may run a build that ignores the names.
 //!
 //! # What the schedule leaves out
 //!
@@ -12,6 +13,8 @@
 //!   the moment it hears. So that no such device mints an epoch and seals it
 //!   to R (#1558), the devices that stayed hear both revocations before the
 //!   withdrawal.
+//! - **Only B runs an older build**, and it only receives. One that sends a key
+//!   on cannot name its holders (ADR-0041 §Decision 4).
 //! - **R's keys climb by less than `MAX_EPOCH_LEAP` in all.** One replica driven
 //!   further ahead than that mints an epoch the others refuse (#1559).
 
@@ -47,7 +50,19 @@ enum Step {
         at: At,
         /// Its id sorts below the live key's.
         ground: bool,
+        names: Names,
     },
+}
+
+/// Whom R says holds its key too. It delivers the key itself, so its own name
+/// is on it whatever it says.
+#[derive(Debug, Clone, Copy)]
+enum Names {
+    Nobody,
+    /// Every device of the account but R.
+    TheOthers,
+    /// As many ids nobody has as an envelope may name, then the others.
+    AFlood,
 }
 
 /// Where R plants, against the target's live epoch.
@@ -71,13 +86,18 @@ fn step() -> impl Strategy<Value = Step> {
         1 => Just(At::Refused),
         1 => Just(At::Max),
     ];
+    let names = prop_oneof![
+        Just(Names::Nobody),
+        Just(Names::TheOthers),
+        Just(Names::AFlood),
+    ];
     prop_oneof![
         5 => (device(), device(), any::<prop::sample::Index>())
             .prop_map(|(from, to, op)| Step::One { from, to, op }),
         2 => (device(), device()).prop_map(|(from, to)| Step::All { from, to }),
         2 => device().prop_map(|who| Step::Write { who }),
-        3 => (device(), any::<bool>(), at, any::<bool>())
-            .prop_map(|(to, meta, at, ground)| Step::Plant { to, meta, at, ground }),
+        3 => (device(), any::<bool>(), at, any::<bool>(), names)
+            .prop_map(|(to, meta, at, ground, names)| Step::Plant { to, meta, at, ground, names }),
     ]
 }
 
@@ -141,7 +161,7 @@ impl Run {
         });
     }
 
-    fn plant(&mut self, to: usize, meta: bool, at: At, ground: bool) {
+    fn plant(&mut self, to: usize, meta: bool, at: At, ground: bool, names: Names) {
         let stream = if meta {
             META_STREAM
         } else {
@@ -175,8 +195,34 @@ impl Run {
             }
         }
         self.planted.insert(stream_key_id(&key));
+        let mut held_by = match names {
+            Names::AFlood => holders::made_up(64),
+            Names::Nobody | Names::TheOthers => Vec::new(),
+        };
+        if !matches!(names, Names::Nobody) {
+            let others = [FOUNDER, A, B, C].map(|i| self.n[i].id());
+            held_by.extend(others.map(|device_id| KeyHolder { device_id }));
+        }
         let (r, to) = two(&mut self.n, R, to);
-        plant(r, to, stream, epoch, &key);
+        plant_naming(r, to, (stream, epoch), &key, held_by);
+    }
+
+    /// No device records a holder it has seen no certificate of, so a key has at
+    /// most one row for each device.
+    fn assert_holders_are_devices(&self) {
+        for n in &self.n {
+            let strangers: i64 =
+                n.db.conn()
+                    .query_row(
+                        "SELECT count(*) FROM stream_key_senders
+                         WHERE sender_device_id NOT IN (SELECT device_id FROM devices)
+                           AND sender_device_id != ?",
+                        params![&n.id()[..]],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+            assert_eq!(strangers, 0);
+        }
     }
 
     /// Run `steps`. A write of a device in `honest` is one the assertions are
@@ -203,7 +249,8 @@ impl Run {
                     meta,
                     at,
                     ground,
-                } => self.plant(*to, *meta, *at, *ground),
+                    names,
+                } => self.plant(*to, *meta, *at, *ground, *names),
             }
         }
     }
@@ -228,12 +275,15 @@ proptest! {
     /// - R opens nothing an honest device wrote after its removal.
     /// - No honest device writes under a key R knows.
     /// - B, taken back, reads everything A does.
+    /// - Nobody records a holder that is not a device.
+    /// - All of it holds where B ignores `held_by`.
     #[test]
     fn a_revoked_device_learns_nothing_and_a_reinstated_one_reads_everything(
         b_out in steps(),
         r_out in steps(),
         b_back in steps(),
         after in steps(),
+        older in any::<bool>(),
     ) {
         begin_case();
         let mut run = Run {
@@ -245,6 +295,7 @@ proptest! {
             honest: Vec::new(),
         };
         let (b, r) = (run.n[B].id(), run.n[R].id());
+        run.n[B].is_older_build(older);
 
         run.n[A].revoke(b);
         run.play(&b_out, &STAYED);
@@ -290,10 +341,14 @@ proptest! {
                 "B lacks a task A reads"
             );
         }
-        for (stream, epoch) in run.n[A].held() {
-            for key in run.n[A].e.keychain.stream_keys_at(&stream, epoch) {
-                prop_assert!(run.n[B].e.keychain.stream_keys_at(&stream, epoch).contains(&key));
-            }
+        // Every key A would write under. The others it holds are R's, which B
+        // needs only for what the loop above checks.
+        let Node { e, db } = &mut run.n[A];
+        let sound = db.with_tx(|tx| Ok(e.keychain.writable_stream_keys_tx(tx).unwrap())).unwrap();
+        for k in sound {
+            let held = run.n[B].e.keychain.stream_keys_at(&k.stream_id, k.epoch);
+            prop_assert!(held.contains(&k.key));
         }
+        run.assert_holders_are_devices();
     }
 }

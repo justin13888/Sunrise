@@ -181,7 +181,7 @@ use device::{
 };
 pub use device::{check_nickname, fit_nickname, DEFAULT_DEVICE_NICKNAME};
 use legacy::{legacy_cert_labels, legacy_derived_stream_key, legacy_stream_set, LEGACY_EPOCH};
-pub(crate) use provenance::PairingStreamKeys;
+pub(crate) use provenance::{is_damaged_row, KeyToSend, PairingStreamKeys};
 use rows::{
     insert_device_row, insert_identity_row, insert_local_identity_row, insert_stream_key_row,
     load_account_identity_row, load_identity_row, AccountIdentityRow, IdentityRow,
@@ -766,6 +766,10 @@ pub struct Keychain {
     /// the deferral path has coverage here too.
     #[cfg(test)]
     test_derived_keys: bool,
+    /// Act on a `key_envelope` as a build before `DOC_SCHEMA_V` 37 does, which
+    /// reads no `held_by`.
+    #[cfg(test)]
+    pub(crate) ignores_held_by: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for Keychain {
@@ -1325,6 +1329,8 @@ impl Keychain {
             cache: Mutex::new(HashMap::new()),
             #[cfg(test)]
             test_derived_keys: false,
+            #[cfg(test)]
+            ignores_held_by: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -1717,6 +1723,7 @@ impl Keychain {
             vault_root,
             cache: Mutex::new(HashMap::new()),
             test_derived_keys,
+            ignores_held_by: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }

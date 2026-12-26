@@ -65,6 +65,14 @@ impl Keychain {
         Ok(())
     }
 
+    /// [`Self::load_cache`] over a table a test has damaged, as the next open
+    /// would do it.
+    #[cfg(test)]
+    pub(crate) fn reload_cache_for_test(&self, db: &Db) {
+        self.cache.lock().clear();
+        self.load_cache(db).unwrap();
+    }
+
     /// **Every** `(stream_id, epoch)` this device holds a key for.
     ///
     /// It used to be `MAX(epoch)` per stream, and the reasoning recorded

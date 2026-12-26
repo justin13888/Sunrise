@@ -16,6 +16,13 @@ impl Node {
         self.e.keychain.device_id()
     }
 
+    /// Whether this device acts on a `key_envelope` as `core-v0.2.0` does, which
+    /// knows no `held_by`.
+    pub(in crate::engine::tests) fn is_older_build(&self, older: bool) {
+        let ordering = std::sync::atomic::Ordering::Relaxed;
+        self.e.keychain.ignores_held_by.store(older, ordering);
+    }
+
     /// Every `(stream, epoch)` this device holds a key for.
     pub(in crate::engine::tests) fn held(&mut self) -> Vec<([u8; 16], u32)> {
         self.db.with_tx(Keychain::held_epochs_tx).unwrap()

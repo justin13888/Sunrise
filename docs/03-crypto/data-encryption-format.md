@@ -257,7 +257,7 @@ KeyEnvelopePayload = {
     "recipient" => { "Device" => bstr .size 16 } / { "Identity" => bstr .size 16 },
     "key_id" => bstr .size 8,      ; derive_key("sunrise.stream_key_id.v1", stream_key, 8)
     "hpke_ciphertext" => bstr,     ; enc(32) || ct(32) || tag(16)
-    ? "held_by" => [ + { "device_id" => bstr .size 16 } ],  ; at most 64, neither the sender nor the recipient
+    ? "held_by" => [ + { "device_id" => bstr .size 16 } ],  ; at most 64, neither the sender nor the recipient; a reader takes the first 64 and records those it has a certificate for
 }
 
 DeviceRevokePayload = {

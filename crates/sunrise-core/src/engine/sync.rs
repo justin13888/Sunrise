@@ -27,7 +27,7 @@ use crate::control_op::Recipient;
 use crate::events::DomainEvent;
 use crate::feature::READ_BOUND_FEATURE;
 use crate::inner_op::{decode_inner_op, encode_inner_op, InnerOp, InnerOpError, OpEffect};
-use crate::keychain::{EnvelopeRecipient, KeySource, Keychain, GENESIS_EPOCH};
+use crate::keychain::{EnvelopeRecipient, KeySource, GENESIS_EPOCH};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
 use sunrise_cbor::hlc::Hlc;
@@ -944,7 +944,13 @@ impl Engine {
                 // Whoever else the sender says holds the key counts as having
                 // delivered it, so a key a cut-off device planted there is not
                 // written under here because an honest device passed it on.
-                Keychain::record_key_holders(tx, &p.stream_id, p.epoch, p.key_id, &p.held_by)?;
+                self.keychain.record_key_holders(
+                    tx,
+                    &p.stream_id,
+                    p.epoch,
+                    p.key_id,
+                    &p.held_by,
+                )?;
                 // Recorded *here*, and not where the recipient was matched.
                 // Everything between the two is a way for this envelope to be
                 // refused — an unopenable ciphertext, a `key_id` that does not
