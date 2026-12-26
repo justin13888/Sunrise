@@ -415,11 +415,17 @@ record of this stream is refused as `revoked_writer` or `unverified`,
 receive path, and then judges the writer again. Each of those ops is verified by
 its own author's signature, as one from the relay is, so this trusts the refused
 writer with nothing; the state and the frontier only its signature attests are
-not used. If the writer is then a member's, the record applies. If not, all that
-others signed in it is in this vault, nothing is left in it that could overturn
+not used. If the writer is then a member's, the record applies. If not, every op
+the record retains is in this vault, nothing is left in it that could overturn
 the refusal, and a second look replaces it with the gap still open, since the
 gap is what that record would have had to close. A record of this stream that
 does not open here has not been read, so it stays until there is no gap.
+
+The retained ops are not all the record carried. Edits of a Stream, context,
+routine, place, shift or saved view are ops of this stream too, and compaction
+folds them into `doc_state`, whose only attestation is the refused writer's
+signature. They are not recovered from it, whoever made them. So replacing the
+record can drop the relay's only copy of such edits that this device lacks.
 
 A kept pin is fetched again only once something it may wait for has changed:
 the keys, certs, identities, revocations or waiting ops this vault holds, or
