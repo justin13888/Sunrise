@@ -71,7 +71,11 @@ fn undo_reverses_a_write_made_by_an_earlier_process_and_redo_replays_it() {
     assert!(!raw.windows(8).any(|w| w == b"passport"));
 
     // Undo all the way back past the capture: the task is gone.
-    ok(v, &["undo"]);
+    let undid = json_of(v, &["undo"]);
+    assert_eq!(
+        (&undid["wrote"], &undid["left_out"]),
+        (&true.into(), &0.into())
+    );
     ok(v, &["undo"]);
     assert!(!ok(v, &["inbox"]).contains(&id));
     assert!(
@@ -140,6 +144,53 @@ fn an_edit_that_changes_nothing_says_there_is_nothing_to_undo_for_it() {
     ok(v, &["undo"]);
     let undid = ok(v, &["undo"]);
     assert!(undid.contains("capture “Call mum”"), "{undid}");
+}
+
+/// Run as another device would: the write syncs in, and this device's undo
+/// history does not learn of it.
+fn elsewhere(vault: &Path, args: &[&str]) {
+    let history = std::fs::read(vault.join("cli-undo")).expect("a history");
+    ok(vault, args);
+    std::fs::write(vault.join("cli-undo"), history).unwrap();
+}
+
+/// What another device did since is left alone and said, in words and in
+/// `--json`, and a step it leaves nothing of does not keep the older one from
+/// being undone: each command here is its own process.
+#[test]
+fn an_undo_says_what_it_left_and_the_older_step_is_still_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let ids = ["A", "B"].map(|title| first_id(&ok(v, &["capture", title])));
+    let [theirs, ours] = [ids[0].as_str(), ids[1].as_str()];
+    let listed = |id: &str| ok(v, &["inbox"]).contains(id);
+    ok(v, &["contexts", "create", "errands"]);
+
+    ok(v, &["delete", theirs, ours]);
+    ok(v, &["contexts", "edit", "errands", "--name", "chores"]);
+    elsewhere(v, &["contexts", "create", "errands"]);
+    let undid = ok(v, &["undo"]);
+    assert!(undid.contains("nothing was left to undo of"), "{undid}");
+    assert!(undid.contains("1 item was left as it is"), "{undid}");
+    assert!(!undid.contains("undid"), "{undid}");
+    assert!(ok(v, &["contexts"]).contains("chores"));
+
+    // Brought back and deleted again there, so that deletion is not this step's.
+    elsewhere(v, &["restore", theirs]);
+    elsewhere(v, &["delete", theirs]);
+    let undid = json_of(v, &["undo"]);
+    assert_eq!(undid["wrote"], true, "{undid}");
+    assert_eq!(undid["left_out"], 1, "{undid}");
+    assert!(undid["action"].is_string(), "{undid}");
+    assert!(listed(ours) && !listed(theirs));
+
+    elsewhere(v, &["delete", ours]);
+    let redid = json_of(v, &["redo"]);
+    assert_eq!(redid["wrote"], false, "{redid}");
+    assert_eq!(redid["left_out"], 1, "{redid}");
+    // The step before it is the context's create.
+    let undid = ok(v, &["undo"]);
+    assert!(undid.contains("errands"), "{undid}");
 }
 
 #[test]

@@ -85,6 +85,7 @@ mod planner;
 mod preferences;
 mod query;
 mod rebuild;
+mod replay;
 mod restored;
 mod review;
 mod revocation;
@@ -135,6 +136,7 @@ pub(crate) use self::rebuild::check::{
     pause as pause_rebuild_check,
 };
 pub use self::rebuild::RebuildReport;
+pub use self::replay::{Facet, FailureClass, Mark, Marked, Replay, Submitted};
 pub(crate) use self::revocation::{adopt_sponsor_read_bounds, read_bounds_for_pairing};
 pub use self::search::SearchReindex;
 pub use self::share_grant::{EndedShare, ShareEnd, StreamShare};

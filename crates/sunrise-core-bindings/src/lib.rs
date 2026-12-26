@@ -343,30 +343,30 @@ impl SunriseCore {
         Ok(client::UndoableOutcome::new(&res, not_undoable))
     }
 
-    /// Reverse the most recent recorded step. Returns its label, or `None`
-    /// when there is nothing to undo.
+    /// Reverse the most recent recorded step. Returns what became of it, or
+    /// `None` when there is nothing to undo.
     ///
     /// This is a **new write**, not a rollback: it converges like any other
-    /// op, and a device undoing what another has since changed loses the LWW
-    /// tie exactly as a manual edit would.
+    /// op. An ending or a deletion that another write has replaced since, and
+    /// a row the vault refuses as it stands, are left out of it and of its
+    /// redo, and counted in the answer.
     ///
     /// # Errors
     ///
     /// [`BindingError::FeatureMissing`] or [`BindingError::Core`], as
-    /// [`SunriseCore::submit`] raises them for the reversing write. The step
-    /// does not go back on either stack: it may have half applied, and
-    /// replaying it is not known to be safe.
-    pub async fn undo(&self) -> Result<Option<String>, BindingError> {
-        Ok(self.undo.undo(&self.inner).await?)
+    /// [`SunriseCore::submit`] raises them, for a failure that may pass. The
+    /// step stays where it was, to be tried again.
+    pub async fn undo(&self) -> Result<Option<client::ReplayedStep>, BindingError> {
+        Ok(self.undo.undo(&self.inner).await?.map(Into::into))
     }
 
-    /// Replay the most recently undone step. Returns its label, or `None`.
+    /// Replay the most recently undone step, or `None`.
     ///
     /// # Errors
     ///
     /// As [`SunriseCore::undo`], for the replayed write.
-    pub async fn redo(&self) -> Result<Option<String>, BindingError> {
-        Ok(self.undo.redo(&self.inner).await?)
+    pub async fn redo(&self) -> Result<Option<client::ReplayedStep>, BindingError> {
+        Ok(self.undo.redo(&self.inner).await?.map(Into::into))
     }
 
     /// What can be undone or redone right now, for the menu.

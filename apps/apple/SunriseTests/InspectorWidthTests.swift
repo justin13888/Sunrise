@@ -59,8 +59,9 @@ struct InspectorWidthTests {
     }
 
     private static func controls(in view: NSView, of host: NSView) -> [(String, CGRect)] {
-        let own = view is NSControl && !(view is NSScroller) ? [("\(type(of: view))", view.convert(view.bounds, to: host))] : []
-        return own + view.subviews.flatMap { controls(in: $0, of: host) }
+        let within = view.subviews.flatMap { controls(in: $0, of: host) }
+        guard view is NSControl, !(view is NSScroller) else { return within }
+        return [("\(type(of: view))", view.convert(view.bounds, to: host))] + within
     }
 }
 #endif

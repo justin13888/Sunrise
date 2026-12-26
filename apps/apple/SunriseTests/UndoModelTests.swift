@@ -48,6 +48,22 @@ struct UndoJournalTests {
         #expect(journal.takeUndo() == .command)
     }
 
+    /// The core keeps the step of an undo it refused, so the journal does too,
+    /// still in front of the older planner commit.
+    @Test
+    func aRefusedUndoKeepsItsPlace() {
+        var journal = UndoJournal()
+        journal.recordPlan(commitId: "c1", label: "move")
+        journal.recordCommand()
+        let step = journal.takeUndo()
+
+        journal.undoFailed(.command)
+
+        #expect(step == .command)
+        #expect(!journal.canRedo)
+        #expect(journal.undoSteps == [.plan(commitId: "c1", label: "move"), .command])
+    }
+
     /// The journal holds as many steps as the core's stack does.
     @Test
     func theJournalIsBoundedLikeTheStack() {
@@ -146,6 +162,64 @@ struct UndoModelTests {
         await browse.refresh()
 
         #expect(browse.visibleStreams.contains { $0.name == "Trips" })
+        await vault.bridge.shutdown()
+    }
+
+    /// A replay with nothing left to write is spent: the journal counts no
+    /// step for it on the other side, and the line under it does not say it
+    /// was undone or redone.
+    @Test
+    func aReplayWithNothingLeftToChangeSaysSoAndLeavesNoStepBehind() async throws {
+        let vault = try await TestVault()
+        let bridge = vault.bridge
+        let undo = UndoModel(bridge: bridge)
+        let task = try await SystemSurfaceFixture.task("Renew passport", in: bridge)
+        var reopen = TaskEdit()
+        reopen.state = .todo
+        let left = L10n.Undo.leftOut(count: 1)
+
+        _ = try await bridge.submitUndoable(.completeTask(id: task), label: "complete")
+        // Past the journal, as a synced write is.
+        _ = try await bridge.submit(.updateTask(id: task, edit: reopen))
+        await undo.undo()
+        #expect(undo.lastAction == "\(L10n.Undo.notUndone(action: "complete")). \(left)")
+        #expect(undo.shortfall == undo.lastAction)
+        #expect(await !bridge.journal.canRedo)
+
+        _ = try await bridge.submitUndoable(.completeTask(id: task), label: "complete")
+        await undo.undo()
+        #expect(undo.lastAction == L10n.Undo.undid(action: "complete"))
+        #expect(undo.shortfall == nil)
+        #expect(await bridge.journal.canRedo)
+        _ = try await bridge.submit(.completeTask(id: task))
+        await undo.redo()
+        #expect(undo.lastAction == "\(L10n.Undo.notRedone(action: "complete")). \(left)")
+        #expect(await bridge.journal.undoSteps.isEmpty)
+        #expect(await !bridge.journal.canRedo)
+        await vault.bridge.shutdown()
+    }
+
+    /// A step the vault refuses as it stands, an edit of a place deleted
+    /// since, is spent, so the one before it is the next to undo.
+    @Test
+    func aSupersededStepLeavesTheOlderOneNext() async throws {
+        let vault = try await TestVault()
+        let bridge = vault.bridge
+        let undo = UndoModel(bridge: bridge)
+        let first = try await SystemSurfaceFixture.task("First", in: bridge)
+        let gym = try await bridge.submit(.createPlace(draft: PlaceDraftIn(
+            name: "Gym", latE7: 437_000_000, lonE7: -794_000_000, radiusM: 150, addressLabel: nil
+        ))).entity
+        _ = try await bridge.submitUndoable(.completeTask(id: first), label: "older")
+        let rename = PlaceEdit(name: "Pool")
+        _ = try await bridge.submitUndoable(.updatePlace(id: gym, edit: rename), label: "newer")
+        _ = try await bridge.submit(.deletePlace(id: gym))
+
+        await undo.undo()
+        #expect(undo.lastAction?.hasPrefix(L10n.Undo.notUndone(action: "newer")) == true)
+        #expect(undo.undoTitle == L10n.Undo.undoNamed(action: "older"))
+        await undo.undo()
+        #expect(undo.lastAction == L10n.Undo.undid(action: "older"))
         await vault.bridge.shutdown()
     }
 

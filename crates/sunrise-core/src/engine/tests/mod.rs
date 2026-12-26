@@ -180,6 +180,9 @@ mod security_events;
 /// Tasks: the command surface, the rows it writes and the Today query.
 mod tasks;
 
+/// The undo history's marks, and a replay the vault's present state stops.
+mod replay;
+
 /// Streams: their commands, order, counts and the fields they carry.
 mod streams;
 

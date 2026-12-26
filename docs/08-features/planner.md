@@ -561,8 +561,10 @@ inverse **per field**, in one local transaction:
 - a field written again since, by any device, is **skipped and reported** in
   `PlanUndoResult::skipped`, and the undo toast says so ("Restored 4 of 5;
   ‘Standup’ was changed since"). The inverse-command undo
-  (`crates/sunrise-client-core/src/undo/mod.rs`) has no such rule: it writes
-  the prior value back as a new write, whatever has changed since;
+  (`crates/sunrise-client-core/src/undo/mod.rs`) has this rule for a task's
+  ending and for a deletion only: it writes any other prior value back as a new
+  write over a later one, unless
+  [the vault refuses it](../07-clients/interaction-patterns.md#undo);
 - a restored deferral writes `-1` on `deferred_count`;
 - a recurring block's restored anchor carries its exceptions and occurrence
   bindings back with it, as the commit carried them; one it would leave

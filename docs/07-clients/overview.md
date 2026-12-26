@@ -162,7 +162,10 @@ hex) and `relay_device` (the relay's id for it, `null` if registration
 failed). A pairing that does not pair prints no outcome event and exits
 non-zero with the reason on stderr.
 
-Two writes print a document too. `capture` prints `{id, title}`: the new
+Four writes print a document too. `undo` and `redo` print
+`{action, wrote, left_out}`: the step's name, whether anything was written, and
+how many items were left as they are because the vault has changed since
+([interaction-patterns.md](./interaction-patterns.md#undo)). `capture` prints `{id, title}`: the new
 task's id and its title as the capture grammar left it. `import tasks` prints
 its report, `{schema, source, dry_run, applied, created_streams,
 created_contexts, created, updated, unchanged, refused}`, each of the last four
