@@ -4,7 +4,7 @@
 use super::{Core, CoreError};
 #[cfg(doc)]
 use crate::engine::Engine;
-use crate::engine::{EngineError, SnapshotApplied, SnapshotRefusal, META_STREAM};
+use crate::engine::{EngineError, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM};
 use crate::snapshot_sync::Publishable;
 
 /// What reading a snapshot record the relay pins came to, for a device that
@@ -15,14 +15,37 @@ pub(crate) enum PinRead {
     Applied,
     /// This vault already held everything the record states.
     Held,
-    /// No device can ever learn anything from it: it counts for nothing.
+    /// It is refused, for a reason that can never become untrue here
+    /// ([`SnapshotRefusal::revised_by`]).
     Refused(SnapshotRefusal),
-    /// It fails a check a vault behind on the vault-meta stream cannot make
-    /// yet. For good only where this one is not behind.
-    Unverified,
+    /// It is refused, for a reason an op of the vault-meta stream can make
+    /// untrue: a revocation is withdrawn or unwound, a cert or an identity
+    /// arrives. It stands only for as long as this vault learns no more of that
+    /// stream.
+    Doubted {
+        /// The refusal.
+        kind: SnapshotRefusal,
+        /// Whether it is a record of the vault-meta stream itself, and this
+        /// vault holds every op it carries: what could overturn the refusal is
+        /// then not in it.
+        read: bool,
+    },
     /// It may be read later, for the reason named: a key, a cert, a newer
     /// build or the time has to come first.
     NotYet(&'static str),
+}
+
+/// How much of the vault-meta stream, which carries every cert, identity, key
+/// envelope and revocation, this vault has read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MetaRead {
+    /// The relay is still replaying it, or an op of it waits here unread.
+    Behind,
+    /// All the relay can replay of it, and the relay lacks some of what this
+    /// vault never received. Only a pinned record can bring that.
+    Gapped,
+    /// All of it.
+    Whole,
 }
 
 /// What decides whether a pin that could not be read may be readable now. Any
@@ -38,9 +61,8 @@ pub(crate) struct PinReadiness {
     /// The hour, so that a pin waiting for the clock, or for something not
     /// counted above, is read once an hour.
     hour: u64,
-    /// Whether this vault holds everything the relay has of the vault-meta
-    /// stream, which carries every cert, key envelope and revocation.
-    pub(crate) meta_current: bool,
+    /// How much of the vault-meta stream this vault has read.
+    pub(crate) meta: MetaRead,
 }
 
 impl Core {
@@ -68,14 +90,17 @@ impl Core {
         record: &[u8],
     ) -> Result<crate::engine::SnapshotApplied, CoreError> {
         self.ensure_open()?;
-        let (outcome, events) = {
+        let mut events = Vec::new();
+        let outcome = {
             let mut db = self.db.lock();
-            self.engine.apply_snapshot(&mut db, record)?
+            self.engine
+                .apply_snapshot_into(&mut db, record, &mut events)
         };
+        // A refused record can have carried ops that were applied.
         for ev in events {
             let _ = self.changes_tx.send(ev);
         }
-        Ok(outcome)
+        Ok(outcome?)
     }
 
     /// The snapshot records this replica should publish now (ADR-0068): each
@@ -131,14 +156,13 @@ impl Core {
         match e {
             EngineError::NewerBuild(_) => Ok(PinRead::NotYet("newer_build")),
             EngineError::UnknownDevice => Ok(PinRead::NotYet("unknown_device")),
-            EngineError::SnapshotRefused { kind, .. } => Ok(match kind {
-                SnapshotRefusal::Malformed
-                | SnapshotRefusal::Forged
-                | SnapshotRefusal::RevokedWriter
-                | SnapshotRefusal::OtherHistory => PinRead::Refused(kind),
-                SnapshotRefusal::Unverified => PinRead::Unverified,
-                SnapshotRefusal::WrongKey => PinRead::NotYet("no_key"),
-                SnapshotRefusal::ClockAhead => PinRead::NotYet("clock_ahead"),
+            EngineError::SnapshotRefused { kind, .. } => Ok(match kind.revised_by() {
+                RevisedBy::Nothing => PinRead::Refused(kind),
+                RevisedBy::VaultMeta => PinRead::Doubted {
+                    kind,
+                    read: self.engine.meta_record_read(&self.db.lock(), record)?,
+                },
+                RevisedBy::Key | RevisedBy::Time => PinRead::NotYet(kind.reason()),
             }),
             EngineError::Storage(_)
             | EngineError::Sqlite(_)
@@ -149,6 +173,7 @@ impl Core {
             | EngineError::NotFound(_)
             | EngineError::Invalid(_)
             | EngineError::RemoteOpInvalid(_)
+            | EngineError::RemoteOpWrongKey
             | EngineError::Keychain(_)
             | EngineError::ReservedStream
             | EngineError::FeatureMissing { .. }
@@ -157,19 +182,21 @@ impl Core {
     }
 
     /// What a pin that could not be read waits on ([`PinReadiness`]).
-    /// `meta_replayed` is whether the relay has replayed the whole vault-meta
-    /// stream to this session.
+    /// `meta` is how much of the vault-meta stream the session has read; an op
+    /// of it that waits here for a key, or for a newer build, makes that less.
     ///
     /// # Errors
     /// Storage failures.
-    pub(crate) fn pin_readiness(&self, meta_replayed: bool) -> Result<PinReadiness, CoreError> {
+    pub(crate) fn pin_readiness(&self, meta: MetaRead) -> Result<PinReadiness, CoreError> {
         let db = self.db.lock();
         let count = |table: &str| {
             db.conn()
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
         };
         let meta_waiting: i64 = db.conn().query_row(
-            "SELECT COUNT(*) FROM deferred_ops WHERE stream_id = ?1",
+            "SELECT (SELECT COUNT(*) FROM deferred_ops WHERE stream_id = ?1)
+                  + (SELECT COUNT(*) FROM parked_ops p JOIN ops o ON o.op_id = p.op_id
+                     WHERE o.stream_id = ?1)",
             [&META_STREAM[..]],
             |r| r.get(0),
         )?;
@@ -180,7 +207,11 @@ impl Core {
             identities: count("identity_transitions")?,
             waiting: count("deferred_ops")?,
             hour: self.now_ms() / 3_600_000,
-            meta_current: meta_replayed && meta_waiting == 0,
+            meta: if meta_waiting == 0 {
+                meta
+            } else {
+                MetaRead::Behind
+            },
         })
     }
 
@@ -262,6 +293,12 @@ impl Core {
         self.engine.resealed_snapshot(record, change)
     }
 
+    /// `record`, one this vault wrote, retaining `envelope` as well.
+    pub(crate) fn retaining_snapshot(&self, record: &[u8], envelope: Vec<u8>) -> Vec<u8> {
+        self.engine
+            .resealed_body(record, |_, retained| retained.push(envelope))
+    }
+
     /// [`Engine::reclaimed_snapshot`] of this vault's engine.
     pub(crate) fn reclaimed_snapshot(
         &self,
@@ -270,6 +307,17 @@ impl Core {
         claim: impl Fn(&[u8; 16], &mut u64, &mut [u8; 32]),
     ) -> Vec<u8> {
         self.engine.reclaimed_snapshot(record, epoch, claim)
+    }
+
+    /// The ops of `kind` this vault wrote and still holds, oldest first.
+    pub(crate) fn own_ops(&self, kind: &str) -> Vec<Vec<u8>> {
+        let db = self.db.lock();
+        let sql = "SELECT envelope FROM ops WHERE device_id = ?1 AND inner_kind = ?2
+                   ORDER BY stream_id, seq";
+        let mut ops = db.conn().prepare(sql).unwrap();
+        let me = self.device_id();
+        let rows = ops.query_map(rusqlite::params![&me[..], kind], |r| r.get(0));
+        rows.unwrap().map(Result::unwrap).collect()
     }
 
     /// The live sync state [`Core::query`] answers `SyncStatus` from.

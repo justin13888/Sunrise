@@ -1,6 +1,8 @@
 //! A snapshot record is the blob its pin names (issue #604).
 
 use super::*;
+use crate::core::{MetaRead, PinRead};
+use crate::engine::{SnapshotRefusal, META_STREAM};
 use crate::snapshot_sync::{GapRecovery, TriedPins};
 
 /// This vault's own inbox snapshot record, written by compacting
@@ -105,12 +107,25 @@ async fn behind_with(writer: &Core, dir: &Path, resync: Duration) -> Core {
 
 /// [`behind_with`], on a clock that says `now_ms`.
 async fn behind_at(writer: &Core, dir: &Path, resync: Duration, now_ms: u64) -> Core {
-    let payload = writer
-        .pair_device_in_process("behind".into(), "test".into(), [3; 32], [4; 32])
-        .unwrap();
     let mut cfg = make_cfg(dir);
     cfg.clock = Arc::new(TestClock(now_ms));
     cfg.sync = Some(SyncConfig::new("ws://unused/sync").with_resync_interval(resync));
+    behind_as(3, writer, cfg).await
+}
+
+/// [`make_cfg`], on `clock`, which the stamps follow too.
+fn cfg_on(dir: &Path, clock: Arc<dyn Clock>) -> CoreConfig {
+    let mut cfg = make_cfg(dir);
+    cfg.hlc = Arc::new(crate::config::MonotonicHlc::new(Arc::clone(&clock)));
+    cfg.clock = clock;
+    cfg
+}
+
+/// Another device of `writer`'s account, whose keys `seed` makes.
+async fn behind_as(seed: u8, writer: &Core, cfg: CoreConfig) -> Core {
+    let payload = writer
+        .pair_device_in_process("behind".into(), "test".into(), [seed; 32], [seed + 1; 32])
+        .unwrap();
     Core::open(
         cfg,
         crate::Unlock::DevicePaired {
@@ -420,6 +435,8 @@ struct EvictingRelay {
     /// The device and `seq` through which the Inbox's ops are gone.
     evicted: Option<([u8; 16], u64)>,
     pinned: Option<Vec<u8>>,
+    /// The stream `pinned` is of, where it is not the Inbox.
+    pins: Option<[u8; 16]>,
     /// Never finish an Inbox replay.
     hold_inbox: bool,
     /// Do not report the Inbox's gap: it is still on its way.
@@ -431,6 +448,12 @@ struct EvictingRelay {
     uploads: Vec<Vec<u8>>,
     connects: u32,
     fetches: u32,
+}
+
+impl EvictingRelay {
+    fn pins(&self, stream: &[u8; 16]) -> bool {
+        *stream == self.pins.unwrap_or(sunrise_domain::INBOX_STREAM_BYTES)
+    }
 }
 
 struct EvictingTransport(Arc<parking_lot::Mutex<EvictingRelay>>);
@@ -515,10 +538,7 @@ impl Transport for EvictingTransport {
         stream_id: &[u8; 16],
     ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
         let relay = self.0.lock();
-        let record = relay
-            .pinned
-            .as_ref()
-            .filter(|_| *stream_id == sunrise_domain::INBOX_STREAM_BYTES);
+        let record = relay.pinned.as_ref().filter(|_| relay.pins(stream_id));
         Ok(record.map(|r| sunrise_sync::SnapshotPin {
             blob_id: crate::snapshot_sync::blob_id_of(r),
             size_bytes: r.len() as u64,
@@ -576,7 +596,7 @@ impl Transport for EvictingTransport {
         let mut relay = self.0.lock();
         let named = |b: &&Vec<u8>| crate::snapshot_sync::blob_id_of(b) == *blob_id;
         let bytes = relay.uploads.iter().find(named).unwrap().clone();
-        if *stream_id == sunrise_domain::INBOX_STREAM_BYTES {
+        if relay.pins(stream_id) {
             if let Some(theirs) = relay.raced[1].take() {
                 relay.pinned = Some(theirs);
             }
@@ -710,23 +730,28 @@ impl<'a> Publisher<'a> {
     /// The relay pins `pinned`, and `core` runs as a process that has
     /// published nothing yet.
     fn new(core: &'a Core, pinned: Option<Vec<u8>>) -> Self {
-        core.note_snapshot_published(sunrise_domain::INBOX_STREAM_BYTES, [0; 16]);
+        Self::of(core, sunrise_domain::INBOX_STREAM_BYTES, pinned)
+    }
+
+    /// [`Self::new`], where `pinned` is a record of `stream`.
+    fn of(core: &'a Core, stream: [u8; 16], pinned: Option<Vec<u8>>) -> Self {
+        core.note_snapshot_published(stream, [0; 16]);
         Self {
             core,
             relay: Arc::new(parking_lot::Mutex::new(EvictingRelay {
                 pinned,
+                pins: Some(stream),
                 ..EvictingRelay::default()
             })),
             withheld: crate::snapshot_sync::Withheld::new(),
         }
     }
 
-    /// One tick, in a session that has or has not read all of the vault-meta
-    /// stream. Returns whether the vault learned anything.
-    async fn tick(&mut self, meta_replayed: bool) -> bool {
+    /// One tick, in a session that has read `meta` of the vault-meta stream.
+    /// Returns whether the vault learned anything.
+    async fn tick(&mut self, meta: MetaRead) -> bool {
         let mut transport = EvictingTransport(Arc::clone(&self.relay));
-        crate::snapshot_sync::publish(self.core, &mut transport, &mut self.withheld, meta_replayed)
-            .await
+        crate::snapshot_sync::publish(self.core, &mut transport, &mut self.withheld, meta).await
     }
 
     fn pinned(&self) -> Option<Vec<u8>> {
@@ -756,7 +781,7 @@ async fn read_meta(from: &Core, to: &Core) {
         .sync_outbox_grouped(&HashSet::new())
         .unwrap()
         .into_iter()
-        .filter(|(stream, _)| *stream == crate::engine::META_STREAM)
+        .filter(|(stream, _)| *stream == META_STREAM)
         .flat_map(|(_, ops)| ops.into_iter().map(|(_, envelope)| envelope))
         .collect();
     while !ops.is_empty() {
@@ -781,10 +806,7 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
     let writer = open_arc(dw.path()).await;
     let core = behind(&writer, dir.path()).await;
     let theirs = own_inbox_record(&writer).await;
-    let meta = writer
-        .stream_snapshot(crate::engine::META_STREAM)
-        .unwrap()
-        .unwrap();
+    let meta = writer.stream_snapshot(META_STREAM).unwrap().unwrap();
     let older = own_inbox_record(&core).await;
     let own = own_inbox_record(&core).await;
     acknowledged(&core);
@@ -814,7 +836,7 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
         ("another device's ops", Some(theirs.clone()), 1, true),
     ] {
         let mut publisher = Publisher::new(&core, pinned.clone());
-        assert_eq!(publisher.tick(true).await, learns, "{what}");
+        assert_eq!(publisher.tick(MetaRead::Whole).await, learns, "{what}");
         let now = publisher.pinned();
         assert_eq!(now.as_ref() == Some(&own), !learns, "{what}");
         assert_covers(now.as_ref(), &[&own]);
@@ -822,7 +844,7 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
             assert_covers(now.as_ref(), &[&theirs]);
         }
         for _ in 0..2 {
-            assert!(!publisher.tick(true).await, "{what}");
+            assert!(!publisher.tick(MetaRead::Whole).await, "{what}");
         }
         assert_eq!(publisher.pinned(), now, "{what}");
         assert_eq!(publisher.fetches(), fetches, "{what}");
@@ -830,9 +852,10 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
     assert_eq!(inbox_len(&core).await, 3);
 }
 
-/// #1530: a device revoked before it wrote its record counts for nothing,
-/// however far the record says it reaches, and whether or not this device holds
-/// the key it names. Its pin does not stop the stream.
+/// #1530: a revoked device's record counts for nothing, however far it says it
+/// reaches, and whether or not this device holds the key it names. Its pin
+/// stops the stream only until this device has read the whole vault-meta
+/// stream, and looked once more.
 #[tokio::test]
 async fn a_revoked_writers_pin_is_replaced_however_far_it_claims_to_reach() {
     let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -850,8 +873,12 @@ async fn a_revoked_writers_pin_is_replaced_however_far_it_claims_to_reach() {
     acknowledged(&core);
     for epoch in [1, 99] {
         let huge = writer.reclaimed_snapshot(&theirs, epoch, |_, seq, _| *seq = u64::MAX >> 2);
-        let mut publisher = Publisher::new(&core, Some(huge));
-        assert!(!publisher.tick(false).await, "it taught nothing");
+        let mut publisher = Publisher::new(&core, Some(huge.clone()));
+        for meta in [MetaRead::Behind, MetaRead::Gapped, MetaRead::Gapped] {
+            assert!(!publisher.tick(meta).await, "it taught nothing");
+            assert_eq!(publisher.pinned(), Some(huge.clone()), "epoch {epoch}");
+        }
+        assert!(!publisher.tick(MetaRead::Whole).await);
         assert_eq!(publisher.pinned().as_ref(), Some(&own), "epoch {epoch}");
     }
 }
@@ -865,15 +892,7 @@ async fn a_pin_waiting_for_its_key_is_kept_until_the_key_arrives() {
     let writer = open_arc(dw.path()).await;
     let core = behind(&writer, dir.path()).await;
     // Away for a rotation of the Inbox's key, and for what was sealed since.
-    writer
-        .submit(Command::RotateStreamKey {
-            stream: sunrise_id::EntityRef::new(
-                sunrise_id::EntityKind::Stream,
-                sunrise_domain::PRIVATE_DOMAIN_BYTES,
-            ),
-        })
-        .await
-        .unwrap();
+    rotate_inbox_key(&writer).await;
     let theirs = own_inbox_record(&writer).await;
     let own = own_inbox_record(&core).await;
     // The writer seals its keys to a device once it has read its cert.
@@ -882,13 +901,16 @@ async fn a_pin_waiting_for_its_key_is_kept_until_the_key_arrives() {
 
     let mut publisher = Publisher::new(&core, Some(theirs.clone()));
     for _ in 0..3 {
-        assert!(!publisher.tick(true).await);
+        assert!(!publisher.tick(MetaRead::Whole).await);
     }
     assert_eq!(publisher.pinned().as_ref(), Some(&theirs), "it is kept");
     assert_eq!(publisher.fetches(), 1);
 
     read_meta(&writer, &core).await;
-    assert!(publisher.tick(true).await, "the key came with the ops");
+    assert!(
+        publisher.tick(MetaRead::Whole).await,
+        "the key came with the ops"
+    );
     assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
     assert_eq!(publisher.fetches(), 2);
     assert_eq!(inbox_len(&core).await, 2);
@@ -907,7 +929,7 @@ async fn a_newer_builds_pin_is_kept() {
     for (what, newer) in newer_records(&writer, &theirs) {
         let mut publisher = Publisher::new(&core, Some(newer.clone()));
         for _ in 0..3 {
-            assert!(!publisher.tick(true).await, "{what}");
+            assert!(!publisher.tick(MetaRead::Whole).await, "{what}");
         }
         assert_eq!(publisher.pinned(), Some(newer), "{what}");
         assert_eq!(publisher.fetches(), 1, "{what}");
@@ -936,22 +958,27 @@ async fn an_unverified_writers_pin_is_replaced_only_once_nothing_is_still_to_com
     acknowledged(&core);
     assert_eq!(
         core.read_pinned_snapshot(&theirs).unwrap(),
-        crate::core::PinRead::Unverified
+        PinRead::Doubted {
+            kind: SnapshotRefusal::Unverified,
+            read: false
+        }
     );
 
-    // (whether the vault-meta stream is all here, whether the pin stands)
+    // (how much of the vault-meta stream is here, whether the pin stands)
+    let (behind, gapped, whole) = (MetaRead::Behind, MetaRead::Gapped, MetaRead::Whole);
     for (first, ticks) in [
-        (false, vec![(false, true), (false, true), (true, false)]),
-        (true, vec![(true, true), (true, false)]),
+        (behind, vec![(behind, true), (gapped, true), (whole, false)]),
+        (whole, vec![(whole, true), (whole, false)]),
     ] {
+        let looks = u32::try_from(ticks.len()).unwrap();
         let mut publisher = Publisher::new(&core, Some(theirs.clone()));
-        for (n, (meta_replayed, stands)) in ticks.into_iter().enumerate() {
-            publisher.tick(meta_replayed).await;
+        for (n, (meta, stands)) in ticks.into_iter().enumerate() {
+            publisher.tick(meta).await;
             let pinned = publisher.pinned();
             let expected = if stands { &theirs } else { &own };
-            assert_eq!(pinned.as_ref(), Some(expected), "{first}, tick {n}");
+            assert_eq!(pinned.as_ref(), Some(expected), "{first:?}, tick {n}");
         }
-        assert_eq!(publisher.fetches(), 2);
+        assert_eq!(publisher.fetches(), looks);
     }
 }
 
@@ -972,10 +999,10 @@ async fn a_record_waits_for_the_relay_to_have_its_writers_own_ops() {
         .unwrap()
         .unwrap();
     let mut publisher = Publisher::new(&core, None);
-    publisher.tick(true).await;
+    publisher.tick(MetaRead::Whole).await;
     assert_eq!(publisher.pinned(), None);
     acknowledged(&core);
-    publisher.tick(true).await;
+    publisher.tick(MetaRead::Whole).await;
     assert_eq!(publisher.pinned(), Some(record));
 }
 
@@ -1001,7 +1028,7 @@ async fn a_pin_that_covers_an_op_its_writer_never_sent_does_not_stop_the_stream(
     assert!(!crate::engine::covers(&own, &pinned), "the digest op");
     acknowledged(&core);
     let mut publisher = Publisher::new(&core, Some(pinned.clone()));
-    assert!(publisher.tick(true).await);
+    assert!(publisher.tick(MetaRead::Whole).await);
     assert_covers(publisher.pinned().as_ref(), &[&pinned, &own]);
 }
 
@@ -1018,7 +1045,7 @@ async fn a_record_pinned_during_the_upload_is_read_and_not_replaced() {
         acknowledged(&core);
         let mut publisher = Publisher::new(&core, None);
         publisher.relay.lock().raced[at] = Some(theirs.clone());
-        assert!(publisher.tick(true).await, "race {at}");
+        assert!(publisher.tick(MetaRead::Whole).await, "race {at}");
         assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
     }
 }
@@ -1080,4 +1107,537 @@ async fn a_gap_the_relay_stops_reporting_does_not_leave_the_session_degraded() {
     relay.lock().evicted = None;
     wait_state(&core, SyncState::Live).await;
     assert_eq!(relay.lock().connects, 1, "in the one session");
+}
+
+/// A clock a test moves.
+#[derive(Debug)]
+struct SetClock(std::sync::atomic::AtomicU64);
+
+impl SetClock {
+    fn set(&self, now_ms: u64) {
+        self.0.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clock for SetClock {
+    fn now_ms(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// What takes a revocation back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Undone {
+    /// Its author withdraws it (ADR-0056).
+    Withdrawn,
+    /// Another device revokes its author (ADR-0041).
+    Unwound,
+}
+
+/// A device that has read a revocation, and not yet what takes it back.
+struct Revoked {
+    /// The device that is behind. It holds a record of its own.
+    core: Core,
+    /// The device that was revoked, and is a member again: the account's first,
+    /// which reads the account's key bundle.
+    writer: Arc<Core>,
+    /// The device that revoked it, and one more. Between them they have every
+    /// op of it.
+    revoker: Core,
+    third: Core,
+    /// The key envelopes behind a revocation that unwound `revoker`'s, for the
+    /// epochs `writer` seals under since.
+    envelopes: Vec<Vec<u8>>,
+    /// The one clock all four read.
+    clock: Arc<SetClock>,
+    _dirs: [tempfile::TempDir; 4],
+}
+
+fn device_ref(core: &Core) -> sunrise_id::EntityRef {
+    sunrise_id::EntityRef::new(sunrise_id::EntityKind::Device, core.device_id())
+}
+
+async fn revoke(by: &Core, whom: &Core) {
+    by.submit(Command::RevokeDevice {
+        device_id: device_ref(whom),
+        reason: crate::RevokeReason::Lost,
+    })
+    .await
+    .unwrap();
+}
+
+/// `core` has read that `writer` is revoked, and `writer` alone that it is not
+/// any more.
+async fn revoked(undone: Undone) -> Revoked {
+    let dirs = [(); 4].map(|()| tempfile::tempdir().unwrap());
+    let clock = Arc::new(SetClock(T0.into()));
+    let cfg = cfg_on(dirs[0].path(), clock.clone());
+    let root = VaultRootKey::from_bytes(ROOT);
+    let writer = Core::open(cfg, Unlock::DevicePaired { root, paired: None });
+    let writer = Arc::new(writer.await.unwrap());
+    let other = |seed, dir: &tempfile::TempDir| {
+        let (writer, cfg) = (Arc::clone(&writer), cfg_on(dir.path(), clock.clone()));
+        async move { behind_as(seed, &writer, cfg).await }
+    };
+    let core = other(3, &dirs[1]).await;
+    let revoker = other(5, &dirs[2]).await;
+    let third = other(7, &dirs[3]).await;
+    let all = [&core, &*writer, &revoker, &third];
+    for from in all {
+        for to in all
+            .into_iter()
+            .filter(|to| to.device_id() != from.device_id())
+        {
+            read_meta(from, to).await;
+        }
+    }
+    revoke(&revoker, &writer).await;
+    read_meta(&revoker, &core).await;
+    read_meta(&revoker, &third).await;
+    let mut envelopes = Vec::new();
+    match undone {
+        Undone::Withdrawn => {
+            let device_id = device_ref(&writer);
+            revoker
+                .submit(Command::WithdrawRevocation { device_id })
+                .await
+                .unwrap();
+        }
+        Undone::Unwound => {
+            let before = third.own_ops("key.envelope").len();
+            revoke(&third, &revoker).await;
+            envelopes = third.own_ops("key.envelope").split_off(before);
+        }
+    }
+    // The epochs minted while it was revoked, which the ops after them are
+    // sealed under.
+    read_meta(&revoker, &third).await;
+    let plan = third.key_bundle_plan().unwrap().unwrap();
+    writer
+        .apply_key_bundle(&third.seal_key_bundle(&plan).unwrap())
+        .unwrap();
+    read_meta(&revoker, &writer).await;
+    read_meta(&third, &writer).await;
+    Revoked {
+        core,
+        writer,
+        revoker,
+        third,
+        envelopes,
+        clock,
+        _dirs: dirs,
+    }
+}
+
+impl Revoked {
+    /// `core` reads the rest of the vault-meta stream.
+    async fn read_the_rest(&self) {
+        read_meta(&self.revoker, &self.core).await;
+        read_meta(&self.third, &self.core).await;
+    }
+
+    /// `core` reads the key envelopes, which are all of it the relay still has.
+    async fn read_the_tail(&self) {
+        for envelope in &self.envelopes {
+            self.core.apply_remote_all(envelope).await.unwrap();
+        }
+    }
+
+    /// [`own_inbox_record`], once the devices `core` has heard from have been
+    /// silent for longer than its window, so that it is the compactor.
+    async fn record(&self, core: &Core) -> Vec<u8> {
+        self.clock.set(self.clock.now_ms() + 10_000);
+        own_inbox_record(core).await
+    }
+
+    /// The vault-meta records of `writer` and of `core`.
+    async fn meta_records(&self) -> (Vec<u8>, Vec<u8>) {
+        self.record(&self.writer).await;
+        self.record(&self.core).await;
+        acknowledged(&self.core);
+        let record = |core: &Core| core.stream_snapshot(META_STREAM).unwrap().unwrap();
+        (record(&self.writer), record(&self.core))
+    }
+}
+
+/// #1530: a revocation can be withdrawn or unwound, so a device behind on the
+/// vault-meta stream keeps the pin of a writer it holds as revoked. Here it
+/// then reads what takes the revocation back, and the record it would have
+/// deleted is applied.
+#[tokio::test]
+async fn a_revoked_writers_pin_is_kept_until_no_op_can_take_the_revocation_back() {
+    for undone in [Undone::Withdrawn, Undone::Unwound] {
+        let it = revoked(undone).await;
+        let theirs = it.record(&it.writer).await;
+        let own = it.record(&it.core).await;
+        acknowledged(&it.core);
+        let mut publisher = Publisher::new(&it.core, Some(theirs.clone()));
+        for meta in [
+            MetaRead::Behind,
+            MetaRead::Behind,
+            MetaRead::Gapped,
+            MetaRead::Gapped,
+        ] {
+            assert!(!publisher.tick(meta).await, "{undone:?}");
+            assert_eq!(publisher.pinned().as_ref(), Some(&theirs), "{undone:?}");
+        }
+        assert_eq!(publisher.fetches(), 2, "again for each thing that changed");
+
+        it.read_the_rest().await;
+        assert!(publisher.tick(MetaRead::Whole).await, "{undone:?}");
+        assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
+        assert_eq!(inbox_len(&it.core).await, 2, "{undone:?}");
+    }
+}
+
+/// #1530: an op of the vault-meta stream that waits here for its key can be the
+/// one that takes a revocation back, however far the relay has replayed.
+#[tokio::test]
+async fn a_revoked_writers_pin_is_kept_while_a_vault_meta_op_waits_here() {
+    let it = revoked(Undone::Withdrawn).await;
+    let theirs = it.record(&it.writer).await;
+    it.record(&it.core).await;
+    acknowledged(&it.core);
+    // Sealed under an epoch whose key envelope has not been delivered.
+    it.revoker
+        .submit(Command::RotateStreamKey {
+            stream: sunrise_id::EntityRef::new(sunrise_id::EntityKind::Stream, META_STREAM),
+        })
+        .await
+        .unwrap();
+    it.revoker
+        .submit(Command::CreateStream(sunrise_domain::StreamDraft {
+            name: "Later".into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    let last = unsent(&it.revoker, META_STREAM).pop().unwrap();
+    assert!(it.core.apply_remote_all(&last).await.unwrap().is_empty());
+
+    let mut publisher = Publisher::new(&it.core, Some(theirs.clone()));
+    for _ in 0..3 {
+        assert!(!publisher.tick(MetaRead::Whole).await);
+        assert_eq!(publisher.pinned().as_ref(), Some(&theirs), "it is kept");
+    }
+    it.read_the_rest().await;
+    assert!(publisher.tick(MetaRead::Whole).await);
+    assert_covers(publisher.pinned().as_ref(), &[&theirs]);
+}
+
+/// #1530: what takes a revocation back is in the vault-meta stream's own pinned
+/// record, by the very writer it reinstates, and nowhere else on the relay. The
+/// device that is behind reads it there, whether it is the one to replace the
+/// record or is only catching up from it.
+#[tokio::test]
+async fn a_vault_meta_pin_that_carries_its_writers_withdrawal_is_read() {
+    for undone in [Undone::Withdrawn, Undone::Unwound] {
+        let it = revoked(undone).await;
+        let (theirs, own) = it.meta_records().await;
+        it.read_the_tail().await;
+        let mut publisher = Publisher::of(&it.core, META_STREAM, Some(theirs.clone()));
+        let learned = publisher.tick(MetaRead::Gapped).await;
+        assert!(learned, "{undone:?}");
+        // Reading it can have this device say something of its own, which the
+        // relay has before a record that covers it is pinned.
+        acknowledged(&it.core);
+        publisher.tick(MetaRead::Whole).await;
+        assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
+
+        let it = revoked(undone).await;
+        let (theirs, _) = it.meta_records().await;
+        it.read_the_tail().await;
+        let inbox = it.record(&it.writer).await;
+        let mut tried = TriedPins::new();
+        assert_eq!(
+            crate::snapshot_sync::recover(
+                &it.core,
+                &mut serving(inbox.clone(), None),
+                sunrise_domain::INBOX_STREAM_BYTES,
+                &mut tried,
+            )
+            .await,
+            crate::snapshot_sync::Recovery::Deferred("revoked_writer"),
+            "the Inbox's record waits for the vault-meta stream's"
+        );
+        tried.clear();
+        for (stream, record) in [
+            (META_STREAM, theirs),
+            (sunrise_domain::INBOX_STREAM_BYTES, inbox),
+        ] {
+            let mut relay = serving(record, None);
+            assert_eq!(
+                crate::snapshot_sync::recover(&it.core, &mut relay, stream, &mut tried).await,
+                crate::snapshot_sync::Recovery::Applied,
+                "{undone:?}"
+            );
+        }
+    }
+}
+
+/// #1530: the vault-meta stream has a gap, its pin is by a writer that stays
+/// revoked, and only that pin could have said otherwise. What it carries is
+/// read, and then it is replaced: this device does not wait for the gap to
+/// close, which that record would have had to do.
+#[tokio::test]
+async fn a_vault_meta_pin_by_a_revoked_writer_is_replaced_once_what_it_carries_is_read() {
+    let it = revoked(Undone::Withdrawn).await;
+    it.read_the_rest().await;
+    // Revoked again, which `writer` has not read.
+    revoke(&it.revoker, &it.writer).await;
+    read_meta(&it.revoker, &it.core).await;
+    // Key envelopes of a third device that `writer`'s record carries, and that
+    // `core` finds nowhere else.
+    rotate_inbox_key(&it.third).await;
+    read_meta(&it.third, &it.writer).await;
+    let (theirs, own) = it.meta_records().await;
+    let holds = || it.core.pin_readiness(MetaRead::Whole).unwrap();
+    let before = holds();
+
+    let unreadable = it.writer.reclaimed_snapshot(&theirs, 99, |_, _, _| {});
+    let mut publisher = Publisher::of(&it.core, META_STREAM, Some(unreadable.clone()));
+    for _ in 0..3 {
+        publisher.tick(MetaRead::Gapped).await;
+        assert_eq!(publisher.pinned().as_ref(), Some(&unreadable), "unread");
+    }
+    assert_eq!(holds(), before);
+
+    let mut publisher = Publisher::of(&it.core, META_STREAM, Some(theirs.clone()));
+    publisher.tick(MetaRead::Behind).await;
+    assert_ne!(holds(), before, "read, on its author's signature");
+    assert_eq!(
+        it.core.read_pinned_snapshot(&theirs).unwrap(),
+        PinRead::Doubted {
+            kind: SnapshotRefusal::RevokedWriter,
+            read: true
+        }
+    );
+    publisher.tick(MetaRead::Behind).await;
+    assert_eq!(
+        publisher.pinned().as_ref(),
+        Some(&theirs),
+        "more is to come"
+    );
+    publisher.tick(MetaRead::Gapped).await;
+    assert_eq!(publisher.pinned().as_ref(), Some(&own));
+}
+
+/// #1530: the identity that admitted the writer of the vault-meta stream's
+/// pinned record is in that record, and nowhere else the relay still has.
+#[tokio::test]
+async fn a_vault_meta_pin_that_carries_the_identity_that_admitted_its_writer_is_read() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let founder = open_arc(dirs[0].path()).await;
+    let core = behind(&founder, dirs[1].path()).await;
+    read_meta(&core, &founder).await;
+    founder
+        .submit(Command::RotateIdentity {
+            keep_recovery_code: true,
+        })
+        .await
+        .unwrap();
+    let mut cfg = make_cfg(dirs[2].path());
+    cfg.clock = Arc::new(TestClock(T0 + 120_000));
+    let writer = behind_as(5, &founder, cfg).await;
+    read_meta(&founder, &writer).await;
+    let inbox = own_inbox_record(&writer).await;
+    let meta = writer.stream_snapshot(META_STREAM).unwrap().unwrap();
+    assert_eq!(
+        core.read_pinned_snapshot(&inbox).unwrap(),
+        PinRead::Doubted {
+            kind: SnapshotRefusal::Unverified,
+            read: false
+        },
+        "an identity it has not heard of"
+    );
+    assert_eq!(core.read_pinned_snapshot(&meta).unwrap(), PinRead::Applied);
+    assert_eq!(core.read_pinned_snapshot(&inbox).unwrap(), PinRead::Applied);
+}
+
+/// #1530: a pin whose stamps are ahead of this device's clock is kept, is read
+/// again when the hour changes and not before, and applies once the clock has
+/// come far enough.
+#[tokio::test]
+async fn a_pin_ahead_of_the_clock_is_read_again_on_the_hour() {
+    const MINUTE: u64 = 60_000;
+    let (df, da, dir) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let founder = open_arc(df.path()).await;
+    // On the hour, so that each step below says which hour it is in.
+    let hour = (T0 / (60 * MINUTE) + 1) * 60 * MINUTE;
+    let clock = Arc::new(SetClock(hour.into()));
+    let core = behind_as(5, &founder, cfg_on(dir.path(), clock.clone())).await;
+    let later = Arc::new(TestClock(hour + 90 * MINUTE));
+    let ahead = behind_as(3, &founder, cfg_on(da.path(), later)).await;
+    let theirs = own_inbox_record(&ahead).await;
+    let own = own_inbox_record(&core).await;
+    acknowledged(&core);
+    let mut publisher = Publisher::new(&core, Some(theirs.clone()));
+    // (minutes past the hour, how often the pin has been read)
+    for (at, fetches) in [(0, 1), (10, 1), (59, 1), (60, 2), (80, 2)] {
+        clock.set(hour + at * MINUTE);
+        assert!(!publisher.tick(MetaRead::Whole).await, "at {at}");
+        assert_eq!(publisher.pinned().as_ref(), Some(&theirs), "at {at}");
+        assert_eq!(publisher.fetches(), fetches, "at {at}");
+    }
+    clock.set(hour + 120 * MINUTE);
+    assert!(publisher.tick(MetaRead::Whole).await);
+    assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
+}
+
+/// #1530: this device read the pin, and holds an op above a gap, so no record
+/// states what it holds. It publishes nothing until the gap has closed.
+#[tokio::test]
+async fn nothing_is_published_over_a_pin_while_this_device_holds_an_op_above_a_gap() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let core = behind(&writer, dir.path()).await;
+    let theirs = own_inbox_record(&writer).await;
+    read_meta(&writer, &core).await;
+    let own = own_inbox_record(&core).await;
+    acknowledged(&core);
+    for title in ["The gap", "Above it"] {
+        let draft = TaskDraft {
+            title: title.into(),
+            ..Default::default()
+        };
+        writer.submit(Command::CreateTask(draft)).await.unwrap();
+    }
+    let mut ops = unsent(&writer, sunrise_domain::INBOX_STREAM_BYTES);
+    let above = ops.pop().unwrap();
+    let gap = ops.pop().unwrap();
+    core.apply_remote_all(&above).await.unwrap();
+
+    let mut publisher = Publisher::new(&core, Some(theirs.clone()));
+    assert!(publisher.tick(MetaRead::Whole).await, "it read the pin");
+    for _ in 0..3 {
+        assert!(!publisher.tick(MetaRead::Whole).await);
+        assert_eq!(publisher.pinned().as_ref(), Some(&theirs));
+    }
+    assert_eq!(publisher.fetches(), 1);
+
+    core.apply_remote_all(&gap).await.unwrap();
+    let later = own_inbox_record(&core).await;
+    acknowledged(&core);
+    publisher.tick(MetaRead::Whole).await;
+    assert_eq!(publisher.pinned().as_ref(), Some(&later));
+    assert_covers(Some(&later), &[&theirs, &own]);
+}
+
+/// #1530: a pin that carries an op the receive path refuses, here one that is
+/// not signed by its author, is refused for that op. It stays until this device
+/// has read the whole vault-meta stream, and looked once more.
+#[tokio::test]
+async fn a_pin_that_carries_a_refused_op_is_replaced_on_the_second_look() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let core = behind(&writer, dir.path()).await;
+    let theirs = own_inbox_record(&writer).await;
+    read_meta(&writer, &core).await;
+    let mut damaged = unsent(&writer, sunrise_domain::INBOX_STREAM_BYTES).remove(0);
+    let sig = sunrise_crypto::decode_envelope(&damaged).unwrap().sig;
+    let at = damaged.windows(64).position(|w| *w == sig).unwrap();
+    damaged[at] ^= 1;
+    let theirs = writer.retaining_snapshot(&theirs, damaged);
+    let own = own_inbox_record(&core).await;
+    acknowledged(&core);
+    let doubted = PinRead::Doubted {
+        kind: SnapshotRefusal::Unverified,
+        read: false,
+    };
+    assert_eq!(core.read_pinned_snapshot(&theirs).unwrap(), doubted);
+    let mut publisher = Publisher::new(&core, Some(theirs.clone()));
+    for meta in [MetaRead::Behind, MetaRead::Gapped] {
+        assert!(!publisher.tick(meta).await);
+        assert_eq!(publisher.pinned().as_ref(), Some(&theirs), "{meta:?}");
+    }
+    assert!(!publisher.tick(MetaRead::Whole).await);
+    assert_eq!(publisher.pinned().as_ref(), Some(&own));
+}
+
+/// #1530: an op of the vault-meta stream that no held key opens is refused and
+/// not kept, so the session has not read that stream until the relay replays it
+/// and none is.
+#[test]
+fn a_vault_meta_op_no_key_opens_leaves_the_stream_unread() {
+    let wrong_key = crate::core::CoreError::Engine(crate::engine::EngineError::RemoteOpWrongKey);
+    let shared = SyncShared::new(broadcast::channel(8).0, 0);
+    let mut recovery = GapRecovery::default();
+    assert_eq!(recovery.meta_read(&shared, false), MetaRead::Behind);
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
+    recovery.op_refused(&sunrise_domain::INBOX_STREAM_BYTES, &wrong_key);
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
+    recovery.op_refused(&META_STREAM, &wrong_key);
+    recovery.replay_ended(&shared, META_STREAM);
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Behind);
+    recovery.replay_ended(&shared, META_STREAM);
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
+    shared.mark_unnamed_gap();
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Gapped);
+}
+/// `core`'s ops of `stream` the relay does not have yet, oldest first.
+fn unsent(core: &Core, stream: [u8; 16]) -> Vec<Vec<u8>> {
+    let mut ops: Vec<Vec<u8>> = core
+        .sync_outbox_grouped(&HashSet::new())
+        .unwrap()
+        .into_iter()
+        .filter(|(s, _)| *s == stream)
+        .flat_map(|(_, ops)| ops.into_iter().map(|(_, envelope)| envelope))
+        .collect();
+    ops.sort_by_key(|envelope| sunrise_crypto::decode_envelope(envelope).unwrap().seq);
+    ops
+}
+
+/// Mint `core` a new epoch of the key the Inbox is sealed under.
+async fn rotate_inbox_key(core: &Core) {
+    core.submit(Command::RotateStreamKey {
+        stream: sunrise_id::EntityRef::new(
+            sunrise_id::EntityKind::Stream,
+            sunrise_domain::PRIVATE_DOMAIN_BYTES,
+        ),
+    })
+    .await
+    .unwrap();
+}
+
+/// #1530: two devices minted one epoch, and this one does not hold the other's
+/// key yet. A record that carries an op sealed under it is kept until it does,
+/// however often it is looked at.
+#[tokio::test]
+async fn a_pin_that_carries_an_op_no_held_key_opens_is_kept_until_one_does() {
+    let (dw, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let writer = open_arc(dw.path()).await;
+    let core = behind(&writer, dir.path()).await;
+    let theirs = own_inbox_record(&writer).await;
+    read_meta(&writer, &core).await;
+    rotate_inbox_key(&writer).await;
+    own_inbox_record(&writer).await;
+    let sealed = unsent(&writer, sunrise_domain::INBOX_STREAM_BYTES);
+    let theirs = writer.retaining_snapshot(&theirs, sealed.last().unwrap().clone());
+
+    rotate_inbox_key(&core).await;
+    let own = own_inbox_record(&core).await;
+    // The writer seals its keys to a device once it has read its cert.
+    read_meta(&core, &writer).await;
+    acknowledged(&core);
+    assert_eq!(
+        core.read_pinned_snapshot(&theirs).unwrap(),
+        PinRead::NotYet("wrong_key")
+    );
+    let mut publisher = Publisher::new(&core, Some(theirs.clone()));
+    for _ in 0..4 {
+        assert!(!publisher.tick(MetaRead::Whole).await);
+        assert_eq!(publisher.pinned().as_ref(), Some(&theirs), "it is kept");
+    }
+    assert_eq!(publisher.fetches(), 1);
+
+    read_meta(&writer, &core).await;
+    assert!(
+        publisher.tick(MetaRead::Whole).await,
+        "the key came with the ops"
+    );
+    assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
 }

@@ -111,7 +111,12 @@ impl Replica for HeadReplica {
         match self.0.apply_remote(envelope).await {
             Ok(_) => Applied::Accepted,
             Err(e) => Applied::Refused {
-                corruption: matches!(e, CoreError::Engine(EngineError::RemoteOpInvalid(_))),
+                corruption: matches!(
+                    e,
+                    CoreError::Engine(
+                        EngineError::RemoteOpInvalid(_) | EngineError::RemoteOpWrongKey
+                    )
+                ),
                 error: e.to_string(),
             },
         }

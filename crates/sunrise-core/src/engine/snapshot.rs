@@ -41,7 +41,10 @@
 //! 1. The magic prefix and the format version.
 //! 2. The signature, under the writer's cert as this vault holds it, or under
 //!    the carried cert once it verifies under an identity on this account's
-//!    chain. A writer this replica holds as revoked is refused.
+//!    chain. A writer this replica holds as revoked is refused. What brings
+//!    the certs, identities and revocations this is judged by is the
+//!    vault-meta stream, so a record of that stream whose writer is refused
+//!    has the ops it carries read first, and its writer is judged again.
 //! 3. The digest is the digest of the frontier, and the frontier is sorted.
 //! 4. The body opens under a key this replica holds at `epoch`.
 //! 5. Every frontier entry this replica's own prefix reaches agrees with its
@@ -55,13 +58,13 @@
 
 use ciborium::value::Value;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use sunrise_cbor::hlc::Hlc;
+use sunrise_cbor::hlc::{Hlc, MAX_DRIFT_MS};
 use sunrise_cbor::magic::{decode_prefix, write_prefix, MagicKind, MAGIC_LEN};
 use sunrise_crypto::blake3_kdf::derive_key_32;
 use sunrise_crypto::keys::verify_ed25519;
 use sunrise_crypto::{
-    aead_open_xchacha, aead_seal_xchacha, decode_envelope, stream_digest, DeviceCert,
-    FrontierEntry, OpEnvelope, StreamKey, AEAD_NONCE_LEN,
+    aead_open_xchacha, aead_seal_xchacha, decode_envelope, device_id_from_pub, stream_digest,
+    DeviceCert, FrontierEntry, OpEnvelope, StreamKey, AEAD_NONCE_LEN,
 };
 use sunrise_storage::{Db, DbError};
 
@@ -70,7 +73,7 @@ use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Flo
 use super::groups::event_of;
 use super::merge::{dump_stream_state, join_stream_state, refuse_newer_doc_state, to_sql};
 use super::oplog::upsert_sync_cursor;
-use super::{Engine, EngineError, LogKeys, ShareKeys};
+use super::{Engine, EngineError, LogKeys, ShareKeys, META_STREAM};
 use crate::bytes::hex_short;
 use crate::events::DomainEvent;
 
@@ -112,32 +115,64 @@ pub enum SnapshotApplied {
     },
 }
 
-/// Which check [`Engine::apply_snapshot`] refused a record at.
+/// Which check [`Engine::apply_snapshot`] refused a record at. Each says
+/// whether this replica's refusal of the same bytes can ever become untrue
+/// ([`Self::revised_by`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotRefusal {
-    /// It is not a record of a format this build has, or its signed content
-    /// is not shaped as one.
+    /// It is not a record of a format this build has, or its content is not
+    /// shaped as one. Never untrue: the bytes alone decide it. A newer format
+    /// is [`EngineError::NewerBuild`] instead.
     Malformed,
     /// Its signature is not the writer's, or its digest is not its frontier's.
+    /// Never untrue: a device's id is the hash of its signing key, so no later
+    /// cert gives the writer another, and the digest is of the bytes alone.
     Forged,
-    /// This replica holds the writer as revoked.
+    /// This replica holds the writer as revoked. It can become untrue: a
+    /// revocation is withdrawn by its author (ADR-0056), and unwound once its
+    /// author is found revoked (ADR-0041).
     RevokedWriter,
-    /// Its frontier disagrees with this replica's own chain.
+    /// Its frontier disagrees with this replica's own chain. Never untrue: the
+    /// first op held at a position stays the one held, and a floor keeps its
+    /// root.
     OtherHistory,
     /// The writer's cert verifies under no identity on this account's chain,
-    /// or the receive path refused an op it carries. The vault-meta stream
-    /// brings what both are checked against, so a replica behind on that
-    /// stream can come to accept the same record.
+    /// or the receive path refused an op it carries. It can become untrue: the
+    /// vault-meta stream brings what both are checked against.
     Unverified,
-    /// The keys held at its epoch do not open its body. Two devices can have
-    /// minted one epoch, so the key that does may still arrive.
+    /// The keys held at its epoch do not open its body, or an op it carries is
+    /// opened by none held at that op's. It can become untrue: two devices can
+    /// have minted one epoch, so the key that does may still arrive.
     WrongKey,
     /// It names a time further ahead of this device's clock than any clock may
-    /// be, which passes.
+    /// be. It becomes untrue as time passes.
     ClockAhead,
 }
 
+/// What can make a [`SnapshotRefusal`] untrue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RevisedBy {
+    /// Nothing: this replica refuses the record whatever it comes to hold.
+    Nothing,
+    /// An op of the vault-meta stream.
+    VaultMeta,
+    /// A key.
+    Key,
+    /// The clock.
+    Time,
+}
+
 impl SnapshotRefusal {
+    /// What can make this refusal untrue.
+    pub(crate) const fn revised_by(self) -> RevisedBy {
+        match self {
+            Self::Malformed | Self::Forged | Self::OtherHistory => RevisedBy::Nothing,
+            Self::RevokedWriter | Self::Unverified => RevisedBy::VaultMeta,
+            Self::WrongKey => RevisedBy::Key,
+            Self::ClockAhead => RevisedBy::Time,
+        }
+    }
+
     /// The refusal in a log field.
     pub(crate) const fn reason(self) -> &'static str {
         match self {
@@ -648,31 +683,185 @@ impl Engine {
     /// The signing key of a snapshot's writer: its cert as this vault holds
     /// it, or the carried cert once it verifies under an identity on this
     /// account's chain, as a self-published cert would.
+    ///
+    /// A carried cert is refused as [`SnapshotRefusal::Unverified`] whatever is
+    /// wrong with it, because it is not read at all once this vault holds the
+    /// writer's.
     fn snapshot_signer(&self, db: &Db, rec: &Record) -> Result<[u8; 32], EngineError> {
-        let cert = if let Some(held) = Self::lookup_device_cert(db, &rec.generated_by)? {
-            DeviceCert::from_cbor(&held)
-                .map_err(|_| EngineError::Invalid("snapshot: stored cert".into()))?
-        } else {
-            let cert = DeviceCert::from_cbor(&rec.cert).map_err(|_| malformed("cert"))?;
-            let chain = self.chain_identities(db.conn())?;
-            if !chain
-                .iter()
-                .any(|(id, pk)| cert.verify_binding(pk, id).is_ok())
-            {
-                return Err(refused(
-                    SnapshotRefusal::Unverified,
-                    "the writer's cert verifies under no identity here",
-                ));
-            }
-            cert
-        };
-        if cert.body.device_id != rec.generated_by {
-            return Err(refused(
-                SnapshotRefusal::Forged,
-                "the cert names another device",
+        if let Some(held) = Self::lookup_device_cert(db, &rec.generated_by)? {
+            let cert = DeviceCert::from_cbor(&held)
+                .map_err(|_| EngineError::Invalid("snapshot: stored cert".into()))?;
+            return Ok(cert.body.d_s_pub);
+        }
+        let unverified = |why: &str| refused(SnapshotRefusal::Unverified, why);
+        let cert = DeviceCert::from_cbor(&rec.cert).map_err(|_| unverified("cert"))?;
+        let chain = self.chain_identities(db.conn())?;
+        if !chain
+            .iter()
+            .any(|(id, pk)| cert.verify_binding(pk, id).is_ok())
+        {
+            return Err(unverified(
+                "the writer's cert verifies under no identity here",
             ));
         }
+        if cert.body.device_id != rec.generated_by {
+            return Err(unverified("the cert names another device"));
+        }
         Ok(cert.body.d_s_pub)
+    }
+
+    /// Steps 2 and 3 of the module docs: `rec` is signed by its writer, whom
+    /// this replica does not hold as revoked, and its digest is its
+    /// frontier's.
+    fn check_writer(&self, db: &Db, rec: &Record) -> Result<(), EngineError> {
+        let d_s_pub = self.snapshot_signer(db, rec)?;
+        rec.verify(&d_s_pub).map_err(|e| {
+            // The id names its key ([`SnapshotRefusal::Forged`]). A cert that
+            // pairs an id with another key vouches for neither.
+            if device_id_from_pub(&d_s_pub) == rec.generated_by {
+                e
+            } else {
+                refused(
+                    SnapshotRefusal::Unverified,
+                    "the id is not of the cert's key",
+                )
+            }
+        })?;
+        if self.is_revoked(db.conn(), &rec.generated_by)? {
+            return Err(refused(
+                SnapshotRefusal::RevokedWriter,
+                "the writer is revoked",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Put the `retained` ops of a record through the receive path, which
+    /// verifies each on its own, and append their events to `events`. One that
+    /// is refused is tried again after the rest, because a cert or an identity
+    /// arrives in the same list as the ops it vouches for, and does not keep
+    /// the others from being read.
+    ///
+    /// # Errors
+    /// What the ops that still do not apply wait for, the longest wait first:
+    /// a cert ([`EngineError::UnknownDevice`]), a key, the clock, or a check
+    /// ([`SnapshotRefusal`]). Storage failures.
+    fn read_retained(
+        &self,
+        db: &mut Db,
+        retained: &[Vec<u8>],
+        events: &mut Vec<DomainEvent>,
+    ) -> Result<(), EngineError> {
+        let mut pending: Vec<&Vec<u8>> = retained.iter().collect();
+        loop {
+            let mut left = Vec::new();
+            let mut refusals = Vec::new();
+            for &env in &pending {
+                match self.apply_remote_all(db, env) {
+                    Ok(ev) => events.extend(ev),
+                    Err(
+                        e @ (EngineError::UnknownDevice
+                        | EngineError::RemoteOpWrongKey
+                        | EngineError::RemoteOpInvalid(_)),
+                    ) => {
+                        left.push(env);
+                        refusals.push(self.retained_refusal(env, e));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            if left.len() == pending.len() {
+                let rank = |e: &EngineError| match e {
+                    EngineError::SnapshotRefused { kind, .. } => match kind.revised_by() {
+                        RevisedBy::Key => 1,
+                        RevisedBy::Time => 2,
+                        RevisedBy::VaultMeta | RevisedBy::Nothing => 3,
+                    },
+                    _ => 0,
+                };
+                return refusals.into_iter().min_by_key(rank).map_or(Ok(()), Err);
+            }
+            pending = left;
+        }
+    }
+
+    /// `e`, the receive path's refusal of the retained op `envelope`, as the
+    /// record's.
+    fn retained_refusal(&self, envelope: &[u8], e: EngineError) -> EngineError {
+        let ahead = || {
+            decode_envelope(envelope).is_ok_and(|env| {
+                env.hlc.physical_ms > self.clock.now_ms().saturating_add(MAX_DRIFT_MS)
+            })
+        };
+        let kind = match e {
+            EngineError::RemoteOpWrongKey => SnapshotRefusal::WrongKey,
+            EngineError::RemoteOpInvalid(_) if ahead() => SnapshotRefusal::ClockAhead,
+            EngineError::RemoteOpInvalid(_) => SnapshotRefusal::Unverified,
+            e => return e,
+        };
+        refused(kind, format!("a retained op: {e}"))
+    }
+
+    /// Read what `rec`, a record of the vault-meta stream whose writer this
+    /// replica refuses, carries of what others signed: the certs, identities
+    /// and revocations its writer is judged by can be in it and nowhere else
+    /// the relay still has. Each op is verified by its own author's signature,
+    /// as one from the relay is, so reading it trusts the record's writer with
+    /// nothing. Neither the state nor the frontier the record states is used,
+    /// and its writer is judged again after.
+    ///
+    /// Nothing is read of a record that does not open yet, or that a newer
+    /// build wrote, which is refused whole ([`Self::meta_record_read`] then says
+    /// it was not read).
+    fn read_refused(
+        &self,
+        db: &mut Db,
+        rec: &Record,
+        events: &mut Vec<DomainEvent>,
+    ) -> Result<(), EngineError> {
+        let keys = self.keychain.stream_keys_at(&rec.stream_id, rec.epoch);
+        let (doc_state, retained) = match rec.open_body(&keys) {
+            Ok(body) => body,
+            Err(EngineError::SnapshotRefused {
+                kind: SnapshotRefusal::WrongKey,
+                ..
+            }) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if refuse_newer_doc_state(&doc_state).is_err() {
+            return Ok(());
+        }
+        match self.read_retained(db, &retained, events) {
+            // The refusal of the record is its writer's.
+            Err(EngineError::UnknownDevice | EngineError::SnapshotRefused { .. }) => Ok(()),
+            read => read,
+        }
+    }
+
+    /// Whether `record` is one of the vault-meta stream and this replica holds
+    /// every op it carries, applied or parked: there is nothing another device
+    /// signed in it left to read. `false` where it cannot be opened.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn meta_record_read(&self, db: &Db, record: &[u8]) -> Result<bool, EngineError> {
+        let Ok(rec) = parse(record) else {
+            return Ok(false);
+        };
+        if rec.stream_id != META_STREAM {
+            return Ok(false);
+        }
+        let keys = self.keychain.stream_keys_at(&rec.stream_id, rec.epoch);
+        let Ok((_, retained)) = rec.open_body(&keys) else {
+            return Ok(false);
+        };
+        for envelope in &retained {
+            match decode_envelope(envelope) {
+                Ok(env) if held_or_covered(db.conn(), &env)? => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
     }
 
     /// Apply a snapshot record: check it (see the module docs), apply the
@@ -685,7 +874,11 @@ impl Engine {
     /// harmless: the join is idempotent and a floor never falls.
     ///
     /// A device's cert travels in the vault-meta stream, so a device that
-    /// holds none of them applies that stream's snapshot first.
+    /// holds none of them applies that stream's snapshot first. A record of
+    /// that stream can carry what its own writer is judged by, such as the
+    /// withdrawal of its revocation. So where the writer of one is refused,
+    /// the ops it carries are read first, each on its author's signature, and
+    /// the writer is judged again.
     ///
     /// # Errors
     /// [`EngineError::SnapshotRefused`] for a record that is malformed, forged,
@@ -695,35 +888,54 @@ impl Engine {
     /// cannot read, of which nothing was applied;
     /// [`EngineError::UnknownDevice`] when a carried op's writer has no cert
     /// here yet, in which case no floor rose and the record can be applied
-    /// again; an error a carried op met on the receive path; storage failures.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "its steps run in order over shared locals; splitting it is a refactor of its own"
-    )]
+    /// again; storage failures.
     pub fn apply_snapshot(
         &self,
         db: &mut Db,
         record: &[u8],
     ) -> Result<(SnapshotApplied, Vec<DomainEvent>), EngineError> {
+        let mut events = Vec::new();
+        let outcome = self.apply_snapshot_into(db, record, &mut events)?;
+        Ok((outcome, events))
+    }
+
+    /// [`Self::apply_snapshot`], appending the events to `events`, which has
+    /// those of the ops a refused record carried as well.
+    ///
+    /// # Errors
+    /// Those of [`Self::apply_snapshot`].
+    pub(crate) fn apply_snapshot_into(
+        &self,
+        db: &mut Db,
+        record: &[u8],
+        events: &mut Vec<DomainEvent>,
+    ) -> Result<SnapshotApplied, EngineError> {
         let rec = parse(record)?;
-        let d_s_pub = self.snapshot_signer(db, &rec)?;
-        rec.verify(&d_s_pub)?;
-        if self.is_revoked(db.conn(), &rec.generated_by)? {
-            return Err(refused(
-                SnapshotRefusal::RevokedWriter,
-                "the writer is revoked",
-            ));
+        // Whether the ops the record carries taught this vault who its writer
+        // is. The record then says something new even where those ops are all
+        // of it.
+        let mut taught = false;
+        match self.check_writer(db, &rec) {
+            Ok(()) => {}
+            Err(EngineError::SnapshotRefused { kind, .. })
+                if rec.stream_id == META_STREAM && kind.revised_by() == RevisedBy::VaultMeta =>
+            {
+                self.read_refused(db, &rec, events)?;
+                self.check_writer(db, &rec)?;
+                taught = true;
+            }
+            Err(e) => return Err(e),
         }
         let keys = self.keychain.stream_keys_at(&rec.stream_id, rec.epoch);
         if keys.is_empty() {
-            return Ok((SnapshotApplied::NoKey, Vec::new()));
+            return Ok(SnapshotApplied::NoKey);
         }
         let (doc_state, retained) = rec.open_body(&keys)?;
 
         // 5. Against this replica's own history, and whether it adds anything.
         let now_ms = self.clock.now_ms();
-        if !in_tx(db, |tx| adds(tx, &rec, now_ms))? {
-            return Ok((SnapshotApplied::Covered, Vec::new()));
+        if !in_tx(db, |tx| adds(tx, &rec, now_ms))? && !taught {
+            return Ok(SnapshotApplied::Covered);
         }
         // Before any op it carries is applied: a record is refused whole.
         refuse_newer_doc_state(&doc_state)?;
@@ -733,37 +945,10 @@ impl Engine {
                 .map_err(|e| refused(SnapshotRefusal::ClockAhead, format!("hlc: {e}")))?;
         }
 
-        // The retained ops go through the receive path, which verifies each
-        // one. A cert arrives in the same list as the ops it signs, so what an
-        // unknown device refused is retried once the rest are in.
-        let mut events = Vec::new();
-        let mut pending = retained.clone();
-        loop {
-            let mut next = Vec::new();
-            for env in &pending {
-                match self.apply_remote_all(db, env) {
-                    Ok(ev) => events.extend(ev),
-                    Err(EngineError::UnknownDevice) => next.push(env.clone()),
-                    Err(EngineError::RemoteOpInvalid(why)) => {
-                        return Err(refused(
-                            SnapshotRefusal::Unverified,
-                            format!("a retained op: {why}"),
-                        ))
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            if next.is_empty() || next.len() == pending.len() {
-                if !next.is_empty() {
-                    // Its writer's cert is in another stream, the vault-meta
-                    // stream's, whose snapshot or ops have not arrived. No
-                    // floor rose; apply this record again once they have.
-                    return Err(EngineError::UnknownDevice);
-                }
-                break;
-            }
-            pending = next;
-        }
+        // A writer whose cert is in another stream, the vault-meta stream's,
+        // may not be known yet. No floor rises on a refusal; the record is
+        // applied again once what it waits for has arrived.
+        self.read_retained(db, &retained, events)?;
         let mut missing = 0;
         for env in &retained {
             let env = decode_envelope(env).map_err(|_| malformed("retained op"))?;
@@ -772,7 +957,7 @@ impl Engine {
             }
         }
         if missing > 0 {
-            return Ok((SnapshotApplied::Pending { missing }, events));
+            return Ok(SnapshotApplied::Pending { missing });
         }
 
         let joined = in_tx(db, |tx| {
@@ -786,13 +971,10 @@ impl Engine {
             n_retained = retained.len(),
             "a snapshot was joined and the stream's floors rose to its frontier"
         );
-        Ok((
-            SnapshotApplied::Applied {
-                entities: joined.0,
-                retained: retained.len(),
-            },
-            events,
-        ))
+        Ok(SnapshotApplied::Applied {
+            entities: joined.0,
+            retained: retained.len(),
+        })
     }
 
     /// Join `rec`'s state, `doc_state`, into the vault `tx` writes, raise each
