@@ -37,7 +37,7 @@ fn opened(core: &Core) -> &'static str {
 }
 
 /// How long a search that waits for nothing is given, on a loaded host.
-const UNHELD: Duration = Duration::from_secs(60);
+const UNHELD: Duration = Duration::from_secs(30);
 
 /// What `q` answers on another thread, which must not wait for this one.
 async fn answered_apart(core: &Arc<Core>, q: Query) -> QueryResult {
@@ -52,8 +52,9 @@ async fn answered_apart(core: &Arc<Core>, q: Query) -> QueryResult {
 
 /// The searches run on another thread while the test holds the vault's
 /// connection: one that needed it would wait for as long as the test does, so
-/// it is given [`UNHELD`] and then the test fails.
-#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+/// it is given [`UNHELD`] and then the test fails. Two workers, because the one
+/// such a search holds up cannot run the timer that gives up on it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 // The guard is the point: the searches below run while the vault is held.
 #[allow(clippy::await_holding_lock)]
 async fn a_search_answers_while_a_write_holds_the_vault() {
