@@ -904,7 +904,7 @@ async fn a_snapshot_of_another_stream_or_an_ended_share_is_refused() {
 
     assert!(matches!(
         recipient.apply_shared_snapshot(owner.identity_id(), *s.bytes(), &shed),
-        Err(CoreError::Engine(EngineError::Invalid(_)))
+        Err(CoreError::Engine(EngineError::SnapshotRefused { .. }))
     ));
     assert!(titles(&recipient, &owner, s).is_empty());
     recipient
@@ -1145,7 +1145,7 @@ async fn a_shared_snapshot_with_a_bad_signature_or_an_unknown_writer_is_refused(
     *forged.last_mut().unwrap() ^= 1;
     assert!(matches!(
         recipient.apply_shared_snapshot(owner.identity_id(), *s.bytes(), &forged),
-        Err(CoreError::Engine(EngineError::Invalid(_)))
+        Err(CoreError::Engine(EngineError::SnapshotRefused { .. }))
     ));
     unchanged("a bad signature");
 
@@ -1521,7 +1521,10 @@ async fn a_shared_snapshot_retaining_an_undecodable_envelope_is_refused() {
     });
     let joined = t.join(&odd);
     assert!(
-        matches!(joined, Err(CoreError::Engine(EngineError::Invalid(_)))),
+        matches!(
+            joined,
+            Err(CoreError::Engine(EngineError::SnapshotRefused { .. }))
+        ),
         "{joined:?}"
     );
     assert_eq!(floors(&t.recipient, &t.owner, t.s), 0);

@@ -49,11 +49,40 @@ Sync moves encrypted ops between devices that participate in the same identity (
 `Catching up` and `Live` are both functional states from the user's perspective; the indicator differs.
 
 Two states sit outside the diagram. `Degraded` is connected but told by the
-relay that ops it can no longer supply are missing. `Stopped` follows a relay
+relay that ops it can no longer supply are missing (§`Degraded`). `Stopped` follows a relay
 `Close` whose code the error catalogue marks not retryable (`AUTH_DEVICE_REVOKED`,
 `AUTH_TOKEN_INVALID`, or a code it cannot read): unlike `Disconnected`
 it does not retry, and leaves only when the credential is replaced or the app
 restarts. `crates/sunrise-sync/src/state.rs` is the authority for the set.
+
+### `Degraded`
+
+The relay keeps ops for a bounded time. A device whose cursor is below what it
+still holds is told so, as a cursor gap on that stream, before the stream's
+replay. The driver answers with the stream's snapshot record
+([compaction.md §Transport](../04-storage/compaction.md#transport)), and the
+session is `Degraded` while any gap on the account's own streams is open: ops
+exist that this device does not hold, so it does not claim to be up to date.
+It stays connected. Its own edits still go out, and other streams, and the
+part of this one the relay does hold, still come in.
+
+- **It is not final for the session.** Every re-subscribe, so at least every
+  resync interval (30 s), has the relay report the gaps that stand, and each
+  report reads what the relay pins for the stream. A record the session has not
+  tried is fetched, one it has is not, so a stream whose record was missing,
+  refused, or too old is caught up soon after its compactor pins a better one.
+- **It ends when every gap has closed**: a record applied, or the relay
+  replayed the stream without reporting a gap. The session then goes to
+  `Catching up`, and to `Live` once each stream's replay past the new cursors
+  has ended, never on the strength of a replay from before the record.
+- **What keeps it.** A record that only repeats what the device holds leaves
+  the gap open: the compactor missing an op of another device's finds only its
+  own record. So does a gap the relay reported without naming a stream, until
+  the next session. `SyncStatus::needs_update` lists the streams an update of
+  the app would catch up, and `SyncStatus::other_gaps` says whether any other
+  gap is open ([ADR-0083](../11-adr/0083-one-write-format.md) §4).
+- **A shared Stream's gap is its replica's.** It is recovered by the same
+  rules and never makes the account's own state `Degraded`.
 
 ## Latency targets
 

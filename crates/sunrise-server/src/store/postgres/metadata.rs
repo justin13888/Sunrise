@@ -11,7 +11,8 @@ use crate::relay_log::{Appended, DurableCaps, Replay};
 use crate::store::{
     Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, IdentityChainPinned,
     KeyBundlePinned, MetadataError, MetadataStore, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
-    PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, StoreStats,
+    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, SignedBy, SnapshotPinned,
+    StoreStats,
 };
 use crate::store::{GrantCreated, ViewerGrant};
 
@@ -238,8 +239,9 @@ impl MetadataStore for PgStore {
         &self,
         account_id: &str,
         pin: &PinnedSnapshot,
-    ) -> Result<Option<[u8; 16]>, MetadataError> {
-        Self::pin_snapshot(self, account_id, pin).await
+        replaces: Replaces,
+    ) -> Result<SnapshotPinned, MetadataError> {
+        Self::pin_snapshot(self, account_id, pin, replaces).await
     }
     async fn pinned_snapshot(
         &self,

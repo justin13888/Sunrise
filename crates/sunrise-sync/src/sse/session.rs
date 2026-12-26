@@ -5,8 +5,8 @@ use super::http::{protocol, MAX_EVENT_BYTES};
 use super::SseTransport;
 use crate::transport::{
     BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
-    KeyBundlePinned, ReinstateOutcome, RemovedBlob, RevokeOutcome, SnapshotPin, Transport,
-    TransportError,
+    KeyBundlePinned, ReinstateOutcome, RemovedBlob, RevokeOutcome, SnapshotPin, SnapshotPinned,
+    Transport, TransportError,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -457,8 +457,9 @@ impl Transport for SseTransport {
         &mut self,
         stream_id: &[u8; 16],
         blob_id: &[u8; 16],
-    ) -> Result<SnapshotPin, TransportError> {
-        self.pin_snapshot(stream_id, blob_id).await
+        replaces: Option<&[u8; 16]>,
+    ) -> Result<SnapshotPinned, TransportError> {
+        self.pin_snapshot(stream_id, blob_id, replaces).await
     }
 
     async fn key_bundle_latest(&mut self) -> Result<Option<KeyBundlePin>, TransportError> {

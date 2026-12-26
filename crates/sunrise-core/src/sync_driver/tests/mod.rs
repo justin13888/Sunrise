@@ -126,6 +126,8 @@ struct ChannelTransport {
     /// address: a relay whose pin and blob disagree. `None` derives it
     /// from `pinned`, as an honest relay's does.
     pinned_blob_id: Option<[u8; 16]>,
+    /// How many blobs were fetched.
+    blob_fetches: usize,
     /// The fake relay this transport answers account calls for, if it is the
     /// client end of a `harness` connection.
     relay: Option<SharedServer>,
@@ -166,6 +168,8 @@ impl Transport for ChannelTransport {
         if !self.serves_snapshots {
             return Err(TransportError::Unsupported);
         }
+        // One blob, however many chunks it is read in.
+        self.blob_fetches += usize::from(chunk_idx == 0);
         Ok(match &self.pinned {
             None => sunrise_sync::BlobChunk::Absent,
             Some(record) if chunk_idx == 0 => sunrise_sync::BlobChunk::Bytes(record.clone()),
@@ -203,6 +207,7 @@ fn duplex() -> (ChannelTransport, ChannelTransport) {
             serves_snapshots: false,
             pinned: None,
             pinned_blob_id: None,
+            blob_fetches: 0,
             relay: None,
         },
         ChannelTransport {
@@ -212,6 +217,7 @@ fn duplex() -> (ChannelTransport, ChannelTransport) {
             serves_snapshots: false,
             pinned: None,
             pinned_blob_id: None,
+            blob_fetches: 0,
             relay: None,
         },
     )

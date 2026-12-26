@@ -88,6 +88,11 @@ pub(super) fn assert_invalid(err: &EngineError, why: &str) {
         EngineError::Invalid(reason) => {
             assert!(reason.contains(why), "refused for {reason:?}, not {why:?}");
         }
+        // A snapshot record's refusal names its check in `kind`.
+        EngineError::SnapshotRefused { why: reason, .. } => {
+            let reason = format!("snapshot: {reason}");
+            assert!(reason.contains(why), "refused for {reason:?}, not {why:?}");
+        }
         other => panic!("expected Invalid({why:?}), got {other:?}"),
     }
 }

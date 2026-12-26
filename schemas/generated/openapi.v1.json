@@ -7797,7 +7797,7 @@
       },
       "put": {
         "summary": "Make a committed blob its stream's latest snapshot record.",
-        "description": "The blob must be this account's, readable, and start with the snapshot\nrecord's magic prefix. The blob the previous pin named is deleted once\nnothing else names it: the relay keeps one record per stream.",
+        "description": "The blob must be this account's, readable, and start with the snapshot\nrecord's magic prefix, and `replaces`, where given, must name the pin in\nplace. The blob the previous pin named is deleted once\nnothing else names it: the relay keeps one record per stream.",
         "operationId": "pinStreamSnapshot",
         "parameters": [
           {
@@ -7808,6 +7808,19 @@
             "schema": {
               "type": "string",
               "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "replaces",
+            "in": "query",
+            "description": "The `blob_id` of the pin this one replaces, as the publisher last read\nit, or `none` when it read none. Any other pin in place is\n`409 SNAPSHOT_SUPERSEDED`. Absent, the pin replaces whatever is there.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^(none|blb_[0-9a-f]{32})$"
             }
           },
           {

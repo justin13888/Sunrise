@@ -15,8 +15,8 @@ use crate::store::recovery::MAX_RETIRED;
 use crate::store::tx::op;
 use crate::store::{
     AccountSummary, CommittedBlob, DeclaredCursor, IdentityChainPinned, KeyBundlePinned,
-    MetadataError, PinnedIdentityChain, PinnedKeyBundle, PinnedSnapshot, RetiredRecoveryBlob,
-    StoreStats,
+    MetadataError, PinnedIdentityChain, PinnedKeyBundle, PinnedSnapshot, Replaces,
+    RetiredRecoveryBlob, SnapshotPinned, StoreStats,
 };
 
 const SUMMARY: &str = "SELECT a.account_id, a.created_at_ms, a.delete_requested_at_ms,
@@ -341,7 +341,8 @@ impl PgStore {
         &self,
         account_id: &str,
         pin: &PinnedSnapshot,
-    ) -> Result<Option<[u8; 16]>, MetadataError> {
+        replaces: Replaces,
+    ) -> Result<SnapshotPinned, MetadataError> {
         let _op = op("store.pin_snapshot");
         let mut c = self.client().await?;
         let tx = c.transaction().await.map_err(unavailable)?;
@@ -354,6 +355,9 @@ impl PgStore {
             .await
             .map_err(unavailable)?
             .and_then(|r| key16(r.get(0)));
+        if !replaces.allows(before) {
+            return Ok(SnapshotPinned::Superseded);
+        }
         tx.execute(
             "INSERT INTO stream_snapshots
                  (account_id, stream_id, blob_key, size_bytes, published_by, published_at_ms)
@@ -389,7 +393,7 @@ impl PgStore {
             _ => None,
         };
         tx.commit().await.map_err(unavailable)?;
-        Ok(released)
+        Ok(SnapshotPinned::Pinned { released })
     }
 
     pub(super) async fn pinned_snapshot(

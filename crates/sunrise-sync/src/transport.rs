@@ -115,6 +115,16 @@ pub struct SnapshotPin {
     pub size_bytes: u64,
 }
 
+/// What [`Transport::snapshot_pin`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotPinned {
+    /// The record is pinned.
+    Pinned,
+    /// The pin named as replaced is not the one in place: another device
+    /// pinned since it was read. Nothing was written.
+    Superseded,
+}
+
 /// The account's pinned key bundle, as the relay states it (ADR-0069).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyBundlePin {
@@ -421,13 +431,18 @@ pub trait Transport: Send + Sync {
     }
 
     /// `PUT /api/v1/snapshots/{stream_id}`: make the committed blob
-    /// `blob_id` the stream's latest snapshot record. The relay deletes the
-    /// blob the previous pin named.
+    /// `blob_id` the stream's latest snapshot record, provided the pin in place
+    /// is the one `replaces` names (`None`: no pin in place). The relay deletes
+    /// the blob the previous pin named.
+    ///
+    /// A relay from before the condition ignores it and pins the record
+    /// whatever is in place.
     async fn snapshot_pin(
         &mut self,
         _stream_id: &[u8; 16],
         _blob_id: &[u8; 16],
-    ) -> Result<SnapshotPin, TransportError> {
+        _replaces: Option<&[u8; 16]>,
+    ) -> Result<SnapshotPinned, TransportError> {
         Err(TransportError::Unsupported)
     }
 

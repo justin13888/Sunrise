@@ -11,7 +11,7 @@
 //!
 //! # What is asserted
 //!
-//! 1. **Every refusal is [`EngineError::Invalid`], except of a newer format.**
+//! 1. **Every refusal is [`EngineError::SnapshotRefused`], except of a newer format.**
 //!    A record that is not the vault's own is malformed or unsigned, and the
 //!    reader says so; it never reaches storage or the receive path. The one
 //!    other error reachable without a signature is
@@ -151,7 +151,7 @@ fuzz_target!(|data: &[u8]| {
     VAULT.with_borrow_mut(|v| {
         match v.engine.apply_snapshot(&mut v.db, data) {
             // 1.
-            Err(EngineError::Invalid(_)) => {}
+            Err(EngineError::SnapshotRefused { .. }) => {}
             Err(EngineError::NewerBuild(_)) if is_newer_format(data) => {}
             Err(other) => panic!("an unexpected refusal: {other:?}"),
             Ok((applied, events)) => {

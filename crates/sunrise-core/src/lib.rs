@@ -132,8 +132,8 @@ pub use engine::{
     BootstrapError, BootstrapPreferences, ChainIntegrity, CompactionPolicy, CompactionReport,
     EndedShare, Engine, EngineError, Facet, FailureClass, KeyBundleApplied, Mark, Marked,
     PlanCommitId, PlanError, PlanField, PlanUndoSkip, RebuildReport, Replay, SearchReindex,
-    ShareEnd, SnapshotApplied, StreamShare, Submitted, BOOTSTRAP_FILE, PLAN_UNDO_HISTORY,
-    SNAPSHOT_FORMAT_V,
+    ShareEnd, SnapshotApplied, SnapshotRefusal, StreamShare, Submitted, BOOTSTRAP_FILE,
+    PLAN_UNDO_HISTORY, SNAPSHOT_FORMAT_V,
 };
 pub use events::{
     AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, StreamNeedsUpdate, SyncStatus,

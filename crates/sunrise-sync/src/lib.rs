@@ -40,5 +40,5 @@ pub use state::SyncState;
 pub use transport::{
     BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
     KeyBundlePinned, ReinstateOutcome, RemovedBlob, RemovingOp, RevokeOutcome, SnapshotPin,
-    Transport, TransportError,
+    SnapshotPinned, Transport, TransportError,
 };

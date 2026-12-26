@@ -4,7 +4,7 @@
 use super::{down, new_device, subject, Unreachable, NOW};
 use crate::store::{
     BlobRemoval, BlobRemovals, DeclaredCursor, MetadataError, MetadataStore, NewTombstone,
-    PinnedKeyBundle, PinnedSnapshot, RemovalTerms,
+    PinnedKeyBundle, PinnedSnapshot, RemovalTerms, Replaces,
 };
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -311,14 +311,17 @@ pub(super) async fn a_pinned_blob_is_never_collected(store: &dyn MetadataStore) 
         published_by: None,
         published_at_ms: NOW,
     };
-    store.pin_snapshot(&a.id, &snapshot(BLOB)).await.unwrap();
+    store
+        .pin_snapshot(&a.id, &snapshot(BLOB), Replaces::Anything)
+        .await
+        .unwrap();
     store
         .pin_key_bundle(&a.id, &bundle(BLOB), None)
         .await
         .unwrap();
     assert!(!a.due(END).await && !a.claim(END, 0).await);
     store
-        .pin_snapshot(&a.id, &snapshot([0xee; 16]))
+        .pin_snapshot(&a.id, &snapshot([0xee; 16]), Replaces::Anything)
         .await
         .unwrap();
     assert!(!a.due(END).await && !a.claim(END, 0).await);

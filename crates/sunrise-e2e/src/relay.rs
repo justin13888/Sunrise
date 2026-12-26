@@ -11,8 +11,8 @@ use sunrise_core::{BoxTransport, CredentialRead, TransportFactory};
 use sunrise_server::{ServerConfig, ServerState};
 use sunrise_sync::transport::{
     BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
-    KeyBundlePinned, ReinstateOutcome, RemovedBlob, RevokeOutcome, SnapshotPin, Transport,
-    TransportError,
+    KeyBundlePinned, ReinstateOutcome, RemovedBlob, RevokeOutcome, SnapshotPin, SnapshotPinned,
+    Transport, TransportError,
 };
 use sunrise_sync::{DeviceSigner, SseTransport};
 use tokio::task::JoinHandle;
@@ -368,8 +368,9 @@ impl Transport for RefusesFirstUpload {
         &mut self,
         stream_id: &[u8; 16],
         blob_id: &[u8; 16],
-    ) -> Result<SnapshotPin, TransportError> {
-        self.inner.snapshot_pin(stream_id, blob_id).await
+        replaces: Option<&[u8; 16]>,
+    ) -> Result<SnapshotPinned, TransportError> {
+        self.inner.snapshot_pin(stream_id, blob_id, replaces).await
     }
 
     async fn key_bundle_latest(&mut self) -> Result<Option<KeyBundlePin>, TransportError> {

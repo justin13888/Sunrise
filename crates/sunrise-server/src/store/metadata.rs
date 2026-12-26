@@ -30,8 +30,8 @@ use std::time::Duration;
 use super::{
     Account, AccountSummary, BlobRemovals, CommittedBlob, DeclaredCursor, Device, GrantCreated,
     IdentityChainPinned, KeyBundlePinned, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
-    PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, Store, StoreError, StoreStats,
-    ViewerGrant,
+    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, SignedBy, SnapshotPinned, Store,
+    StoreError, StoreStats, ViewerGrant,
 };
 use crate::auth::Subject;
 use crate::relay::{FrameHead, StreamKey};
@@ -281,7 +281,8 @@ pub trait MetadataStore: BlobRemovals + Send + Sync + std::fmt::Debug {
         &self,
         account_id: &str,
         pin: &PinnedSnapshot,
-    ) -> Result<Option<[u8; 16]>, MetadataError>;
+        replaces: Replaces,
+    ) -> Result<SnapshotPinned, MetadataError>;
     /// [`Store::pinned_snapshot`].
     async fn pinned_snapshot(
         &self,
@@ -673,8 +674,9 @@ impl MetadataStore for Store {
         &self,
         account_id: &str,
         pin: &PinnedSnapshot,
-    ) -> Result<Option<[u8; 16]>, MetadataError> {
-        Ok(Self::pin_snapshot(self, account_id, pin)?)
+        replaces: Replaces,
+    ) -> Result<SnapshotPinned, MetadataError> {
+        Ok(Self::pin_snapshot(self, account_id, pin, replaces)?)
     }
     async fn pinned_snapshot(
         &self,

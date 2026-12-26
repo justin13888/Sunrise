@@ -10,7 +10,8 @@ use std::time::Duration;
 use super::{
     Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, IdentityChainPinned,
     KeyBundlePinned, MetadataError, MetadataStore, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
-    PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, StoreStats,
+    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, SignedBy, SnapshotPinned,
+    StoreStats,
 };
 use super::{GrantCreated, ViewerGrant};
 use crate::account_ns::account_key;
@@ -207,7 +208,8 @@ impl MetadataStore for Unreachable {
         &self,
         _: &str,
         _: &PinnedSnapshot,
-    ) -> Result<Option<[u8; 16]>, MetadataError> {
+        _: Replaces,
+    ) -> Result<SnapshotPinned, MetadataError> {
         Err(down())
     }
     async fn pinned_snapshot(
@@ -691,6 +693,7 @@ async fn erasure_is_whole_and_touches_no_other_account(store: &dyn MetadataStore
                     published_by: None,
                     published_at_ms: NOW,
                 },
+                Replaces::Anything,
             )
             .await
             .unwrap();
