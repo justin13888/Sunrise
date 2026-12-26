@@ -200,36 +200,6 @@ impl Core {
     }
 }
 
-/// The name `stream` has in this vault: the account's own Stream's, or the one
-/// a held share gives it. `None` where the vault holds neither.
-pub(super) fn stream_name(
-    db: &sunrise_storage::Db,
-    stream_id: &[u8; 16],
-    granter: Option<[u8; 16]>,
-) -> Result<Option<String>, rusqlite::Error> {
-    use rusqlite::OptionalExtension;
-    match granter {
-        None => db
-            .conn()
-            .query_row(
-                "SELECT name FROM streams WHERE stream_id = ?1",
-                [&stream_id[..]],
-                |r| r.get(0),
-            )
-            .optional(),
-        Some(granter) => db
-            .conn()
-            .query_row(
-                "SELECT name FROM held_share_keys
-                 WHERE granter_identity_id = ?1 AND stream_id = ?2
-                 ORDER BY epoch DESC LIMIT 1",
-                [&granter[..], &stream_id[..]],
-                |r| r.get(0),
-            )
-            .optional(),
-    }
-}
-
 #[cfg(test)]
 impl Core {
     /// [`Engine::resealed_snapshot`] of this vault's engine.

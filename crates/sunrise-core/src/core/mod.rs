@@ -738,38 +738,7 @@ impl Core {
     pub async fn query(&self, q: Query) -> Result<QueryResult, CoreError> {
         self.ensure_open()?;
         if matches!(q, Query::SyncStatus) {
-            // Outbox depth is DB truth (accurate offline and online); the live
-            // session fields come from the driver's `SyncShared`.
-            let (mut needs_update, other_gaps) = self.sync_shared.gap_fields();
-            let (outbox_pending, forked) = {
-                let db = self.db.lock();
-                for stream in &mut needs_update {
-                    stream.name =
-                        snapshot::stream_name(&db, &stream.stream_id, stream.granter_identity_id)?;
-                }
-                let n = sunrise_storage::Outbox::pending_count(&db).unwrap_or(0);
-                let mut forked = Vec::new();
-                for stream_id in crate::engine::PinMemory::forked_streams(&db)? {
-                    forked.push(crate::events::ForkedStream {
-                        stream_id,
-                        name: snapshot::stream_name(&db, &stream_id, None)?,
-                    });
-                }
-                (u32::try_from(n).unwrap_or(u32::MAX), forked)
-            };
-            let (state, last_sync_ms, peer_devices) = self.sync_shared.status_fields();
-            let (replay_applied, replay_remaining) = self.sync_shared.replay_fields();
-            return Ok(QueryResult::SyncStatus(SyncStatus {
-                state,
-                outbox_pending,
-                peer_devices,
-                last_sync_ms,
-                replay_applied,
-                replay_remaining,
-                needs_update,
-                other_gaps,
-                forked,
-            }));
+            return Ok(QueryResult::SyncStatus(self.current_sync_status()?));
         }
         if matches!(
             q,
@@ -1774,6 +1743,7 @@ mod shared_read;
 mod shared_replica;
 mod snapshot;
 pub(crate) use snapshot::PinRead;
+mod sync_status;
 mod vault_card;
 mod vault_snapshot;
 
