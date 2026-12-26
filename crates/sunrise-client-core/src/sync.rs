@@ -246,8 +246,9 @@ impl Transport for KickableTransport {
         &mut self,
         stream_id: &[u8; 16],
         blob_id: &[u8; 16],
-    ) -> Result<sunrise_sync::SnapshotPin, TransportError> {
-        self.inner.snapshot_pin(stream_id, blob_id).await
+        replaces: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::SnapshotPinned, TransportError> {
+        self.inner.snapshot_pin(stream_id, blob_id, replaces).await
     }
 
     async fn key_bundle_latest(

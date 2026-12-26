@@ -279,8 +279,10 @@ op above its device's contiguous prefix, since no frontier could state it.
 6. that every frontier entry this replica's own prefix reaches agrees with its
    own chain root there.
 
-A record that fails 1 to 4 or 6 is refused. With no key at `epoch` the outcome
-is `NoKey`, and with every entry already reached it is `Covered`; neither
+A record that fails 1 to 4 or 6 is refused. One of the vault-meta stream whose
+writer fails 2 or 3 has the ops it carries read first, and its writer is judged
+again (§Transport, "The vault-meta stream's own pin"). With no key at `epoch`
+the outcome is `NoKey`, and with every entry already reached it is `Covered`; neither
 writes anything. Otherwise the retained envelopes go through the ordinary
 receive path, each verified on its own. If one is still waiting for a key, the
 outcome is `Pending` and no floor rises. If one's writer has no cert here yet,
@@ -335,6 +337,91 @@ published is remembered in memory per process, so a record is uploaded once,
 and the first publish after a restart asks the relay what it pins before
 uploading.
 
+A record is not published while it covers an op of its writer's that the relay
+has not acknowledged, such as the stream digest the same tick wrote. No other
+device can hold that op, so if its writer never returned, no other record could
+cover that one again. The next tick publishes it.
+
+**Replacing a pin.** A pin deletes the blob it replaces, and a returning device
+with the least id is the compactor again and writes a record on its first tick,
+before it has read what it missed. So a device never discards a record it could
+still learn from, and never lets one it cannot use stop the stream
+(`crates/sunrise-core/src/snapshot_sync.rs#replace_pin`). Before it replaces a
+pin, it fetches the pinned record and compares the two frontiers, which travel
+in clear. One its own record covers is replaced. The frontier is only a claim
+until the signature is checked, so one that reaches further is applied, with
+every check of §Applying a snapshot, and what that comes to decides:
+
+| The pinned record | What the device does |
+|---|---|
+| applied, or already held here in full | writes its own record again, which now covers both, and publishes that one |
+| refused, for a reason that can never become untrue; not a record of this stream; a pin whose blob is gone or is another | replaces it with its own at once, and logs `sync.snapshot.replaced_refused` where the record was refused |
+| refused, for a reason an op of the vault-meta stream can make untrue | keeps it, until this session has the whole vault-meta stream and a second look finds it still refused; then it is replaced as above |
+| not readable until a key, a cert, a newer build or the time has come | keeps it, and logs `sync.snapshot.withheld` |
+
+A replaced record can be the relay's only copy of ops it no longer holds, so
+what decides between the two middle rows is whether the refusal can ever become
+untrue. Every reason, as `SnapshotRefusal::revised_by`
+(`crates/sunrise-core/src/engine/snapshot.rs#SnapshotRefusal`) states it:
+
+| Refused as | Can it become untrue? | |
+|---|---|---|
+| `malformed` | never | the bytes alone decide it; a newer format is not refused as this |
+| `forged` | never | a device's id is the hash of its signing key, so no later cert gives the writer another key, and the digest is of the bytes alone |
+| `other_history` | never | the first op held at a position stays the one held, and a floor keeps its root |
+| `revoked_writer` | yes, by the vault-meta stream | a revocation is withdrawn by its author ([ADR-0056](../11-adr/0056-a-revocation-is-withdrawn-only-by-its-author.md)), and unwound once its author is found revoked ([ADR-0041](../11-adr/0041-peer-side-revocation-is-a-fold.md)) |
+| `unverified` | yes, by the vault-meta stream | the writer's cert verifies under no identity here, or the receive path refused an op the record carries; that stream brings the certs and identities both are checked against |
+| `wrong_key` | yes, by a key | two devices can have minted one epoch, and the key that opens the body, or an op the record carries, may still arrive |
+| `clock_ahead` | yes, by time | a stamp is too far ahead of this device's clock |
+
+`NoKey`, `Pending`, `UnknownDevice` and a newer build's record are not refusals:
+each names what it waits for, and is kept like the last two rows. A reason has
+to be placed before a new one compiles. A failure of the device's own, such as
+storage, decides nothing, and the next tick asks again.
+
+This session has the whole vault-meta stream once the relay has replayed it to
+its end, reports no gap on it, and no op of it waits here for a key or for a
+newer build, or was refused because no held key opens it. Until then an op that
+withdraws a revocation may still be to come, so the pin stays however often it
+is looked at. A gap on that stream that no record closes therefore keeps every
+such pin of the other streams in place. The session is `Degraded` for as long,
+and the record of any device that has the missing ops ends both.
+
+**The vault-meta stream's own pin** can carry what its writer is judged by: the
+withdrawal of that writer's revocation, or the identity that admitted it, in an
+op the relay evicted since. Waiting for that op to come another way would be
+waiting for ever, and replacing the record would delete it unread. So where a
+record of this stream is refused as `revoked_writer` or `unverified`,
+`Engine::apply_snapshot` first puts the ops it carries through the ordinary
+receive path, and then judges the writer again. Each of those ops is verified by
+its own author's signature, as one from the relay is, so this trusts the refused
+writer with nothing; the state and the frontier only its signature attests are
+not used. If the writer is then a member's, the record applies. If not, all that
+others signed in it is in this vault, nothing is left in it that could overturn
+the refusal, and a second look replaces it with the gap still open, since the
+gap is what that record would have had to close. A record of this stream that
+does not open here has not been read, so it stays until there is no gap.
+
+A kept pin is fetched again only once something it may wait for has changed:
+the keys, certs, identities, revocations or waiting ops this vault holds, or
+the hour (the backstop for a clock, and for whatever is not counted). What was
+withheld is published then. A record that taught the device something also moved
+its cursors, so the session re-subscribes, and is `Live` once that replay ends.
+
+The device names the pin it read when it pins (`?replaces=`), and the relay
+refuses if another record is there by then, so one pinned during the upload is
+read like any other. The upload that lost stays on the relay unreferenced, as a
+key bundle's does. A relay from before that condition ignores it. The device
+reads the pin once more after its upload, which leaves the time between that
+read and the pin: a record pinned in it, by a device racing this one over such
+a relay, is still replaced unread.
+
+Two things follow that are not repaired here. A record by a writer that stays
+revoked is refused whenever it says it was written, so ops only it covered are
+gone from the relay with it. And only the stream's compactor publishes: a pin
+that an older build's compactor put over a better one stays until that device
+catches up (#1538).
+
 **What the relay keeps.** One record per stream, the last one pinned: a new pin
 deletes the blob the old one named. Pins are not op retention's, so a record
 outlives every op it covers, and they go only with the account. The relay
@@ -349,17 +436,27 @@ frontier. It then re-subscribes every stream from its cursors, and the relay
 replays only what lies above them. This runs before another frame is read, so
 the replay the gap preceded lands on the raised floors.
 
-- **Applied.** The stream is caught up. A second gap on it in the same session
-  means the record's frontier is still below what the relay evicted, and the
-  session latches `Degraded`.
+- **Applied.** The stream is caught up, and the session is `Live` again once
+  the replay past the record's frontier has ended. Another gap on it while the
+  relay pins the same record means that frontier is still below what the relay
+  evicted, and the session latches `Degraded`.
 - **Deferred.** The record cannot be applied yet (`NoKey`, `Pending`, a writer
-  whose cert has not arrived), or the relay could not be reached. The session
-  latches `Degraded`, and the stream is tried again after any other record
+  whose cert has not arrived, or a refusal that can become untrue), or the relay
+  could not be reached. The session latches `Degraded`, and the stream is tried again after any other record
   applies and on the next gap the relay reports (the resync tick
   re-subscribes). Once every gapped stream of the session has been caught up,
   the state goes back to catching up.
 - **Failed.** No record is pinned, the one pinned adds nothing (`Covered`), or
-  it is refused. The session latches `Degraded`, as every gap did before.
+  it is refused for a reason that never becomes untrue. The session latches
+  `Degraded`, as every gap did before.
+
+A gap stays open until one of two things closes it, in this session or a later
+one. Each re-subscribe has the relay report every gap that stands, and each
+report reads the stream's pin: a record the session has not tried is fetched
+and applied, whatever the last one came to, and one it has tried is not
+fetched again. And a replay the relay ends without reporting a gap closes the
+gap, however the ops arrived. What the state then does is in
+[`../05-sync/overview.md`](../05-sync/overview.md) §`Degraded`.
 
 A new device needs nothing extra: its empty cursors draw a gap on every stream
 whose early ops were trimmed, and the vault-meta stream's record brings the
@@ -368,7 +465,8 @@ certs and key envelopes the other streams' records need.
 **What it does not cover.** A record is as fresh as the compactor's cadence,
 one day. Under the relay's age bound that is always enough; under its size
 bound a stream busy enough to evict 256 MiB in a day can outrun its record. A
-returning device that is itself the compactor finds only its own last record.
+returning device that is itself the compactor finds only its own last record,
+unless it was away long enough for another to be elected and publish.
 Both leave the device `Degraded`, as before.
 
 ## What stays forever

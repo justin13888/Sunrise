@@ -157,6 +157,26 @@ impl SyncShared {
         let _ = self.sync_tx.send(snap);
     }
 
+    /// `stream`, own or shared, no longer waits for an update: another record
+    /// was pinned in its place, or its gap closed. The two are never one id in
+    /// a session, so no granter is asked for.
+    pub(crate) fn clear_needs_update(&self, stream: &[u8; 16]) {
+        let mut s = self.inner.lock();
+        let before = s.needs_update.len();
+        s.needs_update.retain(|n| n.stream_id != *stream);
+        if s.needs_update.len() == before {
+            return;
+        }
+        let snap = Self::status_of(&s);
+        drop(s);
+        let _ = self.sync_tx.send(snap);
+    }
+
+    /// Whether a gap the relay named no stream for is open.
+    pub(crate) fn has_unnamed_gap(&self) -> bool {
+        self.inner.lock().unnamed_gap
+    }
+
     /// `(needs_update, other_gaps)`, served to `Core::query(SyncStatus)`
     /// beside [`Self::status_fields`].
     pub(crate) fn gap_fields(&self) -> (Vec<StreamNeedsUpdate>, bool) {
@@ -233,12 +253,12 @@ impl SyncShared {
     /// Latch [`SyncState::Degraded`]: the relay has reported ops it can no
     /// longer supply.
     ///
-    /// Deliberately *not* cleared within the session — nothing that happens on
-    /// this connection can refill the hole, so any later `Live` would be a
-    /// lie. It does clear on reconnect, because the next `Subscribe` re-asks
+    /// Cleared within the session only by the gap closing, which
+    /// [`GapRecovery`](crate::snapshot_sync::GapRecovery) decides: any other
+    /// `Live` would be a lie. A gap whose stream the relay did not name never
+    /// does. It also clears on reconnect, because the next `Subscribe` re-asks
     /// the question: if the ops are still unavailable the relay reports the
-    /// gap again and this re-latches, and if a durable log has since made them
-    /// servable the state was correctly transient.
+    /// gap again and this re-latches.
     pub(crate) fn mark_degraded(&self) {
         let mut s = self.inner.lock();
         if s.state == SyncState::Degraded && s.other_gaps {

@@ -871,8 +871,7 @@ fn a_transition_forged_under_a_self_minted_next_epoch_is_refused() {
     let forged = forged_envelope_at(&ec, &mut dbc, &inner, 2, Hlc::at(T0 + 1));
     let err = ea.apply_remote_all(&mut dba, &forged).unwrap_err();
     assert!(
-        matches!(&err, EngineError::RemoteOpInvalid(m)
-                if m.contains("no key at this (stream, epoch) opens the envelope")),
+        matches!(err, EngineError::RemoteOpWrongKey),
         "expected a decrypt refusal, got {err:?}"
     );
     assert_eq!(deferred_rows(&dba), 0, "refused, not parked");
