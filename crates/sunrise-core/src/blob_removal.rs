@@ -44,7 +44,7 @@
 //! # When it comes back
 //!
 //! A restore has an op too, and each is taken to the relay once
-//! ([`Transport::blob_restore`]), by every device that learns of it. That does
+//! (`sunrise_sync::Transport::blob_restore`), by every device that learns of it. That does
 //! not depend on this device having seen the removal: one that was away gets
 //! the deletion and the restore together, and may hold the only copy left.
 //! When the relay no longer has the file, a device that still holds the chunks

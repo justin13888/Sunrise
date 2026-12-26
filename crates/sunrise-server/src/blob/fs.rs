@@ -668,7 +668,7 @@ fn manifests_under(root: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Copy `from` to `to`, skipping temporaries and manifest directories, which
-/// [`FsBlobs::backup_to`] copies last.
+/// `Tree::backup_to` copies last.
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<(u64, u64)> {
     std::fs::create_dir_all(to)?;
     let Ok(entries) = std::fs::read_dir(from) else {
