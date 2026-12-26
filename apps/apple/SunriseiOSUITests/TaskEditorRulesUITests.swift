@@ -44,6 +44,10 @@ final class TaskEditorRulesUITests: SunriseUITestCase {
 
         activate(app.navigationBars["Task"].buttons.firstMatch, named: "the page's back button")
         let row = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'aim for'")).firstMatch
+        // The target is 5 PM today. Later than that the task is late, and
+        // Today keeps its late section folded.
+        let late = app.buttons["today-section-late"]
+        if !row.appears(within: 5), late.exists { activate(late, named: "the Late section") }
         XCTAssertTrue(row.appears(within: 10), "the row shows the target, and not as a deadline")
         shot("44-inbox-row")
     }
