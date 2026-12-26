@@ -560,8 +560,17 @@ impl Routine {
     pub fn validate_times(&self) -> Result<(), ValidationError> {
         let r = self.clone().normalized();
         validate_anchor(&r.starts_at, &r.timezone)?;
-        validate_end(r.ends_at.as_ref(), &r.starts_at, &r.timezone)?;
-        r.template.validate_deadlines(r.anchor_civil())
+        validate_end(r.ends_at.as_ref(), &r.starts_at, &r.timezone)
+    }
+
+    /// The check a draft's deadlines get, for a routine an edit produced:
+    /// neither is before the occurrence it belongs to.
+    ///
+    /// # Errors
+    /// [`ValidationError::Field`] naming the offset that fails.
+    pub fn validate_deadlines(&self) -> Result<(), ValidationError> {
+        let anchor = self.clone().normalized().anchor_civil();
+        self.template.validate_deadlines(anchor)
     }
 }
 

@@ -86,17 +86,29 @@ impl RoutinePatch {
     }
 
     /// Apply the patch to `routine`, touching `updated_at` to `now`, and say
-    /// what it moved. Validates the times the result holds.
+    /// what it moved. Validates the times and the deadlines it writes.
+    ///
+    /// Only those: each is a register of its own, so two devices can together
+    /// leave an end before the start, and neither a pause nor a new title is
+    /// what is wrong with that routine.
     ///
     /// # Errors
-    /// [`ValidationError::Field`] when the patched anchor or end is invalid
-    /// ([`Routine::validate_times`]).
+    /// [`ValidationError::Field`] when a patch of the anchor, the end or the
+    /// zone leaves them invalid ([`Routine::validate_times`]), or one of the
+    /// anchor or an offset leaves a deadline before its occurrence
+    /// ([`Routine::validate_deadlines`]).
     pub fn apply_to(
         self,
         routine: &mut Routine,
         now: Timestamp,
     ) -> Result<PatchEffect, ValidationError> {
         let mut effect = PatchEffect::default();
+        let times = self.starts_at.is_some() || self.ends_at.is_some() || self.timezone.is_some();
+        let deadlines = self.starts_at.is_some()
+            || self.template.as_ref().is_some_and(|t| {
+                t.target_offset != routine.template.target_offset
+                    || t.hard_due_offset != routine.template.hard_due_offset
+            });
         if let Some(t) = self.template {
             effect.template |= routine.template != t;
             routine.template = t;
@@ -132,7 +144,12 @@ impl RoutinePatch {
             routine.ends_at = e;
         }
         routine.normalize_legacy_times();
-        routine.validate_times()?;
+        if times {
+            routine.validate_times()?;
+        }
+        if deadlines {
+            routine.validate_deadlines()?;
+        }
         if let Some(list) = self.scheduling_constraints {
             effect.template |= routine.scheduling_constraints != list;
             routine.scheduling_constraints = list;

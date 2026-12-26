@@ -2723,7 +2723,10 @@ USAGE:
     sunrise routines create <title>... --rule <RRULE> [--zone <IANA>]
                                  --rule "3 days after completion" repeats
                                  from when it was last done
-    sunrise routines edit|archive|unarchive|pause|resume|delete <id|title>
+    sunrise routines edit <id|title> [--starts <when>] [--ends <when>|-] ...
+                                 change its rule, start, end, zone, deadlines
+                                 or what its tasks are made of
+    sunrise routines archive|unarchive|pause|resume|delete <id|title>
     sunrise routines skip|unskip <id|title> [--at <occurrence>]
                                  skip the next occurrence, or a named one, or
                                  give one back
@@ -3384,7 +3387,7 @@ no_match = "no routine matches \"{text}\""
 ambiguous = "\"{text}\" matches more than one routine; use more of its title or its id"
 unknown_verb = "unknown routines verb `{verb}`; use create, edit, archive, unarchive, pause, resume, delete, skip or unskip"
 create_usage = "usage: routines create <title>... --rule <RRULE> [--stream <s>] [--zone <IANA>] [--starts <when>] [--catchup skip|merge|queue] [--priority <1-5>] [--target <days>[@HH:MM]] [--due <days>[@HH:MM]]"
-edit_usage = "usage: routines edit <id|title>... [--title <t>] [--rule <RRULE>] [--zone <IANA>] [--floating] [--stream <s>] [--priority <1-5>|-] [--catchup <policy>] [--target <days>[@HH:MM]|-] [--due <days>[@HH:MM]|-] [--scope this|all --at <occurrence>]"
+edit_usage = "usage: routines edit <id|title>... [--title <t>] [--rule <RRULE>] [--zone <IANA>] [--floating] [--starts <when>] [--ends <when>|-] [--stream <s>] [--priority <1-5>|-] [--catchup <policy>] [--target <days>[@HH:MM]|-] [--due <days>[@HH:MM]|-] [--scope this|all --at <occurrence>]"
 # {scope} is what the user typed.
 bad_scope = "unknown edit scope `{scope}`; use this or all"
 scope_needs_at = "an edit of this occurrence names it with --at <occurrence>"

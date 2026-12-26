@@ -409,6 +409,60 @@ fn a_routine_can_repeat_after_completion_with_a_deadline() {
     .success());
 }
 
+/// `routines edit` moves a routine's start and sets and clears its end. A day
+/// alone keeps the time of day, and an end before the start is refused.
+#[test]
+fn a_routines_start_and_end_are_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let row = || -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&ok(v, &["routines", "--json"])).unwrap()[0]
+            .clone()
+    };
+    let edit = |flags: &[&str]| run_in(v, &[&["routines", "edit", "Swim"], flags].concat());
+    #[rustfmt::skip]
+    ok(v, &[
+        "routines", "create", "Swim", "--rule", "FREQ=DAILY", "--starts", "2031-03-04 07:30",
+    ]);
+    assert_eq!(row()["starts_at"]["value"], "2031-03-04T07:30:00");
+    assert!(row()["ends_at"].is_null());
+
+    assert!(edit(&["--ends", "2031-04-01"]).status.success());
+    assert_eq!(row()["ends_at"]["value"], "2031-04-01");
+    assert!(edit(&["--starts", "2031-03-20"]).status.success());
+    assert_eq!(row()["starts_at"]["value"], "2031-03-20T07:30:00");
+    assert_eq!(row()["starts_at"]["kind"], "floating");
+    assert!(edit(&["--starts", "2031-03-21 08:15"]).status.success());
+    assert_eq!(row()["starts_at"]["value"], "2031-03-21T08:15:00");
+
+    // Refused, and nothing changed.
+    for flags in [
+        &["--ends", "2031-03-01"][..],
+        &["--starts", "2031-05-01"],
+        &["--ends", "someday"],
+        &["--starts", "-"],
+    ] {
+        assert!(!edit(flags).status.success(), "{flags:?}");
+    }
+    assert_eq!(row()["ends_at"]["value"], "2031-04-01");
+    // Both at once, and pinned to a zone.
+    let zoned = [
+        "--starts",
+        "2031-05-01",
+        "--ends",
+        "2031-06-01",
+        "--zone",
+        "Asia/Tokyo",
+    ];
+    assert!(edit(&zoned).status.success());
+    assert_eq!(row()["starts_at"]["value"], "2031-05-01T08:15:00");
+
+    assert!(edit(&["--ends", "-"]).status.success());
+    assert!(row()["ends_at"].is_null());
+    ok(v, &["undo"]);
+    assert_eq!(row()["ends_at"]["value"], "2031-06-01");
+}
+
 /// A typed rule this build cannot expand would be saved as a routine that
 /// never fires, so create and edit refuse it, naming the `BYSETPOS` spelling
 /// of an ordinal `BYDAY`, and nothing is written.
@@ -954,7 +1008,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["routines"],
         "/0",
-        "{id, title, rule, next_ms, next_key, skipped, target, due, paused, streak}",
+        "{id, title, rule, starts_at, ends_at, next_ms, next_key, skipped, target, due, paused, streak}",
         PLAIN,
     ),
     (&["shift", "status"], "", "{shift, away}", PLAIN),

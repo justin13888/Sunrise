@@ -9,11 +9,13 @@ use ciborium::value::Value;
 use sunrise_domain::rrule::CompletionUnit;
 use sunrise_domain::{CivilOffset, OccurrenceKey, RoutineScope};
 
-const HOUR_MS: i64 = 3_600_000;
+pub(super) const HOUR_MS: i64 = 3_600_000;
 
 /// Two devices holding one daily routine, an hour from now in UTC, and its
 /// first occurrences.
-fn daily_pair(edit: impl FnOnce(&mut RoutineDraft)) -> (Pair, EntityRef, Vec<EntityRef>) {
+pub(super) fn daily_pair(
+    edit: impl FnOnce(&mut RoutineDraft),
+) -> (Pair, EntityRef, Vec<EntityRef>) {
     let mut p = synced_pair(ROOT, true);
     at(&p, NOW);
     let mut d = routine_draft(
@@ -38,19 +40,19 @@ fn daily_pair(edit: impl FnOnce(&mut RoutineDraft)) -> (Pair, EntityRef, Vec<Ent
     (p, rid, ids)
 }
 
-fn at(p: &Pair, now: i64) {
+pub(super) fn at(p: &Pair, now: i64) {
     set_clock(&p.ca, now.cast_unsigned());
     set_clock(&p.cb, now.cast_unsigned());
 }
 
-fn generate(e: &Engine, db: &mut Db) {
+pub(super) fn generate(e: &Engine, db: &mut Db) {
     let now_ms = e.clock.now_ms();
     e.apply(db, Command::MaterializeRoutines { now_ms })
         .unwrap();
 }
 
 /// Sync, generate on both and sync again: what two connected devices do.
-fn settle(p: &mut Pair) {
+pub(super) fn settle(p: &mut Pair) {
     for _ in 0..2 {
         sync(p);
         generate(&p.ea, &mut p.dba);
@@ -62,7 +64,7 @@ fn settle(p: &mut Pair) {
 /// The two devices hold the same live tasks, each what a rebuild folds, and
 /// generating again writes nothing.
 #[track_caller]
-fn assert_settled(p: &mut Pair) {
+pub(super) fn assert_settled(p: &mut Pair) {
     for (e, db) in [(&p.ea, &mut p.dba), (&p.eb, &mut p.dbb)] {
         let ops = op_count(db);
         generate(e, db);
@@ -72,27 +74,27 @@ fn assert_settled(p: &mut Pair) {
     assert_eq!(live_task_ids(&p.dba), live_task_ids(&p.dbb));
 }
 
-fn edit(e: &Engine, db: &mut Db, id: EntityRef, patch: RoutinePatch) {
+pub(super) fn edit(e: &Engine, db: &mut Db, id: EntityRef, patch: RoutinePatch) {
     let scope = RoutineScope::All;
     e.apply(db, Command::UpdateRoutine { id, scope, patch })
         .unwrap();
 }
 
-fn rule(r: &str) -> RoutinePatch {
+pub(super) fn rule(r: &str) -> RoutinePatch {
     RoutinePatch {
         rrule: Some(RRule::parse(r).unwrap()),
         ..Default::default()
     }
 }
 
-fn after_completion(n: u32) -> RoutinePatch {
+pub(super) fn after_completion(n: u32) -> RoutinePatch {
     RoutinePatch {
         rrule: Some(RRule::after_completion(n, CompletionUnit::Day)),
         ..Default::default()
     }
 }
 
-fn archived(on: bool) -> RoutinePatch {
+pub(super) fn archived(on: bool) -> RoutinePatch {
     RoutinePatch {
         archived: Some(on),
         ..Default::default()
@@ -106,7 +108,7 @@ fn paused(on: bool) -> RoutinePatch {
     }
 }
 
-fn live(e: &Engine, db: &Db, id: EntityRef) -> bool {
+pub(super) fn live(e: &Engine, db: &Db, id: EntityRef) -> bool {
     !task_of(e, db, id).deleted
 }
 
@@ -124,7 +126,13 @@ fn due(t: &Task) -> jiff::Timestamp {
 }
 
 /// The key of the daily occurrence `id` near day `day`.
-fn key_of(e: &Engine, db: &Db, rid: EntityRef, id: EntityRef, day: i64) -> OccurrenceKey {
+pub(super) fn key_of(
+    e: &Engine,
+    db: &Db,
+    rid: EntityRef,
+    id: EntityRef,
+    day: i64,
+) -> OccurrenceKey {
     routine_of(e, db, rid)
         .occurrence_key_of(&id, ms_to_ts(NOW + day * DAY_MS))
         .unwrap()
@@ -141,7 +149,7 @@ const TOUCHES: [&str; 7] = [
     "dependency",
 ];
 
-fn touch(e: &Engine, db: &mut Db, how: &str, id: EntityRef) {
+pub(super) fn touch(e: &Engine, db: &mut Db, how: &str, id: EntityRef) {
     let update = |id, patch| Command::UpdateTask { id, patch };
     let command = match how {
         "retitle" => update(
@@ -261,7 +269,7 @@ fn what_a_person_deleted_stays_deleted() {
 }
 
 /// Another device that trusts both and holds nothing.
-fn third(p: &Pair) -> (Engine, Db) {
+pub(super) fn third(p: &Pair) -> (Engine, Db) {
     let c = engine_seeded(ROOT, [3u8; 32], p.ca.clone());
     let mut dbc = db_root(ROOT);
     trust(&c, &mut dbc, &p.ea);
@@ -736,4 +744,54 @@ fn a_change_of_kind_leaves_one_open_occurrence_for_the_day() {
             }
         }
     }
+}
+
+/// One device ends a routine while another moves its start past that. The
+/// two together refuse nothing but another end or start as wrong: the routine
+/// can be paused, archived, renamed and re-ruled, and its end set right.
+#[test]
+fn a_routine_merged_to_an_end_before_its_start_can_still_be_edited() {
+    let (mut p, rid, _) = daily_pair(|_| {});
+    let day = |n: i64| {
+        let at = ms_to_ts(NOW + HOUR_MS + n * DAY_MS).to_zoned(jiff::tz::TimeZone::UTC);
+        at.datetime()
+    };
+    let end = RoutinePatch {
+        ends_at: Some(Some(SunriseTime::all_day(day(5).date()))),
+        ..Default::default()
+    };
+    edit(&p.ea, &mut p.dba, rid, end);
+    let start = RoutinePatch {
+        starts_at: Some(SunriseTime::floating(day(9))),
+        ..Default::default()
+    };
+    edit(&p.eb, &mut p.dbb, rid, start);
+    settle(&mut p);
+    let mut template = routine_of(&p.ea, &p.dba, rid).routine.template;
+    template.title = "Feed plants".into();
+    let renamed = RoutinePatch {
+        template: Some(template),
+        ..Default::default()
+    };
+    for patch in [
+        paused(true),
+        paused(false),
+        archived(true),
+        archived(false),
+        renamed,
+        rule("FREQ=DAILY;INTERVAL=2"),
+    ] {
+        edit(&p.ea, &mut p.dba, rid, patch);
+        settle(&mut p);
+        assert!(open(&p.eb, &p.dbb, rid).is_empty());
+    }
+    let no_end = RoutinePatch {
+        ends_at: Some(None),
+        ..Default::default()
+    };
+    edit(&p.eb, &mut p.dbb, rid, no_end);
+    settle(&mut p);
+    let ahead = open(&p.ea, &p.dba, rid);
+    assert!(!ahead.is_empty() && ahead.iter().all(|t| t.title == "Feed plants"));
+    assert_settled(&mut p);
 }

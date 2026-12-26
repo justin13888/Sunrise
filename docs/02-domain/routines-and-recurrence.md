@@ -562,6 +562,11 @@ code is `crates/sunrise-core/src/engine/routine/completion.rs`.
 | `skipped_keys`, `streak_keys` | add/remove OR-sets |
 | streak, lapsed, catch-up title | derived; not stored |
 
+Each register merges on its own, so two devices can together leave `ends_at` before
+the anchor. Such a routine has no occurrences, and an edit is checked only for the
+times it writes (`crates/sunrise-domain/src/routine_gen/edit.rs#apply_to`): it can
+still be paused, archived or renamed, and a new end or start sets it right.
+
 ## Status in the tree
 
 The shape above is the design of record. A legacy vault merges a Routine as one

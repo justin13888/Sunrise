@@ -219,11 +219,13 @@ pub fn context(c: &ContextRow) -> Value {
 
 /// A row of `sunrise routines`.
 #[must_use]
-pub fn routine(r: &RoutineView) -> Value {
+pub fn routine(r: &RoutineView, reader: &TimeZone) -> Value {
     json!({
         "id": r.id.to_str(),
         "title": r.template.title,
         "rule": sunrise_domain::rrule_summary(&r.rrule),
+        "starts_at": time(&r.starts_at, reader),
+        "ends_at": r.ends_at.as_ref().map(|e| time(e, reader)),
         "next_ms": r.next.as_ref().map(|n| n.at.as_millisecond()),
         "next_key": r.next.as_ref().map(|n| n.key.as_str()),
         "skipped": r.skipped.iter().map(|o| json!({

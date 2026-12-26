@@ -10,7 +10,8 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sunrise_domain::routine::{Routine, RoutineCatchupPolicy, TaskTemplate};
 use sunrise_domain::{
-    occurrence_task_id, parse_occurrence_key, OccurrenceKey, RRule, SunriseTime, Unknowns,
+    occurrence_task_id, parse_occurrence_key, CivilOffset, OccurrenceKey, RRule, RoutinePatch,
+    SunriseTime, Unknowns, ValidationError,
 };
 use sunrise_id::{EntityKind, EntityRef};
 
@@ -332,4 +333,59 @@ fn a_daily_routine_across_the_apia_date_line_loses_no_key() {
     assert!(k.contains(&"2011-12-30T09:00"), "{k:?}");
     let missing = occ.iter().find(|o| o.key == "2011-12-30T09:00").unwrap();
     assert_eq!(missing.at.to_zoned(apia).date(), date(2011, 12, 31));
+}
+
+/// Each time is a register of its own, so a merge can leave an end before the
+/// start, and a deadline before its occurrence. Only an edit that writes one
+/// of them is held to it: everything else about the routine can still be
+/// changed, and so can the time that is wrong.
+#[test]
+fn an_edit_answers_only_for_the_times_it_writes() {
+    let mut merged = routine(
+        SunriseTime::floating(civil(2026, 5, 1, 9, 0)),
+        "UTC",
+        "FREQ=DAILY",
+    );
+    merged.ends_at = Some(SunriseTime::all_day(date(2026, 4, 1)));
+    merged.template.hard_due_offset = CivilOffset::parse("0@08:00");
+    let try_edit = |edit: &dyn Fn(&mut RoutinePatch, &Routine)| {
+        let mut patch = RoutinePatch::default();
+        edit(&mut patch, &merged);
+        let mut r = merged.clone();
+        patch.apply_to(&mut r, Timestamp::UNIX_EPOCH).map(|_| r)
+    };
+    let template = |p: &mut RoutinePatch, r: &Routine, f: &dyn Fn(&mut TaskTemplate)| {
+        let mut t = r.template.clone();
+        f(&mut t);
+        p.template = Some(t);
+    };
+    assert!(try_edit(&|p, _| p.paused = Some(true)).unwrap().paused);
+    assert!(try_edit(&|p, _| p.archived = Some(true)).unwrap().archived);
+    try_edit(&|p, _| p.rrule = Some(RRule::parse("FREQ=WEEKLY").unwrap())).unwrap();
+    let renamed = try_edit(&|p, r| template(p, r, &|t| t.title = "Swim".into())).unwrap();
+    assert_eq!(renamed.template.title, "Swim");
+    try_edit(&|p, _| p.ends_at = Some(None)).unwrap();
+    try_edit(&|p, _| p.ends_at = Some(Some(SunriseTime::all_day(date(2026, 6, 1))))).unwrap();
+    try_edit(&|p, r| template(p, r, &|t| t.hard_due_offset = None)).unwrap();
+
+    let refused = |edit: &dyn Fn(&mut RoutinePatch, &Routine)| {
+        let Err(ValidationError::Field { field, .. }) = try_edit(edit) else {
+            panic!("accepted")
+        };
+        field
+    };
+    let end = |p: &mut RoutinePatch, _: &Routine| {
+        p.ends_at = Some(Some(SunriseTime::all_day(date(2026, 4, 2))));
+    };
+    assert_eq!(refused(&end), "routine.ends_at");
+    let start = |p: &mut RoutinePatch, _: &Routine| {
+        p.starts_at = Some(SunriseTime::floating(civil(2026, 4, 2, 9, 0)));
+    };
+    assert_eq!(refused(&start), "routine.ends_at");
+    let zone = |p: &mut RoutinePatch, _: &Routine| p.timezone = Some("Asia/Tokyo".into());
+    assert_eq!(refused(&zone), "routine.ends_at");
+    let due = |p: &mut RoutinePatch, r: &Routine| {
+        template(p, r, &|t| t.hard_due_offset = CivilOffset::parse("0@07:00"));
+    };
+    assert_eq!(refused(&due), "routine.template.hard_due_offset");
 }
