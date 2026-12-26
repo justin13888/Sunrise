@@ -281,14 +281,22 @@ final class ReminderScheduler {
     ///
     /// The core runs it once and only while that firing stands, so a button
     /// on one long since answered, here or on another device, does nothing. A
-    /// task's snooze moves the task, as its row's does.
+    /// task's snooze moves the task, as its row's does, and a skip is the
+    /// Routines screen's, undo included.
     func press(_ press: NotificationPress) async {
         do {
             let outcome = try await bridge.pressNotification(press)
             errorMessage = nil
-            if case let .snoozeTask(task, span) = outcome {
+            switch outcome {
+            case let .snoozeTask(task, span):
                 await perform(.snooze(span), on: task)
                 return
+            case let .skipOccurrence(routine, key, title, at):
+                _ = try await bridge.submitUndoable(
+                    .skipRoutineOccurrence(id: routine, occurrenceKey: key),
+                    label: L10n.Routines.undoSkip(occurrence: RoutineModel.moment(at), title: title)
+                )
+            case .done, .stale: break
             }
         } catch {
             errorMessage = error.localizedDescription

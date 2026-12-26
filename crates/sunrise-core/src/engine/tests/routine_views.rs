@@ -3,6 +3,7 @@
 //! taken back, a deadline is an offset in civil time and is never lapsed, and
 //! an occurrence generated before a context shift is shown under it.
 
+use super::routine_merge::rule;
 use super::*;
 use sunrise_domain::{
     CivilOffset, OccurrenceKey, RoutineScope, RoutineView, ShiftDraft, ShiftPolicy,
@@ -313,4 +314,82 @@ fn a_shift_does_not_hide_an_edited_occurrence() {
     .unwrap();
     trip(&mut d, None);
     assert!(d.stream().iter().any(|t| t.id == id));
+}
+
+/// The tasks of `d`'s routine that a plan made at `now_ms` reminds of in the
+/// three days after it, and the ones with a deadline to be reminded of.
+fn reminded(d: &Daily, now_ms: u64) -> (Vec<EntityRef>, Vec<EntityRef>) {
+    let now = now_ms.cast_signed();
+    let due = reminders(
+        &d.e,
+        &d.db,
+        now,
+        now + 3 * DAY_MS,
+        &ReminderSettings::default(),
+    );
+    let deadlines = d.e.deadline_candidates(&d.db).unwrap();
+    (
+        due.into_iter().map(|i| i.entity).collect(),
+        deadlines.into_iter().map(|c| c.task).collect(),
+    )
+}
+
+/// A reminder follows its occurrence: gone with a skip, back with an un-skip,
+/// and replaced by the new rule's when the routine changes.
+#[test]
+fn reminders_follow_a_skip_an_unskip_and_a_new_rule() {
+    let mut d = daily(RoutineCatchupPolicy::Skip, |d| {
+        d.template.hard_due_offset = CivilOffset::parse("1");
+    });
+    let now = NOW.cast_unsigned();
+    let key = d.next();
+    let id = d.task(&key).id;
+    let before = reminded(&d, now);
+    assert_eq!(before.0.len(), 3);
+    assert_eq!(before.0[0], id);
+    assert!(before.1.contains(&id));
+
+    d.skip(&key).unwrap();
+    let (due, deadlines) = reminded(&d, now);
+    assert_eq!(due, before.0[1..]);
+    assert!(!deadlines.contains(&id));
+    d.unskip(&key).unwrap();
+    assert_eq!(reminded(&d, now), before);
+
+    let rid = d.rid;
+    d.try_apply(Command::UpdateRoutine {
+        id: rid,
+        scope: RoutineScope::All,
+        patch: rule("FREQ=DAILY;INTERVAL=2"),
+    })
+    .unwrap();
+    let (due, deadlines) = reminded(&d, now);
+    assert_eq!(due, [before.0[0], before.0[2]]);
+    assert!(!deadlines.contains(&before.0[1]));
+}
+
+/// A missed occurrence with a hard deadline is late, not lapsed: its plan does
+/// not ring again, and its deadline still does. One a context shift holds back
+/// has neither.
+#[test]
+fn a_late_occurrence_keeps_its_deadline_reminder_and_a_held_one_has_none() {
+    let d = daily(RoutineCatchupPolicy::Skip, |d| {
+        d.template.hard_due_offset = CivilOffset::parse("2");
+    });
+    let id = d.task(&d.next()).id;
+    let now = d.at_day(1);
+    let (due, deadlines) = reminded(&d, now);
+    assert!(!due.contains(&id), "its time is past");
+    assert!(deadlines.contains(&id), "it is late, with a day to go");
+
+    let mut d = daily(RoutineCatchupPolicy::Skip, |d| {
+        d.template.hard_due_offset = CivilOffset::parse("2");
+    });
+    let id = d.task(&d.next()).id;
+    let shift = trip(&mut d, None);
+    let (due, deadlines) = reminded(&d, NOW.cast_unsigned());
+    assert!(!due.contains(&id) && !deadlines.contains(&id));
+    d.try_apply(Command::DeleteShift(shift)).unwrap();
+    let (due, deadlines) = reminded(&d, NOW.cast_unsigned());
+    assert!(due.contains(&id) && deadlines.contains(&id));
 }

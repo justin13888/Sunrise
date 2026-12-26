@@ -89,7 +89,7 @@ kind missing from one shipping client and present on its counterpart is a defect
 |---|---|---|---|---|---|---|---|
 | 1 | Task reminder | **built** (actions: Mark Done, Snooze 1 h, Snooze until tomorrow) | **built** | not delivered | no client | no client | no client |
 | 2 | Deadline | **built** (Mark Done; Defer… opens the task; Snooze 1 h posts it again) | **built** (same) | not delivered | no client | no client | no client |
-| 3 | Routine due | **built** (Mark Done, Skip, Snooze 1 h; Skip drops the occurrence, unless it was already started) | **built** (same) | not delivered | no client | no client | no client |
+| 3 | Routine due | **built** (Mark Done, Skip, Snooze 1 h; Skip is the Routines screen's skip, undo included; an occurrence somebody already worked on stays) | **built** (same) | not delivered | no client | no client | no client |
 | 4 | Block start | **built** (Start Focus starts a session on the block's first open task and opens Focus; Snooze 5 min) | **built** (same) | not delivered | no client | no client | no client |
 | 5 | Morning brief | **built** (Plan My Day opens the morning summary; Open Triage when the nudge is folded in) | **built** (same) | not delivered | no client | no client | no client |
 | 6 | Triage nudge | **built** (Open Triage opens the triage queue, a sheet over the window with the queue's four actions) | **built** (same) | not delivered | no client | no client | no client |
@@ -118,6 +118,11 @@ What exists today, read from the tree:
   routine occurrences and blocks with their lead times, open hard deadlines,
   security events from after this device joined, changes the owners of shared
   streams made, the oldest op the relay has not acknowledged, and the snoozes.
+- **A routine occurrence is reminded of as Today shows it.** A skip, a rule
+  change or a context shift that takes it out of view takes its reminders too,
+  and an un-skip brings them back. One that is late against a hard deadline
+  ([`routines-and-recurrence.md`](../02-domain/routines-and-recurrence.md#deadlines))
+  keeps its deadline reminder; its own time has passed and does not ring again.
 - **One call plans every kind.** `schedule`
   (`crates/sunrise-client-core/src/reminders/schedule.rs#schedule`) takes what
   the client knows and the vault does not — whether the OS allows it, the Focus

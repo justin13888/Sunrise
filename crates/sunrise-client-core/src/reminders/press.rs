@@ -12,8 +12,8 @@
 use jiff::{SignedDuration, Timestamp};
 use sunrise_core::{Command, Core, CoreError, FocusStartDraft, Query, QueryResult};
 use sunrise_domain::{
-    FocusKind, NotificationAction as Action, NotificationKind, PrefTarget, PrefValue,
-    SessionLength, SnoozeKey, SnoozeSpan, TaskState,
+    FocusKind, NotificationAction as Action, NotificationKind, OccurrenceKey, PrefTarget,
+    PrefValue, SessionLength, SnoozeKey, SnoozeSpan, TaskState,
 };
 use sunrise_id::EntityRef;
 
@@ -44,15 +44,26 @@ pub struct Press {
 }
 
 /// What a press did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PressOutcome {
     /// What the button says, or as much of it as there was to do.
     Done,
     /// Nothing: the notification no longer stands.
     Stale,
-    /// The caller moves the task's plan by this span itself, as its lists do,
-    /// so that it can be undone like one.
+    /// The caller moves the task's plan by this span itself, as its lists do.
     SnoozeTask(EntityRef, SnoozeSpan),
+    /// The caller skips this occurrence itself, as its routines screen does,
+    /// through the history that can undo it.
+    SkipOccurrence {
+        /// The routine.
+        routine: EntityRef,
+        /// The occurrence's key.
+        key: OccurrenceKey,
+        /// The routine's title, for the undo label.
+        title: String,
+        /// When the occurrence was due, for the undo label.
+        at: Timestamp,
+    },
 }
 
 /// Run `press` against the vault. A button that only opens something is the
@@ -177,8 +188,9 @@ async fn task(core: &Core, id: EntityRef) -> Result<Option<sunrise_domain::Task>
     }
 }
 
-/// Skip the occurrence the routine reminder is about. The core drops its task
-/// only where nobody has touched it, so one already started stays.
+/// The occurrence the routine reminder is about, for the caller to skip. The
+/// core takes its task back only where nobody has worked on it, so one already
+/// started stays.
 async fn skip(core: &Core, c: &Candidate) -> Result<PressOutcome, CoreError> {
     let Some(t) = (match c.entity {
         Some(id) => task(core, id).await?,
@@ -195,9 +207,12 @@ async fn skip(core: &Core, c: &Candidate) -> Result<PressOutcome, CoreError> {
     let Some(occurrence_key) = routine.occurrence_key_of(&t.id, near) else {
         return Ok(PressOutcome::Stale);
     };
-    core.submit(Command::SkipRoutineOccurrence { id, occurrence_key })
-        .await?;
-    Ok(PressOutcome::Done)
+    Ok(PressOutcome::SkipOccurrence {
+        routine: id,
+        key: occurrence_key,
+        title: routine.template.title.clone(),
+        at: near,
+    })
 }
 
 /// The tasks bound to the occurrence of the block `c` is about.

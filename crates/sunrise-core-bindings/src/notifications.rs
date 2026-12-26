@@ -368,12 +368,24 @@ pub enum NotificationPressOutcome {
     Done,
     /// The notification no longer stands: do nothing.
     Stale,
-    /// Snooze this task as the lists do, so that it can be undone.
+    /// Snooze this task as the lists do.
     SnoozeTask {
         /// The task.
         task: EntityRef,
         /// How far.
         span: SnoozeSpan,
+    },
+    /// Skip this occurrence with `SkipRoutineOccurrence`, as the routines
+    /// screen does, so that it can be undone.
+    SkipOccurrence {
+        /// The routine.
+        routine: EntityRef,
+        /// The occurrence's key.
+        occurrence_key: String,
+        /// The routine's title, for the undo label.
+        title: String,
+        /// When the occurrence was due, for the undo label.
+        at: jiff::Timestamp,
     },
 }
 
@@ -448,6 +460,17 @@ impl SunriseCore {
             plan::PressOutcome::SnoozeTask(task, span) => {
                 NotificationPressOutcome::SnoozeTask { task, span }
             }
+            plan::PressOutcome::SkipOccurrence {
+                routine,
+                key,
+                title,
+                at,
+            } => NotificationPressOutcome::SkipOccurrence {
+                routine,
+                occurrence_key: key.as_str().to_owned(),
+                title,
+                at,
+            },
         })
     }
 

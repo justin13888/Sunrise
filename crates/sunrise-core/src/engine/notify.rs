@@ -199,22 +199,24 @@ impl Engine {
     }
 
     /// Every open, live, unarchived task with a hard deadline, by id: what
-    /// the deadline reminders (#2) are planned from.
-    #[allow(
-        clippy::unused_self,
-        reason = "`Core` reads it through the engine it holds (`core/notify.rs`); the receiver \
-                  keeps that call shape"
-    )]
+    /// the deadline reminders (#2) are planned from. A routine occurrence is
+    /// read as Today shows it: a missed one with a deadline is late and still
+    /// has its reminder, and one a context shift holds back has none.
     pub(crate) fn deadline_candidates(
         &self,
         db: &Db,
     ) -> Result<Vec<crate::alerts::DeadlineCandidate>, EngineError> {
-        Ok(read_live_tasks(db.conn())?
+        let mut open: Vec<_> = read_live_tasks(db.conn())?
             .into_iter()
             .filter(|t| {
                 !t.archived
+                    && t.hard_due_at.is_some()
                     && matches!(t.state.effective(), TaskState::Todo | TaskState::InProgress)
             })
+            .collect();
+        self.show_as_routines_do(db.conn(), &mut open, self.clock.now_ms())?;
+        Ok(open
+            .into_iter()
             .filter_map(|t| {
                 Some(crate::alerts::DeadlineCandidate {
                     hard_due_at: t.hard_due_at?,

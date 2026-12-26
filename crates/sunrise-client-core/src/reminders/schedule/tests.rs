@@ -376,7 +376,7 @@ async fn a_snooze_pressed_twice_moves_the_notification_once() {
 }
 
 /// A task reminder's snooze is a move of the task's plan, the client's to
-/// make so it can be undone; a time since changed makes it stale.
+/// make; a time since changed makes it stale.
 #[tokio::test]
 async fn a_task_reminders_snooze_is_handed_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -452,7 +452,8 @@ async fn a_sessions_buttons_extend_it_and_start_its_break() {
     core.shutdown().await;
 }
 
-/// `Skip` on a routine reminder drops that occurrence, and `Start Focus` on a
+/// `Skip` on a routine reminder hands back that occurrence, whose skip and its
+/// undo move the plan, and `Start Focus` on a
 /// block starts a session on its first open task, never a second one.
 #[tokio::test]
 async fn a_routine_is_skipped_and_a_blocks_task_is_focused_on() {
@@ -492,10 +493,31 @@ async fn a_routine_is_skipped_and_a_blocks_task_is_focused_on() {
     let first = due(plan(&core).await).unwrap();
     assert_eq!(first.fire_at_ms, at(NOW) + 60 * 60_000, "09:00 EDT");
     let skip = Action::Skip;
-    assert_eq!(pressed(&core, NOW, &first, skip).await, PressOutcome::Done);
+    let PressOutcome::SkipOccurrence {
+        routine,
+        key,
+        title,
+        at: was_due,
+    } = pressed(&core, NOW, &first, skip).await
+    else {
+        panic!("the occurrence is there to skip");
+    };
+    assert_eq!(title, "Stretch");
+    assert_eq!(was_due.as_millisecond(), first.fire_at_ms);
+    let history = crate::history::UndoHistory::new();
+    let command = Command::SkipRoutineOccurrence {
+        id: routine,
+        occurrence_key: key,
+    };
+    let (_, refused) = history.submit(&core, command, "skip".into()).await.unwrap();
+    assert_eq!(refused, None, "it can be undone");
     let next = due(plan(&core).await).unwrap();
     assert_eq!(next.fire_at_ms, first.fire_at_ms + 24 * 60 * 60_000);
     assert_eq!(pressed(&core, NOW, &first, skip).await, PressOutcome::Stale);
+    history.undo(&core).await.unwrap().unwrap();
+    assert_eq!(due(plan(&core).await).unwrap(), first, "it rings again");
+    history.redo(&core).await.unwrap().unwrap();
+    assert_eq!(due(plan(&core).await).unwrap(), next);
 
     let (_, task) = task_in(&core, "Work", 5 * 60).await;
     let starts = jiff::Timestamp::from_millisecond(at(NOW) + 15 * 60_000).unwrap();

@@ -111,4 +111,51 @@ struct ReminderButtonTests {
         #expect(list.tasks.first?.deferredCount == 1)
         await vault.bridge.shutdown()
     }
+
+    /// Skip is the Routines screen's: the occurrence and its alert go, and one
+    /// undo brings both back.
+    @Test
+    func theSkipButtonTakesTheOccurrenceAndCanBeUndone() async throws {
+        let vault = try await TestVault()
+        let name = "sunrise-tests-\(UUID().uuidString)"
+        defer { discard(name) }
+        let scheduler = ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
+            center: FakeNotificationCenter()
+        )
+
+        let now = await vault.bridge.nowMs()
+        let routine = RoutineDraftIn(
+            template: Template(
+                title: "Stretch",
+                streamId: inboxStreamId(),
+                contexts: [],
+                energy: nil,
+                priority: nil,
+                estimatedDurationS: nil,
+                body: nil
+            ),
+            rrule: try #require(RecurrenceField(text: "every day").rule),
+            timezone: "UTC",
+            startsAt: Int64(now) + 600_000,
+            endsAt: nil,
+            schedulingConstraints: [],
+            catchupPolicy: .skip
+        )
+        _ = try await vault.bridge.submit(.createRoutine(draft: routine))
+        await scheduler.start()
+        let rings = try #require(scheduler.reminders.first { $0.kind == .routineDue })
+
+        await scheduler.press(NotificationPress(of: rings, .skip))
+        #expect(scheduler.errorMessage == nil)
+        #expect(!scheduler.reminders.contains { $0.identifier == rings.identifier })
+        let label = await vault.bridge.undoState().undoLabel
+        #expect(label?.contains("Stretch") == true)
+
+        _ = try await vault.bridge.undo()
+        await scheduler.reconcile()
+        #expect(scheduler.reminders.contains { $0.identifier == rings.identifier })
+        await vault.bridge.shutdown()
+    }
 }
