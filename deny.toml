@@ -9,11 +9,18 @@ no-default-features = false
 version = 2
 # `unmaintained` is left at cargo-deny's default, "workspace": a crate that is
 # only unmaintained is reported when a workspace crate depends on it directly,
-# and passes silently when it is only a transitive dependency. The present case
-# is `basic-toml` (RUSTSEC-2026-0374) in `tools/uniffi-bindgen/Cargo.lock`,
-# reached through `askama`, with no fixed release. It has no entry below because
-# nothing reports it; `unmaintained = "all"` would. Vulnerabilities are reported
-# at any depth.
+# and passes silently when it is only a transitive dependency. Vulnerabilities
+# are reported at any depth. The unmaintained crates that pass this way at
+# present, neither with a fixed release:
+#
+# - `basic-toml` (RUSTSEC-2026-0374) in `tools/uniffi-bindgen/Cargo.lock`,
+#   reached through `askama`.
+# - `chrono` (RUSTSEC-2026-0543) in the root `Cargo.lock`, reached only through
+#   `oauth2` 5.0, which depends on it unconditionally for token expiry times.
+#
+# Neither has an entry below, because nothing reports them and cargo-deny warns
+# `advisory-not-detected` on an entry that matches nothing. `unmaintained =
+# "all"` would report both.
 ignore = [
     # The `im` / `bitmaps` / `sized-chunks` / `atomic-polyfill` suppressions that
     # used to live here reached us only through `loro`. `sunrise-crdt` and the
@@ -26,14 +33,6 @@ ignore = [
     #
     # RUSTSEC-2026-0459 (SQLite before 3.54.0) left when `rusqlite` 0.43 moved
     # the bundled SQLCipher onto SQLite 3.54.1 (#1161).
-
-    # `chrono` is declared unmaintained, with no release that clears it. It
-    # reaches the workspace only through `oauth2` 5.0, which depends on it
-    # unconditionally (`clock`, `serde`) for token expiry times; no workspace
-    # crate names it. The advisory reports no vulnerability, only that fixes
-    # will stop coming. Remove this entry once `oauth2` drops `chrono` or
-    # `sunrise-auth` moves off `oauth2` (#1192).
-    { id = "RUSTSEC-2026-0543", reason = "unmaintained, reached only through oauth2 5.0; see the comment above" },
 ]
 
 [bans]

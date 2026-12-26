@@ -762,7 +762,7 @@ jobs:
       # nothing released. Both read the root `deny.toml`, so every `ignore` entry
       # is in one place. An unmaintained crate that is only a transitive
       # dependency passes without one; `[advisories]` there says why, and names
-      # the present case. `!cancelled()` so one lockfile's advisory does not
+      # the present cases. `!cancelled()` so one lockfile's advisory does not
       # hide another's. `mise run rust-deny` runs the same three commands; keep
       # the two together.
       - name: Check fuzz/Cargo.lock for advisories
