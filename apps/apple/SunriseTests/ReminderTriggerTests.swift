@@ -12,7 +12,7 @@ struct ReminderTriggerTests {
     /// **An armed trigger names an instant, not a wall-clock time.**
     ///
     /// A `zoned` or `instant` reminder keeps its `fireAtMs` across a zone
-    /// change, so it keeps its identifier and is never re-armed. Its trigger
+    /// change, so it keeps its revision and is never re-armed. Its trigger
     /// has to resolve to the same instant in the new zone, or a 09:00 Toronto
     /// reminder fires at 09:00 London time after a flight.
     ///
@@ -26,10 +26,9 @@ struct ReminderTriggerTests {
         let seconds = (Date().timeIntervalSince1970 + 3 * 24 * 60 * 60).rounded(.down)
         let fireAtMs = Int64(seconds) * 1000
         let planned = PlannedNotification(
-            identifier: "\(ReminderPlan.identifierPrefix)task.zoned.\(fireAtMs)",
+            identifier: "sunrise.notify.task_reminder.zoned",
             title: "Board call",
-            body: "",
-            category: .task,
+            category: ReminderCategory(.taskReminder),
             fireAtMs: fireAtMs,
             entity: "zoned",
             link: .task("zoned", .open)

@@ -77,6 +77,9 @@ final class BackgroundHost {
             await reminders.reconcile()
             return
         }
+        // A vault the user locked holds nothing with the OS, and re-planning
+        // would put its titles back.
+        guard session?.mayOpenInBackground != false else { return }
         _ = try? await IntentVault.withVault { bridge in
             await Self.replanReminders(from: bridge)
         }
@@ -86,7 +89,7 @@ final class BackgroundHost {
         let preferences = NotificationPreferences()
         // Read from the vault before planning: unbound, they are the defaults.
         await preferences.bind(to: bridge)
-        let reminders = ReminderScheduler(bridge: bridge, preferences: preferences) { _ in }
+        let reminders = ReminderScheduler(bridge: bridge, preferences: preferences)
         await reminders.refreshAuthorization()
         await reminders.reconcile()
     }

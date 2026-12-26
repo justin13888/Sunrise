@@ -3,114 +3,10 @@ import Testing
 
 @testable import Sunrise
 
-/// A notification service that answers, and remembers what it was asked.
-///
-/// An actor, because the scheduler holds it as a `Sendable` collaborator and
-/// the real one is a process-wide singleton. It models the two behaviours that
-/// matter: `pending` grows when something is scheduled and shrinks when it is
-/// cancelled, so a second reconcile sees the first one's work — which is the
-/// whole thing under test.
-actor FakeNotificationCenter: NotificationCenterClient {
-    private var status: NotificationAuthorization
-    /// What the system will answer when asked.
-    private let answersRequestWith: NotificationAuthorization
-    private(set) var pending: [String] = []
-    private(set) var scheduled: [PlannedNotification] = []
-    private(set) var cancelled: [String] = []
-    private(set) var categoryRegistrations = 0
-    private(set) var requestCount = 0
-    private(set) var hasDelegate = false
-
-    init(
-        status: NotificationAuthorization = .authorized,
-        answersRequestWith: NotificationAuthorization? = nil
-    ) {
-        self.status = status
-        self.answersRequestWith = answersRequestWith ?? status
-    }
-
-    func authorization() async -> NotificationAuthorization { status }
-
-    func requestAuthorization() async -> NotificationAuthorization {
-        requestCount += 1
-        status = answersRequestWith
-        return status
-    }
-
-    /// What the time-sensitive setting reads as, and how often it was read.
-    private var timeSensitive: TimeSensitiveDelivery = .allowed
-    private(set) var timeSensitiveReads = 0
-
-    func setTimeSensitive(_ delivery: TimeSensitiveDelivery) { timeSensitive = delivery }
-
-    func timeSensitiveDelivery() async -> TimeSensitiveDelivery {
-        timeSensitiveReads += 1
-        return timeSensitive
-    }
-
-    func registerCategories() async { categoryRegistrations += 1 }
-
-    func install(delegate: ReminderResponder) async { hasDelegate = true }
-
-    /// The revision each pending request was scheduled with, as the real
-    /// service keeps it in the request's `userInfo`.
-    private var revisions: [String: String] = [:]
-
-    func pendingRequests() async -> [PendingReminder] {
-        pending.map { PendingReminder(identifier: $0, revision: revisions[$0]) }
-    }
-
-    /// Requests whose identifier starts with this are refused, as the real
-    /// service refuses one it cannot hold.
-    private var refusing: String?
-
-    func refuse(prefix: String?) { refusing = prefix }
-
-    struct Refused: Error {}
-
-    func schedule(_ notification: PlannedNotification) async throws {
-        if let refusing, notification.identifier.hasPrefix(refusing) { throw Refused() }
-        scheduled.append(notification)
-        revisions[notification.identifier] = notification.revision
-        if !pending.contains(notification.identifier) {
-            pending.append(notification.identifier)
-        }
-    }
-
-    func cancel(identifiers: [String]) async {
-        cancelled.append(contentsOf: identifiers)
-        pending.removeAll { identifiers.contains($0) }
-    }
-
-    /// What was handed over, pending and withdrawn among the reminders alone:
-    /// a fresh vault also has the two briefs planned, at the default 08:00
-    /// and 20:00, and the tests about reminders are not about those.
-    var reminders: [PlannedNotification] { scheduled.filter { Self.isReminder($0.identifier) } }
-    var pendingReminders: [String] { pending.filter(Self.isReminder) }
-    var cancelledReminders: [String] { cancelled.filter(Self.isReminder) }
-
-    private static func isReminder(_ identifier: String) -> Bool {
-        identifier.hasPrefix(ReminderPlan.identifierPrefix)
-    }
-
-    /// Hand a request to the fake as if another part of the app, or an
-    /// earlier run, had scheduled it.
-    func hold(_ identifier: String, revision: String? = nil) {
-        if !pending.contains(identifier) { pending.append(identifier) }
-        revisions[identifier] = revision
-    }
-}
-
-/// Somewhere for the routing closure to leave what it was handed.
-@MainActor
-final class LinkBox {
-    var value: DeepLink?
-}
-
 /// The scheduler, against a real vault and a fake notification service.
 ///
-/// The vault is real because the reminders come from `Query::ReminderIntents`
-/// and an FFI seam only fails at the boundary; the service is fake because the
+/// The vault is real because the plan is the core's and an FFI seam only fails
+/// at the boundary; the service is fake because the
 /// pending list belongs to the *machine*, and two tests sharing one would see
 /// each other's alerts — and asking it for authorization would put a real
 /// prompt on the developer's screen.
@@ -158,7 +54,7 @@ struct ReminderSchedulerTests {
             bridge: vault.bridge,
             preferences: NotificationPreferences(defaults: scratchDefaults(name)),
             center: center
-        ) { _ in }
+        )
 
         let now = await vault.bridge.nowMs()
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
@@ -166,12 +62,8 @@ struct ReminderSchedulerTests {
 
         await scheduler.start()
 
-        #expect(scheduler.scheduled.count == 1)
-        #expect(scheduler.scheduled.first?.title == "Call the dentist")
-        let hasDelegate = await center.hasDelegate
-        #expect(hasDelegate, "the buttons need somewhere to report to")
-        let registrations = await center.categoryRegistrations
-        #expect(registrations == 1)
+        #expect(scheduler.reminders.count == 1)
+        #expect(scheduler.reminders.first?.title == "Call the dentist")
         await vault.bridge.shutdown()
     }
 
@@ -190,7 +82,7 @@ struct ReminderSchedulerTests {
             bridge: vault.bridge,
             preferences: NotificationPreferences(defaults: scratchDefaults(name)),
             center: center
-        ) { _ in }
+        )
 
         let now = await vault.bridge.nowMs()
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
@@ -203,8 +95,9 @@ struct ReminderSchedulerTests {
         let cancelled = await center.cancelledReminders
         #expect(added == 1, "one alert, not ten")
         #expect(cancelled.isEmpty)
-        #expect(scheduler.lastPlan.isEmpty, "an unchanged schedule is not rewritten")
-        #expect(scheduler.lastPlan.kept.count == 1)
+        let changes = try #require(scheduler.lastChanges)
+        #expect((changes.add + changes.replace).isEmpty, "an unchanged schedule is not rewritten")
+        #expect(changes.cancel.isEmpty)
         await vault.bridge.shutdown()
     }
 
@@ -219,7 +112,7 @@ struct ReminderSchedulerTests {
             bridge: vault.bridge,
             preferences: NotificationPreferences(defaults: scratchDefaults(name)),
             center: center
-        ) { _ in }
+        )
 
         let now = await vault.bridge.nowMs()
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
@@ -229,7 +122,7 @@ struct ReminderSchedulerTests {
 
         let added = await center.reminders
         let asked = await center.requestCount
-        #expect(scheduler.scheduled.isEmpty)
+        #expect(scheduler.reminders.isEmpty)
         #expect(added.isEmpty)
         #expect(scheduler.errorMessage == nil, "a refusal is not a failure")
         #expect(asked == 0, "an answered question is not asked again")
@@ -250,7 +143,7 @@ struct ReminderSchedulerTests {
             bridge: vault.bridge,
             preferences: NotificationPreferences(defaults: scratchDefaults(name)),
             center: center
-        ) { _ in }
+        )
 
         await scheduler.start()
         await scheduler.reconcile()
@@ -270,7 +163,8 @@ struct ReminderSchedulerTests {
         let name = "sunrise-tests-\(UUID().uuidString)"
         defer { discard(name) }
         let preferences = NotificationPreferences(defaults: scratchDefaults(name))
-        preferences.isEnabled = false
+        await preferences.bind(to: vault.bridge)
+        preferences.isOn = false
         let center = FakeNotificationCenter(
             status: .notDetermined,
             answersRequestWith: .authorized
@@ -279,7 +173,7 @@ struct ReminderSchedulerTests {
             bridge: vault.bridge,
             preferences: preferences,
             center: center
-        ) { _ in }
+        )
 
         await scheduler.start()
 
@@ -288,54 +182,134 @@ struct ReminderSchedulerTests {
         await vault.bridge.shutdown()
     }
 
-    /// `docs/08-features/notifications.md` §Multi-device dedup. The core
-    /// returns an empty list before it reads a row — and the Mac that *was*
-    /// primary has to go quiet, not merely stop adding.
+    /// A task renamed after its reminder was scheduled is announced under its
+    /// new name: the request is replaced, not kept with the old title.
     @Test
-    func demotingTheDeviceWithdrawsWhatItAlreadyScheduled() async throws {
+    func aRenamedTaskIsAnnouncedByItsNewName() async throws {
         let vault = try await TestVault()
         let name = "sunrise-tests-\(UUID().uuidString)"
         defer { discard(name) }
-        let preferences = NotificationPreferences(defaults: scratchDefaults(name))
         let center = FakeNotificationCenter()
         let scheduler = ReminderScheduler(
             bridge: vault.bridge,
-            preferences: preferences,
+            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
             center: center
-        ) { _ in }
+        )
+        let now = await vault.bridge.nowMs()
+        let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
+        await list.create(scheduledTask("Call Bob", at: Int64(now) + 600_000))
+        await scheduler.start()
+        let task = try #require(list.tasks.first)
 
+        var renamed = TaskEdit()
+        renamed.title = "Call Alice"
+        _ = try await vault.bridge.submit(.updateTask(id: task.id, edit: renamed))
+        await scheduler.reconcile()
+
+        #expect(await center.reminders.map(\.title) == ["Call Bob", "Call Alice"])
+        #expect(await center.pendingReminders.count == 1)
+        await vault.bridge.shutdown()
+    }
+
+    /// A reminder on screen leaves it once its task is done, wherever that
+    /// was: the write is made behind the scheduler's back, as a sync's is.
+    @Test
+    func aReminderOnScreenGoesWhenItsTaskIsDoneElsewhere() async throws {
+        let vault = try await TestVault()
+        let name = "sunrise-tests-\(UUID().uuidString)"
+        defer { discard(name) }
+        let center = FakeNotificationCenter()
+        let scheduler = ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
+            center: center
+        )
+        let now = await vault.bridge.nowMs()
+        let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
+        await list.create(scheduledTask("Take the bins out", at: Int64(now) + 600_000))
+        await scheduler.start()
+        let rings = try #require(scheduler.reminders.first)
+        await center.fire(rings)
+        await scheduler.reconcile()
+        #expect(await center.delivered.map(\.identifier) == [rings.identifier], "still true: it stays")
+
+        _ = try await vault.bridge.submit(.completeTask(id: rings.entity))
+        await scheduler.reconcile()
+
+        #expect(await center.delivered.isEmpty)
+        await vault.bridge.shutdown()
+    }
+
+    /// Each device's own switch, and nothing else, is what quiets it: a vault
+    /// whose account once had a primary device reminds on this one too.
+    @Test
+    func aDeviceThatWasNotThePrimaryOneRemindsToo() async throws {
+        let vault = try await TestVault()
+        let name = "sunrise-tests-\(UUID().uuidString)"
+        defer { discard(name) }
+        let defaults = scratchDefaults(name)
+        defaults.set(false, forKey: "notify.isPrimaryDevice")
+        let preferences = NotificationPreferences(defaults: defaults)
+        await preferences.bind(to: vault.bridge)
+        let scheduler = ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: preferences,
+            center: FakeNotificationCenter()
+        )
         let now = await vault.bridge.nowMs()
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
         await list.create(scheduledTask("Standup", at: Int64(now) + 600_000))
 
         await scheduler.start()
-        let armed = scheduler.scheduled.map(\.identifier)
-        #expect(armed.count == 1)
 
-        preferences.isPrimaryDevice = false
-        await scheduler.reconcile()
-
-        let cancelled = await center.cancelledReminders
-        let pending = await center.pendingReminders
-        #expect(scheduler.scheduled.isEmpty)
-        #expect(cancelled == armed)
-        #expect(pending.isEmpty)
+        #expect(scheduler.reminders.map(\.title) == ["Standup"])
         await vault.bridge.shutdown()
     }
 
-    /// The master switch reaches the same end state from the other direction.
+    /// A vault that closes takes its notifications with it, on screen and to
+    /// come, and a pass still in flight puts none back.
+    @Test
+    func withdrawingTakesDownWhatIsHeldAndWhatIsOnScreen() async throws {
+        let vault = try await TestVault()
+        let name = "sunrise-tests-\(UUID().uuidString)"
+        defer { discard(name) }
+        let center = FakeNotificationCenter()
+        let scheduler = ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
+            center: center
+        )
+        let now = await vault.bridge.nowMs()
+        let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
+        await list.create(scheduledTask("Divorce lawyer", at: Int64(now) + 600_000))
+        await scheduler.start()
+        try await center.fire(#require(scheduler.reminders.first))
+        await center.hold("com.example.other")
+
+        async let late: Void = scheduler.reconcile()
+        await scheduler.withdraw().value
+        await late
+        await scheduler.reconcile()
+
+        #expect(await center.pending == ["com.example.other"])
+        #expect(await center.delivered.isEmpty)
+        await vault.bridge.shutdown()
+    }
+
+    /// This device's own switch.
     @Test
     func turningRemindersOffWithdrawsThemToo() async throws {
         let vault = try await TestVault()
         let name = "sunrise-tests-\(UUID().uuidString)"
         defer { discard(name) }
         let preferences = NotificationPreferences(defaults: scratchDefaults(name))
+        await preferences.bind(to: vault.bridge)
         let center = FakeNotificationCenter()
         let scheduler = ReminderScheduler(
             bridge: vault.bridge,
             preferences: preferences,
             center: center
-        ) { _ in }
+        )
 
         let now = await vault.bridge.nowMs()
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
@@ -345,101 +319,11 @@ struct ReminderSchedulerTests {
         let armed = await center.pendingReminders.count
         #expect(armed == 1)
 
-        preferences.isEnabled = false
+        preferences.isOn = false
         await scheduler.reconcile()
 
         let pending = await center.pendingReminders
         #expect(pending.isEmpty)
-        await vault.bridge.shutdown()
-    }
-
-    /// The "Mark Done" button, all the way to the vault — and the schedule
-    /// re-derived afterwards, so a completed task's alert does not still fire.
-    @Test
-    func theDoneButtonCompletesTheTaskAndWithdrawsItsAlert() async throws {
-        let vault = try await TestVault()
-        let name = "sunrise-tests-\(UUID().uuidString)"
-        defer { discard(name) }
-        let center = FakeNotificationCenter()
-        let scheduler = ReminderScheduler(
-            bridge: vault.bridge,
-            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
-            center: center
-        ) { _ in }
-
-        let now = await vault.bridge.nowMs()
-        let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
-        await list.create(scheduledTask("File the tax return", at: Int64(now) + 600_000))
-        await scheduler.start()
-        let task = try #require(list.tasks.first)
-
-        await scheduler.handle(.act(task.id, .complete))
-
-        await list.refresh()
-        let pending = await center.pendingReminders
-        #expect(list.tasks.first?.state == .done)
-        #expect(scheduler.scheduled.isEmpty)
-        #expect(pending.isEmpty)
-        await vault.bridge.shutdown()
-    }
-
-    /// "Snooze until tomorrow" is the domain's civil arithmetic, not a
-    /// millisecond addition here — the reason commit `6be6044` exists. The
-    /// assertion is deliberately loose about *where* it lands: the exact
-    /// instant is the seam's answer, and re-deriving it here would be
-    /// re-implementing the thing under test.
-    @Test
-    func snoozingMovesTheTaskADayOutAndWithdrawsTheOldAlert() async throws {
-        let vault = try await TestVault()
-        let name = "sunrise-tests-\(UUID().uuidString)"
-        defer { discard(name) }
-        let center = FakeNotificationCenter()
-        let scheduler = ReminderScheduler(
-            bridge: vault.bridge,
-            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
-            center: center
-        ) { _ in }
-
-        let now = await vault.bridge.nowMs()
-        let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
-        await list.create(scheduledTask("Ring the bank", at: Int64(now) + 600_000))
-        await scheduler.start()
-        let armed = try #require(scheduler.scheduled.first)
-        let task = try #require(list.tasks.first)
-
-        await scheduler.handle(.act(task.id, .snooze(.tomorrow)))
-
-        await list.refresh()
-        let moved = try #require(list.tasks.first?.scheduledAt)
-        let movedMs = timeValueMs(value: moved, tz: TimeZone.current.identifier)
-        let cancelled = await center.cancelledReminders
-        #expect(list.tasks.first?.deferredCount == 1)
-        #expect(
-            movedMs > Int64(now) + 20 * 60 * 60 * 1000,
-            "tomorrow is a date, not an hour later"
-        )
-        #expect(cancelled.contains(armed.identifier), "the alert it moved off is withdrawn")
-        await vault.bridge.shutdown()
-    }
-
-    /// A tapped body is routed, not executed.
-    @Test
-    func tappingTheBodyIsHandedToTheRouterAndNothingElse() async throws {
-        let vault = try await TestVault()
-        let name = "sunrise-tests-\(UUID().uuidString)"
-        defer { discard(name) }
-        let box = LinkBox()
-        let scheduler = ReminderScheduler(
-            bridge: vault.bridge,
-            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
-            center: FakeNotificationCenter()
-        ) { link in box.value = link }
-
-        await scheduler.handle(.open(.morningSummary))
-        #expect(box.value == .morningSummary)
-
-        await scheduler.handle(.dismissed)
-        #expect(box.value == .morningSummary, "a dismissal changes nothing")
         await vault.bridge.shutdown()
     }
 
@@ -462,10 +346,10 @@ struct ReminderSchedulerTests {
             bridge: vault.bridge,
             preferences: NotificationPreferences(defaults: scratchDefaults(name)),
             center: center
-        ) { _ in }
+        )
 
         await scheduler.start()
-        #expect(scheduler.scheduled.isEmpty, "nothing is scheduled yet")
+        #expect(scheduler.reminders.isEmpty, "nothing is scheduled yet")
 
         let following = Task { await scheduler.follow(debounce: .milliseconds(10)) }
         defer { following.cancel() }
@@ -483,11 +367,11 @@ struct ReminderSchedulerTests {
         await list.create(scheduledTask("Collect the parcel", at: Int64(now) + 600_000))
 
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while scheduler.scheduled.isEmpty, ContinuousClock.now < deadline {
+        while scheduler.reminders.isEmpty, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
         #expect(
-            scheduler.scheduled.first?.title == "Collect the parcel",
+            scheduler.reminders.first?.title == "Collect the parcel",
             "the scheduler is not following the change feed"
         )
         await vault.bridge.shutdown()

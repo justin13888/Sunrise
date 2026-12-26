@@ -151,11 +151,8 @@ actor CoreBridge {
         try await core.previewCapture(text: text, tz: timeZone)
     }
 
-    /// This device's notification preferences, as the reminder planner reads them.
-    func reminderPolicy() async throws -> ReminderPolicyItem { try await core.reminderPolicy() }
-
-    /// Make this device the account's primary reminder device.
-    func claimPrimaryReminderDevice() async throws { try await core.claimPrimaryReminderDevice() }
+    /// This device's notification preferences, as the planner reads them.
+    func notificationPolicy() async throws -> NotificationPolicyItem { try await core.notificationPolicy() }
 
     /// Move old `UserDefaults` values into this vault and `directory`. Idempotent.
     func migrateLegacyDefaults(_ old: [LegacyDefault], directory: URL) async throws -> LegacyMigrationReport {
@@ -174,38 +171,21 @@ actor CoreBridge {
 
     // MARK: - Notifications
 
-    /// One re-plan of every catalog kind the core plans: the reminders, the
-    /// deadline, the briefs and the triage nudge, and the alerts to post now
-    /// (`docs/08-features/notifications.md`). See ``ReminderScheduler``, the
-    /// one caller.
-    func scheduleNotifications(
-        nowMs: UInt64,
-        authorized: Bool,
-        focusScope: [EntityRef],
-        pending: [PendingReminder],
-        clock: ClockStyle,
-        ledgerJson: String?,
-        networkAvailable: Bool
-    ) async throws -> NotificationSchedule {
-        try await core.scheduleNotifications(
-            nowMs: nowMs,
-            authorized: authorized,
-            focusScope: focusScope,
-            pending: pending,
-            clock: clock,
-            ledgerJson: ledgerJson,
-            networkAvailable: networkAvailable
-        )
+    /// One re-plan of every kind of notification, and what to change on this
+    /// device to match it (`docs/08-features/notifications.md`). See
+    /// ``ReminderScheduler``, the one caller.
+    func scheduleNotifications(_ request: NotificationScheduleRequest) async throws -> NotificationSchedule {
+        try await core.scheduleNotifications(request: request)
     }
 
-    /// The wind-down this device should hold, and what to do with the one it
-    /// holds (`docs/08-features/notifications.md` #8).
-    func windDownPlan(
-        nowMs: UInt64,
-        authorized: Bool,
-        pending: [PendingReminder]
-    ) async throws -> WindDownPlan {
-        try await core.windDownPlan(nowMs: nowMs, authorized: authorized, pending: pending)
+    /// Run a notification's button, once, if that firing still stands.
+    func pressNotification(_ press: NotificationPress) async throws -> NotificationPressOutcome {
+        try await core.pressNotification(
+            nowMs: core.nowMs(),
+            identifier: press.identifier,
+            occurrence: press.occurrence,
+            action: press.action
+        )
     }
 
     // MARK: - Recovery

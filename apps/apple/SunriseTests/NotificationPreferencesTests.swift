@@ -21,17 +21,14 @@ struct NotificationPreferencesTests {
         UserDefaults.standard.removePersistentDomain(forName: name)
     }
 
-    /// A fresh install is usually somebody's only Mac, so it is the primary
-    /// one. The alternative ships an app whose reminders silently never fire.
     @Test
-    func aFreshInstallIsPrimaryAndFiresAtTheScheduledTime() {
+    func aFreshInstallRemindsAtTheScheduledTime() {
         let (preferences, name) = preferences()
         defer { discard(name) }
 
-        #expect(preferences.isEnabled)
-        #expect(preferences.settings.isPrimaryDevice)
-        #expect(preferences.settings.defaultLeadS == 0, "the spec's default lead time is 0")
-        #expect(preferences.settings.quietHours == nil, "no window means never quiet")
+        #expect(preferences.isOn)
+        #expect(preferences.policy.leadS == 0, "the spec's default lead time is 0")
+        #expect(preferences.policy.quietHours == nil, "no window means never quiet")
     }
 
     /// The seam carries civil times as ISO-8601 text, and a malformed one
@@ -46,7 +43,7 @@ struct NotificationPreferencesTests {
         preferences.quietStartMinutes = 22 * 60 + 30
         preferences.quietEndMinutes = 7 * 60
 
-        let window = preferences.settings.quietHours
+        let window = preferences.policy.quietHours
         #expect(window?.start == "22:30:00")
         #expect(window?.end == "07:00:00")
         #expect(window?.policy == .queue, "the spec's default policy is queue")
@@ -59,7 +56,7 @@ struct NotificationPreferencesTests {
 
         preferences.quietHoursEnabled = true
         preferences.quietPolicyIsDrop = true
-        #expect(preferences.settings.quietHours?.policy == .drop)
+        #expect(preferences.policy.quietHours?.policy == .drop)
     }
 
     /// The domain says a window whose start equals its end silences nothing.
@@ -72,7 +69,7 @@ struct NotificationPreferencesTests {
         preferences.quietHoursEnabled = true
         preferences.quietStartMinutes = 60
         preferences.quietEndMinutes = 60
-        #expect(preferences.settings.quietHours == nil)
+        #expect(preferences.policy.quietHours == nil)
     }
 
     @Test
@@ -81,7 +78,7 @@ struct NotificationPreferencesTests {
         defer { discard(name) }
 
         preferences.leadMinutes = 15
-        #expect(preferences.settings.defaultLeadS == 900)
+        #expect(preferences.policy.leadS == 900)
     }
 
     /// Every value the picker offers has to survive the trip.
@@ -106,9 +103,6 @@ struct NotificationPreferencesTests {
         defer { discard(name) }
 
         await first.bind(to: vault.bridge)
-        #expect(first.isPrimaryDevice)
-        let claimed = try await preferenceItems(in: vault.bridge)["notifications.primary_device"]
-        #expect(claimed != nil, "an unset register is claimed")
         first.isEnabled = false
         first.leadMinutes = 30
         first.quietHoursEnabled = true
@@ -125,7 +119,6 @@ struct NotificationPreferencesTests {
         #expect(second.quietStartMinutes == 22 * 60)
         #expect(second.quietEndMinutes == 7 * 60)
         #expect(second.quietPolicyIsDrop)
-        #expect(second.isPrimaryDevice)
 
         let items = try await preferenceItems(in: vault.bridge)
         #expect(items["notifications.task_reminder.lead_s"] == .uint(value: 1800))
@@ -185,91 +178,41 @@ struct NotificationPreferencesTests {
         await vault.bridge.shutdown()
     }
 
-    /// Turning "primary device" on claims the register for this device, and
-    /// turning it off writes nothing: the register is read back, which, while
-    /// it names this device, turns the switch on again (Decision 3).
+    /// A sign-out quiets this device until someone turns it back on, and a
+    /// relaunch does not: the switch reads off, and turning it on is all it
+    /// takes. What the user had chosen is untouched.
     @Test
-    func thePrimarySwitchClaimsTheRegisterAndOffReadsItBack() async throws {
+    func aSignOutQuietsTheDeviceUntilItIsTurnedBackOn() async throws {
         let vault = try await TestVault()
-        let (preferences, name) = preferences()
+        let (first, name) = preferences()
         defer { discard(name) }
+        await first.bind(to: vault.bridge)
 
-        await preferences.bind(to: vault.bridge)
-        let mine = try #require(try await primaryRegister(in: vault.bridge), "an unset register is claimed")
-        let other = try await claimForAnotherDevice(like: mine, in: vault.bridge)
-        await preferences.bind(to: vault.bridge)
-        #expect(!preferences.isPrimaryDevice, "another device holds the register")
+        first.isSilenced = true
+        #expect(!first.isOn)
+        #expect(first.isEnabled)
+        let relaunched = NotificationPreferences(defaults: try #require(UserDefaults(suiteName: name)))
+        await relaunched.bind(to: vault.bridge)
+        #expect(!relaunched.isOn)
 
-        preferences.isPrimaryDevice = true
-        await preferences.saved()
-        #expect(preferences.errorMessage == nil)
-        #expect(try await primaryRegister(in: vault.bridge) == mine, "turning it on claims the register")
-        #expect(mine != other)
-
-        preferences.isPrimaryDevice = false
-        await preferences.saved()
-        #expect(preferences.errorMessage == nil)
-        #expect(preferences.isPrimaryDevice, "the register still names this device")
-        #expect(try await primaryRegister(in: vault.bridge) == mine, "turning it off writes nothing")
+        relaunched.isOn = true
+        #expect(relaunched.isOn && !relaunched.isSilenced)
+        await relaunched.saved()
         await vault.bridge.shutdown()
     }
 
-    /// A re-read that fails is reported, not cleared by the save it ran in.
+    /// A read that fails is reported, so Settings does not show values the
+    /// core never stored as if it had.
     @Test
-    func aFailedReReadOfTheRegisterIsReported() async throws {
+    func aFailedReadIsReported() async throws {
         let vault = try await TestVault()
         let (preferences, name) = preferences()
         defer { discard(name) }
 
-        await preferences.bind(to: vault.bridge)
         await vault.bridge.shutdown()
-        preferences.isPrimaryDevice = false
-        await preferences.saved()
+        await preferences.bind(to: vault.bridge)
         #expect(preferences.errorMessage != nil)
         #expect(preferences.refusal != nil, "the settings screen shows it")
-    }
-
-    /// An earlier build's switch saying another device is primary leaves the
-    /// register unclaimed on the bind that migrates it (Decision 4), rather
-    /// than taking it from whichever device that was.
-    @Test
-    func anOldSwitchOffLeavesTheRegisterUnclaimed() async throws {
-        let vault = try await TestVault()
-        let name = "sunrise-tests-\(UUID().uuidString)"
-        let directory = FileManager.default.temporaryDirectory.appending(path: name)
-        defer {
-            discard(name)
-            try? FileManager.default.removeItem(at: directory)
-        }
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defaults.set(false, forKey: "notify.isPrimaryDevice")
-
-        let preferences = NotificationPreferences(defaults: defaults, directory: directory)
-        await preferences.bind(to: vault.bridge)
-        #expect(preferences.errorMessage == nil)
-        #expect(defaults.object(forKey: "notify.isPrimaryDevice") == nil, "the old key is deleted once moved")
-        #expect(try await primaryRegister(in: vault.bridge) == nil, "the register is left unclaimed")
-        await vault.bridge.shutdown()
-    }
-
-    /// The `notifications.primary_device` register's text, `nil` when unset.
-    private func primaryRegister(in bridge: CoreBridge) async throws -> String? {
-        let items = try await preferenceItems(in: bridge)
-        guard case let .text(value)? = items["notifications.primary_device"] else { return nil }
-        return value
-    }
-
-    /// Point the register at a device other than this one, as that device's
-    /// own claim would: `mine`'s kind prefix with another ULID.
-    private func claimForAnotherDevice(like mine: String, in bridge: CoreBridge) async throws -> String {
-        let other = String(mine.prefix(4)) + "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-        let claim = CoreCommand.setPreference(
-            key: "notifications.primary_device",
-            value: .text(value: other),
-            target: .vault
-        )
-        _ = try await bridge.submit(claim)
-        return other
     }
 
     /// The core's preferences, by key, as `Query::Preferences` reads them.
@@ -291,7 +234,7 @@ struct NotificationPreferencesTests {
 
         #expect(preferences.policy == preferences.policy)
         let before = preferences.policy
-        preferences.isPrimaryDevice = false
+        preferences.isSilenced = true
         #expect(preferences.policy != before)
     }
 }

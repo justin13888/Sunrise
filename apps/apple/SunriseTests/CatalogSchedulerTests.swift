@@ -3,8 +3,7 @@ import Testing
 
 @testable import Sunrise
 
-/// The rest of the catalog through the scheduler: the kinds the core plans
-/// beside the reminders (`docs/08-features/notifications.md` §Catalog), against
+/// The catalog's other kinds through the scheduler (`docs/08-features/notifications.md` §Catalog), against
 /// a real vault and the fake notification service ``ReminderSchedulerTests``
 /// uses, for the same reasons.
 @MainActor
@@ -40,15 +39,13 @@ struct CatalogSchedulerTests {
     private func makeScheduler(
         _ vault: borrowing TestVault,
         _ name: String,
-        center: FakeNotificationCenter,
-        route: @escaping @MainActor (DeepLink) -> Void = { _ in }
+        center: FakeNotificationCenter
     ) -> (ReminderScheduler, NotificationPreferences) {
         let preferences = NotificationPreferences(defaults: scratchDefaults(name))
         let scheduler = ReminderScheduler(
             bridge: vault.bridge,
             preferences: preferences,
-            center: center,
-            route: route
+            center: center
         )
         return (scheduler, preferences)
     }
@@ -67,10 +64,10 @@ struct CatalogSchedulerTests {
         let (scheduler, _) = makeScheduler(vault, name, center: center)
 
         await scheduler.start()
-        let kinds = scheduler.catalogScheduled.map(\.category)
-        #expect(kinds.contains(.catalog(.morningBrief)))
-        #expect(kinds.contains(.catalog(.eveningPlan)))
-        #expect(scheduler.catalogPolicy != nil, "Settings has the switches to show")
+        let kinds = scheduler.scheduled.map(\.category)
+        #expect(kinds.contains(ReminderCategory(.morningBrief)))
+        #expect(kinds.contains(ReminderCategory(.eveningPlan)))
+        #expect(scheduler.policy != nil, "Settings has the switches to show")
         let first = await center.scheduled.count
 
         await scheduler.reconcile()
@@ -92,16 +89,16 @@ struct CatalogSchedulerTests {
         let (scheduler, _) = makeScheduler(vault, name, center: center)
         await scheduler.start()
         let morning = try #require(
-            scheduler.catalogScheduled.first { $0.category == .catalog(.morningBrief) }
+            scheduler.scheduled.first { $0.category == ReminderCategory(.morningBrief) }
         )
 
         await scheduler.setKind(.morningBrief, enabled: false)
 
-        let policy = try #require(scheduler.catalogPolicy)
+        let policy = try #require(scheduler.policy)
         let pending = await center.pending
         #expect(!NotificationCatalog.isOn(.morningBrief, in: policy))
         #expect(!pending.contains(morning.identifier))
-        #expect(scheduler.catalogScheduled.contains { $0.category == .catalog(.eveningPlan) })
+        #expect(scheduler.scheduled.contains { $0.category == ReminderCategory(.eveningPlan) })
         #expect(scheduler.errorMessage == nil)
         await vault.bridge.shutdown()
     }
@@ -118,91 +115,61 @@ struct CatalogSchedulerTests {
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
         await list.create(scheduledTask("Pay rent", at: Int64(now) + 600_000))
         await scheduler.start()
-        #expect(scheduler.scheduled.count == 1)
+        #expect(scheduler.reminders.count == 1)
 
         await scheduler.setKind(.taskReminder, enabled: false)
 
         let pending = await center.pendingReminders
-        #expect(scheduler.scheduled.isEmpty)
+        #expect(scheduler.reminders.isEmpty)
         #expect(pending.isEmpty)
         await vault.bridge.shutdown()
     }
 
-    /// A device that is not the primary one holds none of the primary
-    /// device's kinds: the briefs go with the reminders.
+    /// The briefs are planned for more than one day ahead, each under its own
+    /// date, so a device nobody opens for a week still has its mornings.
     @Test
-    func aDeviceThatIsNotPrimaryHoldsNoBriefs() async throws {
-        let vault = try await TestVault()
-        let name = "sunrise-tests-\(UUID().uuidString)"
-        defer { discard(name) }
-        let center = FakeNotificationCenter()
-        let (scheduler, preferences) = makeScheduler(vault, name, center: center)
-        await scheduler.start()
-        #expect(!scheduler.catalogScheduled.isEmpty)
-
-        preferences.isPrimaryDevice = false
-        await scheduler.reconcile()
-
-        let pending = await center.pending
-        #expect(scheduler.catalogScheduled.isEmpty)
-        #expect(pending.isEmpty)
-        await vault.bridge.shutdown()
-    }
-
-    /// A snooze on a brief posts it again later, under an identifier no
-    /// re-plan cancels, and the original's plan is left as it was.
-    @Test
-    func snoozingABriefPostsItAgainUnderItsOwnIdentifier() async throws {
+    func theBriefsAreHeldForTheDaysAheadUpToTheOSLimit() async throws {
         let vault = try await TestVault()
         let name = "sunrise-tests-\(UUID().uuidString)"
         defer { discard(name) }
         let center = FakeNotificationCenter()
         let (scheduler, _) = makeScheduler(vault, name, center: center)
+
         await scheduler.start()
-        let brief = try #require(scheduler.catalogScheduled.first)
-        let now = await vault.bridge.nowMs()
 
-        await scheduler.handle(.catalog(.snoozeFifteenMinutes, brief))
-        await scheduler.reconcile()
-
-        let identifier = ReminderPlan.snoozedIdentifier(brief.identifier)
-        let handed = await center.scheduled
-        let snoozed = try #require(handed.last(where: { $0.identifier == identifier }))
         let pending = await center.pending
-        #expect(snoozed.fireAtMs >= Int64(now) + 15 * 60_000)
-        #expect(snoozed.title == brief.title)
-        #expect(pending.contains(identifier), "the re-plan leaves the snooze alone")
+        #expect(scheduler.scheduled.count { $0.category == ReminderCategory(.morningBrief) } > 7)
+        #expect(Set(pending).count == pending.count)
+        #expect(pending.count == 64, "all the OS holds for one app")
         await vault.bridge.shutdown()
     }
 
-    /// A button that opens a screen is routed: Open Triage to the triage
-    /// queue, Plan My Day to the notification's own link; Keep does nothing.
+    /// A snooze on a brief moves that brief, in the vault, so every device
+    /// rings it then and not before; pressed twice it is snoozed once.
     @Test
-    func aCatalogButtonThatOpensAScreenIsRouted() async throws {
+    func snoozingABriefMovesItAndLeavesTheOthers() async throws {
         let vault = try await TestVault()
         let name = "sunrise-tests-\(UUID().uuidString)"
         defer { discard(name) }
-        let box = LinkBox()
-        let (scheduler, _) = makeScheduler(vault, name, center: FakeNotificationCenter()) {
-            box.value = $0
+        let center = FakeNotificationCenter()
+        let days = DayScheduleModel(bridge: vault.bridge)
+        let window = DayWindowItem(wake: "07:00:00", sleep: "23:00:00")
+        for day: Weekday in [.su, .mo, .tu, .we, .th, .fr, .sa] {
+            await days.set(.weekday(day: day), window: window)
         }
-        let brief = PlannedNotification(
-            identifier: "sunrise.notify.morning_brief",
-            title: "Good morning",
-            body: "",
-            category: .catalog(.morningBrief),
-            fireAtMs: 0,
-            entity: "",
-            link: .morningSummary
-        )
+        let (scheduler, _) = makeScheduler(vault, name, center: center)
+        await scheduler.start()
+        let before = scheduler.scheduled
+        let windDown = try #require(before.first { $0.category == ReminderCategory(.windDown) })
+        let now = await vault.bridge.nowMs()
 
-        await scheduler.handle(.catalog(.openTriage, brief))
-        #expect(box.value == .triage)
-        await scheduler.handle(.catalog(.planMyDay, brief))
-        #expect(box.value == .morningSummary)
-        box.value = nil
-        await scheduler.handle(.catalog(.keep, brief))
-        #expect(box.value == nil)
+        await scheduler.press(NotificationPress(of: windDown, .snoozeFifteenMinutes))
+
+        let moved = try #require(scheduler.scheduled.first { $0.identifier == windDown.identifier })
+        #expect(moved.fireAtMs >= Int64(now) + 15 * 60_000)
+        #expect(moved.fireAtMs != windDown.fireAtMs)
+        #expect(scheduler.scheduled.count == before.count)
+        #expect(scheduler.errorMessage == nil)
         await vault.bridge.shutdown()
     }
 
@@ -219,7 +186,7 @@ struct CatalogSchedulerTests {
         let (scheduler, _) = makeScheduler(vault, name, center: center)
         await scheduler.start()
         defer { scheduler.stopObservingTimeChanges() }
-        #expect(scheduler.scheduled.isEmpty)
+        #expect(scheduler.reminders.isEmpty)
 
         let now = await vault.bridge.nowMs()
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
@@ -227,10 +194,10 @@ struct CatalogSchedulerTests {
         NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
 
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while scheduler.scheduled.isEmpty, ContinuousClock.now < deadline {
+        while scheduler.reminders.isEmpty, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        #expect(scheduler.scheduled.first?.title == "Feed the cat")
+        #expect(scheduler.reminders.first?.title == "Feed the cat")
         await vault.bridge.shutdown()
     }
 }

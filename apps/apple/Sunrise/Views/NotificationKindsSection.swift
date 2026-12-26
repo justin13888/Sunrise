@@ -4,7 +4,8 @@ import SwiftUI
 /// order (`docs/08-features/notifications.md` §Settings → Notifications).
 ///
 /// The rows are the core's catalog and the switches its policy, so a kind the
-/// core adds appears here without an edit. A security alert has no switch —
+/// core starts sending appears here without an edit, and one nothing sends has
+/// no row. A security alert has no switch —
 /// the catalog gives it no key — and says it is always on instead. On a
 /// device with a keyboard, a row whose notification opens something the
 /// keymap binds shows that key, as every other surface does
@@ -16,7 +17,7 @@ import SwiftUI
 /// switch is turned on, an explanation of the Sleep Focus that offers the
 /// system settings where Sunrise is let through it.
 struct NotificationKindsSection: View {
-    let policy: CatalogPolicyItem
+    let policy: NotificationPolicyItem
     let set: (NotificationKind, Bool) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
@@ -28,7 +29,7 @@ struct NotificationKindsSection: View {
     /// `center` is where the time-sensitive setting is read from; the system's
     /// unless a test host answers for it.
     init(
-        policy: CatalogPolicyItem,
+        policy: NotificationPolicyItem,
         center: any NotificationCenterClient = SystemNotificationCenter(),
         set: @escaping (NotificationKind, Bool) -> Void
     ) {
@@ -39,7 +40,7 @@ struct NotificationKindsSection: View {
 
     var body: some View {
         Section {
-            ForEach(NotificationCatalog.kinds, id: \.tag) { info in
+            ForEach(NotificationCatalog.listed, id: \.tag) { info in
                 row(info)
             }
         } header: {

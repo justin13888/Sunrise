@@ -28,8 +28,7 @@ struct CatalogDeliveryTests {
         let scheduler = ReminderScheduler(
             bridge: vault.bridge,
             preferences: preferences,
-            center: center,
-            route: { _ in }
+            center: center
         )
         return (scheduler, preferences)
     }
@@ -40,7 +39,7 @@ struct CatalogDeliveryTests {
 
     /// The scheduler's alerts that are the zone notice.
     private func zoneNotices(_ center: FakeNotificationCenter) async -> [PlannedNotification] {
-        await center.scheduled.filter { $0.category == .catalog(.timezoneChanged) }
+        await center.scheduled.filter { $0.category == ReminderCategory(.timezoneChanged) }
     }
 
     /// A vault with the zone notice on, planned once in Tokyo, so the ledger
@@ -77,27 +76,22 @@ struct CatalogDeliveryTests {
         await scheduler.start()
         scheduler.stopObservingTimeChanges()
 
-        let identifier = NotificationCatalog.windDown
-        let added = await center.scheduled.filter { $0.identifier == identifier }
-        let first = try #require(added.first, "a sleep time schedules wind-down")
-        #expect(added.count == 1)
-        #expect(first.category == .catalog(.windDown))
-        #expect(scheduler.catalogScheduled.contains { $0.identifier == identifier })
+        let planned = scheduler.scheduled.filter { $0.category == ReminderCategory(.windDown) }
+        let first = try #require(planned.first, "a sleep time schedules wind-down")
+        let identifier = first.identifier
+        #expect(await center.scheduled.count { $0.identifier == identifier } == 1)
 
         _ = try await vault.bridge.reportTimeZone(vancouver)
         await scheduler.reconcile()
-        let replaced = await center.scheduled.filter { $0.identifier == identifier }
-        let pending = await center.pending
-        #expect(replaced.count == 2, "a moved wind-down is handed over again")
-        #expect(replaced.last?.revision != first.revision)
-        #expect(pending.count { $0 == identifier } == 1, "it replaces the held one")
+        let handed = await center.scheduled.filter { $0.identifier == identifier }
+        #expect(handed.count == 2, "a moved wind-down is handed over again")
+        #expect(handed.last?.revision != first.revision)
+        #expect(await center.pending.count { $0 == identifier } == 1, "it replaces the held one")
 
         await scheduler.setKind(.windDown, enabled: false)
-        let cancelled = await center.cancelled
-        let after = await center.pending
-        #expect(cancelled.contains(identifier))
-        #expect(!after.contains(identifier))
-        #expect(!scheduler.catalogScheduled.contains { $0.identifier == identifier })
+        #expect(await center.cancelled.contains(identifier))
+        #expect(await !center.pending.contains(identifier))
+        #expect(!scheduler.scheduled.contains { $0.category == ReminderCategory(.windDown) })
         #expect(scheduler.errorMessage == nil)
         await vault.bridge.shutdown()
     }

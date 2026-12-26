@@ -20,8 +20,7 @@ import Foundation
 /// follower to re-read (`CoreChange.zoneChanged`), which is what moves Today,
 /// the calendar and the reminder schedule. The time-zone notice is not
 /// posted here: it is one of the catalog's alerts, which ``ReminderScheduler``
-/// posts on the re-plan that change causes, on the primary device, with its
-/// switch on and through quiet hours like the rest
+/// posts on the re-plan that change causes, with its switch on and through quiet hours like the rest
 /// (`docs/08-features/notifications.md` #10).
 ///
 /// The day is the other thing nothing in the vault announces. An app left

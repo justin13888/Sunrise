@@ -21,20 +21,27 @@ protocol NotificationCenterClient: Sendable {
     /// same reason as ``authorization()``.
     func timeSensitiveDelivery() async -> TimeSensitiveDelivery
     /// Install the action buttons. Idempotent, and cheap enough to repeat.
-    func registerCategories() async
+    ///
+    /// Not `async`, nor is ``install(delegate:)``: both have to be done before
+    /// launch finishes, or the press that launched the app reaches nobody.
+    @MainActor func registerCategories()
     /// Route button presses and body taps back to the app.
     ///
     /// The notification centre holds its delegate **weakly**, so whoever calls
-    /// this owns the object's lifetime — a responder created inline here would
-    /// be deallocated before the first button was ever pressed.
-    func install(delegate: ReminderResponder) async
-    /// Every request the OS is currently holding for this app, with the
-    /// revision each was scheduled with where it carries one.
-    func pendingRequests() async -> [PendingReminder]
+    /// this owns the object's lifetime.
+    @MainActor func install(delegate: ReminderResponder)
+    /// Every request the OS is holding for this app, with the revision each
+    /// was scheduled with where it carries one.
+    func pendingRequests() async -> [PendingNotificationItem]
+    /// Every notification of this app still on screen or in the list, with
+    /// the occurrence each was scheduled with.
+    func deliveredNotifications() async -> [DeliveredNotificationItem]
     /// Hand one over.
     func schedule(_ notification: PlannedNotification) async throws
-    /// Withdraw scheduled requests by identifier.
+    /// Withdraw pending requests by identifier.
     func cancel(identifiers: [String]) async
+    /// Take delivered notifications off the screen by identifier.
+    func removeDelivered(identifiers: [String]) async
 }
 
 /// The real one.
@@ -65,19 +72,28 @@ struct SystemNotificationCenter: NotificationCenterClient {
         TimeSensitiveDelivery(await center.notificationSettings().timeSensitiveSetting)
     }
 
-    func registerCategories() async {
+    func registerCategories() {
         center.setNotificationCategories(Set(ReminderCategory.all.map(Self.category)))
     }
 
-    func install(delegate: ReminderResponder) async {
+    func install(delegate: ReminderResponder) {
         center.delegate = delegate
     }
 
-    func pendingRequests() async -> [PendingReminder] {
+    func pendingRequests() async -> [PendingNotificationItem] {
         await center.pendingNotificationRequests().map {
-            PendingReminder(
+            PendingNotificationItem(
                 identifier: $0.identifier,
                 revision: $0.content.userInfo[ReminderPayload.revision] as? String
+            )
+        }
+    }
+
+    func deliveredNotifications() async -> [DeliveredNotificationItem] {
+        await center.deliveredNotifications().map {
+            DeliveredNotificationItem(
+                identifier: $0.request.identifier,
+                occurrence: $0.request.content.userInfo[ReminderPayload.occurrence] as? String
             )
         }
     }
@@ -91,47 +107,27 @@ struct SystemNotificationCenter: NotificationCenterClient {
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
-    /// One category, with the buttons `docs/08-features/notifications.md`
-    /// §Action buttons puts on a reminder.
+    func removeDelivered(identifiers: [String]) async {
+        guard !identifiers.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    /// One category, with the catalog's buttons
+    /// (`docs/08-features/notifications.md` §Catalog). One that opens a screen
+    /// brings the app forward; one that only acts runs without it.
     ///
-    /// "Open in app" is not among them: the same doc's platform table in
-    /// `docs/07-clients/interaction-patterns.md` wires Open to "tap body",
-    /// which is the platform idiom and needs no button of its own. Tapping the
-    /// body carries ``PlannedNotification/link``.
-    static func category(_ kind: ReminderCategory) -> UNNotificationCategory {
-        var actions: [UNNotificationAction] = []
-        if kind.offersCompletion {
-            actions.append(
+    /// Opening what the notification is about is not among them: that is the
+    /// body tap, which carries ``PlannedNotification/link``.
+    static func category(_ category: ReminderCategory) -> UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: category.identifier,
+            actions: category.actions.map {
                 UNNotificationAction(
-                    identifier: ReminderAction.complete.rawValue,
-                    title: L10n.Notifications.markDone,
-                    options: []
+                    identifier: $0.identifier,
+                    title: $0.buttonTitle,
+                    options: $0.opensApp ? [.foreground] : []
                 )
-            )
-        }
-        for span in kind.snoozeSpans {
-            actions.append(
-                UNNotificationAction(
-                    identifier: ReminderAction.snooze(span).rawValue,
-                    title: span.buttonTitle,
-                    options: []
-                )
-            )
-        }
-        // A catalog kind's buttons. One that opens a screen brings the app
-        // forward; one that acts (Mark Done, a snooze, Keep) runs without it.
-        for action in kind.catalogActions {
-            actions.append(
-                UNNotificationAction(
-                    identifier: action.identifier,
-                    title: action.buttonTitle,
-                    options: action.opensApp ? [.foreground] : []
-                )
-            )
-        }
-        return UNNotificationCategory(
-            identifier: kind.identifier,
-            actions: actions,
+            },
             intentIdentifiers: [],
             options: []
         )
@@ -151,8 +147,8 @@ struct SystemNotificationCenter: NotificationCenterClient {
     /// trigger fires, so a 09:00 Toronto reminder armed in Toronto fires at
     /// 09:00 London time after a move to London. Floating and all-day times
     /// lose nothing: a zone change makes the core re-plan in the new zone
-    /// (``TimeZoneWatch``), their `fireAtMs` moves, and so does the
-    /// identifier, so they are re-armed at the new instant.
+    /// (``TimeZoneWatch``), their `fireAtMs` moves, and so does the revision,
+    /// so they are re-armed at the new instant.
     ///
     /// An alert that is already due has no trigger at all, which the OS reads
     /// as "now".
@@ -170,7 +166,8 @@ struct SystemNotificationCenter: NotificationCenterClient {
             ReminderPayload.entity: notification.entity,
             ReminderPayload.link: notification.link?.url?.absoluteString ?? ""
         ]
-        if let revision = notification.revision { info[ReminderPayload.revision] = revision }
+        info[ReminderPayload.revision] = notification.revision
+        info[ReminderPayload.occurrence] = notification.occurrence
         content.userInfo = info
         let fire = Date(timeIntervalSince1970: Double(notification.fireAtMs) / 1000)
         let trigger: UNNotificationTrigger? = notification.postsWhenDue && fire <= now
@@ -211,8 +208,10 @@ struct SystemNotificationCenter: NotificationCenterClient {
 enum ReminderPayload {
     static let entity = "sunrise.entity"
     static let link = "sunrise.link"
-    /// The core's revision for a catalog kind, read back by the next re-plan.
+    /// The core's revision, read back by the next re-plan.
     static let revision = "sunrise.revision"
+    /// Which firing it is, read back by the next re-plan and by a button.
+    static let occurrence = "sunrise.occurrence"
 }
 
 extension NotificationAction {
@@ -220,13 +219,11 @@ extension NotificationAction {
     static let known: [NotificationAction] = [
         .markDone, .snoozeOneHour, .snoozeTomorrow, .snoozeFiveMinutes, .snoozeFifteenMinutes,
         .defer, .skip, .startFocus, .planMyDay, .openTriage, .moveOpenToTomorrow, .open,
-        .seeTomorrow, .addFiveMinutes, .startBreak, .reviewTimes, .keep, .startReview,
+        .seeTomorrow, .addFiveMinutes, .startBreak, .endSession, .reviewTimes, .keep, .startReview,
         .openSyncStatus, .reviewDevices, .reviewSecurity, .reconnect, .openHereNow
     ]
 
-    /// The prefix of a catalog button's identifier. Apart from
-    /// ``ReminderAction``'s, because a catalog snooze re-posts the notification
-    /// where a reminder's snooze moves the task.
+    /// The prefix of a button's identifier.
     static let identifierPrefix = "sunrise.catalog."
 
     /// The identifier the OS hands back when this button is pressed.
@@ -258,6 +255,7 @@ extension NotificationAction {
         case .seeTomorrow: "see_tomorrow"
         case .addFiveMinutes: "add_five_minutes"
         case .startBreak: "start_break"
+        case .endSession: "end_session"
         case .reviewTimes: "review_times"
         case .keep: "keep"
         case .startReview: "start_review"
@@ -287,6 +285,7 @@ extension NotificationAction {
         case .seeTomorrow: L10n.Notifications.actionSeeTomorrow
         case .addFiveMinutes: L10n.Notifications.actionAddFiveMinutes
         case .startBreak: L10n.Notifications.actionStartBreak
+        case .endSession: L10n.Notifications.actionEndSession
         case .reviewTimes: L10n.Notifications.actionReviewTimes
         case .keep: L10n.Notifications.actionKeep
         case .startReview: L10n.Notifications.actionStartReview
@@ -298,138 +297,68 @@ extension NotificationAction {
         }
     }
 
-    /// How far a snooze button puts the notification off, when it is one
-    /// measured in minutes. ``snoozeTomorrow`` is a date, not a span, and is
-    /// asked of the core.
-    var snoozeMinutes: Int? {
+    /// Whether pressing it changes the vault, which the core does
+    /// (``ReminderScheduler/press(_:)``). Every other button opens something.
+    var runsInCore: Bool {
         switch self {
-        case .snoozeOneHour: 60
-        case .snoozeFiveMinutes: 5
-        case .snoozeFifteenMinutes: 15
-        default: nil
-        }
-    }
-
-    /// Whether pressing it opens a screen, so the app must come forward.
-    var opensApp: Bool {
-        switch self {
-        case .markDone, .snoozeOneHour, .snoozeTomorrow, .snoozeFiveMinutes,
-             .snoozeFifteenMinutes, .keep:
-            false
-        default:
+        case .markDone, .snoozeOneHour, .snoozeTomorrow, .snoozeFiveMinutes, .snoozeFifteenMinutes,
+             .skip, .startFocus, .addFiveMinutes, .startBreak, .endSession:
             true
-        }
-    }
-}
-
-/// One of the buttons on a reminder.
-enum ReminderAction: Equatable, Sendable {
-    case complete
-    case snooze(SnoozeSpan)
-
-    /// The identifier the OS hands back. Built from the deep-link action name
-    /// so the button and the equivalent `sunrise://` URL cannot drift apart.
-    var rawValue: String { "sunrise.action.\(linkAction)" }
-
-    var linkAction: String {
-        switch self {
-        case .complete: "complete"
-        case let .snooze(span): span.linkAction
+        default:
+            false
         }
     }
 
-    init?(rawValue: String) {
-        let prefix = "sunrise.action."
-        guard rawValue.hasPrefix(prefix) else { return nil }
-        switch String(rawValue.dropFirst(prefix.count)) {
-        case "complete": self = .complete
-        case SnoozeSpan.oneHour.linkAction: self = .snooze(.oneHour)
-        case SnoozeSpan.tomorrow.linkAction: self = .snooze(.tomorrow)
-        case SnoozeSpan.nextWeek.linkAction: self = .snooze(.nextWeek)
-        default: return nil
-        }
-    }
+    /// Whether pressing it brings the app forward: it opens a screen, or
+    /// starts a session whose screen is the next thing to look at.
+    var opensApp: Bool { self == .startFocus || !(runsInCore || self == .keep) }
 }
 
-/// What the user did with a notification.
-enum ReminderResponse: Equatable, Sendable {
-    /// Tapped the body: open what the link points at.
-    case open(DeepLink)
-    /// Pressed a button: run it against the core, with no window.
-    case act(EntityRef, ReminderAction)
-    /// Pressed one of a catalog kind's buttons, on the notification it was
-    /// pressed on — which a snooze posts again.
-    case catalog(NotificationAction, PlannedNotification)
-    /// Swiped it away, or pressed something this build does not know.
-    case dismissed
+/// A button pressed on a notification, by what the core knows it as.
+///
+/// Small enough to hold until a vault opens, and safe to run late: the core
+/// acts only while this firing of the notification still stands.
+struct NotificationPress: Equatable, Sendable {
+    /// The notification's identifier.
+    let identifier: String
+    /// Which firing of it; empty on one an older build scheduled, which
+    /// stands for nothing.
+    let occurrence: String
+    let action: NotificationAction
 }
 
-extension ReminderResponse {
-    /// Decode a response without touching `UserNotifications`.
+/// What the user did with a notification, as something the app can follow.
+enum ReminderResponse {
+    /// What `actionIdentifier` asks for, or `nil` for a swipe, a Keep, a
+    /// button this build does not know and a tap on a notification with
+    /// nowhere to go.
     ///
-    /// Split out so the interesting half — which button maps to which command
-    /// — is testable, since constructing a `UNNotificationResponse` is not
-    /// something an app can do at all.
-    static func decode(
+    /// Takes no `UserNotifications` type, because an app cannot construct a
+    /// `UNNotificationResponse` and so could not test this half.
+    static func link(
         actionIdentifier: String,
-        entity: String?,
-        link: String?,
-        delivered: PlannedNotification? = nil
-    ) -> ReminderResponse {
-        if actionIdentifier == UNNotificationDefaultActionIdentifier {
-            guard let link, let url = URL(string: link), let parsed = DeepLink(url: url) else {
-                return .dismissed
-            }
-            return .open(parsed)
-        }
-        if let action = NotificationAction(identifier: actionIdentifier) {
-            guard let delivered else { return .dismissed }
-            return .catalog(action, delivered)
-        }
-        guard let action = ReminderAction(rawValue: actionIdentifier),
-              let entity, !entity.isEmpty else { return .dismissed }
-        return .act(entity, action)
-    }
-
-    /// The same, from the dictionary the OS actually hands over.
-    static func decode(
-        actionIdentifier: String,
-        userInfo: [AnyHashable: Any]
-    ) -> ReminderResponse {
-        decode(
-            actionIdentifier: actionIdentifier,
-            entity: userInfo[ReminderPayload.entity] as? String,
-            link: userInfo[ReminderPayload.link] as? String
-        )
-    }
-
-    /// The same, from the request the OS delivered, which a catalog button
-    /// needs whole: a snooze posts it again.
-    static func decode(actionIdentifier: String, request: UNNotificationRequest) -> ReminderResponse {
-        let content = request.content
-        let entity = content.userInfo[ReminderPayload.entity] as? String
-        let link = content.userInfo[ReminderPayload.link] as? String
-        let category = ReminderCategory.all.first { $0.identifier == content.categoryIdentifier }
-        let delivered = category.map {
-            PlannedNotification(
-                identifier: request.identifier,
-                title: content.title,
-                body: content.body,
-                category: $0,
-                fireAtMs: Int64(Date.now.timeIntervalSince1970 * 1000),
-                entity: entity ?? "",
-                link: link.flatMap(URL.init(string:)).flatMap(DeepLink.init(url:)),
-                level: level(content.interruptionLevel)
-            )
-        }
-        return decode(actionIdentifier: actionIdentifier, entity: entity, link: link, delivered: delivered)
-    }
-
-    private static func level(_ level: UNNotificationInterruptionLevel) -> InterruptionLevel {
-        switch level {
-        case .passive: .passive
-        case .timeSensitive, .critical: .timeSensitive
-        default: .active
+        identifier: String,
+        payload: [AnyHashable: Any]
+    ) -> DeepLink? {
+        let text = { (key: String) in payload[key] as? String ?? "" }
+        let link = URL(string: text(ReminderPayload.link)).flatMap(DeepLink.init(url:))
+        if actionIdentifier == UNNotificationDefaultActionIdentifier { return link }
+        switch NotificationAction(identifier: actionIdentifier) {
+        case nil, .keep, .reconnect: return nil
+        case .openTriage: return .triage
+        // An alert is posted once and is in no plan, so there is no firing to
+        // check. The one alert with this button is a place arrival's, and
+        // completing its task twice is completing it once.
+        case .markDone where identifier.hasPrefix(NotificationCatalog.prefixes.alert):
+            let task = text(ReminderPayload.entity)
+            return task.isEmpty ? nil : .task(task, .complete)
+        case let action? where action.runsInCore:
+            return .press(NotificationPress(
+                identifier: identifier,
+                occurrence: text(ReminderPayload.occurrence),
+                action: action
+            ))
+        default: return link
         }
     }
 }
@@ -442,21 +371,25 @@ extension ReminderResponse {
 /// would not compile against a delegate protocol whose isolation this app does
 /// not control.
 final class ReminderResponder: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
-    private let handle: @Sendable @MainActor (ReminderResponse) async -> Void
+    private let handle: @Sendable @MainActor (DeepLink) async -> Void
 
-    init(handle: @escaping @Sendable @MainActor (ReminderResponse) async -> Void) {
+    init(handle: @escaping @Sendable @MainActor (DeepLink) async -> Void) {
         self.handle = handle
     }
 
+    /// Returns once what was asked for is done: iOS suspends an app it woke
+    /// for a button as soon as this does.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let decoded = ReminderResponse.decode(
+        let request = response.notification.request
+        guard let link = ReminderResponse.link(
             actionIdentifier: response.actionIdentifier,
-            request: response.notification.request
-        )
-        await handle(decoded)
+            identifier: request.identifier,
+            payload: request.content.userInfo
+        ) else { return }
+        await handle(link)
     }
 
     /// Show reminders even while Sunrise is the front app.

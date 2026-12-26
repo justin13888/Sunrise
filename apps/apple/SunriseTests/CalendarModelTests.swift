@@ -58,7 +58,7 @@ struct CalendarModelTests {
         await vault.bridge.shutdown()
     }
 
-    /// **What a block reminder's link needs.** `ReminderPlan` gives every
+    /// **What a block reminder's link needs.** The core gives every
     /// block notification a `sunrise://entity/<blk_…>` link, and the calendar
     /// it opens is anchored on today — so an alert for Thursday's block
     /// landed on a grid the block was not drawn on, with nothing on screen to

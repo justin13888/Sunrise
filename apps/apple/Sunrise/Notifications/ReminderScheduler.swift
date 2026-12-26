@@ -1,42 +1,34 @@
 import Foundation
 
-/// Keeps the OS's schedule equal to what the core says it should be.
+/// Keeps what the OS holds and shows equal to what the core says it should.
 ///
-/// The reads are `Query::ReminderIntents`, and nothing here recomputes any
-/// part of them. Lead times, the per-task → per-Stream → global hierarchy,
-/// quiet hours, the four-hour queue cap and the primary-device rule are all
-/// applied inside `sunrise_domain::notify` before a row reaches this file —
-/// which is why a reminder fires at the same instant on this Mac as it would
-/// on any other client. This object decides three things and no more: when to
-/// ask, what identity a scheduled alert has, and which of them the OS is
-/// already holding.
+/// Every decision is the core's: one call returns the whole schedule, what to
+/// change to make it so, the alerts to post now and what to take off the
+/// screen (`docs/08-features/notifications.md` §Rules), so a reminder fires at
+/// the same instant here as on any other client. This decides when to ask,
+/// and hands over what comes back.
 ///
-/// It follows the change feed the way ``MenuBarModel`` does, and for a sharper
-/// reason: a sync burst is exactly when a naive implementation duplicates
-/// every alert. See ``ReminderPlan/reconcile(desired:pending:)``.
+/// It follows the change feed the way ``MenuBarModel`` does, so what another
+/// device completed or snoozed leaves this one's screen when it syncs.
 @MainActor
 @Observable
 final class ReminderScheduler {
     /// What the system says, re-read on every reconcile.
     private(set) var authorization: NotificationAuthorization = .notDetermined
 
-    /// What is currently handed to the OS, earliest first. Shown in Settings
-    /// so "reminders are on" is a fact the user can check rather than a claim.
+    /// What the OS is holding, earliest first. Shown in Settings so
+    /// "reminders are on" is a fact the user can check rather than a claim.
     private(set) var scheduled: [PlannedNotification] = []
 
-    /// The rest of the catalog handed to the OS — the deadline, the briefs,
-    /// the triage nudge and wind-down — earliest first.
-    private(set) var catalogScheduled: [PlannedNotification] = []
-
     /// How many requests the OS is holding for this app, for Settings.
-    var heldCount: Int { scheduled.count + catalogScheduled.count }
+    var heldCount: Int { scheduled.count }
 
-    /// What the last reconcile did. Kept for the tests and for Settings.
-    private(set) var lastPlan = ReminderReconciliation()
+    /// What the last reconcile changed. Kept for the tests.
+    private(set) var lastChanges: NotificationChanges?
 
-    /// Which kinds of the catalog are on, as the last reconcile read them.
-    /// Settings → Notifications lists one switch per kind from it.
-    private(set) var catalogPolicy: CatalogPolicyItem?
+    /// This device's switches, as the last reconcile read them. Settings →
+    /// Notifications lists one per kind from it.
+    private(set) var policy: NotificationPolicyItem?
 
     private(set) var errorMessage: String?
 
@@ -62,32 +54,34 @@ final class ReminderScheduler {
     let bridge: CoreBridge
     let center: any NotificationCenterClient
     let preferences: NotificationPreferences
-    /// Where a tapped notification goes. Supplied rather than reached for: the
-    /// scheduler has no view, and the surface that does own one is the app.
-    private let route: @MainActor (DeepLink) -> Void
-    private var responder: ReminderResponder?
     /// The Focus filter in force. Reminders from streams outside its scope
     /// are withdrawn while it is on; see ``FocusFilter``.
     private let focusFilter: FocusFilterStore
     /// What ``observeTimeChanges()`` installed.
     private let clockChanges = ClockChangeObserver()
+    /// The last pass asked for, which the next one waits for.
+    private(set) var lastPass: _Concurrency.Task<Void, Never>?
+    /// Set once the vault is closing: whatever asks after that asks of a plan
+    /// that is gone.
+    private var isWithdrawn = false
 
+    /// `previous` is what the scheduler before this one left running: a pass
+    /// over the same requests, or their withdrawal.
     init(
         bridge: CoreBridge,
         preferences: NotificationPreferences,
         center: any NotificationCenterClient = SystemNotificationCenter(),
         focusFilter: FocusFilterStore = .shared,
-        route: @escaping @MainActor (DeepLink) -> Void
+        after previous: _Concurrency.Task<Void, Never>? = nil
     ) {
         self.bridge = bridge
         self.preferences = preferences
         self.center = center
         self.focusFilter = focusFilter
-        self.route = route
+        lastPass = previous
     }
 
-    /// Install the categories and the delegate, settle authorization, and
-    /// schedule.
+    /// Settle authorization, and schedule.
     ///
     /// The prompt happens here, once, on the first unlock — and only if the
     /// user has not already switched reminders off, because asking for a
@@ -95,16 +89,8 @@ final class ReminderScheduler {
     /// press Don't Allow without reading. A refusal is not an error path: the
     /// only consequence is that ``reconcile()`` schedules nothing.
     func start() async {
-        await center.registerCategories()
-        let responder = ReminderResponder { [weak self] response in
-            await self?.handle(response)
-        }
-        // Held here, because the notification centre's `delegate` is weak.
-        self.responder = responder
-        await center.install(delegate: responder)
-
         authorization = await center.authorization()
-        if authorization.canRequest, preferences.isEnabled {
+        if authorization.canRequest, await isWanted() {
             authorization = await center.requestAuthorization()
         }
         observeTimeChanges()
@@ -124,159 +110,123 @@ final class ReminderScheduler {
         authorization = await center.authorization()
     }
 
-    /// Make the OS's schedule match the core's answer.
+    /// Whether this device is to remind at all, asked of the vault: the
+    /// preferences may not have been read from it yet.
+    private func isWanted() async -> Bool {
+        guard !preferences.isSilenced else { return false }
+        await preferences.saved()
+        return (try? await bridge.notificationPolicy().enabled) ?? preferences.isOn
+    }
+
+    /// Make what the OS holds and shows match the core's answer.
     ///
-    /// Safe to call as often as anything wants to. Three of the ways it ends
+    /// Safe to call as often as anything wants to. Two of the ways it ends
     /// with nothing scheduled are not failures and are not reported as such:
-    /// permission was never granted, the user turned reminders off, or this is
-    /// not the primary device — in which case the core hands back an empty
-    /// list before it reads a row, and the reconcile below withdraws whatever
-    /// this Mac was still holding. That last part is the point: a device
-    /// demoted from primary must go quiet, not merely stop adding.
-    ///
-    /// Three passes over one read of the pending list: the rest of the catalog
-    /// (the deadline, the briefs, the triage nudge and the alerts) and
-    /// wind-down, both planned and reconciled by the core, then the reminders,
-    /// planned here from `Query::ReminderIntents` under this device's
-    /// settings, in whatever room the first two leave under the cap.
+    /// permission was never granted, and the user turned this device off. Each
+    /// withdraws whatever was held.
     ///
     /// One pass at a time: a zone change arrives twice (the clock observer
     /// and the change feed), and two passes that both read the ledger before
-    /// either saves it would both post the same alert. A failed catalog plan
-    /// still plans the reminders under the last switches read, and leaves the
-    /// catalog as the OS holds it; before any switches are read it leaves the
-    /// reminders as the OS holds them too.
+    /// either saves it would both post the same alert.
     func reconcile() async {
-        let previous = reconciling
-        let pass = _Concurrency.Task { @MainActor [weak self] in
-            await previous?.value
-            await self?.reconcileOnce()
-        }
-        reconciling = pass
-        await pass.value
+        await enqueue { await $0.reconcileOnce() }
     }
 
-    /// The pass in flight, if any; the next ``reconcile()`` waits for it.
-    private var reconciling: _Concurrency.Task<Void, Never>?
+    /// Run `pass` after every one asked for before it.
+    private func enqueue(_ pass: @escaping @MainActor (ReminderScheduler) async -> Void) async {
+        let previous = lastPass
+        let next = _Concurrency.Task { @MainActor in
+            await previous?.value
+            await pass(self)
+        }
+        lastPass = next
+        await next.value
+    }
 
     private func reconcileOnce() async {
-        let policy = preferences.policy
-        let delivering = authorization.allowsScheduling && policy.isEnabled
-        let pending = await center.pendingRequests()
+        guard !isWithdrawn else { return }
+        // A switch flipped a moment ago is in the vault before the plan reads
+        // it there.
+        await preferences.saved()
         var failure: String?
-        var others: CatalogPass?
         do {
-            others = try await planOthers(delivering: delivering, policy: policy, pending: pending)
-            catalogPolicy = others?.policy
-        } catch { failure = error.localizedDescription }
-
-        let desired: [PlannedNotification]
-        if delivering {
-            // Without a catalog plan, the switches are the last ones read (a
-            // switch flipped here since is already applied by `setKind`), and
-            // the rest still takes what the OS holds. With none read yet, which
-            // kinds are off is unknown: the reminders stay as the OS holds them.
-            guard let kinds = catalogPolicy else {
-                errorMessage = failure
-                return
+            let device = await bridge.deviceId()
+            let plan = try await bridge.scheduleNotifications(NotificationScheduleRequest(
+                nowMs: await bridge.nowMs(),
+                authorized: authorization.allowsScheduling && !preferences.isSilenced,
+                focusScope: Array(focusFilter.streams ?? []),
+                pending: await center.pendingRequests(),
+                delivered: await center.deliveredNotifications(),
+                clock: NotificationCatalog.clockStyle(),
+                ledgerJson: preferences.ledger(for: device),
+                networkAvailable: NetworkClassMonitor.shared.isOnline
+            ))
+            // The vault may have closed while the core was planning, and its
+            // tasks' titles must not go up after it.
+            guard !isWithdrawn else { return }
+            let changes = plan.changes
+            await center.cancel(identifiers: changes.cancel)
+            await center.removeDelivered(identifiers: changes.clear)
+            for item in changes.add + changes.replace {
+                do {
+                    try await center.schedule(PlannedNotification(item))
+                } catch { failure = failure ?? error.localizedDescription }
             }
-            let held = others?.held.count
-                ?? pending.count { !$0.identifier.hasPrefix(ReminderPlan.identifierPrefix) }
-            do {
-                desired = try await intents(
-                    policy.settings,
-                    kinds: kinds,
-                    limit: max(0, ReminderPlan.maxScheduled - held)
-                )
-            } catch {
-                errorMessage = failure ?? error.localizedDescription
-                return
-            }
-        } else {
-            desired = []
-        }
-
-        let plan = ReminderPlan.reconcile(desired: desired, pending: pending.map(\.identifier))
-        await center.cancel(identifiers: plan.cancel + (others?.cancel ?? []))
-        var alertsPosted = true
-        for notification in plan.add + (others?.schedule ?? []) {
-            do {
-                try await center.schedule(notification)
-            } catch {
-                if notification.identifier.hasPrefix(NotificationCatalog.prefixes.alert) {
+            // Kept only once every alert is handed over, or a failed or
+            // crashed post would be remembered as shown and never raised
+            // again. An alert posted beside a failed one is posted again,
+            // replacing itself.
+            var alertsPosted = true
+            for item in plan.alerts {
+                do {
+                    try await center.schedule(PlannedNotification(item, alert: true))
+                } catch {
                     alertsPosted = false
+                    failure = failure ?? error.localizedDescription
                 }
-                failure = failure ?? error.localizedDescription
             }
-        }
-        // Kept only once every alert is handed over, or a failed or crashed
-        // post would be remembered as shown and never raised again. An alert
-        // posted beside a failed one is posted again, replacing itself.
-        if alertsPosted, let others, let ledger = others.ledger {
-            preferences.setLedger(ledger, for: others.device)
+            if alertsPosted { preferences.setLedger(plan.ledgerJson, for: device) }
+            policy = plan.policy
+            scheduled = plan.planned.map { PlannedNotification($0) }
+            lastChanges = changes
+        } catch {
+            failure = error.localizedDescription
         }
         errorMessage = failure
-        scheduled = desired
-        if let others { catalogScheduled = others.held.sorted { $0.fireAtMs < $1.fireAtMs } }
-        lastPlan = plan
     }
 
-    /// The deadline, the briefs, the triage nudge, wind-down and the alerts.
-    ///
-    /// Every decision is the core's: what fires, when, with which words and
-    /// buttons, and whether what the OS holds is still right. Two of this
-    /// device's own settings are applied on top, because until #489 moves them
-    /// into the core's preferences they live here: the master switch (off
-    /// hands the core `authorized: false`, which plans nothing), and whether
-    /// this is the primary device (a device that is not keeps only the kinds
-    /// every device shows, which are alerts).
-    private func planOthers(
-        delivering: Bool,
-        policy: ReminderPolicy,
-        pending: [PendingReminder]
-    ) async throws -> CatalogPass {
-        let now = await bridge.nowMs()
-        let device = await bridge.deviceId()
-        let isPrimary = policy.settings.isPrimaryDevice
-        let plan = try await bridge.scheduleNotifications(
-            nowMs: now,
-            authorized: delivering,
-            focusScope: Array(focusFilter.streams ?? []),
-            pending: pending,
-            clock: ReminderPlan.clockStyle(),
-            ledgerJson: preferences.ledger(for: device),
-            networkAvailable: NetworkClassMonitor.shared.isOnline
-        )
-        var out = CatalogPass(device: device, ledger: plan.ledgerJson, policy: plan.catalogPolicy)
-        if isPrimary {
-            out.held = plan.catalog.map { ReminderPlan.notification(for: $0) }
-            let changes = plan.catalogChanges
-            out.schedule = (changes.add + changes.replace).map { ReminderPlan.notification(for: $0) }
-            out.cancel = changes.cancel
-        } else {
-            let prefix = NotificationCatalog.prefixes.catalog
-            out.cancel = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }
+    /// Take everything this app holds or shows off this device, and schedule
+    /// nothing again: the vault is closing, and a notification carries the
+    /// titles in it. Returns the work, for the next vault's scheduler to wait
+    /// for.
+    @discardableResult
+    func withdraw() -> _Concurrency.Task<Void, Never> {
+        isWithdrawn = true
+        stopObservingTimeChanges()
+        let (previous, center) = (lastPass, center)
+        let work = _Concurrency.Task { @MainActor in
+            await previous?.value
+            await Self.clear(center)
         }
-        out.schedule += ReminderPlan.audible(plan.alerts, isPrimary: isPrimary)
-            .map { ReminderPlan.notification(for: $0, alert: true) }
+        lastPass = work
+        return work
+    }
 
-        let windDown = try await bridge.windDownPlan(
-            nowMs: now,
-            authorized: delivering && isPrimary,
-            pending: pending
+    /// The account was signed out here: this device goes quiet until someone
+    /// signs in or turns reminders back on, and what it shows goes now.
+    func silence() async {
+        preferences.isSilenced = true
+        await enqueue { await Self.clear($0.center) }
+        await reconcile()
+    }
+
+    /// Every identifier this app has the OS holding or showing.
+    private static func clear(_ center: any NotificationCenterClient) async {
+        let isOurs = { (identifier: String) in identifier.hasPrefix(NotificationCatalog.prefixes.app) }
+        await center.cancel(identifiers: await center.pendingRequests().map(\.identifier).filter(isOurs))
+        await center.removeDelivered(
+            identifiers: await center.deliveredNotifications().map(\.identifier).filter(isOurs)
         )
-        if let desired = windDown.desired {
-            out.held.append(ReminderPlan.notification(for: desired))
-        }
-        switch windDown.change {
-        case let .add(notification), let .replace(notification):
-            out.schedule.append(ReminderPlan.notification(for: notification))
-        case .cancel:
-            out.cancel.append(NotificationCatalog.windDown)
-        case .keep:
-            break
-        }
-        return out
     }
 
     /// Reconcile on every change batch, for as long as the app is open.
@@ -290,7 +240,7 @@ final class ReminderScheduler {
     /// second after the op lands, rather than up to five minutes later.
     ///
     /// **A lagged batch reconciles exactly like a complete one.** The schedule
-    /// is derived from a full `Query::ReminderIntents` read either way, so
+    /// is derived from a full read of the vault either way, so
     /// there is nothing to patch — and the burst that causes a lag is a sync
     /// catch-up, which is precisely when the reminders are new.
     ///
@@ -327,62 +277,23 @@ final class ReminderScheduler {
         }
     }
 
-    /// Act on what the user did to a notification.
-    func handle(_ response: ReminderResponse) async {
-        switch response {
-        case let .open(link):
-            route(link)
-        case let .act(entity, action):
-            await perform(action, on: entity)
-        case let .catalog(action, delivered):
-            await perform(action, on: delivered)
-        case .dismissed:
-            break
-        }
-    }
-
-    /// Run one of a catalog kind's buttons.
+    /// Run a button's work in the core, then take the notification down.
     ///
-    /// Three shapes. Mark Done is the reminder's own command. A snooze posts
-    /// the same notification again later, under an identifier no re-plan
-    /// cancels — the deadline and the briefs fire at instants the core fixes,
-    /// so moving the task would not bring them back. Keep is the answer "leave
-    /// it", and needs nothing. Every other button opens a screen: the one its
-    /// link names, or for Open Triage the triage queue.
-    func perform(_ action: NotificationAction, on delivered: PlannedNotification) async {
-        switch action {
-        case .markDone:
-            guard !delivered.entity.isEmpty else { return }
-            await perform(.complete, on: delivered.entity)
-        case .snoozeOneHour, .snoozeFiveMinutes, .snoozeFifteenMinutes, .snoozeTomorrow:
-            await snooze(delivered, by: action)
-        case .keep:
-            break
-        case .openTriage:
-            route(.triage)
-        default:
-            if let link = delivered.link { route(link) }
-        }
-    }
-
-    /// Post `delivered` again when `action` says.
-    private func snooze(_ delivered: PlannedNotification, by action: NotificationAction) async {
-        let now = await bridge.nowMs()
+    /// The core runs it once and only while that firing stands, so a button
+    /// on one long since answered, here or on another device, does nothing. A
+    /// task's snooze moves the task, as its row's does.
+    func press(_ press: NotificationPress) async {
         do {
-            let at: Int64
-            if let minutes = action.snoozeMinutes {
-                at = Int64(clamping: now &+ UInt64(minutes) * 60_000)
-            } else {
-                // No plan moves here, so none is given: tomorrow at this time.
-                let zone = TimeZone.current.identifier
-                let tomorrow = try snoozeTimeValue(scheduledAt: nil, span: .tomorrow, nowMs: now, tz: zone)
-                at = timeValueMs(value: tomorrow, tz: zone)
-            }
-            try await center.schedule(ReminderPlan.snoozed(delivered, until: at))
+            let outcome = try await bridge.pressNotification(press)
             errorMessage = nil
+            if case let .snoozeTask(task, span) = outcome {
+                await perform(.snooze(span), on: task)
+                return
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
+        await reconcile()
     }
 
     /// Turn one kind of the catalog on or off, then re-plan under it.
@@ -400,9 +311,6 @@ final class ReminderScheduler {
             }
             let command = CoreCommand.setPreference(key: key, value: .bool(value: enabled), target: target)
             _ = try await bridge.submit(command)
-            // Applied here too, so a pass whose catalog plan fails does not
-            // filter the reminders by the switch as it was before this write.
-            catalogPolicy = catalogPolicy.map { NotificationCatalog.switching(kind, to: enabled, in: $0) }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -418,7 +326,7 @@ final class ReminderScheduler {
     /// Stop re-planning on clock changes: the vault this plans for is closing.
     func stopObservingTimeChanges() { clockChanges.stop() }
 
-    /// Run one action button against the core.
+    /// Do what a `sunrise://task/<TaskId>?action=` link asks of the core.
     ///
     /// No window, no view: `docs/07-clients/interaction-patterns.md` says a
     /// deep link "translates to a CRDT op without opening UI when possible",
@@ -446,69 +354,10 @@ final class ReminderScheduler {
         }
         await reconcile()
     }
+}
 
-    /// One read of `Query::ReminderIntents`, muted by the Focus filter, planned.
-    ///
-    /// Muted *before* planning, so the cap in ``ReminderPlan/plan(for:timeZone:limit:)``
-    /// is spent on reminders that can fire: a Work Focus must not let a
-    /// morning of muted Personal reminders crowd the Work ones out of the
-    /// OS's sixty-four slots. Withdrawn rather than delivered silently, and
-    /// re-added by the next reconcile once the Focus ends — which is the
-    /// reconcile the scope changing triggers.
-    ///
-    /// A reminder whose kind is switched off in Settings is left out before
-    /// the cap too, and `limit` is the room the rest of the catalog left.
-    private func intents(
-        _ settings: NotificationSettings,
-        kinds: CatalogPolicyItem,
-        limit: Int
-    ) async throws -> [PlannedNotification] {
-        let now = await bridge.nowMs()
-        let result = try await bridge.query(
-            .reminderIntents(
-                nowMs: now,
-                horizonMs: now &+ ReminderPlan.horizonMs,
-                settings: settings
-            )
-        )
-        guard case let .reminders(rows) = result else { return [] }
-        let wanted = ReminderPlan.enabled(rows, under: kinds)
-        let scope = focusFilter.streams
-        let streams = scope == nil ? [:] : await streams(of: wanted)
-        return ReminderPlan.plan(
-            for: FocusFilter.muting(wanted, to: scope, streams: streams),
-            limit: limit
-        )
-    }
-
-    /// The stream each reminder's entity is filed in, where it has one.
-    ///
-    /// A reminder carries its entity and not its stream, so a filtered
-    /// reconcile reads each one — at most a day's reminders, and only while a
-    /// Focus filter is on. A read that fails leaves its entity out, which
-    /// ``FocusFilter/allows(stream:in:)`` lets through.
-    private func streams(of reminders: [Reminder]) async -> [EntityRef: EntityRef] {
-        var streams: [EntityRef: EntityRef] = [:]
-        for entity in Set(reminders.map(\.entity)) {
-            if let row = try? await bridge.query(.entityById(id: entity)) {
-                streams[entity] = Self.stream(of: row)
-            }
-        }
-        return streams
-    }
-
-    /// The stream a reminder's entity is filed in: a task's own, a routine's
-    /// template's, and none for anything else (a time block belongs to no
-    /// stream, and the Focus filter lets it through).
-    ///
-    /// The core emits no routine reminder yet (`ReminderKind::Routine` is
-    /// constructed nowhere but its own tests), so the routine case is ready for
-    /// when it does, rather than the Focus filter letting every routine through.
-    nonisolated static func stream(of row: CoreQueryResult) -> EntityRef? {
-        switch row {
-        case let .task(item): item.streamId
-        case let .routine(item): item.template.streamId
-        default: nil
-        }
-    }
+/// What a task link does without opening anything.
+enum ReminderAction: Equatable, Sendable {
+    case complete
+    case snooze(SnoozeSpan)
 }

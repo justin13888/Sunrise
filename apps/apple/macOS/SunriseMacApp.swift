@@ -46,8 +46,13 @@ struct SunriseApp: App {
     /// created. See ADR-0038.
     init() {
         AppLogging.start()
-        _session = State(initialValue: SessionModel.standard())
-        _surfaces = State(initialValue: AppSurfaces(widgets: .appGroup()))
+        let session = SessionModel.standard()
+        let surfaces = AppSurfaces(widgets: .appGroup())
+        _session = State(initialValue: session)
+        _surfaces = State(initialValue: surfaces)
+        // Before launch finishes, which is when the press that launched the
+        // app is delivered.
+        surfaces.receiveNotifications(for: session)
         _ = SoftwareUpdate.controller
     }
 
@@ -137,18 +142,37 @@ enum SunriseWindow: String {
 @MainActor
 final class VaultWindows {
     private let all = NSHashTable<NSWindow>.weakObjects()
+    /// The ones that have closed. Any other that is not visible is minimized,
+    /// or was made as the app launched and is not on screen yet: a
+    /// notification tapped at launch must not open a second beside it.
+    private let closed = NSHashTable<NSWindow>.weakObjects()
     /// Opens another, for a caller outside every view. Set by each window as
     /// it appears, and it outlives them.
     var openAnother: (() -> Void)?
 
-    func add(_ window: NSWindow) { all.add(window) }
+    func add(_ window: NSWindow) {
+        all.add(window)
+        closed.remove(window)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowWillClose),
+            name: NSWindow.willCloseNotification,
+            object: window
+        )
+    }
 
-    /// Bring the one nearest the front forward, or return `false` when none
-    /// is on screen.
+    @objc private func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow { closed.add(window) }
+    }
+
+    /// Bring the one nearest the front forward, or return `false` when every
+    /// one is closed.
     @discardableResult
     func bringForward() -> Bool {
         let frontFirst = NSApplication.shared.orderedWindows.filter(all.contains) + all.allObjects
-        guard let window = frontFirst.first(where: \.isVisible) else { return false }
+        guard let window = frontFirst.first(where: \.isVisible)
+            ?? frontFirst.first(where: { !closed.contains($0) }) else { return false }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         return true
     }

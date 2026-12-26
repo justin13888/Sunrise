@@ -203,8 +203,8 @@ struct VaultWindow: View {
         // the window can grant. The one in front takes it.
         .modifier(RunsShellRequests(bridge: bridge, session: session, surfaces: surfaces, run: run))
         // Settings that change what the OS is holding: a new quiet window, a
-        // different lead time, or this Mac ceasing to be the primary device —
-        // which must make it go quiet, not merely stop adding.
+        // different lead time, or this Mac being turned off, which must take
+        // down what is held and not merely stop adding.
         .onChange(of: surfaces.notifications.policy) {
             Task { await surfaces.reminders?.reconcile() }
         }

@@ -20,7 +20,7 @@ extension PlaceArrival {
             identifier: notice.identifier,
             title: L10n.Places.arrivalTitle(place: notice.placeName),
             body: notice.singleTitle ?? L10n.Places.arrivalBody(count: Int(notice.taskCount)),
-            category: .catalog(.placeArrival),
+            category: ReminderCategory(.placeArrival),
             fireAtMs: Int64(clamping: nowMs),
             entity: notice.entity ?? "",
             link: .hereNow,
@@ -34,14 +34,14 @@ extension ReminderScheduler {
     /// Post `place_arrival` for a region enter, when this device may: the
     /// core's ``placeArrivalMayPost(allowsScheduling:notificationsOn:policy:taskCount:)``
     /// over the OS's authorization, the notifications switch, and the
-    /// catalog policy the last reconcile read. An arrival the OS refuses is
+    /// policy the last reconcile read. An arrival the OS refuses is
     /// not retried: the next enter is the next arrival, and there is nothing
     /// to show for the one missed.
     func postPlaceArrival(_ arrival: PlaceArrival) async {
         guard placeArrivalMayPost(
             allowsScheduling: authorization.allowsScheduling,
-            notificationsOn: preferences.isEnabled,
-            policy: catalogPolicy,
+            notificationsOn: preferences.isOn,
+            policy: policy,
             taskCount: UInt32(clamping: arrival.tasks.count)
         ) else { return }
         let now = await bridge.nowMs()

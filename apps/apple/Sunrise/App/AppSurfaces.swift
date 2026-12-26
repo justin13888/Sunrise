@@ -36,8 +36,14 @@ final class AppSurfaces {
 
     private(set) var menuBar: MenuBarModel?
     let widgets: WidgetFeed?
-    init(widgets: WidgetFeed? = nil) {
+    init(
+        widgets: WidgetFeed? = nil,
+        notificationCenter: any NotificationCenterClient = SystemNotificationCenter(),
+        notifications: NotificationPreferences = NotificationPreferences()
+    ) {
         self.widgets = widgets
+        self.notifications = notifications
+        self.notificationCenter = notificationCenter
         installCaptureRequestPresenter()
     }
 
@@ -62,6 +68,13 @@ final class AppSurfaces {
     /// same reason the menu bar is: there is nothing to remind anyone about
     /// until there is something to read it from.
     private(set) var reminders: ReminderScheduler?
+    /// The notification service the schedule is kept in, and what a tap or a
+    /// button on a notification reaches. See ``receiveNotifications(for:)``.
+    @ObservationIgnored let notificationCenter: any NotificationCenterClient
+    @ObservationIgnored var responder: ReminderResponder?
+    /// The last vault's notifications being taken down, which the next
+    /// vault's scheduler waits for.
+    @ObservationIgnored private(set) var reminderWithdrawal: _Concurrency.Task<Void, Never>?
     /// The place region manager (ADR-0051 §3), rebuilt with every vault, like the schedule.
     private(set) var places: PlaceMonitor?
 
@@ -129,7 +142,7 @@ final class AppSurfaces {
 
     /// Notification and vim-mode settings: the core's preferences, read through whichever vault
     /// is open. One each for the life of the app, shared by every window; `attach` binds each.
-    let notifications = NotificationPreferences()
+    let notifications: NotificationPreferences
     let keyboard = KeyboardPreferences()
 
     /// The capture field's model, shared by whichever surface is presenting
@@ -191,14 +204,14 @@ final class AppSurfaces {
         ical = IcalModel(bridge: bridge)
         timeZone = TimeZoneWatch(bridge: bridge)
         if !isAlreadyOpen { makeCaptureField(for: bridge) }
-        reminders = ReminderScheduler(
+        // One for the vault, not one per window: two would each post an alert.
+        reminders = reminders ?? ReminderScheduler(
             bridge: bridge,
-            preferences: notifications
-        ) { [weak self] link in
-            // A tapped notification arrives outside every view, so it is the
-            // one route that may have no window to land in.
-            self?.open(link, raisingAWindow: true)
-        }
+            preferences: notifications,
+            center: notificationCenter,
+            after: reminderWithdrawal
+        )
+        session?.account.onSignInChange = { [weak self] in self?.signInChanged(to: $0) }
         // Idle until the user opts in; the scheduler posts an arrival only when its switch is on.
         places = PlaceMonitor(bridge: bridge, monitor: SystemRegionMonitor()) { [weak self] arrival in
             await self?.reminders?.postPlaceArrival(arrival)
@@ -321,55 +334,10 @@ final class AppSurfaces {
             if raisingAWindow, link.request != nil { raiseWindow() }
             return
         }
-        switch link {
-        case let .capture(text): openQuickCapture(prefill: text)
-        case let .task(entity, .complete):
-            write { await $0.reminders?.perform(.complete, on: entity) }
-        case let .task(entity, .snooze(span)):
-            write { await $0.reminders?.perform(.snooze(span), on: entity) }
-        case let .focus(entity): write { await $0.beginFocus(on: entity) }
-        default: break
-        }
+        if case let .capture(text) = link { openQuickCapture(prefill: text) } else { runWrite(of: link) }
         guard let request = link.request else { return }
         requests.post(request)
         if raisingAWindow { raiseWindow() }
-    }
-
-    /// Start a session on the task a `sunrise://focus/<TaskId>` link names.
-    ///
-    /// The same write `F` on a row makes — one pomodoro, the task's own
-    /// energy — because a link that named a task and then opened Focus
-    /// without it would be the half-route this parser exists to refuse.
-    ///
-    /// It declines while a session is already running, which `F` does not.
-    /// Two open sessions is a state the core allows and the screen cannot
-    /// render (``FocusModel/running`` shows the newest), so a link starting a
-    /// second would silently hide the first — and whoever clicked it was, by
-    /// definition, not watching the timer. They land on Focus either way, so
-    /// what is running is the first thing they see.
-    ///
-    /// Awaitable and `internal` because the write is the whole of what this
-    /// route does: fired only as a detached task, "never a second session"
-    /// would be a rule no test could hold it to.
-    func beginFocus(on task: EntityRef) async {
-        guard let vault else {
-            Platform.refusalFeedback()
-            return
-        }
-        do {
-            // A refused read is not an absent session: `try?` here would
-            // flatten the two into `nil` and start a second timer on top of
-            // the one the query failed to report.
-            guard try await FocusSessions.running(in: vault) == nil else { return }
-            _ = try await vault.submit(.startFocus(
-                taskId: task,
-                kind: .work,
-                length: .onePomodoro,
-                energy: nil
-            ))
-        } catch {
-            Platform.refusalFeedback()
-        }
     }
 
     /// Make sure a vault window is on screen to run what ``requests`` holds.
@@ -409,6 +377,9 @@ final class AppSurfaces {
         // over the new vault would take a line and write it nowhere.
         isCapturing = false
         capture = nil
+        // What the OS holds and shows carries this vault's titles.
+        if let reminders { reminderWithdrawal = reminders.withdraw() }
+        reminders = nil
         releaseServices()
     }
 
@@ -419,8 +390,6 @@ final class AppSurfaces {
         hotkeyWatcher = nil
         #endif
         menuBar = nil
-        reminders?.stopObservingTimeChanges()
-        reminders = nil
         places?.stop()
         places = nil
         notifications.unbind()

@@ -1,0 +1,114 @@
+import Foundation
+import Testing
+
+@testable import Sunrise
+
+/// A reminder's buttons, all the way to the vault and back to what the OS
+/// holds: against a real vault and a fake notification service.
+@MainActor
+struct ReminderButtonTests {
+    /// A scratch defaults suite, so a test cannot rewrite the developer's own
+    /// quiet hours.
+    private func scratchDefaults(_ name: String) -> UserDefaults {
+        guard let defaults = UserDefaults(suiteName: name) else {
+            fatalError("could not open a scratch defaults suite")
+        }
+        return defaults
+    }
+
+    private func discard(_ name: String) {
+        UserDefaults.standard.removePersistentDomain(forName: name)
+    }
+
+    /// A task scheduled inside the horizon, which is what produces an intent.
+    private func scheduledTask(_ title: String, at ms: Int64) -> TaskDraftIn {
+        TaskDraftIn(
+            title: title,
+            body: nil,
+            streamId: nil,
+            contexts: [],
+            priority: nil,
+            energy: nil,
+            estimatedDurationS: nil,
+            scheduledAt: .instant(at: ms),
+            dueAt: nil,
+            schedulingConstraints: [],
+            assignee: nil,
+            reminderLeadS: nil
+        )
+    }
+
+    /// The "Mark Done" button, all the way to the vault — and the schedule
+    /// re-derived afterwards, so a completed task's alert does not still fire.
+    @Test
+    func theDoneButtonCompletesTheTaskAndWithdrawsItsAlert() async throws {
+        let vault = try await TestVault()
+        let name = "sunrise-tests-\(UUID().uuidString)"
+        defer { discard(name) }
+        let center = FakeNotificationCenter()
+        let scheduler = ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
+            center: center
+        )
+
+        let now = await vault.bridge.nowMs()
+        let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
+        await list.create(scheduledTask("File the tax return", at: Int64(now) + 600_000))
+        await scheduler.start()
+        let rings = try #require(scheduler.reminders.first)
+
+        await scheduler.press(NotificationPress(of: rings, .markDone))
+
+        await list.refresh()
+        let pending = await center.pendingReminders
+        #expect(list.tasks.first?.state == .done)
+        #expect(scheduler.reminders.isEmpty)
+        #expect(pending.isEmpty)
+        await vault.bridge.shutdown()
+    }
+
+    /// "Snooze until tomorrow" is the domain's civil arithmetic, not a
+    /// millisecond addition here — the reason commit `6be6044` exists. The
+    /// assertion is deliberately loose about *where* it lands: the exact
+    /// instant is the seam's answer, and re-deriving it here would be
+    /// re-implementing the thing under test.
+    @Test
+    func snoozingMovesTheTaskADayOutAndWithdrawsTheOldAlert() async throws {
+        let vault = try await TestVault()
+        let name = "sunrise-tests-\(UUID().uuidString)"
+        defer { discard(name) }
+        let center = FakeNotificationCenter()
+        let scheduler = ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
+            center: center
+        )
+
+        let now = await vault.bridge.nowMs()
+        let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
+        await list.create(scheduledTask("Ring the bank", at: Int64(now) + 600_000))
+        await scheduler.start()
+        let armed = try #require(scheduler.reminders.first)
+
+        await scheduler.press(NotificationPress(of: armed, .snoozeTomorrow))
+
+        await list.refresh()
+        let moved = try #require(list.tasks.first?.scheduledAt)
+        let movedMs = timeValueMs(value: moved, tz: TimeZone.current.identifier)
+        let moves = scheduler.reminders.first
+        #expect(list.tasks.first?.deferredCount == 1)
+        #expect(
+            movedMs > Int64(now) + 20 * 60 * 60 * 1000,
+            "tomorrow is a date, not an hour later"
+        )
+        // To the second, which is what a civil time is stored to.
+        #expect(moves?.fireAtMs == movedMs / 1000 * 1000, "it rings when the task moved to")
+
+        // The same press again is on a firing that is gone.
+        await scheduler.press(NotificationPress(of: armed, .snoozeTomorrow))
+        await list.refresh()
+        #expect(list.tasks.first?.deferredCount == 1)
+        await vault.bridge.shutdown()
+    }
+}

@@ -31,7 +31,7 @@ struct TimeSettingsSection: View {
             )
             caption(L10n.Time.homeZoneCaption)
 
-            if let reminders, let policy = reminders.catalogPolicy {
+            if let reminders, let policy = reminders.policy {
                 Toggle(L10n.Time.zoneChange, isOn: Binding(
                     get: { NotificationCatalog.isOn(.timezoneChanged, in: policy) },
                     set: { on in Task { await reminders.setKind(.timezoneChanged, enabled: on) } }

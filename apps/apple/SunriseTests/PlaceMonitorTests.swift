@@ -184,7 +184,7 @@ struct PlaceMonitorTests {
         #expect(!posted.identifier.contains(gym) && !posted.title.contains(gym) && !posted.body.contains(gym))
         #expect(posted.entity == stretch, "one task: Mark Done acts on it")
         #expect(posted.link == .hereNow)
-        #expect(posted.category == .catalog(.placeArrival))
+        #expect(posted.category == ReminderCategory(.placeArrival))
         await vault.bridge.shutdown()
     }
 
