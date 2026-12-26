@@ -1139,8 +1139,9 @@ async fn session(
                 {
                     // What was caught up before the records applied says
                     // nothing about the replay they ask for: `Live` waits for
-                    // that one.
+                    // that one, and routines are generated from after it.
                     caught_up.clear();
+                    recovery.generated = false;
                 }
                 // A frame that told this vault of an op it does not hold is
                 // loss evidence that names the loss: re-subscribe now rather
@@ -1546,6 +1547,8 @@ fn replay_again(
 ) {
     caught_up.clear();
     recovery.resubscribed();
+    // It may bring routines this device has not heard of.
+    recovery.generated = false;
     if shared.current_state() == SyncState::Live {
         shared.set_state(SyncState::CatchingUp);
     }
@@ -1576,6 +1579,9 @@ async fn maybe_live<T: Transport + ?Sized>(
     recovery: &mut GapRecovery,
     pending_sends: &mut Vec<Outgoing>,
 ) {
+    if shared.current_state() == SyncState::Live {
+        core.generate_after_sync(false);
+    }
     if shared.current_state() != SyncState::CatchingUp {
         return;
     }
@@ -1596,6 +1602,16 @@ async fn maybe_live<T: Transport + ?Sized>(
         if !recovery.key_bundle_tried && core.wants_key_bundle_for_parked_ops() {
             recovery.key_bundle_tried = true;
             crate::key_bundle_sync::recover_if_pinned(core, transport).await;
+        }
+        // Every routine is as the account has it now, so what this device
+        // generated from it before is put right, and what it is due is made.
+        // What that writes is acknowledged before `Live`, like any local op.
+        if !recovery.generated {
+            recovery.generated = true;
+            core.generate_after_sync(true);
+            if core.sync_pending().unwrap_or(0) > 0 {
+                return;
+            }
         }
         core.sync_compact_if_due();
         let meta = meta_read(shared, caught_up, recovery);

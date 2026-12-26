@@ -17,7 +17,7 @@
 
 use crate::common::NoteBody;
 use crate::routine_gen::{
-    civil_frame_rule, expand, format_key, parse_occurrence_key, ExpandError, SplitError,
+    civil_frame_rule, expand, parse_occurrence_key, ExpandError, OccurrenceKey, SplitError,
 };
 use crate::rrule::RRule;
 use crate::time::SunriseTime;
@@ -155,7 +155,7 @@ pub(crate) fn civil_distance(from: &SunriseTime, to: &SunriseTime) -> Option<Sig
 /// occurrence key and the move stays in range.
 pub(crate) fn shift_key(key: &str, moved: SignedDuration) -> Option<String> {
     let at = parse_occurrence_key(key)?.checked_add(moved).ok()?;
-    Some(format_key(at.date(), at.time()))
+    Some(OccurrenceKey::of_civil(at).into_string())
 }
 
 /// The anchor of a series, read in civil space.
@@ -262,7 +262,7 @@ impl BlockSeries {
         )
         .ok()?
         .into_iter()
-        .find(|o| o.key == key)
+        .find(|o| o.key.as_str() == key)
         .map(|o| o.civil)
     }
 
@@ -471,7 +471,7 @@ impl crate::BlockPatch {
 ///
 /// A function of the pair, so two devices that split the same series at the
 /// same occurrence create one Block and merge its fields. Its own hash
-/// domain, so it never names the routine [`crate::split_routine_id`] derives
+/// domain of its own, so it never collides with an id derived for something else
 /// from the same bytes.
 #[must_use]
 pub fn split_block_id(root: &EntityRef, key: &str) -> EntityRef {
@@ -533,7 +533,7 @@ pub fn expand_block(
     let from = window.0.checked_sub(anchor.reach).unwrap_or(Timestamp::MIN);
     let mut out = Vec::new();
     for occ in expand(&series.rrule, anchor.start, &zone, (from, window.1))? {
-        let exception = series.exceptions.get(&occ.key);
+        let exception = series.exceptions.get(occ.key.as_str());
         if exception.is_some_and(|x| x.cancelled || x.moves()) {
             continue;
         }
@@ -542,7 +542,7 @@ pub fn expand_block(
         };
         if intersects(&starts_at, &ends_at) {
             out.push(BlockOccurrence {
-                key: occ.key,
+                key: occ.key.into_string(),
                 starts_at,
                 ends_at,
                 exception: exception.cloned(),

@@ -320,6 +320,178 @@ fn routines_are_created_edited_skipped_and_deleted() {
         .success());
 }
 
+/// A skip names the occurrence it took, undo gives it back, and so does
+/// `unskip`; a key that is none of the routine's is refused.
+#[test]
+fn a_skipped_occurrence_is_given_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let next = || {
+        let shown = ok(v, &["routines", "--json"]);
+        let rows: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        rows[0]["next_key"].as_str().unwrap().to_owned()
+    };
+    ok(
+        v,
+        &["routines", "create", "Stretch", "--rule", "FREQ=DAILY"],
+    );
+    let key = next();
+    let skipped = ok(v, &["routines", "skip", "Stretch"]);
+    assert!(skipped.contains(&format!("skipped {key}")), "{skipped}");
+    assert_ne!(next(), key);
+    assert!(ok(v, &["routines"]).contains(&format!("skipped {key}")));
+    let back = ok(v, &["routines", "unskip", "Stretch"]);
+    assert!(back.contains(&key), "{back}");
+    assert_eq!(next(), key);
+    ok(v, &["undo"]);
+    assert_ne!(next(), key, "undoing an un-skip skips again");
+
+    for args in [
+        &["routines", "unskip", "Stretch", "--at", "2001-01-01T09:00"][..],
+        &["routines", "skip", "Stretch", "--at", "2001-01-01T09:00"],
+        &[
+            "routines", "edit", "Stretch", "--title", "x", "--scope", "future",
+        ],
+    ] {
+        assert!(!run_in(v, args).status.success(), "{args:?}");
+    }
+}
+
+/// A routine that repeats after completion is created from its phrase, with
+/// deadlines, and completing its open occurrence brings the next.
+#[test]
+fn a_routine_can_repeat_after_completion_with_a_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let rows =
+        || -> serde_json::Value { serde_json::from_str(&ok(v, &["routines", "--json"])).unwrap() };
+    ok(
+        v,
+        &[
+            "routines",
+            "create",
+            "Change the filter",
+            "--rule",
+            "3 days after completion",
+            "--target",
+            "1@18:00",
+            "--due",
+            "2",
+        ],
+    );
+    let first = rows()[0].clone();
+    assert_eq!(first["rule"], "3 days after completion");
+    assert_eq!(
+        (&first["target"], &first["due"]),
+        (&"1@18:00".into(), &"2".into())
+    );
+    let today: serde_json::Value = serde_json::from_str(&ok(v, &["today", "--json"])).unwrap();
+    let open = today
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Change the filter")
+        .unwrap_or_else(|| panic!("{today}"))
+        .clone();
+    assert!(!open["due_at"].is_null(), "{open}");
+    ok(v, &["done", open["id"].as_str().unwrap()]);
+    let next = rows()[0].clone();
+    assert_ne!(next["next_key"], first["next_key"]);
+    assert!(next["next_ms"].as_i64() > first["next_ms"].as_i64());
+
+    ok(v, &["routines", "edit", "Change the filter", "--due", "-"]);
+    assert!(rows()[0]["due"].is_null());
+    assert!(!run_in(
+        v,
+        &["routines", "edit", "Change the filter", "--due", "soon"]
+    )
+    .status
+    .success());
+}
+
+/// `routines edit` moves a routine's start and sets and clears its end. A day
+/// alone keeps the time of day, and an end before the start is refused.
+#[test]
+fn a_routines_start_and_end_are_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let row = || -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&ok(v, &["routines", "--json"])).unwrap()[0]
+            .clone()
+    };
+    let edit = |flags: &[&str]| run_in(v, &[&["routines", "edit", "Swim"], flags].concat());
+    #[rustfmt::skip]
+    ok(v, &[
+        "routines", "create", "Swim", "--rule", "FREQ=DAILY", "--starts", "2031-03-04 07:30",
+    ]);
+    assert_eq!(row()["starts_at"]["value"], "2031-03-04T07:30:00");
+    assert!(row()["ends_at"].is_null());
+
+    assert!(edit(&["--ends", "2031-04-01"]).status.success());
+    assert_eq!(row()["ends_at"]["value"], "2031-04-01");
+    assert!(edit(&["--starts", "2031-03-20"]).status.success());
+    assert_eq!(row()["starts_at"]["value"], "2031-03-20T07:30:00");
+    assert_eq!(row()["starts_at"]["kind"], "floating");
+    assert!(edit(&["--starts", "2031-03-21 08:15"]).status.success());
+    assert_eq!(row()["starts_at"]["value"], "2031-03-21T08:15:00");
+
+    // Refused, and nothing changed.
+    for flags in [
+        &["--ends", "2031-03-01"][..],
+        &["--starts", "2031-05-01"],
+        &["--ends", "someday"],
+        &["--starts", "-"],
+    ] {
+        assert!(!edit(flags).status.success(), "{flags:?}");
+    }
+    assert_eq!(row()["ends_at"]["value"], "2031-04-01");
+    // Both at once; the zone of a floating routine leaves it floating.
+    let zoned = [
+        "--starts",
+        "2031-05-01",
+        "--ends",
+        "2031-06-01",
+        "--zone",
+        "Asia/Tokyo",
+    ];
+    assert!(edit(&zoned).status.success());
+    assert_eq!(row()["starts_at"]["value"], "2031-05-01T08:15:00");
+    assert!(edit(&["--ends", "-"]).status.success());
+    assert!(row()["ends_at"].is_null());
+    ok(v, &["undo"]);
+    assert_eq!(row()["ends_at"]["value"], "2031-06-01");
+}
+
+/// A time `routines edit` names is the routine's own wall clock, whatever zone
+/// the reader is in, for its start as for its end.
+#[test]
+fn an_edited_start_is_in_the_routines_own_zone() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let starts_at = || -> serde_json::Value {
+        let rows: serde_json::Value =
+            serde_json::from_str(&ok(v, &["routines", "--json"])).unwrap();
+        rows[0]["starts_at"].clone()
+    };
+    #[rustfmt::skip]
+    ok(v, &[
+        "routines", "create", "Call", "--rule", "FREQ=DAILY", "--zone", "Asia/Tokyo",
+        "--starts", "2031-03-04 07:30",
+    ]);
+    assert_eq!(starts_at()["zone"], "Asia/Tokyo");
+    let both = ["--starts", "2031-05-02 09:00", "--ends", "2031-05-02 10:00"];
+    ok(v, &[&["routines", "edit", "Call"], &both[..]].concat());
+    assert_eq!(starts_at()["value"], "2031-05-02T09:00:00[Asia/Tokyo]");
+    assert_eq!(starts_at()["zone"], "Asia/Tokyo");
+
+    #[rustfmt::skip]
+    ok(v, &[
+        "routines", "edit", "Call", "--floating", "--starts", "2031-05-02 08:00",
+    ]);
+    assert_eq!(starts_at()["value"], "2031-05-02T08:00:00");
+    assert_eq!(starts_at()["kind"], "floating");
+}
+
 /// A typed rule this build cannot expand would be saved as a routine that
 /// never fires, so create and edit refuse it, naming the `BYSETPOS` spelling
 /// of an ordinal `BYDAY`, and nothing is written.
@@ -880,7 +1052,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["routines"],
         "/0",
-        "{id, title, rule, next_ms, paused, streak}",
+        "{id, title, rule, starts_at, ends_at, next_ms, next_key, skipped, target, due, paused, streak}",
         PLAIN,
     ),
     (&["shift", "status"], "", "{shift, away}", PLAIN),

@@ -30,6 +30,7 @@ extension VaultTabs {
         let perform: (AppAction) -> Void
         let showSettings: () -> Void
 
+        @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
         @State private var showingTriage = false
         @State private var showingPlaces = false
 
@@ -52,6 +53,7 @@ extension VaultTabs {
         private func run(_ request: ShellRequest) {
             switch request {
             case let .command(action):
+                guard keyboard?.runs(action) != false else { return }
                 perform(action)
             case let .destination(destination, entity):
                 show(destination)

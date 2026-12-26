@@ -139,7 +139,8 @@ pub use events::{
     AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, StreamNeedsUpdate, SyncStatus,
 };
 pub use feature::{
-    FeatureScope, MissingFeature, FIELD_OPS_FEATURE, PLACE_FEATURE, ROUTINE_SHIFT_POLICY_FEATURE,
+    FeatureScope, MissingFeature, FIELD_OPS_FEATURE, PLACE_FEATURE,
+    ROUTINE_AFTER_COMPLETION_FEATURE, ROUTINE_DEADLINES_FEATURE, ROUTINE_SHIFT_POLICY_FEATURE,
     SHIFT_FEATURE,
 };
 pub use keychain::{IdentitySigningKey, KeySource, Keychain, KeychainError, SuccessorPublics};

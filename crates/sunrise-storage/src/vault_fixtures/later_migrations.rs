@@ -8,9 +8,10 @@ use super::{fixture_name, open_migrated, row_count};
 
 /// Migration 0041 (#506, ADR-0066 §2) over a real v40 vault: the routine's
 /// times gain the kinds their bare instants mean, a zoned anchor and end in
-/// the routine's own zone and an instant pause and last completion, the
-/// stream's pause is an instant, and every `*_civil` column starts NULL, for
-/// the rebuild at the next open to fill from the ops.
+/// the routine's own zone and an instant pause, the stream's pause is an
+/// instant, and every `*_civil` column starts NULL, for the rebuild at the next
+/// open to fill from the ops. Migration 0064 has since dropped the last
+/// completion's columns.
 #[test]
 fn a_v40_vaults_routine_and_stream_times_gain_their_kinds_and_empty_civil_columns() {
     let (_dir, db) = open_migrated(&fixture_name(40));
@@ -36,10 +37,6 @@ fn a_v40_vaults_routine_and_stream_times_gain_their_kinds_and_empty_civil_column
     assert_eq!(one("SELECT ends_at_tz FROM routines"), zone);
     assert_eq!(
         one("SELECT paused_until_kind FROM routines").as_deref(),
-        Some("instant")
-    );
-    assert_eq!(
-        one("SELECT last_completed_at_kind FROM routines").as_deref(),
         Some("instant")
     );
     assert_eq!(
@@ -331,11 +328,10 @@ fn a_v45_vaults_tasks_gain_an_empty_drop_reason_and_keep_after_0046() {
 }
 
 /// Migration 0047 (#331) over a real v46 vault: every existing task gains a
-/// hard-constraint flag of 0, none having been generated with it, and every
-/// existing routine a `split_from` of NULL, none having been split. The
-/// fixture holds tasks and routines, so neither assertion is vacuous.
+/// hard-constraint flag of 0, none having been generated with it. The
+/// routine's `split_from` it added is dropped by 0064.
 #[test]
-fn a_v46_vaults_tasks_gain_an_unviolated_hard_constraint_and_routines_no_split_after_0047() {
+fn a_v46_vaults_tasks_gain_an_unviolated_hard_constraint_after_0047() {
     let (_dir, db) = open_migrated(&fixture_name(46));
     let count = |sql: &str| -> i64 {
         db.conn()
@@ -348,13 +344,6 @@ fn a_v46_vaults_tasks_gain_an_unviolated_hard_constraint_and_routines_no_split_a
         count("SELECT count(*) FROM tasks WHERE hard_constraint_violated = 0"),
         tasks,
         "every task starts unviolated"
-    );
-    let routines = row_count(&db, "routines");
-    assert!(routines > 0, "the fixture's routines survive");
-    assert_eq!(
-        count("SELECT count(*) FROM routines WHERE split_from IS NULL"),
-        routines,
-        "no routine starts split"
     );
 }
 
@@ -629,12 +618,42 @@ fn a_v54_vault_gains_an_empty_reinstatement_queue_beside_its_revocation_queue() 
     assert_eq!((attempts, refused), (0, None));
 }
 
-/// Migration 0066 (#1490) over a real v63 vault: what records a file being
+/// Migration 0064 (#1465) over a real v63 vault: the routines survive without
+/// the columns their streak keys, skipped keys and rule already say, and keep
+/// those.
+#[test]
+fn a_v63_vaults_routines_lose_their_derived_columns_after_0064() {
+    let (_dir, db) = open_migrated(&fixture_name(63));
+    let count = |sql: &str| -> i64 {
+        db.conn()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap_or_else(|e| panic!("{sql}: {e}"))
+    };
+    let routines = row_count(&db, "routines");
+    assert!(routines > 0, "the fixture's routines survive");
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM routines
+             WHERE skipped_keys IS NOT NULL AND streak_state IS NOT NULL"
+        ),
+        routines
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM pragma_table_info('routines')
+             WHERE name IN ('streak_counter', 'skip_dates', 'split_from')
+                OR name LIKE 'last_completed_at%'"
+        ),
+        0
+    );
+}
+
+/// Migration 0066 (#1490) over a real v64 vault: what records a file being
 /// written and one being removed starts empty, every blob the cache holds
 /// counts as whole, and a queued upload has no refusal to show.
 #[test]
-fn a_v63_vaults_attachments_are_whole_and_none_is_being_written_or_removed() {
-    let (_dir, db) = open_migrated(&fixture_name(63));
+fn a_v64_vaults_attachments_are_whole_and_none_is_being_written_or_removed() {
+    let (_dir, db) = open_migrated(&fixture_name(64));
     assert_eq!(row_count(&db, "blob_staging"), 0);
     assert_eq!(row_count(&db, "blob_removals"), 0);
     assert_eq!(row_count(&db, "blob_returns"), 0);

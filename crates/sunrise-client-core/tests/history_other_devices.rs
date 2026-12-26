@@ -6,6 +6,8 @@
 
 #[path = "history_other_devices/every_command.rs"]
 mod every_command;
+#[path = "history_other_devices/skips.rs"]
+mod skips;
 #[path = "history_other_devices/what_a_step_wrote.rs"]
 mod what_a_step_wrote;
 
@@ -386,6 +388,8 @@ fn deletable() -> Vec<(Command, DeleteOf)> {
                     priority: None,
                     estimated_duration_s: None,
                     body: None,
+                    target_offset: None,
+                    hard_due_offset: None,
                     unknown: sunrise_domain::Unknowns::new(),
                 },
                 rrule: RRule::parse("FREQ=WEEKLY").unwrap(),

@@ -2,31 +2,30 @@
 //! §Streak counter and `docs/02-domain/routines-and-recurrence.md`
 //! §Streak counter.
 //!
-//! Three rules, all implemented here as one pure state transition on a
-//! [`Routine`] so they unit-test without storage, clock, or sync:
+//! What is stored is the set of occurrences completed on time
+//! ([`Routine::streak_keys`]); the streak is derived from it and the rule
+//! whenever it is read, so two devices that complete different occurrences
+//! both count, and nothing stored can disagree with the keys.
 //!
-//! 1. **Grace window.** Completing an occurrence at or before
-//!    `occurrence_at + grace_window` advances the streak by one. The window is
-//!    per-Routine ([`Routine::grace_window_s`]), defaults to 24h, and is
-//!    clamped to 7 days.
-//! 2. **Idempotency keys.** Only the *first* completion of a given occurrence
-//!    moves the counter. Every later `done → todo → done` on the same
-//!    occurrence hits the key set and is a no-op, which is also what makes
-//!    resurrection streak-neutral and what makes two devices completing the
-//!    same occurrence concurrently produce one effective increment rather than
-//!    two.
-//! 3. **Forgiveness.** A completion *outside* the grace window is a missed
-//!    occurrence and normally resets the streak to 0. The forgiveness rule
-//!    (on by default, per-Routine toggle) absorbs one miss per rolling 30-day
-//!    window instead, anchored at [`Routine::streak_started_at`].
+//! 1. **Grace window.** A completion at or before `due + grace_window` is on
+//!    time. The window is per-Routine ([`Routine::grace_window_s`]), defaults
+//!    to 24h, and is clamped to 7 days.
+//! 2. **Once each.** A key is added once, so `done → todo → done` on one
+//!    occurrence, or two devices completing it, counts once.
+//! 3. **Forgiveness.** An occurrence that is neither counted nor skipped is a
+//!    miss and resets the streak. The forgiveness rule (on by default,
+//!    per-Routine toggle) absorbs one miss per rolling 30-day window instead,
+//!    anchored at the start of the run.
 //!
 //! The caller feeds `now` from the injected `Clock`; nothing here reads a wall
 //! clock.
 
 use crate::routine::Routine;
+use crate::routine_gen::{Occurrence, OccurrenceKey};
 use crate::time::SunriseTime;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use sunrise_id::EntityRef;
 
 /// Default completion grace window: 24 hours.
@@ -59,21 +58,6 @@ pub struct StreakRow {
     pub unknown: crate::unknown::Unknowns,
 }
 
-/// What a completion did to the streak.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StreakOutcome {
-    /// The occurrence was already counted; nothing changed.
-    Duplicate,
-    /// Completed within grace: counter +1.
-    Incremented,
-    /// Completed late, but the forgiveness rule absorbed the miss: the counter
-    /// is held, not advanced.
-    Forgiven,
-    /// Completed late with no forgiveness left: counter reset to 0.
-    Reset,
-}
-
 impl Routine {
     /// Effective grace window in seconds (default applied, clamped to
     /// [`MAX_GRACE_WINDOW_S`]).
@@ -86,72 +70,69 @@ impl Routine {
 
     /// Has this occurrence already been counted toward the streak?
     #[must_use]
-    pub fn streak_key_seen(&self, occurrence_key: &str) -> bool {
+    pub fn streak_key_seen(&self, key: &OccurrenceKey) -> bool {
         self.streak_keys
-            .binary_search_by(|k| (**k).cmp(occurrence_key))
+            .binary_search_by(|k| k.as_str().cmp(key.as_str()))
             .is_ok()
     }
 
-    /// Record the first `pending → done` transition of one occurrence and move
-    /// the streak accordingly.
-    ///
-    /// `occurrence_key` is the routine-relative idempotency key (the
-    /// `YYYY-MM-DDTHH:MM` occurrence key from
-    /// [`crate::routine_gen::Occurrence::key`]); `occurrence_at` is when the
-    /// occurrence was due; `now` comes from the injected clock.
-    ///
-    /// Returns [`StreakOutcome::Duplicate`] and leaves the Routine untouched
-    /// when the key has been seen before — the caller can then skip emitting an
-    /// op entirely.
-    pub fn record_occurrence_completion(
-        &mut self,
-        occurrence_key: &str,
-        occurrence_at: Timestamp,
-        now: Timestamp,
-    ) -> StreakOutcome {
-        let Err(insert_at) = self
-            .streak_keys
-            .binary_search_by(|k| (**k).cmp(occurrence_key))
-        else {
-            return StreakOutcome::Duplicate;
-        };
-        self.streak_keys
-            .insert(insert_at, occurrence_key.to_string());
+    /// Whether an occurrence due at `due` and done at `done` was done within
+    /// its grace window, and so counts.
+    #[must_use]
+    pub fn is_on_time(&self, due: Timestamp, done: Timestamp) -> bool {
+        let grace = i64::try_from(self.grace_window_seconds()).unwrap_or(i64::MAX);
+        done.as_second() <= due.as_second().saturating_add(grace)
+    }
+}
 
-        self.slide_forgiveness_window(now);
-        self.last_completed_at = Some(now.into());
+// ---- derived from the keys (ADR-0044 §3, #331) ----
 
-        let deadline = occurrence_at
-            .as_second()
-            .saturating_add(i64::try_from(self.grace_window_seconds()).unwrap_or(i64::MAX));
-        if now.as_second() <= deadline {
-            self.streak_counter = self.streak_counter.saturating_add(1);
-            if self.streak_started_at.is_none() {
-                self.streak_started_at = Some(now);
-            }
-            return StreakOutcome::Incremented;
+/// A routine's streak, as its keys add up to it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DerivedStreak {
+    /// How many occurrences in a row were done on time.
+    pub streak_counter: i64,
+    /// When the newest counted occurrence was due: not the moment it was
+    /// completed, which no key records.
+    pub last_completed_at: Option<SunriseTime>,
+    /// When the current run's first occurrence was due, moved up by whole
+    /// forgiveness windows.
+    pub streak_started_at: Option<Timestamp>,
+    /// Misses forgiven since [`Self::streak_started_at`].
+    pub forgivenesses_in_window: u32,
+}
+
+impl DerivedStreak {
+    /// One counted occurrence, due at `at`.
+    pub(crate) fn count(&mut self, at: Timestamp) {
+        self.slide_window(at);
+        self.streak_counter = self.streak_counter.saturating_add(1);
+        if self.streak_started_at.is_none() {
+            self.streak_started_at = Some(at);
         }
+        self.last_completed_at = Some(at.into());
+    }
 
-        // Past grace: a missed occurrence. Re-completing it later never
-        // retroactively repairs the streak — it either burns forgiveness or
-        // resets.
-        if self.forgiveness_enabled && self.forgivenesses_in_window < FORGIVENESS_ALLOWANCE {
+    /// One missed occurrence, due at `at`: forgiven while the window has
+    /// allowance left, the end of the run otherwise. Nothing while no run
+    /// has started.
+    pub(crate) fn miss(&mut self, at: Timestamp, forgiveness: bool) {
+        if self.streak_counter == 0 {
+            return;
+        }
+        self.slide_window(at);
+        if forgiveness && self.forgivenesses_in_window < FORGIVENESS_ALLOWANCE {
             self.forgivenesses_in_window += 1;
-            return StreakOutcome::Forgiven;
+            return;
         }
         self.streak_counter = 0;
         self.streak_started_at = None;
         self.forgivenesses_in_window = 0;
-        StreakOutcome::Reset
     }
 
-    /// Advance the forgiveness anchor while `now` sits more than 30 days past
-    /// it, resetting the consumed count on each advance.
-    ///
-    /// The spec states one advance (`streak_started_at += 30 days`); a device
-    /// that was offline for months would otherwise need several. We advance by
-    /// whole windows in one step, which is the same fixed point.
-    fn slide_forgiveness_window(&mut self, now: Timestamp) {
+    /// Advance the forgiveness anchor by whole windows while `now` sits more
+    /// than one past it, giving the allowance back on each advance.
+    fn slide_window(&mut self, now: Timestamp) {
         let Some(anchor) = self.streak_started_at else {
             return;
         };
@@ -170,52 +151,6 @@ impl Routine {
     }
 }
 
-// ---- derived from the keys (ADR-0044 §3, #331) ----
-
-/// A routine's streak fields as its keys add up to.
-///
-/// [`Routine::derived_streak`] computes it from `streak_keys`, `skipped_keys`
-/// (and the deprecated `skip_dates`), the rule and the forgiveness setting:
-/// the data the merge keeps every write of, so two devices that complete
-/// different occurrences concurrently both count. The merge projects these
-/// four fields from it once a field-level write has written the keys
-/// (ADR-0065 §5).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DerivedStreak {
-    /// [`Routine::streak_counter`].
-    pub streak_counter: i64,
-    /// [`Routine::last_completed_at`]: the instant the newest counted
-    /// occurrence was due at, not the moment it was completed, which no key
-    /// records.
-    pub last_completed_at: Option<SunriseTime>,
-    /// [`Routine::streak_started_at`]: when the current run's first
-    /// occurrence was due.
-    pub streak_started_at: Option<Timestamp>,
-    /// [`Routine::forgivenesses_in_window`].
-    pub forgivenesses_in_window: u32,
-}
-
-impl DerivedStreak {
-    /// The four fields as `routine` holds them.
-    #[must_use]
-    pub fn of(routine: &Routine) -> Self {
-        Self {
-            streak_counter: routine.streak_counter,
-            last_completed_at: routine.last_completed_at.clone(),
-            streak_started_at: routine.streak_started_at,
-            forgivenesses_in_window: routine.forgivenesses_in_window,
-        }
-    }
-
-    /// Write the four fields onto `routine`.
-    pub fn apply_to(self, routine: &mut Routine) {
-        routine.streak_counter = self.streak_counter;
-        routine.last_completed_at = self.last_completed_at;
-        routine.streak_started_at = self.streak_started_at;
-        routine.forgivenesses_in_window = self.forgivenesses_in_window;
-    }
-}
-
 impl Routine {
     /// The streak the keys add up to, as of the newest key: a function of the
     /// data alone, read the same on every replica, with no clock.
@@ -226,7 +161,7 @@ impl Routine {
     ///
     /// - a **keyed** occurrence counts: the counter moves up one, and the
     ///   run's start and the last completion move with it;
-    /// - a **skipped** one (`skipped_keys`, `skip_dates`) is neutral;
+    /// - a **skipped** one (`skipped_keys`) is neutral;
     /// - any other is a **miss**: it spends the forgiveness allowance of the
     ///   rolling 30-day window, or ends the run.
     ///
@@ -249,28 +184,20 @@ impl Routine {
     /// shift excuses what it held back ([`crate::shift`]).
     pub(crate) fn derived_streak_excusing(
         &self,
-        excused: &dyn Fn(&crate::routine_gen::Occurrence) -> bool,
+        excused: &dyn Fn(&Occurrence) -> bool,
     ) -> DerivedStreak {
         let utc = jiff::tz::TimeZone::UTC;
         let zone = self.occurrence_zone(&utc);
-        // Keys are minute-precision civil times, `YYYY-MM-DDTHH:MM`, so their
-        // text sorts in time order and names an occurrence whatever seconds
-        // its anchor has.
-        let keyed: std::collections::BTreeMap<&str, jiff::civil::DateTime> = self
+        // Keys are civil times at the minute, so they order in time and name
+        // an occurrence whatever seconds its anchor has.
+        let keyed: BTreeMap<&OccurrenceKey, jiff::civil::DateTime> = self
             .streak_keys
             .iter()
-            .filter_map(|k| Some((k.as_str(), crate::routine_gen::parse_occurrence_key(k)?)))
+            .filter_map(|k| Some((k, k.civil()?)))
             .collect();
-        let mut fresh = self.clone();
-        DerivedStreak {
-            streak_counter: 0,
-            last_completed_at: None,
-            streak_started_at: None,
-            forgivenesses_in_window: 0,
-        }
-        .apply_to(&mut fresh);
+        let mut run = DerivedStreak::default();
         let Some((newest, newest_civil)) = keyed.last_key_value().map(|(k, c)| (*k, *c)) else {
-            return DerivedStreak::of(&fresh);
+            return run;
         };
         let place = |civil: jiff::civil::DateTime| -> Option<Timestamp> {
             zone.to_ambiguous_zoned(civil)
@@ -279,8 +206,7 @@ impl Routine {
                 .map(|z| z.timestamp())
         };
         // Every occurrence up to the newest key, keyed or not, by key.
-        let mut walk: std::collections::BTreeMap<String, (Timestamp, bool)> =
-            std::collections::BTreeMap::new();
+        let mut walk: BTreeMap<OccurrenceKey, (Timestamp, bool)> = BTreeMap::new();
         let end = place(newest_civil)
             .and_then(|t| t.checked_add(jiff::SignedDuration::from_mins(1)).ok())
             .unwrap_or(Timestamp::MAX);
@@ -288,39 +214,34 @@ impl Routine {
             .series_in((Timestamp::MIN, end), &utc)
             .unwrap_or_default()
         {
-            let counted = keyed.contains_key(o.key.as_str());
-            if o.key.as_str() > newest || (!counted && (self.is_skipped(&o, &zone) || excused(&o)))
-            {
+            let counted = keyed.contains_key(&o.key);
+            if o.key > *newest || (!counted && (self.is_skipped(&o.key) || excused(&o))) {
                 continue;
             }
-            walk.insert(o.key.clone(), (o.at, counted));
+            walk.insert(o.key, (o.at, counted));
         }
         for (key, civil) in &keyed {
             if let Some(entry) = walk.get_mut(*key) {
                 entry.1 = true;
             } else if let Some(at) = place(*civil) {
-                walk.insert((*key).to_owned(), (at, true));
+                walk.insert((*key).clone(), (at, true));
             }
         }
         for (at, counted) in walk.into_values() {
             if counted {
-                fresh.count_occurrence(at);
+                run.count(at);
             } else {
-                fresh.miss_occurrence(at);
+                run.miss(at, self.forgiveness_enabled);
             }
         }
-        DerivedStreak::of(&fresh)
+        run
     }
 
-    /// This routine's streak as of `now` for a reader in `reader`: its
-    /// streak fields, with every occurrence after the newest key whose grace
+    /// This routine's streak as of `now` for a reader in `reader`: the one its
+    /// keys add up to, with every occurrence after the newest key whose grace
     /// window closed before `now`, and that is neither counted nor skipped
-    /// nor paused, applied as a miss.
-    ///
-    /// The stored fields hold the streak as of the newest key, whichever way
-    /// they were written ([`Routine::derived_streak`], or the completion that
-    /// wrote them); this is what a read shows, so a run that lapsed reads as
-    /// lapsed before the next completion says so.
+    /// nor paused, applied as a miss. This is what a read shows, so a run that
+    /// lapsed reads as lapsed before the next completion says so.
     #[must_use]
     pub fn streak_as_of(&self, now: Timestamp, reader: &jiff::tz::TimeZone) -> DerivedStreak {
         self.streak_as_of_excusing(now, reader, &|_| false)
@@ -333,17 +254,17 @@ impl Routine {
         &self,
         now: Timestamp,
         reader: &jiff::tz::TimeZone,
-        excused: &dyn Fn(&crate::routine_gen::Occurrence) -> bool,
+        excused: &dyn Fn(&Occurrence) -> bool,
     ) -> DerivedStreak {
-        let held = DerivedStreak::of(self);
-        if self.streak_counter == 0 {
+        let mut held = self.derived_streak_excusing(excused);
+        if held.streak_counter == 0 {
             return held;
         }
         let zone = self.occurrence_zone(reader);
         let after = self
             .streak_keys
             .iter()
-            .filter_map(|k| crate::routine_gen::parse_occurrence_key(k))
+            .filter_map(OccurrenceKey::civil)
             .max()
             .and_then(|c| zone.to_ambiguous_zoned(c).compatible().ok())
             .map(|z| z.timestamp());
@@ -362,49 +283,20 @@ impl Routine {
         let Ok(start) = after.checked_add(jiff::SignedDuration::from_secs(1)) else {
             return held;
         };
-        let mut out = self.clone();
         for o in self
             .occurrences_in((start, closed_before), reader)
             .unwrap_or_default()
         {
             if !self.streak_key_seen(&o.key) && !excused(&o) {
-                out.miss_occurrence(o.at);
+                held.miss(o.at, self.forgiveness_enabled);
             }
         }
-        DerivedStreak::of(&out)
-    }
-
-    /// One counted occurrence, due at `at`, in the walk of
-    /// [`Routine::derived_streak`].
-    fn count_occurrence(&mut self, at: Timestamp) {
-        self.slide_forgiveness_window(at);
-        self.streak_counter = self.streak_counter.saturating_add(1);
-        if self.streak_started_at.is_none() {
-            self.streak_started_at = Some(at);
-        }
-        self.last_completed_at = Some(at.into());
-    }
-
-    /// One missed occurrence, due at `at`: forgiven while the window has
-    /// allowance left, the end of the run otherwise. Nothing while no run
-    /// has started.
-    fn miss_occurrence(&mut self, at: Timestamp) {
-        if self.streak_counter == 0 {
-            return;
-        }
-        self.slide_forgiveness_window(at);
-        if self.forgiveness_enabled && self.forgivenesses_in_window < FORGIVENESS_ALLOWANCE {
-            self.forgivenesses_in_window += 1;
-            return;
-        }
-        self.streak_counter = 0;
-        self.streak_started_at = None;
-        self.forgivenesses_in_window = 0;
+        held
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::routine::{RoutineCatchupPolicy, TaskTemplate};
     use crate::rrule::RRule;
@@ -418,12 +310,7 @@ mod tests {
         Timestamp::from_second(secs).unwrap()
     }
 
-    /// The default grace window as signed seconds, for arithmetic in tests.
-    fn grace() -> i64 {
-        i64::try_from(DEFAULT_GRACE_WINDOW_S).unwrap()
-    }
-
-    fn routine() -> Routine {
+    pub(crate) fn routine() -> Routine {
         Routine {
             id: EntityRef::new(EntityKind::Routine, [1u8; 16]),
             created_at: ts(T0),
@@ -436,6 +323,8 @@ mod tests {
                 priority: None,
                 estimated_duration_s: None,
                 body: None,
+                target_offset: None,
+                hard_due_offset: None,
                 unknown: crate::Unknowns::new(),
             },
             rrule: RRule::parse("FREQ=DAILY").unwrap(),
@@ -443,16 +332,10 @@ mod tests {
             starts_at: ts(T0).into(),
             ends_at: None,
             scheduling_constraints: Vec::new(),
-            skip_dates: Vec::new(),
             skipped_keys: Vec::new(),
             catchup_policy: RoutineCatchupPolicy::Skip,
-            streak_counter: 0,
-            last_completed_at: None,
             grace_window_s: None,
             forgiveness_enabled: true,
-            streak_started_at: None,
-            forgivenesses_in_window: 0,
-            split_from: None,
             shift_policy: crate::ShiftPolicy::Pause,
             streak_keys: Vec::new(),
             paused: false,
@@ -474,120 +357,12 @@ mod tests {
     }
 
     #[test]
-    fn on_time_completion_increments_and_anchors() {
-        let mut r = routine();
-        let out = r.record_occurrence_completion("2026-08-21T09:00", ts(T0), ts(T0 + 60));
-        assert_eq!(out, StreakOutcome::Incremented);
-        assert_eq!(r.streak_counter, 1);
-        assert_eq!(r.streak_started_at, Some(ts(T0 + 60)));
-        assert_eq!(r.last_completed_at, Some(ts(T0 + 60).into()));
-    }
-
-    #[test]
-    fn streak_survives_a_gap_inside_the_grace_window() {
-        let mut r = routine();
-        r.record_occurrence_completion("2026-08-21T09:00", ts(T0), ts(T0));
-        // Next occurrence a day later, completed 23h59m late — still inside the
-        // 24h grace window.
-        let out = r.record_occurrence_completion(
-            "2026-08-22T09:00",
-            ts(T0 + DAY),
-            ts(T0 + DAY + grace() - 60),
-        );
-        assert_eq!(out, StreakOutcome::Incremented);
-        assert_eq!(r.streak_counter, 2, "streak keeps climbing inside grace");
-    }
-
-    #[test]
-    fn a_miss_outside_grace_burns_forgiveness_then_resets() {
-        let mut r = routine();
-        r.record_occurrence_completion("2026-08-21T09:00", ts(T0), ts(T0));
-        assert_eq!(r.streak_counter, 1);
-
-        // 25h late: outside grace. Forgiveness absorbs it — counter held.
-        let out = r.record_occurrence_completion(
-            "2026-08-22T09:00",
-            ts(T0 + DAY),
-            ts(T0 + DAY + grace() + 3600),
-        );
-        assert_eq!(out, StreakOutcome::Forgiven);
-        assert_eq!(r.streak_counter, 1, "forgiven miss does not reset");
-        assert_eq!(r.forgivenesses_in_window, 1);
-
-        // A second miss in the same 30-day window has no forgiveness left.
-        let out = r.record_occurrence_completion(
-            "2026-08-23T09:00",
-            ts(T0 + 2 * DAY),
-            ts(T0 + 2 * DAY + grace() + 3600),
-        );
-        assert_eq!(out, StreakOutcome::Reset);
-        assert_eq!(r.streak_counter, 0);
-        assert_eq!(r.streak_started_at, None);
-    }
-
-    #[test]
-    fn forgiveness_disabled_resets_on_the_first_miss() {
-        let mut r = routine();
-        r.forgiveness_enabled = false;
-        r.record_occurrence_completion("2026-08-21T09:00", ts(T0), ts(T0));
-        let out = r.record_occurrence_completion(
-            "2026-08-22T09:00",
-            ts(T0 + DAY),
-            ts(T0 + DAY + 10 * DAY),
-        );
-        assert_eq!(out, StreakOutcome::Reset);
-        assert_eq!(r.streak_counter, 0);
-    }
-
-    #[test]
-    fn forgiveness_allowance_refreshes_when_the_window_slides() {
-        let mut r = routine();
-        r.record_occurrence_completion("2026-08-21T09:00", ts(T0), ts(T0));
-        r.record_occurrence_completion(
-            "2026-08-22T09:00",
-            ts(T0 + DAY),
-            ts(T0 + DAY + grace() + 3600),
-        );
-        assert_eq!(r.forgivenesses_in_window, 1);
-
-        // 40 days on, the anchor advances one whole window and the allowance
-        // comes back, so this late completion is forgiven rather than a reset.
-        let late = T0 + 40 * DAY;
-        let out = r.record_occurrence_completion("2026-09-30T09:00", ts(late - 5 * DAY), ts(late));
-        assert_eq!(out, StreakOutcome::Forgiven);
-        assert_eq!(r.streak_counter, 1);
-        assert_eq!(r.streak_started_at, Some(ts(T0 + FORGIVENESS_WINDOW_S)));
-        assert_eq!(r.forgivenesses_in_window, 1);
-    }
-
-    #[test]
-    fn re_completing_the_same_occurrence_is_a_no_op() {
-        let mut r = routine();
-        r.record_occurrence_completion("2026-08-21T09:00", ts(T0), ts(T0));
-        let before = r.clone();
-        // done → todo → done on the same occurrence.
-        let out = r.record_occurrence_completion("2026-08-21T09:00", ts(T0), ts(T0 + 5 * DAY));
-        assert_eq!(out, StreakOutcome::Duplicate);
-        assert_eq!(r, before, "resurrection leaves the streak untouched");
-        assert!(r.streak_key_seen("2026-08-21T09:00"));
-        assert!(!r.streak_key_seen("2026-08-22T09:00"));
-    }
-
-    #[test]
-    fn keys_stay_sorted_for_canonical_encoding() {
-        let mut r = routine();
-        r.record_occurrence_completion("2026-08-23T09:00", ts(T0), ts(T0));
-        r.record_occurrence_completion("2026-08-21T09:00", ts(T0), ts(T0));
-        r.record_occurrence_completion("2026-08-22T09:00", ts(T0), ts(T0));
-        assert_eq!(
-            r.streak_keys,
-            vec![
-                "2026-08-21T09:00".to_string(),
-                "2026-08-22T09:00".to_string(),
-                "2026-08-23T09:00".to_string()
-            ],
-            "insertion order must not leak into the encoded state"
-        );
+    fn a_completion_is_on_time_until_its_grace_window_closes() {
+        let r = routine();
+        let grace = i64::try_from(DEFAULT_GRACE_WINDOW_S).unwrap();
+        assert!(r.is_on_time(ts(T0), ts(T0 - DAY)), "early");
+        assert!(r.is_on_time(ts(T0), ts(T0 + grace)));
+        assert!(!r.is_on_time(ts(T0), ts(T0 + grace + 1)));
     }
 
     // ---- derived from the keys ----
@@ -599,7 +374,7 @@ mod tests {
         r.starts_at = SunriseTime::zoned(jiff::civil::date(2026, 8, 1).at(9, 0, 0, 0), "UTC");
         r.streak_keys = days
             .iter()
-            .map(|d| format!("2026-08-{d:02}T09:00"))
+            .map(|d| format!("2026-08-{d:02}T09:00").into())
             .collect();
         r.streak_keys.sort();
         r
@@ -679,24 +454,14 @@ mod tests {
     }
 
     #[test]
-    fn the_derivation_reads_only_the_data() {
-        // The stored fields are not inputs: whatever they say, the keys win.
-        let mut r = daily(&[1, 2, 3]);
-        r.streak_counter = 40;
-        r.forgivenesses_in_window = 1;
-        r.streak_started_at = Some(at(2, 0));
-        assert_eq!(r.derived_streak(), daily(&[1, 2, 3]).derived_streak());
-    }
-
-    #[test]
     fn as_of_now_a_lapsed_run_reads_as_lapsed() {
         let utc = jiff::tz::TimeZone::UTC;
-        let mut r = daily(&[1, 2, 3]);
-        r.derived_streak().apply_to(&mut r);
-        assert_eq!(r.streak_counter, 3);
+        let r = daily(&[1, 2, 3]);
+        let held = r.derived_streak();
+        assert_eq!(held.streak_counter, 3);
         // The 4th's grace window has not closed.
-        assert_eq!(r.streak_as_of(at(4, 12), &utc), DerivedStreak::of(&r));
-        assert_eq!(r.streak_as_of(at(5, 9), &utc), DerivedStreak::of(&r));
+        assert_eq!(r.streak_as_of(at(4, 12), &utc), held);
+        assert_eq!(r.streak_as_of(at(5, 9), &utc), held);
         // Closed: forgiven.
         let s = r.streak_as_of(at(5, 10), &utc);
         assert_eq!((s.streak_counter, s.forgivenesses_in_window), (3, 1));
@@ -706,9 +471,9 @@ mod tests {
         // A skipped or paused occurrence is no miss.
         let mut skip = r.clone();
         skip.skipped_keys = vec!["2026-08-04T09:00".into()];
-        assert_eq!(skip.streak_as_of(at(5, 10), &utc), DerivedStreak::of(&r));
+        assert_eq!(skip.streak_as_of(at(5, 10), &utc), held);
         let mut paused = r.clone();
         paused.paused = true;
-        assert_eq!(paused.streak_as_of(at(9, 10), &utc), DerivedStreak::of(&r));
+        assert_eq!(paused.streak_as_of(at(9, 10), &utc), held);
     }
 }

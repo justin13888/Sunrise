@@ -50,7 +50,8 @@ fn node(me: Stamp, parents: &[Stamp], reaches: &[Stamp]) -> Node {
         parents: parents.iter().map(Stamp::op_ref).collect(),
         frontier,
         head: false,
-        keys: false,
+        by_user: false,
+        beyond_deleted: false,
     }
 }
 
@@ -106,9 +107,9 @@ fn a_version_whose_op_is_not_compacted_stays_and_holds_its_parent() {
     assert!(pass(&c).is_empty(), "a2 is uncompacted, and a1's reader");
 }
 
-/// (b): a register member and the newest key-writing `Patch` stay.
+/// (b): a register member and the newest version a user wrote stay.
 #[test]
-fn a_register_member_and_the_streak_witness_stay() {
+fn a_register_member_and_the_newest_user_write_stay() {
     let c = chain();
     let members = BTreeSet::from([c.a[0].op_ref()]);
     assert_eq!(
@@ -116,13 +117,29 @@ fn a_register_member_and_the_streak_witness_stay() {
         BTreeSet::from([c.a[1].op_ref()])
     );
     let mut c = chain();
-    c.nodes[0].keys = true;
-    c.nodes[1].keys = true;
+    c.nodes[0].by_user = true;
+    c.nodes[1].by_user = true;
     assert_eq!(
         pass(&c),
         BTreeSet::from([c.a[0].op_ref()]),
-        "only the newest that wrote the keys is kept"
+        "only the newest a user wrote is kept"
     );
+}
+
+/// (b): the newest version in which a user wrote anything beside `deleted`
+/// stays under a later deletion or restore of theirs: it is what says somebody
+/// worked on the entity, so that no skip takes it.
+#[test]
+fn the_newest_user_work_stays_under_a_later_restore() {
+    let mut c = chain();
+    for n in &mut c.nodes {
+        n.by_user = true;
+    }
+    c.nodes[1].beyond_deleted = true;
+    assert_eq!(pass(&c), BTreeSet::from([c.a[0].op_ref()]));
+    c.nodes[0].beyond_deleted = true;
+    c.nodes[1].beyond_deleted = false;
+    assert_eq!(pass(&c), BTreeSet::from([c.a[1].op_ref()]));
 }
 
 /// (b): a device's newest version stays even when it is not a head.
@@ -384,25 +401,10 @@ impl Devices {
     /// Deliver every op `from` holds that `to` neither holds nor has folded
     /// below a floor, in relay order.
     fn sync(&mut self, from: usize, to: usize) {
-        let me = self.engines[to].keychain.device_id();
-        for env in all_envs(&self.dbs[from]) {
-            let e = decode_envelope(&env).unwrap();
-            let db = &mut self.dbs[to];
-            let seq = i64::try_from(e.seq).unwrap();
-            let held: bool = db
-                .conn()
-                .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM ops WHERE stream_id = ?1 AND device_id = ?2
-                                    AND seq = ?3)
-                         OR EXISTS (SELECT 1 FROM compaction_floor WHERE stream_id = ?1
-                                    AND device_id = ?2 AND seq >= ?3)",
-                    params![&e.stream_id[..], &e.device_id[..], seq],
-                    |r| r.get(0),
-                )
+        for env in missing_envs(&self.dbs[from], &self.engines[to], &self.dbs[to]) {
+            self.engines[to]
+                .apply_remote_all(&mut self.dbs[to], &env)
                 .unwrap();
-            if e.device_id != me && !held {
-                self.engines[to].apply_remote_all(db, &env).unwrap();
-            }
         }
     }
 
@@ -442,6 +444,30 @@ impl Devices {
         self.engines[who].assert_rebuild_identity(&self.dbs[who]);
         report
     }
+}
+
+/// The ops `from` holds that `to` wants: not its own, not held, and not
+/// folded below a floor. In relay order.
+pub(super) fn missing_envs(from: &Db, to: &Engine, held: &Db) -> Vec<Vec<u8>> {
+    let me = to.keychain.device_id();
+    let mut envs = all_envs(from);
+    envs.retain(|env| {
+        let e = decode_envelope(env).unwrap();
+        let seq = i64::try_from(e.seq).unwrap();
+        let has: bool = held
+            .conn()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM ops WHERE stream_id = ?1 AND device_id = ?2
+                                AND seq = ?3)
+                     OR EXISTS (SELECT 1 FROM compaction_floor WHERE stream_id = ?1
+                                AND device_id = ?2 AND seq >= ?3)",
+                params![&e.stream_id[..], &e.device_id[..], seq],
+                |r| r.get(0),
+            )
+            .unwrap();
+        e.device_id != me && !has
+    });
+    envs
 }
 
 /// A replica that trusts every engine in `peers` and has applied nothing.
@@ -1195,14 +1221,13 @@ fn a_pruned_group_member_is_still_present_to_a_joiner() {
             .unwrap();
         d.sync_all();
     }
-    // An edit after the last completion: the newest `Patch` that wrote the
-    // keys is then neither a head nor its device's newest, and is kept as
-    // what the derived streak reads (D17).
+    // An edit after the last completion: the streak is derived from the keys
+    // the state holds, so no older `Patch` is kept for having written them.
     d.engines[0]
         .apply(
             &mut d.dbs[0],
             Command::UpdateRoutine {
-                scope: sunrise_domain::EditScope::All,
+                scope: sunrise_domain::RoutineScope::All,
                 id: rid,
                 patch: RoutinePatch {
                     grace_window_s: Some(Some(7_200)),
@@ -1224,7 +1249,7 @@ fn a_pruned_group_member_is_still_present_to_a_joiner() {
     let before = versions_of(&d.dbs[0], rid).0;
     d.compact(0);
     let after = versions_of(&d.dbs[0], rid).0;
-    assert_eq!((before, after), (6, 3), "the routine's versions");
+    assert_eq!((before, after), (6, 2), "the routine's versions");
 
     let meta = d.engines[0]
         .write_stream_snapshot(&mut d.dbs[0], &META_STREAM)
@@ -1240,7 +1265,7 @@ fn a_pruned_group_member_is_still_present_to_a_joiner() {
             .find(|(k, _)| k.as_text() == Some("members"))
             .map_or(0, |(_, v)| v.as_array().unwrap().len())
     };
-    assert_eq!(members(&doc), 3, "{doc:?}");
+    assert_eq!(members(&doc), 4, "{doc:?}");
     let stream_ops = |db: &Db| -> Vec<Vec<u8>> {
         all_envs(db)
             .into_iter()
@@ -1279,8 +1304,8 @@ fn a_pruned_group_member_is_still_present_to_a_joiner() {
         routine_of(&d.engines[1], &d.dbs[1], rid),
     );
     assert_eq!(joined.streak_keys, replayed.streak_keys);
-    assert_eq!(joined.streak_counter, replayed.streak_counter);
-    assert_eq!(replayed.streak_counter, 4);
+    assert_eq!(joined.streak.streak_counter, replayed.streak.streak_counter);
+    assert_eq!(replayed.streak.streak_counter, 4);
     // The row a joined state first projects carries the routine's last
     // edit, not its create: the compacted base and a snapshot both project
     // a routine with no row yet.
@@ -1304,7 +1329,7 @@ fn a_pruned_group_member_is_still_present_to_a_joiner() {
     for env in stream_ops(&d.dbs[1]) {
         k.apply_remote_all(&mut kdb, &env).unwrap();
     }
-    assert_eq!(held(&kdb), 3);
+    assert_eq!(held(&kdb), 4);
 }
 
 // ---- a hostile doc_state ----

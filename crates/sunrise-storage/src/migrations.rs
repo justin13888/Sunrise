@@ -288,6 +288,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0063_search_terms.sql"),
     },
     Migration {
+        id: 64,
+        name: "routine_derived_columns",
+        sql: include_str!("../migrations/0064_routine_derived_columns.sql"),
+    },
+    Migration {
         id: 66,
         name: "blob_lifecycle",
         sql: include_str!("../migrations/0066_blob_lifecycle.sql"),

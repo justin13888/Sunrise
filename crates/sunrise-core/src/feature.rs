@@ -94,6 +94,14 @@ pub const SHIFT_FEATURE: &str = "shift.entity";
 /// other than `pause` (ADR-0073 §3, #1244).
 pub const ROUTINE_SHIFT_POLICY_FEATURE: &str = "routine.shift_policy";
 
+/// The id of the feature a routine op uses when its template gives its
+/// occurrences a deadline (#1465).
+pub const ROUTINE_DEADLINES_FEATURE: &str = "routine.deadlines";
+
+/// The id of the feature a routine op uses when its rule repeats after
+/// completion (ADR-0082 §2, #1465).
+pub const ROUTINE_AFTER_COMPLETION_FEATURE: &str = "routine.after_completion";
+
 /// The id of the feature that carries identity-signed revocations
 /// (ADR-0058 §7): the holder of `ID_S_priv` signs a revocation only in a
 /// vault that requires it.
@@ -145,12 +153,10 @@ pub static FEATURES: &[Feature] = &[
         retyped: &[],
         since: 13,
     },
-    // A routine's anchor, end, `UNTIL`, pause and last completion as
-    // `SunriseTime`s (issue #506, ADR-0066 §1). An instant is still written
-    // as the bare timestamp a build before `DOC_SCHEMA_V` 15 reads, and a
-    // routine whose times all have one is written so
-    // (`Routine::legacy_wire_form`); only an op carrying a floating, all-day
-    // or gap-zoned time uses this.
+    // A routine's anchor, end, `UNTIL` and pause as `SunriseTime`s (issue
+    // #506, ADR-0066 §1). A build before `DOC_SCHEMA_V` 15 wrote each as a
+    // bare instant, which every build still reads; an op carrying one of any
+    // other kind uses this.
     Feature {
         id: "routine.civil_times",
         op_kinds: &[],
@@ -160,23 +166,20 @@ pub static FEATURES: &[Feature] = &[
             ("RoutineCreate", "starts_at"),
             ("RoutineCreate", "ends_at"),
             ("RoutineCreate", "paused_until"),
-            ("RoutineCreate", "last_completed_at"),
             ("RoutineCreate", "rrule.until"),
             ("RoutineUpdate", "starts_at"),
             ("RoutineUpdate", "ends_at"),
             ("RoutineUpdate", "paused_until"),
-            ("RoutineUpdate", "last_completed_at"),
             ("RoutineUpdate", "rrule.until"),
             ("RoutineDelete", "starts_at"),
             ("RoutineDelete", "ends_at"),
             ("RoutineDelete", "paused_until"),
-            ("RoutineDelete", "last_completed_at"),
             ("RoutineDelete", "rrule.until"),
         ],
         since: 15,
     },
-    // A routine that continues a split series (issue #331,
-    // `docs/02-domain/routines-and-recurrence.md` §Edit scope). Its
+    // A routine that continues a split series (issue #331), as a build before
+    // `DOC_SCHEMA_V` 37 wrote one; none is split any more (#1465). Its
     // occurrences' task ids are keyed on the series root it names in
     // `split_from`; a build that does not read the field would key them on
     // the routine's own id and generate every occurrence of the continuation
@@ -333,6 +336,30 @@ pub static FEATURES: &[Feature] = &[
         field_op_kinds: &[],
         retyped: &[],
         since: 31,
+    },
+    // The deadlines of a routine's occurrences (issue #1465,
+    // `docs/02-domain/routines-and-recurrence.md` §Deadlines). A build
+    // without it keeps the offsets unknown, and would generate occurrences
+    // with no deadline, which its catch-up policy then hides once they are
+    // late.
+    Feature {
+        id: ROUTINE_DEADLINES_FEATURE,
+        op_kinds: &[],
+        fields: &["template.target_offset", "template.hard_due_offset"],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 37,
+    },
+    // A routine that repeats after it was last done (issue #1465, ADR-0082).
+    // A build without it keeps the rule, reads its schedule as one it does
+    // not recognise and generates nothing. Only a rule with a `unit` uses it.
+    Feature {
+        id: ROUTINE_AFTER_COMPLETION_FEATURE,
+        op_kinds: &[],
+        fields: &["rrule.unit"],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 37,
     },
     // A replica's claim that its own fold bounded a device (ADR-0078, issue
     // #1246). A build that parks it keeps the bound it had, so nothing is
@@ -536,23 +563,31 @@ pub(crate) fn features_used(registry: &[Feature], inner: &[u8]) -> Vec<&'static 
         })
         .map(|f| f.id)
         .collect();
-    let carried: Vec<String> = match &written {
-        Value::Map(fields) => fields
-            .iter()
-            .filter(|(_, v)| !matches!(v, Value::Null))
-            .filter_map(|(k, _)| k.as_text().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
+    // Whether the op writes field `name` other than as null: a key it carries
+    // or, past the last key that names one, a field inside its value. A
+    // `Patch` names a template's field in its key and a rule's in its value.
+    let carries = |name: &str| -> bool {
+        fn at<'v>(value: &'v Value, path: &str) -> Option<&'v Value> {
+            let fields = value.as_map()?;
+            let of = |key: &str| {
+                fields
+                    .iter()
+                    .find(|(k, _)| k.as_text() == Some(key))
+                    .map(|(_, v)| v)
+            };
+            of(path).or_else(|| {
+                let (head, rest) = path.split_once('.')?;
+                at(of(head)?, rest)
+            })
+        }
+        at(&written, name).is_some_and(|v| !v.is_null())
     };
     let op_entity = patched.or_else(|| entity_of_variant(&variant));
     registry
         .iter()
         .filter(|f| {
             f.op_kinds.contains(&variant.as_str())
-                || (fields_apply(f, op_entity)
-                    && f.fields
-                        .iter()
-                        .any(|name| carried.iter().any(|c| c == name)))
+                || (fields_apply(f, op_entity) && f.fields.iter().any(|name| carries(name)))
                 || patched_entity.as_deref() == Some(f.id)
                 || (versioned && f.id == FIELD_OPS_FEATURE)
                 || uses.contains(&f.id)
