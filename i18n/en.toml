@@ -2836,7 +2836,9 @@ USAGE:
                                  withdraw this device's own revocation of a
                                  device, and send it every key this device
                                  holds. Refused until every device runs a
-                                 build that reads a withdrawal
+                                 build that reads a withdrawal. Run it again
+                                 to send the keys again, if the device still
+                                 cannot read what was written while it was out
     sunrise identity status      the account's identity chain: its stable name,
                                  the identity in force, and whether this device
                                  still speaks for it
@@ -3855,6 +3857,9 @@ withdraw_not_author = "Nothing withdrawn: this device holds no revocation of {id
 # Followed by the ids of the devices to update, one per line.
 withdraw_awaits_update = "NOT withdrawn: these devices run a build that would drop a withdrawal and keep the device revoked for good. Update Sunrise on them, or revoke them first, then run this again:"
 withdraw_title = "Withdrew this device's revocation of {id}."
+# In place of `withdraw_title` when this device had withdrawn already and only
+# sent the device its keys again.
+withdraw_again_title = "This device had already withdrawn its revocation of {id}, so nothing new was withdrawn. It sent the keys again."
 withdraw_reinstated = "{id} is a current device again"
 withdraw_still_claimed = "{id} is still revoked: another device revoked it too, and stays its revoker until that device withdraws as well"
 withdraw_repair = "{id} is NOT back: the revocation rotated the account identity away from it, and a withdrawal cannot certify it again. Pair it again as a new device."
