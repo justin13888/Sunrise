@@ -26,7 +26,7 @@ struct SheetScaffoldTests {
         await model.start()
         let host = try Host(RecoveryCodeView(model: model, dismiss: {}), in: Self.sheet, at: size)
         defer { host.close() }
-        try await host.settle()
+        try await host.settle { host.element("sheet.more") != nil || host.element("recovery.written") != nil }
 
         let scroll = try host.scrollView()
         #expect(scroll.contentSize.width <= Self.sheet.width)
@@ -40,7 +40,13 @@ struct SheetScaffoldTests {
             #expect(host.shows(more))
             let before = scroll.visible
             #expect(more.accessibilityActivate())
-            try await host.settle()
+            try await host.settle {
+                guard scroll.visible.minY > before.minY else { return false }
+                // At the end the real button takes over, a moment later.
+                return host.element("sheet.more") == nil
+                    ? host.element("recovery.written") != nil
+                    : scroll.visible.maxY < scroll.contentSize.height - 1
+            }
             #expect(scroll.visible.minY > before.minY, "it scrolls")
             #expect(scroll.visible.minY < before.maxY, "and past nothing unseen")
             // As tall as before the real button, which is taller, took over.
@@ -65,12 +71,9 @@ struct SheetScaffoldTests {
         model.beginVerification()
         let host = try Host(RecoveryCodeView(model: model, dismiss: {}), in: Self.aboveKeyboard, at: size)
         defer { host.close() }
-        try await host.settle()
-
-        try host.expectRoom(over: ["recovery.again", "recovery.confirm"])
+        try await host.expectRoom(over: ["recovery.again", "recovery.confirm"])
         model.confirm("abandon")
-        try await host.settle()
-        try host.expectRoom(over: ["recovery.again", "recovery.retry"])
+        try await host.expectRoom(over: ["recovery.again", "recovery.retry"])
     }
 
     @Test(arguments: sizes)
@@ -80,8 +83,7 @@ struct SheetScaffoldTests {
         let view = RestoreFromCodeView(model: model, bridge: nil, dismiss: {})
         let host = try Host(view, in: Self.aboveKeyboard, at: size)
         defer { host.close() }
-        try await host.settle()
-        try host.expectRoom(over: ["restore.submit"])
+        try await host.expectRoom(over: ["restore.submit"])
     }
 
     /// The aftercare's device list is as tall as its rows, so the sheet is the
@@ -97,10 +99,9 @@ struct SheetScaffoldTests {
         let view = RestoreFromCodeView(model: model, bridge: vault.bridge, dismiss: {})
         let host = try Host(view, in: Self.sheet, at: size)
         defer { host.close() }
-        try await host.settle()
-
-        try host.expectRoom(over: ["restore.done"])
+        try await host.expectRoom(over: ["restore.done", "restore.rotate"])
         let form = try #require(host.scrollViews().dropFirst().first, "the device list")
+        try await host.settle { form.contentSize.height <= form.bounds.height + 1 }
         #expect(form.contentSize.height <= form.bounds.height + 1)
         await vault.bridge.shutdown()
     }
@@ -121,8 +122,7 @@ struct SheetScaffoldTests {
         )
         let host = try Host(view, in: Self.sheet, at: size)
         defer { host.close() }
-        try await host.settle()
-        try host.expectRoom(over: ["share.acceptButton"])
+        try await host.expectRoom(over: ["share.acceptButton"])
     }
 
     @Test
@@ -165,10 +165,19 @@ private struct Host {
 
     func close() { window.isHidden = true }
 
-    /// Long enough for a scroll's animation and what it changes.
-    func settle() async throws {
-        try await Task.sleep(for: .milliseconds(600))
-        window.layoutIfNeeded()
+    /// Until the condition holds and nothing has moved for a third of a
+    /// second, or ten seconds: a CI runner can take over one to draw a sheet.
+    /// What was waited for is then the caller's to assert.
+    func settle(until isReady: () -> Bool) async throws {
+        var last: [CGRect] = []
+        var still = 0
+        for _ in 0 ..< 200 where still < 7 {
+            try await Task.sleep(for: .milliseconds(50))
+            window.layoutIfNeeded()
+            let now = scrollViews().flatMap { [$0.visible, CGRect(origin: .zero, size: $0.contentSize)] }
+            still = now == last && isReady() ? still + 1 : 0
+            last = now
+        }
     }
 
     func scrollViews() -> [UIScrollView] { Self.scrollViews(in: window) }
@@ -177,7 +186,8 @@ private struct Host {
 
     /// The content has room, and the buttons are whole: on screen under it, or
     /// inside it for a scroll to reach.
-    func expectRoom(over buttons: [String]) throws {
+    func expectRoom(over buttons: [String]) async throws {
+        try await settle { buttons.allSatisfy { element($0) != nil } }
         let scroll = try scrollView()
         #expect(scroll.frameInWindow.height >= 180, "\(scroll.frameInWindow)")
         #expect(scroll.contentSize.width <= window.bounds.width)
