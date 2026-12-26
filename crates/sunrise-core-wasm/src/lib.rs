@@ -37,12 +37,13 @@
 //!
 //! # What the web vault is not
 //!
-//! On wasm, `rusqlite` binds `sqlite-wasm-rs`, which is `SQLite` without
-//! `SQLCipher`: the database in OPFS is **plaintext**, and the vault root the
-//! caller hands over keys nothing at rest. Only one tab may hold the vault; the
-//! worker enforces that with `navigator.locks` before it calls
-//! [`WebCore::open`], because the process-wide file lock native clients take
-//! has no filesystem to stand on here. Both are ADR-0055's accepted gaps.
+//! It is **not safe at rest**. The database in OPFS is `SQLCipher`, as it is
+//! natively, but the vault root the caller hands over is its key, and the
+//! worker keeps that root unprotected in the same OPFS: whoever can read this
+//! origin's storage has both. Nor may two tabs hold the vault; the worker
+//! enforces that with `navigator.locks` before it calls [`WebCore::open`],
+//! because the process-wide file lock native clients take has no filesystem to
+//! stand on here. Both are ADR-0055's accepted gaps, the first as amended.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};

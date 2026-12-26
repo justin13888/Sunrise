@@ -71,8 +71,9 @@ pub enum Unlock {
     /// Device has been previously paired, or is being paired right now.
     ///
     /// `paired` is `None` for the ordinary case — an already-established device
-    /// whose OS keystore released the root, and whose identity is already in
-    /// its vault. It is `Some` exactly once, on the first open of a device
+    /// whose OS keystore released the root (on the web, whose worker read it
+    /// unprotected from OPFS: ADR-0055), and whose identity is already in its
+    /// vault. It is `Some` exactly once, on the first open of a device
     /// being added, and carries the account's public identity, the device keys
     /// this device minted for its pairing request, the cert its sponsor issued
     /// over them, and every Stream key the sponsor held.
