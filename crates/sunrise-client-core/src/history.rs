@@ -453,9 +453,8 @@ impl UndoHistory {
     }
 
     /// Submit `cmd`, with the marks of what it writes before and after it.
-    /// The occurrences a routine's command rewrites stay the steps' that held
-    /// them: deleting a routine takes back the one an earlier step gave back.
-    /// Whatever else a command changes is its own, whichever command it is.
+    /// Of the older steps' it changed, only a routine's occurrences stay theirs,
+    /// as when deleting the routine takes back the one a step gave back.
     async fn submit_marked(
         &self,
         core: &Core,
