@@ -248,7 +248,7 @@ private struct RuleControls: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(DayScheduleSections.weekdayName(day))
+                .accessibilityLabel(day.name)
                 .accessibilityAddTraits(isOn ? [.isSelected] : [])
             }
         }
@@ -256,9 +256,7 @@ private struct RuleControls: View {
 
     /// The day's shortest name in the user's language.
     private static func symbol(_ day: Weekday) -> String {
-        let symbols = Calendar.current.veryShortStandaloneWeekdaySymbols
-        let index = CalendarModel.firstWeekday(day) - 1
-        return symbols.indices.contains(index) ? symbols[index] : ""
+        Calendar.current.veryShortStandaloneWeekdaySymbols[day.calendarWeekday - 1]
     }
 
     @ViewBuilder

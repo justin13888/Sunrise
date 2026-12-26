@@ -289,7 +289,7 @@ day; it belongs to the day it starts on, so the part after midnight is tested
 against the weekday and date range as the previous day
 (`crates/sunrise-domain/src/constraint/mod.rs#TimeOfDayRange`, #333). A window
 whose start equals its end is refused. The evaluation zone is
-`crates/sunrise-core/src/engine/task.rs#constraint_zone`: a routine occurrence
+`crates/sunrise-domain/src/constraint/mod.rs#PlannedFor`: a routine occurrence
 planned `zoned` evaluates in that zone, everything else in the reader's.
 
 ## 6. Recurrence is expanded in civil space
