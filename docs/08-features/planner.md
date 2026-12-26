@@ -447,8 +447,10 @@ The name match serves this annotation and nothing else.
    for a slot that ends on the window's last instant too, which can be the
    change itself in the item's own zone.
 5. **Stop** when the space is exhausted or `search_budget` (a count of
-   evaluated assignments, **4096**) is spent. Keep the best assignment found;
-   set `truncated` if the budget ran out.
+   evaluated assignments, **4096**) is spent. Looking at more slots for one
+   item than its day has at the default snap counts as one more assignment for
+   each time as many again, so a fine snap does not buy a longer search. Keep
+   the best assignment found; set `truncated` if the budget ran out.
 6. **Unschedule** what does not fit: a task with no candidate in its day that
    avoids a new Hard or Blocking violation moves to the day's no-time lane
    (`PlanUnscheduled`), rather than into another day. A block has no such lane,
