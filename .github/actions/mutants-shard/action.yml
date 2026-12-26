@@ -143,6 +143,12 @@ runs:
         export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="prlimit --as=$limit"
         diff_args=()
         if [ -n "$BASE" ]; then
+          # Two property tests of `sunrise-core` are over half of its suite's
+          # wall clock, and each mutant pays for the whole suite. Eight cases a
+          # property in place of its named 24 to 48 took the suite from 163 s to
+          # 70 s, at the price of a survivor only a rarer case would catch. Not
+          # for a whole-crate run: its floor was measured at full depth.
+          export PROPTEST_CASES=8
           git diff "$BASE" HEAD -- "crates/$CRATE" > out/mutants/changed.diff
           diff_args=(--in-diff out/mutants/changed.diff)
         fi

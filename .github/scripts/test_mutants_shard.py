@@ -36,6 +36,7 @@ if [ -n "${FAKE_MUTANTS:-}" ]; then
   [ -d "$out" ] && mv "$out" "$out.old"
   mkdir -p "$out"
   for f in caught missed timeout unviable; do : > "$out/$f.txt"; done
+  echo "${PROPTEST_CASES:-full}" > "$out/cases"
   [ -z "${FAKE_OUTCOME:-}" ] || echo "src/lib.rs:1:1: a mutant" > "$out/$FAKE_OUTCOME.txt"
 fi
 exit "${FAKE_RC:-0}"
@@ -97,7 +98,7 @@ class Wrapper(unittest.TestCase):
 
     def bash(self, script: str, **env: str) -> subprocess.CompletedProcess:
         self.write("step.sh", script)
-        env = dict(os.environ, **env)
+        env = {**{k: v for k, v in os.environ.items() if k != "PROPTEST_CASES"}, **env}
         env["PATH"] = os.path.join(self.dir, "bin") + os.pathsep + env["PATH"]
         # GitHub's own invocation for `shell: bash`.
         argv = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "step.sh"]
@@ -109,7 +110,14 @@ class TheAction(Wrapper):
 
     def shard(self, limit: str = "", **env: str) -> subprocess.CompletedProcess:
         inputs = {"CRATE": "sunrise-core", "SHARD": "0/6", "BASE": "abc", "TIME_LIMIT": limit}
-        return self.bash(action_script(), **inputs, **env)
+        return self.bash(action_script(), **{**inputs, **env})
+
+    def test_only_a_changed_lines_run_shortens_the_property_tests(self):
+        """A whole crate is scored against a floor measured at full depth."""
+        for changed_since, cases in (("abc", "8\n"), ("", "full\n")):
+            with self.subTest(changed_since):
+                self.shard(FAKE_MUTANTS="1", BASE=changed_since)
+                self.assertEqual(self.read(f"{self.OUT}/cases"), cases)
 
     def test_a_limit_reached_before_any_mutant_was_tested_fails(self):
         ran = self.shard(limit="100m", FAKE_MUTANTS="1")
@@ -153,7 +161,13 @@ class TheMiseTask(Wrapper):
 
     def task(self, **env: str) -> subprocess.CompletedProcess:
         usage = {"usage_crate": "sunrise-id", "usage_shard": "", "usage_base": "abc"}
-        return self.bash(mise_script(), **usage, **env)
+        return self.bash(mise_script(), **{**usage, **env})
+
+    def test_only_a_changed_lines_run_shortens_the_property_tests(self):
+        self.task(FAKE_MUTANTS="1")
+        self.assertEqual(self.read(f"{self.OUT}/cases"), "8\n")
+        self.task(FAKE_MUTANTS="1", usage_base="")
+        self.assertEqual(self.read("out/mutants/sunrise-id/mutants.out/cases"), "full\n")
 
     def test_nothing_to_mutate(self):
         ran = self.task()

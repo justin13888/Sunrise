@@ -460,6 +460,12 @@ over the whole diff. No later night tests it unless its lines change again: to
 test it, run `mise run mutants sunrise-core --base <base>`, with the base that
 night's `Changed core lines` job printed.
 
+Each mutant pays for the crate's whole test suite, and two property tests are
+over half of its wall clock. A changed-lines run, nightly or `--base`, therefore
+runs eight cases a property (`PROPTEST_CASES=8`): 70 s a suite in place of 163 s
+on a laptop, at the price of listing a survivor that only a rarer case would
+catch. The five scored crates keep the full depth their floors were measured at.
+
 The limit is enforced by `.github/scripts/mutants-limit.py`, which stops
 cargo-mutants and everything it started and exits 124. `timeout` did not: it
 exited 137, which reads as a broken run, and left the compiler running.
