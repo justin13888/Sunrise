@@ -1361,7 +1361,7 @@ class FlagsGateContract(unittest.TestCase):
                 "mise.toml": 69,
                 ".github/scripts/grep-gate.sh": 4,
                 ".github/scripts/sparkle-tools.sh": 3,
-                ".github/workflows/ci.yml": 9,
+                ".github/workflows/ci.yml": 6,
                 ".github/workflows/release.yml": 2,
             },
             "the unlexable tally's composition moved. Correct the "
@@ -1416,7 +1416,7 @@ class FlagsGateContract(unittest.TestCase):
                 "mise.toml": 5,
                 ".github/scripts/grep-gate.sh": 4,
                 ".github/scripts/sparkle-tools.sh": 3,
-                ".github/workflows/ci.yml": 6,
+                ".github/workflows/ci.yml": 3,
             },
             f"a skipped line is neither a TOML fence nor `- name:` prose "
             f"and is not one the docstring lists: {residue}. Read those "
