@@ -97,9 +97,8 @@ final class PadCoveredRowsUITests: PadKeyboardTestCase {
         )).firstMatch
         XCTAssertTrue(chip.appears(within: 10), "tomorrow's task is on the grid")
         activate(chip, named: "the task's chip")
-        activate(
-            app.descendants(matching: .any)["taskEditor.title"].firstMatch, named: "the inspector's title field"
-        )
+        let title = app.descendants(matching: .any)["taskEditor.title"].firstMatch
+        activate(title, named: "the inspector's title field")
 
         activate(chip, named: "the task's chip, again")
         let completed = pressing(until: { !chip.exists }, { app.typeKey("x", modifierFlags: []) })
