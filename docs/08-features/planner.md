@@ -18,7 +18,7 @@ and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client 
 > client's calendar block move and resize send `MoveBlock` and `ResizeBlock`
 > (edge `End`) on each snapped position, draw the diff, and commit it on drop
 > (`apps/apple/Sunrise/Calendar/CalendarPlanner.swift`); the keyboard path is
-> `Keymap.planning`. A task dragged over the grid, from a list or along the
+> the planning keys ([`keyboard.md`](./keyboard.md#calendar)). A task dragged over the grid, from a list or along the
 > grid where it is drawn, sends `MoveTask` the same way, and its drop commits
 > that diff as one undo step: the drop **plans the task** (it writes the
 > task's `planned_at`, in the slot the planner gave it: its estimate, or
@@ -28,8 +28,9 @@ and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client 
 > separate act (the block editor, or a block's grip dropped on the task row).
 > Where that client stops short of the contract below:
 >
-> - Nothing sends `AutoPlace`: "Plan My Day" opens the morning summary, and there
->   is no preview of a planned day ([#1482](https://github.com/justin13888/Sunrise/issues/1482)).
+> - `AutoPlace` is sent for one task at a time, from the calendar's task tray.
+>   "Plan My Day" opens today with that tray beside it, and there
+>   is no preview of a whole planned day ([#1482](https://github.com/justin13888/Sunrise/issues/1482)).
 > - "Next free slot" is tomorrow, all day, and a bulk defer does not consider how
 >   full a day is ([#1475](https://github.com/justin13888/Sunrise/issues/1475)).
 > - A drag of one event of a repeating block is planned through

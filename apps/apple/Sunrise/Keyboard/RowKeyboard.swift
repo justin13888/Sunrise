@@ -10,9 +10,10 @@ extension AppAction {
     /// pressed while a sheet is over the screen does nothing: the change could
     /// not be seen, and the keyboard would leave the field being typed into.
     var needsTheScreen: Bool {
-        switch self {
-        case .today, .inbox, .upcoming, .searchInView, .searchGlobal, .quickCapture,
-             .toggleInspector, .morningSummary, .endOfDay: true
+        if destination != nil || CalendarModel.commands.contains(self) { return true }
+        return switch self {
+        case .triage, .places, .settings, .planMyDay, .searchInView, .commandPalette, .quickCapture,
+             .newStream, .toggleInspector: true
         default: false
         }
     }
@@ -157,14 +158,17 @@ extension FocusState<PaneFocus?>.Binding {
     }
 }
 
-/// Gives the shell's views their window's ``RowKeyboard``, and it the window.
+/// Gives the shell's views their window's ``RowKeyboard`` and the keys in
+/// force, and the keyboard its window.
 struct RowKeyboardHost: ViewModifier {
     let keyboard: RowKeyboard
+    let keymap: Keymap
 
     func body(content: Content) -> some View {
         content
             .background { WindowReader(keyboard: keyboard).accessibilityHidden(true) }
             .environment(keyboard)
+            .environment(\.keymap, keymap)
     }
 
     #if os(macOS)

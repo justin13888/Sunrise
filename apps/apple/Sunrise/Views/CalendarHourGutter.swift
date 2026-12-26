@@ -63,6 +63,9 @@ struct HourGutter: View {
     var topInset = CalendarMetrics.headerHeight
     @Environment(\.calendarMetrics) private var metrics
 
+    /// What a `ScrollViewReader` calls an hour.
+    static func id(_ hour: Int) -> String { "hour.\(hour)" }
+
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
             Color.clear.frame(height: topInset)
@@ -72,6 +75,7 @@ struct HourGutter: View {
                     .fixedSize()
                     .frame(height: metrics.hourHeight, alignment: .top)
                     .accessibilityIdentifier("calendar.hour.\(hour)")
+                    .id(Self.id(hour))
             }
         }
         // As wide as its widest label, and never narrower than 52: the labels

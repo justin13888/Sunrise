@@ -13,9 +13,11 @@ struct RowKeyboardTests {
     @Test
     func theCommandsThatNeedTheScreen() {
         #expect(AppAction.allCases.filter(\.needsTheScreen) == AppAction.allCases.filter {
-            [.today, .inbox, .upcoming, .searchInView, .searchGlobal, .quickCapture,
-             .toggleInspector, .morningSummary, .endOfDay].contains($0)
+            $0.destination != nil || CalendarModel.commands.contains($0)
+                || [.triage, .places, .settings, .planMyDay, .searchInView, .commandPalette,
+                    .quickCapture, .newStream, .toggleInspector].contains($0)
         })
+        #expect(AppAction.today.needsTheScreen)
         #expect(!AppAction.undo.needsTheScreen)
         #expect(!AppAction.quickCaptureGlobal.needsTheScreen)
     }
@@ -27,7 +29,8 @@ struct RowKeyboardTests {
             .moveUp, .moveDown, .listTop, .listBottom, .extendSelectionUp, .extendSelectionDown,
             .closeDetail, .cheatSheet, .commandPalette, .searchInView, .undo, .redo
         ]
-        for action in Set(Keymap.bindings.filter { $0.scope == .list }.map(\.action)) {
+        let scopes: [KeyScope] = [.list, .vim, .window]
+        for action in Set(scopes.flatMap { Keymap.standard.bindings(in: $0) }.map(\.action)) {
             #expect(action.actsOnARow != others.contains(action), "\(action)")
         }
     }

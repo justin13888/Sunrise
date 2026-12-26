@@ -14,6 +14,11 @@ struct TriageView: View {
     @State private var prompt: Prompt?
     @State private var doneAt = Date()
     @State private var reason = ""
+    @Environment(\.keymap) private var keymap
+    @Environment(\.editGate) private var gate
+    /// Whether the queue has the keyboard. It is given it as the sheet opens
+    /// and again after a question, so the first key pressed is an answer.
+    @FocusState private var hasKeyboard: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,6 +43,9 @@ struct TriageView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("triage.queue")
         .sheet(item: $prompt) { promptSheet($0) }
+        .modifier(SymbolKeyCommands(
+            scopes: [.triage, .window], isLive: prompt == nil && !model.showsKeys, perform: { _ = run($0) }
+        ))
         .task { await model.refresh() }
         .task { await model.follow() }
     }
@@ -58,17 +66,41 @@ struct TriageView: View {
     }
 
     private var queue: some View {
+        ScrollViewReader { scroll in
+            queueRows.onChange(of: model.selection) { _, now in
+                if now.count == 1, let row = now.first { scroll.scrollTo(row) }
+            }
+        }
+        .task(id: prompt == nil && !model.showsKeys) {
+            guard prompt == nil, !model.showsKeys else { return }
+            // Refused until the sheet has settled, and nothing says when.
+            for _ in 0..<20 where !hasKeyboard {
+                hasKeyboard = true
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    private var queueRows: some View {
         List(selection: $model.selection) {
             ForEach(model.rows, id: \.task.id) { row in
                 TriageRow(row: row)
                     .contextMenu {
                         ForEach(Action.allCases) { action in
-                            actionButton(action, on: [row.task.id])
+                            actionButton(action, on: [row.task.id], inMenu: true)
                         }
                     }
             }
         }
         .listStyle(.inset)
+        #if os(iOS)
+        // An iOS list takes the keyboard only once it is made focusable
+        // (`holdsRowFocus`).
+        .focusable(interactions: .edit)
+        .focusEffectDisabled()
+        #endif
+        .focused($hasKeyboard)
+        .onKeyChord(scopes: [.triage, .window], in: keymap, perform: run)
         #if os(iOS)
         // A phone shows a list's selection only while editing, and the
         // selection is what the bar acts on, so the queue is always in it.
@@ -99,13 +131,40 @@ struct TriageView: View {
         .padding(.vertical, 10)
     }
 
-    private func actionButton(_ action: Action, on ids: [EntityRef]) -> some View {
-        Button(action.title, systemImage: action.symbol, role: action == .drop ? .destructive : nil) {
+    private func actionButton(_ action: Action, on ids: [EntityRef], inMenu: Bool = false) -> some View {
+        let title = inMenu && KeyboardClass.isDesktopClass
+            ? keymap.menuTitle(action.title, for: action.command) : action.title
+        let role: ButtonRole? = action.command.isDestructive ? .destructive : nil
+        return Button(title, systemImage: action.symbol, role: role) {
             take(action, on: ids)
         }
-        .help(action.help)
+        .help(keymap.help(action.help, for: action.command))
         .accessibilityIdentifier("triage.\(action.rawValue)")
         .disabledUnlessEditable(.task)
+    }
+
+    /// A key pressed on the queue. The four actions take the ticked rows, as
+    /// the bar does, and nothing when none is.
+    private func run(_ command: AppAction) -> Bool {
+        switch command {
+        case .cheatSheet: model.showsKeys = true
+        case .moveUp: model.moveSelection(by: -1)
+        case .moveDown: model.moveSelection(by: 1)
+        default: return act(command)
+        }
+        return true
+    }
+
+    private func act(_ command: AppAction) -> Bool {
+        let ids = model.selected
+        guard !ids.isEmpty, gate?.allows(.task) ?? true else { return false }
+        if command == .triageDone {
+            Task { await model.markDoneNow(ids) }
+            return true
+        }
+        guard let action = Action.allCases.first(where: { $0.command == command }) else { return false }
+        take(action, on: ids)
+        return true
     }
 
     private func take(_ action: Action, on ids: [EntityRef]) {
@@ -177,6 +236,16 @@ extension TriageView {
             case .alreadyDone: L10n.Triage.alreadyDoneHelp
             case .drop: L10n.Triage.dropHelp
             case .keep: L10n.Triage.keepHelp
+            }
+        }
+
+        /// The command whose key does this.
+        var command: AppAction {
+            switch self {
+            case .deferToNextFreeSlot: .triageDefer
+            case .alreadyDone: .triageDoneAt
+            case .drop: .triageDrop
+            case .keep: .triageKeep
             }
         }
 
@@ -297,7 +366,8 @@ private struct PromptSheet<Field: View>: View {
 /// The queue as the shells present it: a sheet over whatever was on screen,
 /// with its own title and a Done button, on both platforms.
 struct TriageSheet: View {
-    let model: TriageModel
+    @Bindable var model: TriageModel
+    let preferences: KeyboardPreferences
 
     @Environment(\.dismiss) private var dismiss
 
@@ -312,5 +382,13 @@ struct TriageSheet: View {
                 }
         }
         .macSheetFrame(minWidth: 520, minHeight: 460)
+        .sheet(isPresented: $model.showsKeys) {
+            CheatSheetView(preferences: preferences, screen: .triage) { model.showsKeys = false }
+        }
+        .onAppear { model.isPresented = true }
+        .onDisappear {
+            model.isPresented = false
+            model.showsKeys = false
+        }
     }
 }

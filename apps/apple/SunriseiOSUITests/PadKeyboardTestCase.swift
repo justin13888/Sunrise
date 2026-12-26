@@ -48,6 +48,17 @@ class PadKeyboardTestCase: SunriseUITestCase {
         return field
     }
 
+    /// Scroll the sheet in front until `element` can be pressed.
+    func reveal(
+        _ element: XCUIElement, named name: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        for _ in 0..<10 {
+            if element.exists, element.isHittable { return }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(element.exists && element.isHittable, "\(name) can be reached", file: file, line: line)
+    }
+
     func cheatSheetIsOpen() -> Bool {
         app.descendants(matching: .any)["cheatsheet"].exists
     }

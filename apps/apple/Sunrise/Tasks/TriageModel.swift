@@ -27,6 +27,12 @@ final class TriageModel {
     private(set) var nowMs: UInt64 = 0
     private(set) var errorMessage: String?
 
+    /// Whether the queue is on screen, over everything else: the `?` sheet
+    /// for it then opens over it.
+    var isPresented = false
+    /// Whether that `?` sheet is up.
+    var showsKeys = false
+
     private let bridge: CoreBridge
 
     init(bridge: CoreBridge) {
@@ -73,6 +79,18 @@ final class TriageModel {
         return now
     }
 
+    /// Select the row `step` after the last one selected, stopping at either
+    /// end; the first, or the last going back, when none is.
+    func moveSelection(by step: Int) {
+        let ids = rows.map(\.task.id)
+        guard !ids.isEmpty else { return }
+        let from = step > 0
+            ? ids.lastIndex(where: selection.contains)
+            : ids.firstIndex(where: selection.contains)
+        let to = from.map { min(max($0 + step, 0), ids.count - 1) } ?? (step > 0 ? 0 : ids.count - 1)
+        selection = [ids[to]]
+    }
+
     func selectAll() {
         selection = Set(rows.map(\.task.id))
     }
@@ -89,6 +107,11 @@ final class TriageModel {
     func markDone(_ ids: [EntityRef], at date: Date) async {
         let ms = Int64((date.timeIntervalSince1970 * 1000).rounded())
         await run(.alreadyDone(completedAt: .instant(at: ms)), on: ids, label: L10n.Triage.doneConfirm)
+    }
+
+    /// Already done, as of the core's clock now.
+    func markDoneNow(_ ids: [EntityRef]) async {
+        await markDone(ids, at: openDonePicker())
     }
 
     /// Drop: cancelled, with the reason when one was typed. The core trims it

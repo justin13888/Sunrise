@@ -77,6 +77,34 @@ struct TriageModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// ↑ and ↓ start at the end they come from, stop at the last row, and
+    /// leave one row selected.
+    @Test
+    func theArrowsWalkTheQueueAndStopAtItsEnds() async throws {
+        let vault = try await TestVault()
+        _ = try await seed(vault)
+        _ = try await seed(vault)
+        let model = TriageModel(bridge: vault.bridge)
+        model.moveSelection(by: 1)
+        #expect(model.selection.isEmpty, "an empty queue has no row to select")
+        await model.refresh()
+        let ids = model.rows.map(\.task.id)
+        try #require(ids.count == 2)
+
+        model.moveSelection(by: 1)
+        #expect(model.selection == [ids[0]])
+        model.moveSelection(by: 1)
+        model.moveSelection(by: 1)
+        #expect(model.selection == [ids[1]])
+        model.selectAll()
+        model.moveSelection(by: -1)
+        #expect(model.selection == [ids[0]])
+        model.selection = []
+        model.moveSelection(by: -1)
+        #expect(model.selection == [ids[1]])
+        await vault.bridge.shutdown()
+    }
+
     /// Keep is one undoable command: the task leaves the queue, and Undo
     /// brings it back.
     @Test

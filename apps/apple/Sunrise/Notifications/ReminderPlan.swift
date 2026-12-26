@@ -437,11 +437,12 @@ extension NotificationKind {
     /// The command that does in the app what this kind's notification opens,
     /// where the keymap binds one — the key hint its Settings row shows
     /// (`docs/08-features/notifications.md` §Settings → Notifications): the
-    /// two briefs (and the nudge, which opens the morning one), Mark Done for
-    /// the task kinds, and Focus for a block.
+    /// two briefs, the triage queue for its nudge, Mark Done for the task
+    /// kinds, and Focus for a block.
     var keyAction: AppAction? {
         switch self {
-        case .morningBrief, .triageNudge: .morningSummary
+        case .morningBrief: .morningSummary
+        case .triageNudge: .triage
         case .eveningPlan, .windDown: .endOfDay
         case .taskReminder, .deadline, .routineDue: .markDone
         case .blockStart: .focusMode

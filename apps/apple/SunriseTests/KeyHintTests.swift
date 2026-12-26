@@ -15,29 +15,29 @@ struct KeyHintTests {
     @Test
     func aTooltipEndsOnItsKeyInParentheses() {
         #expect(
-            Keymap.help("Undo complete \u{2018}Report\u{2019}", for: .undo)
+            Keymap.standard.help("Undo complete \u{2018}Report\u{2019}", for: .undo)
                 == "Undo complete \u{2018}Report\u{2019} (⌘Z)"
         )
-        #expect(Keymap.help("Redo", for: .redo) == "Redo (⇧⌘Z)")
+        #expect(Keymap.standard.help("Redo", for: .redo) == "Redo (⇧⌘Z)")
     }
 
     /// No key, no parentheses: "Export as PDF… ()" would be a hint that
     /// teaches nothing and reads as a bug.
     @Test
     func anUnboundActionKeepsItsBareTitle() {
-        #expect(Keymap.help("Export", for: .exportPDF) == "Export")
-        #expect(Keymap.menuTitle("Defer a week", for: .listTop) == "Defer a week")
-        #expect(Keymap.pressHint(.exportPDF, to: "export").isEmpty)
+        #expect(Keymap.standard.help("Export", for: .exportPDF) == "Export")
+        #expect(Keymap.standard.menuTitle("Defer a week", for: .listTop) == "Defer a week")
+        #expect(Keymap.standard.pressHint(.exportPDF, to: "export").isEmpty)
     }
 
     @Test
     func aContextMenuRowSetsItsKeyApart() {
-        #expect(Keymap.menuTitle("Complete", for: .markDone) == "Complete   X")
+        #expect(Keymap.standard.menuTitle("Complete", for: .markDone) == "Complete   X")
     }
 
     @Test
     func anEmptyStateSentenceNamesTheKey() {
-        #expect(Keymap.pressHint(.quickCapture, to: "capture") == "Press ⌘N to capture.")
+        #expect(Keymap.standard.pressHint(.quickCapture, to: "capture") == "Press ⌘N to capture.")
     }
 
     /// The note editor's table in the spec, transcribed a second time.
@@ -51,20 +51,20 @@ struct KeyHintTests {
             (.code, press("e", [.command]))
         ]
         for (mark, chord) in expected {
-            #expect(Keymap.chord(for: mark) == chord, "\(mark.label)")
+            #expect(Keymap.standard.chords(for: mark.action) == [chord], "\(mark.label)")
         }
-        #expect(Keymap.help("Bold", chord: Keymap.chord(for: .bold)) == "Bold (⌘B)")
+        #expect(Keymap.standard.help("Bold", for: .noteBold) == "Bold (⌘B)")
     }
 
+    /// The keys nobody can move, because a field or the platform owns them.
     @Test
-    func theControlChordsAreTheConventionalOnes() {
-        #expect(Keymap.quit == press("q", [.command]))
-        #expect(Keymap.submitCapture == press(.returnKey))
+    func theFixedKeysAreTheConventionalOnes() {
+        #expect(Keymap.fixed(.quit) == press("q", [.command]))
+        #expect(Keymap.fixed(.submitCapture) == press(.returnKey))
+        #expect(Keymap.fixed(.acceptSuggestion) == press(.tab))
+        #expect(Keymap.fixed(.removeScope) == press(.deleteKey))
         // `docs/08-features/search.md` §Saved searches: ⌘S saves the search.
-        #expect(Keymap.saveSearch == press("s", [.command]))
-        #expect(Keymap.help("Save Search", chord: Keymap.saveSearch) == "Save Search (⌘S)")
-        #expect(Keymap.acceptSuggestion == press(.tab))
-        #expect(Keymap.removeScope == press(.deleteKey))
+        #expect(Keymap.standard.help("Save Search", for: .saveSearch) == "Save Search (⌘S)")
     }
 }
 
@@ -75,26 +75,26 @@ struct KeyHintTests {
 struct KeymapReachTests {
     /// Every bound action this platform offers.
     private var bound: [AppAction] {
-        AppAction.allCases.filter { $0.isOffered && !Keymap.chords(for: $0).isEmpty }
+        AppAction.allCases.filter { $0.isOffered && !Keymap.standard.chords(for: $0).isEmpty }
     }
 
-    /// The palette itself is the one exception: it does not list itself,
-    /// because it is already open — its chord is in the menu and the sheet.
+    /// Every command that runs from anywhere is in the palette. The palette
+    /// does not list itself: it is already open.
     @Test
-    func everyBoundActionIsInThePalette() {
-        for action in bound where action != .commandPalette {
+    func everyApplicationActionIsInThePalette() {
+        for binding in Keymap.standard.bindings(in: .application)
+        where binding.action.isOffered && binding.action != .commandPalette && binding.action != .quit {
             #expect(
-                CommandPaletteModel.catalogue.contains(action),
-                "\(action.title) has a key and no palette row"
+                CommandPaletteModel.catalogue.contains(binding.action),
+                "\(binding.action.title) has a key and no palette row"
             )
         }
     }
 
     @Test
-    func everyBoundActionIsOnTheCheatSheet() {
-        let titles = CheatSheet.sections(for: KeyboardContext(hasList: true))
-            .flatMap(\.rows)
-            .map(\.title)
+    func everyBoundActionIsOnSomeCheatSheet() {
+        let titles = Set(KeyScreen.all.flatMap { CheatSheet.sections(for: KeyboardContext(screen: $0)) }
+            .flatMap(\.rows).map(\.title))
         for action in bound {
             #expect(titles.contains(action.title), "\(action.title) has a key and no cheat-sheet row")
         }
@@ -106,19 +106,19 @@ struct KeymapReachTests {
     /// them through ``Keymap/menuTitle(_:for:)``.
     @Test
     func everyApplicationActionIsInAMenu() {
-        for binding in Keymap.application where binding.action.isOffered {
+        for binding in Keymap.standard.bindings(in: .application) where binding.action.isOffered {
             #expect(
-                CommandMenus.all.contains(binding.action),
+                CommandTable.spec(for: binding.action).menu != nil,
                 "\(binding.action.title) is bound to \(binding.chord.display) and in no menu"
             )
         }
     }
 
-    /// One action, one menu item: two items on one chord is one of them never
-    /// firing.
+    /// What takes something away asks first or can be undone, and the table
+    /// says which those are.
     @Test
-    func noActionIsInTwoMenus() {
-        #expect(Set(CommandMenus.all).count == CommandMenus.all.count)
+    func droppingATaskIsTheDestructiveCommand() {
+        #expect(AppAction.allCases.filter(\.isDestructive) == [.triageDrop])
     }
 
     /// Print is offered on both platforms; Export as PDF on the Mac only,
@@ -148,14 +148,16 @@ struct NoLiteralChordTests {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
 
-    /// What may follow `.keyboardShortcut(`. An action, one of `Keymap`'s
-    /// control chords, or a role — `.defaultAction` and `.cancelAction` name
+    /// What may follow `.keyboardShortcut(`. An action, a chord read from the
+    /// table, or a role — `.defaultAction` and `.cancelAction` name
     /// what the button *is*, and the platform picks the key.
-    private static let allowed = ["for:", "Keymap.", ".defaultAction", ".cancelAction"]
+    private static let allowed = [
+        "for:", "Keymap.", "_ chord:", "chord", "KeyChord.shifted(", ".defaultAction", ".cancelAction"
+    ]
 
     @Test
     func everyKeyboardShortcutIsReadFromTheKeymap() throws {
-        let sites = try Self.sites()
+        let sites = try Self.sites(of: ".keyboardShortcut(")
         // The anchor: a scan that found nothing would be green over nothing.
         #expect(sites.count >= 10, "found only \(sites.count) `.keyboardShortcut(` sites")
         #expect(sites.contains { $0.file == "SavedViewsMenu.swift" })
@@ -164,11 +166,36 @@ struct NoLiteralChordTests {
                 """
                 \(site.file):\(site.line) binds `.keyboardShortcut(\(site.argument)`.
 
-                Every chord lives in `Keymap` (docs/08-features/keyboard.md \
-                Rule 2). Add an `AppAction` with its binding and use \
-                `.keyboardShortcut(for:)`, or add a control chord to `Keymap`.
+                Every chord lives in `CommandTable` (docs/08-features/keyboard.md \
+                Rule 2). Add an `AppAction` with its row in `CommandTable` and \
+                use `.boundKey(for:)`.
                 """
             )
+        }
+    }
+
+    /// Every key read with `onKeyPress(` rather than from the keymap is a
+    /// field's own, and the table has it: so it is on the `?` sheet too. The
+    /// palette's and the capture sheet's own are the two exceptions, each a
+    /// field in a sheet with nothing else on it.
+    @Test
+    func everyLiteralKeyPressIsAFixedKeyInTheTable() throws {
+        let documented: [String: AppAction] = [
+            "CaptureBar.swift .escape": .leaveField, "TaskInspector.swift .escape": .leaveField,
+            "SearchView.swift .downArrow": .searchResults, "SearchView.swift .return": .searchResults
+        ]
+        let sheets: Set = [
+            "CommandPaletteView.swift .upArrow", "CommandPaletteView.swift .downArrow",
+            "CommandPaletteView.swift .return", "QuickCaptureView.swift .escape"
+        ]
+        let sites = try Self.sites(of: ".onKeyPress(")
+            .filter { !$0.argument.hasPrefix("phases:") && !$0.argument.hasPrefix("Keymap.fixed(") }
+        #expect(!sites.isEmpty)
+        for site in sites {
+            let key = "\(site.file) \(site.argument.prefix { $0 != ")" })"
+            if sheets.contains(key) { continue }
+            let action = try #require(documented[key], "\(key) is read outside the keymap")
+            #expect(CommandTable.spec(for: action).isFixed)
         }
     }
 
@@ -178,9 +205,9 @@ struct NoLiteralChordTests {
         let argument: String
     }
 
-    /// Every `.keyboardShortcut(` call in the app's own sources, comments
+    /// Every use of `call` in the app's own sources, comments
     /// stripped so a sentence about a shortcut is not mistaken for one.
-    private static func sites() throws -> [Site] {
+    private static func sites(of call: String) throws -> [Site] {
         var found: [Site] = []
         for folder in ["Sunrise", "macOS", "iOS"] {
             let directory = root.appending(path: folder)
@@ -192,8 +219,8 @@ struct NoLiteralChordTests {
                     .components(separatedBy: .newlines)
                 for (index, raw) in lines.enumerated() {
                     let code = raw.components(separatedBy: "//").first ?? raw
-                    guard let call = code.range(of: ".keyboardShortcut(") else { continue }
-                    let argument = code[call.upperBound...].trimmingCharacters(in: .whitespaces)
+                    guard let use = code.range(of: call) else { continue }
+                    let argument = code[use.upperBound...].trimmingCharacters(in: .whitespaces)
                     found.append(Site(file: file.lastPathComponent, line: index + 1, argument: argument))
                 }
             }
@@ -208,15 +235,16 @@ struct EmptyStateHintTests {
     func aListCaptureCanFillNamesTheCaptureKey() {
         let hint = "Press ⌘N to capture."
         let stream = TaskListKind.stream(id: "str_1", name: "Home")
-        #expect(TaskListKind.todayAll.emptyDescription(hinted: true).hasSuffix(hint))
-        #expect(TaskListKind.inbox.emptyDescription(hinted: true) == "Your Inbox is empty. \(hint)")
-        #expect(stream.emptyDescription(hinted: true).hasSuffix(hint))
+        #expect(TaskListKind.todayAll.emptyDescription(hinted: true, .standard).hasSuffix(hint))
+        let inbox = TaskListKind.inbox.emptyDescription(hinted: true, .standard)
+        #expect(inbox == "Your Inbox is empty. \(hint)")
+        #expect(stream.emptyDescription(hinted: true, .standard).hasSuffix(hint))
     }
 
     @Test
     func searchNamesItsField() {
-        let blank = TaskListKind.search(text: "").emptyDescription(hinted: true)
-        let missed = TaskListKind.search(text: "ferry").emptyDescription(hinted: true)
+        let blank = TaskListKind.search(text: "").emptyDescription(hinted: true, .standard)
+        let missed = TaskListKind.search(text: "ferry").emptyDescription(hinted: true, .standard)
         #expect(blank.hasSuffix("Press ⌘F to jump to the field."))
         #expect(missed == "Nothing matches \u{201c}ferry\u{201d}. Press ⌘K to start a new search.")
     }
@@ -225,13 +253,14 @@ struct EmptyStateHintTests {
     /// would be written and filtered straight back out.
     @Test
     func aListThatRefusesCaptureTeachesNoCaptureKey() {
-        #expect(TaskListKind.today(contexts: ["ctx_1"]).emptyHint.isEmpty)
-        #expect(TaskListKind.context(id: "ctx_1", name: "errands").emptyHint.isEmpty)
+        #expect(TaskListKind.today(contexts: ["ctx_1"]).emptyHint(.standard).isEmpty)
+        #expect(TaskListKind.context(id: "ctx_1", name: "errands").emptyHint(.standard).isEmpty)
     }
 
     /// A phone has no key to press, so its empty state is the bare sentence.
     @Test
     func withoutAKeyboardTheSentenceStandsAlone() {
-        #expect(TaskListKind.inbox.emptyDescription(hinted: false) == TaskListKind.inbox.emptyMessage)
+        let inbox = TaskListKind.inbox
+        #expect(inbox.emptyDescription(hinted: false, .standard) == inbox.emptyMessage)
     }
 }

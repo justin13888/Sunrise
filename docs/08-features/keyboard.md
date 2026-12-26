@@ -43,25 +43,26 @@ reads the chord in words ("Command Shift N").
 
 ### 2. One keymap source
 
-Each client has exactly **one** table of bindings (`Keymap` on Apple, in
-`apps/apple/Sunrise/Keyboard/Keymap.swift`). Every binding, every hint and every
-palette entry is derived from it. No view binds a key with a literal chord, and
-every bound action is an action in that table, so the palette and cheat sheet
-can list it. A test in each client enforces both halves: no literal chord
-outside the table, and every action with a chord appears in the palette, the
-cheat sheet and at least one menu.
+Each client has exactly **one** table of commands and destinations
+(`CommandTable` on Apple, in `apps/apple/Sunrise/Keyboard/CommandTable.swift`).
+A row holds what the command is called, where its keys work, the keys it starts
+with, the menu that carries it, the screen it goes to and whether it takes
+something away. The keys in force are that table with the user's own bindings
+over it (`Keymap`, [§Changing a binding](#changing-a-binding)). Every binding,
+hint, menu item, palette entry, key command and row of the `?` sheet is read
+from there. No view binds a key with a literal chord, and a key that works on a
+screen is on that screen's `?` sheet.
 
-On Apple the two halves are `NoLiteralChordTests` and `KeymapReachTests`
-(`apps/apple/SunriseTests/KeyHintTests.swift`). A `.keyboardShortcut(` may name
-an action (`for:`), one of `Keymap`'s control chords, or a role
-(`.defaultAction`, `.cancelAction`), whose key the platform picks. The control
-chords are the three that belong to a control rather than to the app, so none
-is an action and none is in the palette: ⌘Q on the menu bar panel's Quit
-button, Return on the capture bar's Add button, and the note editor's marks
-below. Which menu carries each action is data too, `CommandMenus`, which the
-Mac's menu bar and the iPad's key commands both draw from. The row keys are
-bare letters and so cannot be menu equivalents; their menu is the row's
-context menu, which prints them.
+On Apple `KeymapTests` and `KeyHintTests` hold this: no literal chord outside the
+table, every key pressed in a field one the table has, every key of a menu in a
+menu and in the palette, and, for every screen (`KeyScreen`), every binding live
+on it is on its sheet. The row keys are bare letters and so cannot be menu
+equivalents; their menu is the row's context menu, which prints them.
+
+A few keys belong to a control or to the platform. They are in the table, so the
+sheet lists them, and nobody can move them: Return in the capture field, Esc and
+⌘. out of a field, Return and Esc on a plan, Tab, Backspace, Down and Return in
+the search field, and ⌘Q.
 
 ### 3. Desktop parity
 
@@ -83,9 +84,9 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   popover or the palette is over the list, the rows are not given the keyboard
   and answer no key. On the Mac, where a popover is a window of its own and may
   leave the keys with the list, it covers the rows it lies over.
-- **A key that changes the screen does nothing while a sheet is over it**: `⌘1`
-  to `⌘3`, both searches, in-app capture, the two daily briefs and the inspector
-  toggle. The user could not see the change, and the keyboard would leave the
+- **A key that changes the screen does nothing while a sheet is over it**: every
+  destination, the calendar's own keys, both searches, the palette, in-app
+  capture, a new stream and the inspector toggle. The user could not see the change, and the keyboard would leave the
   field being typed into. Undo, Redo and global capture still work there. A
   command chosen in the palette runs as the palette closes.
 - **The list scrolls to the cursor** whenever the cursor moves, until the whole
@@ -116,8 +117,10 @@ Defaults follow platform conventions.
 
 > **Reading the macOS column.** Every binding below is **implemented and
 > reachable** in `apps/apple`, transcribed as data in
-> `apps/apple/Sunrise/Keyboard/Keymap.swift` and resolved in one of two scopes
-> (`.application`, attached to the window; `.list`, attached to the task list).
+> `apps/apple/Sunrise/Keyboard/CommandTable.swift` and resolved in the scope it is
+> live in (`KeyScope`): `application` on the menus, `window` on any screen while
+> no field has the keyboard, and one each for the task list, the calendar, its
+> blocks, its tray, the triage queue, the capture field, search and a note.
 > The Win/Linux and Web columns are the same actions under the desktop parity
 > rule above; nothing in them is implemented yet.
 
@@ -128,10 +131,14 @@ Defaults follow platform conventions.
 | Today | `Cmd+1` | `Ctrl+1` | `g t` |
 | Inbox | `Cmd+2` | `Ctrl+2` | `g i` |
 | Upcoming | `Cmd+3` | `Ctrl+3` | — |
+| Triage (needs decision) | `Cmd+4` | `Ctrl+4` | — |
+| Calendar | `Cmd+5` | `Ctrl+5` | — |
+| Plan my day | `Cmd+Opt+P` | `Ctrl+Alt+P` | — |
+| Settings | `Cmd+,` | `Ctrl+,` | — |
 | Search (keeping the query) | `Cmd+F` | `Ctrl+F` | `/` |
 | Search (fresh query) | `Cmd+K` | `Ctrl+K` | `/` |
 | Open command palette | `Cmd+Shift+P` | `Ctrl+Shift+P` | `Ctrl+Shift+P` |
-| Cheat sheet | `?` (in list), `Cmd+/` (menu) | `?` | `?` |
+| Cheat sheet | `?` (outside a field), `Cmd+/` (menu) | `?` | `?` |
 | New stream | `Cmd+Shift+S` | `Ctrl+Shift+S` | — |
 | Import calendar (.ics) | `Cmd+Shift+I` | — | — |
 | Print the current screen | `Cmd+P` | — | — |
@@ -151,29 +158,24 @@ Defaults follow platform conventions.
 | Undo | `Cmd+Z` | `Ctrl+Z` | `Ctrl+Z` |
 | Redo | `Cmd+Shift+Z` | `Ctrl+Y` | `Ctrl+Y` |
 
-### Specified bindings, not built
+Unplanned, Focus, Routines, Review and Here Now have no key to begin with. The
+palette and the menus reach them, and each can be given one.
 
-Bindings the feature specs assign, reserved here so no other action takes them.
-They join the table above, with their hints, when their features land
-([#1486](https://github.com/justin13888/Sunrise/issues/1486), [#1482](https://github.com/justin13888/Sunrise/issues/1482)).
+### Keys of one screen
 
 | Action | macOS | Desktop (Win/Linux) | Spec |
 |---|---|---|---|
-| Needs decision (triage) | `Cmd+4` | `Ctrl+4` | [`planning-views.md`](./planning-views.md) |
-| Plan my day | `Cmd+Opt+P` | `Ctrl+Alt+P` | [`planner.md`](./planner.md) |
+| Calendar: today | `Cmd+T` | `Ctrl+T` | [Calendar](#calendar) |
+| Calendar: previous / next day or week | `Cmd+←` / `Cmd+→` | `Ctrl+←` / `Ctrl+→` | [Calendar](#calendar) |
+| Calendar: day / week | `Cmd+Opt+1` / `Cmd+Opt+2` | `Ctrl+Alt+1` / `Ctrl+Alt+2` | [Calendar](#calendar) |
+| Triage: up / down a row | `↑` / `↓` | same | [`planning-views.md`](./planning-views.md) |
+| Triage: Defer | `D` | same | [`planning-views.md`](./planning-views.md) |
+| Triage: Already done, now | `X` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Already done at… | `Shift+X` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Drop | `Backspace` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Keep | `Shift+K` | same | [`planning-views.md`](./planning-views.md) |
-
-Built on macOS in the screens they belong to, and not in the `?` sheet yet
-([#1486](https://github.com/justin13888/Sunrise/issues/1486)):
-
-| Action | macOS | Desktop (Win/Linux) | Spec |
-|---|---|---|---|
 | Save search | `Cmd+S` (in search) | `Ctrl+S` | [`search.md`](./search.md) |
-| Nudge a block by one snap | `Opt+↑/↓` | `Alt+↑/↓` | [`planner.md`](./planner.md) |
-| Resize a block by one snap | `Shift+Opt+↑/↓` | `Shift+Alt+↑/↓` | [`planner.md`](./planner.md) |
-| Move a block a day | `Opt+←/→` | `Alt+←/→` | [`planner.md`](./planner.md) |
+| Out of a field, back to the rows | `Esc` or `Cmd+.` | `Esc` | [Mobile keyboards](#mobile-keyboards) |
 
 Four entries need their exact behaviour stated, because the obvious reading is
 wrong:
@@ -182,8 +184,8 @@ wrong:
   to the one Search surface; the only difference is that `Cmd+K` clears the
   standing query first and `Cmd+F` keeps it. There is no in-place list filter.
 - **`?` cannot be a menu key equivalent on macOS**, so the cheat sheet also
-  carries `Cmd+/`, which is what appears in the Help menu. `?` works while the
-  list has focus.
+  carries `Cmd+/`, which is what appears in the Help menu. `?` works on any
+  screen while no field has the keyboard.
 - **`Cmd+P` prints the screen, not the selection.** It renders whatever the
   detail pane is showing — a task list, search results, the calendar day or
   week grid, or the weekly or daily review. On Review → Trends or → History it
@@ -197,17 +199,18 @@ wrong:
   matching export is a submenu (Today | This Week) with no chord, since a
   shortcut that silently picks a window would be guessing.
 
-**Remapping is not implemented** ([#1487](https://github.com/justin13888/Sunrise/issues/1487)). `Keymap.bindings` is a compile-time constant
-and Settings → Keyboard offers only the vim toggle below. When remapping lands
-it edits the one keymap source, so every hint follows the user's binding.
-
 ### Changing a binding
 
-A client that supports it lets each binding be changed, cleared and reset, one
+**Settings → Keyboard → Customize** lets each binding be changed, cleared and reset, one
 at a time or all at once. The user's bindings are an override over the table on
 this page, kept per device and never synced, as the vim switch is: the core
 preference `keyboard.bindings`
 ([`preferences.md`](../02-domain/preferences.md)).
+
+The Mac's system-wide capture shortcut follows its binding too: it is registered
+again when the binding changes, for the key that types that character on the
+keyboard layout in use, and not at all when it is cleared. While a new key is
+being pressed, no menu and no system-wide shortcut answers.
 
 **What is stored.** One JSON object. Each key names a binding as `scope.action`,
 and each value is its list of keys; an empty list is a key taken away. A binding
@@ -245,8 +248,7 @@ not the user's to move.
 ### Note editor
 
 The rich-text editor on a Task's body carries its own inline-formatting keymap
-(`apps/apple/Sunrise/Notes/NoteInlineText.swift`), which the list keymap does
-not shadow:
+(the `note` scope), which the list keymap does not shadow:
 
 | Action | macOS |
 |---|---|
@@ -256,18 +258,33 @@ not shadow:
 | Strikethrough | `Cmd+X` |
 | Code | `Cmd+E` |
 
-### Calendar block
+### Calendar
 
-A block on the calendar grid that has keyboard focus takes the planning keys,
-the keyboard path of every drag ([`planner.md`](./planner.md) §Client
-contract). Each previews the plan the same drag would, and nothing is written
-until Return. They are `Keymap.planning`, not `AppAction`s: each acts on one
+The calendar's keys sit on its toolbar, so a sheet over it keeps `Cmd+←` for its
+text. Its controls show them in their tooltips. From the palette each shows the
+calendar first.
+
+| Action | macOS, and an iPad with a keyboard |
+|---|---|
+| Today | `Cmd+T` |
+| Previous / next day or week | `Cmd+Left` / `Cmd+Right` |
+| Day / week | `Cmd+Opt+1` / `Cmd+Opt+2` |
+| Next / previous block | `Cmd+Down` / `Cmd+Up` |
+| Show or hide the task tray | `Cmd+Shift+T` |
+| In the tray: up / down a row | `Up` / `Down` |
+| In the tray: place the task in the next free slot | `Return` |
+| In the tray: close it | `Esc` |
+
+A block that has keyboard focus takes the planning keys, and so does a task being
+placed from the tray, except the two that move an end. They are the keyboard path
+of every drag ([`planner.md`](./planner.md) §Client contract). Each previews the
+plan the same drag would, and nothing is written until Return. Each acts on one
 block and the plan in progress, so none runs from the palette. The block's
 tooltip and spoken hint list them. One event of a repeating block takes them
 too: they preview that event alone, and Return asks "which events?" before
 it commits.
 
-| Action | macOS |
+| Action | macOS, and an iPad with a keyboard |
 |---|---|
 | Move one snap earlier / later | `Opt+Up` / `Opt+Down` |
 | Move the end one snap earlier / later | `Opt+Shift+Up` / `Opt+Shift+Down` |
@@ -283,7 +300,8 @@ this device's overlay (`docs/02-domain/preferences.md`). An earlier build kept
 it in `UserDefaults` under `editor.vim_mode`; the first vault bind moves it and
 deletes that key. Reachable from Settings → Keyboard and from the `?` cheat
 sheet, which carries the same toggle so the mode is discoverable from the place
-that documents it. **Available on macOS only.** Web is unbuilt.
+that documents it. **Available on macOS, and on an iPhone or iPad with an attached
+keyboard.** Web is unbuilt.
 
 ### What vim mode is
 
@@ -336,8 +354,9 @@ focused) the browser keeps the binding.
 ## Discoverability
 
 - `?` in any view opens a contextual cheat sheet — on macOS, and on an iPad
-  with an attached keyboard, where `?` works in a list and ⌘/ everywhere. It is
-  inert on an iPhone; see [Mobile keyboards](#mobile-keyboards).
+  with an attached keyboard, where `?` works in a list, on the calendar and in the
+  triage queue, and ⌘/ everywhere. It lists the keys of the screen it was opened
+  on, with the user's own changes in it. It is inert on an iPhone; see [Mobile keyboards](#mobile-keyboards).
 - Every surface shows the binding of every action it offers, per
   [Rule 1](#1-hints-everywhere).
 - New users see an opt-in "show keyboard tips" coachmark, whose tips name keys.
@@ -370,20 +389,26 @@ Commands still waiting when the vault closes go with it.
 
 - **An iPad with an attached keyboard runs the desktop set**, as
   [Rule 3](#3-desktop-parity) requires. The row-scoped bindings and the vim
-  subset come from `onKeyChord` on the shared `TaskListView`, but for `?`: iOS
-  reports that key to `onKeyPress` without its Shift, so on an iPad the rows
-  answer it as a key command, live only while they have the keyboard. The `⌘` bindings
+  subset come from `onKeyChord` on the shared `TaskListView`, but for the bare
+  symbols, `?` and vim's `:` and `/` among them: iOS reports such a key to
+  `onKeyPress` without its Shift, so on an iPad the rows, the calendar and the
+  triage queue answer each as a key command (`SymbolKeyCommands`), live only while
+  no field there has the keyboard. The `⌘` bindings
   come from `KeyCommandMenus` (`apps/apple/Sunrise/Keyboard/KeyboardCommands.swift`),
   attached to the iOS scene: SwiftUI turns each into a `UIKeyCommand`, listed in
   the ⌘-hold overlay and the iPadOS menu bar, and each hands its action to the
   tab shell exactly as a Mac menu item hands it to the window. The command
-  palette (`⇧⌘P`) and the cheat sheet (`⌘/`, or `?` in a list) open as sheets.
+  palette (`⇧⌘P`) and the cheat sheet (`⌘/`, or `?`) open as sheets.
   Undo and Redo replace the system's own Edit items rather than sit beside
-  them, as `⌘Z` acts on the vault on the Mac. Print and Export as PDF are the
-  Mac's alone and are not offered. **An iPhone keeps the palette and the cheat
+  them, as `⌘Z` acts on the vault on the Mac. Export as PDF is the
+  Mac's alone and is not offered: the iPad's print sheet already saves one.
+  **An iPhone keeps the palette and the cheat
   sheet inert** and shows no empty-state hints: a phone is exempt from Rule 3,
   and teaching ⌘ chords on a device that almost never has a keyboard is noise.
   Android has no client yet.
+- **`⌘.` leaves a field where there is no Esc.** Some iPad keyboards have no Esc
+  key, so `⌘.`, the platform's other one, gives the keyboard from the capture
+  field or the inspector back to the rows.
 - **A software keyboard is told what the field holds.** Capture takes a `text`
   input mode with autocorrect off and no autocapitalisation, so that `#`, `@`,
   `^`, `!` and `~` are typed as-is and predictive text cannot rewrite a token
@@ -427,4 +452,4 @@ Where a keyboard shortcut conflicts with a user-installed system shortcut: the u
 
 ### `Ctrl+Shift+P` on web
 
-The web app intercepts `Ctrl+Shift+P` only when focus is inside the app's main element (not in browser chrome / DevTools). Documented in user-facing help. Rebinding is planned ([#1487](https://github.com/justin13888/Sunrise/issues/1487)). Today no client can rebind a key: Settings → Keyboard on macOS and iOS offers only the vim toggle, and the bindings in this document are fixed.
+The web app intercepts `Ctrl+Shift+P` only when focus is inside the app's main element (not in browser chrome / DevTools). Documented in user-facing help. A user who wants another key gives the palette one ([§Changing a binding](#changing-a-binding)).

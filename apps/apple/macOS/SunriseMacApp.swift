@@ -106,6 +106,13 @@ struct SunriseApp: App {
                 Divider()
                 AppMenuItems(surfaces: surfaces)
             }
+            // Settings is a sheet on the window, which is what it is about,
+            // so its menu item opens one as every other command does.
+            CommandGroup(replacing: .appSettings) {
+                ForEach(KeyMenu.settings.actions, id: \.self) { action in
+                    CommandMenuItem(surfaces: surfaces, action: action)
+                }
+            }
             CommandGroup(after: .toolbar) {
                 GoMenuItems(surfaces: surfaces)
             }

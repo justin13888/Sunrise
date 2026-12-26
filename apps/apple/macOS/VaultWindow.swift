@@ -74,7 +74,7 @@ struct VaultWindow: View {
                 // the preference off rather than hiding one instance: someone
                 // who has read it once has read it.
                 if tips.isEnabled {
-                    NoteBanner(text: KeyboardTips.hint) { tips.isEnabled = false }
+                    NoteBanner(text: KeyboardTips.hint(keys.keymap)) { tips.isEnabled = false }
                 }
                 if let note = browse.undoNote {
                     NoteBanner(text: note) { browse.dismissUndoNote() }
@@ -107,16 +107,19 @@ struct VaultWindow: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button(L10n.Triage.title, systemImage: "tray.full") { showingTriage = true }
+                    .help(keys.keymap.help(L10n.Triage.title, for: .triage))
                     .accessibilityIdentifier("triage.open")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button(L10n.Places.title, systemImage: "mappin.and.ellipse") { showingPlaces = true }
+                    .help(keys.keymap.help(L10n.Places.title, for: .places))
             }
             ToolbarItem(placement: .primaryAction) {
                 Button(L10n.Mac.settings, systemImage: "gearshape") { showingSettings = true }
+                    .help(keys.keymap.help(L10n.Mac.settings, for: .settings))
             }
         }
-        .sheet(isPresented: $showingTriage) { TriageSheet(model: models.triage) }
+        .sheet(isPresented: $showingTriage) { TriageSheet(model: models.triage, preferences: keys) }
         .sheet(isPresented: $showingPlaces) { HereNowSheet(bridge: bridge, monitor: surfaces.places) }
         .sheet(isPresented: $savingView) {
             SaveViewSheet(
@@ -163,14 +166,17 @@ struct VaultWindow: View {
         .modifier(IcalSurfaces(model: surfaces.ical))
         .modifier(
             KeyboardSurfaces(
+                models: models,
                 sheets: sheets,
                 palette: palette,
                 preferences: keys,
                 list: activeList,
-                hasList: showsRows,
+                screen: screen,
                 showingCheatSheet: $showingCheatSheet,
                 creatingStream: $creatingStream,
                 perform: perform,
+                show: { selection = $0 },
+                reveal: { surfaces.open(.entity($0)) },
                 createStream: { name, edit in
                     await browse.createStream(
                         name: name,
@@ -188,11 +194,10 @@ struct VaultWindow: View {
         // consume the press before it reaches this far, but "should" is not a
         // good enough guarantee for a key that would otherwise interrupt
         // someone mid-sentence.
-        .onKeyPress("?") {
-            guard pane != .capture, pane != .search else { return .ignored }
-            showingCheatSheet = true
-            return .handled
-        }
+        .onKeyChord(
+            scopes: [.window], in: keys.keymap, isLive: { pane != .capture && pane != .search },
+            perform: { perform($0); return true }
+        )
         .onChange(of: selection) { _, destination in
             guard case let .list(kind)? = destination else { return }
             Task { await list.show(kind) }
@@ -232,7 +237,7 @@ struct VaultWindow: View {
         .task { await surfaces.reminders?.follow() }
         .task { await undo.follow() }
         .task { await savedViews.load() }
-        .following(models.time).modifier(RowKeyboardHost(keyboard: keyboard))
+        .following(models.time).modifier(RowKeyboardHost(keyboard: keyboard, keymap: keys.keymap))
         // "Not actionable here" follows presence, which no change batch announces (#1349).
         .modifier(PresenceRefresh(models: models, monitor: surfaces.places))
         .onChange(of: settings.relayURL) { Task { await startSync() } }
@@ -298,21 +303,16 @@ struct VaultWindow: View {
         return list
     }
 
-    /// Whether what is on screen has rows at all. Decides what the cheat sheet
+    /// What is on screen, as the keyboard sees it. Decides what the `?` sheet
     /// prints and whether the palette offers the row commands.
-    private var showsRows: Bool {
-        switch selection {
-        case .list, .search: true
-        default: false
-        }
-    }
+    private var screen: KeyScreen { KeyScreen(selection) }
 
     private var escapes: ListEscapes {
         ListEscapes(
             showFocus: { selection = .focus },
             openSearch: { perform(.searchInView) },
             openPalette: { perform(.commandPalette) },
-            openCheatSheet: { showingCheatSheet = true }
+            openCheatSheet: showCheatSheet
         )
     }
 
@@ -344,9 +344,9 @@ struct VaultWindow: View {
         switch action {
         case .quickCaptureGlobal: surfaces.openQuickCapture()
         case .quickCapture: openCapture()
-        case .commandPalette: palette.present(hasSelection: !rows.isEmpty && showsRows)
+        case .commandPalette: palette.present(hasSelection: !rows.isEmpty && screen.hasRows)
         case .newStream: creatingStream = true
-        case .cheatSheet: showingCheatSheet = true
+        case .cheatSheet: showCheatSheet()
         case .undo: Task { await undo.undo() }
         case .redo: Task { await undo.redo() }
         case .printView, .exportPDF: PrintCommand.run(action, document: printable)
@@ -410,12 +410,24 @@ extension VaultWindow {
         case let .destination(destination, entity):
             selection = destination
             if let entity { reveal(entity) }
+        case let .sheet(sheet): present(sheet)
+        }
+    }
+
+    private func present(_ sheet: DeepLink.Sheet) {
+        switch sheet {
         // A sync or security notification asks for Settings, where sync
         // status, the devices and the recovery code live.
-        case .sheet(.settings): showingSettings = true
-        case .sheet(.triage): showingTriage = true
-        case .sheet(.places): showingPlaces = true
+        case .settings: showingSettings = true
+        case .triage: showingTriage = true
+        case .places: showingPlaces = true
         }
+    }
+
+    /// The `?` sheet, over the window or over the triage queue in front of it:
+    /// a window cannot show two sheets side by side.
+    private func showCheatSheet() {
+        if models.triage.isPresented { models.triage.showsKeys = true } else { showingCheatSheet = true }
     }
 
     /// Show the thing a link named on the screen it lives on. A read: the
@@ -432,15 +444,6 @@ extension VaultWindow {
     /// The commands that change what the window is showing.
     private func navigate(_ action: AppAction) -> Bool {
         switch action {
-        case .today:
-            selection = .list(.todayAll)
-            pane = .rows
-        case .inbox:
-            selection = .list(.inbox)
-            pane = .rows
-        case .upcoming:
-            selection = .list(.upcomingDefault)
-            pane = .rows
         case .searchInView:
             // This client has one search surface. ⌘F carries the query over —
             // "keep looking" — or, from a stream's or a context's list,
@@ -452,12 +455,15 @@ extension VaultWindow {
             search.clear()
             selection = .search
             pane = .search
-        // From the palette; the menu items reach these as deep links.
-        case .morningSummary: selection = .morning
-        case .endOfDay: selection = .evening
         // ⌘⌥I: the panel beside the list, which stays on the same screen.
         case .toggleInspector: sheets.toggleInspector()
-        default: return false
+        default:
+            return ScreenCommands(
+                calendar: calendar,
+                show: { selection = $0 },
+                toRows: { pane = .rows },
+                present: present
+            ).run(action)
         }
         return true
     }

@@ -27,6 +27,7 @@ struct BlockChip: View {
     @State private var stretch: CGFloat = 0
     @Environment(\.calendarMetrics) private var metrics
     @Environment(\.timeSettings) private var timeSettings
+    @Environment(\.keymap) private var keymap
 
     var body: some View {
         let top = metrics.offset(clockMs: placed.clock.topMs)
@@ -179,15 +180,11 @@ struct BlockChip: View {
         return words.count == 1 ? words[0] : ListFormatter.localizedString(byJoining: words)
     }
 
-    /// The planning keys, where they work: on the Mac, on every block, one
-    /// event of a repeating block too (`docs/08-features/keyboard.md` Rule 1
+    /// The planning keys, where they work: on a Mac and an iPad, on every
+    /// block, one event of a repeating block too (`docs/08-features/keyboard.md` Rule 1
     /// — a bound action shows its key wherever it appears).
     private var planningHint: String {
-        #if os(macOS)
-        L10n.Calendar.planKeysHint(keys: Keymap.planningLabel)
-        #else
-        ""
-        #endif
+        KeyboardClass.isDesktopClass ? L10n.Calendar.planKeysHint(keys: keymap.planningLabel) : ""
     }
 
     /// Drag the body: the block keeps its length and changes when it is.
@@ -399,32 +396,40 @@ struct PlanDecisionBanner: View {
     }
 }
 
-/// The planning keys on a block (``Keymap/planning``): the block takes
-/// keyboard focus, and a press it holds is handed to `handle`.
+/// The planning keys (``PlanKey``) on a block, or on a row of the task tray:
+/// it takes keyboard focus, and a key it holds is handed to `handle`.
 ///
-/// The keys are the Mac's only, as the keyboard path of a pointer drag. On
-/// iOS the chip stays a plain tap target: making it focusable there changes
-/// what a tap does on a phone, which has no keys to press.
+/// On a Mac and an iPad. A phone's chip stays a plain tap target: making it
+/// focusable changes what a tap does, on a device with no keys to press. On an
+/// iPad it is focusable for keys only (`.edit`), so a tap still does what it
+/// did.
 ///
-/// Every planning key is also an accessibility action, on both platforms,
+/// Every planning key is also an accessibility action, on every platform,
 /// for a reader who can neither drag nor press it: VoiceOver's actions
-/// rotor, Voice Control and Switch Control. An action is the key's own
-/// press handed to `handle`, so it previews through `plan_preview` exactly
-/// as the key does, and nothing is written until Apply plan
-/// (`docs/08-features/planner.md` §Client contract).
+/// rotor, Voice Control and Switch Control. It stays one for a key the user
+/// took away. An action is the key's own press handed to `handle`, so it
+/// previews through `plan_preview` exactly as the key does, and nothing is
+/// written until Apply plan (`docs/08-features/planner.md` §Client contract).
 struct PlanningKeys: ViewModifier {
     var focus: FocusState<String?>.Binding
     let id: String
-    let handle: (KeyChord) -> Bool
+    /// Which of the keys mean something here.
+    var keys = PlanKey.allCases
+    let handle: (PlanKey) -> Bool
+    @Environment(\.keymap) private var keymap
 
     func body(content: Content) -> some View {
         keyed(content)
             .accessibilityActions {
-                ForEach(Keymap.planning.indices, id: \.self) { index in
-                    let binding = Keymap.planning[index]
-                    Button(binding.key.spokenName) { _ = handle(binding.chord) }
+                ForEach(keys, id: \.self) { key in
+                    Button(key.action.title) { _ = handle(key) }
                 }
             }
+    }
+
+    private func press(_ press: KeyPress) -> KeyPress.Result {
+        guard let key = keymap.planKey(for: KeyChord(press)), keys.contains(key) else { return .ignored }
+        return handle(key) ? .handled : .ignored
     }
 
     @ViewBuilder
@@ -433,28 +438,17 @@ struct PlanningKeys: ViewModifier {
         content
             .focusable()
             .focused(focus, equals: id)
-            .onKeyPress(phases: .down) { press in
-                handle(KeyChord(press)) ? .handled : .ignored
-            }
+            .onKeyPress(phases: .down, action: press)
         #else
-        content
-        #endif
-    }
-}
-
-extension PlanKey {
-    /// The key's name as an accessibility action on a block.
-    var spokenName: String {
-        switch self {
-        case .earlier: L10n.Calendar.actionEarlier
-        case .later: L10n.Calendar.actionLater
-        case .shorter: L10n.Calendar.actionShorter
-        case .longer: L10n.Calendar.actionLonger
-        case .previousDay: L10n.Calendar.actionPreviousDay
-        case .nextDay: L10n.Calendar.actionNextDay
-        case .commit: L10n.Calendar.actionCommit
-        case .cancel: L10n.Calendar.actionCancel
+        if KeyboardClass.isDesktopClass {
+            content
+                .focusable(interactions: .edit)
+                .focused(focus, equals: id)
+                .onKeyPress(phases: .down, action: press)
+        } else {
+            content
         }
+        #endif
     }
 }
 

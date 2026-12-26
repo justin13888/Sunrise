@@ -30,21 +30,20 @@ enum HotkeyStatus: Equatable {
 
     var isActive: Bool { self == .active }
 
-    var explanation: String {
-        switch self {
-        case .active:
-            L10n.Mac.hotkeyActive
-        case .taken:
-            L10n.Mac.hotkeyTaken
-        case let .unavailable(code):
-            L10n.Mac.hotkeyUnavailable(code: String(code))
-        case .idle:
-            L10n.Mac.hotkeyIdle
+    /// What to tell the user, naming the shortcut `keymap` gives it.
+    func explanation(_ keymap: Keymap) -> String {
+        let keys = keymap.shortcutLabel(for: .quickCaptureGlobal)
+        return switch self {
+        case .active: L10n.Mac.hotkeyActive(shortcut: keys)
+        case .taken: L10n.Mac.hotkeyTaken(shortcut: keys)
+        case let .unavailable(code): L10n.Mac.hotkeyUnavailable(code: String(code))
+        case .idle: L10n.Mac.hotkeyIdle
         }
     }
 }
 
-/// The system-wide quick-capture hotkey, ⌘⇧N.
+/// The system-wide quick-capture hotkey: ⌘⇧N, or whatever key the user gave
+/// ``AppAction/quickCaptureGlobal``.
 ///
 /// # Why Carbon
 ///
@@ -72,16 +71,23 @@ final class HotkeyCenter {
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
 
-    /// ⌘⇧N — `docs/07-clients/interaction-patterns.md` §Quick capture.
-    private static let keyCode = UInt32(kVK_ANSI_N)
-    private static let modifiers = UInt32(cmdKey | shiftKey)
+    /// What is registered, or was last asked for.
+    private var chord: KeyChord?
     /// `'SUNR'`, the four-character signature Carbon identifies the hotkey by.
     private static let signature: OSType = 0x5355_4E52
 
-    /// Register the hotkey. Idempotent: a second call while active is a no-op
-    /// rather than a second registration the first would then leak.
-    func register() {
-        guard hotKey == nil else { return }
+    /// Register `chord` as the hotkey, letting go of any other. `nil` is no
+    /// hotkey. Idempotent: a second call for the same key while active is a
+    /// no-op rather than a second registration the first would then leak.
+    func register(_ chord: KeyChord?) {
+        guard hotKey == nil || chord != self.chord else { return }
+        unregister()
+        self.chord = chord
+        guard let chord else { return }
+        guard let keyCode = KeyCode.typing(chord.key) else {
+            status = Self.classify(OSStatus(paramErr))
+            return
+        }
 
         var spec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
@@ -98,8 +104,8 @@ final class HotkeyCenter {
 
         var ref: EventHotKeyRef?
         let result = RegisterEventHotKey(
-            Self.keyCode,
-            Self.modifiers,
+            UInt32(keyCode),
+            chord.modifiers.carbon,
             EventHotKeyID(signature: Self.signature, id: 1),
             GetApplicationEventTarget(),
             0,
@@ -162,4 +168,63 @@ final class HotkeyCenter {
     /// the status falls through to `.unavailable`, whose sentence carries the
     /// code and still points at the menu bar.
     nonisolated static let alreadyTaken: OSStatus = -9878
+}
+
+extension KeyModifiers {
+    /// The same modifiers as Carbon counts them.
+    var carbon: UInt32 {
+        var mask = 0
+        if contains(.control) { mask |= controlKey }
+        if contains(.option) { mask |= optionKey }
+        if contains(.shift) { mask |= shiftKey }
+        if contains(.command) { mask |= cmdKey }
+        return UInt32(mask)
+    }
+}
+
+/// Which key types a character.
+///
+/// `RegisterEventHotKey` takes a key's place on the keyboard and a binding is
+/// a character, so the place is looked up in the keyboard layout in use: ⌘⇧N
+/// is the key that types an N on a Dvorak keyboard too.
+enum KeyCode {
+    private static let positional: [Character: Int] = [
+        .upArrow: kVK_UpArrow, .downArrow: kVK_DownArrow,
+        .leftArrow: kVK_LeftArrow, .rightArrow: kVK_RightArrow,
+        .returnKey: kVK_Return, .tab: kVK_Tab, .space: kVK_Space,
+        .escape: kVK_Escape, .deleteKey: kVK_Delete
+    ]
+
+    /// `nil` when no key types `character` on its own on this layout.
+    static func typing(_ character: Character) -> UInt16? {
+        if let code = positional[character] { return UInt16(code) }
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+        else { return nil }
+        let layout = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        // Unshifted first, then with Shift for a symbol that needs it.
+        for shift in [UInt32(0), UInt32(shiftKey >> 8)] {
+            for code in UInt16(0)..<128 where typed(by: code, shift: shift, on: layout) == character {
+                return code
+            }
+        }
+        return nil
+    }
+
+    private static func typed(by code: UInt16, shift: UInt32, on layout: Data) -> Character? {
+        var dead: UInt32 = 0
+        var length = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        let status = layout.withUnsafeBytes { bytes -> OSStatus in
+            guard let base = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else {
+                return OSStatus(paramErr)
+            }
+            return UCKeyTranslate(
+                base, code, UInt16(kUCKeyActionDown), shift, UInt32(LMGetKbdType()),
+                OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, characters.count, &length, &characters
+            )
+        }
+        guard status == noErr, length > 0 else { return nil }
+        return String(utf16CodeUnits: characters, count: length).first
+    }
 }

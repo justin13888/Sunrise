@@ -77,6 +77,11 @@ struct KeymapTests {
             (press("n", [.command]), .quickCapture),
             (press("1", [.command]), .today),
             (press("2", [.command]), .inbox),
+            (press("3", [.command]), .upcoming),
+            (press("4", [.command]), .triage),
+            (press("5", [.command]), .calendar),
+            (press("p", [.command, .option]), .planMyDay),
+            (press(",", [.command]), .settings),
             (press("f", [.command]), .searchInView),
             (press("k", [.command]), .searchGlobal),
             (press("p", [.command, .shift]), .commandPalette),
@@ -91,7 +96,7 @@ struct KeymapTests {
         ]
         for (chord, action) in expected {
             #expect(
-                Keymap.action(for: chord, scope: .application) == action,
+                Keymap.standard.action(for: chord, scope: .application) == action,
                 "\(chord.display) should be \(action.title)"
             )
         }
@@ -115,13 +120,45 @@ struct KeymapTests {
             (press(.leftArrow), .closeDetail),
             (press(.space), .toggleSelection),
             (press(.upArrow, [.shift]), .extendSelectionUp),
-            (press(.downArrow, [.shift]), .extendSelectionDown),
-            (press("?"), .cheatSheet)
+            (press(.downArrow, [.shift]), .extendSelectionDown)
         ]
         for (chord, action) in expected {
             #expect(
-                Keymap.action(for: chord, scope: .list) == action,
+                Keymap.standard.action(for: chord, scope: .list) == action,
                 "\(chord.display) should be \(action.title)"
+            )
+        }
+    }
+
+    /// The keys of one screen: the calendar and its tray, the triage queue
+    /// and the search field.
+    @Test
+    func theScreensOwnBindingsAreTheOnesTheSpecStates() {
+        let expected: [KeyBinding] = [
+            KeyBinding(chord: press("?"), action: .cheatSheet, scope: .window),
+            KeyBinding(chord: press("t", [.command]), action: .calendarToday, scope: .calendar),
+            KeyBinding(chord: press(.leftArrow, [.command]), action: .calendarPrevious, scope: .calendar),
+            KeyBinding(chord: press(.rightArrow, [.command]), action: .calendarNext, scope: .calendar),
+            KeyBinding(chord: press("1", [.command, .option]), action: .calendarDay, scope: .calendar),
+            KeyBinding(chord: press("2", [.command, .option]), action: .calendarWeek, scope: .calendar),
+            KeyBinding(chord: press(.downArrow, [.command]), action: .calendarNextBlock, scope: .calendar),
+            KeyBinding(chord: press(.upArrow, [.command]), action: .calendarPreviousBlock, scope: .calendar),
+            KeyBinding(chord: press("t", [.command, .shift]), action: .taskTray, scope: .calendar),
+            KeyBinding(chord: press(.returnKey), action: .placeTask, scope: .tray),
+            KeyBinding(chord: press(.escape), action: .taskTray, scope: .tray),
+            KeyBinding(chord: press("d"), action: .triageDefer, scope: .triage),
+            KeyBinding(chord: press("x"), action: .triageDone, scope: .triage),
+            KeyBinding(chord: press("x", [.shift]), action: .triageDoneAt, scope: .triage),
+            KeyBinding(chord: press(.deleteKey), action: .triageDrop, scope: .triage),
+            KeyBinding(chord: press("k", [.shift]), action: .triageKeep, scope: .triage),
+            KeyBinding(chord: press("s", [.command]), action: .saveSearch, scope: .search),
+            KeyBinding(chord: press(".", [.command]), action: .leaveField, scope: .capture),
+            KeyBinding(chord: press(.escape), action: .leaveField, scope: .capture)
+        ]
+        for binding in expected {
+            #expect(
+                Keymap.standard.action(for: binding.chord, scope: binding.scope) == binding.action,
+                "\(binding.chord.display) in \(binding.scope) should be \(binding.action.title)"
             )
         }
     }
@@ -130,9 +167,9 @@ struct KeymapTests {
     /// still asking for the same thing.
     @Test
     func rowKeysAnswerToEitherCase() {
-        #expect(Keymap.action(for: press("X", [.shift]), scope: .list) == .markDone)
-        #expect(Keymap.action(for: press("D", [.shift]), scope: .list) == .deferTask)
-        #expect(Keymap.action(for: press("J"), scope: .list) == .moveDown)
+        #expect(Keymap.standard.action(for: press("X", [.shift]), scope: .list) == .markDone)
+        #expect(Keymap.standard.action(for: press("D", [.shift]), scope: .list) == .deferTask)
+        #expect(Keymap.standard.action(for: press("J"), scope: .list) == .moveDown)
     }
 
     /// The two scopes do not fall through to one another. A list that also
@@ -141,9 +178,9 @@ struct KeymapTests {
     /// than one that went back none.
     @Test
     func theScopesDoNotLeakIntoEachOther() {
-        #expect(Keymap.action(for: press("z", [.command]), scope: .list) == nil)
-        #expect(Keymap.action(for: press("x"), scope: .application) == nil)
-        #expect(Keymap.action(for: press(.downArrow), scope: .application) == nil)
+        #expect(Keymap.standard.action(for: press("z", [.command]), scope: .list) == nil)
+        #expect(Keymap.standard.action(for: press("x"), scope: .application) == nil)
+        #expect(Keymap.standard.action(for: press(.downArrow), scope: .application) == nil)
     }
 
     /// A bare letter must never reach a *menu*: a menu key equivalent fires
@@ -151,7 +188,7 @@ struct KeymapTests {
     /// mid-word. Every application binding therefore carries ⌘.
     @Test
     func everyApplicationBindingCarriesCommand() {
-        for binding in Keymap.application {
+        for binding in Keymap.standard.bindings(in: .application) {
             #expect(
                 binding.chord.modifiers.contains(.command),
                 "\(binding.chord.display) would fire while typing"
@@ -163,9 +200,9 @@ struct KeymapTests {
     /// whichever entry came first and silently drop the other.
     @Test
     func noChordIsBoundTwiceInOneScope() {
-        for table in [Keymap.application, Keymap.list] {
-            let chords = table.map(\.chord)
-            #expect(Set(chords).count == chords.count)
+        for scope in KeyScope.allCases {
+            let chords = Keymap.standard.bindings(in: scope).map(\.chord)
+            #expect(Set(chords).count == chords.count, "\(scope)")
         }
     }
 
@@ -194,20 +231,20 @@ struct KeymapTests {
             (press(.escape), .cancel)
         ]
         for (chord, key) in expected {
-            #expect(Keymap.planKey(for: chord) == key, "\(chord.display) should be \(key)")
+            #expect(Keymap.standard.planKey(for: chord) == key, "\(chord.display) should be \(key)")
         }
-        #expect(Keymap.planning.count == expected.count, "and nothing else")
-        #expect(Keymap.planKey(for: press(.downArrow)) == nil, "a bare arrow is not a nudge")
-        #expect(Keymap.planningLabel == "⌥↑ ⌥↓ ⌥⇧↑ ⌥⇧↓ ⌥← ⌥→ ↩ esc")
+        #expect(Keymap.standard.bindings(in: .block).count == expected.count, "and nothing else")
+        #expect(Keymap.standard.planKey(for: press(.downArrow)) == nil, "a bare arrow is not a nudge")
+        #expect(Keymap.standard.planningLabel == "⌥↑ ⌥↓ ⌥⇧↑ ⌥⇧↓ ⌥← ⌥→ ↩ esc")
     }
 
     /// The label the palette prints. Alternates are joined rather than one of
     /// them being chosen, because `↑` and `K` are both true.
     @Test
     func alternatesAreBothPrinted() {
-        #expect(Keymap.shortcutLabel(for: .moveDown) == "↓ / J")
-        #expect(Keymap.shortcutLabel(for: .cheatSheet) == "⌘/ / ?")
-        #expect(Keymap.shortcutLabel(for: .listTop).isEmpty)
+        #expect(Keymap.standard.shortcutLabel(for: .moveDown) == "↓ / J")
+        #expect(Keymap.standard.shortcutLabel(for: .cheatSheet) == "⌘/ / ?")
+        #expect(Keymap.standard.shortcutLabel(for: .listTop).isEmpty)
     }
 }
 
@@ -217,8 +254,8 @@ struct CheatSheetTests {
     /// merely inert, they are unbound. A sheet that listed them would be lying.
     @Test
     func theRowSectionOnlyAppearsWhereThereAreRows() {
-        let bare = CheatSheet.sections(for: KeyboardContext(hasList: false))
-        let withRows = CheatSheet.sections(for: KeyboardContext(hasList: true))
+        let bare = CheatSheet.sections(for: KeyboardContext(screen: .calendar))
+        let withRows = CheatSheet.sections(for: KeyboardContext(screen: .list(capture: true)))
 
         #expect(!bare.contains { $0.title == KeySection.task.title })
         #expect(withRows.contains { $0.title == KeySection.task.title })
@@ -228,7 +265,7 @@ struct CheatSheetTests {
     /// the two keymaps separately would print "Help" twice.
     @Test
     func oneCommandGetsOneRowEvenWithTwoBindings() {
-        let sections = CheatSheet.sections(for: KeyboardContext(hasList: true))
+        let sections = CheatSheet.sections(for: KeyboardContext(screen: .list(capture: true)))
         let help = sections.filter { $0.title == KeySection.help.title }
 
         #expect(help.count == 1)
@@ -239,8 +276,8 @@ struct CheatSheetTests {
 
     @Test
     func theVimSectionIsGatedOnTheSetting() {
-        let off = CheatSheet.sections(for: KeyboardContext(hasList: true, vimMode: false))
-        let on = CheatSheet.sections(for: KeyboardContext(hasList: true, vimMode: true))
+        let off = CheatSheet.sections(for: KeyboardContext(screen: .list(capture: true), vimMode: false))
+        let on = CheatSheet.sections(for: KeyboardContext(screen: .list(capture: true), vimMode: true))
 
         #expect(!off.contains { $0.title == "Vim mode" })
         #expect(on.contains { $0.title == "Vim mode" })
@@ -251,7 +288,7 @@ struct CheatSheetTests {
     @Test
     func everyRowNamesACommandAndAKey() {
         let sections = CheatSheet.sections(
-            for: KeyboardContext(hasList: true, vimMode: true)
+            for: KeyboardContext(screen: .list(capture: true), vimMode: true)
         )
         #expect(!sections.isEmpty)
         for section in sections {
@@ -262,259 +299,39 @@ struct CheatSheetTests {
             }
         }
     }
-}
 
-/// Vim mode: the part of the spec's motion list a list can honour.
-@MainActor
-struct VimModeTests {
+    /// Every key that works on a screen is on that screen's sheet. The
+    /// resolver is asked, not the sheet's own list: a binding answered in a
+    /// scope that is live there, and missing here, fails.
     @Test
-    func theSinglePressMotionsResolve() {
-        let mode = VimNormalMode()
-        #expect(mode.resolve(press("j")) == .run(.moveDown))
-        #expect(mode.resolve(press("k")) == .run(.moveUp))
-        #expect(mode.resolve(press("h")) == .run(.closeDetail))
-        #expect(mode.resolve(press("l")) == .run(.openDetail))
-        #expect(mode.resolve(press("u")) == .run(.undo))
-        #expect(mode.resolve(press("r", [.control])) == .run(.redo))
-        #expect(mode.resolve(press("/")) == .run(.searchInView))
-        #expect(mode.resolve(press(":")) == .run(.commandPalette))
-    }
-
-    /// `G` is Shift-`g` and means the opposite end of the list from `gg`. The
-    /// default keymap folds case; this one must not.
-    @Test
-    func caseSeparatesTheTwoEndsOfTheList() {
-        let mode = VimNormalMode()
-        #expect(mode.resolve(press("G", [.shift])) == .run(.listBottom))
-
-        let second = VimNormalMode()
-        #expect(second.resolve(press("g")) == .pending)
-        #expect(second.resolve(press("g")) == .run(.listTop))
-    }
-
-    /// A half-typed `g` is swallowed, so it cannot also mean whatever `g` would
-    /// otherwise mean — and the state is visible, so a status line can say so.
-    @Test
-    func aPendingPrefixIsHeldAndShown() {
-        let mode = VimNormalMode()
-        #expect(mode.resolve(press("g")) == .pending)
-        #expect(mode.pending == "g")
-        #expect(mode.resolve(press(.escape)) == .pending)
-        #expect(mode.pending == nil)
-    }
-
-    /// vim throws the prefix away and re-reads the key. `gx` is a discarded `g`
-    /// followed by an `x`, which the list keymap then reads as Mark done.
-    @Test
-    func anUnknownSecondKeyDiscardsThePrefix() {
-        let mode = VimNormalMode()
-        #expect(mode.resolve(press("g")) == .pending)
-        #expect(mode.resolve(press("x")) == .unhandled)
-        #expect(mode.pending == nil)
-    }
-
-    /// The mode is additive. Turning it on must not take Mark done, Defer,
-    /// Schedule, Move or Focus away — they fall through to the list keymap,
-    /// which is the only reason a vim user still has them.
-    @Test
-    func theDefaultRowKeysStillFallThrough() {
-        let mode = VimNormalMode()
-        for key in ["x", "d", "s", "m", "f"] {
-            let chord = press(Character(key))
-            #expect(mode.resolve(chord) == .unhandled)
-            #expect(Keymap.action(for: chord, scope: .list) != nil)
+    func everyKeyThatWorksOnAScreenIsOnItsSheet() {
+        for screen in KeyScreen.all {
+            let here = KeyboardContext(screen: screen, vimMode: true)
+            let rows = CheatSheet.sections(for: here).flatMap(\.rows)
+            for binding in screen.scopes.flatMap({ Keymap.standard.bindings(in: $0) })
+            where screen.answers(binding) {
+                let (title, key) = (binding.action.title, binding.chord.display)
+                #expect(
+                    rows.contains { $0.title == title && $0.keys.contains(key) },
+                    "\(key) (\(title)) works on \(screen) and is not on its sheet"
+                )
+            }
         }
     }
 
-    /// Per-device, never synced, under the spec's own key: the core's
-    /// `keyboard.vim_mode`, on this device's overlay, so a second object
-    /// bound to the same vault reads back what the first wrote.
+    /// And every scope belongs to some screen, or its keys are on no sheet.
     @Test
-    func vimModeIsOffByDefaultAndPersistsOnThisDevicesOverlay() async throws {
-        let vault = try await TestVault()
-        let (defaults, name) = try scratchDefaults()
-        defer { UserDefaults.standard.removePersistentDomain(forName: name) }
-
-        #expect(KeyboardPreferences.vimModeKey == "keyboard.vim_mode")
-        let preferences = KeyboardPreferences(defaults: defaults, directory: vault.directory)
-        await preferences.bind(to: vault.bridge)
-        #expect(!preferences.vimMode)
-
-        preferences.vimMode = true
-        await preferences.saved()
-        #expect(preferences.errorMessage == nil)
-        let item = try await vimModeItem(in: vault.bridge)
-        #expect(item?.value == .bool(value: true))
-        #expect(item?.source == .overlay, "this device's overlay, not the vault's shared value")
-        #expect(defaults.object(forKey: "editor.vim_mode") == nil, "nothing in `UserDefaults`")
-
-        let second = KeyboardPreferences(defaults: defaults, directory: vault.directory)
-        #expect(!second.vimMode, "unbound, nothing is read from `UserDefaults`")
-        await second.bind(to: vault.bridge)
-        #expect(second.vimMode)
-        await vault.bridge.shutdown()
+    func everyScopeIsLiveSomewhere() {
+        let live = Set(KeyScreen.all.flatMap(\.scopes))
+        #expect(live.union([.vim]) == Set(KeyScope.allCases))
     }
 
-    /// The value an earlier build kept under `editor.vim_mode` moves into the
-    /// core on the first bind, and its key is deleted; the next bind reads
-    /// the core alone.
+    /// The sheet prints the user's own key, and not the one they took away.
     @Test
-    func theOldVimModeKeyMigratesOnceAndIsDeleted() async throws {
-        let vault = try await TestVault()
-        let (defaults, name) = try scratchDefaults()
-        defer { UserDefaults.standard.removePersistentDomain(forName: name) }
-        defaults.set(true, forKey: "editor.vim_mode")
-
-        let first = KeyboardPreferences(defaults: defaults, directory: vault.directory)
-        #expect(first.vimMode, "before a vault opens, the old value is still this device's")
-        await first.bind(to: vault.bridge)
-        #expect(first.errorMessage == nil)
-        #expect(first.vimMode)
-        #expect(defaults.object(forKey: "editor.vim_mode") == nil, "deleted once moved")
-        #expect(try await vimModeItem(in: vault.bridge)?.value == .bool(value: true))
-
-        let second = KeyboardPreferences(defaults: defaults, directory: vault.directory)
-        await second.bind(to: vault.bridge)
-        #expect(second.vimMode, "read from the core, with the old key gone")
-        await vault.bridge.shutdown()
-    }
-
-    private func scratchDefaults() throws -> (UserDefaults, String) {
-        let name = "sunrise-tests-\(UUID().uuidString)"
-        return (try #require(UserDefaults(suiteName: name)), name)
-    }
-
-    /// `keyboard.vim_mode` as `Query::Preferences` reads it.
-    private func vimModeItem(in bridge: CoreBridge) async throws -> PreferenceItem? {
-        guard case let .preferences(items) = try await bridge.query(.preferences) else { return nil }
-        return items.first { $0.key == KeyboardPreferences.vimModeKey }
-    }
-}
-
-/// The command palette: ranking, and what it will let you run.
-@MainActor
-struct CommandPaletteTests {
-    @Test
-    func anEmptyQueryOffersEverythingInCheatSheetOrder() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: true)
-
-        #expect(model.results.count == CommandPaletteModel.catalogue.count)
-        #expect(model.results.map(\.action) == CommandPaletteModel.catalogue)
-    }
-
-    /// The palette is already open, so it does not offer to open itself.
-    @Test
-    func thePaletteIsNotOneOfItsOwnCommands() {
-        #expect(!CommandPaletteModel.catalogue.contains(.commandPalette))
-    }
-
-    /// Initials, not prefixes: people type `gti` for "Go to Inbox".
-    @Test
-    func initialsFindACommand() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: true)
-        model.query = "gti"
-
-        #expect(model.chosen == .inbox)
-    }
-
-    @Test
-    func aWordFindsItsCommand() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: true)
-        model.query = "defer"
-
-        #expect(model.chosen == .deferTask)
-    }
-
-    @Test
-    func nothingMatchesGibberish() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: true)
-        model.query = "zzzqqq"
-
-        #expect(model.results.isEmpty)
-        #expect(model.chosen == nil)
-    }
-
-    /// A command needing a row is shown greyed rather than hidden. The palette
-    /// is also the app's answer to "what can this do", and a list that changed
-    /// length with the selection would answer differently every time.
-    @Test
-    func rowCommandsAreShownButNotRunnableWithNothingSelected() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: false)
-        model.query = "mark done"
-
-        let entry = model.results.first
-        #expect(entry?.action == .markDone)
-        #expect(entry?.isEnabled == false)
-        #expect(model.chosen == nil)
-    }
-
-    /// Every row prints its binding, which is what the spec asks the palette to
-    /// do — it is how the keymap becomes discoverable without a manual.
-    @Test
-    func everyBoundCommandPrintsItsKey() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: true)
-        let bound = model.results.filter { !Keymap.chords(for: $0.action).isEmpty }
-
-        #expect(!bound.isEmpty)
-        for entry in bound {
-            #expect(!entry.shortcut.isEmpty)
-        }
-    }
-
-    /// Clamped, not wrapped: an arrow that jumped from the last row to the
-    /// first would move the highlight off screen on a key that means "down".
-    @Test
-    func theHighlightClampsAtBothEnds() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: true)
-
-        model.moveHighlight(.up)
-        #expect(model.highlighted == 0)
-
-        for _ in 0..<(model.results.count + 5) { model.moveHighlight(.down) }
-        #expect(model.highlighted == model.results.count - 1)
-    }
-
-    /// Typing re-ranks, so the highlight has to go back to the top or Return
-    /// runs whatever happened to be at the old index.
-    @Test
-    func typingResetsTheHighlight() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: true)
-        model.moveHighlight(.down)
-        model.moveHighlight(.down)
-        #expect(model.highlighted == 2)
-
-        model.query = "in"
-        #expect(model.highlighted == 0)
-    }
-
-    /// Reopening starts empty. A palette still holding last week's query would
-    /// run the wrong command on the first Return.
-    @Test
-    func dismissingClearsTheQuery() {
-        let model = CommandPaletteModel()
-        model.present(hasSelection: true)
-        model.query = "defer"
-        model.dismiss()
-
-        #expect(!model.isPresented)
-        #expect(model.query.isEmpty)
-    }
-
-    /// A tie goes to the shorter name, which is the one the query described
-    /// more completely.
-    @Test
-    func aCloserNameOutranksALongerOne() throws {
-        let short = try #require(PaletteMatch.score("open", against: "Open"))
-        let long = try #require(PaletteMatch.score("open", against: "Open Something Else"))
-        #expect(short > long)
-        #expect(PaletteMatch.score("open", against: "Inbox") == nil)
+    func theSheetFollowsARebinding() throws {
+        let slot = KeySlot(action: .markDone, scope: .list)
+        let keymap = Keymap(overrides: [slot: [press("e")]])
+        let rows = CheatSheet.sections(for: KeyboardContext(screen: .search, keymap: keymap)).flatMap(\.rows)
+        #expect(try #require(rows.first { $0.title == AppAction.markDone.title }).keys == "E")
     }
 }

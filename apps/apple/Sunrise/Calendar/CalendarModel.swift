@@ -102,6 +102,8 @@ final class CalendarModel {
 
     /// The grid's drags, planned by the core: see ``CalendarPlanner``.
     @ObservationIgnored let planner: CalendarPlanner
+    /// The tasks with no time, beside the grid.
+    @ObservationIgnored let tray: TaskTrayModel
     /// Week start, home zone and the length of a task with no estimate: the
     /// settings every other screen reads too.
     let time: TimePreferences
@@ -120,6 +122,7 @@ final class CalendarModel {
         self.readClock = readClock ?? { (await bridge.nowMs(), TimeZone.current.identifier) }
         self.time = time ?? TimePreferences(bridge: bridge)
         planner = CalendarPlanner(bridge: bridge)
+        tray = TaskTrayModel(bridge: bridge)
         planner.afterWrite = { [weak self] in await self?.refresh() }
     }
 
@@ -146,6 +149,7 @@ final class CalendarModel {
             // the zone the grid draws in.
             conflicts = blockConflicts(rows: rows, tz: timeZone)
             tasks = try await timedTasks()
+            await tray.read(for: days, timeZone: timeZone)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

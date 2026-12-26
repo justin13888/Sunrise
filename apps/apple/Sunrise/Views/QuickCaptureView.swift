@@ -109,6 +109,7 @@ struct QuickCaptureView: View {
             dismiss()
             return .handled
         }
+        .modifier(CommandPeriod(isLive: true, perform: dismiss))
         #endif
         .task {
             #if !os(macOS)

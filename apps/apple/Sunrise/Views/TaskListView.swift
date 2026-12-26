@@ -68,6 +68,7 @@ struct TaskRows: View {
     @State private var pushed: TaskItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editGate) private var editGate
+    @Environment(\.keymap) var keymap
     @State var sight = RowSight()
     @Environment(RowKeyboard.self) var keyboard: RowKeyboard?
     @Environment(\.timeSettings) var timeSettings
@@ -110,7 +111,7 @@ struct TaskRows: View {
                 EmptyStateView(
                     title: model.kind.title,
                     systemImage: model.kind.symbol,
-                    description: model.emptyDescription(hinted: KeyboardClass.isDesktopClass)
+                    description: model.emptyDescription(hinted: KeyboardClass.isDesktopClass, keymap)
                 )
             } else {
                 list
@@ -166,24 +167,33 @@ struct TaskRows: View {
             // they wrote, so the drag that gets them there is allowed to mean
             // it. Inert on macOS, which has no software keyboard to dismiss.
             .scrollDismissesKeyboard(.interactively)
-            .holdsRowFocus(focus, asList: !model.kind.isUpcoming, cheatSheet: escapes.openCheatSheet)
+            .holdsRowFocus(
+                focus, asList: !model.kind.isUpcoming, vim: preferences.vimMode,
+                perform: { action in _ = runRowKey(action) }
+            )
             // Every row-scoped binding in `docs/08-features/keyboard.md`
             // arrives here, and only here: a focused capture field consumes
             // its own keystrokes before the list ever sees them, which is what
             // lets `d` mean Defer and still be a letter you can type.
             .onKeyChord(
-                scope: .list,
+                scopes: [.list, .window],
+                in: keymap,
                 vim: preferences.vimMode ? vim : nil,
                 intercept: keyIntercept,
                 isLive: { keyboard?.isCovered != true },
-                perform: { action in
-                    guard !action.actsOnARow || sight.admits(cursor: selection.cursor) else { return true }
-                    return ListCommand.perform(
-                        action, list: model, selection: selection, sheets: sheets, escapes: escapes
-                    )
-                }
+                perform: runRowKey
             )
             .accessibilityLabel(model.kind.title)
+    }
+
+    /// A key pressed on the rows. One that acts on a row acts only on a row
+    /// that can be read (``RowSight/admits(cursor:)``).
+    private func runRowKey(_ action: AppAction) -> Bool {
+        guard keyboard?.isCovered != true else { return false }
+        guard !action.actsOnARow || sight.admits(cursor: selection.cursor) else { return true }
+        return ListCommand.perform(
+            action, list: model, selection: selection, sheets: sheets, escapes: escapes
+        )
     }
 
     /// What holds the rows: a `List`, except Upcoming on iOS.
@@ -469,46 +479,7 @@ struct TaskRows: View {
     /// is where the binding becomes visible. ``Keymap/menuTitle(_:for:)``
     /// renders it, so it cannot claim a key the list does not answer.
     private func labelled(_ title: String, _ action: AppAction) -> String {
-        Keymap.menuTitle(title, for: action)
-    }
-}
-
-/// `M`: move the selection into a stream.
-struct MoveToStreamSheet: View {
-    let count: Int
-    let streams: [StreamChoice]
-    let commit: (EntityRef) async -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var chosen: EntityRef = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(count == 1 ? L10n.Tasks.moveTitle : L10n.Tasks.moveTitleMany(count: count))
-                .font(.headline)
-            Picker(L10n.Tasks.streamPicker, selection: $chosen) {
-                ForEach(streams) { stream in
-                    Text(stream.name).tag(stream.id)
-                }
-            }
-            .labelsHidden()
-            HStack {
-                Spacer()
-                Button(L10n.Action.cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(L10n.Tasks.move) {
-                    Task {
-                        await commit(chosen)
-                        dismiss()
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(chosen.isEmpty)
-            }
-        }
-        .padding(16)
-        .macSheetFrame(width: 320)
-        .onAppear { chosen = streams.first?.id ?? "" }
+        keymap.menuTitle(title, for: action)
     }
 }
 

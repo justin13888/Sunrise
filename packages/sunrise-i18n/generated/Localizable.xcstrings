@@ -188,24 +188,35 @@
         }
       }
     },
-    "apple.account.keyboard.shortcut_reference": {
+    "apple.account.keyboard.customize": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shortcut reference"
+            "value": "Customize…"
           }
         }
       }
     },
-    "apple.account.keyboard.shortcut_reference_value": {
+    "apple.account.keyboard.shortcuts": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Press ? in any view"
+            "value": "Shortcuts"
+          }
+        }
+      }
+    },
+    "apple.account.keyboard.shortcuts_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change, remove or reset any shortcut on this %1$@. %2$@ lists the ones that work on the screen you are on."
           }
         }
       }
@@ -3389,6 +3400,105 @@
         }
       }
     },
+    "apple.calendar.tray.caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag one onto the calendar, or place it in the next free slot."
+          }
+        }
+      }
+    },
+    "apple.calendar.tray.close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close the Tray"
+          }
+        }
+      }
+    },
+    "apple.calendar.tray.dated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No time yet"
+          }
+        }
+      }
+    },
+    "apple.calendar.tray.empty_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every task here has a time."
+          }
+        }
+      }
+    },
+    "apple.calendar.tray.empty_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing to place"
+          }
+        }
+      }
+    },
+    "apple.calendar.tray.no_room": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No free slot left that day for “%1$@”. Drag it, or go to another day."
+          }
+        }
+      }
+    },
+    "apple.calendar.tray.place_named": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Place “%1$@” on the calendar"
+          }
+        }
+      }
+    },
+    "apple.calendar.tray.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks to Place"
+          }
+        }
+      }
+    },
+    "apple.calendar.tray.undated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unplanned"
+          }
+        }
+      }
+    },
     "apple.calendar.undo_bind_task": {
       "extractionState": "manual",
       "localizations": {
@@ -5567,6 +5677,105 @@
         }
       }
     },
+    "apple.keyboard.command.accept_suggestion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept the Suggestion"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.calendar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to Calendar"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.calendar_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar: Day"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.calendar_next": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar: Next"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.calendar_next_block": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Block"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.calendar_previous": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar: Previous"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.calendar_previous_block": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous Block"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.calendar_today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar: Today"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.calendar_week": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar: Week"
+          }
+        }
+      }
+    },
     "apple.keyboard.command.cheat_sheet": {
       "extractionState": "manual",
       "localizations": {
@@ -5666,6 +5875,17 @@
         }
       }
     },
+    "apple.keyboard.command.focus_screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to Focus"
+          }
+        }
+      }
+    },
     "apple.keyboard.command.import_calendar": {
       "extractionState": "manual",
       "localizations": {
@@ -5684,6 +5904,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Go to Inbox"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.leave_field": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to the List"
           }
         }
       }
@@ -5787,6 +6018,39 @@
         }
       }
     },
+    "apple.keyboard.command.place_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Place on Calendar"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.places": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Here Now"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.plan_my_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan My Day"
+          }
+        }
+      }
+    },
     "apple.keyboard.command.print_view": {
       "extractionState": "manual",
       "localizations": {
@@ -5831,6 +6095,39 @@
         }
       }
     },
+    "apple.keyboard.command.remove_scope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Everywhere"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to Review"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.routines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to Routines"
+          }
+        }
+      }
+    },
     "apple.keyboard.command.schedule": {
       "extractionState": "manual",
       "localizations": {
@@ -5860,6 +6157,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Find in This List"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.search_results": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to the Results"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings…"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.submit_capture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add the Task"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.task_tray": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show or Hide Task Tray"
           }
         }
       }
@@ -5897,6 +6238,28 @@
         }
       }
     },
+    "apple.keyboard.command.triage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Triage"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.triage_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark Done Now"
+          }
+        }
+      }
+    },
     "apple.keyboard.command.undo": {
       "extractionState": "manual",
       "localizations": {
@@ -5908,6 +6271,17 @@
         }
       }
     },
+    "apple.keyboard.command.unplanned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to Unplanned"
+          }
+        }
+      }
+    },
     "apple.keyboard.command.upcoming": {
       "extractionState": "manual",
       "localizations": {
@@ -5915,6 +6289,226 @@
           "stringUnit": {
             "state": "translated",
             "value": "Go to Upcoming"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Another…"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.change": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.change_named": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change the shortcut for %1$@"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.clear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.fixed_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return, esc, ⌘., tab and ⌫ in a field, ⌘Q and the vim-style motions cannot be changed."
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More for %1$@"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.press": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press a key…"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.refused_editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editing text needs that key. Press another."
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.refused_needs_command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This one works while you type, so its key needs ⌘."
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.refused_system": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The system uses that key. Press another."
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.refused_taken": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already used by “%1$@”. Change that one first, or press another key."
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.refused_unusable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That key is not the same on every keyboard. Press another."
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.reset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset to %1$@"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.reset_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset All"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keyboard Shortcuts"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.tray_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the calendar’s task tray"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.triage_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the triage queue"
+          }
+        }
+      }
+    },
+    "apple.keyboard.editor.window_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On any screen, while you are not typing"
+          }
+        }
+      }
+    },
+    "apple.keyboard.heading.calendar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The calendar"
           }
         }
       }
@@ -5985,6 +6579,39 @@
         }
       }
     },
+    "apple.keyboard.heading.note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing a note"
+          }
+        }
+      }
+    },
+    "apple.keyboard.heading.planning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moving a plan"
+          }
+        }
+      }
+    },
+    "apple.keyboard.heading.search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching"
+          }
+        }
+      }
+    },
     "apple.keyboard.heading.task": {
       "extractionState": "manual",
       "localizations": {
@@ -5992,6 +6619,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Acting on what is selected"
+          }
+        }
+      }
+    },
+    "apple.keyboard.heading.triage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Triage"
           }
         }
       }
@@ -6404,7 +7042,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "⌘⇧N opens quick capture from anywhere."
+            "value": "%1$@ opens quick capture from anywhere."
           }
         }
       }
@@ -6426,7 +7064,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another app already uses ⌘⇧N. Quick capture is still on the menu bar."
+            "value": "Another app already uses %1$@. Quick capture is still on the menu bar."
           }
         }
       }
@@ -8450,7 +9088,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No command matches"
+            "value": "Nothing matches"
           }
         }
       }
@@ -8462,6 +9100,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Command"
+          }
+        }
+      }
+    },
+    "apple.palette.kind_context": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Context"
+          }
+        }
+      }
+    },
+    "apple.palette.kind_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream"
+          }
+        }
+      }
+    },
+    "apple.palette.kind_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task"
+          }
+        }
+      }
+    },
+    "apple.palette.kind_view": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved view"
           }
         }
       }
@@ -8483,7 +9165,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run a command"
+            "value": "Run a command, or go to a list or task"
           }
         }
       }

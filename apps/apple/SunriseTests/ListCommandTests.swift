@@ -424,10 +424,11 @@ struct InspectorPreferenceTests {
     @Test
     func theInspectorKeysAreTheOnesTheSpecStates() {
         #expect(
-            Keymap.action(for: KeyChord("i", [.command, .option]), scope: .application) == .toggleInspector
+            Keymap.standard.action(for: KeyChord("i", [.command, .option]), scope: .application)
+                == .toggleInspector
         )
-        #expect(Keymap.action(for: KeyChord(.downArrow, [.command]), scope: .list) == .openDetail)
-        #expect(CommandMenus.go.contains(.toggleInspector), "the View menu carries it")
+        #expect(Keymap.standard.action(for: KeyChord(.downArrow, [.command]), scope: .list) == .openDetail)
+        #expect(KeyMenu.go.actions.contains(.toggleInspector), "the View menu carries it")
     }
 }
 

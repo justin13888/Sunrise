@@ -11,7 +11,7 @@ struct AccountView: View {
     @Bindable var notifications: NotificationPreferences
     let deviceID: String
     #if os(macOS)
-    /// Whether ⌘⇧N reached the window server. macOS only: iOS has no global
+    /// Whether the capture shortcut reached the window server. macOS only: iOS has no global
     /// hotkey to report on, and its capture surfaces — the sheet, the Control
     /// Center control, the widget, the App Shortcut — cannot fail to register
     /// the way a contested key combination can, so there is nothing for a
@@ -85,17 +85,18 @@ struct AccountView: View {
             }
 
             #if os(macOS)
+            let shortcut = keyboard.keymap.shortcutLabel(for: .quickCaptureGlobal)
             Section(L10n.Account.QuickCapture.title) {
                 LabeledContent(L10n.Account.QuickCapture.shortcut) {
                     HStack(spacing: 8) {
-                        Text("⌘⇧N").monospaced()
+                        Text(shortcut.isEmpty ? L10n.Keyboard.Editor.none : shortcut).monospaced()
                         Image(systemName: hotkey.isActive
                             ? "checkmark.circle"
                             : "exclamationmark.triangle")
                             .foregroundStyle(hotkey.isActive ? .green : .orange)
                     }
                 }
-                Text(hotkey.explanation)
+                Text(hotkey.explanation(keyboard.keymap))
                     .font(.caption)
                     .foregroundStyle(.muted)
                 // Named because `docs/07-clients/desktop.md` says quick capture
@@ -120,7 +121,7 @@ struct AccountView: View {
             }
             #endif
 
-            keyboardSection
+            KeyboardSettingsSection(preferences: keyboard)
 
             notificationSections
 
@@ -244,28 +245,6 @@ struct AccountView: View {
             relayURL: settings.relayURL.trimmed,
             bearer: account.accessToken
         )
-    }
-
-    /// `Settings → Keyboard`. One toggle, and it is the one the spec names.
-    ///
-    /// `docs/07-clients/parity-matrix.md` §Vim-mode opt-in calls for a settings
-    /// toggle `keyboard.vim_mode`; the `?` cheat sheet carries the same switch,
-    /// because that is where somebody asking "what are the keys" already is.
-    /// Both bind to the same ``KeyboardPreferences``, so this is one setting
-    /// with two entry points rather than two sources of truth — flip it here
-    /// and the sheet is already showing the vim section.
-    @ViewBuilder
-    private var keyboardSection: some View {
-        Section(L10n.Account.Keyboard.title) {
-            Toggle(L10n.Account.Keyboard.vimMode, isOn: $keyboard.vimMode)
-                .accessibilityIdentifier("account.vimMode")
-            Text(L10n.Account.Keyboard.vimModeCaption(device: Platform.deviceName))
-                .font(.caption)
-                .foregroundStyle(.muted)
-            LabeledContent(L10n.Account.Keyboard.shortcutReference) {
-                Text(L10n.Account.Keyboard.shortcutReferenceValue).foregroundStyle(.muted)
-            }
-        }
     }
 
     /// `Settings → Notifications`, as `docs/08-features/notifications.md`

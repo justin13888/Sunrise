@@ -16,15 +16,80 @@ enum PaneFocus: Hashable, Sendable {
     case inspector
 }
 
-#if os(iOS)
+/// The symbol keys a set of bindings needs as key commands on iOS.
+///
+/// `onKeyPress` cannot see them there: iOS reports the key without Shift, a
+/// `/` for a `?` on a U.S. keyboard, and Shift is where most of them are. A
+/// key command names the symbol, and the system finds a key for it on the
+/// layout in use. With Shift, which a ``KeyChord`` drops from a symbol:
+/// without it a Canadian layout had no `?`.
 extension Keymap {
-    /// `?`, as a key command for the rows to answer: see
-    /// ``SwiftUI/View/holdsRowFocus(_:asList:cheatSheet:)``. With Shift, which
-    /// a ``KeyChord`` drops from a symbol: the system then finds a key for it
-    /// on the layout in use, and without it a Canadian layout had none.
-    static let questionMark = KeyboardShortcut("?", modifiers: .shift)
+    /// The bindings of `scopes` that are bare symbols, each once.
+    func symbolBindings(in scopes: [KeyScope], vim: Bool = false) -> [KeyBinding] {
+        var seen: Set<KeyChord> = []
+        return ((vim ? [.vim] : []) + scopes)
+            .flatMap { bindings(in: $0) }
+            .filter { $0.chord.isBareSymbol && seen.insert($0.chord).inserted }
+    }
+}
+
+/// Hidden key commands for ``Keymap/symbolBindings(in:vim:)``, on iOS. A Mac
+/// sees a symbol as the key press it is.
+struct SymbolKeyCommands: ViewModifier {
+    let scopes: [KeyScope]
+    var vim = false
+    /// Off whenever a field may have the keyboard, so that it still types them.
+    let isLive: Bool
+    let perform: (AppAction) -> Void
+    @Environment(\.keymap) private var keymap
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.background {
+            if isLive, KeyboardClass.isDesktopClass {
+                ForEach(keymap.symbolBindings(in: scopes, vim: vim), id: \.chord) { binding in
+                    Button(binding.action.title) { perform(binding.action) }
+                        .keyboardShortcut(KeyChord.shifted(binding.chord))
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+#if os(iOS)
+extension KeyChord {
+    /// A symbol as iOS takes it in a key command.
+    static func shifted(_ chord: KeyChord) -> KeyboardShortcut {
+        KeyboardShortcut(chord.keyEquivalent, modifiers: .shift)
+    }
 }
 #endif
+
+/// ⌘. as a way out: the platform's other Esc, and the only one on an iPad
+/// keyboard with no Esc key. Read as ``AppAction/leaveField``'s second key, so
+/// the `?` sheet and this cannot disagree.
+struct CommandPeriod: ViewModifier {
+    let isLive: Bool
+    let perform: () -> Void
+    @Environment(\.keymap) private var keymap
+
+    func body(content: Content) -> some View {
+        content.background {
+            if isLive, let chord = keymap.chords(for: .leaveField, in: .capture)
+                .first(where: { $0.modifiers.contains(.command) }) {
+                Button(AppAction.leaveField.title, action: perform)
+                    .keyboardShortcut(chord)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
 
 extension View {
     /// Let the rows hold the keyboard, as ``PaneFocus/rows``.
@@ -34,14 +99,14 @@ extension View {
     /// focusable already. `.edit` is focus for keys alone, so a tap does what
     /// it did, and the row under the cursor is the focus mark.
     ///
-    /// `?` is a key command there because `onKeyPress` cannot see it: iOS
-    /// reports the key without Shift, a `/` on a U.S. keyboard. It is off
-    /// whenever the rows do not have the keyboard, so a field still types it.
+    /// The rows' symbols, `?` and vim's `:` among them, are key commands
+    /// there (``SymbolKeyCommands``).
     @ViewBuilder
     func holdsRowFocus(
         _ focus: FocusState<PaneFocus?>.Binding,
         asList: Bool,
-        cheatSheet: @escaping () -> Void
+        vim: Bool,
+        perform: @escaping (AppAction) -> Void
     ) -> some View {
         #if os(iOS)
         Group {
@@ -52,37 +117,37 @@ extension View {
             }
         }
         .focused(focus, equals: .rows)
-        .background {
-            Button(AppAction.cheatSheet.title, action: cheatSheet)
-                .keyboardShortcut(Keymap.questionMark)
-                .disabled(focus.wrappedValue != .rows || !KeyboardClass.isDesktopClass)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
+        .modifier(SymbolKeyCommands(
+            scopes: [.list, .window], vim: vim, isLive: focus.wrappedValue == .rows, perform: perform
+        ))
         #else
         focused(focus, equals: .rows)
         #endif
     }
 
-    /// Bind a menu item to whatever `docs/08-features/keyboard.md` gives this
-    /// action.
+    /// Bind a menu item or a button to whatever the keymap gives this action.
     ///
     /// Read from the keymap rather than written at the call site, so the menu,
-    /// the palette and the cheat sheet cannot end up printing three different
+    /// the palette and the `?` sheet cannot end up printing three different
     /// answers for the same command. Only chords carrying ⌘ are eligible: a
     /// menu key equivalent with no modifier fires while somebody is typing into
     /// a text field, which is how `X` would start completing tasks mid-word.
     @ViewBuilder
-    func keyboardShortcut(for action: AppAction) -> some View {
-        if let chord = Keymap.chords(for: action).first(where: { $0.modifiers.contains(.command) }) {
+    func keyboardShortcut(for action: AppAction, in keymap: Keymap) -> some View {
+        if let chord = keymap.chords(for: action).first(where: { $0.modifiers.contains(.command) }) {
             keyboardShortcut(chord)
         } else {
             self
         }
     }
 
-    /// Bind one of `Keymap`'s chords that is not an action — Quit, a field's
-    /// Return, a note mark. The only other way a view in this app binds a key.
+    /// The same, with the keymap of the screen it is on, and its key in the
+    /// tooltip after `title`.
+    func boundKey(for action: AppAction, help title: String? = nil) -> some View {
+        modifier(BoundKey(action: action, title: title ?? action.title))
+    }
+
+    /// Bind one chord. The only other way a view in this app binds a key.
     func keyboardShortcut(_ chord: KeyChord) -> some View {
         keyboardShortcut(chord.keyEquivalent, modifiers: chord.modifiers.eventModifiers)
     }
@@ -94,19 +159,19 @@ extension View {
     /// view body, which is what makes both testable.
     ///
     /// `intercept` sees each press first and claims it by returning `true`:
-    /// the planning keys a list answers while a plan is on screen, which are
-    /// not app actions (``PlanKey``).
+    /// the planning keys a list answers while a plan is on screen.
     ///
     /// Nothing is read while `isLive` says no: something is over the rows.
     func onKeyChord(
-        scope: KeyScope,
+        scopes: [KeyScope],
+        in keymap: Keymap,
         vim: VimNormalMode? = nil,
         intercept: ((KeyChord) -> Bool)? = nil,
         isLive: @escaping () -> Bool = { true },
         perform: @escaping (AppAction) -> Bool
     ) -> some View {
         onKeyPress(phases: .down) { press in
-            guard isLive() else { return .ignored }
+            guard isLive(), !press.isMisreportedSymbol else { return .ignored }
             let chord = KeyChord(press)
             if let intercept, intercept(chord) { return .handled }
             if let vim {
@@ -121,9 +186,36 @@ extension View {
                     break
                 }
             }
-            guard let action = Keymap.action(for: chord, scope: scope) else { return .ignored }
+            guard let action = scopes.lazy.compactMap({ keymap.action(for: chord, scope: $0) }).first
+            else { return .ignored }
             return perform(action) ? .handled : .ignored
         }
+    }
+}
+
+/// ``SwiftUI/View/boundKey(for:help:)``.
+private struct BoundKey: ViewModifier {
+    let action: AppAction
+    let title: String
+    @Environment(\.keymap) private var keymap
+
+    func body(content: Content) -> some View {
+        content
+            .keyboardShortcut(for: action, in: keymap)
+            .help(keymap.help(title, for: action))
+    }
+}
+
+extension KeyPress {
+    /// A symbol typed with Shift, as iOS reports it: the key's other
+    /// character. ``SymbolKeyCommands`` answers those, and reading this one
+    /// would take `?` for `/`.
+    var isMisreportedSymbol: Bool {
+        #if os(iOS)
+        modifiers.contains(.shift) && KeyChord(self).isSymbol
+        #else
+        false
+        #endif
     }
 }
 
@@ -145,35 +237,6 @@ enum KeyboardClass {
     }
 }
 
-/// Which menu carries each bound action, as data.
-///
-/// The Mac's menu bar (`macOS/AppCommands.swift`) and the iPad's key commands
-/// (``KeyCommandMenus``) both draw from these lists, so "every action with a
-/// chord is in at least one menu" — `docs/08-features/keyboard.md` Rule 2 — is
-/// something a test can read rather than something a reviewer has to notice.
-enum CommandMenus {
-    /// File, top: capture into this window, and a new stream.
-    static let newItem: [AppAction] = [.quickCapture, .newStream]
-    /// File → Import Calendar….
-    static let importExport: [AppAction] = [.importCalendar]
-    /// File → Print… / Export as PDF….
-    static let printing: [AppAction] = [.printView, .exportPDF]
-    /// The app menu: capture from anywhere, and the two daily briefs.
-    static let app: [AppAction] = [.quickCaptureGlobal, .morningSummary, .endOfDay]
-    /// View: the three fixed lists, both searches, the palette, and the task
-    /// inspector.
-    static let go: [AppAction] = [
-        .today, .inbox, .upcoming, .searchInView, .searchGlobal, .commandPalette, .toggleInspector
-    ]
-    /// Help: the cheat sheet, on ⌘/ because `?` cannot be a menu key.
-    static let help: [AppAction] = [.cheatSheet]
-    /// Undo and Redo. On the Mac they are ``UndoMenu``'s two toolbar buttons,
-    /// titled after the step they would take; on the iPad, Edit's own items.
-    static let edit: [AppAction] = [.undo, .redo]
-
-    static let all: [AppAction] = newItem + importExport + printing + app + go + help + edit
-}
-
 /// The iPad's application-scope keys, as `UIKeyCommand`-backed menu commands.
 ///
 /// `docs/08-features/keyboard.md` Rule 3 holds a tablet with a hardware
@@ -190,20 +253,24 @@ struct KeyCommandMenus: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            items(CommandMenus.newItem + CommandMenus.importExport + CommandMenus.printing)
+            items(.newItem, .importExport, .printing)
         }
         CommandGroup(replacing: .undoRedo) {
-            items(CommandMenus.edit)
+            items(.edit)
         }
         CommandMenu(L10n.Keyboard.menuGo) {
-            items(CommandMenus.app + CommandMenus.go + CommandMenus.help)
+            items(.go, .app, .help)
+        }
+        // iPadOS gives ⌘, to the system's own page for the app otherwise.
+        CommandGroup(replacing: .appSettings) {
+            items(.settings)
         }
     }
 
-    private func items(_ actions: [AppAction]) -> some View {
-        ForEach(actions.filter(\.isOffered), id: \.self) { action in
+    private func items(_ menus: KeyMenu...) -> some View {
+        ForEach(menus.flatMap(\.actions).filter(\.isOffered), id: \.self) { action in
             Button(action.title) { surfaces.request(action) }
-                .keyboardShortcut(for: action)
+                .keyboardShortcut(for: action, in: surfaces.keyboard.menuKeymap)
         }
     }
 }

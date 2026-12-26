@@ -102,19 +102,17 @@ struct UndoMenu: View {
             Button(model.undoTitle, systemImage: AppAction.undo.symbol) {
                 Task { await model.undo() }
             }
-            .keyboardShortcut(for: .undo)
             .disabled(!model.canUndo)
             .labelStyle(.iconOnly)
-            .help(Keymap.help(model.undoTitle, for: .undo))
+            .boundKey(for: .undo, help: model.undoTitle)
             .accessibilityIdentifier("toolbar.undo")
 
             Button(model.redoTitle, systemImage: AppAction.redo.symbol) {
                 Task { await model.redo() }
             }
-            .keyboardShortcut(for: .redo)
             .disabled(!model.canRedo)
             .labelStyle(.iconOnly)
-            .help(Keymap.help(model.redoTitle, for: .redo))
+            .boundKey(for: .redo, help: model.redoTitle)
             .accessibilityIdentifier("toolbar.redo")
         }
     }

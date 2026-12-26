@@ -7,16 +7,21 @@ import SwiftUI
 /// inside the list would be a sheet the command palette could not open — the
 /// palette is not inside the list.
 struct KeyboardSurfaces: ViewModifier {
+    let models: VaultModels
     @Bindable var sheets: RowSheets
     let palette: CommandPaletteModel
     @Bindable var preferences: KeyboardPreferences
     /// The list the row sheets write to. Today, a stream, or Search's results.
     let list: TaskListModel
-    /// Whether the screen behind has rows, which decides what `?` prints.
-    let hasList: Bool
+    /// The screen behind, which decides what `?` prints.
+    let screen: KeyScreen
     @Binding var showingCheatSheet: Bool
     @Binding var creatingStream: Bool
     let perform: (AppAction) -> Void
+    /// Put a screen up: the shell's own way of getting to one.
+    let show: (Destination) -> Void
+    /// Show a task where it lives.
+    let reveal: (EntityRef) -> Void
     let createStream: (String, StreamEdit) async -> Void
 
     func body(content: Content) -> some View {
@@ -42,19 +47,51 @@ struct KeyboardSurfaces: ViewModifier {
                 }
             }
             .sheet(isPresented: paletteBinding) {
-                CommandPaletteView(model: palette) { action in
+                CommandPaletteView(model: palette, search: tasks) { target in
                     palette.dismiss()
-                    perform(action)
+                    choose(target)
                 }
+                .task { await listPlaces() }
             }
             .sheet(isPresented: $showingCheatSheet) {
-                CheatSheetView(preferences: preferences, hasList: hasList) {
+                CheatSheetView(preferences: preferences, screen: screen) {
                     showingCheatSheet = false
                 }
             }
             .sheet(isPresented: $creatingStream) {
                 StreamEditorView(stream: nil, commit: createStream)
             }
+    }
+
+    private func choose(_ target: PaletteTarget) {
+        switch target {
+        case let .command(action): perform(action)
+        case let .screen(destination): show(destination)
+        case let .savedView(name):
+            guard let view = models.savedViews.views.first(where: { $0.name == name }) else { return }
+            show(models.savedViews.recall(view, contexts: models.list.names))
+        case let .task(task): reveal(task)
+        }
+    }
+
+    /// Read afresh each time: the sidebar that otherwise reads the streams may
+    /// never have been on screen.
+    private func listPlaces() async {
+        func list() {
+            palette.places = PaletteEntry.places(
+                streams: models.browse.orderableStreams,
+                contexts: models.browse.visibleContexts,
+                views: models.savedViews.views
+            )
+        }
+        list()
+        await models.browse.refresh()
+        list()
+    }
+
+    private func tasks(matching query: String) async -> [TaskItem] {
+        let read = CoreQuery.search(text: query, limit: CommandPaletteModel.taskLimit, prefix: true)
+        return (try? await list.bridge.query(read))?.taskRows ?? []
     }
 
     /// The palette owns whether it is up, because it also owns clearing the

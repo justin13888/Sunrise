@@ -123,21 +123,21 @@ shared file with two platform forks: the grip a block is dragged onto a
 task by is the Mac's alone, and *Task → Task (reorder)* is a row drop on the
 Mac but the list's own `onMove` on iOS. Four things still differ. The gesture
 is a long-press drag where the Mac has a click-drag. Reorder takes a different
-route to the same `Task.sort_order` write, per the section below. Two cells
-split outright —
-*Task → Calendar block* and *Calendar block → Task* are each a **Yes** on
-macOS and a **No** on iOS — which is not about the gesture at all, but about
-which surfaces the shell can put in front of a user at once. And one is
-narrowed rather than lost: *File → Task* is a plain **Yes** on the Mac and
-iPad-only on iOS, because dragging a file in from another app needs two apps
-on screen. The gesture is the whole of the first difference; the others
+route to the same `Task.sort_order` write, per the section below. One cell
+splits outright — *Calendar block → Task* is a **Yes** on macOS and a **No**
+on iOS — which is not about the gesture at all, but about
+which surfaces the shell can put in front of a user at once. And two are
+narrowed rather than lost: *Task → Calendar block* and *File → Task* are a plain
+**Yes** on the Mac and iPad-only on iOS, the first because an iPhone has no room
+for the task tray beside the grid, the second because dragging a file in from
+another app needs two apps on screen. The gesture is the whole of the first difference; the others
 are set out below.
 
 | From → To | macOS | iOS | CLI |
 |---|---|---|---|
 | Task → Stream | Yes | Yes | N/A |
 | Task → Context | Yes | Yes | N/A |
-| Task → Calendar block | Yes | **No** — see below | N/A |
+| Task → Calendar block | Yes | Yes *(iPad, from the task tray)* | N/A |
 | Calendar block → Task | Yes | **No** — see below | N/A |
 | Calendar block → Calendar (move / resize) | Yes | Yes | N/A |
 | File → Task (attach) | Yes | Yes *(iPad)* | N/A |
@@ -153,8 +153,8 @@ Search included, because it changes the task and not where the row sits.
 `TaskListModel.toggleBinding(_:block:)` sends `Command::BindTask` when the
 task is not bound to that block and `Command::UnbindTask` (from the whole
 block) when it is, the same two commands the block editor sends. The iPhone
-cell stays **No** for the reason *Task → Calendar block* is No there: no
-screen shows the grid beside a task list. The grip is left off iOS rather than
+cell stays **No** because no
+iOS screen shows the grid beside a task list, and the task tray takes no drop. The grip is left off iOS rather than
 shipped unreachable.
 
 **Moving and resizing a block is planned.** Every drag of a block is sent to
@@ -164,8 +164,9 @@ position; the grid draws the diff it returns — a ghost where each item goes,
 a dashed outline where it was, tinted by the worst rule it breaks — and a
 summary line names the consequence. The drop commits exactly that diff as one
 undo step; dropped back where it started, or after Esc, it commits nothing.
-The keyboard path is the planning keys on a block with focus (Mac): ⌥↑/⌥↓,
-⇧⌥↑/⇧⌥↓, ⌥←/⌥→, Return and Esc (`Keymap.planning`). A drag of one event of a
+The keyboard path is the planning keys on a block with focus, on the Mac and on
+an iPad with a keyboard: ⌥↑/⌥↓, ⇧⌥↑/⇧⌥↓, ⌥←/⌥→, Return and Esc
+([`keyboard.md`](../08-features/keyboard.md#calendar)). A drag of one event of a
 repeating block names that event, previews it alone, and on its drop (or
 Return) asks how far it reaches, *this event*, *this and following* or *all
 events*, and commits the plan for the answer
@@ -187,30 +188,27 @@ editor, or *Calendar block → Task*). Before the grid drew tasks a drop had to
 make a block, or the task would have vanished from the screen it was dropped
 on.
 
-**The iOS cell for *Task → Calendar block* is No: both ends ship, and no screen
-in the shell presents them together.** The drag source (`TaskRowView.swift:92`)
-and the grid's drop target (`CalendarView.swift:328`, into `GridTaskDropTarget`
-at `CalendarTaskChip.swift:91`) are shared, unguarded and compiled into `SunriseiOS` — this cell
-fails on reach, not on code. `TaskRowView` renders only inside `TaskListView`
-(`:172`) and `DailyBriefBody` (`DailyBriefView.swift:82`); the grid renders on
-iOS only at `VaultTabs.swift:79`, its own tab, and `:283`, a pushed destination
-that replaces the list on the same stack. The tab is not the boundary and it
-would be wrong to say it is: `pushed(destination:)` (`VaultTabs.swift:264`) is
-attached to the Today and the Browse stacks alike (`:160`, `:171`), so the grid
-can be pushed onto the very stack a task list is on — it just arrives *instead
-of* the list, not beside it. Three things the tree establishes: no iOS screen
-shows a task row and the grid together, no `Tab` carries a `dropDestination`,
-and nothing configures spring-loading. Nothing in the tree shows a path that
-completes the gesture, and that is what the **No** records.
+**The task tray puts tasks beside the grid.** Dragging a task to the calendar uses
+a collapsible tray on the calendar itself, on the Mac and the iPad
+(`CalendarTaskTray`): the platform's own inspector column at the trailing edge,
+which lists the tasks planned for the days on screen with no time, then the
+unplanned ones. A row dragged onto the grid is the same `MoveTask` gesture as one
+from a task list, previewed as it hovers. Nothing needs the drag. Return on a row,
+or its **Place on Calendar** button, plans the first free slot of the day, the
+planning keys move it, and Return, or **Apply plan**, writes it; VoiceOver has each of those
+as an action. The tray opens from its toolbar button, ⇧⌘T or Plan My Day, and
+closes from the same button, its own, or Esc. Whether it is open is kept on the
+device. An iPhone has no tray, because a panel there is a sheet over the grid it
+feeds.
 
-**The third of those three is now a test rather than a claim.**
+**No tab is a drop target.** A task dragged from a list on iOS still cannot reach
+the grid behind another tab.
 `SunriseTests/TabDropTargetTests.swift` reads every Swift source under
-`apps/apple/iOS/` — the shell, and only the shell, since four views under
-`Sunrise/` are drop targets on purpose — and fails if any of them writes a
+`apps/apple/iOS/` — the shell, and only the shell, since the views under
+`Sunrise/` that are drop targets are so on purpose — and fails if any of them writes a
 `dropDestination`, an `onDrop`, a `springLoadingBehavior` or a
 `UISpringLoadedInteraction`. A companion test asserts the shape it is reading,
-so it cannot go green by finding a file that has moved. The commit that gives a
-tab a drop target is the commit that reds this cell.
+so it cannot go green by finding a file that has moved.
 
 It replaced a two-second simulator drag, and the reason is worth recording.
 `SunriseiOSUITests/DragAcrossTabsUITests` used to lift a task row on Today,

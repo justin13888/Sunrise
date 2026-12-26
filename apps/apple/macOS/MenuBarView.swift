@@ -6,6 +6,7 @@ struct MenuBarView: View {
     let openMain: () -> Void
     let openCapture: () -> Void
     let hotkey: HotkeyStatus
+    var keymap = Keymap.standard
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -37,13 +38,13 @@ struct MenuBarView: View {
             Divider()
 
             Button(L10n.Menu.quickCapture, action: openCapture)
-                .keyboardShortcut(for: .quickCaptureGlobal)
+                .keyboardShortcut(for: .quickCaptureGlobal, in: keymap)
             if !hotkey.isActive {
-                Text(hotkey.explanation).font(.caption2).foregroundStyle(.muted)
+                Text(hotkey.explanation(keymap)).font(.caption2).foregroundStyle(.muted)
             }
             Button(L10n.Menu.openApp, action: openMain)
             Button(L10n.Menu.quitApp) { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut(Keymap.quit)
+                .keyboardShortcut(Keymap.fixed(.quit))
         }
         .padding(12)
         .frame(width: 260)

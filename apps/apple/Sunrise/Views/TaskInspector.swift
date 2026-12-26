@@ -21,6 +21,7 @@ struct TaskInspector: ViewModifier {
     @Bindable var sheets: RowSheets
     var focus: FocusState<PaneFocus?>.Binding
     @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
+    @Environment(\.keymap) private var keymap
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -58,7 +59,7 @@ struct TaskInspector: ViewModifier {
                     ) {
                         sheets.toggleInspector()
                     }
-                    .help(Keymap.help(AppAction.toggleInspector.title, for: .toggleInspector))
+                    .help(keymap.help(AppAction.toggleInspector.title, for: .toggleInspector))
                     .accessibilityIdentifier("inspector.toggle")
                 }
             }
@@ -121,16 +122,25 @@ struct EditorFrame: ViewModifier {
 struct EscapeToList: ViewModifier {
     let enabled: Bool
     let perform: () -> Void
+    #if os(iOS)
+    @FocusState private var hasKeyboard: Bool
+    #endif
 
     func body(content: Content) -> some View {
         if enabled {
             #if os(macOS)
             content.onExitCommand(perform: perform)
             #else
-            content.onKeyPress(.escape) {
-                perform()
-                return .handled
-            }
+            // ⌘. as well, which `onExitCommand` already hears on a Mac. Live
+            // only while the editor has the keyboard: the list beside it has
+            // no use for a way out of a field.
+            content
+                .onKeyPress(.escape) {
+                    perform()
+                    return .handled
+                }
+                .focused($hasKeyboard)
+                .modifier(CommandPeriod(isLive: hasKeyboard, perform: perform))
             #endif
         } else {
             content

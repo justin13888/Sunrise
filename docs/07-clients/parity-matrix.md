@@ -174,7 +174,7 @@ The graded MUSTs live in three columns: macOS, the CLI and iOS.
 | Attachments — upload | met | `Attach…` file importer and a drop target on the pane → `AttachmentsModel.attach(contentsOf:)` → `Core::attach_file`; the sync driver uploads the queued blob ([#176](https://github.com/justin13888/Sunrise/issues/176), proven by `crates/sunrise-e2e/tests/attachment_bytes_round_trip.rs`) |
 | Search (FTS) | met | sidebar / `⌘F` / `⌘K` → `SearchView` → `SearchModel` over `Query::Search` and `Query::SearchGrouped`; [search.md](../08-features/search.md) §What is built lists what the view leaves out |
 | Saved searches / views | met | toolbar → `SavedViewsMenu`; the same `views.toml` the CLI reads; `⌘S` in Search saves the query |
-| Keyboard navigation | met | every binding in [keyboard.md](../08-features/keyboard.md)'s macOS column, as data in `Keymap.swift`, plus the palette and the cheat sheet; `NoLiteralChordTests` and `KeymapReachTests` hold it there |
+| Keyboard navigation | met | every binding in [keyboard.md](../08-features/keyboard.md)'s macOS column, as data in `CommandTable.swift`, changeable in Settings → Keyboard, plus the palette and the cheat sheet; `KeymapTests`, `KeyHintTests` and `KeyBindingTests` hold it there |
 | Drag-and-drop | met | all eight cells of [interaction-patterns.md](./interaction-patterns.md#drag-and-drop-matrix)'s matrix |
 | Quick capture (hotkey / menu bar) | met | Carbon `RegisterEventHotKey` ⌘⇧N + `MenuBarExtra`; both via `previewCapture` |
 | Reminders / local notifications | met *(four kinds unbuilt, [#1485](https://github.com/justin13888/Sunrise/issues/1485); defects in [#1484](https://github.com/justin13888/Sunrise/issues/1484))* | `ReminderScheduler` follows the change feed, reconciles against pending requests |
@@ -237,8 +237,8 @@ Measured against `apps/apple/iOS/` and the shared `apps/apple/Sunrise/`.
 | Attachments — upload | met | `.fileImporter` and a drop target; the Mac's `AttachmentsModel` and core path ([#176](https://github.com/justin13888/Sunrise/issues/176)) |
 | Search (FTS) | met | the `.search`-role tab → the shared `SearchView` and `SearchModel` |
 | Saved searches / views | met | the shared `SavedViewsMenu` on Today, pushed lists and Search; `SaveViewSheet`; `LibraryReachUITests` |
-| Keyboard navigation | met | `onKeyChord(scope: .list…)` on an attached keyboard; on iPad also `KeyCommandMenus`, the palette and the cheat sheet; on iPhone those stay inert by decision ([#348](https://github.com/justin13888/Sunrise/issues/348)); `PadKeyboardUITests` |
-| Drag-and-drop | met *(six of eight cells)* | task → stream/context, task reorder (`ForEach.onMove`, [#1297](https://github.com/justin13888/Sunrise/issues/1297); `TaskReorderUITests`), stream reorder, file → attachments, block move/resize. *Calendar block → Task* and *Task → Calendar block* are **No**: no iOS screen shows a task row and the grid together, and no tab is a drop target, which `SunriseTests/TabDropTargetTests.swift` asserts. *File → Task* needs iPad multitasking ([interaction-patterns.md](./interaction-patterns.md#drag-and-drop-matrix)) |
+| Keyboard navigation | met | `onKeyChord(scopes: [.list…])` on an attached keyboard; on iPad also `KeyCommandMenus`, the calendar's planning keys, the palette and the cheat sheet; the bindings change in Settings → Keyboard; on iPhone those stay inert by decision ([#348](https://github.com/justin13888/Sunrise/issues/348)); `PadKeyboardUITests`, `PadCommandUITests` |
+| Drag-and-drop | met *(seven of eight cells)* | task → stream/context, task reorder (`ForEach.onMove`, [#1297](https://github.com/justin13888/Sunrise/issues/1297); `TaskReorderUITests`), stream reorder, file → attachments, block move/resize, and on iPad *Task → Calendar block* from the calendar's task tray. *Calendar block → Task* is **No**: no iOS screen shows the grid beside a task list, and no tab is a drop target, which `SunriseTests/TabDropTargetTests.swift` asserts. *File → Task* needs iPad multitasking ([interaction-patterns.md](./interaction-patterns.md#drag-and-drop-matrix)) |
 | Quick capture (system surface) | met | a **Capture** toolbar button on the tab roots and pushed task lists; `sunrise://capture?text=`; the **Capture Task** App Shortcut |
 | Reminders / local notifications | met *(same)* | `ReminderScheduler` on the change feed for the life of the shell; shared notification category and response delegate |
 | Multi-account | met | More → Settings → the vault picker → `SessionModel.switchTo` |
@@ -329,7 +329,7 @@ regardless of capture origin, because every surface calls the same parser
 - Settings toggle `keyboard.vim_mode: bool = false`. Persisted as a per-device
   local pref (not synced). Reachable from Settings → Keyboard and from the `?`
   cheat sheet.
-- Available on macOS, and **implemented as a navigational subset** — ten
+- Available on macOS and, with an attached keyboard, on iOS, and **implemented as a navigational subset** — ten
   bindings over the task list (`h j k l`, `gg`, `G`, `u`, `⌃R`, `/`, `:`),
   additive rather than modal, with no Insert mode and no caret motions.
   `dd` and `yy` are deliberately absent: `d` is already Defer, and an

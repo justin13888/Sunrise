@@ -1,22 +1,80 @@
 import Foundation
 
+/// What choosing a palette row does.
+enum PaletteTarget: Hashable, Sendable {
+    case command(AppAction)
+    /// A stream's or a context's list. The fixed screens are commands.
+    case screen(Destination)
+    /// One of the saved views, by the name it is saved under.
+    case savedView(name: String)
+    /// A task, shown where it lives.
+    case task(EntityRef)
+}
+
 /// One row of the palette.
 struct PaletteEntry: Identifiable, Hashable, Sendable {
-    let action: AppAction
+    let target: PaletteTarget
+    let title: String
+    let symbol: String
+    /// What a row that is not a command is: "Stream", "Saved view", "Task".
+    /// A stream called "Undo" must not read as the command.
+    var kind: String?
     /// Whether it can run right now. A command that needs a row and has none
     /// is shown greyed rather than hidden: the palette is also the app's answer
     /// to "what can this thing do", and a list that changes length depending on
     /// what is selected answers that question differently every time it is
     /// asked.
-    let isEnabled: Bool
+    var isEnabled = true
 
-    var id: AppAction { action }
-    var title: String { action.title }
-    var symbol: String { action.symbol }
-    /// The binding, printed beside the command — required of the palette by
-    /// `docs/08-features/keyboard.md`. Empty for the handful of commands the
-    /// spec gives no default chord.
-    var shortcut: String { Keymap.shortcutLabel(for: action) }
+    var id: PaletteTarget { target }
+
+    /// The command, for a row that is one.
+    var action: AppAction? {
+        if case let .command(action) = target { return action }
+        return nil
+    }
+
+    init(action: AppAction, isEnabled: Bool) {
+        target = .command(action)
+        title = action.title
+        symbol = action.symbol
+        self.isEnabled = isEnabled
+    }
+
+    init(_ target: PaletteTarget, title: String, symbol: String, kind: String) {
+        self.target = target
+        self.title = title
+        self.symbol = symbol
+        self.kind = kind
+    }
+}
+
+extension PaletteEntry {
+    /// The places the vault itself adds: its streams, its contexts and the
+    /// saved views. The Inbox is left out, being a command already.
+    static func places(
+        streams: [StreamListRow], contexts: [ContextListRow], views: [SavedView]
+    ) -> [PaletteEntry] {
+        streams.map {
+            PaletteEntry(
+                .screen(.list(.stream(id: $0.id, name: $0.name))),
+                title: $0.name, symbol: "number", kind: L10n.Palette.kindStream
+            )
+        } + contexts.map {
+            PaletteEntry(
+                .screen(.list(.context(id: $0.id, name: $0.name))),
+                title: "@\($0.name)", symbol: "at", kind: L10n.Palette.kindContext
+            )
+        } + views.map {
+            PaletteEntry(
+                .savedView(name: $0.name), title: $0.name, symbol: "bookmark", kind: L10n.Palette.kindView
+            )
+        }
+    }
+
+    init(task: TaskItem) {
+        self.init(.task(task.id), title: task.title, symbol: "circle", kind: L10n.Palette.kindTask)
+    }
 }
 
 /// Ranking a typed query against a command name.
@@ -56,7 +114,8 @@ enum PaletteMatch {
     }
 }
 
-/// The command palette: every action the app has, findable by typing.
+/// The command palette: every action the app has, and every place and task the
+/// vault has, findable by typing.
 ///
 /// It exists for two reasons and the second is the load-bearing one. It is a
 /// fast way to run a command — and it is the *visible affordance* that
@@ -77,22 +136,37 @@ final class CommandPaletteModel {
     /// Whether a row is under the list cursor, which decides what is runnable.
     private(set) var hasSelection = false
 
+    /// The vault's streams, contexts and saved views.
+    var places: [PaletteEntry] = []
+    /// The tasks the last search found, and what it searched for. The core
+    /// ranks them, so they keep its order, under everything the palette
+    /// matched by name.
+    private var found: (query: String, tasks: [PaletteEntry]) = ("", [])
+    /// How many tasks a search may add. Search is the screen for more.
+    static let taskLimit: UInt32 = 12
+
     init() {}
 
-    /// Every command, in cheat-sheet order.
-    ///
-    /// The palette itself is left out: it is already open. So is anything this
-    /// platform cannot run — see ``AppAction/isOffered``.
+    /// Every command that can run from here, in the `?` sheet's order.
     static let catalogue: [AppAction] = KeySection.allCases.flatMap { section in
-        AppAction.allCases.filter { $0.section == section && $0 != .commandPalette && $0.isOffered }
+        CommandTable.specs.map(\.action).filter { $0.section == section && $0.runsFromPalette }
+    }
+
+    /// The tasks a search for `query` found, unless the user has typed on.
+    func found(_ tasks: [TaskItem], for query: String) {
+        guard query == self.query.trimmed else { return }
+        found = (query, tasks.map(PaletteEntry.init(task:)))
     }
 
     var results: [PaletteEntry] {
         let trimmed = query.trimmed
-        let ranked = CommandPaletteModel.catalogue
-            .compactMap { action -> (AppAction, Int)? in
-                PaletteMatch.score(trimmed, against: action.title).map { (action, $0) }
-            }
+        let commands = CommandPaletteModel.catalogue.map {
+            PaletteEntry(action: $0, isEnabled: hasSelection || !$0.needsSelection)
+        }
+        let ranked = (commands + places).compactMap { entry -> (PaletteEntry, Int)? in
+            PaletteMatch.score(trimmed, against: entry.title).map { (entry, $0) }
+        }
+        let tasks = trimmed.isEmpty || found.query != trimmed ? [] : found.tasks
         // A stable sort on the catalogue order, so an empty query shows the
         // commands grouped the way the cheat sheet groups them rather than in
         // whatever order a hash gave.
@@ -105,22 +179,21 @@ final class CommandPaletteModel {
                         : left.element.1 > right.element.1
                 }
                 .map(\.element)
-        return ordered.map {
-            PaletteEntry(action: $0.0, isEnabled: hasSelection || !$0.0.needsSelection)
-        }
+        return ordered.map(\.0) + tasks
     }
 
     /// What Return would run, or `nil` when the query matches nothing runnable.
-    var chosen: AppAction? {
+    var chosen: PaletteTarget? {
         let rows = results
         guard rows.indices.contains(highlighted) else { return nil }
         let entry = rows[highlighted]
-        return entry.isEnabled ? entry.action : nil
+        return entry.isEnabled ? entry.target : nil
     }
 
     func present(hasSelection: Bool) {
         self.hasSelection = hasSelection
         query = ""
+        found = ("", [])
         highlighted = 0
         isPresented = true
     }

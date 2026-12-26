@@ -1,223 +1,35 @@
-import Foundation
+import SwiftUI
 
-/// Everything the keyboard can ask the app to do.
-///
-/// One enum for the whole surface, because the same list is needed three times
-/// over: to resolve a key press, to draw the command palette, and to print the
-/// cheat sheet. Three hand-kept lists would be three chances for ⌘2 to open the
-/// Inbox, be described as opening Today, and be missing from the palette.
-enum AppAction: String, CaseIterable, Hashable, Sendable {
-    case quickCaptureGlobal
-    case quickCapture
-    case today
-    /// ⌘3: the next days, day by day (`docs/08-features/planning-views.md`
-    /// §Upcoming).
-    case upcoming
-    case inbox
-    case searchInView
-    case searchGlobal
-    case commandPalette
-    case newStream
-    case markDone
-    case deferTask
-    case schedule
-    case moveToStream
-    case focusMode
-    case moveUp
-    case moveDown
-    /// `gg` and `G`. No chord in the default keymap — the spec's macOS column
-    /// has none — so these reach the keyboard only through vim mode, and the
-    /// palette otherwise.
-    case listTop
-    case listBottom
-    case openDetail
-    case closeDetail
-    /// ⌘⌥I: show or hide the task inspector beside the list.
-    case toggleInspector
-    case toggleSelection
-    case extendSelectionUp
-    case extendSelectionDown
-    case undo
-    case redo
-    /// ⌘P. Prints what is on screen, for the views that have a paper shape —
-    /// see `PrintDocument`.
-    case printView
-    /// The same document, written rather than printed. No chord: ⌘⇧P is the
-    /// command palette, and stealing it for an export nobody runs daily would
-    /// be the wrong trade.
-    case exportPDF
-    case cheatSheet
-    /// ⌥⌘M and ⌥⌘E: the two daily briefs, which a reminder also opens.
-    case morningSummary
-    case endOfDay
-    /// ⇧⌘I. File → Import Calendar…, which raises a file picker.
-    case importCalendar
+/// One place a command can have keys of its own: the command, in one scope.
+/// The `?` sheet has two, ⌘/ on a menu and a bare `?`.
+struct KeySlot: Hashable, Sendable {
+    let action: AppAction
+    let scope: KeyScope
 
-    /// What the palette, the cheat sheet and the menu all call it.
-    var title: String {
-        switch self {
-        case .quickCaptureGlobal: L10n.Keyboard.Command.quickCaptureGlobal
-        case .quickCapture: L10n.Keyboard.Command.quickCapture
-        case .today: L10n.Keyboard.Command.today
-        case .upcoming: L10n.Keyboard.Command.upcoming
-        case .inbox: L10n.Keyboard.Command.inbox
-        case .searchInView: L10n.Keyboard.Command.searchInView
-        case .searchGlobal: L10n.Keyboard.Command.searchGlobal
-        case .commandPalette: L10n.Keyboard.Command.commandPalette
-        case .newStream: L10n.Keyboard.Command.newStream
-        case .markDone: L10n.Keyboard.Command.markDone
-        case .deferTask: L10n.Keyboard.Command.deferTask
-        case .schedule: L10n.Keyboard.Command.schedule
-        case .moveToStream: L10n.Keyboard.Command.moveToStream
-        case .focusMode: L10n.Keyboard.Command.focusMode
-        case .moveUp: L10n.Keyboard.Command.moveUp
-        case .moveDown: L10n.Keyboard.Command.moveDown
-        case .listTop: L10n.Keyboard.Command.listTop
-        case .listBottom: L10n.Keyboard.Command.listBottom
-        case .openDetail: L10n.Keyboard.Command.openDetail
-        case .closeDetail: L10n.Keyboard.Command.closeDetail
-        case .toggleInspector: L10n.Keyboard.Command.toggleInspector
-        case .toggleSelection: L10n.Keyboard.Command.toggleSelection
-        case .extendSelectionUp: L10n.Keyboard.Command.extendSelectionUp
-        case .extendSelectionDown: L10n.Keyboard.Command.extendSelectionDown
-        case .undo: L10n.Keyboard.Command.undo
-        case .redo: L10n.Keyboard.Command.redo
-        case .printView: L10n.Keyboard.Command.printView
-        case .exportPDF: L10n.Keyboard.Command.exportPdf
-        case .cheatSheet: L10n.Keyboard.Command.cheatSheet
-        case .morningSummary: L10n.Keyboard.Command.morningSummary
-        case .endOfDay: L10n.Keyboard.Command.endOfDay
-        case .importCalendar: L10n.Keyboard.Command.importCalendar
-        }
+    /// How a stored binding names it (`docs/08-features/keyboard.md`
+    /// §Changing a binding).
+    var id: String { "\(scope.rawValue).\(action.rawValue)" }
+
+    /// Every slot, in ``CommandTable``'s order.
+    static let all: [KeySlot] = CommandTable.specs.flatMap { spec in
+        spec.keys.map { KeySlot(action: spec.action, scope: $0.scope) }
     }
 
-    var symbol: String {
-        switch self {
-        case .quickCaptureGlobal, .quickCapture: "plus.circle"
-        case .today: "sun.max"
-        case .upcoming: "calendar.day.timeline.left"
-        case .inbox: "tray"
-        case .searchInView, .searchGlobal: "magnifyingglass"
-        case .commandPalette: "command"
-        case .newStream: "number"
-        case .markDone: "checkmark.circle"
-        case .deferTask: "clock.arrow.circlepath"
-        case .schedule: "calendar"
-        case .moveToStream: "arrow.right.circle"
-        case .focusMode: "timer"
-        case .moveUp, .extendSelectionUp: "arrow.up"
-        case .moveDown, .extendSelectionDown: "arrow.down"
-        case .listTop: "arrow.up.to.line"
-        case .listBottom: "arrow.down.to.line"
-        case .openDetail: "square.and.pencil"
-        case .closeDetail: "xmark"
-        case .toggleInspector: "sidebar.trailing"
-        case .toggleSelection: "checklist"
-        case .undo: "arrow.uturn.backward"
-        case .redo: "arrow.uturn.forward"
-        case .printView: "printer"
-        case .exportPDF: "doc.richtext"
-        case .cheatSheet: "keyboard"
-        case .morningSummary: "sunrise"
-        case .endOfDay: "moon.stars"
-        case .importCalendar: "square.and.arrow.down"
-        }
+    static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+
+    /// The keys it starts with.
+    var defaults: [KeyChord] {
+        CommandTable.spec(for: action).keys.first { $0.scope == scope }?.chords ?? []
     }
 
-    var section: KeySection {
-        switch self {
-        case .quickCaptureGlobal, .quickCapture: .capture
-        case .today, .upcoming, .inbox, .searchInView, .searchGlobal, .commandPalette, .newStream,
-             .morningSummary, .endOfDay, .toggleInspector: .navigation
-        case .moveUp, .moveDown, .listTop, .listBottom, .openDetail, .closeDetail,
-             .toggleSelection, .extendSelectionUp, .extendSelectionDown: .list
-        case .markDone, .deferTask, .schedule, .moveToStream, .focusMode: .task
-        case .undo, .redo: .edit
-        case .printView, .exportPDF, .importCalendar: .document
-        case .cheatSheet: .help
-        }
+    /// Whether the user may give it other keys: not one that belongs to a
+    /// field or to the platform, and not vim's, which are vim's.
+    var isRebindable: Bool {
+        scope != .vim && action.isOffered && !CommandTable.spec(for: action).isFixed
     }
 
-    /// Whether the action needs a row under the cursor.
-    ///
-    /// The palette reads this to grey an entry out rather than hide it: a
-    /// command that vanishes when it cannot run teaches nobody that it exists.
-    var needsSelection: Bool { section == .task }
-
-    /// Whether this platform can run the action at all.
-    ///
-    /// Export as PDF is the Mac's alone: iOS prints through
-    /// `UIPrintInteractionController` (`iOS/PrintController.swift`), whose
-    /// sheet already saves the same pages to Files, so a second command for it
-    /// would be the same sheet under another name. It is left out of the
-    /// palette, the cheat sheet and the key commands rather than offered
-    /// greyed: unlike a row command waiting for a selection, there is nothing
-    /// the user could do here to make it work.
-    var isOffered: Bool {
-        #if os(macOS)
-        true
-        #else
-        self != .exportPDF
-        #endif
-    }
-}
-
-/// What a planning key asks of the calendar block with focus. Not an
-/// ``AppAction``: each acts on one block and one plan in progress, so none
-/// can run from the palette, as a note mark cannot.
-enum PlanKey: Hashable, Sendable {
-    /// Move it one snap earlier.
-    case earlier
-    /// Move it one snap later.
-    case later
-    /// Move its end one snap earlier.
-    case shorter
-    /// Move its end one snap later.
-    case longer
-    /// Move it to the day before.
-    case previousDay
-    /// Move it to the day after.
-    case nextDay
-    /// Commit the plan on screen.
-    case commit
-    /// Drop the plan on screen.
-    case cancel
-}
-
-/// How the cheat sheet groups the keymap.
-enum KeySection: String, CaseIterable, Hashable, Sendable {
-    case capture
-    case navigation
-    case list
-    case task
-    case edit
-    case document
-    case help
-
-    var title: String {
-        switch self {
-        case .capture: L10n.Keyboard.Heading.capture
-        case .navigation: L10n.Keyboard.Heading.navigation
-        case .list: L10n.Keyboard.Heading.list
-        case .task: L10n.Keyboard.Heading.task
-        case .edit: L10n.Keyboard.Heading.edit
-        case .document: L10n.Keyboard.Heading.document
-        case .help: L10n.Keyboard.Heading.help
-        }
-    }
-}
-
-/// Where a binding is live.
-enum KeyScope: Hashable, Sendable {
-    /// Bound on a menu item, so it fires wherever focus happens to be — which
-    /// is what makes ⌘Z work while a title is being typed.
-    case application
-    /// Bound on the task list, so it fires only while a row holds key focus.
-    ///
-    /// This is what lets `d` mean Defer and still be a letter you can type into
-    /// the capture field: a focused text field consumes the press before the
-    /// list ever sees it.
-    case list
+    /// Whether it can have several keys. A menu item or a button carries one.
+    var takesSeveral: Bool { !scope.needsCommand }
 }
 
 struct KeyBinding: Hashable, Sendable {
@@ -226,97 +38,111 @@ struct KeyBinding: Hashable, Sendable {
     let scope: KeyScope
 }
 
-/// The macOS column of `docs/08-features/keyboard.md`, as data.
+/// Which key does what, here and now: ``CommandTable`` with the user's own
+/// bindings over it.
 ///
-/// The spec's table is the source of truth and this is a transcription of it,
-/// so the tests assert *the spec* — chord by chord — rather than asserting that
-/// the app agrees with itself.
-enum Keymap {
-    static let bindings: [KeyBinding] = application + list
+/// A value. The one in force is ``KeyboardPreferences/keymap``, handed to the
+/// views in the environment and to the menus by name, so a binding changed in
+/// Settings changes every key, hint and menu at once. Nothing reads
+/// ``standard`` to answer a press.
+struct Keymap: Hashable, Sendable {
+    /// The user's own bindings. A slot that is not here has its defaults, and
+    /// an empty list is a key taken away.
+    let overrides: [KeySlot: [KeyChord]]
+    /// The keys of every slot, defaults and overrides together.
+    private let chords: [KeySlot: [KeyChord]]
 
-    static let application: [KeyBinding] = [
-        app(KeyChord("n", [.command, .shift]), .quickCaptureGlobal),
-        app(KeyChord("n", [.command]), .quickCapture),
-        app(KeyChord("1", [.command]), .today),
-        app(KeyChord("2", [.command]), .inbox),
-        app(KeyChord("3", [.command]), .upcoming),
-        app(KeyChord("f", [.command]), .searchInView),
-        app(KeyChord("k", [.command]), .searchGlobal),
-        app(KeyChord("p", [.command, .shift]), .commandPalette),
-        app(KeyChord("s", [.command, .shift]), .newStream),
-        app(KeyChord("z", [.command]), .undo),
-        app(KeyChord("z", [.command, .shift]), .redo),
-        // The rest of the spec's table: the two briefs, and calendar import.
-        app(KeyChord("m", [.command, .option]), .morningSummary),
-        app(KeyChord("e", [.command, .option]), .endOfDay),
-        app(KeyChord("i", [.command, .shift]), .importCalendar),
-        // The system's own Show Inspector chord (Xcode, Pages, Keynote).
-        app(KeyChord("i", [.command, .option]), .toggleInspector),
-        // Not in the spec's table either. `docs/07-clients/parity-matrix.md`
-        // marks Print / PDF export a macOS SHOULD, and ⌘P is the chord every
-        // Mac user already has in their fingers for it.
-        app(KeyChord("p", [.command]), .printView),
-        // Not in the spec's table. `?` is, and `?` alone cannot be a menu key
-        // equivalent — it would fire while somebody typed a question mark into
-        // a title — so the menu carries ⌘/ and the views carry bare `?`. Both
-        // open the same sheet; the menu item is the visible affordance
-        // `docs/10-cross-cutting/accessibility.md` requires every shortcut to
-        // have.
-        app(KeyChord("/", [.command]), .cheatSheet)
-    ]
+    /// The table as it ships.
+    static let standard = Keymap(overrides: [:])
 
-    static let list: [KeyBinding] = [
-        row(KeyChord("x"), .markDone),
-        row(KeyChord("d"), .deferTask),
-        row(KeyChord("s"), .schedule),
-        row(KeyChord("m"), .moveToStream),
-        row(KeyChord("f"), .focusMode),
-        row(KeyChord(.upArrow), .moveUp),
-        row(KeyChord("k"), .moveUp),
-        row(KeyChord(.downArrow), .moveDown),
-        row(KeyChord("j"), .moveDown),
-        row(KeyChord(.returnKey), .openDetail),
-        row(KeyChord(.rightArrow), .openDetail),
-        row(KeyChord(.downArrow, [.command]), .openDetail),
-        row(KeyChord(.escape), .closeDetail),
-        row(KeyChord(.leftArrow), .closeDetail),
-        row(KeyChord(.space), .toggleSelection),
-        row(KeyChord(.upArrow, [.shift]), .extendSelectionUp),
-        row(KeyChord(.downArrow, [.shift]), .extendSelectionDown),
-        row(KeyChord("?"), .cheatSheet)
-    ]
+    /// No keys at all: what the menus carry while Settings waits for the user
+    /// to press a new one, so that pressing ⌘1 is not also asking for Today.
+    static let silent = Keymap(unchecked: Dictionary(uniqueKeysWithValues: KeySlot.all.map { ($0, []) }))
 
-    private static func app(_ chord: KeyChord, _ action: AppAction) -> KeyBinding {
-        KeyBinding(chord: chord, action: action, scope: .application)
-    }
-
-    private static func row(_ chord: KeyChord, _ action: AppAction) -> KeyBinding {
-        KeyBinding(chord: chord, action: action, scope: .list)
-    }
-
-    /// Resolve a press.
+    /// The table with `overrides` over it.
     ///
-    /// The two scopes are looked up separately rather than one falling back to
-    /// the other. A list that also answered the application chords would run ⌘Z
+    /// Each is checked again here, because a stored one may be damaged, or
+    /// from another build: one this build cannot use falls back to the
+    /// default. Between two that clash, the first in the table keeps its key.
+    /// A default whose key the user has given to something else gives way.
+    init(overrides: [KeySlot: [KeyChord]]) {
+        let vim = KeySlot.all.filter { $0.scope == .vim }
+        var kept = Dictionary(uniqueKeysWithValues: vim.map { ($0, $0.defaults) })
+        for slot in KeySlot.all where slot.isRebindable {
+            guard let wanted = overrides[slot], wanted != slot.defaults,
+                  wanted.allSatisfy({ KeyRules.refusal(of: $0, for: slot) == nil }),
+                  slot.takesSeveral || wanted.count <= 1,
+                  !wanted.contains(where: { KeyRules.holder(of: $0, for: slot, in: kept) != nil })
+            else { continue }
+            kept[slot] = wanted
+        }
+        var all = kept
+        for slot in KeySlot.all where kept[slot] == nil {
+            all[slot] = slot.defaults.filter { KeyRules.holder(of: $0, for: slot, in: kept) == nil }
+        }
+        self.overrides = kept.filter { $0.key.scope != .vim }
+        chords = all
+    }
+
+    private init(unchecked chords: [KeySlot: [KeyChord]]) {
+        overrides = chords
+        self.chords = chords
+    }
+
+    /// The key of a command whose keys are its field's own, which nobody can
+    /// change (``CommandSpec/isFixed``).
+    static func fixed(_ action: AppAction) -> KeyChord {
+        guard let chord = standard.chords(for: action).first else {
+            preconditionFailure("\(action.rawValue) has no fixed key")
+        }
+        return chord
+    }
+
+    // MARK: - Reading
+
+    func chords(for slot: KeySlot) -> [KeyChord] { chords[slot] ?? [] }
+
+    func chords(for action: AppAction, in scope: KeyScope) -> [KeyChord] {
+        chords(for: KeySlot(action: action, scope: scope))
+    }
+
+    /// Every key of an action, in the order the table lists them. Vim's are
+    /// left out: they are live only with its switch on, and the `?` sheet
+    /// gives them a section of their own.
+    func chords(for action: AppAction) -> [KeyChord] {
+        var seen: [KeyChord] = []
+        for key in CommandTable.spec(for: action).keys where key.scope != .vim {
+            for chord in chords(for: action, in: key.scope) where !seen.contains(chord) { seen.append(chord) }
+        }
+        return seen
+    }
+
+    /// Every binding in a scope, in the table's order.
+    func bindings(in scope: KeyScope) -> [KeyBinding] {
+        KeySlot.all.filter { $0.scope == scope }.flatMap { slot in
+            chords(for: slot).map { KeyBinding(chord: $0, action: slot.action, scope: scope) }
+        }
+    }
+
+    /// Resolve a press in one scope.
+    ///
+    /// Scopes are looked up separately rather than one falling back to
+    /// another. A list that also answered the application chords would run ⌘Z
     /// twice — once here and once from the Undo menu item — and an undo that
     /// went back two steps is worse than one that went back none.
-    static func action(for chord: KeyChord, scope: KeyScope) -> AppAction? {
-        let table = scope == .application ? application : list
-        // Folded for the list only: `X` and `x` are one request there, whereas
-        // an application chord already says which modifiers it wants.
-        let wanted = scope == .list ? chord.caseFolded : chord
-        return table.first { $0.chord == wanted }?.action
+    func action(for chord: KeyChord, scope: KeyScope) -> AppAction? {
+        let found = bindings(in: scope)
+        if let exact = found.first(where: { $0.chord == chord }) { return exact.action }
+        // `X` and `x` are one request to a row, unless `X` is a key of its
+        // own. A menu key already says which modifiers it wants, and the
+        // triage queue and vim both tell the two apart.
+        guard scope == .list else { return nil }
+        return found.first { $0.chord == chord.caseFolded }?.action
     }
 
-    /// Every chord bound to an action, in the order the spec lists them.
-    static func chords(for action: AppAction) -> [KeyChord] {
-        bindings.filter { $0.action == action }.map(\.chord)
-    }
-
-    /// What the palette prints beside a command, and the cheat sheet in its
-    /// right-hand column. Alternates are joined so `↑ / K` reads as one row.
-    static func shortcutLabel(for action: AppAction) -> String {
-        chords(for: action).map(\.display).joined(separator: " / ")
+    /// The planning key a press on a calendar block means, if any.
+    func planKey(for chord: KeyChord) -> PlanKey? {
+        action(for: chord, scope: .block).flatMap(PlanKey.init)
     }
 }
 
@@ -329,108 +155,53 @@ enum Keymap {
 /// reads ``Keymap/shortcutLabel(for:)``, so a tooltip, a context menu and an
 /// empty state cannot name a key the app does not answer.
 extension Keymap {
-    /// A tooltip: the title, then the key in parentheses — "Undo complete
-    /// ‘Report’ (⌘Z)". The bare title when the action has no binding.
-    static func help(_ title: String, for action: AppAction) -> String {
-        hinted(title, shortcutLabel(for: action))
+    /// What the palette prints beside a command. Alternates are joined so
+    /// `↑ / K` reads as one row.
+    func shortcutLabel(for action: AppAction) -> String {
+        Self.label(chords(for: action))
     }
 
-    /// The same, for a chord that is not an ``AppAction`` — a note mark.
-    static func help(_ title: String, chord: KeyChord) -> String {
-        hinted(title, chord.display)
+    static func label(_ chords: [KeyChord]) -> String {
+        chords.map(\.display).joined(separator: " / ")
+    }
+
+    /// A tooltip: the title, then the key in parentheses — "Undo complete
+    /// ‘Report’ (⌘Z)". The bare title when the action has no binding.
+    func help(_ title: String, for action: AppAction) -> String {
+        let keys = shortcutLabel(for: action)
+        return keys.isEmpty ? title : "\(title) (\(keys))"
     }
 
     /// A menu row whose platform draws no key equivalent — a context menu,
     /// whose keys are bare letters bound on the list rather than menu
     /// equivalents. The key is set after the title, apart from it.
-    static func menuTitle(_ title: String, for action: AppAction) -> String {
+    func menuTitle(_ title: String, for action: AppAction) -> String {
         let keys = shortcutLabel(for: action)
         return keys.isEmpty ? title : "\(title)   \(keys)"
     }
 
     /// The sentence an empty state ends on: "Press ⌘N to capture." Empty when
     /// the action has no binding, so the caller never prints "Press  to".
-    static func pressHint(_ action: AppAction, to purpose: String) -> String {
+    func pressHint(_ action: AppAction, to purpose: String) -> String {
         pressHint(action) { L10n.Keyboard.pressHint(keys: $0, purpose: purpose) }
     }
 
     /// The same, worded whole by the caller: `sentence` is handed the keys
     /// and returns the catalog's sentence for them, so a translation can put
     /// the keys wherever its grammar wants them.
-    static func pressHint(_ action: AppAction, _ sentence: (String) -> String) -> String {
+    func pressHint(_ action: AppAction, _ sentence: (String) -> String) -> String {
         let keys = shortcutLabel(for: action)
         return keys.isEmpty ? "" : sentence(keys)
     }
 
-    private static func hinted(_ title: String, _ keys: String) -> String {
-        keys.isEmpty ? title : "\(title) (\(keys))"
+    /// The planning keys, printed for a block's spoken hint and tooltip:
+    /// "⌥↑ ⌥↓ ⌥⇧↑ ⌥⇧↓ ⌥← ⌥→ ↩ esc".
+    var planningLabel: String {
+        PlanKey.allCases.flatMap { chords(for: $0.action) }.map(\.display).joined(separator: " ")
     }
 }
 
-// MARK: - Chords that are not app actions
-
-/// The handful of chords that belong to a control rather than to the app.
-///
-/// Held here so that `Keymap` stays the only place a chord is written down
-/// (Rule 2). None of them is an ``AppAction``: none can run from the palette.
-/// Quit is the platform's own command, which the Mac's app menu already lists
-/// and iOS does not have; the capture bar's Return commits the field it sits
-/// beside; and a note mark acts on the text under the caret of one editor.
-extension Keymap {
-    /// ⌘Q on the menu bar panel's own Quit button.
-    static let quit = KeyChord("q", [.command])
-
-    /// Return on the capture bar's Add button.
-    static let submitCapture = KeyChord(.returnKey)
-
-    /// ⌘S on the search view's Save Search button
-    /// (`docs/08-features/search.md` §Saved searches). The button's, not an
-    /// ``AppAction``: it saves the query in one field, which only that view
-    /// has.
-    static let saveSearch = KeyChord("s", [.command])
-
-    /// Tab in the search field: take the first autocomplete suggestion.
-    static let acceptSuggestion = KeyChord(.tab)
-
-    /// Backspace in the search field while it holds only the scope token a
-    /// list prefilled: remove the token whole.
-    static let removeScope = KeyChord(.deleteKey)
-
-    /// The planning keys on a calendar block that has focus — the keyboard
-    /// path of every drag, `docs/08-features/planner.md` §Client contract.
-    /// Each previews the plan the same drag would, and nothing is written
-    /// until Return.
-    static let planning: [(chord: KeyChord, key: PlanKey)] = [
-        (KeyChord(.upArrow, [.option]), .earlier),
-        (KeyChord(.downArrow, [.option]), .later),
-        (KeyChord(.upArrow, [.shift, .option]), .shorter),
-        (KeyChord(.downArrow, [.shift, .option]), .longer),
-        (KeyChord(.leftArrow, [.option]), .previousDay),
-        (KeyChord(.rightArrow, [.option]), .nextDay),
-        (KeyChord(.returnKey), .commit),
-        (KeyChord(.escape), .cancel)
-    ]
-
-    /// The planning key a press on a calendar block means, if any.
-    static func planKey(for chord: KeyChord) -> PlanKey? {
-        planning.first { $0.chord == chord }?.key
-    }
-
-    /// The planning keys, printed for a block's spoken hint and tooltip:
-    /// "⌥↑ ⌥↓ ⌥⇧↑ ⌥⇧↓ ⌥← ⌥→ ↩ esc".
-    static var planningLabel: String {
-        planning.map(\.chord.display).joined(separator: " ")
-    }
-
-    /// The note editor's formatting keys — the table in
-    /// `docs/08-features/keyboard.md` §Note editor.
-    static func chord(for mark: NoteMark) -> KeyChord {
-        switch mark {
-        case .bold: KeyChord("b", [.command])
-        case .italic: KeyChord("i", [.command])
-        case .underline: KeyChord("u", [.command])
-        case .strike: KeyChord("x", [.command])
-        case .code: KeyChord("e", [.command])
-        }
-    }
+extension EnvironmentValues {
+    /// The keys in force. The shell sets it from ``KeyboardPreferences``.
+    @Entry var keymap = Keymap.standard
 }

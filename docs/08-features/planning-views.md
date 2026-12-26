@@ -216,7 +216,8 @@ zone now is in it too, flagged and listed first, until it is re-planned
 and soft, [#1084](https://github.com/justin13888/Sunrise/issues/1084)).
 [#335](https://github.com/justin13888/Sunrise/issues/335) builds it: the
 core's `Query::Triage` and `Command::Triage`, and `sunrise triage
-[list|defer|done|drop|keep]` on the CLI; the macOS tray is a Mac pass.
+[list|defer|done|drop|keep]` on the CLI; the Apple apps show it as a sheet,
+from the toolbar or the More menu and on ⌘4.
 
 - **Where it appears:** a sidebar entry with a count badge (hidden at zero), ⌘4;
   the folded Late section of Today links to it; the morning brief's **Open
@@ -350,8 +351,8 @@ marker beside the vault records the import. The CLI runs it the first time
 
 Vertical day columns × hour rows, spanning each planner day. Blocks render as
 coloured rectangles tinted by Stream; external events in their calendar's
-colour, visibly fixed to the planner. Tasks with no time live in a drawer; dragging one onto
-the grid places it, and every drag previews its ripple before the drop
+colour, visibly fixed to the planner. Tasks with no time live in a tray beside the grid ([`interaction-patterns.md`](../07-clients/interaction-patterns.md#drag-and-drop-matrix)); dragging one onto
+the grid, or placing it from its row, plans it, and every drag previews its ripple before the drop
 ([`planner.md`](./planner.md)).
 
 ## Stream of streams

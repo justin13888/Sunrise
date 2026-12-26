@@ -206,7 +206,7 @@ extension TaskRows {
     /// commits the move and Esc drops it. Return and Esc mean what they
     /// always mean in a list while no move is on screen.
     func upcomingKey(_ chord: KeyChord) -> Bool {
-        guard let key = Keymap.planKey(for: chord) else { return false }
+        guard let key = keymap.planKey(for: chord) else { return false }
         let planner = model.upcomingPlanner
         switch key {
         case .previousDay, .nextDay:

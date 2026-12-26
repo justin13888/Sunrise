@@ -296,9 +296,12 @@ vim_mode = "Vim-style motions"
 # :, ⌘N, X) are literal keys and must stay exactly as written. {device} is the
 # platform's word for this device.
 vim_mode_caption = "h j k l, gg, G, u, ⌃R, / and : in any list. Additive — ⌘N, X and the rest keep working. Stored on this {device} only, never synced."
-# Label, and its value: how to open the keyboard cheat sheet. "?" is a key.
-shortcut_reference = "Shortcut reference"
-shortcut_reference_value = "Press ? in any view"
+# Label and button that open the list of keyboard shortcuts to change them.
+shortcuts = "Shortcuts"
+customize = "Customize…"
+# Caption under that button. {keys} is the shortcut that opens the list of
+# shortcuts, such as "⌘/ / ?"; {device} is the platform's word for this device.
+shortcuts_caption = "Change, remove or reset any shortcut on this {device}. {keys} lists the ones that work on the screen you are on."
 
 [apple.account.notifications]
 # Settings: the heading of the reminders section.
@@ -1172,6 +1175,22 @@ action_cancel = "Discard plan"
 # event would remove the whole series.
 note_merge_repeating = "A repeating block cannot be merged. Adjust its times instead."
 
+[apple.calendar.tray]
+# The panel beside the calendar that lists tasks with no time yet, and the line
+# under its title.
+title = "Tasks to Place"
+caption = "Drag one onto the calendar, or place it in the next free slot."
+close = "Close the Tray"
+# Its two sections: planned for the days on screen with no hour, and not
+# planned for any day.
+dated = "No time yet"
+undated = "Unplanned"
+empty_title = "Nothing to place"
+empty_message = "Every task here has a time."
+# Spoken name of a row's button. {title} is the task's title.
+place_named = "Place “{title}” on the calendar"
+no_room = "No free slot left that day for “{title}”. Drag it, or go to another day."
+
 [apple.block_editor]
 # The block sheets' fields: the block's title and its start and end times.
 title_field = "Title"
@@ -1912,6 +1931,12 @@ capture = "Capture"
 navigation = "Going places"
 list = "Moving through a list"
 task = "Acting on what is selected"
+calendar = "The calendar"
+# The keys that move a planned block or task before it is applied.
+planning = "Moving a plan"
+triage = "Triage"
+search = "Searching"
+note = "Writing a note"
 edit = "Undo"
 document = "Files and printing"
 help = "Help"
@@ -1924,6 +1949,17 @@ quick_capture = "New Task"
 today = "Go to Today"
 upcoming = "Go to Upcoming"
 inbox = "Go to Inbox"
+triage = "Triage"
+calendar = "Go to Calendar"
+unplanned = "Go to Unplanned"
+# Opens today on the calendar with the tasks that still need a time beside it.
+plan_my_day = "Plan My Day"
+focus_screen = "Go to Focus"
+routines = "Go to Routines"
+review = "Go to Review"
+# Opens the sheet of tasks the place the user is at satisfies.
+places = "Here Now"
+settings = "Settings…"
 search_in_view = "Find in This List"
 search_global = "Search Everything"
 command_palette = "Command Palette"
@@ -1953,12 +1989,73 @@ cheat_sheet = "Keyboard Shortcuts"
 morning_summary = "Morning Summary"
 end_of_day = "End of Day"
 import_calendar = "Import Calendar…"
+# In the shortcut sheet: Return in the capture field files the task.
+submit_capture = "Add the Task"
+# In the shortcut sheet: Esc in a text field gives the keyboard to the list.
+leave_field = "Back to the List"
+# The calendar's stepper and its day and week views.
+calendar_today = "Calendar: Today"
+calendar_previous = "Calendar: Previous"
+calendar_next = "Calendar: Next"
+calendar_day = "Calendar: Day"
+calendar_week = "Calendar: Week"
+# Move the keyboard from one time block on the calendar to another.
+calendar_next_block = "Next Block"
+calendar_previous_block = "Previous Block"
+# Shows or hides the calendar's panel of tasks that have no time yet. Also its
+# toolbar button's name.
+task_tray = "Show or Hide Task Tray"
+# Puts a task from that panel into the first free slot of the day.
+place_task = "Place on Calendar"
+# The triage queue: complete the task as of now.
+triage_done = "Mark Done Now"
+# In the shortcut sheet, for the search field: Tab takes the suggestion, Delete
+# removes the filter the current list added, Down moves into the results.
+accept_suggestion = "Accept the Suggestion"
+remove_scope = "Search Everywhere"
+search_results = "Go to the Results"
+
+[apple.keyboard.editor]
+# The sheet that lists every keyboard shortcut and changes them.
+title = "Keyboard Shortcuts"
+# Shown beside a command while the app waits for the user to press its new key.
+press = "Press a key…"
+# In place of a shortcut, for a command that has none.
+none = "None"
+# The button that changes a command's shortcut, and its spoken name; {command}
+# is the command's name.
+change = "Change"
+change_named = "Change the shortcut for {command}"
+# The spoken name of the menu with the rest: add, remove and reset.
+more = "More for {command}"
+add = "Add Another…"
+clear = "Remove"
+# {keys} is the shortcut the command comes with.
+reset = "Reset to {keys}"
+reset_all = "Reset All"
+# Under a command whose shortcut works only in one place.
+window_note = "On any screen, while you are not typing"
+tray_note = "In the calendar’s task tray"
+triage_note = "In the triage queue"
+# At the end of the list. The keys are literal.
+fixed_note = "Return, esc, ⌘., tab and ⌫ in a field, ⌘Q and the vim-style motions cannot be changed."
+# Why a key was not taken. {command} is the name of the command that has it.
+refused_taken = "Already used by “{command}”. Change that one first, or press another key."
+refused_system = "The system uses that key. Press another."
+refused_editing = "Editing text needs that key. Press another."
+refused_needs_command = "This one works while you type, so its key needs ⌘."
+refused_unusable = "That key is not the same on every keyboard. Press another."
 
 [apple.palette]
 # The command palette's field: its name, placeholder and spoken name.
 field = "Command"
-prompt = "Run a command"
-empty_title = "No command matches"
+prompt = "Run a command, or go to a list or task"
+# What a result that is not a command is, at the end of its row.
+kind_stream = "Stream"
+kind_context = "Context"
+kind_view = "Saved view"
+kind_task = "Task"
+empty_title = "Nothing matches"
 empty_message = "Try a shorter word."
 # Spoken hint on a greyed-out command.
 needs_selection = "Needs a selected task"
@@ -2140,9 +2237,9 @@ export_everything_failed = "The export did not finish"
 export_everything_reveal = "Show in Finder"
 export_everything_done = "Done"
 # The global quick-capture hotkey's status, under the menu bar's Quick capture
-# button and in Settings. Keep the ⌘⇧N glyphs exactly; they are the shortcut.
-hotkey_active = "⌘⇧N opens quick capture from anywhere."
-hotkey_taken = "Another app already uses ⌘⇧N. Quick capture is still on the menu bar."
+# button and in Settings. {shortcut} is the shortcut, such as ⇧⌘N.
+hotkey_active = "{shortcut} opens quick capture from anywhere."
+hotkey_taken = "Another app already uses {shortcut}. Quick capture is still on the menu bar."
 # {code} is the operating system's numeric error status.
 hotkey_unavailable = "The system refused the shortcut (error {code}). Quick capture is still on the menu bar."
 hotkey_idle = "Not registered."

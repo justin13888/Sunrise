@@ -61,7 +61,7 @@ struct VaultTabs: View {
                 deviceID: $deviceID,
                 startSync: startSync
             ))
-            .modifier(RowKeyboardHost(keyboard: keyboard))
+            .modifier(RowKeyboardHost(keyboard: keyboard, keymap: keys.keymap))
     }
 
     /// Split out of `body`: with the six modifiers above inline, the type checker gives up.
@@ -77,8 +77,7 @@ struct VaultTabs: View {
             // sheet with it — was reachable only from a `sunrise://` link.
             Tab(AppTab.calendar.title, systemImage: AppTab.calendar.symbol, value: AppTab.calendar) {
                 NavigationStack {
-                    CalendarView(model: models.calendar)
-                        .navigationTitle(L10n.Tabs.calendar)
+                    calendar
                         .toolbar { captureButton }
                         .dateHoursMenu(models)
                 }
@@ -113,20 +112,19 @@ struct VaultTabs: View {
     /// none of them can behave differently on the two platforms.
     private var rowSheets: KeyboardSurfaces {
         KeyboardSurfaces(
+            models: models,
             sheets: sheets,
             palette: palette,
             preferences: keys,
             list: activeList,
-            hasList: showsRows,
+            screen: screen,
             showingCheatSheet: $showingCheatSheet,
             creatingStream: $creatingStream,
             perform: perform,
+            show: show,
+            reveal: { surfaces.open(.entity($0)) },
             createStream: { name, edit in
-                await models.browse.createStream(
-                    name: name,
-                    color: edit.color,
-                    cadence: edit.reviewCadence
-                )
+                await models.browse.createStream(name: name, color: edit.color, cadence: edit.reviewCadence)
             }
         )
     }
@@ -151,8 +149,6 @@ struct VaultTabs: View {
             }
         )
     }
-
-    // MARK: - Tab roots
 
     private var todayRoot: some View {
         TaskListView(
@@ -284,15 +280,14 @@ struct VaultTabs: View {
             .navigationTitle(kind.title)
             .toolbar {
                 captureButton
-                savedViewsButton(for: .list(kind))
-                PrintToolbarItem { printable(.list(kind)) }
+                savedViewsButton(for: destination)
+                PrintToolbarItem { printable(destination) }
             }
             // Keyed: ⌘3 from the Inbox swaps one list for another at the same
             // depth, which SwiftUI draws in the same view, without a new appearance.
             .task(id: kind) { await models.list.show(kind) }
         case .calendar:
-            CalendarView(model: models.calendar).navigationTitle(L10n.Tabs.calendar)
-                .dateHoursMenu(models)
+            calendar.dateHoursMenu(models)
         case .focus:
             FocusView(model: models.focus).navigationTitle(L10n.Tabs.focus)
         case .routines:
@@ -306,6 +301,12 @@ struct VaultTabs: View {
         case .search:
             searchRoot
         }
+    }
+
+    /// The grid. Its bare `?` is a key command, as the rows' is.
+    private var calendar: some View {
+        CalendarView(model: models.calendar).navigationTitle(L10n.Tabs.calendar)
+            .modifier(SymbolKeyCommands(scopes: [.window], isLive: true, perform: perform))
     }
 
     // MARK: - Navigation
@@ -368,7 +369,11 @@ extension VaultTabs {
         )
     }
 
-    private var showsRows: Bool { tab == .today || tab == .browse || tab == .search }
+    /// What is on screen, and as the keyboard sees it.
+    private var showing: Destination? {
+        TabRoute.showing(tab: tab, todayPath: todayPath, browsePath: browsePath)
+    }
+    private var screen: KeyScreen { KeyScreen(showing) }
 
     /// Run an action from a key command, the palette, a list key or a link.
     private func perform(_ action: AppAction) {
@@ -379,20 +384,18 @@ extension VaultTabs {
 
     private func navigate(_ action: AppAction) -> Bool {
         switch action {
-        case .today, .inbox, .upcoming: // and the keyboard to the rows, as the Mac does: `?` and `X` answer
-            show(.list(action == .today ? .todayAll : action == .inbox ? .inbox : .upcomingDefault))
-            $pane.handToRows(by: keyboard)
-        case .morningSummary: show(.morning)
-        case .endOfDay: show(.evening)
         // ⌘F keeps the query, ⌘K starts afresh; both land in the field, as the Mac does.
         case .searchInView, .searchGlobal:
-            let from = TabRoute.showing(tab: tab, todayPath: todayPath, browsePath: browsePath)
-            if action == .searchGlobal { models.search.clear() } else { models.search.open(from: from) }
+            if action == .searchGlobal { models.search.clear() } else { models.search.open(from: showing) }
             tab = .search
             pane = .search
         case .importCalendar: importingIcal = true
         case .toggleInspector: sheets.toggleInspector()
-        default: return false
+        default:
+            return ScreenCommands(
+                calendar: models.calendar, show: show, toRows: { $pane.handToRows(by: keyboard) },
+                present: { surfaces.requests.post(.sheet($0)) }
+            ).run(action)
         }
         return true
     }
@@ -401,8 +404,8 @@ extension VaultTabs {
     private func present(_ action: AppAction) -> Bool {
         let keyboard = KeyboardClass.isDesktopClass
         switch action {
-        case .commandPalette where keyboard: palette.present(hasSelection: !rows.isEmpty && showsRows)
-        case .cheatSheet where keyboard: showingCheatSheet = true
+        case .commandPalette where keyboard: palette.present(hasSelection: !rows.isEmpty && screen.hasRows)
+        case .cheatSheet where keyboard: showCheatSheet()
         case .commandPalette, .cheatSheet: break
         case .newStream: creatingStream = true
         case .quickCapture: openCapture()
@@ -410,14 +413,16 @@ extension VaultTabs {
         // app — a widget, the Control Center control, a `sunrise://capture`
         // link — where there is no telling what is on screen.
         case .quickCaptureGlobal: surfaces.openQuickCapture()
-        case .undo: Task { await models.undo.undo() }
-        case .redo: Task { await models.undo.redo() }
-        case .printView: PrintCommand.run(action, document: printable(
-            TabRoute.showing(tab: tab, todayPath: todayPath, browsePath: browsePath)
-        ))
+        case .undo, .redo: Task { action == .undo ? await models.undo.undo() : await models.undo.redo() }
+        case .printView: PrintCommand.run(action, document: printable(showing))
         default: return false
         }
         return true
+    }
+
+    /// Over the triage queue when that is in front: a window shows one sheet at a time.
+    private func showCheatSheet() {
+        if models.triage.isPresented { models.triage.showsKeys = true } else { showingCheatSheet = true }
     }
 
     /// What ⌘P and a list's Print button would produce for `destination` —
@@ -475,18 +480,11 @@ extension VaultTabs {
     /// fields share an accessibility identifier, so two on screen at once is
     /// ambiguous to a UI test and to VoiceOver.
     private func openCapture() {
-        if listAcceptsCapture {
+        if screen == .list(capture: true) {
             pane = .capture
         } else {
             surfaces.openQuickCapture()
         }
-    }
-
-    /// Whether the screen on show has an inline capture bar.
-    private var listAcceptsCapture: Bool {
-        let showing = TabRoute.showing(tab: tab, todayPath: todayPath, browsePath: browsePath)
-        guard case let .list(kind)? = showing else { return false }
-        return kind.acceptsCapture
     }
 
     private var settingsSheet: some View {

@@ -20,6 +20,7 @@ struct NotificationKindsSection: View {
     let set: (NotificationKind, Bool) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.keymap) private var keymap
     /// What the wind-down row shows and whether the Sleep Focus explanation
     /// is up. A model rather than two `@State` values so a test can drive the
     /// same wiring this view runs, against a fake notification center.
@@ -62,7 +63,7 @@ struct NotificationKindsSection: View {
 
     @ViewBuilder
     private func row(_ info: NotificationKindInfo) -> some View {
-        let keys = KeyboardClass.isDesktopClass ? Self.keys(for: info.kind) : ""
+        let keys = KeyboardClass.isDesktopClass ? keys(for: info.kind) : ""
         if info.enabledKey == nil {
             LabeledContent(Self.title(of: info.kind)) {
                 Text(L10n.Account.NotificationKinds.alwaysOn).foregroundStyle(.muted)
@@ -135,7 +136,7 @@ struct NotificationKindsSection: View {
 
     private static func title(of kind: NotificationKind) -> String { kind.settingsTitle }
 
-    private static func keys(for kind: NotificationKind) -> String {
-        kind.keyAction.map(Keymap.shortcutLabel(for:)) ?? ""
+    private func keys(for kind: NotificationKind) -> String {
+        kind.keyAction.map(keymap.shortcutLabel(for:)) ?? ""
     }
 }
