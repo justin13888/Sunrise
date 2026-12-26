@@ -112,7 +112,8 @@ fn expected_dirs() -> Vec<&'static str> {
 
 /// A `baseline.json` whose limits are far over every sample here but for
 /// `submit`'s p99, which gets `submit_p99_limit` or, with `None`, no limit.
-/// It records `recorded` (a JSON object body) for this platform.
+/// It records `recorded` (a JSON object body) for this platform. Another
+/// platform's limits are there too, and every sample here is over them.
 fn baseline_with(dir: &Path, submit_p99_limit: Option<f64>, recorded: &str) -> std::path::PathBuf {
     let limits: Vec<String> = KEYS
         .iter()
@@ -125,13 +126,15 @@ fn baseline_with(dir: &Path, submit_p99_limit: Option<f64>, recorded: &str) -> s
             Some(format!(r#""{key}":{limit}"#))
         })
         .collect();
+    let elsewhere: Vec<String> = KEYS.iter().map(|key| format!(r#""{key}":0"#)).collect();
     let path = dir.join("baseline.json");
+    let platform = platform_key();
     std::fs::write(
         &path,
         format!(
-            r#"{{"limits":{{{}}},"platforms":{{"{}":{{{recorded}}}}},"schema_version":1}}"#,
+            r#"{{"limits":{{"{platform}":{{{}}},"another-platform":{{{}}}}},"platforms":{{"{platform}":{{{recorded}}}}},"schema_version":1}}"#,
             limits.join(","),
-            platform_key()
+            elsewhere.join(","),
         ),
     )
     .unwrap();
@@ -243,7 +246,10 @@ fn a_metric_with_no_limit_fails_the_check_and_is_named() {
     let (ok, stdout) = run_check(criterion.path(), &baseline);
     assert!(!ok, "--check passed a metric with no limit:\n{stdout}");
     assert!(
-        stdout.contains(&format!("::error::{SUBMIT_P99} has no limit")),
+        stdout.contains(&format!(
+            "::error::{SUBMIT_P99} has no limit on {}",
+            platform_key()
+        )),
         "the metric is not named:\n{stdout}"
     );
 }

@@ -30,8 +30,8 @@
 //! Usage:
 //! - `baseline [CRITERION_DIR] [BASELINE_JSON]` — merge current samples in.
 //! - `baseline --check [CRITERION_DIR] [BASELINE_JSON]` — write nothing, and
-//!   exit non-zero if a metric is over its hard limit, the `limits` of
-//!   `baseline.json`, or has none, or if a row's directory is missing or a
+//!   exit non-zero if a metric is over its hard limit, this platform's `limits`
+//!   in `baseline.json`, or has none, or if a row's directory is missing or a
 //!   directory no row names is present. The last two are printed in either
 //!   mode; only `--check` fails on them, because merging the results of `cargo
 //!   bench --bench submit` alone is a legitimate partial update.
@@ -40,7 +40,8 @@
 //! measurement, so its `sample.json` holds bytes where the others hold
 //! nanoseconds, and its row's [`Unit`] converts accordingly.
 //!
-//! A limit is absolute, and far above what the runners measure
+//! A limit is absolute, and set per platform at about 4.5 times the slowest
+//! value its runner has measured, or lower
 //! (`docs/10-cross-cutting/performance-budgets.md` §Regression policy). A
 //! percentage of the recorded value was tried first and could not gate: runs of
 //! one commit on GitHub's shared runners differ by more than 60%.
@@ -559,7 +560,7 @@ mod tests {
     }
 
     /// Every key in `bench/baseline.json` is one this tool writes, and every
-    /// key it writes has a limit and is recorded for every platform: a key only
+    /// key it writes has a limit and is recorded on every platform: a key only
     /// one side has is a metric nothing holds, or a limit that holds nothing.
     #[test]
     fn committed_baseline_carries_exactly_the_collected_keys() {
@@ -572,21 +573,20 @@ mod tests {
             .flat_map(|b| b.p50.into_iter().chain([b.p99]))
             .collect();
         expected.sort_unstable();
-        let platforms = doc["platforms"].as_object().expect("platforms object");
-        assert!(!platforms.is_empty());
-        for (table, metrics) in platforms
-            .iter()
-            .map(|(platform, metrics)| (platform.as_str(), metrics))
-            .chain([("limits", &doc["limits"])])
-        {
-            let mut keys: Vec<&str> = metrics
-                .as_object()
-                .expect("an object of metrics")
-                .keys()
-                .map(String::as_str)
-                .collect();
-            keys.sort_unstable();
-            assert_eq!(keys, expected, "{table}'s keys differ from BENCHES");
+        for table in ["limits", "platforms"] {
+            let platforms = doc[table].as_object().expect("an object of platforms");
+            let named: Vec<&str> = platforms.keys().map(String::as_str).collect();
+            assert_eq!(named, ["darwin-aarch64", "linux-x86_64"], "{table}");
+            for (platform, metrics) in platforms {
+                let mut keys: Vec<&str> = metrics
+                    .as_object()
+                    .expect("an object of metrics")
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                keys.sort_unstable();
+                assert_eq!(keys, expected, "{table}.{platform} differs from BENCHES");
+            }
         }
     }
 
@@ -598,10 +598,12 @@ mod tests {
         let doc: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("read baseline.json"))
                 .expect("baseline.json parses");
-        for (key, limit) in doc["limits"].as_object().expect("limits object") {
-            let limit = limit.as_f64().expect("a limit is a number");
-            for (platform, metrics) in doc["platforms"].as_object().expect("platforms object") {
-                let recorded = metrics[key].as_f64().unwrap_or(0.0);
+        for (platform, limits) in doc["limits"].as_object().expect("limits object") {
+            for (key, limit) in limits.as_object().expect("an object of metrics") {
+                let limit = limit.as_f64().expect("a limit is a number");
+                let recorded = doc["platforms"][platform][key]
+                    .as_f64()
+                    .expect("a recorded number");
                 assert!(recorded < limit, "{platform} {key}: {recorded} of {limit}");
             }
         }
@@ -655,7 +657,7 @@ mod tests {
         let fixture = r#"{
     "_comment": "keep me",
     "schema_version": 1,
-    "limits": { "sync_session_p99_ms": 20.0 },
+    "limits": { "linux-x86_64": { "sync_session_p99_ms": 2.5 } },
     "platforms": {
         "darwin-aarch64": {
             "submit_create_task_p50_us": null,
@@ -680,7 +682,7 @@ mod tests {
         // Schema + comment preserved.
         assert_eq!(out["_comment"], "keep me");
         assert_eq!(out["schema_version"], 1);
-        assert_eq!(out["limits"]["sync_session_p99_ms"], 20.0);
+        assert_eq!(out["limits"]["linux-x86_64"]["sync_session_p99_ms"], 2.5);
         // Target platform updated.
         assert_eq!(
             out["platforms"]["linux-x86_64"]["submit_create_task_p50_us"],

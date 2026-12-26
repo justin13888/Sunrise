@@ -1130,19 +1130,19 @@ jobs:
           - platform: darwin-aarch64
             os: macos-15
     runs-on: ${{ matrix.os }}
-    # The 44 legs of the nightlies from 2026-12-04 to 2026-12-25 took 15 to 27
-    # minutes. If this trips, check what the crate now compiles and seeds before
+    # The 137 legs from 2026-11-06 to 2026-12-26 took 11 to 28 minutes. If
+    # this trips, check what the crate now compiles and seeds before
     # assuming a hang.
     timeout-minutes: 45
     # Nightly and on a dispatch with `nightly` set, not on every push: two legs
     # of about twenty minutes, one of them on a Mac.
     if: github.event_name == 'schedule' || inputs.nightly
-    # Each metric is held to a hard limit, the `limits` of bench/baseline.json,
-    # and one over it fails this job and the run. A limit is absolute and at
-    # least twice the worst value either runner has measured (but for memory,
-    # which does not swing), because runs of one commit on these runners differ
-    # by more than 60%. So this catches a metric that has become several times
-    # slower and nothing finer:
+    # Each metric is held to its platform's hard limit, the `limits` of
+    # bench/baseline.json, and one over it fails this job and the run. A limit
+    # is about 4.5 times the slowest value that runner has measured, or lower,
+    # and that slowest value is itself up to 12 times the usual one. So a
+    # latency has to become 2.5 to 20 times its usual value to fail, depending
+    # on the metric, and nothing finer is caught. The range of each is in
     # docs/10-cross-cutting/performance-budgets.md section Regression policy.
     #
     # It fails too when a bench in `baseline.rs`'s table did not run or a
@@ -1204,9 +1204,10 @@ jobs:
   sync-latency:
     name: Sync latency
     runs-on: ubuntu-latest
-    # Not observed on a runner yet. About 17 minutes of measurement (1 000 s
-    # per leg, legs concurrent, plus setup), a cold release build of
-    # `sunrise-e2e`'s graph, and room for both to run slower than a laptop.
+    # The 65 passing runs from 2026-11-06 to 2026-12-25 took 21 to 32 minutes,
+    # usually 24. About 17 of those are the measurement (1 000 s per leg, legs
+    # concurrent, plus setup), and most of the rest is a cold release build of
+    # `sunrise-e2e`'s graph.
     timeout-minutes: 45
     if: github.event_name == 'schedule' || inputs.nightly
     steps:

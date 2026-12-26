@@ -6,12 +6,13 @@ use std::process::ExitCode;
 
 use serde_json::Value;
 
-/// Hold `metrics` to the `limits` of the file at `baseline_path`, printing one
-/// line per metric.
+/// Hold `metrics` to `platform`'s `limits` in the file at `baseline_path`,
+/// printing one line per metric.
 ///
 /// Every metric is a cost, a latency or a resident size, so *higher is worse*:
 /// one above its limit fails, and one at its limit does not. A metric with no
-/// limit fails too, or a bench added without one would pass at any value.
+/// limit on this platform fails too, or a bench added without one would pass at
+/// any value.
 ///
 /// The move from `platform`'s recorded value is printed and never judged. One
 /// commit's runs on the shared runners differ by more than most regressions.
@@ -32,8 +33,9 @@ pub(super) fn check_against(
         return ExitCode::FAILURE;
     };
     let number = |object: Option<&Value>, key: &str| object?.get(key)?.as_f64();
-    let limits = doc.get("limits");
-    let recorded = doc.get("platforms").and_then(|p| p.get(platform));
+    let of_platform = |table: &str| doc.get(table).and_then(|t| t.get(platform));
+    let limits = of_platform("limits");
+    let recorded = of_platform("platforms");
 
     let mut failures = Vec::new();
     for (key, current) in metrics {
@@ -46,7 +48,7 @@ pub(super) fn check_against(
         };
         let Some(limit) = number(limits, key) else {
             println!("  {key}: {current:.2}, no limit ({moved})");
-            failures.push(format!("{key} has no limit"));
+            failures.push(format!("{key} has no limit on {platform}"));
             continue;
         };
         let over = *current > limit;
