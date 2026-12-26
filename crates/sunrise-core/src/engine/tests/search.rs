@@ -606,35 +606,42 @@ fn created_and_note_match_every_kind_that_has_them() {
     }
 }
 
-/// Streams, like tasks, are listed last changed first where nothing else
-/// tells them apart.
+/// Every kind is listed last changed first where nothing else tells its items
+/// apart, not only tasks.
 #[test]
-fn streams_are_listed_last_changed_first() {
+fn every_kind_is_listed_last_changed_first() {
     let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
     let e = engine_clocked(clock.clone());
     let mut db = db();
-    let mut made = Vec::new();
-    for (i, name) in ["Garden", "Launch", "Move"].into_iter().enumerate() {
+    let mut streams = Vec::new();
+    for (i, name) in ["a", "b", "c"].into_iter().enumerate() {
         set_clock(&clock, NOW as u64 + 1_000 * i as u64);
-        made.push(new_stream(&e, &mut db, name, None));
+        streams.push(new_stream(&e, &mut db, name, None));
+        new_context(&e, &mut db, name);
+        e.apply(&mut db, Command::CreateBlock(block_draft(9, 1, Some(name))))
+            .unwrap();
     }
-    let want = ["stream:Move", "stream:Launch", "stream:Garden"];
-    assert_eq!(hits(&e, &db, "kind:stream"), want);
+    for kind in ["stream", "context", "block"] {
+        let want = ["c", "b", "a"].map(|name| format!("{kind}:{name}"));
+        assert_eq!(hits(&e, &db, &format!("kind:{kind}")), want);
+    }
+    // Changed, not made.
     set_clock(&clock, NOW as u64 + 5_000);
     e.apply(
         &mut db,
         Command::UpdateStream {
-            id: made[0],
+            id: streams[0],
             patch: StreamPatch {
-                name: Some("Garden".into()),
                 description: Some(Some(note("beds and paths"))),
                 ..Default::default()
             },
         },
     )
     .unwrap();
-    let want = ["stream:Garden", "stream:Move", "stream:Launch"];
-    assert_eq!(hits(&e, &db, "kind:stream"), want);
+    assert_eq!(
+        hits(&e, &db, "kind:stream"),
+        ["stream:a", "stream:c", "stream:b"]
+    );
 }
 
 /// The three times and lateness in search (ADR-0047): `target:` reads the
