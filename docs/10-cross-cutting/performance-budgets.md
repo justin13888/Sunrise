@@ -330,7 +330,7 @@ or larger than usual, and than the slowest run, a metric has to be before the li
 | `cold_start_today_10k_tasks_p99_ms` | 447, 677 | 2000 | 4.5x, 3.0x | 536, 695 | 2000 | 3.7x, 2.9x |
 | `compaction_fold_10k_tasks_p99_ms` | 917, 1868 | 5000 | 5.5x, 2.7x | 964, 1462 | 5000 | 5.2x, 3.4x |
 | `compaction_snapshot_10k_tasks_p99_ms` | 442, 766 | 2500 | 5.7x, 3.3x | 447, 845 | 2500 | 5.6x, 3.0x |
-| `fts_query_10k_p99_ms` | 1.18, 2.89 | 13 | 11.0x, 4.5x | 1.42, 5.17 | 23 | 16.2x, 4.4x |
+| `fts_query_10k_p99_ms` | 1.96, 2.89 | 13 | 6.6x, 4.5x | 3.1, 5.17 | 23 | 7.4x, 4.4x |
 | `plan_preview_auto_place_p99_ms` | 4.38, 6.8 | 30 | 6.8x, 4.4x | 6.57, 24.3 | 33 | 5.0x, 1.4x |
 | `plan_preview_cross_day_p99_ms` | 4.16, 7.49 | 33 | 7.9x, 4.4x | 6, 22.6 | 33 | 5.5x, 1.5x |
 | `plan_preview_occurrence_p99_ms` | 2.68, 4.71 | 21 | 7.8x, 4.5x | 3.85, 8.51 | 33 | 8.6x, 3.9x |
@@ -347,7 +347,9 @@ or larger than usual, and than the slowest run, a metric has to be before the li
 | `vault_open_prime_hlc_scan_100k_ops_p99_ms` | 276, 354 | 1500 | 5.4x, 4.2x | 222, 484 | 1500 | 6.8x, 3.1x |
 | `vault_open_prime_hlc_scan_10k_ops_p99_ms` | 27.4, 37.2 | 150 | 5.5x, 4.0x | 21.7, 31.5 | 140 | 6.4x, 4.4x |
 
-The unit is the end of each name.
+The unit is the end of each name. The `fts_query` row counts only the measurements since
+[#1492](https://github.com/justin13888/Sunrise/issues/1492), 95 on Linux and 10 on macOS, because typo
+correction made that query two to three times slower. The limits themselves did not change.
 
 A limit is about 4.5 times the slowest value its runner has measured. A lower one stands where it was
 set before that rule and no run has reached half of it, or where the budget is lower, because no limit is above
@@ -361,12 +363,12 @@ the budget it stands for, `ripple` excepted. These are the limits that sit close
 
 **What the limits catch.** A latency has to become 2.5 to 20 times its usual value before the job
 fails, which the table gives for each metric. The weakest are the p99s with a long tail: `submit` at
-18 times, `sync_session` at 14, `fts_query` at 11 on Linux and 16 on macOS, and the indexed clock read
-over 100k ops at 20 on macOS. They cannot be tightened to match the others, because the runner alone
-has moved each of them 2.4 to 12 times from its median. `submit`'s p50, held at 5 to 6 times, is what
-notices a slower commit first. The search mix's p95 fails at 100 ms, 6 times its usual 17 to 18 ms and
-3.6 times the slowest, and the sync p99 at 500 ms, 7 times its usual 71 ms at 20 ms RTT and 2.7 times the slowest.
-Memory fails at 1.3 to 1.6 times its usual size.
+18 times, `sync_session` at 14, and the indexed clock read over 100k ops at 20 on macOS. They cannot be
+tightened to match the others, because the runner alone has moved each of them 3 to 12 times from its
+median. `fts_query` fails at about 7 times on both. `submit`'s p50, held at 5 to 6 times, is what
+notices a slower commit first. The search mix's p95 fails at 100 ms, 5 to 6 times its usual 17 ms on
+Linux and 20 ms on macOS, and 3.6 times the slowest. The sync p99 fails at 500 ms, 7 times its usual
+71 ms at 20 ms RTT and 2.7 times the slowest. Memory fails at 1.3 to 1.6 times its usual size.
 
 Nothing here sees a smaller move: `query_today` got about 30% slower between early October and
 early December 2026 ([#1355](https://github.com/justin13888/Sunrise/issues/1355)), and that is accepted
