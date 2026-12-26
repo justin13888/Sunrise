@@ -5,10 +5,14 @@
 //! the vault's planner days (`sunrise_domain::lateness`), and groups Today
 //! from it. Every enum here is new, so no shipped Swift switches over one.
 
+use crate::day_schedule::DayScheduleItem;
 use crate::dto::{TaskItem, TimeValue};
+use crate::vocab::RelativeDay;
+use sunrise_client_core::vocab;
 use sunrise_core::{TaskLateness, TodayRow, TriageRow};
 use sunrise_domain::{
-    DeferTarget, Lateness, LatenessState, SunriseTime, TodayGroup, TodayRowDeadline, TriageAction,
+    deadline_day, planned_day, DaySchedule, DeferTarget, Lateness, LatenessState, SunriseTime,
+    TaskState, TodayGroup, TodayRowDeadline, TriageAction,
 };
 use sunrise_id::EntityRef;
 
@@ -136,6 +140,53 @@ impl From<&TaskLateness> for TaskLatenessItem {
             task: r.task,
             lateness: LatenessItem::from(&r.lateness),
         }
+    }
+}
+
+/// The days a task's row names, in planner days. See
+/// [`sunrise_domain::planned_day`] and [`sunrise_domain::deadline_day`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TaskDaysItem {
+    /// The plan's day, and whether it has passed.
+    pub scheduled: Option<RelativeDay>,
+    /// The target's day, and whether the core reads it as missed.
+    pub target: Option<RelativeDay>,
+    /// The deadline's day, and whether the core reads it as missed.
+    pub due: Option<RelativeDay>,
+}
+
+/// The days `task`'s row names, for a reader in `tz` at `now_ms` on the
+/// vault's `schedule` (`CoreQuery.daySchedule`).
+#[uniffi::export]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // UniFFI hands over owned values.
+pub fn task_days(
+    task: TaskItem,
+    now_ms: u64,
+    tz: String,
+    schedule: DayScheduleItem,
+) -> TaskDaysItem {
+    let (now, tz) = (vocab::instant_at(now_ms), vocab::zone_or_utc(&tz));
+    let schedule = DaySchedule::from(&schedule);
+    let open = !task.archived
+        && !task.deleted
+        && matches!(task.state, TaskState::Todo | TaskState::InProgress);
+    let word = |(text, is_past)| RelativeDay { text, is_past };
+    let deadline = |at: TimeValue| {
+        word(deadline_day(
+            &SunriseTime::from(at),
+            open,
+            now,
+            &tz,
+            &schedule,
+        ))
+    };
+    TaskDaysItem {
+        scheduled: task
+            .scheduled_at
+            .map(|at| word(planned_day(&SunriseTime::from(at), now, &tz, &schedule))),
+        target: task.target_at.map(deadline),
+        due: task.due_at.map(deadline),
     }
 }
 

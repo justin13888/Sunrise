@@ -238,14 +238,19 @@ pub fn relative_day(at: jiff::Timestamp, now_ms: u64, tz: &jiff::tz::TimeZone) -
     let today = now.to_zoned(tz.clone()).date();
     let then = at.to_zoned(tz.clone()).date();
     let days = then.since(today).map_or(0, |d| d.get_days());
-    let text = match days {
+    (day_word(days), days < 0)
+}
+
+/// The day `days` whole days from today: `yesterday`, `today`, `tomorrow`,
+/// `+3d` or `-3d`.
+pub(crate) fn day_word(days: i32) -> String {
+    match days {
         0 => "today".to_string(),
         1 => "tomorrow".to_string(),
         -1 => "yesterday".to_string(),
         d if d < 0 => format!("{d}d"),
         d => format!("+{d}d"),
-    };
-    (text, days < 0)
+    }
 }
 
 #[cfg(test)]

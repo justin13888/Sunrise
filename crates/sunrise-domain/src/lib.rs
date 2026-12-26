@@ -119,7 +119,9 @@ pub use inbox::{
 pub use key_domain::{
     effective_stream, Disposition, KeyDomain, StreamFate, StreamId, MAX_REHOME_CHAIN,
 };
-pub use lateness::{lateness, Lateness, LatenessState, DEFAULT_STALE_AFTER_DAYS};
+pub use lateness::{
+    deadline_day, lateness, planned_day, Lateness, LatenessState, DEFAULT_STALE_AFTER_DAYS,
+};
 pub use note::Note;
 pub use note_body::{
     decode as decode_note_body, encode as encode_note_body,

@@ -21,8 +21,9 @@ use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::day_schedule::{day_bounds, deadline_at, planner_date, DaySchedule};
+use crate::day_schedule::{day_bounds, deadline_at, planner_date, planner_day_of, DaySchedule};
 use crate::task::Task;
+use crate::time::SunriseTime;
 
 /// The default of the `stale_after_days` preference (`preferences.md`).
 pub const DEFAULT_STALE_AFTER_DAYS: u16 = 14;
@@ -135,11 +136,7 @@ pub fn lateness(
     if !task.is_open() {
         return LatenessState::ON_TRACK;
     }
-    let missed = |value: Option<&crate::SunriseTime>| {
-        value
-            .and_then(|v| deadline_at(schedule, v, tz))
-            .filter(|due| now >= *due)
-    };
+    let missed = |value: Option<&SunriseTime>| value.and_then(|v| missed_at(v, now, tz, schedule));
     if let Some(since) = missed(task.hard_due_at.as_ref()) {
         return LatenessState {
             state: Lateness::LateHard,
@@ -163,6 +160,54 @@ pub fn lateness(
         },
         None => LatenessState::ON_TRACK,
     }
+}
+
+/// When `value`, a deadline, was missed, or `None` while it has not been: the
+/// one test [`lateness`] and [`deadline_day`] both read.
+fn missed_at(
+    value: &SunriseTime,
+    now: Timestamp,
+    tz: &TimeZone,
+    schedule: &DaySchedule,
+) -> Option<Timestamp> {
+    deadline_at(schedule, value, tz).filter(|due| now >= *due)
+}
+
+/// How a row says the day of a task's plan: `yesterday`, `today`, `+3d`, in
+/// planner days, so a row reads as the group Today puts it in. The flag is
+/// whether that day has passed. A value on no day reads `unknown`, and has
+/// not passed.
+#[must_use]
+pub fn planned_day(
+    value: &SunriseTime,
+    now: Timestamp,
+    tz: &TimeZone,
+    schedule: &DaySchedule,
+) -> (String, bool) {
+    let days = planner_day_of(schedule, value, tz)
+        .zip(planner_date(schedule, now, tz).ok())
+        .and_then(|(day, today)| day.since(today).ok())
+        .map(|span| span.get_days());
+    days.map_or_else(
+        || ("unknown".to_owned(), false),
+        |days| (crate::phrase::day_word(days), days < 0),
+    )
+}
+
+/// [`planned_day`] for a target or a deadline, whose flag is instead whether
+/// it was missed, as [`lateness`] reads it: one at 09:00 is missed at 09:01
+/// and still reads `today`. `open` is [`Task::is_open`]; nothing is late in a
+/// task that is not.
+#[must_use]
+pub fn deadline_day(
+    value: &SunriseTime,
+    open: bool,
+    now: Timestamp,
+    tz: &TimeZone,
+    schedule: &DaySchedule,
+) -> (String, bool) {
+    let (word, _) = planned_day(value, now, tz, schedule);
+    (word, open && missed_at(value, now, tz, schedule).is_some())
 }
 
 /// The start of the planner day a task touched at `touched` turns stale on,
