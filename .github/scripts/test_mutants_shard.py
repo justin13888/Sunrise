@@ -41,8 +41,9 @@ fi
 exit "${FAKE_RC:-0}"
 """
 # Runs its command and then reports the limit as reached.
-TIMEOUT = """#!/usr/bin/env bash
-shift 3
+LIMIT = """#!/usr/bin/env bash
+[ "$1" = 100m ] || exit 2
+shift
 "$@"
 exit 124
 """
@@ -73,10 +74,10 @@ class Wrapper(unittest.TestCase):
         self.dir = tmp.name
         for path, text in {
             "bin/cargo": CARGO,
-            "bin/timeout": TIMEOUT,
             "bin/awk": AWK,
             "bin/git": GIT,
             ".github/scripts/mutants-gate.py": STAMP,
+            ".github/scripts/mutants-limit.py": LIMIT,
         }.items():
             self.write(path, text)
             os.chmod(os.path.join(self.dir, path), 0o755)
@@ -124,8 +125,12 @@ class TheAction(Wrapper):
             with self.subTest(outcome):
                 ran = self.shard(limit="100m", FAKE_MUTANTS="1", FAKE_OUTCOME=outcome)
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-                self.assertIn("::notice::", ran.stdout)
+                self.assertIn("::warning::", ran.stdout)
                 self.assertEqual(self.read(f"{self.OUT}/revision.json"), "this-run\n")
+
+    def test_a_killed_run_is_not_a_limit(self):
+        ran = self.shard(FAKE_MUTANTS="1", FAKE_OUTCOME="caught", FAKE_RC="137")
+        self.assertEqual(ran.returncode, 137)
 
     def test_survivors_and_timeouts_are_a_measurement(self):
         for rc in ("0", "2", "3"):

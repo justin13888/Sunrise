@@ -11,10 +11,14 @@ Which commit
 ------------
 
 - On `master`, the head of the newest earlier nightly that covered its own
-  changed lines: its plan job succeeded, and its shards all succeeded or were
-  skipped because nothing had changed. A nightly whose shards failed, lost
-  their runner or were cancelled is passed over, so its commits stay in the
-  next night's diff.
+  changed lines: its plan job succeeded, and either its shards were skipped
+  because nothing had changed, or they all succeeded and its report was written.
+  A shard that reached its time limit succeeds and the report names what it left
+  untested, which turns the report's job red. That job's conclusion is not read,
+  only its report step's, so a day too large for one night does not hold every
+  later one. A nightly whose shards failed, lost their runner or were cancelled
+  is passed over, so its commits stay in the next night's diff, and so is one
+  whose report was never written.
 - Where none has yet, the head of the newest nightly from before the commit that
   started this testing. That is where the first night starts, and where each later one
   starts again until a night covers its lines.
@@ -43,10 +47,13 @@ import subprocess
 import sys
 from collections.abc import Iterator
 
-# The `name:` of the two jobs in ci.yml. GitHub lists a matrix job once a shard
-# with the shard in brackets, and once with its unexpanded name when skipped.
+# The `name:` of the three jobs in ci.yml, and of the step that writes the
+# report. GitHub lists a matrix job once a shard with the shard in brackets, and
+# once with its unexpanded name when skipped.
 PLAN_JOB = "Changed core lines"
 SHARD_JOB = "Mutation of changed core lines ("
+REPORT_JOB = "Changed core report"
+REPORT_STEP = "Report what was tested and what was not"
 
 # The commit on `master` that added this script. A nightly without it in its
 # history is from before nightlies tested changed lines. A commit, not this
@@ -95,13 +102,17 @@ def jobs(repo: str, run_id: int) -> list[dict]:
 
 
 def covered(conclusion: str, listed: list[dict]) -> bool:
-    """Whether a nightly tested the core lines it was given, or had none."""
+    """Whether a nightly tested the core lines it was given or named those it did not, or had none."""
     plan = [j["conclusion"] for j in listed if j["name"] == PLAN_JOB]
     shards = {j["conclusion"] for j in listed if j["name"].startswith(SHARD_JOB)}
     if plan != ["success"]:
         return False
-    # In a cancelled run a skip may be the cancellation's, not the plan's.
-    return shards == {"success"} or (shards == {"skipped"} and conclusion != "cancelled")
+    if shards == {"skipped"}:
+        # In a cancelled run a skip may be the cancellation's, not the plan's.
+        return conclusion != "cancelled"
+    steps = [s for j in listed if j["name"] == REPORT_JOB for s in j.get("steps") or []]
+    reported = [s["conclusion"] for s in steps if s["name"] == REPORT_STEP]
+    return shards == {"success"} and reported == ["success"]
 
 
 def choose(repo: str, run_id: str, ref: str) -> tuple[str, str]:
