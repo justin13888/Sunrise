@@ -552,9 +552,12 @@ pub(in crate::engine) struct Node {
     /// `F(v)` as stored.
     pub(in crate::engine) frontier: Frontier,
     pub(in crate::engine) head: bool,
-    /// A `Patch` that wrote `streak_keys` or `skipped_keys`: what
-    /// `project::keys_written_by_a_patch` looks for.
-    pub(in crate::engine) keys: bool,
+    /// Whether a user wrote it, rather than the routine engine: what tells an
+    /// occurrence somebody edited from an untouched one.
+    pub(in crate::engine) by_user: bool,
+    /// Whether it wrote anything beside `deleted`: what tells an occurrence
+    /// somebody worked on from one a skip still takes back.
+    pub(in crate::engine) beyond_deleted: bool,
 }
 
 /// Every version of `id` with its frontier, in stamp order.
@@ -584,7 +587,7 @@ pub(super) fn nodes(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<Vec
         }
     }
     let mut stmt = tx.prepare(
-        "SELECT stream, device, seq, hlc_ms, hlc_logical, parents, is_head, kind, fields
+        "SELECT stream, device, seq, hlc_ms, hlc_logical, parents, is_head, origin, fields
          FROM entity_versions WHERE entity_id = ?
          ORDER BY hlc_ms, hlc_logical, device, seq, stream",
     )?;
@@ -594,15 +597,6 @@ pub(super) fn nodes(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<Vec
             device: blob16(&r.get::<_, Vec<u8>>(1)?),
             seq: u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
         };
-        let kind: String = r.get(7)?;
-        let keys = kind == VersionKind::Patch.column()
-            && super::state::dec(&r.get::<_, Vec<u8>>(8)?)
-                .as_array()
-                .is_some_and(|names| {
-                    names
-                        .iter()
-                        .any(|n| matches!(n.as_text(), Some("streak_keys" | "skipped_keys")))
-                });
         Ok(Node {
             at: load_stamp(r, 3, op)?,
             parents: r
@@ -612,7 +606,8 @@ pub(super) fn nodes(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<Vec
                 .unwrap_or_default(),
             frontier: BTreeMap::new(),
             head: r.get::<_, i64>(6)? != 0,
-            keys,
+            by_user: r.get::<_, String>(7)? != super::GENERATED,
+            beyond_deleted: r.get::<_, Vec<u8>>(8)? != *super::touched::ONLY_DELETED,
         })
     })?;
     let mut out: Vec<Node> = rows.collect::<rusqlite::Result<_>>()?;

@@ -1,7 +1,8 @@
 //! RFC 5545 RRULE parser (supported subset) per `docs/02-domain/routines-and-recurrence.md`.
 //!
 //! Supported today: `FREQ`, `INTERVAL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`,
-//! `BYSETPOS`, `COUNT`, `UNTIL`, `WKST`. NOT supported: `BYYEARDAY`,
+//! `BYSETPOS`, `COUNT`, `UNTIL`, `WKST`, and `FREQ=AFTER_COMPLETION` with
+//! `UNIT`, which RFC 5545 does not have (ADR-0082). NOT supported: `BYYEARDAY`,
 //! `BYWEEKNO`, and an ordinal `BYDAY` token (`1MO`, `-1FR`): `BYDAY` holds
 //! plain weekdays, and "the first Monday" is `BYDAY=MO;BYSETPOS=1`. An
 //! ordinal token is kept as an unknown [`Weekday`], so the rule expands to
@@ -34,6 +35,10 @@ pub enum Frequency {
     Monthly,
     /// Once a year.
     Yearly,
+    /// Once, `INTERVAL` units after the last occurrence was done (ADR-0082).
+    /// It has no calendar: [`crate::expand`] gives it no occurrences, and
+    /// [`RRule::unit`] says what the interval counts.
+    AfterCompletion,
     /// A frequency this build does not know, kept verbatim.
     Unknown(UnknownVariant),
 }
@@ -43,6 +48,7 @@ crate::unknown::lossy_enum!(Frequency, {
     Weekly => "WEEKLY",
     Monthly => "MONTHLY",
     Yearly => "YEARLY",
+    AfterCompletion => "AFTER_COMPLETION",
 });
 
 impl Frequency {
@@ -53,6 +59,28 @@ impl Frequency {
         Some(Self::from_raw(s)).filter(|f| !f.is_unknown())
     }
 }
+
+/// What the interval of a rule that repeats after completion counts.
+///
+/// An unrecognised unit is kept verbatim (ADR-0045 §6) and has no safe
+/// reading: the rule that holds it generates nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompletionUnit {
+    /// Days.
+    Day,
+    /// Weeks.
+    Week,
+    /// Calendar months, clamped to the last day of the month.
+    Month,
+    /// A unit this build does not know, kept verbatim.
+    Unknown(UnknownVariant),
+}
+
+crate::unknown::lossy_enum!(CompletionUnit, {
+    Day => "day",
+    Week => "week",
+    Month => "month",
+});
 
 /// Day-of-week token used in `BYDAY`.
 ///
@@ -146,6 +174,11 @@ pub struct RRule {
     /// `WKST` (optional; defaults to Monday per RFC 5545).
     #[serde(default)]
     pub wkst: Option<Weekday>,
+    /// What `INTERVAL` counts in a rule that repeats after completion
+    /// ([`Frequency::AfterCompletion`]); `None` for every other rule. Absent
+    /// on the wire when `None`, so a calendar rule encodes as it did before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<CompletionUnit>,
     /// Fields this build does not know, re-emitted verbatim. See
     /// [`crate::unknown`]. The RFC 5545 text form cannot carry them; the
     /// canonical CBOR form, which is what the op and `routines.rrule_cbor`
@@ -166,6 +199,10 @@ pub enum RRuleParseError {
     /// Value couldn't be parsed.
     #[error("RRULE bad value for {0}: {1}")]
     BadValue(&'static str, String),
+    /// A part of the other kind of rule, or the unit one that repeats after
+    /// completion needs (ADR-0082 §1).
+    #[error("RRULE {0} does not fit: AFTER_COMPLETION takes INTERVAL and UNIT, and only it does")]
+    WrongKind(&'static str),
 }
 
 impl RRule {
@@ -183,6 +220,7 @@ impl RRule {
             count: None,
             until: None,
             wkst: None,
+            unit: None,
             unknown: Unknowns::new(),
         };
         for part in body.split(';').filter(|p| !p.is_empty()) {
@@ -249,6 +287,9 @@ impl RRule {
                 "WKST" => {
                     out.wkst = Some(Weekday::from_raw(v));
                 }
+                "UNIT" => {
+                    out.unit = Some(CompletionUnit::from_raw(v));
+                }
                 "BYYEARDAY" | "BYWEEKNO" => {
                     return Err(RRuleParseError::UnknownPart(format!(
                         "{k} not in the supported subset"
@@ -258,7 +299,56 @@ impl RRule {
             }
         }
         out.freq = freq.ok_or(RRuleParseError::MissingFreq)?;
+        out.check_kind()?;
         Ok(out)
+    }
+
+    /// Whether the rule holds only parts of its own kind (ADR-0082 §1): one
+    /// that repeats after completion has an interval and a unit and nothing
+    /// that places a day on a calendar, and a calendar rule has no unit.
+    ///
+    /// # Errors
+    /// [`RRuleParseError::WrongKind`] naming the part that does not belong,
+    /// or that is missing.
+    pub fn check_kind(&self) -> Result<(), RRuleParseError> {
+        if self.freq != Frequency::AfterCompletion {
+            return match self.unit {
+                Some(_) if !self.freq.is_unknown() => Err(RRuleParseError::WrongKind("UNIT")),
+                _ => Ok(()),
+            };
+        }
+        let misplaced = [
+            (!self.by_day.is_empty(), "BYDAY"),
+            (!self.by_month_day.is_empty(), "BYMONTHDAY"),
+            (!self.by_month.is_empty(), "BYMONTH"),
+            (!self.by_set_pos.is_empty(), "BYSETPOS"),
+            (self.count.is_some(), "COUNT"),
+            (self.until.is_some(), "UNTIL"),
+            (self.wkst.is_some(), "WKST"),
+            (self.unit.is_none(), "UNIT"),
+        ];
+        match misplaced.into_iter().find(|(wrong, _)| *wrong) {
+            Some((_, part)) => Err(RRuleParseError::WrongKind(part)),
+            None => Ok(()),
+        }
+    }
+
+    /// The rule `n` `unit`s after the last completion.
+    #[must_use]
+    pub fn after_completion(n: u32, unit: CompletionUnit) -> Self {
+        Self {
+            freq: Frequency::AfterCompletion,
+            interval: n.max(1),
+            by_day: Vec::new(),
+            by_month_day: Vec::new(),
+            by_month: Vec::new(),
+            by_set_pos: Vec::new(),
+            count: None,
+            until: None,
+            wkst: None,
+            unit: Some(unit),
+            unknown: Unknowns::new(),
+        }
     }
 
     /// Render back to a canonical RFC 5545 RRULE body (no `RRULE:` prefix).
@@ -302,6 +392,9 @@ impl RRule {
         if let Some(w) = &self.wkst {
             parts.push(format!("WKST={}", w.as_str()));
         }
+        if let Some(u) = &self.unit {
+            parts.push(format!("UNIT={}", u.as_str()));
+        }
         parts.join(";")
     }
 
@@ -318,11 +411,15 @@ impl RRule {
         if let Some(Weekday::Unknown(raw)) = &self.wkst {
             return Some(("WKST", raw.as_str()));
         }
+        if let Some(CompletionUnit::Unknown(raw)) = &self.unit {
+            return Some(("UNIT", raw.as_str()));
+        }
         None
     }
 
-    /// Whether this build can expand the rule: every `FREQ`, `BYDAY` and
-    /// `WKST` value is one it knows.
+    /// Whether this build can follow the rule: every `FREQ`, `BYDAY`, `WKST`
+    /// and `UNIT` value is one it knows, and one that repeats after completion
+    /// says what its interval counts.
     ///
     /// A rule that is not understood generates **no occurrences** and is
     /// flagged in its summary (ADR-0045 §6). It is still kept and written back
@@ -331,6 +428,7 @@ impl RRule {
     #[must_use]
     pub fn is_understood(&self) -> bool {
         self.first_unknown().is_none()
+            && (self.freq != Frequency::AfterCompletion || self.unit.is_some())
     }
 }
 
@@ -347,13 +445,22 @@ pub fn rrule_summary(r: &RRule) -> String {
     if !r.is_understood() {
         return format!("unrecognised schedule ({})", r.to_rfc5545());
     }
+    if r.freq == Frequency::AfterCompletion {
+        let unit = match r.unit {
+            Some(CompletionUnit::Week) => "week",
+            Some(CompletionUnit::Month) => "month",
+            _ => "day",
+        };
+        let plural = if r.interval <= 1 { "" } else { "s" };
+        return format!("{} {unit}{plural} after completion", r.interval.max(1));
+    }
     let unit = match r.freq {
         Frequency::Daily => "day",
         Frequency::Weekly => "week",
         Frequency::Monthly => "month",
         Frequency::Yearly => "year",
-        // Unreachable behind `is_understood`, and harmless if not.
-        Frequency::Unknown(_) => "period",
+        // Unreachable: both returned above.
+        Frequency::AfterCompletion | Frequency::Unknown(_) => "period",
     };
     let mut s = if r.interval <= 1 {
         format!("every {unit}")
@@ -408,6 +515,45 @@ fn until_text(u: &SunriseTime) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_that_repeats_after_completion_takes_an_interval_and_a_unit_only() {
+        let r = RRule::parse("FREQ=AFTER_COMPLETION;INTERVAL=3;UNIT=day").unwrap();
+        assert_eq!(r, RRule::after_completion(3, CompletionUnit::Day));
+        assert_eq!(RRule::parse(&r.to_rfc5545()).unwrap(), r);
+        assert_eq!(rrule_summary(&r), "3 days after completion");
+        assert_eq!(
+            rrule_summary(&RRule::after_completion(1, CompletionUnit::Month)),
+            "1 month after completion"
+        );
+        for part in [
+            "BYDAY=MO",
+            "BYMONTHDAY=1",
+            "BYMONTH=1",
+            "BYSETPOS=1",
+            "COUNT=3",
+            "UNTIL=20260101",
+            "WKST=MO",
+        ] {
+            let name = part.split_once('=').unwrap().0;
+            let body = format!("FREQ=AFTER_COMPLETION;UNIT=day;{part}");
+            let err = RRule::parse(&body).unwrap_err();
+            assert!(
+                matches!(err, RRuleParseError::WrongKind(p) if p == name),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            RRule::parse("FREQ=AFTER_COMPLETION"),
+            Err(RRuleParseError::WrongKind("UNIT"))
+        );
+        assert_eq!(
+            RRule::parse("FREQ=DAILY;UNIT=day"),
+            Err(RRuleParseError::WrongKind("UNIT"))
+        );
+        let newer = RRule::parse("FREQ=AFTER_COMPLETION;UNIT=lunation").unwrap();
+        assert!(!newer.is_understood());
+    }
 
     #[test]
     fn parse_daily() {

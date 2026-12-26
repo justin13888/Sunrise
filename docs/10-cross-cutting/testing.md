@@ -440,11 +440,35 @@ neither the nightly nor a weekly pass of 47 six-hour shards ever completed one.
 The `mutants-core-changed` job mutates only the lines of it that changed since
 the last nightly that tested its own (`cargo mutants --in-diff`, from the commit
 `.github/scripts/mutants-core-base.py` picks), over six shards that each stop
-at a time limit, and lists the survivors in the run's summary. It has no floor
-and no survivor fails it: a rate over one day's diff compares with nothing. A
-day too large for the limit is sampled evenly rather than refused. A shard whose
-limit runs out before it tests one mutant fails, and the next nightly starts
-from the same commit again.
+at a time limit. It has no floor and no survivor fails it: a rate over one day's
+diff compares with nothing.
+
+The `Changed core report` job after the shards writes the run's summary: how
+many mutants were tested and how many were not, the survivors, and every
+untested mutant by name. What a night can come to:
+
+| The night | Its jobs | The next night starts from |
+|---|---|---|
+| tested every mutant | green | this night's commit |
+| ran out of time | the shards green, the report red | this night's commit |
+| had a shard that could not measure (its unmutated tests failed, its runner died, or its limit ran out before the first mutant) | the shard and the report red | the same commit as this one |
+| never wrote its report | the report red | the same commit as this one |
+
+So a day too large for the limit is red for one night and holds no later one.
+The shards deal the mutants out in turn, so what such a night leaves is spread
+over the whole diff. No later night tests it unless its lines change again: to
+test it, run `mise run mutants sunrise-core --base <base>`, with the base that
+night's `Changed core lines` job printed.
+
+Each mutant pays for the crate's whole test suite, and two property tests are
+over half of its wall clock. A changed-lines run, nightly or `--base`, therefore
+runs eight cases a property (`PROPTEST_CASES=8`): 70 s a suite in place of 163 s
+on a laptop, at the price of listing a survivor that only a rarer case would
+catch. The five scored crates keep the full depth their floors were measured at.
+
+The limit is enforced by `.github/scripts/mutants-limit.py`, which stops
+cargo-mutants and everything it started and exits 124. `timeout` did not: it
+exited 137, which reads as a broken run, and left the compiler running.
 
 No other crate is scored. `sunrise-client-core` is out because only its pure
 half is deterministic logic: its default `relay` feature pulls in tokio,
@@ -969,7 +993,7 @@ score a branch before merging it rather than after, run the job on demand:
 gh workflow run ci.yml --ref <branch> -f nightly=true
 ```
 
-That runs every nightly job beside the post-merge ones, up to 47 more, and they
+That runs every nightly job beside the post-merge ones, up to 48 more, and they
 hold the account's runners for hours. Without `-f nightly=true` a dispatched run
 does what a push to `master` does: the post-merge suites, with no mutation
 testing, no full fuzz run, no `Bench limits` and no `Sync latency`. `.github/scripts/test_ci_triggers.py` holds each trigger to its
@@ -1154,6 +1178,7 @@ Every seed comes from something the tree already had:
 | `rrule` | nine rule bodies | Every distinct valid `RRULE` the workspace's own tests and `.ics` fixtures use, plus `regression_interval_overflow` (below). |
 | `ical` | `apple.ics`, `google.ics`, `fastmail.ics`, `outlook.ics` | `crates/sunrise-integrations/testdata/<vendor>/basic.ics`, unmodified. Four vendors fold, escape and time-zone their output differently, so the fuzzer starts from four shapes of line folding rather than one. |
 | `ical` | `regression_negative_year.ics` | The minimized reproducer for the second finding (below). Not a vendor shape — a `DTSTART` no client emits, kept because the round trip it broke is the property the target asserts. |
+| `ical` | `regression_byday_ordinal_overflow.ics` | A small file written around the one deciding line of the fourth finding (below), not the 1009-byte input the fuzzer saved. |
 | `capture` | `full_line`, `deadlines`, `unresolved`, `regression_duration_overflow`, `regression_non_ascii_relative` | Hand-written lines in the token forms `capture`'s own documentation and tests use: every token resolving, the deadline tokens, and every token failing to resolve. `regression_duration_overflow` carries `~` durations too large for the checked seconds arithmetic, and `regression_non_ascii_relative` a relative date ending in a multi-byte character (`^+3é`), the case `parse_relative` reads by character rather than byte. |
 | `annotate` | `full_line`, `clears`, `errors`, `regression_non_ascii_relative` | Hand-written lines in the token forms `annotate`'s own documentation and tests use: every token set, every token cleared, and every token rejected. `regression_non_ascii_relative` ends `^`, `~` and `due:` values in a multi-byte character. |
 | `oauth_state` | `rs256_full`, `no_keys`, `symmetric_jwks` | Hand-built `<bearer>\0<discovery>\0<JWKS>` triples: a well-formed RS256 token against a 2048-bit RSA key set, the same token against an empty key set, and the same token against an `oct` key set — the algorithm-confusion branch. |
@@ -1169,7 +1194,7 @@ Every seed comes from something the tree already had:
 | `core_snapshot` | `regression_newer_format` | The input that failed the target once a newer record format was refused as `NewerBuild` (issue #1524), as CI uploaded it: the fuzzer's mutation of a record, cut short, whose prefix names format version 0x2e00. The refusal was intended and the target's assertion was out of date, so it is not one of the findings below. |
 
 Any new crash a target finds opens a P1 bug, and the minimized input joins the
-seed corpus. That has happened three times.
+seed corpus. That has happened four times.
 
 `fuzz/seeds/ical/regression_negative_year.ics` carries `DTSTART:-202
 0302T100000` (issue #190). `jiff`'s `%Y` implements a superset of RFC 5545's
@@ -1208,6 +1233,10 @@ Fixed in `crates/sunrise-cbor/src/bounded.rs`: `decode_value` holds an item to
 `MAX_VALUE_DEPTH` (8) levels, and the op envelope decoder, the relay's envelope
 header decoder and both device-cert decoders go through it. The regression
 tests are `crates/sunrise-crypto/tests/nesting_bound.rs`.
+
+The fourth finding (issue #1552) was a `VTIMEZONE` rule with `BYDAY=-128SU`.
+Its range check took `abs` of an `i8`, and `i8::MIN` has none. Fixed in
+`crates/sunrise-integrations/src/ical/zones.rs` by naming the two ranges.
 
 #### CI shape
 

@@ -233,6 +233,25 @@ What exists today, read from the tree:
   an event a peer wrote is scheduled at the next such run rather than at the
   next launch; how soon that is, the OS decides.
 
+### Notifications with no vault open
+
+A tap or a button used while no vault is open is lost, on both Apple clients:
+`ReminderScheduler` is what the notification center reports to, and it exists
+only while a vault does. `AppSurfaces` already holds a `sunrise://` link until a
+vault opens and runs it once
+([`interaction-patterns.md`](../07-clients/interaction-patterns.md#a-link-that-arrives-with-no-vault-open)),
+and #1484 can hand it these. What that hold carries today:
+
+- **It holds links only.** Opening something, completing a task and the task
+  reminder's snoozes (1 h, tomorrow, next week) are links. The catalog's snooze
+  (5 min, 15 min, 1 h, tomorrow) is not: it posts the delivered notification
+  again, and a link has no room for that notification's content. #1484 has to
+  give it a form that can be held, or post it again without a vault.
+- **On a Mac, a tap that finds no vault window opens one.** The link runs once.
+  A tap delivered at launch, after the app's first window has been made but
+  before it is on screen, can still open a second window beside it, so #1484
+  should not ask for a window until launch has finished.
+
 ## Details
 
 ### Morning brief and triage nudge

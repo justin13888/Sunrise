@@ -14,7 +14,8 @@ use super::rows::{
     upsert_preferences_row, upsert_saved_view_row, upsert_shift_row,
 };
 use super::state::{dec, enc, hlc_of, Meta};
-use super::{refresh, to_sql, OpRef, Stamp};
+use super::touched::{generated_tombstone, refresh_named, stands};
+use super::{refresh, to_sql, OpRef, Reach, Stamp};
 use crate::engine::ids::{blob16, ms_to_ts};
 use crate::engine::lww::{read_row_lww, LwwStamp, RowLww};
 use crate::engine::stream::stream_fate;
@@ -150,6 +151,16 @@ pub(super) fn project(
                     .collect(),
             ),
         );
+    }
+
+    // The engine's tombstone holds an occurrence down only while nobody has
+    // touched it (`super::touched`).
+    if kind == EntityKind::Task
+        && top.get("deleted") == Some(&Value::Bool(true))
+        && generated_tombstone(tx, id)?
+        && stands(tx, id)?
+    {
+        top.insert("deleted".into(), Value::Bool(false));
     }
 
     // OR-sets.
@@ -335,86 +346,9 @@ pub(super) fn project(
             }
         }
     }
-    if kind == EntityKind::Routine && keys_written_by_a_patch(tx, id, legacy)? {
-        derive_streak(&mut top);
-    }
     Ok(Some(Value::Map(
         top.into_iter().map(|(k, v)| (Value::Text(k), v)).collect(),
     )))
-}
-
-/// The routine fields [`derive_streak`] computes (ADR-0044 §3).
-const STREAK_FIELDS: [&str; 4] = [
-    "streak_counter",
-    "last_completed_at",
-    "streak_started_at",
-    "forgivenesses_in_window",
-];
-
-/// Whether a `Patch` stamped above the legacy floor `legacy` wrote the
-/// routine's `streak_keys` or `skipped_keys`.
-///
-/// Until one has, the streak fields are the registers the newest full-state
-/// op carried, as they always were, so a history of full-state ops alone
-/// projects exactly as before (the legacy guard, ADR-0065 §5). Once one has,
-/// the keys hold a write that op never saw, and only a derivation from the
-/// keys counts it.
-fn keys_written_by_a_patch(
-    tx: &Transaction<'_>,
-    id: &[u8; 16],
-    legacy: Option<Stamp>,
-) -> rusqlite::Result<bool> {
-    let mut stmt = tx.prepare(
-        "SELECT fields, hlc_ms, hlc_logical, device, seq, stream FROM entity_versions
-         WHERE entity_id = ? AND kind = 'patch'",
-    )?;
-    let rows = stmt.query_map(params![&id[..]], |r| {
-        Ok((r.get::<_, Vec<u8>>(0)?, load_stamp(r, 1)?))
-    })?;
-    for row in rows {
-        let (fields, at) = row?;
-        if legacy.is_some_and(|l| at <= l) {
-            continue;
-        }
-        let writes_keys = dec(&fields).as_array().is_some_and(|names| {
-            names
-                .iter()
-                .any(|n| matches!(n.as_text(), Some("streak_keys" | "skipped_keys")))
-        });
-        if writes_keys {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Replace the routine's streak fields in `top` with the ones its keys add up
-/// to ([`Routine::derived_streak`]). A routine that does not decode yet is
-/// left as it is: it is not projected until it does.
-fn derive_streak(top: &mut BTreeMap<String, Value>) {
-    let map = Value::Map(
-        top.iter()
-            .map(|(k, v)| (Value::Text(k.clone()), v.clone()))
-            .collect(),
-    );
-    let Ok(mut routine) = map.deserialized::<Routine>() else {
-        return;
-    };
-    routine.derived_streak().apply_to(&mut routine);
-    let Ok(Value::Map(written)) = Value::serialized(&routine) else {
-        return;
-    };
-    for name in STREAK_FIELDS {
-        // A field serde leaves out at its default is left out here too.
-        match written.iter().find(|(k, _)| k.as_text() == Some(name)) {
-            Some((_, v)) => {
-                top.insert(name.to_owned(), v.clone());
-            }
-            None => {
-                top.remove(name);
-            }
-        }
-    }
 }
 
 /// A map field's value from its entries, all at or above the legacy floor,
@@ -483,7 +417,8 @@ fn row_exists(
 
 /// Write the merged entity to its row. Returns `false` when the merged state
 /// does not yet deserialize as the entity (a `Patch` create that left out a
-/// required field), in which case nothing is written.
+/// required field), in which case nothing is written. `reach` says whether the
+/// tasks a task names are projected again after it.
 #[allow(clippy::too_many_lines)]
 pub(super) fn write_projection(
     tx: &Transaction<'_>,
@@ -491,6 +426,7 @@ pub(super) fn write_projection(
     target: EntityRef,
     value: &Value,
     head: &LwwStamp,
+    reach: Reach,
 ) -> rusqlite::Result<bool> {
     let id = target.bytes();
     let present = row_exists(tx, spec, id)?;
@@ -535,6 +471,7 @@ pub(super) fn write_projection(
             // every stream an entity passed through would depend on the
             // order its versions came in (ADR-0046 clarification C12).
             t.stream_id = effective(tx, t.stream_id)?;
+            let named = names_of(tx, NAMED_BY_TASK, id)?;
             if present {
                 update_task_row(tx, &t, head)?;
                 replace_task_contexts(tx, &t)?;
@@ -547,6 +484,13 @@ pub(super) fn write_projection(
                 ftsr_delete_task(tx, &t.id)?;
             } else {
                 ftsr_upsert_task(tx, &t)?;
+            }
+            // What a task waits on is referred to by it, while it is live. One
+            // that waits on itself is written already, and its merge state
+            // may not be stored yet, so a second write would be a stale one.
+            if reach == Reach::Named {
+                let named = named.into_iter().chain(t.blocked_by);
+                refresh_named(tx, named.filter(|on| *on != target))?;
             }
         }
         EntityKind::Stream => {
@@ -605,12 +549,18 @@ pub(super) fn write_projection(
         EntityKind::Block => {
             let mut b: Block = decode!(Block);
             b.stream_id = effective(tx, b.stream_id)?;
+            let named = names_of(tx, NAMED_BY_BLOCK, id)?;
             upsert_block_row(tx, &b, head)?;
             replace_block_tasks(tx, &b)?;
+            refresh_named(
+                tx,
+                named.into_iter().chain(names_of(tx, NAMED_BY_BLOCK, id)?),
+            )?;
         }
         EntityKind::Attachment => {
             let a: Attachment = decode!(Attachment);
             upsert_attachment_row(tx, &a, head)?;
+            refresh_named(tx, [a.parent])?;
         }
         EntityKind::Preferences => {
             let p: Preferences = decode!(Preferences);
@@ -650,6 +600,26 @@ pub(super) fn write_projection(
         }
     }
     Ok(true)
+}
+
+/// The tasks a task's row waits on, and the ones a block's row holds.
+const NAMED_BY_TASK: &str = "SELECT blocker_id FROM task_blockers WHERE task_id = ?";
+const NAMED_BY_BLOCK: &str = "SELECT task_id FROM block_tasks WHERE block_id = ?";
+
+/// The tasks that `sql`, one of the two above, reads for entity `id`.
+fn names_of(
+    tx: &Transaction<'_>,
+    sql: &str,
+    id: &[u8; 16],
+) -> rusqlite::Result<BTreeSet<EntityRef>> {
+    let mut stmt = tx.prepare(sql)?;
+    let rows = stmt.query_map(params![&id[..]], |r| {
+        Ok(EntityRef::new(
+            EntityKind::Task,
+            blob16(&r.get::<_, Vec<u8>>(0)?),
+        ))
+    })?;
+    rows.collect()
 }
 
 /// The stream an entity whose `stream_id` register holds `stream` is

@@ -8,7 +8,7 @@ Sunrise must be operable end-to-end with the keyboard alone on every platform th
 
 ## Rules
 
-These three rules are normative for every client with a keyboard. The Apple
+These four rules are normative for every client with a keyboard. The Apple
 clients follow them since [#348](https://github.com/justin13888/Sunrise/issues/348).
 
 ### 1. Hints everywhere
@@ -72,6 +72,34 @@ platform reserves a chord. An iPad or Android tablet with a hardware keyboard is
 held to the same set: palette, cheat sheet, the ⌘/Ctrl bindings and the list
 keymap. A phone with no hardware keyboard is exempt. A binding added to one
 desktop client is added to the table this page holds, and so to all of them.
+
+### 4. Who has the keyboard
+
+**A row key acts only on a row the user can read, and the keyboard is never taken
+from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
+(`apps/apple/Sunrise/Keyboard/`) hold to it:
+
+- **Nothing reaches the rows from under a cover.** While a sheet, an alert, a
+  popover or the palette is over the list, the rows are not given the keyboard
+  and answer no key. On the Mac, where a popover is a window of its own and may
+  leave the keys with the list, it covers the rows it lies over.
+- **A key that changes the screen does nothing while a sheet is over it**: `⌘1`
+  to `⌘3`, both searches, in-app capture, the two daily briefs and the inspector
+  toggle. The user could not see the change, and the keyboard would leave the
+  field being typed into. Undo, Redo and global capture still work there. A
+  command chosen in the palette runs as the palette closes.
+- **The list scrolls to the cursor** whenever the cursor moves, until the whole
+  row is clear of the edges, of the headings pinned over it, of the bars and of
+  the software keyboard. A row taller than the screen shows its first line and
+  at least half a screenful.
+- **A row that is not clear like that cannot be read.** If the cursor's row is
+  not, after a scroll by hand say, a key that acts on it scrolls to it and does
+  nothing else. The next press acts. This is about the cursor: a key acts on
+  every ticked row, wherever it is, because each one was ticked on purpose.
+- **Any field that takes the keyboard keeps it.** On iOS the rows cannot always
+  take the keyboard at once, so the window asks for them for up to two seconds.
+  There is one such hand-off for each window, and it ends when a field takes the
+  keyboard or another command runs.
 
 ## Per-platform default keymaps
 
@@ -279,11 +307,31 @@ focused) the browser keeps the binding.
 - VoiceOver / TalkBack / NVDA traversal is keyboard-equivalent.
 - Focus indicators are *always* visible (no `outline: none` overrides). Contrast is WCAG 2.1 AA minimum (3:1 against adjacent colors). Every interactive element MUST have a visible focus indicator.
 
+### With no vault open
+
+A key command, a menu item and the global capture hotkey act on the open vault,
+and **are dropped while there is none**: before the first vault is created,
+while it is locked, and between closing one and opening the next. The refusal is
+the platform's own (a beep on the Mac, the error haptic on iOS) and nothing is
+kept: a ⌘Z that ran by itself after an unlock would be a surprise. The same key
+works as soon as the vault is open. A `sunrise://` link is held instead
+([`interaction-patterns.md`](../07-clients/interaction-patterns.md#a-link-that-arrives-with-no-vault-open)).
+
+"No vault open" is not "no window". On a Mac with every window closed and the
+vault still open, ⌘1 opens a window and shows Today in it. A command waits for a
+window that can run it: the vault window in front, once it is not covered by the
+recovery-code or restore sheet. A snapshot's window runs none, so with one in
+front the menu brings a vault window forward, or opens one, first. Exactly one window runs each press, and each
+press is run, so ⌘Z pressed twice before the window is up undoes twice.
+Commands still waiting when the vault closes go with it.
+
 ## Mobile keyboards
 
 - **An iPad with an attached keyboard runs the desktop set**, as
   [Rule 3](#3-desktop-parity) requires. The row-scoped bindings and the vim
-  subset come from `onKeyChord` on the shared `TaskListView`. The `⌘` bindings
+  subset come from `onKeyChord` on the shared `TaskListView`, but for `?`: iOS
+  reports that key to `onKeyPress` without its Shift, so on an iPad the rows
+  answer it as a key command, live only while they have the keyboard. The `⌘` bindings
   come from `KeyCommandMenus` (`apps/apple/Sunrise/Keyboard/KeyboardCommands.swift`),
   attached to the iOS scene: SwiftUI turns each into a `UIKeyCommand`, listed in
   the ⌘-hold overlay and the iPadOS menu bar, and each hands its action to the

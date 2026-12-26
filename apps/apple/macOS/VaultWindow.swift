@@ -54,6 +54,7 @@ struct VaultWindow: View {
     /// Off unless the first-run coachmark was ticked — see ``KeyboardTips``.
     @State private var tips = KeyboardTips()
     @FocusState private var pane: PaneFocus?
+    @State private var keyboard = RowKeyboard()
 
     init(bridge: CoreBridge, session: SessionModel, surfaces: AppSurfaces) {
         self.bridge = bridge
@@ -192,14 +193,6 @@ struct VaultWindow: View {
             showingCheatSheet = true
             return .handled
         }
-        // A menu item or the palette asked for something only the window can
-        // grant. Taken and cleared the same way `pendingDestination` is, so
-        // pressing ⌘⇧P twice opens the palette twice.
-        .onChange(of: surfaces.pendingCommand) { _, command in
-            guard let command else { return }
-            surfaces.commandTaken()
-            perform(command)
-        }
         .onChange(of: selection) { _, destination in
             guard case let .list(kind)? = destination else { return }
             Task { await list.show(kind) }
@@ -207,39 +200,9 @@ struct VaultWindow: View {
         // Keep the File menu's two print items in step with what is on screen;
         // the menu lives in a scene that cannot see `selection`.
         .modifier(PrintMenuSync(surfaces: surfaces, destination: selection, reviewTab: review.tab))
-        // A deep link, a tapped notification or ⌘⌥M asked for a screen. The
-        // window is the only thing that can grant that, so it is the thing
-        // that takes the request and clears it.
-        .onChange(of: surfaces.pendingDestination) { _, destination in
-            guard let destination else { return }
-            selection = destination
-            surfaces.destinationTaken()
-        }
-        // A sync or security notification asked for Settings, where sync
-        // status, the devices and the recovery code live; the triage nudge
-        // or Open Triage asked for the triage queue.
-        .onChange(of: surfaces.pendingSheet) { _, sheet in
-            guard let sheet else { return }
-            surfaces.sheetTaken()
-            switch sheet {
-            case .settings: showingSettings = true
-            case .triage: showingTriage = true
-            case .places: showingPlaces = true
-            }
-        }
-        // …and which *thing* on that screen. Taken separately because it is a
-        // read: the sidebar moves now, and the task shows in the inspector
-        // when the vault has answered, whether or not the list holds it. A
-        // block needs no second surface — by then `reveal` has moved the grid
-        // onto its day, which is where it is.
-        .onChange(of: surfaces.pendingReveal) { _, entity in
-            guard let entity else { return }
-            surfaces.revealTaken()
-            Task {
-                guard case let .task(item)? = await models.reveal(entity) else { return }
-                sheets.reveal(item, selection: rows)
-            }
-        }
+        // A menu item, a link or a tapped notification asked for something only
+        // the window can grant. The one in front takes it.
+        .modifier(RunsShellRequests(bridge: bridge, session: session, surfaces: surfaces, run: run))
         // Settings that change what the OS is holding: a new quiet window, a
         // different lead time, or this Mac ceasing to be the primary device —
         // which must make it go quiet, not merely stop adding.
@@ -269,7 +232,7 @@ struct VaultWindow: View {
         .task { await surfaces.reminders?.follow() }
         .task { await undo.follow() }
         .task { await savedViews.load() }
-        .following(models.time)
+        .following(models.time).modifier(RowKeyboardHost(keyboard: keyboard))
         // "Not actionable here" follows presence, which no change batch announces (#1349).
         .modifier(PresenceRefresh(models: models, monitor: surfaces.places))
         .onChange(of: settings.relayURL) { Task { await startSync() } }
@@ -436,6 +399,34 @@ extension VaultWindow {
             .toolbar {
                 ToolbarItem { DateOverrideMenu(schedule: daySchedule, calendar: calendar) }
             }
+    }
+
+    /// Do what was asked of the window from outside it.
+    private func run(_ request: ShellRequest) {
+        switch request {
+        case let .command(action):
+            guard keyboard.runs(action) else { return }
+            perform(action)
+        case let .destination(destination, entity):
+            selection = destination
+            if let entity { reveal(entity) }
+        // A sync or security notification asks for Settings, where sync
+        // status, the devices and the recovery code live.
+        case .sheet(.settings): showingSettings = true
+        case .sheet(.triage): showingTriage = true
+        case .sheet(.places): showingPlaces = true
+        }
+    }
+
+    /// Show the thing a link named on the screen it lives on. A read: the
+    /// sidebar has moved already, and the task shows in the inspector when the
+    /// vault has answered, whether or not the list holds it. A block needs no
+    /// second surface — by then `reveal` has moved the grid onto its day.
+    private func reveal(_ entity: EntityRef) {
+        Task {
+            guard case let .task(item)? = await models.reveal(entity) else { return }
+            sheets.reveal(item, selection: rows)
+        }
     }
 
     /// The commands that change what the window is showing.

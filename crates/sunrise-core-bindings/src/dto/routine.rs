@@ -2,14 +2,59 @@
 
 use sunrise_client_core::vocab::zone_or_utc;
 use sunrise_domain::{
-    Energy, NoteBody, RRule, Routine, RoutineCatchupPolicy, ScheduleConstraint, ShiftPolicy,
-    SunriseTime, TaskTemplate,
+    CivilOffset, DerivedStreak, Energy, NoteBody, OccurrenceKey, RRule, Routine,
+    RoutineCatchupPolicy, RoutineView, ScheduleConstraint, ShiftPolicy, SunriseTime, TaskTemplate,
 };
 use sunrise_id::EntityRef;
 
 use super::{
     extra_in, extra_out, task::patch_field, time::legacy_instant, Constraint, Recurrence, TimeValue,
 };
+
+/// How long after its planned day an occurrence is due. See
+/// [`sunrise_domain::CivilOffset`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeadlineOffset {
+    /// Days after the planned day; 0 is the day itself.
+    pub days: u32,
+    /// Minutes after midnight it is due at; none is by the end of the day.
+    pub minute_of_day: Option<u32>,
+    /// Fields this build does not know, opaque; hand it back unchanged. See
+    /// the module docs.
+    #[uniffi(default = None)]
+    pub extra: Option<Vec<u8>>,
+}
+
+impl From<&CivilOffset> for DeadlineOffset {
+    fn from(o: &CivilOffset) -> Self {
+        let CivilOffset {
+            days,
+            time,
+            unknown,
+        } = o;
+        Self {
+            days: *days,
+            minute_of_day: time.map(|t| {
+                u32::from(t.hour().unsigned_abs()) * 60 + u32::from(t.minute().unsigned_abs())
+            }),
+            extra: extra_out(unknown),
+        }
+    }
+}
+
+impl From<DeadlineOffset> for CivilOffset {
+    /// A minute past the end of the day is read as its last one.
+    fn from(o: DeadlineOffset) -> Self {
+        let time = o.minute_of_day.map(|m| {
+            let m = i64::from(m.min(24 * 60 - 1));
+            jiff::civil::Time::midnight().saturating_add(jiff::SignedDuration::from_mins(m))
+        });
+        Self {
+            unknown: extra_in(o.extra.as_deref()),
+            ..Self::new(o.days, time)
+        }
+    }
+}
 
 /// See [`sunrise_domain::TaskTemplate`].
 #[derive(Debug, Clone, uniffi::Record)]
@@ -32,6 +77,12 @@ pub struct Template {
     /// the module docs.
     #[uniffi(default = None)]
     pub extra: Option<Vec<u8>>,
+    /// The target each generated task gets, after its plan.
+    #[uniffi(default = None)]
+    pub target_offset: Option<DeadlineOffset>,
+    /// The hard deadline each generated task gets, after its plan.
+    #[uniffi(default = None)]
+    pub hard_due_offset: Option<DeadlineOffset>,
 }
 
 impl From<&TaskTemplate> for Template {
@@ -44,6 +95,8 @@ impl From<&TaskTemplate> for Template {
             priority,
             estimated_duration_s,
             body,
+            target_offset,
+            hard_due_offset,
             unknown,
         } = t;
         Self {
@@ -55,6 +108,8 @@ impl From<&TaskTemplate> for Template {
             estimated_duration_s: *estimated_duration_s,
             body: body.clone(),
             extra: extra_out(unknown),
+            target_offset: target_offset.as_ref().map(DeadlineOffset::from),
+            hard_due_offset: hard_due_offset.as_ref().map(DeadlineOffset::from),
         }
     }
 }
@@ -70,12 +125,37 @@ impl From<Template> for TaskTemplate {
             priority: t.priority,
             estimated_duration_s: t.estimated_duration_s,
             body: t.body,
+            target_offset: t.target_offset.map(CivilOffset::from),
+            hard_due_offset: t.hard_due_offset.map(CivilOffset::from),
             unknown: extra_in(t.extra.as_deref()),
         }
     }
 }
 
-/// See [`sunrise_domain::Routine`].
+/// A routine's next occurrence. See [`sunrise_domain::DueOccurrence`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RoutineOccurrence {
+    /// Its key, opaque: hand it back to a command that names the occurrence.
+    pub key: String,
+    /// When it is due, for this reader.
+    pub at: jiff::Timestamp,
+}
+
+/// An occurrence ahead that is skipped. See
+/// [`sunrise_domain::SkippedOccurrence`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SkippedRoutineOccurrence {
+    /// Its key, opaque: hand it back to `UnskipRoutineOccurrence`.
+    pub key: String,
+    /// When it was due, for this reader.
+    pub at: jiff::Timestamp,
+    /// Whether a context shift skips it rather than the user. An un-skip
+    /// gives back only the user's.
+    pub by_shift: bool,
+}
+
+/// A routine and what follows from it now. See
+/// [`sunrise_domain::RoutineView`].
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct RoutineItem {
     /// Routine id.
@@ -98,7 +178,8 @@ pub struct RoutineItem {
     pub ends_at: Option<jiff::Timestamp>,
     /// Scheduling constraints applied to generated tasks.
     pub scheduling_constraints: Vec<Constraint>,
-    /// Occurrence keys the user skipped.
+    /// Every occurrence key the user skipped, past ones included.
+    /// [`Self::skipped`] is what can be given back.
     pub skipped_keys: Vec<String>,
     /// What to do with occurrences missed while offline.
     pub catchup_policy: RoutineCatchupPolicy,
@@ -138,18 +219,55 @@ pub struct RoutineItem {
     /// The last completion, with its kind (an instant).
     #[uniffi(default = None)]
     pub last_completed_at_time: Option<TimeValue>,
-    /// The root of the series this routine continues, when an edit "this
-    /// and future" split it off (#331); none for a routine never split off.
-    #[uniffi(default = None)]
-    pub split_from: Option<EntityRef>,
     /// What the routine does while a context shift is in force (ADR-0073
     /// §3). Always set by the core; absent reads as `pause`.
     #[uniffi(default = None)]
     pub shift_policy: Option<ShiftPolicy>,
+    /// Its next occurrence; of a routine that repeats after completion, the
+    /// open one, which may be past due. None while nothing is coming.
+    #[uniffi(default = None)]
+    pub next: Option<RoutineOccurrence>,
+    /// The occurrences ahead that are skipped, soonest first.
+    #[uniffi(default = [])]
+    pub skipped: Vec<SkippedRoutineOccurrence>,
 }
 
+impl From<&RoutineView> for RoutineItem {
+    fn from(v: &RoutineView) -> Self {
+        let RoutineView {
+            routine,
+            streak,
+            next,
+            skipped,
+        } = v;
+        Self {
+            next: next.as_ref().map(|n| RoutineOccurrence {
+                key: n.key.as_str().to_owned(),
+                at: n.at,
+            }),
+            skipped: skipped
+                .iter()
+                .map(|o| SkippedRoutineOccurrence {
+                    key: o.key.as_str().to_owned(),
+                    at: o.at,
+                    by_shift: o.by_shift,
+                })
+                .collect(),
+            ..Self::with_streak(routine, streak)
+        }
+    }
+}
+
+/// A stored routine with nothing read about it now: no next occurrence, and
+/// the streak as of its newest counted one.
 impl From<&Routine> for RoutineItem {
     fn from(r: &Routine) -> Self {
+        Self::with_streak(r, &r.derived_streak())
+    }
+}
+
+impl RoutineItem {
+    fn with_streak(r: &Routine, streak: &DerivedStreak) -> Self {
         let Routine {
             id,
             created_at,
@@ -160,25 +278,25 @@ impl From<&Routine> for RoutineItem {
             starts_at,
             ends_at,
             scheduling_constraints,
-            // Dated for removal; `skipped_keys` is the live representation.
-            skip_dates: _,
             skipped_keys,
             catchup_policy,
-            streak_counter,
-            last_completed_at,
             grace_window_s,
             forgiveness_enabled,
-            streak_started_at,
-            forgivenesses_in_window,
             streak_keys,
             paused,
             paused_until,
             archived,
             deleted,
-            split_from,
             shift_policy,
             unknown: _,
         } = r;
+        let DerivedStreak {
+            streak_counter,
+            last_completed_at,
+            streak_started_at,
+            forgivenesses_in_window,
+        } = streak;
+        let keys = |keys: &[OccurrenceKey]| keys.iter().map(|k| k.as_str().to_owned()).collect();
         Self {
             id: *id,
             created_at: *created_at,
@@ -192,7 +310,7 @@ impl From<&Routine> for RoutineItem {
                 .iter()
                 .map(Constraint::from)
                 .collect(),
-            skipped_keys: skipped_keys.clone(),
+            skipped_keys: keys(skipped_keys),
             catchup_policy: catchup_policy.clone(),
             streak_counter: *streak_counter,
             last_completed_at: last_completed_at
@@ -202,7 +320,7 @@ impl From<&Routine> for RoutineItem {
             forgiveness_enabled: *forgiveness_enabled,
             streak_started_at: *streak_started_at,
             forgivenesses_in_window: *forgivenesses_in_window,
-            streak_keys: streak_keys.clone(),
+            streak_keys: keys(streak_keys),
             paused: *paused,
             paused_until: paused_until.as_ref().map(|t| legacy_instant(t, timezone)),
             archived: *archived,
@@ -211,66 +329,10 @@ impl From<&Routine> for RoutineItem {
             ends_at_time: ends_at.as_ref().map(TimeValue::from),
             paused_until_time: paused_until.as_ref().map(TimeValue::from),
             last_completed_at_time: last_completed_at.as_ref().map(TimeValue::from),
-            split_from: *split_from,
             shift_policy: Some(shift_policy.clone()),
+            next: None,
+            skipped: Vec::new(),
         }
-    }
-}
-
-/// Back to the domain's own [`Routine`], so the projections that take one can
-/// be asked about a routine a client is holding.
-///
-/// Written out field by field rather than kept as an opaque handle, because
-/// the round trip is what makes `next_occurrence_ms` honest: it answers about
-/// exactly the routine on screen, including the skips.
-impl From<RoutineItem> for Routine {
-    fn from(r: RoutineItem) -> Self {
-        Self {
-            id: r.id,
-            created_at: r.created_at,
-            updated_at: r.updated_at,
-            template: TaskTemplate::from(r.template),
-            rrule: RRule::from(r.rrule),
-            timezone: r.timezone,
-            starts_at: r
-                .starts_at_time
-                .map_or_else(|| r.starts_at.into(), SunriseTime::from),
-            ends_at: r
-                .ends_at_time
-                .map(SunriseTime::from)
-                .or_else(|| r.ends_at.map(Into::into)),
-            scheduling_constraints: r
-                .scheduling_constraints
-                .into_iter()
-                .map(ScheduleConstraint::from)
-                .collect(),
-            // Dated for removal at `DOC_SCHEMA_FLOOR = 3`; nothing writes a
-            // new entry, and `skipped_keys` is the live representation.
-            skip_dates: Vec::new(),
-            skipped_keys: r.skipped_keys,
-            catchup_policy: r.catchup_policy,
-            streak_counter: r.streak_counter,
-            last_completed_at: r
-                .last_completed_at_time
-                .map(SunriseTime::from)
-                .or_else(|| r.last_completed_at.map(Into::into)),
-            grace_window_s: r.grace_window_s,
-            forgiveness_enabled: r.forgiveness_enabled,
-            streak_started_at: r.streak_started_at,
-            forgivenesses_in_window: r.forgivenesses_in_window,
-            streak_keys: r.streak_keys,
-            paused: r.paused,
-            paused_until: r
-                .paused_until_time
-                .map(SunriseTime::from)
-                .or_else(|| r.paused_until.map(Into::into)),
-            archived: r.archived,
-            deleted: r.deleted,
-            split_from: r.split_from,
-            shift_policy: r.shift_policy.unwrap_or_default(),
-            unknown: sunrise_domain::Unknowns::new(),
-        }
-        .normalized()
     }
 }
 
@@ -397,39 +459,32 @@ pub struct RoutineEdit {
     /// over `set_paused_until`.
     #[uniffi(default = None)]
     pub set_paused_until_time: Option<TimeValue>,
-    /// How far the edit reaches (#331); the whole series when absent.
+    /// How far the edit reaches; the routine when absent.
     #[uniffi(default = None)]
-    pub scope: Option<EditScopeIn>,
+    pub scope: Option<RoutineScopeIn>,
     /// New shift policy (ADR-0073 §3). Anything but `pause` needs every
     /// device to support `routine.shift_policy`.
     #[uniffi(default = None)]
     pub shift_policy: Option<ShiftPolicy>,
 }
 
-/// How far a routine edit reaches; see [`sunrise_domain::EditScope`]. Each
-/// occurrence is named by its key, `YYYY-MM-DDTHH:MM`.
+/// How far a routine edit reaches; see [`sunrise_domain::RoutineScope`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum EditScopeIn {
+pub enum RoutineScopeIn {
     /// That occurrence's task only.
     This {
-        /// The occurrence.
+        /// The occurrence, by a key the core supplied.
         key: String,
     },
-    /// The occurrence and every one after it: the series is split there.
-    ThisAndFuture {
-        /// The first occurrence the edit applies to.
-        key: String,
-    },
-    /// The whole series.
+    /// The routine.
     All,
 }
 
-impl From<EditScopeIn> for sunrise_domain::EditScope {
-    fn from(s: EditScopeIn) -> Self {
+impl From<RoutineScopeIn> for sunrise_domain::RoutineScope {
+    fn from(s: RoutineScopeIn) -> Self {
         match s {
-            EditScopeIn::This { key } => Self::This { key },
-            EditScopeIn::ThisAndFuture { key } => Self::ThisAndFuture { key },
-            EditScopeIn::All => Self::All,
+            RoutineScopeIn::This { key } => Self::This { key: key.into() },
+            RoutineScopeIn::All => Self::All,
         }
     }
 }
