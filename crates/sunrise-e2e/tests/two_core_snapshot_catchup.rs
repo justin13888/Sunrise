@@ -68,6 +68,7 @@ fn compact_everything(core: &Core) {
         retention_ms: 0,
         known_device_window_ms: 1,
         snapshot_every_ms: 0,
+        ..CompactionPolicy::default()
     });
 }
 

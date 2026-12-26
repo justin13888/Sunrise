@@ -1,11 +1,15 @@
 //! A stream's snapshot record (ADR-0068): reading and applying one, and
 //! choosing which this replica publishes to the relay.
 
+use std::collections::HashMap;
+
 use super::{Core, CoreError};
-#[cfg(doc)]
 use crate::engine::Engine;
-use crate::engine::{EngineError, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM};
-use crate::snapshot_sync::Publishable;
+use crate::engine::{
+    reaches, snapshot_reach, EngineError, Reach, RevisedBy, SnapshotApplied, SnapshotRefusal,
+    META_STREAM,
+};
+use crate::snapshot_sync::{Publishable, Withheld};
 
 /// What reading a snapshot record the relay pins came to, for a device that
 /// has to decide whether the pin may be replaced.
@@ -33,6 +37,17 @@ pub(crate) enum PinRead {
     /// It may be read later, for the reason named: a key, a cert, a newer
     /// build or the time has to come first.
     NotYet(&'static str),
+}
+
+/// What this process has asked the relay about pins another device should have
+/// kept complete (ADR-0084). Memory only: after a restart the first look asks
+/// again.
+#[derive(Debug, Default)]
+pub(super) struct PinLooks {
+    /// When each stream was last looked at.
+    at_ms: HashMap<[u8; 16], u64>,
+    /// How far the last pin read of each stream reaches, by its blob id.
+    reach: HashMap<[u8; 16], ([u8; 16], Reach)>,
 }
 
 /// How much of the vault-meta stream, which carries every cert, identity, key
@@ -67,6 +82,17 @@ pub(crate) struct PinReadiness {
     hour: u64,
     /// How much of the vault-meta stream this vault has read.
     pub(crate) meta: MetaRead,
+}
+
+impl PinReadiness {
+    /// Whether something a pin may wait for has changed since `before`, the
+    /// passing of the hour aside.
+    pub(crate) fn has_moved_since(self, before: Self) -> bool {
+        self != Self {
+            hour: self.hour,
+            ..before
+        }
+    }
 }
 
 impl Core {
@@ -230,6 +256,82 @@ impl Core {
                 MetaRead::Unread
             },
         })
+    }
+
+    /// The streams whose pinned record this device should look at now, because
+    /// it may lack ops this vault has held for long and the compactor has not
+    /// acknowledged ([`Engine::pin_may_lack_ops`], ADR-0084). A stream is
+    /// looked at once per [`crate::engine::CompactionPolicy::repair_every_ms`],
+    /// and again sooner where `withheld` says that a pin was kept for something
+    /// that has come since.
+    ///
+    /// # Errors
+    /// [`CoreError::Closed`] after close; storage failures.
+    pub(crate) fn pins_to_look_at(
+        &self,
+        meta: MetaRead,
+        withheld: &Withheld,
+    ) -> Result<Vec<[u8; 16]>, CoreError> {
+        self.ensure_open()?;
+        let policy = *self.compaction_policy.lock();
+        let now_ms = self.now_ms();
+        let readiness = self.pin_readiness(meta)?;
+        let mut db = self.db.lock();
+        let mut out = Vec::new();
+        for stream in Engine::held_streams(&db)? {
+            let looked = self.pin_looks.lock().at_ms.get(&stream).copied();
+            let waited = looked.is_none_or(|t| now_ms.saturating_sub(t) >= policy.repair_every_ms);
+            if !waited && !withheld.get(&stream).is_some_and(|h| h.is_due(readiness)) {
+                continue;
+            }
+            if self.engine.pin_may_lack_ops(&mut db, &stream, &policy)? {
+                out.push(stream);
+            } else {
+                self.note_pin_looked_at(stream);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Remember that `stream`'s pinned record needs no look for a while.
+    pub(crate) fn note_pin_looked_at(&self, stream: [u8; 16]) {
+        self.pin_looks.lock().at_ms.insert(stream, self.now_ms());
+    }
+
+    /// Whether the pinned record of `stream` reaches every op this vault has
+    /// held for [`crate::engine::CompactionPolicy::repair_after_ms`]. `None`
+    /// where this vault has not read how far `blob_id` reaches, and
+    /// [`Self::note_pin_reach`] has to say first.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn pin_is_complete(
+        &self,
+        stream: [u8; 16],
+        blob_id: [u8; 16],
+    ) -> Result<Option<bool>, CoreError> {
+        let policy = *self.compaction_policy.lock();
+        let db = self.db.lock();
+        let read = self.pin_looks.lock().reach.get(&stream).cloned();
+        let reach = if let Some((_, reach)) = read.filter(|(id, _)| *id == blob_id) {
+            reach
+        } else {
+            // The one this vault wrote or applied itself.
+            let held = self.engine.stream_snapshot(&db, &stream)?;
+            match held.filter(|r| crate::snapshot_sync::blob_id_of(r) == blob_id) {
+                Some(record) => snapshot_reach(&record, &stream).unwrap_or_default(),
+                None => return Ok(None),
+            }
+        };
+        let held = self.engine.long_held(&db, &stream, &policy, true)?;
+        Ok(Some(reaches(&reach, &held)))
+    }
+
+    /// Remember how far `record`, which the relay pins for `stream` as
+    /// `blob_id`, says it reaches: nowhere, where this build cannot read it.
+    pub(crate) fn note_pin_reach(&self, stream: [u8; 16], blob_id: [u8; 16], record: &[u8]) {
+        let reach = snapshot_reach(record, &stream).unwrap_or_default();
+        self.pin_looks.lock().reach.insert(stream, (blob_id, reach));
     }
 
     /// Write `stream`'s record again, at everything this vault holds now, for

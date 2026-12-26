@@ -110,6 +110,8 @@ revoked device never holds it back.
 | `retention_ms` | 30 days | the relay's own retention window |
 | `known_device_window_ms` | 30 days | |
 | `snapshot_every_ms` | 1 day | how often the compactor rewrites a stream's snapshot |
+| `repair_after_ms` | 7 days | how long another device holds an op the pinned snapshot lacks before it replaces it (§Repairing a pin) |
+| `repair_every_ms` | 1 day | how often it looks, at most |
 
 `Core::set_compaction_policy` replaces it. The sync driver's anti-entropy tick
 runs compaction at most once a day; `Core::compact_op_log` runs it now.
@@ -328,7 +330,8 @@ through the blob routes, in chunks of at most 1 MiB, then pins it with
 `PUT /api/v1/snapshots/{stream_id}` ([`../06-server/api.md`](../06-server/api.md)
 §Stream snapshots). A replica publishes only a record it wrote, and only while
 it is the stream's compactor, so a device the election has moved past never
-pins its older record over its successor's. The driver publishes before a
+pins its older record over its successor's. The one exception is a repair
+(§Repairing a pin). The driver publishes before a
 session reports `Live`, after running compaction if it is due, and on every
 resync tick, after the compaction the tick already ran. On almost every session
 there is nothing to upload; on the one with a record to upload, `Live` waits
@@ -426,6 +429,8 @@ routine, place, shift or saved view are ops of this stream too, and compaction
 folds them into `doc_state`, whose only attestation is the refused writer's
 signature. They are not recovered from it, whoever made them. So replacing the
 record can drop the relay's only copy of such edits that this device lacks.
+Another device that has them puts them back (§Repairing a pin). Where none does,
+they are lost.
 
 A kept pin is fetched again only once something it may wait for has changed:
 the keys, certs, identities, revocations or waiting ops this vault holds, or
@@ -441,11 +446,42 @@ reads the pin once more after its upload, which leaves the time between that
 read and the pin: a record pinned in it, by a device racing this one over such
 a relay, is still replaced unread.
 
-Two things follow that are not repaired here. A record by a writer that stays
-revoked is refused whenever it says it was written, so ops only it covered are
-gone from the relay with it. And only the stream's compactor publishes: a pin
-that an older build's compactor put over a better one stays until that device
-catches up (#1538).
+A record by a writer that stays revoked is refused whenever it says it was
+written, so ops only it covered are gone from the relay with it, until a device
+that has them repairs the pin.
+
+**Repairing a pin.** The pinned record can lack ops the relay evicted and
+another device still holds. `core-v0.2.0` leaves it so when it is the compactor
+back from an absence, since it pins its own record without reading the one
+there. A device behind those ops then stays `Degraded`. So a device that is not
+the compactor puts right a pin that has lacked an op it holds for
+`repair_after_ms`
+([ADR-0084](../11-adr/0084-any-device-repairs-an-incomplete-snapshot-pin.md);
+`crates/sunrise-core/src/snapshot_sync.rs#repair_overdue`), where a day's record
+from the compactor should have covered it. It runs wherever a record is
+published:
+
+1. It compares what it has held for that long with what the compactor has
+   acknowledged (`peer_frontiers`, and the compactor's own record where that was
+   applied here). An op counts from when it arrived, or from when the relay had
+   it if this device wrote it. Digests do not count. Where the compactor has
+   acknowledged all of it, nothing is asked of the relay.
+2. Otherwise it reads the pin, at most once per `repair_every_ms` for each stream
+   and process, and compares the record's frontier. A record it wrote, applied or
+   has read before is not fetched. One that reaches everything ends it here.
+3. Otherwise it replaces the pin as above: it applies the record it can read, and
+   pins one that covers both. A record it may come to read stays, and is looked
+   at again when what it waits for has come.
+
+Two devices that repair one pin settle: the later one reads the other's record
+first, and once the pin reaches what both have held, neither publishes again.
+The compactor, or any other device behind, applies the repaired pin on its next
+re-subscribe. `core-v0.2.0` reads it when its next session starts.
+
+What it does not repair, and why, is in ADR-0084 §Limits. In short: it takes up
+to a week and a day; some device with the ops has to come online; and a
+`core-v0.2.0` compactor that writes its next daily record before it has caught
+up puts its incomplete one back, for the next repair to replace.
 
 **What the relay keeps.** One record per stream, the last one pinned: a new pin
 deletes the blob the old one named. Pins are not op retention's, so a record
@@ -537,6 +573,13 @@ the op log, so they reach back as far as the retention window and no further.
   pruning back; the documented fold of a late version naming a pruned parent;
   a rebuild after pruning; a joiner of a pruned replica's snapshot; and the
   group members a snapshot names present.
+- `crates/sunrise-core/src/sync_driver/tests/snapshot_recovery/repair.rs`: a
+  compactor left behind by its own pin catches up in its session once another
+  device has repaired it; what a healthy or idle account asks the relay for; an
+  absence is not taken for an overdue pin; an unreadable pin is kept; two
+  repairing devices settle; and a property that devices writing, reading each
+  other with gaps and pinning over each other unread, in any order, end with
+  every task everywhere.
 - `crates/sunrise-bench/benches/compaction.rs`: the op log at 10k and 100k
   tasks before and after a fold, the snapshot record that replaces it, and
   what both cost; and a report of the version rows an entity keeps against

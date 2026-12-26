@@ -161,6 +161,8 @@ pub struct Core {
     /// than on every tick. Memory only: after a restart the first publish
     /// asks the relay what it pins before uploading anything.
     published_snapshots: Mutex<std::collections::HashMap<[u8; 16], [u8; 16]>>,
+    /// The pins this process looked at, for the repair of ADR-0084.
+    pin_looks: Mutex<snapshot::PinLooks>,
     /// The manifest digest of the key bundle this process last saw the relay
     /// hold at least as much as (ADR-0069). Memory only, as
     /// `published_snapshots` is.
@@ -424,6 +426,7 @@ impl Core {
             compaction_policy: Mutex::new(crate::engine::CompactionPolicy::default()),
             last_compaction_ms: Mutex::new(None),
             published_snapshots: Mutex::new(std::collections::HashMap::new()),
+            pin_looks: Mutex::default(),
             published_key_bundle: Mutex::new(None),
             published_identity_chain: Mutex::new(None),
             restored_from_code,

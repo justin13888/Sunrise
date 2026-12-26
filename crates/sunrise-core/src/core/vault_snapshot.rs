@@ -215,6 +215,7 @@ impl Core {
             compaction_policy: parking_lot::Mutex::new(crate::engine::CompactionPolicy::default()),
             last_compaction_ms: parking_lot::Mutex::new(None),
             published_snapshots: parking_lot::Mutex::new(std::collections::HashMap::new()),
+            pin_looks: parking_lot::Mutex::default(),
             published_key_bundle: parking_lot::Mutex::new(None),
             published_identity_chain: parking_lot::Mutex::new(None),
             restored_from_code: false,

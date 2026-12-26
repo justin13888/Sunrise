@@ -49,9 +49,12 @@
 //! frontier it published there ([`record_peer_frontier`]); this replica's own
 //! is its sync cursor. The known device with the least id is the stream's
 //! compactor, and only the compactor writes a snapshot of the stream.
+//! The one exception is a pinned record that has lacked what another device
+//! holds for longer than [`CompactionPolicy::repair_after_ms`]
+//! ([`Engine::pin_may_lack_ops`], ADR-0084).
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use sunrise_cbor::hlc::Hlc;
 use sunrise_crypto::decode_envelope;
 use sunrise_id::registry::Merge;
@@ -59,6 +62,7 @@ use sunrise_id::registry::Merge;
 use super::chain::{fold_chain, held_op_hash, root_at};
 use super::ids::i64_of;
 use super::merge::{prune_versions, Passage};
+use super::snapshot::snapshot_reach;
 use super::{Engine, EngineError};
 use crate::bytes::hex_short;
 use sunrise_storage::Db;
@@ -262,6 +266,12 @@ pub struct CompactionPolicy {
     /// The compactor rewrites a stream's snapshot at most this often. Default:
     /// one day.
     pub snapshot_every_ms: u64,
+    /// A device that is not the compactor replaces the relay's pinned snapshot
+    /// of a stream once it has held an op that record lacks for this long
+    /// (ADR-0084). Default: 7 days.
+    pub repair_after_ms: u64,
+    /// How often such a device looks for one, at most. Default: one day.
+    pub repair_every_ms: u64,
 }
 
 /// One day, in milliseconds.
@@ -273,6 +283,8 @@ impl Default for CompactionPolicy {
             retention_ms: 30 * DAY_MS,
             known_device_window_ms: 30 * DAY_MS,
             snapshot_every_ms: DAY_MS,
+            repair_after_ms: 7 * DAY_MS,
+            repair_every_ms: DAY_MS,
         }
     }
 }
@@ -289,6 +301,25 @@ pub struct CompactionReport {
     /// Version rows pruned because every device that can still write has
     /// passed them (ADR-0065 D25).
     pub versions_pruned: u64,
+}
+
+/// How far something reaches in one stream: by device, the last seq of its
+/// prefix.
+pub(crate) type Reach = BTreeMap<[u8; 16], u64>;
+
+/// Whether `far` reaches everything `near` does.
+pub(crate) fn reaches(far: &Reach, near: &Reach) -> bool {
+    near.iter()
+        .all(|(device, seq)| far.get(device).is_some_and(|f| f >= seq))
+}
+
+/// One `(device_id, seq)` row of a [`Reach`].
+fn reach_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<([u8; 16], u64)>> {
+    let device: Vec<u8> = r.get(0)?;
+    let seq = u64_of(r.get(1)?);
+    Ok(<[u8; 16]>::try_from(device.as_slice())
+        .ok()
+        .map(|device| (device, seq)))
 }
 
 /// When `device` was last heard from: the newest stamp among its tips, its
@@ -398,14 +429,7 @@ impl Engine {
         policy: &CompactionPolicy,
     ) -> Result<CompactionReport, EngineError> {
         let now_ms = self.clock.now_ms();
-        let streams: Vec<[u8; 16]> = {
-            let mut stmt = db
-                .conn()
-                .prepare("SELECT DISTINCT stream_id FROM sync_cursors ORDER BY stream_id")?;
-            let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
-            rows.filter_map(|r| r.ok().and_then(|v| <[u8; 16]>::try_from(v.as_slice()).ok()))
-                .collect()
-        };
+        let streams = Self::held_streams(db)?;
         let mut report = CompactionReport::default();
         let mut compacts = Vec::new();
         for stream_id in streams {
@@ -559,6 +583,107 @@ impl Engine {
                 .first()
                 == Some(&me))
         })?)
+    }
+
+    /// Every stream this replica holds an op of.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn held_streams(db: &Db) -> Result<Vec<[u8; 16]>, EngineError> {
+        let mut stmt = db
+            .conn()
+            .prepare("SELECT DISTINCT stream_id FROM sync_cursors ORDER BY stream_id")?;
+        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+        Ok(rows
+            .filter_map(|r| r.ok().and_then(|v| <[u8; 16]>::try_from(v.as_slice()).ok()))
+            .collect())
+    }
+
+    /// How far, by device, this replica has held each prefix of `stream_id`
+    /// for `policy.repair_after_ms`. An op counts from when it arrived here,
+    /// and one of this replica's own from when the relay had it, so that what
+    /// was just synced after an absence is not old. A floor, whose op is gone,
+    /// counts from its stamp. Without `digests`, a stream digest reaches
+    /// nowhere by itself.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn long_held(
+        &self,
+        db: &Db,
+        stream_id: &[u8; 16],
+        policy: &CompactionPolicy,
+        digests: bool,
+    ) -> Result<Reach, EngineError> {
+        let before = i64_of(self.clock.now_ms().saturating_sub(policy.repair_after_ms));
+        let mut stmt = db.conn().prepare(
+            "SELECT device_id, MAX(seq) FROM (
+                SELECT o.device_id, o.seq FROM ops o
+                  JOIN sync_cursors c
+                    ON c.stream_id = o.stream_id AND c.device_id = o.device_id
+                 WHERE o.stream_id = ?1 AND o.seq <= c.last_applied_seq
+                   AND o.received_at <= ?2
+                   AND (?3 OR o.inner_kind <> ?4)
+                   AND NOT EXISTS (SELECT 1 FROM outbox b WHERE b.op_id = o.op_id
+                                    AND (b.acked_at_ms IS NULL OR b.acked_at_ms > ?2))
+                UNION ALL
+                SELECT device_id, seq FROM compaction_floor
+                 WHERE stream_id = ?1 AND hlc_ms <= ?2
+             ) GROUP BY device_id",
+        )?;
+        let rows = stmt.query_map(
+            params![&stream_id[..], before, digests, DIGEST_KIND],
+            reach_row,
+        )?;
+        Ok(rows
+            .filter_map(Result::transpose)
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Whether the record the relay pins for `stream_id` may have lacked an op
+    /// of this replica's for `policy.repair_after_ms`, by what this vault holds
+    /// alone (ADR-0084 §2): another device is the stream's compactor, and has
+    /// acknowledged less than this replica has held for that long. Digests are
+    /// left out, since no device acknowledges one until there is an edit to
+    /// acknowledge with it.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn pin_may_lack_ops(
+        &self,
+        db: &mut Db,
+        stream_id: &[u8; 16],
+        policy: &CompactionPolicy,
+    ) -> Result<bool, EngineError> {
+        let now_ms = self.clock.now_ms();
+        let known = db.with_tx(|tx| {
+            self.known_devices(tx, stream_id, now_ms, policy.known_device_window_ms)
+        })?;
+        let Some(compactor) = known.first().filter(|d| **d != self.keychain.device_id()) else {
+            return Ok(false);
+        };
+        let mut acked: Reach = {
+            let mut stmt = db.conn().prepare(
+                "SELECT device_id, seq FROM peer_frontiers
+                 WHERE stream_id = ?1 AND peer_device_id = ?2",
+            )?;
+            let rows = stmt.query_map(params![&stream_id[..], &compactor[..]], reach_row)?;
+            rows.filter_map(Result::transpose)
+                .collect::<Result<_, _>>()?
+        };
+        // A record of the compactor's that was applied here says it too.
+        if let Some(record) = Self::snapshot_by(db, stream_id, compactor)? {
+            for (device, seq) in snapshot_reach(&record, stream_id).unwrap_or_default() {
+                let known = acked.entry(device).or_default();
+                *known = seq.max(*known);
+            }
+        }
+        // It holds what it wrote itself.
+        acked.insert(*compactor, u64::MAX);
+        Ok(!reaches(
+            &acked,
+            &self.long_held(db, stream_id, policy, false)?,
+        ))
     }
 
     /// Whether this replica's stored snapshot of `stream_id` is missing or

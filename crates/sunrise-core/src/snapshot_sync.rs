@@ -10,6 +10,10 @@
 //!   stream's latest. A record is a blob and not a frame because it outgrows
 //!   the 4 MiB frame cap past a few thousand tasks. A pinned record that states
 //!   more than its own is applied first ([`replace_pin`]).
+//! - **Repair.** A device that is not the compactor does the same for a pin
+//!   that has lacked ops it holds for days ([`repair_overdue`], ADR-0084).
+//!   [`repair_pin`] is that repair for one stream, for a caller with evidence
+//!   of its own.
 //! - **Recover.** A device the relay answers with `SYNC_CURSOR_GAP` — one
 //!   offline past the relay's op retention, or a new device joining an old
 //!   account, whose empty cursors are below everything retained — fetches the
@@ -64,8 +68,9 @@ pub(crate) fn blob_id_of(record: &[u8]) -> [u8; 16] {
 }
 
 /// Publish every snapshot record this replica should (see
-/// [`Core::snapshots_to_publish`]). Returns whether reading a pinned record
-/// taught this vault anything: its cursors moved, so the session has to
+/// [`Core::snapshots_to_publish`]), then repair the pins of other compactors
+/// that are overdue ([`repair_overdue`]). Returns whether reading a pinned
+/// record taught this vault anything: its cursors moved, so the session has to
 /// re-subscribe.
 ///
 /// `meta` is how much of the vault-meta stream this session has read. Failures
@@ -86,20 +91,124 @@ pub(crate) async fn publish<T: Transport + ?Sized>(
         let stream = own.stream;
         let outcome = replace_pin(core, transport, own, meta, withheld, &mut learned).await;
         match outcome {
-            Ok(()) => {}
-            Err(TransportError::Unsupported) => break,
-            Err(e) => tracing::warn!(
-                ev = "sync.snapshot.publish_failed",
-                err_code = "SYNC_NETWORK_UNAVAILABLE",
-                err_kind = "transient",
-                retryable = true,
-                stream_h = hex_short(&stream),
-                cause = %e,
-                "a snapshot record did not reach the relay; the next tick tries again"
-            ),
+            Ok(_) => {}
+            Err(TransportError::Unsupported) => return learned,
+            Err(e) => note_failed(&stream, &e),
         }
     }
+    repair_overdue(core, transport, withheld, meta, &mut learned).await;
     learned
+}
+
+/// Say that a record did not reach the relay.
+fn note_failed(stream: &[u8; 16], e: &TransportError) {
+    tracing::warn!(
+        ev = "sync.snapshot.publish_failed",
+        err_code = "SYNC_NETWORK_UNAVAILABLE",
+        err_kind = "transient",
+        retryable = true,
+        stream_h = hex_short(stream),
+        cause = %e,
+        "a snapshot record did not reach the relay; the next tick tries again"
+    );
+}
+
+/// Repair each pin another device should have kept complete, and that has
+/// lacked ops this vault holds for
+/// [`crate::engine::CompactionPolicy::repair_after_ms`] (ADR-0084).
+///
+/// What the compactor has acknowledged is compared first, so a stream it is
+/// up to date on costs no request, and one it is behind on costs one a day
+/// ([`Core::pins_to_look_at`]). The pinned record is fetched only where this
+/// process has not compared it yet.
+async fn repair_overdue<T: Transport + ?Sized>(
+    core: &Core,
+    transport: &mut T,
+    withheld: &mut Withheld,
+    meta: MetaRead,
+    learned: &mut bool,
+) {
+    let Ok(streams) = core.pins_to_look_at(meta, withheld) else {
+        return;
+    };
+    for stream in streams {
+        let settled = match is_complete(core, transport, stream).await {
+            Ok(true) => {
+                withheld.remove(&stream);
+                Ok(true)
+            }
+            Ok(false) => repair_pin(core, transport, stream, meta, withheld, learned)
+                .await
+                .map(|end| end != PinEnd::Later),
+            Err(e) => Err(e),
+        };
+        match settled {
+            Ok(true) => core.note_pin_looked_at(stream),
+            Ok(false) => {}
+            Err(TransportError::Unsupported) => return,
+            Err(e) => note_failed(&stream, &e),
+        }
+    }
+}
+
+/// Whether the relay pins a record of `stream` that reaches all this vault has
+/// held for long ([`Core::pin_is_complete`]).
+async fn is_complete<T: Transport + ?Sized>(
+    core: &Core,
+    transport: &mut T,
+    stream: [u8; 16],
+) -> Result<bool, TransportError> {
+    let Some(pin) = transport.snapshot_latest(&stream).await? else {
+        return Ok(false);
+    };
+    if let Some(complete) = core.pin_is_complete(stream, pin.blob_id).map_err(local)? {
+        return Ok(complete);
+    }
+    match transport.blob_fetch(&pin.blob_id).await? {
+        Some(record) if blob_id_of(&record) == pin.blob_id => {
+            core.note_pin_reach(stream, pin.blob_id, &record);
+            let complete = core.pin_is_complete(stream, pin.blob_id).map_err(local)?;
+            Ok(complete.unwrap_or_default())
+        }
+        // Gone, damaged, or not what the pin names: [`weigh`] reads it again.
+        _ => Ok(false),
+    }
+}
+
+/// Make the relay's pin of `stream` cover everything this vault holds, whoever
+/// the stream's compactor is and however fresh the pin: the pinned record is
+/// read, and one that covers both replaces it ([`replace_pin`]). Where that
+/// record can only be read later it stays, and `withheld` says so.
+///
+/// This asks no question about whether the pin needs it. A caller comes with
+/// the evidence: [`repair_overdue`] from what the compactor has acknowledged.
+pub(crate) async fn repair_pin<T: Transport + ?Sized>(
+    core: &Core,
+    transport: &mut T,
+    stream: [u8; 16],
+    meta: MetaRead,
+    withheld: &mut Withheld,
+    learned: &mut bool,
+) -> Result<PinEnd, TransportError> {
+    let Some(own) = core.rewrite_snapshot(stream).map_err(local)? else {
+        return Ok(PinEnd::Kept);
+    };
+    if core.covers_unsent(&own).map_err(local)? {
+        return Ok(PinEnd::Later);
+    }
+    replace_pin(core, transport, own, meta, withheld, learned).await
+}
+
+/// How an attempt to replace a pin ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinEnd {
+    /// The relay pins this device's record, which covers the one before it.
+    Pinned,
+    /// The pin stays until something this vault waits for has come.
+    Kept,
+    /// Not yet: the relay lacks an op the record covers, or pins kept changing.
+    /// The next tick goes on.
+    Later,
 }
 
 /// A record a session kept back, because the relay pins one it could not read.
@@ -143,6 +252,15 @@ impl Doubt {
     }
 }
 
+impl Held {
+    /// Whether what this vault holds, `now`, may give the pin another end than
+    /// it had: something it may wait for has come, or a second look at a
+    /// refusal is allowed.
+    pub(crate) fn is_due(&self, now: PinReadiness) -> bool {
+        now.has_moved_since(self.readiness) || self.doubt.is_some_and(|d| d.settled(now.meta))
+    }
+}
+
 /// The records a session kept back, by stream.
 pub(crate) type Withheld = HashMap<[u8; 16], Held>;
 
@@ -169,7 +287,8 @@ const PIN_ROUNDS: u32 = 3;
 /// - one that may be read later stays, and is read again once something it may
 ///   wait for has changed ([`PinReadiness`]).
 ///
-/// It does not ask who the stream's compactor is.
+/// It does not ask who the stream's compactor is: [`repair_pin`] comes here for
+/// a device that is not.
 async fn replace_pin<T: Transport + ?Sized>(
     core: &Core,
     transport: &mut T,
@@ -177,7 +296,7 @@ async fn replace_pin<T: Transport + ?Sized>(
     meta: MetaRead,
     withheld: &mut Withheld,
     learned: &mut bool,
-) -> Result<(), TransportError> {
+) -> Result<PinEnd, TransportError> {
     let stream = own.stream;
     // The pin `own` was written again to cover.
     let mut covered = None;
@@ -185,7 +304,7 @@ async fn replace_pin<T: Transport + ?Sized>(
         let pin = transport.snapshot_latest(&stream).await?.map(|p| p.blob_id);
         if pin == Some(own.blob_id) {
             core.note_snapshot_published(stream, own.blob_id);
-            return Ok(());
+            return Ok(PinEnd::Pinned);
         }
         if let Some(pinned) = pin.filter(|p| covered != Some(*p)) {
             let readiness = core.pin_readiness(meta).map_err(local)?;
@@ -195,7 +314,7 @@ async fn replace_pin<T: Transport + ?Sized>(
                     && h.readiness == readiness
                     && !h.doubt.is_some_and(|d| d.settled(readiness.meta))
             }) {
-                return Ok(());
+                return Ok(PinEnd::Kept);
             }
             let doubted_before = before.is_some_and(|h| h.doubt.is_some());
             match weigh(core, transport, &own, &pinned).await? {
@@ -219,12 +338,12 @@ async fn replace_pin<T: Transport + ?Sized>(
                             *learned |= read == PinRead::Applied;
                             let Some(both) = core.rewrite_snapshot(stream).map_err(local)? else {
                                 hold("gap", None);
-                                return Ok(());
+                                return Ok(PinEnd::Kept);
                             };
                             // This vault's own unsent op is in it: the tick
                             // after the relay has that op publishes it.
                             if core.covers_unsent(&both).map_err(local)? {
-                                return Ok(());
+                                return Ok(PinEnd::Later);
                             }
                             own = both;
                             covered = Some(pinned);
@@ -235,13 +354,13 @@ async fn replace_pin<T: Transport + ?Sized>(
                             let doubt = Doubt { read };
                             if !(doubted_before && doubt.settled(readiness.meta)) {
                                 hold(kind.reason(), Some(doubt));
-                                return Ok(());
+                                return Ok(PinEnd::Kept);
                             }
                             note_refused(&stream, &pinned, kind);
                         }
                         PinRead::NotYet(reason) => {
                             hold(reason, None);
-                            return Ok(());
+                            return Ok(PinEnd::Kept);
                         }
                     }
                 }
@@ -267,13 +386,13 @@ async fn replace_pin<T: Transport + ?Sized>(
                     n_bytes = own.record.len() as u64,
                     "this stream's snapshot record is pinned on the relay for devices that need it"
                 );
-                return Ok(());
+                return Ok(PinEnd::Pinned);
             }
             // Another device pinned first: its record is weighed like any other.
             SnapshotPinned::Superseded => {}
         }
     }
-    Ok(())
+    Ok(PinEnd::Later)
 }
 
 /// What a pinned record means for the one that would replace it.

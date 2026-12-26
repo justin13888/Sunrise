@@ -570,6 +570,7 @@ async fn a_gap_on_a_shared_stream_is_caught_up_from_the_owners_snapshot() {
         retention_ms: 0,
         known_device_window_ms: 1,
         snapshot_every_ms: 0,
+        ..crate::engine::CompactionPolicy::default()
     });
     owner.compact_op_log().unwrap();
     let record = owner.stream_snapshot(s).unwrap().expect("a record");
@@ -606,6 +607,7 @@ fn owner_record(owner: &Core, s: [u8; 16]) -> Vec<u8> {
         retention_ms: 0,
         known_device_window_ms: 1,
         snapshot_every_ms: 0,
+        ..crate::engine::CompactionPolicy::default()
     });
     owner.compact_op_log().unwrap();
     owner.stream_snapshot(s).unwrap().expect("a record")

@@ -20,6 +20,7 @@ async fn own_inbox_record(core: &Core) -> Vec<u8> {
         retention_ms: 0,
         known_device_window_ms: 1,
         snapshot_every_ms: 0,
+        ..crate::engine::CompactionPolicy::default()
     });
     core.compact_op_log().unwrap();
     core.stream_snapshot(sunrise_domain::INBOX_STREAM_BYTES)
@@ -450,6 +451,9 @@ struct EvictingRelay {
     uploads: Vec<Vec<u8>>,
     connects: u32,
     fetches: u32,
+    /// How often a pin was read, and how many of `uploads` a test has counted.
+    asks: u32,
+    counted: usize,
 }
 
 impl EvictingRelay {
@@ -539,7 +543,8 @@ impl Transport for EvictingTransport {
         &mut self,
         stream_id: &[u8; 16],
     ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
-        let relay = self.0.lock();
+        let mut relay = self.0.lock();
+        relay.asks += 1;
         let record = relay.pinned.as_ref().filter(|_| relay.pins(stream_id));
         Ok(record.map(|r| sunrise_sync::SnapshotPin {
             blob_id: crate::snapshot_sync::blob_id_of(r),

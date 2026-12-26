@@ -7,6 +7,9 @@ reaches a device that needs one) and its first revisit trigger.
 **Depends on** ADR-0059 §4 (the record) and §5 (the compactor), and on the blob
 store's two-phase commit ([`../06-server/api.md`](../06-server/api.md) §Blobs).
 **Built by** [#462](https://github.com/justin13888/Sunrise/issues/462).
+**Amended by** [ADR-0084](./0084-any-device-repairs-an-incomplete-snapshot-pin.md):
+a device other than the compactor publishes where the pinned record has lacked
+what it holds for a week (§2).
 
 ## Context
 

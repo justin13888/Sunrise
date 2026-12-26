@@ -69,7 +69,7 @@ use sunrise_crypto::{
 use sunrise_storage::{Db, DbError};
 
 use super::chain::{fold_chain, frontier, held_op_hash, root_at, settle_below_floor};
-use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Floor};
+use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Floor, Reach};
 use super::groups::event_of;
 use super::merge::{dump_stream_state, join_stream_state, refuse_newer_doc_state, to_sql};
 use super::oplog::upsert_sync_cursor;
@@ -619,6 +619,26 @@ impl Engine {
             .query_row(
                 "SELECT record FROM stream_snapshots WHERE stream_id = ?1",
                 params![&stream_id[..]],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The latest snapshot record of `stream_id` held here, where `device`
+    /// wrote it.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(super) fn snapshot_by(
+        db: &Db,
+        stream_id: &[u8; 16],
+        device: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, EngineError> {
+        Ok(db
+            .conn()
+            .query_row(
+                "SELECT record FROM stream_snapshots WHERE stream_id = ?1 AND generated_by = ?2",
+                params![&stream_id[..], &device[..]],
                 |r| r.get(0),
             )
             .optional()?)
@@ -1187,6 +1207,20 @@ pub(crate) fn covers(own: &[u8], pinned: &[u8]) -> bool {
                 .iter()
                 .any(|o| o.device == p.device && o.floor.seq >= p.floor.seq)
         })
+}
+
+/// How far `record` says it reaches, or `None` where it is no record of
+/// `stream_id` this build can read. As in [`covers`], nothing vouches for it.
+pub(crate) fn snapshot_reach(record: &[u8], stream_id: &[u8; 16]) -> Option<Reach> {
+    let rec = parse(record)
+        .ok()
+        .filter(|rec| rec.stream_id == *stream_id)?;
+    Some(
+        rec.entries
+            .iter()
+            .map(|e| (e.device, e.floor.seq))
+            .collect(),
+    )
 }
 
 /// Whether the log `conn` reads holds the op at `env`'s position, applied or

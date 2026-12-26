@@ -40,3 +40,490 @@ async fn a_pin_that_an_unread_vault_meta_op_keeps_is_warned_about() {
         assert_eq!(kept, [said], "once, {meta:?}");
     }
 }
+
+const HOUR: u64 = 3_600_000;
+const DAY: u64 = 24 * HOUR;
+const INBOX: [u8; 16] = sunrise_domain::INBOX_STREAM_BYTES;
+
+/// Devices of one account on one clock, the least id first, which is the
+/// compactor of every stream while the others know it. Each has every other's
+/// cert, has acknowledged it, and has none of the others' tasks.
+struct Account {
+    devices: Vec<Arc<Core>>,
+    clock: Arc<SetClock>,
+    _dirs: Vec<tempfile::TempDir>,
+}
+
+impl Account {
+    async fn of(n: u8) -> Self {
+        let dirs: Vec<_> = (0..n).map(|_| tempfile::tempdir().unwrap()).collect();
+        let clock = Arc::new(SetClock(T0.into()));
+        let cfg = |dir: &tempfile::TempDir| {
+            let mut cfg = cfg_on(dir.path(), clock.clone());
+            let every = Duration::from_millis(100);
+            cfg.sync = Some(SyncConfig::new("ws://unused/sync").with_resync_interval(every));
+            cfg
+        };
+        let root = VaultRootKey::from_bytes(ROOT);
+        let founder = Core::open(cfg(&dirs[0]), Unlock::DevicePaired { root, paired: None });
+        let mut devices = vec![Arc::new(founder.await.unwrap())];
+        for (i, dir) in (1..n).zip(&dirs[1..]) {
+            let paired = behind_as(2 * i + 1, &devices[0], cfg(dir)).await;
+            devices.push(Arc::new(paired));
+        }
+        // The certs, the keys each sends a device whose cert it read, and then a
+        // digest from each that acknowledges both.
+        for digests in [false, false, true] {
+            for from in &devices {
+                if digests {
+                    from.sync_publish_due_digests();
+                }
+                for to in &devices {
+                    if !Arc::ptr_eq(from, to) {
+                        read_meta(from, to).await;
+                    }
+                }
+            }
+        }
+        for core in &devices {
+            acknowledged(core);
+        }
+        devices.sort_by_key(|core| core.device_id());
+        Self {
+            devices,
+            clock,
+            _dirs: dirs,
+        }
+    }
+
+    fn pass(&self, ms: u64) {
+        self.clock.set(self.clock.now_ms() + ms);
+    }
+}
+
+/// `core` writes a task, which reaches the relay. Returns its ops of the Inbox.
+async fn write(core: &Core, title: &str) -> Vec<Vec<u8>> {
+    let draft = TaskDraft {
+        title: title.into(),
+        ..Default::default()
+    };
+    core.submit(Command::CreateTask(draft)).await.unwrap();
+    let ops = unsent(core, INBOX);
+    acknowledged(core);
+    ops
+}
+
+async fn read(core: &Core, ops: &[Vec<u8>]) {
+    for op in ops {
+        core.apply_remote_all(op).await.unwrap();
+    }
+}
+
+/// `core` publishes the digests it owes, which `to` reads.
+async fn digest(core: &Core, to: &Core) {
+    core.sync_publish_due_digests();
+    let ops = unsent(core, INBOX);
+    acknowledged(core);
+    read(to, &ops).await;
+}
+
+/// `core`'s record of `stream` as it stands, as `core-v0.2.0` writes the one it
+/// pins without reading the one there.
+fn record_of(core: &Core, stream: [u8; 16]) -> Vec<u8> {
+    core.rewrite_snapshot(stream).unwrap().unwrap().record
+}
+
+type Relay = Arc<parking_lot::Mutex<EvictingRelay>>;
+
+fn relay_pinning(pinned: Option<Vec<u8>>) -> Relay {
+    Arc::new(parking_lot::Mutex::new(EvictingRelay {
+        pinned,
+        ..EvictingRelay::default()
+    }))
+}
+
+/// `core`, publishing to `relay` as a process that has asked it nothing yet.
+fn publisher<'a>(core: &'a Core, relay: &Relay) -> Publisher<'a> {
+    Publisher {
+        core,
+        relay: Arc::clone(relay),
+        withheld: crate::snapshot_sync::Withheld::new(),
+    }
+}
+
+impl Publisher<'_> {
+    /// What the relay was asked for since the last call: pins read, records
+    /// fetched and records uploaded.
+    fn asked(&self) -> (u32, u32, usize) {
+        let mut relay = self.relay.lock();
+        let uploads = relay.uploads.len() - relay.counted;
+        relay.counted = relay.uploads.len();
+        let (asks, fetches) = (relay.asks, relay.fetches);
+        (relay.asks, relay.fetches) = (0, 0);
+        (asks, fetches, uploads)
+    }
+}
+
+/// #1538: the compactor's own record is the stream's pin and lacks ops the relay
+/// evicted, as `core-v0.2.0` leaves it. Another device holds them. It puts them
+/// back once it has held them for a week, and the compactor, whose session says
+/// it is behind, catches up in that session.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_holds_what_the_compactors_pin_lacks_puts_it_back() {
+    let account = Account::of(2).await;
+    let (compactor, holder) = (&account.devices[0], &account.devices[1]);
+    write(holder, "Evicted").await;
+    let evicted = write(holder, "Evicted too").await;
+    let evicted = sunrise_crypto::decode_envelope(evicted.last().unwrap()).unwrap();
+    write(compactor, "Its own").await;
+    let incomplete = record_of(compactor, INBOX);
+    let relay = relay_pinning(Some(incomplete.clone()));
+    relay.lock().evicted = Some((holder.device_id(), evicted.seq));
+    connect(compactor, &relay);
+    wait_state(compactor, SyncState::Degraded).await;
+
+    let mut holder = publisher(holder, &relay);
+    account.pass(6 * DAY);
+    holder.asked();
+    assert!(!holder.tick(MetaRead::Whole).await, "not overdue yet");
+    assert_eq!(inbox_len(compactor).await, 1);
+    let theirs = holder.pinned().unwrap();
+
+    account.pass(2 * DAY);
+    assert!(
+        holder.tick(MetaRead::Whole).await,
+        "it read the compactor's"
+    );
+    let repaired = holder.pinned();
+    assert_covers(
+        repaired.as_ref(),
+        &[&incomplete, &theirs, &record_of(holder.core, INBOX)],
+    );
+    wait_state(compactor, SyncState::Live).await;
+    assert_eq!(inbox_len(compactor).await, 3);
+    assert_eq!(inbox_len(holder.core).await, 3);
+    assert_eq!(relay.lock().connects, 1, "in the one session");
+    compactor.shutdown().await;
+}
+
+/// #1538: two devices in touch ask the relay for nothing and upload nothing,
+/// however long they are idle. With the compactor away, the other asks once a
+/// day, and uploads once what it wrote has been missing for a week.
+#[tokio::test]
+async fn a_pin_that_is_not_overdue_costs_nothing() {
+    let account = Account::of(2).await;
+    let (compactor, other) = (&account.devices[0], &account.devices[1]);
+    read(compactor, &write(other, "In touch").await).await;
+    read(other, &write(compactor, "In touch too").await).await;
+    digest(other, compactor).await;
+    digest(compactor, other).await;
+    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
+    let mut it = publisher(other, &relay);
+    for day in 0..12 {
+        assert!(!it.tick(MetaRead::Whole).await);
+        assert_eq!(it.asked(), (0, 0, 0), "day {day}");
+        account.pass(DAY);
+    }
+
+    // Written now, and the compactor says nothing more. Its record of today is
+    // the pin.
+    write(other, "While it is away").await;
+    let quiet = |it: &mut Publisher<'_>| assert_eq!(it.asked(), (0, 0, 0));
+    for _ in 0..6 {
+        account.pass(DAY);
+        it.tick(MetaRead::Whole).await;
+        quiet(&mut it);
+    }
+    account.pass(DAY);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(it.asked().2, 1, "it is overdue");
+    let repaired = it.pinned();
+    for _ in 0..3 {
+        it.tick(MetaRead::Whole).await;
+        quiet(&mut it);
+        account.pass(DAY);
+        it.tick(MetaRead::Whole).await;
+        assert_eq!(it.asked(), (1, 0, 0), "a day later, the pin alone");
+    }
+    assert_eq!(it.pinned(), repaired);
+}
+
+/// #1538: an op counts from when it reached this device or the relay, so one
+/// back from an absence does not take what was just synced for overdue.
+#[tokio::test]
+async fn what_was_just_synced_after_an_absence_is_not_overdue() {
+    let account = Account::of(3).await;
+    let [compactor, away, author] = &account.devices[..] else {
+        unreachable!()
+    };
+    let relay = relay_pinning(Some(own_inbox_record(compactor).await));
+    let theirs = write(author, "Written while it was away").await;
+    let draft = TaskDraft {
+        title: "Written offline".into(),
+        ..Default::default()
+    };
+    away.submit(Command::CreateTask(draft)).await.unwrap();
+    account.pass(14 * DAY);
+    read(away, &theirs).await;
+    acknowledged(away);
+    let mut it = publisher(away, &relay);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(it.asked(), (0, 0, 0));
+    account.pass(8 * DAY);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(it.asked().2, 1);
+}
+
+/// #1538: a pin this device may come to read is kept, whatever it lacks. It is
+/// looked at once a day, and at once when what it waits for has come.
+#[tokio::test]
+async fn an_overdue_pin_that_may_be_read_later_is_kept() {
+    let account = Account::of(2).await;
+    let (compactor, holder) = (&account.devices[0], &account.devices[1]);
+    write(holder, "Lacking").await;
+    rotate_inbox_key(compactor).await;
+    write(compactor, "Under a new key").await;
+    let sealed = record_of(compactor, INBOX);
+    let (_, newer) = newer_records(compactor, &sealed).swap_remove(0);
+    let relay = relay_pinning(Some(newer.clone()));
+    let mut it = publisher(holder, &relay);
+    account.pass(8 * DAY);
+    for (what, pinned) in [("a newer build's", newer), ("no key", sealed.clone())] {
+        relay.lock().pinned = Some(pinned.clone());
+        account.pass(DAY);
+        for _ in 0..3 {
+            assert!(!it.tick(MetaRead::Whole).await, "{what}");
+            assert_eq!(it.pinned().as_ref(), Some(&pinned), "{what}");
+        }
+        let (asks, _, uploads) = it.asked();
+        assert_eq!((asks, uploads), (2, 0), "one look, {what}");
+    }
+    let envelopes = compactor.own_ops("key.envelope");
+    read(holder, &envelopes).await;
+    assert!(it.tick(MetaRead::Whole).await, "the same day");
+    assert_covers(it.pinned().as_ref(), &[&sealed, &record_of(holder, INBOX)]);
+}
+
+/// #1538: two devices hold different ops the pin lacks. Each adds its own, and
+/// then neither publishes again.
+#[tokio::test]
+async fn two_devices_that_repair_one_pin_settle() {
+    let account = Account::of(3).await;
+    let [compactor, one, two] = &account.devices[..] else {
+        unreachable!()
+    };
+    write(compactor, "Zero").await;
+    write(one, "One").await;
+    write(two, "Two").await;
+    let records = [compactor, one, two].map(|core| record_of(core, INBOX));
+    let relay = relay_pinning(Some(records[0].clone()));
+    // The second pins while the first is uploading.
+    account.pass(8 * DAY);
+    relay.lock().raced[0] = Some(records[2].clone());
+    let (mut one, mut two) = (publisher(one, &relay), publisher(two, &relay));
+    for _ in 0..2 {
+        one.tick(MetaRead::Whole).await;
+        two.tick(MetaRead::Whole).await;
+    }
+    let settled = one.pinned();
+    assert_covers(settled.as_ref(), &[&records[1], &records[2]]);
+    one.asked();
+    for _ in 0..5 {
+        account.pass(DAY);
+        for it in [&mut one, &mut two] {
+            it.tick(MetaRead::Whole).await;
+            assert_eq!(it.asked().2, 0);
+        }
+    }
+    assert_eq!(one.pinned(), settled);
+}
+
+/// #1557: the compactor replaces the vault-meta pin of a writer that stays
+/// revoked, and the edits folded into it go with it. Another device that has
+/// them puts them back.
+#[tokio::test]
+async fn edits_folded_into_a_replaced_refused_pin_come_back_from_a_device_that_has_them() {
+    let account = Account::of(3).await;
+    let [compactor, writer, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    make_stream(writer).await;
+    let edit = unsent(writer, META_STREAM);
+    read(holder, &edit).await;
+    acknowledged(writer);
+    revoke(compactor, writer).await;
+    read_meta(compactor, holder).await;
+    acknowledged(holder);
+    account.pass(HOUR);
+    own_inbox_record(writer).await;
+    let theirs = writer.stream_snapshot(META_STREAM).unwrap().unwrap();
+    own_inbox_record(compactor).await;
+    acknowledged(compactor);
+    let relay = relay_pinning(Some(theirs.clone()));
+    relay.lock().pins = Some(META_STREAM);
+    let mut first = publisher(compactor, &relay);
+    first.tick(MetaRead::Gapped).await;
+    first.tick(MetaRead::Gapped).await;
+    let replaced = first.pinned().unwrap();
+    assert!(!crate::engine::covers(&replaced, &theirs), "it is replaced");
+    let named = |core: &Arc<Core>| {
+        let core = Arc::clone(core);
+        async move {
+            match core.query(Query::StreamList).await.unwrap() {
+                QueryResult::Streams(s) => s.iter().any(|s| s.name == "Later"),
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    assert!(!named(compactor).await, "it was never told of the edit");
+
+    account.pass(8 * DAY);
+    publisher(holder, &relay).tick(MetaRead::Whole).await;
+    assert_covers(relay.lock().pinned.as_ref(), &[&theirs, &replaced]);
+    let mut transport = EvictingTransport(Arc::clone(&relay));
+    assert_eq!(
+        crate::snapshot_sync::recover(
+            compactor,
+            &mut transport,
+            META_STREAM,
+            &mut TriedPins::new()
+        )
+        .await,
+        crate::snapshot_sync::Recovery::Applied
+    );
+    assert!(named(compactor).await);
+}
+
+/// One thing that happens in an account.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// A device writes a task.
+    Write(usize),
+    /// A device reads one op of the others' it lacks.
+    Read(usize, usize),
+    /// A device of `core-v0.2.0` pins its own record, over whatever is there.
+    PinUnread(usize),
+    /// A device's session ticks.
+    Tick(usize),
+    /// A day passes.
+    Day,
+}
+
+/// Run `steps` on three devices, and then two weeks in which no op travels but
+/// in a pinned record. Every device then holds every task, and none but the
+/// compactor, which writes a record a day, uploads anything more.
+async fn settles(steps: &[Step]) {
+    const N: usize = 3;
+    let account = Account::of(3).await;
+    let devices = &account.devices;
+    let relay = relay_pinning(None);
+    let mut sessions: Vec<_> = devices.iter().map(|core| publisher(core, &relay)).collect();
+    let mut ops: Vec<(usize, Vec<u8>)> = Vec::new();
+    let mut unread: Vec<Vec<usize>> = vec![Vec::new(); N];
+    let mut written = 0;
+    for step in steps {
+        match *step {
+            Step::Write(d) => {
+                written += 1;
+                for op in write(&devices[d], &format!("Task {written}")).await {
+                    for (reader, left) in unread.iter_mut().enumerate() {
+                        if reader != d {
+                            left.push(ops.len());
+                        }
+                    }
+                    ops.push((d, op));
+                }
+            }
+            Step::Read(d, which) => {
+                if !unread[d].is_empty() {
+                    let at = which % unread[d].len();
+                    let op = unread[d].remove(at);
+                    read(&devices[d], std::slice::from_ref(&ops[op].1)).await;
+                }
+            }
+            Step::PinUnread(d) => {
+                if let Some(own) = devices[d].rewrite_snapshot(INBOX).unwrap() {
+                    relay.lock().pinned = Some(own.record);
+                }
+            }
+            Step::Tick(d) => {
+                sessions[d].tick(MetaRead::Whole).await;
+            }
+            Step::Day => account.pass(DAY),
+        }
+    }
+    for day in 0..14 {
+        account.pass(DAY);
+        for (d, session) in sessions.iter_mut().enumerate() {
+            devices[d].compact_op_log().unwrap();
+            acknowledged(&devices[d]);
+            session.asked();
+            session.tick(MetaRead::Whole).await;
+            if d != 0 && day >= 10 {
+                assert_eq!(session.asked().2, 0, "device {d} on day {day}");
+            }
+        }
+        for core in devices {
+            let mut transport = EvictingTransport(Arc::clone(&relay));
+            crate::snapshot_sync::recover(core, &mut transport, INBOX, &mut TriedPins::new()).await;
+        }
+    }
+    for (d, core) in devices.iter().enumerate() {
+        assert_eq!(inbox_len(core).await, written, "device {d}");
+    }
+}
+
+/// Orders a change to this code could break first, whatever the generator finds.
+#[tokio::test]
+async fn known_orders_of_pins_and_repairs_settle() {
+    use Step::{Day, PinUnread, Read, Tick, Write};
+    for steps in [
+        &[Write(1), PinUnread(1), Write(0), PinUnread(0)][..],
+        &[Write(1), Write(1), Read(2, 1), Write(2), PinUnread(0)],
+        &[Write(2), Tick(2), Day, PinUnread(1), Write(1), Tick(0)],
+        &[],
+    ] {
+        settles(steps).await;
+    }
+}
+
+mod orders {
+    use super::{settles, Step};
+    use proptest::prelude::*;
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            3 => (0..3usize).prop_map(Step::Write),
+            3 => (0..3usize, 0..8usize).prop_map(|(d, op)| Step::Read(d, op)),
+            2 => (0..3usize).prop_map(Step::PinUnread),
+            2 => (0..3usize).prop_map(Step::Tick),
+            1 => Just(Step::Day),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: sunrise_test_seed::proptest_cases(12),
+            failure_persistence: Some(Box::new(
+                proptest::test_runner::FileFailurePersistence::Direct(
+                    "proptest-regressions/tests/repair.txt",
+                ),
+            )),
+            rng_seed: sunrise_test_seed::proptest_rng_seed(),
+            ..ProptestConfig::default()
+        })]
+
+        /// Three devices write, read each other in any order and with gaps,
+        /// and pin over each other as `core-v0.2.0` does.
+        #[test]
+        fn any_order_of_pins_and_repairs_settles(
+            steps in proptest::collection::vec(step(), 0..14),
+        ) {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(settles(&steps));
+        }
+    }
+}
