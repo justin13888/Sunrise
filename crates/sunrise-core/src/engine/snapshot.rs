@@ -116,8 +116,7 @@ pub enum SnapshotApplied {
 }
 
 /// Which check [`Engine::apply_snapshot`] refused a record at. Each says
-/// whether this replica's refusal of the same bytes can ever become untrue
-/// ([`Self::revised_by`]).
+/// whether this replica's refusal of the same bytes can ever become untrue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotRefusal {
     /// It is not a record of a format this build has, or its content is not
