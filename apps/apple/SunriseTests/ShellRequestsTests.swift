@@ -122,6 +122,35 @@ struct ShellRequestsTests: ShellTesting {
         await vault.bridge.shutdown()
     }
 
+    /// A write queued behind another is dropped when the vault it was asked of
+    /// goes before its turn: run in the next vault, or on the closed one, it
+    /// would answer nobody (#1565).
+    @Test
+    func aLinkWriteIsDroppedWhenItsVaultGoesBeforeItsTurn() async throws {
+        let first = try await TestVault()
+        let next = try await TestVault()
+        let task = try await SystemSurfaceFixture.task("Renew passport", in: first.bridge)
+        for successor in [nil, next.bridge] {
+            let surfaces = AppSurfaces()
+            surfaces.attach(bridge: first.bridge)
+            let (turn, giveTurn) = AsyncStream<Void>.makeStream()
+            var ran = false
+            surfaces.write { _ in for await _ in turn { break } }
+            surfaces.write { _ in ran = true }
+            surfaces.open(.task(task, .complete))
+
+            if let successor { surfaces.attach(bridge: successor) } else { surfaces.releaseVault() }
+            giveTurn.finish()
+            await surfaces.linkWrites?.value
+
+            #expect(!ran, "asked of a vault that is gone")
+            #expect(try await SystemSurfaceFixture.read(task, in: first.bridge).state != .done)
+            surfaces.detach()
+        }
+        await first.bridge.shutdown()
+        await next.bridge.shutdown()
+    }
+
     // MARK: - An open vault, and windows
 
     /// A Mac with every window closed: the menu asks first and the window is
