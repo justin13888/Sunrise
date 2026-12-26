@@ -2804,6 +2804,18 @@ enum L10n {
         static func redid(action: String) -> String {
             L10n.tr("apple.undo.redid", action)
         }
+        /// Nothing was left to undo of {action}
+        static func notUndone(action: String) -> String {
+            L10n.tr("apple.undo.not_undone", action)
+        }
+        /// Nothing was left to redo of {action}
+        static func notRedone(action: String) -> String {
+            L10n.tr("apple.undo.not_redone", action)
+        }
+        /// {count, plural, one {# item was left as it is, because the vault has changed since} other {# items were left as they are, because the vault has changed since}}
+        static func leftOut(count: Int) -> String {
+            L10n.tr("apple.undo.left_out", count)
+        }
         /// new stream “{name}”
         static func newStream(name: String) -> String {
             L10n.tr("apple.undo.new_stream", name)

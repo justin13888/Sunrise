@@ -142,6 +142,7 @@ mod tests {
                 [1; 16],
             ))],
             backward: vec![],
+            held: vec![],
         });
         UndoHistory::from_stacks(stacks)
     }

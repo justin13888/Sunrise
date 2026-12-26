@@ -3,6 +3,7 @@
 
 use sunrise_cli::i18n::strings;
 use sunrise_cli::prefs_text;
+use sunrise_client_core::history::ReplayedStep;
 use sunrise_core::{Command, Query, QueryResult};
 use sunrise_domain::{PrefScope, PrefSource, PrefTarget};
 
@@ -11,21 +12,35 @@ use super::{has, positionals, CmdResult, Ctx};
 /// `undo` — reverse the most recent write this vault recorded.
 ///
 /// The history is this device's, kept across commands in the vault
-/// directory (`sunrise_cli::undo_file`). An undo is a new write: it merges
-/// like any other, so a field another device has changed since loses the
-/// tie exactly as a manual edit would.
+/// directory (`sunrise_cli::undo_file`). An undo is a new write that merges
+/// like any other. What no longer applies is left as it is, and said.
 pub(super) async fn undo(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     if !rest.is_empty() {
         return Err(strings::undo::usage().into());
     }
-    let label = ctx.history.undo(ctx.core).await?;
+    let step = ctx.history.undo(ctx.core).await?;
     ctx.dirty.set(true);
-    match label {
-        Some(l) => {
-            println!("{}", strings::undo::undid(&l));
-            Ok(())
-        }
-        None => Err(strings::undo::nothing().into()),
+    let step = step.ok_or_else(strings::undo::nothing)?;
+    let said = if step.wrote {
+        strings::undo::undid(&step.label)
+    } else {
+        strings::undo::not_undone(&step.label)
+    };
+    print_replayed(ctx, &step, &said);
+    Ok(())
+}
+
+/// Print what an undo or a redo did, `said` being the line for it, and how
+/// many items it left as they are.
+fn print_replayed(ctx: &Ctx<'_>, step: &ReplayedStep, said: &str) {
+    if ctx.json {
+        sunrise_cli::json::print(&sunrise_cli::json::replayed(step));
+        return;
+    }
+    println!("{said}");
+    if step.left_out > 0 {
+        let count = i64::try_from(step.left_out).unwrap_or(i64::MAX);
+        println!("{}", strings::undo::left_out(count));
     }
 }
 
@@ -34,15 +49,16 @@ pub(super) async fn redo(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     if !rest.is_empty() {
         return Err(strings::undo::redo_usage().into());
     }
-    let label = ctx.history.redo(ctx.core).await?;
+    let step = ctx.history.redo(ctx.core).await?;
     ctx.dirty.set(true);
-    match label {
-        Some(l) => {
-            println!("{}", strings::undo::redid(&l));
-            Ok(())
-        }
-        None => Err(strings::undo::nothing_to_redo().into()),
-    }
+    let step = step.ok_or_else(strings::undo::nothing_to_redo)?;
+    let said = if step.wrote {
+        strings::undo::redid(&step.label)
+    } else {
+        strings::undo::not_redone(&step.label)
+    };
+    print_replayed(ctx, &step, &said);
+    Ok(())
 }
 
 /// Where a resolved value came from, as printed.

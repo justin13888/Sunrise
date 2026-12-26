@@ -1,6 +1,7 @@
 //! Tasks: the command surface, the rows it writes and the Today query.
 
 use super::*;
+use crate::commands::{BulkTaskAction, BulkTaskItem};
 
 #[test]
 fn create_task_seals_a_valid_envelope() {
@@ -147,6 +148,109 @@ fn complete_task_sets_done() {
     };
     assert_eq!(t.state, TaskState::Done);
     assert!(t.completed_at.is_some());
+}
+
+/// The completion stamp belongs to the transition (`docs/02-domain/tasks.md`):
+/// completing a done task again, alone or in a selection, keeps it and logs
+/// nothing, and a reopen and a fresh completion take a new one.
+#[test]
+fn completing_a_done_task_again_keeps_its_stamp() {
+    let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
+    let e = engine_seeded(ROOT, [1u8; 32], clock.clone());
+    let mut db = db_root(ROOT);
+    let task = new_task(&e, &mut db, "x");
+    e.apply(&mut db, Command::CompleteTask(task)).unwrap();
+    let done = read_task_t(&e, &db, task).completed_at;
+    assert_eq!(done, Some(ms_to_ts(NOW).into()));
+
+    set_clock(&clock, NOW as u64 + 60_000);
+    let bulk = Command::BulkTasks(vec![BulkTaskItem {
+        id: task,
+        action: BulkTaskAction::Complete,
+    }]);
+    for again in [Command::CompleteTask(task), bulk] {
+        assert!(e.apply(&mut db, again).unwrap().logged_nothing());
+        assert_eq!(read_task_t(&e, &db, task).completed_at, done);
+    }
+
+    let reopen = TaskPatch {
+        state: Some(TaskState::Todo),
+        ..Default::default()
+    };
+    e.apply(
+        &mut db,
+        Command::UpdateTask {
+            id: task,
+            patch: reopen,
+        },
+    )
+    .unwrap();
+    assert_eq!(read_task_t(&e, &db, task).completed_at, None);
+    e.apply(&mut db, Command::CompleteTask(task)).unwrap();
+    assert_eq!(
+        read_task_t(&e, &db, task).completed_at,
+        Some(ms_to_ts(NOW + 60_000).into())
+    );
+}
+
+/// Every command over several tasks reports the ones it left as they were,
+/// in the order it named them.
+#[test]
+fn a_command_over_several_tasks_reports_the_unchanged_ones() {
+    let mut db = db();
+    let e = engine();
+    let ids: Vec<EntityRef> = ["a", "b", "c"]
+        .iter()
+        .map(|t| new_task(&e, &mut db, t))
+        .collect();
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    let bulk = |action: BulkTaskAction| {
+        let item = |id: &EntityRef| BulkTaskItem {
+            id: *id,
+            action: action.clone(),
+        };
+        Command::BulkTasks(ids.iter().map(item).collect())
+    };
+    let mut unchanged = |cmd: Command| e.apply(&mut db, cmd).unwrap().unchanged;
+
+    assert!(unchanged(Command::CompleteTask(b)).is_empty());
+    assert_eq!(unchanged(bulk(BulkTaskAction::Complete)), [b]);
+    assert_eq!(unchanged(bulk(BulkTaskAction::Complete)), ids);
+
+    unchanged(Command::MarkTriaged { ids: vec![c] });
+    let ids_of = || ids.clone();
+    assert_eq!(unchanged(Command::MarkTriaged { ids: ids_of() }), [c]);
+    unchanged(Command::ReturnToInbox { ids: vec![a] });
+    assert_eq!(unchanged(Command::ReturnToInbox { ids: ids_of() }), [a]);
+
+    let place = |ids: Vec<EntityRef>| Command::MoveTasks {
+        ids,
+        after: None,
+        before: None,
+    };
+    assert!(unchanged(place(vec![a, b])).is_empty());
+    assert_eq!(unchanged(place(vec![a, c])), [a]);
+
+    let drop = Command::Triage {
+        ids: ids_of(),
+        action: sunrise_domain::TriageAction::Drop { reason: None },
+    };
+    for id in &ids {
+        let patch = TaskPatch {
+            state: Some(TaskState::Todo),
+            ..Default::default()
+        };
+        unchanged(Command::UpdateTask { id: *id, patch });
+    }
+    let patch = TaskPatch {
+        state: Some(TaskState::Cancelled),
+        ..Default::default()
+    };
+    unchanged(Command::UpdateTask { id: b, patch });
+    assert_eq!(unchanged(drop), [b]);
+
+    unchanged(Command::DeleteTask(a));
+    assert_eq!(unchanged(bulk(BulkTaskAction::Delete)), [a]);
 }
 
 #[test]
