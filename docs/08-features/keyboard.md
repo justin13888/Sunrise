@@ -201,6 +201,47 @@ wrong:
 and Settings → Keyboard offers only the vim toggle below. When remapping lands
 it edits the one keymap source, so every hint follows the user's binding.
 
+### Changing a binding
+
+A client that supports it lets each binding be changed, cleared and reset, one
+at a time or all at once. The user's bindings are an override over the table on
+this page, kept per device and never synced, as the vim switch is: the core
+preference `keyboard.bindings`
+([`preferences.md`](../02-domain/preferences.md)).
+
+**What is stored.** One JSON object. Each key names a binding as `scope.action`,
+and each value is its list of keys; an empty list is a key taken away. A binding
+that is not there has its default.
+
+```json
+{ "application.today": ["opt+cmd+t"], "list.markDone": ["x", "e"], "list.deferTask": [] }
+```
+
+A key is spelled with its modifiers first, in the order `ctrl+`, `opt+`,
+`shift+`, `cmd+`, then a character or one of `up`, `down`, `left`, `right`,
+`return`, `tab`, `space`, `escape` and `delete`.
+
+**It is read leniently.** Text that is not such an object is no bindings at all;
+an entry that cannot be read, or that breaks a rule below, has its default; and
+an entry for a command this build does not know is kept and written back.
+Between two stored entries that clash, the first in the table keeps its key.
+
+**What is refused**, with the reason said beside the binding:
+
+- a key another command has where both would be live. The refusal names that
+  command. Two commands on screens that never overlap may share a key;
+- a key the system needs (quit, close, hide, minimise, screenshots, Mission
+  Control, Tab, Escape), and one no layout is sure to type: a function key, or
+  `Option` with a character and no `Command`;
+- a key text editing needs: the clipboard everywhere, and moving, deleting and
+  Return wherever a field may have the keyboard;
+- a key with no `Command` for something that works while the user types.
+
+A command's own default is always allowed back, unless another command the user
+chose has taken it; then that one is named. **Reset All always works.** Return,
+Escape, `Cmd+.`, Tab and Backspace in a field, `Cmd+Q`, and the vim motions are
+not the user's to move.
+
 ### Note editor
 
 The rich-text editor on a Task's body carries its own inline-formatting keymap

@@ -178,6 +178,7 @@ page's tables and that catalog's.
 | `attachments.auto_fetch_on_cellular` | `bool` | `false` | `device` | no | blob fetch ([ADR-0053](../11-adr/0053-attachment-thumbnails-and-native-rendering.md) §6) |
 | `attachments.cache_limit_bytes` | `uint`, bytes, 100 000 000..50 000 000 000 | 1 000 000 000 (1 GB) on desktop, 200 000 000 (200 MB) on phone and tablet | `device` | no | the blob LRU cache ([ADR-0053](../11-adr/0053-attachment-thumbnails-and-native-rendering.md) §5) |
 | `keyboard.vim_mode` | `bool` | `false` | `device` | no | list navigation |
+| `keyboard.bindings` | `tstr`, a JSON object ([`../08-features/keyboard.md`](../08-features/keyboard.md#changing-a-binding)) | absent (every binding is its default) | `device` | no | every key, menu and hint |
 
 `account.email` is not a preference: it is a property of the signed-in
 identity and is read from it.

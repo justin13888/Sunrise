@@ -199,6 +199,9 @@ fn the_resolver_reads_overlay_then_vault_then_default_as_the_scope_allows() {
         ("keyboard.vim_mode", b(true), None, bool_(true), O),
         ("keyboard.vim_mode", None, b(true), bool_(false), D),
         ("keyboard.vim_mode", t("yes"), None, bool_(false), D),
+        ("keyboard.bindings", None, t("{}"), None, D),
+        ("keyboard.bindings", t("{}"), None, txt("{}"), O),
+        ("keyboard.bindings", b(true), None, None, D),
         // An absent default stays absent.
         ("home_timezone", None, None, None, D),
         (
