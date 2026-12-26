@@ -125,8 +125,12 @@ fn an_unwound_device_republishing_its_cert_is_handed_nothing() {
 
     let before = envelopes_to(&ea, &db, &c_id).len();
     let c_pub = ec.keychain.device_dh_pub();
-    db.with_tx(|tx| ea.backfill_key_envelopes(tx, &c_id, &c_pub, T0 + 120_000))
-        .unwrap();
+    for scope in [BackfillScope::Missing, BackfillScope::All] {
+        let sent = db
+            .with_tx(|tx| ea.backfill_key_envelopes(tx, &c_id, &c_pub, T0 + 120_000, scope))
+            .unwrap();
+        assert_eq!(sent, 0);
+    }
 
     assert_eq!(
         envelopes_to(&ea, &db, &c_id).len(),

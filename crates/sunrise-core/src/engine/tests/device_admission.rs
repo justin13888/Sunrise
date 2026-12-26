@@ -235,6 +235,29 @@ fn a_device_certified_after_a_rotation_receives_the_epoch_it_missed() {
     );
 }
 
+/// **A device paired before a rotation of the vault-meta key opens what its
+/// late certificate brings it** (#1550). The envelopes are vault-meta ops: one
+/// sealed under the epoch the rotation minted would carry the key that opens
+/// it, and the device, which holds only the epochs of the day it paired, would
+/// park it for good.
+#[test]
+fn a_device_certified_after_a_vault_meta_rotation_opens_what_it_is_sent() {
+    let mut n = account(3);
+    let lost = n[2].id();
+    let mut late = joiner(&mut n[0], 9);
+    n[1].revoke(lost);
+    let missed = n[1].write("written before the certificate arrived");
+    settle(&mut n);
+    assert_ne!(late.held(), n[1].held());
+
+    n.push(late);
+    settle(&mut n);
+    assert_eq!(n[3].held(), n[1].held());
+    assert_eq!(deferred_rows(&n[3].db), 0);
+    assert!(n[3].reads(missed));
+    assert_ne!(n[2].held(), n[1].held(), "the revoked device gets nothing");
+}
+
 /// A revoked device that republishes its cert is **not** backfilled.
 ///
 /// Without this the read half would be trivially undone: revocation

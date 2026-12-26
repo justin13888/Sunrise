@@ -596,11 +596,13 @@ pub fn open_envelope(
 
 /// Decrypt an envelope's payload **without checking the sender's signature**.
 ///
-/// There is exactly one legitimate caller, and it exists because of a genuine
-/// ordering problem rather than a convenience: a device publishing its own
-/// certificate for the first time is not yet in the receiver's device table, so
-/// the receiver has no `D_S_pub` to verify against until it has read the cert
-/// out of the payload. Every other caller must use [`open_envelope`].
+/// There is exactly one legitimate caller that acts on what it opens, and it
+/// exists because of a genuine ordering problem rather than a convenience: a
+/// device publishing its own certificate for the first time is not yet in the
+/// receiver's device table, so the receiver has no `D_S_pub` to verify against
+/// until it has read the cert out of the payload. The other caller only asks
+/// which key an envelope it verified and stored earlier is sealed under, and
+/// discards the payload. Every other caller must use [`open_envelope`].
 ///
 /// What this still guarantees is not nothing. The payload is authenticated by
 /// the AEAD tag over an AAD that covers every envelope field, so a caller
