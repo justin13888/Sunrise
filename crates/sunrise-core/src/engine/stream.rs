@@ -157,7 +157,7 @@ impl Engine {
     /// not said it supports it: such a device could not represent the
     /// expiry, and would write the stream back without it.
     ///
-    /// Unlike [`Engine::routine_op_form`] there is no legacy form to fall
+    /// Unlike [`Engine::require_routine_features`] there is no legacy form to fall
     /// back on: a civil expiry has no instant that reads back as itself.
     ///
     /// # Errors
@@ -246,8 +246,8 @@ impl Engine {
             }
         }
         for routine in routines {
-            let form = self.routine_op_form(db, &routine)?;
-            members.push((InnerOp::RoutineUpdate(Box::new(form)), META_STREAM));
+            self.require_routine_features(db, &routine)?;
+            members.push((InnerOp::RoutineUpdate(Box::new(routine)), META_STREAM));
         }
         let mut children = Vec::new();
         let conn = db.conn();
@@ -273,7 +273,7 @@ impl Engine {
             // The tombstone first, so the command's own result is its op.
             all.push((InnerOp::StreamDelete(stream.clone()), META_STREAM));
             for w in &tasks {
-                all.extend(w.op_in(self, tx)?);
+                all.extend(w.op_in(tx)?);
             }
             all.extend(members.iter().cloned());
             Ok(self.append_and_fold_group(tx, all, now_ms)?)
@@ -339,7 +339,7 @@ impl Engine {
                 tasks.push(t);
             }
         }
-        self.apply_catchup(db.conn(), &mut tasks, self.clock.now_ms())?;
+        self.show_as_routines_do(db.conn(), &mut tasks, self.clock.now_ms())?;
         sort_listing(&mut tasks, &self.device_zone());
         Ok(QueryResult::StreamTasks(tasks))
     }

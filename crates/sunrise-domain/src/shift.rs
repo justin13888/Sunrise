@@ -25,7 +25,7 @@
 //! ([`crate::context::Context`]).
 
 use crate::routine::Routine;
-use crate::routine_gen::{occurrence_task_id, ExpandError, Occurrence};
+use crate::routine_gen::{ExpandError, Occurrence, OccurrenceKey};
 use crate::streak::DerivedStreak;
 use crate::task::{Task, TaskState};
 use crate::time::SunriseTime;
@@ -390,6 +390,17 @@ pub struct ShiftedOccurrence {
     pub reanchored: bool,
 }
 
+/// What a routine's shift policy makes of one occurrence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShiftEffect {
+    /// It fires, at its own time or where a shift re-anchored it.
+    Planned(ShiftedOccurrence),
+    /// A `pause` holds it back: it is not shown and not missed.
+    Held,
+    /// A `skip` holds it back, with cause [`CONTEXT_SHIFT_CAUSE`].
+    Skipped(Occurrence),
+}
+
 /// What a routine's generation produces in a window under its shift policy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShiftGeneration {
@@ -446,49 +457,58 @@ impl Routine {
             window
         };
         let in_window = |at: Timestamp| window.0 <= at && at < window.1;
-        // Only a shift naming a zone this build knows decides where an
-        // occurrence fires: one with none (a conference inside a trip) leaves
-        // the enclosing shift's zone in force for the days it covers.
-        let zoned: Vec<(&K, Shift)> = if reanchors {
-            shifts
-                .iter()
-                .filter(|(_, s)| s.zone.as_deref().is_some_and(|z| TimeZone::get(z).is_ok()))
-                .map(|(k, s)| (k, s.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
         let mut out = ShiftGeneration::default();
         for occ in self.occurrences_in(expanded, reader)? {
-            if reanchors {
-                if let Some((zone, at)) = reanchor(&occ, &zoned) {
-                    if in_window(at) {
-                        out.generate.push(ShiftedOccurrence {
-                            planned_at: SunriseTime::zoned(occ.civil, zone),
-                            occurrence: Occurrence { at, ..occ },
-                            reanchored: true,
-                        });
-                    }
-                    continue;
-                }
-            }
-            if !in_window(occ.at) {
-                continue;
-            }
-            let covered = active_shift(shifts, occ.at).is_some();
-            match (&policy, covered) {
-                (ShiftPolicy::Pause, true) => {}
-                (ShiftPolicy::Skip, true) => out.skipped.push(occ),
-                _ => out.generate.push(ShiftedOccurrence {
-                    planned_at: self.occurrence_time(occ.civil),
-                    occurrence: occ,
-                    reanchored: false,
-                }),
+            match self.under_shifts(occ, shifts, &policy) {
+                ShiftEffect::Planned(o) if in_window(o.occurrence.at) => out.generate.push(o),
+                ShiftEffect::Skipped(o) if in_window(o.at) => out.skipped.push(o),
+                _ => {}
             }
         }
         out.generate
             .sort_by_key(|o| (o.occurrence.at, o.occurrence.key.clone()));
         Ok(out)
+    }
+
+    /// What `policy` makes of `occ`, one of this routine's occurrences at its
+    /// own time, while one of `shifts` is in force: what generation asks of
+    /// one it is about to make, and a view of one already made (ADR-0073 §4).
+    #[must_use]
+    pub fn under_shifts<K: Ord>(
+        &self,
+        occ: Occurrence,
+        shifts: &[(K, Shift)],
+        policy: &ShiftPolicy,
+    ) -> ShiftEffect {
+        let policy = policy.effective();
+        if policy == ShiftPolicy::ShiftTz && !self.is_floating() {
+            // Only a shift naming a zone this build knows decides where an
+            // occurrence fires: one with none (a conference inside a trip)
+            // leaves the enclosing shift's zone in force for the days it
+            // covers.
+            let zoned: Vec<(&K, Shift)> = shifts
+                .iter()
+                .filter(|(_, s)| s.zone.as_deref().is_some_and(|z| TimeZone::get(z).is_ok()))
+                .map(|(k, s)| (k, s.clone()))
+                .collect();
+            if let Some((zone, at)) = reanchor(&occ, &zoned) {
+                return ShiftEffect::Planned(ShiftedOccurrence {
+                    planned_at: SunriseTime::zoned(occ.civil, zone),
+                    occurrence: Occurrence { at, ..occ },
+                    reanchored: true,
+                });
+            }
+        }
+        let covered = active_shift(shifts, occ.at).is_some();
+        match (&policy, covered) {
+            (ShiftPolicy::Pause, true) => ShiftEffect::Held,
+            (ShiftPolicy::Skip, true) => ShiftEffect::Skipped(occ),
+            _ => ShiftEffect::Planned(ShiftedOccurrence {
+                planned_at: self.occurrence_time(occ.civil),
+                occurrence: occ,
+                reanchored: false,
+            }),
+        }
     }
 
     /// [`Routine::derived_streak`], with every occurrence `policy` holds back
@@ -554,7 +574,7 @@ pub struct MissedOccurrence {
     /// The routine.
     pub routine: EntityRef,
     /// The occurrence's key.
-    pub key: String,
+    pub key: OccurrenceKey,
     /// When it was due.
     pub at: Timestamp,
 }
@@ -611,7 +631,7 @@ pub fn away_summary(
             if routine.streak_key_seen(&key) {
                 continue;
             }
-            let id = occurrence_task_id(&routine.series_root(), &key);
+            let id = routine.occurrence_task_id(&key);
             let closed = tasks.iter().any(|t| {
                 t.id == id && matches!(t.state.effective(), TaskState::Done | TaskState::Cancelled)
             });

@@ -209,23 +209,6 @@ pub fn review_snapshot_draft(report: WeeklyReviewReport, note: Option<String>) -
     }
 }
 
-/// The key of the routine occurrence at `at_ms`, for a routine in `tz`: what
-/// skip and completion commands name an occurrence by. See
-/// [`sunrise_domain::occurrence_key_at`].
-///
-/// # Errors
-///
-/// [`BindingError::BadTime`] for an instant out of range or a zone the tzdb
-/// does not know — never a key derived in a stand-in zone.
-#[uniffi::export]
-pub fn occurrence_key_at(tz: String, at_ms: i64) -> Result<String, BindingError> {
-    let at = crate::types::timestamp_of_ms(at_ms)?;
-    sunrise_client_core::vocab::occurrence_key_at(&tz, at).map_err(|e| BindingError::BadTime {
-        value: tz,
-        cause: e.to_string(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,27 +232,13 @@ mod tests {
     }
 
     #[test]
-    fn the_glance_window_and_occurrence_key_refuse_an_unknown_zone() {
+    fn the_glance_window_refuses_an_unknown_zone() {
         assert!(daily_review_since_ms(0, "Not/AZone".into()).is_err());
-        assert!(occurrence_key_at("Not/AZone".into(), 0).is_err());
         // 2026-06-02T12:00Z → 2026-06-01T00:00Z.
         assert_eq!(
             daily_review_since_ms(1_780_401_600_000, "UTC".into()).unwrap(),
             1_780_272_000_000
         );
-        assert!(occurrence_key_at("UTC".into(), 1_780_272_000_000).is_ok());
-    }
-
-    /// #1204: an instant in the range's last second is an instant, not a
-    /// `BadTime`; only one past the end is refused.
-    #[test]
-    fn the_occurrence_key_reads_the_ranges_last_second() {
-        assert!(occurrence_key_at("UTC".into(), 253_402_207_200_500).is_ok());
-        let past = jiff::Timestamp::MAX.as_millisecond() + 1;
-        assert!(matches!(
-            occurrence_key_at("UTC".into(), past),
-            Err(BindingError::BadTime { .. })
-        ));
     }
 
     #[test]
