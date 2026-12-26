@@ -145,17 +145,18 @@ struct ReminderButtonTests {
         )
         _ = try await vault.bridge.submit(.createRoutine(draft: routine))
         await scheduler.start()
-        let rings = try #require(scheduler.reminders.first { $0.kind == .routineDue })
+        let due = ReminderCategory(.routineDue)
+        let rings = try #require(scheduler.scheduled.first { $0.category == due })
 
         await scheduler.press(NotificationPress(of: rings, .skip))
         #expect(scheduler.errorMessage == nil)
-        #expect(!scheduler.reminders.contains { $0.identifier == rings.identifier })
+        #expect(!scheduler.scheduled.contains { $0.identifier == rings.identifier })
         let label = await vault.bridge.undoState().undoLabel
         #expect(label?.contains("Stretch") == true)
 
         _ = try await vault.bridge.undo()
         await scheduler.reconcile()
-        #expect(scheduler.reminders.contains { $0.identifier == rings.identifier })
+        #expect(scheduler.scheduled.contains { $0.identifier == rings.identifier })
         await vault.bridge.shutdown()
     }
 }
