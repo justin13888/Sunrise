@@ -135,7 +135,7 @@ fn only_a_refusal_of_the_upload_counts_as_one() {
         ErrorCode::ValidationField,
         ErrorCode::ValidationPayloadTooLarge,
     ] {
-        assert!(refuses_the_upload(&server(code)), "{code:?}");
+        assert!(refuses_this(&server(code)), "{code:?}");
     }
     for code in [
         ErrorCode::RateLimited,
@@ -146,11 +146,9 @@ fn only_a_refusal_of_the_upload_counts_as_one() {
         ErrorCode::AuthDeviceSigInvalid,
         ErrorCode::AuthDeviceRevoked,
     ] {
-        assert!(!refuses_the_upload(&server(code)), "{code:?}");
+        assert!(!refuses_this(&server(code)), "{code:?}");
     }
-    assert!(!refuses_the_upload(&TransportError::Unavailable(
-        String::new()
-    )));
+    assert!(!refuses_this(&TransportError::Unavailable(String::new())));
 }
 
 /// A queued row whose `blob_id` is 15 bytes is a corrupt row. It is not

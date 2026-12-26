@@ -238,50 +238,69 @@ async fn a_viewer_reads_chunks_through_a_grant_in_force_and_no_other() {
     assert_not_in_force(&res, &unknown, "an unclaimed grant");
 }
 
-/// A tombstone taken back is not collected; one left alone is. A blob already
-/// collected answers `404`, so the client knows to upload it again.
+/// A removal called off is not collected, however late it was called off, and
+/// one left alone is. From then on a restore hears that the blob is erased,
+/// which is not what it hears of one that never arrived.
 #[tokio::test]
-async fn a_restored_blob_outlives_its_tombstone() {
-    const YEAR_MS: u64 = 365 * 24 * 60 * 60 * 1000;
+async fn a_restored_blob_outlives_its_removal() {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
     let (state, clock, _guard) = sharing_state();
     let client = Client::from_state(state.clone());
     let blob_id = upload(&client, &CHUNKS).await;
-    let tombstone = serde_json::json!({
+    let removal = serde_json::json!({
         "stream_id": SHARED_STREAM,
         "device_id": "0".repeat(32),
         "seq": 1,
+        "removed_for_ms": 0,
+        "period_over": true,
     });
     let path = format!("/api/v1/blobs/{blob_id}");
+    // No device signs here, so the relay waits out a second period.
+    let remove_until_confirmed = |from: u64| {
+        let (client, clock, path, removal) = (&client, &clock, &path, &removal);
+        async move {
+            for at in [from, from + 60 * DAY_MS] {
+                clock.set(at);
+                client
+                    .send(Method::DELETE, path, Some(removal))
+                    .await
+                    .assert_status(StatusCode::ACCEPTED);
+            }
+            clock.set(from + 61 * DAY_MS);
+        }
+    };
+    let pass = |at: u64| {
+        let state = &state;
+        async move {
+            crate::admin::maintenance::run(state, at, false)
+                .await
+                .expect("a maintenance pass")
+                .blobs_collected
+        }
+    };
+    let answer = |res: &Res| {
+        let said = res.json();
+        (said["held"] == true, said["erased"] == true)
+    };
 
-    client
-        .send(Method::DELETE, &path, Some(&tombstone))
-        .await
-        .assert_status(StatusCode::ACCEPTED);
+    remove_until_confirmed(super::T0_MS).await;
     for _ in 0..2 {
-        restore(&client, &blob_id)
-            .await
-            .assert_status(StatusCode::NO_CONTENT);
+        let res = restore(&client, &blob_id).await;
+        res.assert_status(StatusCode::OK);
+        assert_eq!(answer(&res), (true, false));
     }
-    let later = super::T0_MS + YEAR_MS;
-    clock.set(later);
-    crate::admin::maintenance::run(&state, later, false)
-        .await
-        .expect("a maintenance pass");
+    assert_eq!(pass(super::T0_MS + 62 * DAY_MS).await, 0);
     chunk(&client, &blob_id, 0)
         .await
         .assert_status(StatusCode::OK);
 
-    client
-        .send(Method::DELETE, &path, Some(&tombstone))
-        .await
-        .assert_status(StatusCode::ACCEPTED);
-    clock.set(later + YEAR_MS);
-    crate::admin::maintenance::run(&state, later + YEAR_MS, false)
-        .await
-        .expect("a maintenance pass");
+    let again = super::T0_MS + 100 * DAY_MS;
+    remove_until_confirmed(again).await;
+    assert_eq!(pass(again + 62 * DAY_MS).await, 1);
     let gone = restore(&client, &blob_id).await;
-    gone.assert_status(StatusCode::NOT_FOUND);
-    assert_eq!(gone.json()["code"], codes::BLOB_NOT_FOUND);
+    assert_eq!(answer(&gone), (false, true));
+    let never = restore(&client, &format!("blb_{}", "0".repeat(32))).await;
+    assert_eq!(answer(&never), (false, false));
 }
 
 /// What `finalize` commits is what it hashed: a blob over the ceiling is

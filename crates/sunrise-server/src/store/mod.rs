@@ -47,6 +47,7 @@
 
 mod accounts;
 mod blob_ledger;
+mod blob_removals;
 mod cipher;
 #[cfg(test)]
 pub(crate) mod conformance;
@@ -62,6 +63,7 @@ pub mod postgres;
 mod pragmas;
 pub(crate) mod recovery;
 mod snapshots;
+mod tombstones;
 mod tx;
 mod viewer_grants;
 
@@ -78,12 +80,13 @@ use crate::auth::Subject;
 
 pub use accounts::Account;
 pub use blob_ledger::CommittedBlob;
+pub use blob_removals::BlobRemovals;
 pub use cipher::{pre_encryption_copy, DbKey};
 pub use devices::{Device, NewDevice, Reinstatement, SignedBy};
 pub use error::{busy_total, StoreError};
 pub use key_bundles::{KeyBundlePinned, PinnedKeyBundle};
 pub use last_backup::LastBackup;
-pub use lifecycle::{AccountSummary, DeclaredCursor, NewTombstone, StoreStats};
+pub use lifecycle::{AccountSummary, DeclaredCursor, StoreStats};
 pub use lock::{DataDirLock, LockError};
 pub use metadata::{MetadataError, MetadataStore};
 pub use pragmas::DEFAULT_BUSY_TIMEOUT;
@@ -92,6 +95,7 @@ pub use recovery::{
     RETIRED_CHECK_LEN,
 };
 pub use snapshots::PinnedSnapshot;
+pub use tombstones::{BlobRemoval, NewTombstone, RemovalTerms};
 pub use tx::{metered, StoreTime};
 pub use viewer_grants::{GrantCreated, ViewerGrant, MAX_GRANTS_PER_OWNER};
 

@@ -10,7 +10,10 @@ use sunrise_crypto::keys::VaultRootKey;
 use sunrise_domain::TaskDraft;
 use sunrise_error::ErrorCode;
 use sunrise_id::EntityRef;
-use sunrise_sync::{BlobChunk, BlobCommit, RemovingOp, Transport, TransportError};
+use sunrise_sync::{
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, RemovedBlob, RemovingOp, Transport,
+    TransportError,
+};
 
 use crate::blob_cache::BlobRef;
 use crate::blob_transfer::{download, Downloaded};
@@ -54,6 +57,12 @@ pub(crate) const STEPPED_T0: u64 = 1_700_000_000_000;
 pub(crate) struct SteppedClock(Mutex<u64>);
 
 impl SteppedClock {
+    pub(crate) const fn at(ms: u64) -> Self {
+        Self(Mutex::new(ms))
+    }
+    pub(crate) fn set(&self, ms: u64) {
+        *self.0.lock() = ms;
+    }
     pub(crate) fn advance(&self, ms: u64) {
         *self.0.lock() += ms;
     }
@@ -165,10 +174,15 @@ pub(crate) struct BlobRelay {
     pub blobs: HashMap<[u8; 16], Vec<Vec<u8>>>,
     /// Open uploads: their chunk count, and what has arrived.
     pub uploads: HashMap<String, (u32, BTreeMap<u32, Vec<u8>>)>,
-    /// Blobs waiting out the grace period.
-    pub deleted: HashSet<[u8; 16]>,
-    /// Every delete asked for, with the op it named.
-    pub deletes: Vec<([u8; 16], RemovingOp)>,
+    /// The relay's clock. A relay without one stands still.
+    pub clock: Option<Arc<SteppedClock>>,
+    /// Blobs said to be removed: by which op, since when, and whether that was
+    /// confirmed.
+    pub removals: HashMap<[u8; 16], (RemovingOp, u64, bool)>,
+    /// Blobs that were removed for long enough, and are gone.
+    pub collected: HashSet<[u8; 16]>,
+    /// Every delete asked for.
+    pub deletes: Vec<([u8; 16], RemovedBlob)>,
     /// Every restore asked for.
     pub restores: Vec<[u8; 16]>,
     /// Uploads reserved so far.
@@ -269,6 +283,8 @@ impl Transport for BlobRelay {
         blob_id.copy_from_slice(&ciphertext_hash[..16]);
         let size_bytes = chunks.iter().map(|c| c.len() as u64).sum();
         self.blobs.insert(blob_id, chunks);
+        self.removals.remove(&blob_id);
+        self.collected.remove(&blob_id);
         if std::mem::take(&mut self.lose_commit) {
             return Err(dropped());
         }
@@ -298,19 +314,54 @@ impl Transport for BlobRelay {
     async fn blob_delete(
         &mut self,
         blob_id: &[u8; 16],
-        removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
-        self.deletes.push((*blob_id, *removed_by));
-        let held = self.blobs.contains_key(blob_id);
-        if held {
-            self.deleted.insert(*blob_id);
-        }
-        Ok(held)
+        removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
+        self.deletes.push((*blob_id, *removed));
+        let now_ms = self.now_ms();
+        let since = now_ms.saturating_sub(removed.removed_for_ms);
+        let mark = self
+            .removals
+            .entry(*blob_id)
+            .and_modify(|m| {
+                *m = if m.0 == removed.removed_by {
+                    (m.0, m.1.min(since), m.2)
+                } else {
+                    (removed.removed_by, since, false)
+                }
+            })
+            .or_insert((removed.removed_by, since, false));
+        let period_ends_in_ms = (mark.1 + RELAY_PERIOD_MS).saturating_sub(now_ms);
+        mark.2 |= period_ends_in_ms == 0 && removed.period_over;
+        Ok(BlobRemoval {
+            period_ends_in_ms,
+            held: self.blobs.contains_key(blob_id),
+            collected: mark.2 && self.collected.contains(blob_id),
+        })
     }
-    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.restores.push(*blob_id);
-        self.deleted.remove(blob_id);
-        Ok(self.blobs.contains_key(blob_id))
+        self.removals.remove(blob_id);
+        Ok(BlobRestored {
+            held: self.blobs.contains_key(blob_id),
+            erased: self.collected.contains(blob_id),
+        })
+    }
+}
+
+/// How long [`BlobRelay`] keeps a removed blob.
+const RELAY_PERIOD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
+
+impl BlobRelay {
+    fn now_ms(&self) -> u64 {
+        self.clock.as_ref().map_or(0, |c| c.now_ms())
+    }
+
+    /// The relay's maintenance: every confirmed removal's bytes go.
+    pub(crate) fn collect(&mut self) {
+        for (blob_id, _) in self.removals.iter().filter(|(_, m)| m.2) {
+            self.blobs.remove(blob_id);
+            self.collected.insert(*blob_id);
+        }
     }
 }
 

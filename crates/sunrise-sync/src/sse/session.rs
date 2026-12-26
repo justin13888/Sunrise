@@ -4,8 +4,9 @@
 use super::http::{protocol, MAX_EVENT_BYTES};
 use super::SseTransport;
 use crate::transport::{
-    BlobChunk, BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RemovingOp, RevokeOutcome, SnapshotPin, Transport, TransportError,
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
+    KeyBundlePinned, ReinstateOutcome, RemovedBlob, RevokeOutcome, SnapshotPin, Transport,
+    TransportError,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -420,12 +421,12 @@ impl Transport for SseTransport {
     async fn blob_delete(
         &mut self,
         blob_id: &[u8; 16],
-        removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
-        self.delete_blob(blob_id, removed_by).await
+        removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
+        self.delete_blob(blob_id, removed).await
     }
 
-    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.restore_blob(blob_id).await
     }
 

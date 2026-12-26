@@ -6320,8 +6320,8 @@
         ]
       },
       "delete": {
-        "summary": "Tombstone a committed blob.",
-        "description": "The ciphertext stays readable until it is collected: a device that has not\nyet applied the detach may still fetch it, which is the case the quorum in\n`docs/02-domain/attachments.md` §Deletion exists for. Tombstoning a blob\nalready tombstoned keeps the first tombstone and its clock.",
+        "summary": "Say that a blob is removed: no attachment that is not deleted names it.",
+        "description": "The first request starts the retention period. The ciphertext stays, and\nstays readable, for all of it, and after it until a device asks again: only\nthat says that nobody has restored the blob meanwhile. The relay then lets\nit go once every other device in use has been heard from since the period\nended (`docs/02-domain/attachments.md` §Deletion).\n\nA blob the relay does not hold is answered like any other, so the answer is\nno oracle for what another account holds.",
         "operationId": "deleteBlob",
         "parameters": [
           {
@@ -7069,8 +7069,8 @@
     },
     "/api/v1/blobs/{blob_id}/restore": {
       "post": {
-        "summary": "Take a blob's tombstone back: the attachment that named it was restored.",
-        "description": "`204` says the blob is committed and nothing will collect it, whether or\nnot it was tombstoned, so asking twice is harmless. A blob already\ncollected is the fetch's `404`, on which a client that still holds the\nchunks uploads them again.\n\nThe tombstone goes before the manifest is read. The other order could find\nthe manifest, lose the blob to a collection pass running alongside, and\nstill answer that it is safe.",
+        "summary": "Call a blob's removal off: an attachment that names it was restored.",
+        "description": "Asking twice, or for a blob nobody removed, is harmless, and says whether\nthe relay holds it.\n\nThe removal is called off before the manifest is read. The other order\ncould find the manifest, lose the blob to a collection pass running\nalongside, and still answer that it is safe.",
         "operationId": "restoreBlob",
         "parameters": [
           {
@@ -7376,8 +7376,15 @@
               }
             }
           },
-          "204": {
-            "description": "the request succeeded and there is no content to send"
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlobRestoreResponse"
+                }
+              }
+            }
           },
           "429": {
             "description": "Too many requests",
@@ -14937,7 +14944,7 @@
           "stream_id": {
             "type": "string",
             "pattern": "^[0-9a-f]{32}$",
-            "description": "The stream the detaching op was published in, 32 lowercase hex."
+            "description": "The stream the removing op was published in, 32 lowercase hex."
           },
           "device_id": {
             "type": "string",
@@ -14949,6 +14956,16 @@
             "minimum": 0.0,
             "format": "uint64",
             "description": "The op's `seq` from that device."
+          },
+          "removed_for_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "How long ago the blob was removed, as far as the device can vouch for\nit, in ms: a removal made offline has been one since before the relay\ncould hear of it."
+          },
+          "period_over": {
+            "type": "boolean",
+            "description": "Whether the retention period is over by the device's own clock. The\nrelay lets nothing go while it says otherwise."
           }
         },
         "additionalProperties": false,
@@ -14956,25 +14973,56 @@
         "required": [
           "stream_id",
           "device_id",
-          "seq"
+          "seq",
+          "removed_for_ms",
+          "period_over"
         ],
-        "description": "`DELETE /api/v1/blobs/{blob_id}` request body: the op that detached the\nblob, named by the cleartext routing head the relay already reads off\nevery op."
+        "description": "`DELETE /api/v1/blobs/{blob_id}` request body: the op that removed the\nblob, named by the cleartext routing head the relay already reads off every\nop, and what the device knows of the time since."
       },
       "BlobDeleteResponse": {
         "properties": {
-          "collect_after_ms": {
+          "period_ends_in_ms": {
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The earliest the ciphertext may be reclaimed, ms since the epoch. It\nis reclaimed on the first maintenance pass after this at which every\nactive device has acknowledged the op."
+            "description": "How long until the retention period is over, in ms: `0` once it is.\nAsking again after that is what lets the ciphertext be collected."
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Whether the relay holds the ciphertext now."
+          },
+          "collected": {
+            "type": "boolean",
+            "description": "Whether the relay has let the ciphertext go, and this removal has been\nconfirmed, so that no copy need be kept."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "collect_after_ms"
+          "period_ends_in_ms",
+          "held",
+          "collected"
         ],
-        "description": "`DELETE /api/v1/blobs/{blob_id}` response body."
+        "description": "`DELETE /api/v1/blobs/{blob_id}` response body.\n\nDurations rather than times, so that no clock is compared with another."
+      },
+      "BlobRestoreResponse": {
+        "properties": {
+          "held": {
+            "type": "boolean",
+            "description": "Whether the relay holds the ciphertext, which nothing will now collect.\n`false` asks whoever has the chunks to upload them."
+          },
+          "erased": {
+            "type": "boolean",
+            "description": "Whether it held it and let it go when the blob had been removed for\nlong enough. With `held` it is `false`. Without, `false` says that the\nblob never arrived."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "held",
+          "erased"
+        ],
+        "description": "`POST /api/v1/blobs/{blob_id}/restore` response body."
       },
       "PinSnapshotRequest": {
         "properties": {

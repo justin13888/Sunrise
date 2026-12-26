@@ -163,9 +163,9 @@ pub enum BlobChunk {
     Absent,
 }
 
-/// The op that removed a blob's last attachment, as [`Transport::blob_delete`]
-/// names it to the relay: the cleartext routing head the relay already reads
-/// off every op, which is what it waits for every device to acknowledge.
+/// The op that removed a blob's last attachment: the cleartext routing head the
+/// relay already reads off every op, which is what it waits for every device to
+/// acknowledge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RemovingOp {
     /// The stream the op was published in.
@@ -174,6 +174,40 @@ pub struct RemovingOp {
     pub device_id: [u8; 16],
     /// Its `seq` from that device.
     pub seq: u64,
+}
+
+/// A blob nothing names any more, as [`Transport::blob_delete`] tells the
+/// relay of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemovedBlob {
+    /// The op that removed it.
+    pub removed_by: RemovingOp,
+    /// How long ago that was, as far as this device can vouch for it.
+    pub removed_for_ms: u64,
+    /// Whether the retention period is over by this device's own clock.
+    pub period_over: bool,
+}
+
+/// What the relay says of a removed blob. Durations and not times, so that no
+/// clock is compared with another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlobRemoval {
+    /// How long until the retention period is over: 0 once it is.
+    pub period_ends_in_ms: u64,
+    /// Whether the relay holds the blob.
+    pub held: bool,
+    /// Whether it held it and has let it go.
+    pub collected: bool,
+}
+
+/// What the relay says of a blob asked back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlobRestored {
+    /// Whether it holds the blob, which nothing will now collect.
+    pub held: bool,
+    /// Whether it held it and has let it go. When neither is so, the blob never
+    /// arrived.
+    pub erased: bool,
 }
 
 /// Async wire transport. Both client and server sides implement this.
@@ -328,22 +362,21 @@ pub trait Transport: Send + Sync {
         Err(TransportError::Unsupported)
     }
 
-    /// `DELETE /api/v1/blobs/{blob_id}`: ask the relay to reclaim a blob once
-    /// its own grace period has passed and every device has seen `removed_by`.
-    /// `Ok(false)` when it holds no such blob, which is as erased as it gets.
+    /// `DELETE /api/v1/blobs/{blob_id}`: tell the relay that a blob is
+    /// removed. The first call starts its retention period, and one made after
+    /// the period is over lets the relay collect it.
     async fn blob_delete(
         &mut self,
         _blob_id: &[u8; 16],
-        _removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
+        _removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
         Err(TransportError::Unsupported)
     }
 
-    /// `POST /api/v1/blobs/{blob_id}/restore`: take back a
-    /// [`blob_delete`](Self::blob_delete). `Ok(true)` when the relay holds the
-    /// blob, deleted before or not, and nothing will reclaim it; `Ok(false)`
-    /// when it holds none, so whoever has the chunks has to upload them.
-    async fn blob_restore(&mut self, _blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    /// `POST /api/v1/blobs/{blob_id}/restore`: call a
+    /// [`blob_delete`](Self::blob_delete) off. Where the relay does not hold
+    /// the blob, whoever has the chunks has to upload them.
+    async fn blob_restore(&mut self, _blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         Err(TransportError::Unsupported)
     }
 
@@ -608,24 +641,28 @@ mod tests {
             ),
             "`Absent` here would read as 'the relay does not hold it' about a relay that was never asked"
         );
-        let removed_by = RemovingOp {
-            stream_id: [0; 16],
-            device_id: [1; 16],
-            seq: 1,
+        let removed = RemovedBlob {
+            removed_by: RemovingOp {
+                stream_id: [0; 16],
+                device_id: [1; 16],
+                seq: 1,
+            },
+            removed_for_ms: 0,
+            period_over: true,
         };
         assert!(
             matches!(
-                t.blob_delete(&[0u8; 16], &removed_by).await,
+                t.blob_delete(&[0u8; 16], &removed).await,
                 Err(TransportError::Unsupported)
             ),
-            "`Ok(false)` here would count a blob some relay still holds as erased"
+            "an answer here would count a blob some relay still holds as erased"
         );
         assert!(
             matches!(
                 t.blob_restore(&[0u8; 16]).await,
                 Err(TransportError::Unsupported)
             ),
-            "`Ok(false)` here would send a whole file again for want of an answer"
+            "an answer here would send a whole file again, or report it lost"
         );
         assert!(
             t.blob_channel(None).is_none(),

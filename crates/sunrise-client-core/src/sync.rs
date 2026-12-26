@@ -52,8 +52,8 @@ use sunrise_core::{
     TransportFactory,
 };
 use sunrise_sync::{
-    BlobChunk, BlobCommit, DeviceSigner, ReinstateOutcome, RemovingOp, RevokeOutcome, SseTransport,
-    SyncState, Transport, TransportError,
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, DeviceSigner, ReinstateOutcome, RemovedBlob,
+    RevokeOutcome, SseTransport, SyncState, Transport, TransportError,
 };
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::watch;
@@ -234,12 +234,12 @@ impl Transport for KickableTransport {
     async fn blob_delete(
         &mut self,
         blob_id: &[u8; 16],
-        removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
-        self.inner.blob_delete(blob_id, removed_by).await
+        removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
+        self.inner.blob_delete(blob_id, removed).await
     }
 
-    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.inner.blob_restore(blob_id).await
     }
 

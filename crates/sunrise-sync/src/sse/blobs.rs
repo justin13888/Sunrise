@@ -8,7 +8,9 @@
 
 use super::rest::{bind, settle, Settled, BLOB_FETCH, CHUNK_UPLOAD, DOCUMENT_CALL, FINALIZE};
 use super::SseTransport;
-use crate::transport::{BlobChunk, BlobCommit, RemovingOp, SnapshotPin, TransportError};
+use crate::transport::{
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, RemovedBlob, SnapshotPin, TransportError,
+};
 use sunrise_relay_client::api::{self, types};
 
 /// The codes a blob route's `404` carries (`docs/06-server/api.md` §Blob
@@ -170,39 +172,50 @@ impl SseTransport {
         Err(self.refuse(&reply))
     }
 
-    /// `DELETE /api/v1/blobs/{blob_id}`: whether there was a blob to tombstone.
+    /// `DELETE /api/v1/blobs/{blob_id}`: say that a blob is removed.
     pub(super) async fn delete_blob(
         &self,
         blob_id: &[u8; 16],
-        removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
+        removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
         let id = blob_name(blob_id);
         let body = types::BlobDeleteRequest {
-            stream_id: hex::encode(removed_by.stream_id),
-            device_id: hex::encode(removed_by.device_id),
-            seq: wire_int(removed_by.seq)?,
+            stream_id: hex::encode(removed.removed_by.stream_id),
+            device_id: hex::encode(removed.removed_by.device_id),
+            seq: wire_int(removed.removed_by.seq)?,
+            removed_for_ms: wire_int(removed.removed_for_ms)?,
+            period_over: removed.period_over,
         };
         let binding = self.sign_json("DELETE", &format!("/api/v1/blobs/{id}"), Some(&body))?;
         let exchange = self.exchange(DOCUMENT_CALL)?;
         let params = bind!(api::DeleteBlobParams::default(), binding);
         let result = exchange.client().delete_blob(id, params, &body).await;
         match settle(&exchange, result)? {
-            Settled::Value(_) => Ok(true),
-            Settled::Refused(reply) if coded_404(&reply, NOT_FOUND) => Ok(false),
+            Settled::Value(said) => Ok(BlobRemoval {
+                period_ends_in_ms: reply_int(said.period_ends_in_ms, "period_ends_in_ms")?,
+                held: said.held,
+                collected: said.collected,
+            }),
             Settled::Refused(reply) => Err(self.refuse(&reply)),
         }
     }
 
-    /// `POST /api/v1/blobs/{blob_id}/restore`: whether the relay holds the blob.
-    pub(super) async fn restore_blob(&self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    /// `POST /api/v1/blobs/{blob_id}/restore`: whether the relay holds the
+    /// blob, or did.
+    pub(super) async fn restore_blob(
+        &self,
+        blob_id: &[u8; 16],
+    ) -> Result<BlobRestored, TransportError> {
         let id = blob_name(blob_id);
         let binding = self.sign_empty("POST", &format!("/api/v1/blobs/{id}/restore"))?;
         let exchange = self.exchange(DOCUMENT_CALL)?;
         let params = bind!(api::RestoreBlobParams::default(), binding);
         let result = exchange.client().restore_blob(id, params).await;
         match settle(&exchange, result)? {
-            Settled::Value(()) => Ok(true),
-            Settled::Refused(reply) if coded_404(&reply, NOT_FOUND) => Ok(false),
+            Settled::Value(said) => Ok(BlobRestored {
+                held: said.held,
+                erased: said.erased,
+            }),
             Settled::Refused(reply) => Err(self.refuse(&reply)),
         }
     }

@@ -341,7 +341,7 @@ impl Core {
         let now_ms = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
         let ceiling = if moved {
             1
-        } else if refuses_the_upload(error) {
+        } else if refuses_this(error) {
             UPLOAD_ROW_CORRUPT - 1
         } else {
             UPLOAD_LINK_FAILURE_LEVEL
@@ -482,10 +482,10 @@ pub(crate) async fn upload_queued_blobs<T: Transport + ?Sized>(
     Ok(tried)
 }
 
-/// Whether `e` is the relay refusing this upload, as opposed to a failure any
-/// upload would have met: a dropped link, a busy or failing relay, or a
+/// Whether `e` is the relay refusing this request, as opposed to a failure any
+/// other would have met: a dropped link, a busy or failing relay, or a
 /// credential it no longer takes.
-fn refuses_the_upload(e: &TransportError) -> bool {
+pub(crate) fn refuses_this(e: &TransportError) -> bool {
     let TransportError::Server { code, .. } = e else {
         return false;
     };
@@ -534,8 +534,8 @@ async fn open_upload<T: Transport + ?Sized>(
             Ok(None) => {}
         }
         match transport.blob_restore(&row.relay_id()).await {
-            Ok(true) => return Ok(None),
-            Ok(false) | Err(TransportError::Unsupported) => {}
+            Ok(answer) if answer.held => return Ok(None),
+            Ok(_) | Err(TransportError::Unsupported) => {}
             Err(e) => return Err(e),
         }
         core.forget_blob_upload_id(&row.blob_id)

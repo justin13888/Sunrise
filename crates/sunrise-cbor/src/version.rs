@@ -745,8 +745,8 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// words search corrects a typo to. It starts empty and is written with both
 /// full-text indexes at the next open, whose layout version changed. Not wire.
 ///
-/// `64` is migration `0064_blob_lifecycle.sql` (#1490): `blob_staging` and
-/// `blob_removals`, which start empty, `blob_cache.complete`,
+/// `64` is migration `0064_blob_lifecycle.sql` (#1490): `blob_staging`,
+/// `blob_removals` and `blob_returns`, which start empty, `blob_cache.complete`,
 /// `blob_uploads.last_error` and two indexes over `attachments`. All local to
 /// the device; no row is rewritten and no projection moves. Not wire.
 pub const STORAGE_V: u16 = 64;

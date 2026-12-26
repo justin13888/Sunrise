@@ -10,8 +10,9 @@ use async_trait::async_trait;
 use sunrise_core::{BoxTransport, CredentialRead, TransportFactory};
 use sunrise_server::{ServerConfig, ServerState};
 use sunrise_sync::transport::{
-    BlobChunk, BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RemovingOp, RevokeOutcome, SnapshotPin, Transport, TransportError,
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
+    KeyBundlePinned, ReinstateOutcome, RemovedBlob, RevokeOutcome, SnapshotPin, Transport,
+    TransportError,
 };
 use sunrise_sync::{DeviceSigner, SseTransport};
 use tokio::task::JoinHandle;
@@ -340,12 +341,12 @@ impl Transport for RefusesFirstUpload {
     async fn blob_delete(
         &mut self,
         blob_id: &[u8; 16],
-        removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
-        self.inner.blob_delete(blob_id, removed_by).await
+        removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
+        self.inner.blob_delete(blob_id, removed).await
     }
 
-    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.inner.blob_restore(blob_id).await
     }
 

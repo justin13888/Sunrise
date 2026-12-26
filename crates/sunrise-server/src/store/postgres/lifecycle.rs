@@ -15,14 +15,15 @@ use crate::store::recovery::MAX_RETIRED;
 use crate::store::tx::op;
 use crate::store::{
     AccountSummary, CommittedBlob, DeclaredCursor, IdentityChainPinned, KeyBundlePinned,
-    MetadataError, NewTombstone, PinnedIdentityChain, PinnedKeyBundle, PinnedSnapshot,
-    RetiredRecoveryBlob, StoreStats,
+    MetadataError, PinnedIdentityChain, PinnedKeyBundle, PinnedSnapshot, RetiredRecoveryBlob,
+    StoreStats,
 };
 
 const SUMMARY: &str = "SELECT a.account_id, a.created_at_ms, a.delete_requested_at_ms,
         (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND NOT d.revoked),
         (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND d.revoked),
-        (SELECT COUNT(*) FROM blob_tombstones t WHERE t.account_id = a.account_id)
+        (SELECT COUNT(*) FROM blob_tombstones t
+          WHERE t.account_id = a.account_id AND t.collected_at_ms IS NULL)
    FROM accounts a";
 
 fn summary(r: &Row) -> AccountSummary {
@@ -179,52 +180,6 @@ impl PgStore {
         Ok(n == 1)
     }
 
-    pub(super) async fn tombstone_blob(
-        &self,
-        account_id: &str,
-        t: &NewTombstone,
-        now_ms: u64,
-    ) -> Result<(), MetadataError> {
-        let _op = op("store.tombstone_blob");
-        self.client()
-            .await?
-            .execute(
-                "INSERT INTO blob_tombstones (account_id, blob_key, stream_id, origin_device, seq,
-                     deleted_by, tombstoned_at_ms)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)
-                 ON CONFLICT (account_id, blob_key) DO NOTHING",
-                &[
-                    &account_id,
-                    &&t.blob_key[..],
-                    &&t.stream_id[..],
-                    &&t.origin_device[..],
-                    &signed(t.seq),
-                    &t.deleted_by,
-                    &signed(now_ms),
-                ],
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(())
-    }
-
-    pub(super) async fn clear_tombstone(
-        &self,
-        account_id: &str,
-        blob_key: &[u8; 16],
-    ) -> Result<(), MetadataError> {
-        let _op = op("store.clear_tombstone");
-        self.client()
-            .await?
-            .execute(
-                "DELETE FROM blob_tombstones WHERE account_id = $1 AND blob_key = $2",
-                &[&account_id, &&blob_key[..]],
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(())
-    }
-
     pub(super) async fn record_cursors(
         &self,
         device_id: &str,
@@ -254,50 +209,6 @@ impl PgStore {
             .map_err(unavailable)?;
         }
         tx.commit().await.map_err(unavailable)
-    }
-
-    /// `Store::collectable_blobs`: the same quorum, word for word but for
-    /// `IS DISTINCT FROM`, Postgres's spelling of SQLite's `IS NOT`.
-    pub(super) async fn collectable_blobs(
-        &self,
-        tombstoned_by_ms: u64,
-        active_since_ms: u64,
-    ) -> Result<Vec<(String, [u8; 16])>, MetadataError> {
-        let _op = op("store.collectable_blobs");
-        let rows = self
-            .client()
-            .await?
-            .query(
-                "SELECT t.account_id, t.blob_key FROM blob_tombstones t
-                  WHERE t.tombstoned_at_ms <= $1
-                    AND NOT EXISTS (
-                        SELECT 1 FROM devices d
-                         WHERE d.account_id = t.account_id
-                           AND NOT d.revoked
-                           AND d.device_id IS DISTINCT FROM t.deleted_by
-                           AND EXISTS (SELECT 1 FROM device_cursors c
-                                        WHERE c.device_id = d.device_id
-                                          AND c.reported_at_ms >= $2)
-                           AND NOT EXISTS (SELECT 1 FROM device_cursors c
-                                            WHERE c.device_id = d.device_id
-                                              AND c.stream_id = t.stream_id
-                                              AND c.origin_device = t.origin_device
-                                              AND c.applied_seq >= t.seq))
-                    AND NOT EXISTS (SELECT 1 FROM stream_snapshots s
-                                     WHERE s.account_id = t.account_id
-                                       AND s.blob_key = t.blob_key)
-                    AND NOT EXISTS (SELECT 1 FROM key_bundles k
-                                     WHERE k.account_id = t.account_id
-                                       AND k.blob_key = t.blob_key)
-                  ORDER BY t.tombstoned_at_ms",
-                &[&signed(tombstoned_by_ms), &signed(active_since_ms)],
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(rows
-            .iter()
-            .filter_map(|r| key16(r.get(1)).map(|k| (r.get(0), k)))
-            .collect())
     }
 
     pub(super) async fn account_summaries(&self) -> Result<Vec<AccountSummary>, MetadataError> {
@@ -340,7 +251,7 @@ impl PgStore {
                     (SELECT COUNT(*) FROM devices WHERE NOT revoked),
                     (SELECT COUNT(*) FROM devices WHERE revoked),
                     (SELECT COUNT(*) FROM push_tokens),
-                    (SELECT COUNT(*) FROM blob_tombstones),
+                    (SELECT COUNT(*) FROM blob_tombstones WHERE collected_at_ms IS NULL),
                     (SELECT COALESCE(SUM(size_bytes), 0)::BIGINT FROM committed_blobs),
                     (SELECT COUNT(*) FROM relay_frames),
                     (SELECT COALESCE(SUM(n_bytes), 0)::BIGINT FROM relay_frames)",

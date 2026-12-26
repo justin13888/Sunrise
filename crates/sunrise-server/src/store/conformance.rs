@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::{
     Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, IdentityChainPinned,
-    KeyBundlePinned, MetadataError, MetadataStore, NewDevice, NewTombstone, PinnedIdentityChain,
-    PinnedKeyBundle, PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, StoreStats,
+    KeyBundlePinned, MetadataError, MetadataStore, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
+    PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, StoreStats,
 };
 use super::{GrantCreated, ViewerGrant};
 use crate::account_ns::account_key;
@@ -21,6 +21,7 @@ use crate::relay_log::{Appended, DurableCaps, Replay};
 mod grants;
 mod pins;
 mod reinstatement;
+mod removals;
 mod rename;
 
 /// A backend that never answers, standing in for a shared one that lost its
@@ -185,12 +186,6 @@ impl MetadataStore for Unreachable {
     async fn erase_account(&self, _: &str) -> Result<bool, MetadataError> {
         Err(down())
     }
-    async fn tombstone_blob(&self, _: &str, _: &NewTombstone, _: u64) -> Result<(), MetadataError> {
-        Err(down())
-    }
-    async fn clear_tombstone(&self, _: &str, _: &[u8; 16]) -> Result<(), MetadataError> {
-        Err(down())
-    }
     async fn record_blob(&self, _: &CommittedBlob) -> Result<(), MetadataError> {
         Err(down())
     }
@@ -256,13 +251,6 @@ impl MetadataStore for Unreachable {
         Err(down())
     }
     async fn withdraw_viewer_grant(&self, _: &[u8; 16], _: &str) -> Result<bool, MetadataError> {
-        Err(down())
-    }
-    async fn collectable_blobs(
-        &self,
-        _: u64,
-        _: u64,
-    ) -> Result<Vec<(String, [u8; 16])>, MetadataError> {
         Err(down())
     }
     async fn account_summaries(&self) -> Result<Vec<AccountSummary>, MetadataError> {
@@ -366,6 +354,13 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     grants::a_grant_is_listed_and_withdrawn_by_either_party(store).await;
     grants::expired_grants_do_not_count_toward_the_cap(store).await;
     grants::a_grant_goes_with_either_account(store).await;
+    removals::a_removal_is_confirmed_after_its_period(store).await;
+    removals::a_period_runs_from_the_newest_removal(store).await;
+    removals::a_removal_waits_for_every_device_in_use(store).await;
+    removals::an_unsigned_removal_waits_longer(store).await;
+    removals::a_restore_wins_until_the_bytes_go(store).await;
+    removals::a_collected_blob_is_removed_again_like_any_other(store).await;
+    removals::a_pinned_blob_is_never_collected(store).await;
     erasure_is_whole_and_touches_no_other_account(store).await;
     store
         .ping(Duration::from_secs(2))

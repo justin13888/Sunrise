@@ -17,11 +17,19 @@
 -- chunk and leaves in the transaction that writes the attachment, so a row
 -- found at launch is an attach that never happened, and its chunks go.
 --
--- `blob_removals`: a blob no live attachment names any more, since when this
--- device has known it, and the op that removed it, which is what the relay
--- waits for every device to acknowledge. `relay_deleted_at_ms` and
--- `erased_at_ms` say which copies have been let go. `lost_at_ms` marks a file
--- that came back after both were.
+-- `blob_removals`: a blob no live attachment names any more, with the op that
+-- removed it (`stream_id`, `device_id`, `seq`) and that op's own time
+-- (`removed_at_ms`). Another op is another removal, and starts the row again.
+-- `kept_ms` is how long this device has witnessed the blob to be removed, up to
+-- `looked_at_ms`. The relay was last asked to let it go at `asked_at_ms` and is
+-- asked again `ask_after_ms` later; `collected` and `erased_at_ms` say which
+-- copies are gone, its and this device's. `lost_at_ms` marks a file that came
+-- back after every copy was.
+--
+-- `blob_returns`: a live blob an op brought back, with that op, and whether the
+-- relay has answered for it (`settled`). One device's restore can reach another
+-- that never saw the removal and holds the only copy left, so this is kept
+-- apart from the removals.
 --
 -- `blob_cache.complete`: 0 while a download holds only some of the chunks, so
 -- the cache's limit and Clear cache cover those too. Every row before this
@@ -32,7 +40,7 @@
 --
 -- The two indexes answer "does anything still name this blob".
 --
--- Both new tables start empty and are local to this device. No row is
+-- The new tables start empty and are local to this device. No row is
 -- rewritten and no projection moves.
 
 CREATE TABLE blob_staging (
@@ -41,16 +49,29 @@ CREATE TABLE blob_staging (
 ) WITHOUT ROWID;
 
 CREATE TABLE blob_removals (
-    blob_id              BLOB PRIMARY KEY,
-    attachment_id        BLOB NOT NULL,
-    relay_id             BLOB,
-    stream_id            BLOB,
-    device_id            BLOB,
-    seq                  INTEGER,
-    removed_at_ms        INTEGER NOT NULL,
-    relay_deleted_at_ms  INTEGER,
-    erased_at_ms         INTEGER,
-    lost_at_ms           INTEGER
+    blob_id        BLOB PRIMARY KEY,
+    attachment_id  BLOB NOT NULL,
+    relay_id       BLOB,
+    stream_id      BLOB,
+    device_id      BLOB,
+    seq            INTEGER,
+    removed_at_ms  INTEGER NOT NULL,
+    kept_ms        INTEGER NOT NULL DEFAULT 0,
+    looked_at_ms   INTEGER NOT NULL DEFAULT 0,
+    asked_at_ms    INTEGER,
+    ask_after_ms   INTEGER NOT NULL DEFAULT 0,
+    collected      INTEGER NOT NULL DEFAULT 0,
+    erased_at_ms   INTEGER,
+    lost_at_ms     INTEGER
+) WITHOUT ROWID;
+
+CREATE TABLE blob_returns (
+    blob_id      BLOB PRIMARY KEY,
+    stream_id    BLOB,
+    device_id    BLOB,
+    seq          INTEGER,
+    settled      INTEGER NOT NULL,
+    asked_at_ms  INTEGER NOT NULL
 ) WITHOUT ROWID;
 
 ALTER TABLE blob_cache ADD COLUMN complete INTEGER NOT NULL DEFAULT 1;

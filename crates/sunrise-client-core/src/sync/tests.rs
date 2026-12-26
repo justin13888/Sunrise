@@ -198,11 +198,14 @@ impl Transport for Echo {
     async fn blob_delete(
         &mut self,
         _blob_id: &[u8; 16],
-        _removed_by: &sunrise_sync::RemovingOp,
-    ) -> Result<bool, TransportError> {
+        _removed: &sunrise_sync::RemovedBlob,
+    ) -> Result<sunrise_sync::BlobRemoval, TransportError> {
         Err(echoed("blob_delete"))
     }
-    async fn blob_restore(&mut self, _blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    async fn blob_restore(
+        &mut self,
+        _blob_id: &[u8; 16],
+    ) -> Result<sunrise_sync::BlobRestored, TransportError> {
         Err(echoed("blob_restore"))
     }
     fn blob_channel(&self, _bearer: Option<&str>) -> Option<sunrise_core::BoxTransport> {
@@ -297,10 +300,14 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
     let mut t = link.wrap(Box::new(Echo));
     let id = [7u8; 16];
     let digest = [9u8; 32];
-    let removed_by = sunrise_sync::RemovingOp {
-        stream_id: id,
-        device_id: id,
-        seq: 1,
+    let removed = sunrise_sync::RemovedBlob {
+        removed_by: sunrise_sync::RemovingOp {
+            stream_id: id,
+            device_id: id,
+            seq: 1,
+        },
+        removed_for_ms: 0,
+        period_over: false,
     };
     let answers: Vec<(&str, Result<(), TransportError>)> = vec![
         ("send_frame", t.send_frame(vec![1]).await),
@@ -322,10 +329,7 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
             "blob_fetch_chunk",
             t.blob_fetch_chunk(&id, 0, Some(&id)).await.map(drop),
         ),
-        (
-            "blob_delete",
-            t.blob_delete(&id, &removed_by).await.map(drop),
-        ),
+        ("blob_delete", t.blob_delete(&id, &removed).await.map(drop)),
         ("blob_restore", t.blob_restore(&id).await.map(drop)),
         (
             "blob_channel",

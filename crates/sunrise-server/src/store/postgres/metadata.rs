@@ -10,8 +10,8 @@ use crate::relay::{ConnId, FrameHead, StreamKey};
 use crate::relay_log::{Appended, DurableCaps, Replay};
 use crate::store::{
     Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, IdentityChainPinned,
-    KeyBundlePinned, MetadataError, MetadataStore, NewDevice, NewTombstone, PinnedIdentityChain,
-    PinnedKeyBundle, PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, StoreStats,
+    KeyBundlePinned, MetadataError, MetadataStore, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
+    PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, StoreStats,
 };
 use crate::store::{GrantCreated, ViewerGrant};
 
@@ -213,21 +213,6 @@ impl MetadataStore for PgStore {
     async fn erase_account(&self, account_id: &str) -> Result<bool, MetadataError> {
         Self::erase_account(self, account_id).await
     }
-    async fn tombstone_blob(
-        &self,
-        account_id: &str,
-        t: &NewTombstone,
-        now_ms: u64,
-    ) -> Result<(), MetadataError> {
-        Self::tombstone_blob(self, account_id, t, now_ms).await
-    }
-    async fn clear_tombstone(
-        &self,
-        account_id: &str,
-        blob_key: &[u8; 16],
-    ) -> Result<(), MetadataError> {
-        Self::clear_tombstone(self, account_id, blob_key).await
-    }
     async fn record_blob(&self, blob: &CommittedBlob) -> Result<(), MetadataError> {
         Self::record_blob(self, blob).await
     }
@@ -308,13 +293,6 @@ impl MetadataStore for PgStore {
         account_id: &str,
     ) -> Result<bool, MetadataError> {
         Self::withdraw_viewer_grant(self, grant_id, account_id).await
-    }
-    async fn collectable_blobs(
-        &self,
-        tombstoned_by_ms: u64,
-        active_since_ms: u64,
-    ) -> Result<Vec<(String, [u8; 16])>, MetadataError> {
-        Self::collectable_blobs(self, tombstoned_by_ms, active_since_ms).await
     }
     async fn account_summaries(&self) -> Result<Vec<AccountSummary>, MetadataError> {
         Self::account_summaries(self).await

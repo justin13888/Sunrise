@@ -226,6 +226,7 @@ fn age(path: &std::path::Path) {
         .execute_batch(
             "DROP TABLE blob_staging;
              DROP TABLE blob_removals;
+             DROP TABLE blob_returns;
              ALTER TABLE blob_cache DROP COLUMN complete;
              ALTER TABLE blob_uploads DROP COLUMN last_error;
              DROP INDEX attachments_by_blob;

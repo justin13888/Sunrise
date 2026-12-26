@@ -2,7 +2,7 @@
 //! fetch, their caps and deadlines, and their refusals.
 
 use super::*;
-use crate::transport::{BlobChunk, RemovingOp};
+use crate::transport::{BlobChunk, BlobRemoval, BlobRestored, RemovedBlob, RemovingOp};
 
 /// The blob surface is bounded too — and by a deadline of its own.
 ///
@@ -473,33 +473,54 @@ async fn an_upload_status_is_the_chunks_held_or_a_spent_upload() {
     assert_byte_binding(&relay.seen()[0]);
 }
 
-/// A deletion names the op that removed the blob, and it and a restore both
-/// say whether the relay held one.
+/// A deletion names the op that removed the blob and how long it has been gone,
+/// and both it and a restore read back what became of the blob. An answer that
+/// does not say is a failure, and so is that of a relay with no such route:
+/// neither has said that the blob is gone.
 #[tokio::test]
 async fn a_blob_is_deleted_and_restored_by_name() {
-    let gone = relay::Canned::json(404, r#"{"code":"BLOB_NOT_FOUND"}"#);
     let relay = relay::start(vec![
+        relay::Canned::json(
+            202,
+            r#"{"period_ends_in_ms":9,"held":true,"collected":false}"#,
+        ),
         relay::Canned::json(202, r#"{"collect_after_ms":9}"#),
-        gone.clone(),
+        relay::Canned::json(200, r#"{"held":false,"erased":true}"#),
         relay::Canned::empty(204),
-        gone,
         relay::Canned::empty(404),
     ])
     .await;
     let mut t = dial(&relay);
     let blob = [0x0fu8; 16];
-    let op = RemovingOp {
-        stream_id: [0x5a; 16],
-        device_id: [0xd1; 16],
-        seq: 42,
+    let removed = RemovedBlob {
+        removed_by: RemovingOp {
+            stream_id: [0x5a; 16],
+            device_id: [0xd1; 16],
+            seq: 42,
+        },
+        removed_for_ms: 7,
+        period_over: true,
     };
-    assert!(t.blob_delete(&blob, &op).await.expect("tombstoned"));
-    assert!(!t.blob_delete(&blob, &op).await.expect("already gone"));
-    assert!(t.blob_restore(&blob).await.expect("restored"));
-    assert!(!t.blob_restore(&blob).await.expect("collected"));
-    t.blob_restore(&blob)
+    assert_eq!(
+        t.blob_delete(&blob, &removed).await.expect("an answer"),
+        BlobRemoval {
+            period_ends_in_ms: 9,
+            held: true,
+            collected: false,
+        }
+    );
+    t.blob_delete(&blob, &removed)
         .await
-        .expect_err("a relay with no such route has not said the blob is gone");
+        .expect_err("an older relay's answer");
+    assert_eq!(
+        t.blob_restore(&blob).await.expect("an answer"),
+        BlobRestored {
+            held: false,
+            erased: true,
+        }
+    );
+    t.blob_restore(&blob).await.expect_err("no answer in it");
+    t.blob_restore(&blob).await.expect_err("no such route");
 
     let seen = relay.seen();
     assert_eq!(seen[0].method, "DELETE");
@@ -509,6 +530,8 @@ async fn a_blob_is_deleted_and_restored_by_name() {
             "stream_id": "5a".repeat(16),
             "device_id": "d1".repeat(16),
             "seq": 42,
+            "removed_for_ms": 7,
+            "period_over": true,
         })
     );
     assert_json_binding(&seen[0]);

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::test_support::{a_task, BlobRelay};
-use sunrise_sync::{BlobChunk, BlobCommit, RemovingOp};
+use sunrise_sync::{BlobChunk, BlobCommit, BlobRemoval, BlobRestored, RemovedBlob};
 
 /// Opens a blob channel for the bearer it is given.
 type Channels = Arc<dyn Fn(Option<&str>) -> BoxTransport + Send + Sync>;
@@ -140,11 +140,11 @@ impl Transport for Shared {
     async fn blob_delete(
         &mut self,
         blob_id: &[u8; 16],
-        removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
-        self.0.lock().await.blob_delete(blob_id, removed_by).await
+        removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
+        self.0.lock().await.blob_delete(blob_id, removed).await
     }
-    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.0.lock().await.blob_restore(blob_id).await
     }
 }

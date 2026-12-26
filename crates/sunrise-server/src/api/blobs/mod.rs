@@ -11,9 +11,9 @@
 //!    the client's `content_hash`, and only then commits under the content
 //!    address.
 //! 4. `GET /blobs/{blob_id}/chunks/{chunk_idx}` reads one committed chunk.
-//! 5. `DELETE /blobs/{blob_id}` tombstones a committed blob; its ciphertext
-//!    stays readable until maintenance collects it, and
-//!    `POST /blobs/{blob_id}/restore` takes the tombstone back.
+//! 5. `DELETE /blobs/{blob_id}` says the blob is removed; its ciphertext stays
+//!    readable until maintenance collects it, and
+//!    `POST /blobs/{blob_id}/restore` calls that off.
 //!
 //! `GET /blobs/uploads/{upload_id}` says which chunks an open upload holds, so
 //! an interrupted one is resumed rather than sent again. `GET
@@ -55,7 +55,7 @@ pub mod fetch;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use delete::{BlobDeleteRequest, BlobDeleteResponse};
+pub use delete::{BlobDeleteRequest, BlobDeleteResponse, BlobRestoreResponse};
 // The id newtypes live in the crate-private `api::ids`; re-exported so the
 // pub fields of `FinalizeRequest`, `ChunkPath` and `BlobIdPath` carry types
 // a caller outside the crate can name.
@@ -485,10 +485,26 @@ async fn commit(
         return Err(hash_mismatch("content_hash mismatch"));
     }
 
+    // The same ciphertext uploaded again is the attachment coming back, so its
+    // removal is off. Before the first chunk is written, because a pass that
+    // is deleting the old copy would take the new one with it.
+    let blob = blob_key(&content_hash);
+    let now_ms = state.clock.now_ms();
+    let claimed_since_ms = now_ms.saturating_sub(state.config.retention().gc_claim_ms);
+    let account_id = &caller.principal.account.account_id;
+    if !state
+        .store
+        .admit_blob(account_id, &blob, claimed_since_ms)
+        .await?
+    {
+        return Err(ApiError::unavailable(
+            "an earlier copy of this blob is being deleted",
+        ));
+    }
+
     // Commit under the content address. Written chunk-by-chunk, then the
     // manifest LAST: a reader that finds no manifest sees no blob, so a crash
     // mid-commit leaves an invisible partial rather than a short read.
-    let blob = blob_key(&content_hash);
     let write_span = sunrise_telemetry::span(
         "blob.chunk_write",
         [
@@ -532,8 +548,8 @@ async fn commit(
 }
 
 /// What `finalize` owes once the manifest has made `blob` readable: the
-/// ledger row and the tombstone, the upload's pending area and ledger entry,
-/// and the upload's metrics.
+/// ledger row, the upload's pending area and ledger entry, and the upload's
+/// metrics.
 async fn settle(
     state: &ServerState,
     caller: &Caller,
@@ -554,10 +570,6 @@ async fn settle(
             size_bytes,
         })
         .await?;
-    // The same ciphertext uploaded again is the attachment coming back — a
-    // detach undone, or the same file attached elsewhere — so any tombstone
-    // on its content address no longer describes it.
-    state.store.clear_tombstone(account_id, &blob).await?;
     // Read before the pending area, which holds it, is discarded. A reading
     // that is not there is no sample, never a failed finalize.
     let opened_at_ms = state

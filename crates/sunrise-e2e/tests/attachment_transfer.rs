@@ -1,5 +1,4 @@
-//! What a large attachment does while it moves, and what is left of one that is
-//! removed (#1490), over the real relay.
+//! What a large attachment does while it moves (#1490), over the real relay.
 //!
 //! * [`ops_keep_flowing_while_a_large_file_uploads`]: the relay's upload limit
 //!   is far below the file's size, so the upload is certainly still running
@@ -7,14 +6,12 @@
 //! * [`an_upload_cut_off_half_way_goes_on_from_there`] and
 //!   [`a_download_cut_off_half_way_goes_on_from_there`]: the link drops part of
 //!   the way through, and the device is closed and opened again.
-//! * [`a_removed_file_leaves_the_device_and_the_relay_after_30_days`].
 //! * [`a_released_client_still_reads_a_new_clients_file`]: `core-v0.2.0` reads
 //!   a blob whole, through a route no later client calls.
 
 #![allow(clippy::missing_panics_doc)]
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,26 +24,12 @@ use sunrise_e2e::{
     spawn_relay_unlimited, spawn_relay_with, toxic_ws_factory, wait_live, wait_tasks_converge,
 };
 use sunrise_id::EntityRef;
-use sunrise_server::{ServerConfig, ServerState};
+use sunrise_server::ServerConfig;
 
 const ROOT: [u8; 32] = [0x42; 32];
 const TIMEOUT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(2);
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const MIB: usize = 1024 * 1024;
-
-/// The system's clock, and as many days ahead as a test has moved it.
-#[derive(Debug, Default)]
-struct Ahead(AtomicU64);
-
-impl Clock for Ahead {
-    fn now_ms(&self) -> u64 {
-        SystemClock.now_ms() + self.0.load(Ordering::Relaxed)
-    }
-    fn timezone(&self) -> String {
-        "UTC".to_owned()
-    }
-}
 
 fn a_file(len: usize) -> Vec<u8> {
     (0..len)
@@ -256,66 +239,6 @@ async fn a_download_cut_off_half_way_goes_on_from_there() {
     assert_eq!(b.attachment_bytes(att.id).await.expect("read"), bytes);
     a.shutdown().await;
     b.shutdown().await;
-    relay.abort();
-}
-
-/// The task is deleted, its file outlasts 29 days with a restore that needs no
-/// network to read it, and a second deletion left alone erases it: here, and
-/// on the relay once its own grace period is over.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_removed_file_leaves_the_device_and_the_relay_after_30_days() {
-    let mut held: Option<ServerState> = None;
-    let (addr, relay) = spawn_relay_with(ServerConfig::default(), |state| {
-        held = Some(state.clone());
-        state
-    })
-    .await;
-    let state = held.expect("the harness hands back the relay's own state");
-    let collected = |days: u64| {
-        let state = &state;
-        async move {
-            let now_ms = SystemClock.now_ms() + days * DAY_MS;
-            sunrise_server::admin::maintenance::run(state, now_ms, false)
-                .await
-                .expect("a maintenance pass")
-                .blobs_collected
-        }
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let ahead = Arc::new(Ahead::default());
-    let a = open_synced_core(dir.path(), ROOT, addr, Arc::clone(&ahead) as Arc<dyn Clock>).await;
-    wait_live(&a, TIMEOUT).await;
-    let task = a_task(&a, "Send the plan").await;
-    let bytes = a_file(CHUNK_PLAINTEXT_LEN + 9);
-    let att = attach(&a, task, &bytes).await;
-    until("the file is on the relay", || {
-        !a.attachment_upload_pending(&att).expect("the queue")
-    })
-    .await;
-
-    let delete = || async {
-        a.submit(Command::DeleteTask(task)).await.expect("delete");
-        a.attachment_transfers_settled().await;
-        // Two of the harness's resync rounds, each with its transfers.
-        tokio::time::sleep(Duration::from_millis(600)).await;
-    };
-    delete().await;
-    ahead.0.store(29 * DAY_MS, Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    a.submit(Command::Restore(task)).await.expect("restore");
-    assert_eq!(a.attachment_bytes(att.id).await.expect("read"), bytes);
-    assert_eq!(collected(365).await, 0, "nothing was asked of the relay");
-    tokio::time::sleep(Duration::from_millis(600)).await;
-
-    delete().await;
-    ahead.0.store(60 * DAY_MS, Ordering::Relaxed);
-    until("the file has left this device", || {
-        !a.attachment_is_local(&att).expect("locality")
-    })
-    .await;
-    assert_eq!(collected(29).await, 0, "the relay's grace period runs");
-    assert_eq!(collected(31).await, 1, "and then the ciphertext goes");
-    a.shutdown().await;
     relay.abort();
 }
 

@@ -637,6 +637,7 @@ fn a_v63_vaults_attachments_are_whole_and_none_is_being_written_or_removed() {
     let (_dir, db) = open_migrated(&fixture_name(63));
     assert_eq!(row_count(&db, "blob_staging"), 0);
     assert_eq!(row_count(&db, "blob_removals"), 0);
+    assert_eq!(row_count(&db, "blob_returns"), 0);
     let count = |sql: &str| -> i64 { db.conn().query_row(sql, [], |r| r.get(0)).unwrap() };
     let cached = row_count(&db, "blob_cache");
     assert!(cached > 0, "the fixture's cached blob survives");

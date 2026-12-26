@@ -2,7 +2,9 @@
 //! transport's, refused while the link is partitioned.
 
 use async_trait::async_trait;
-use sunrise_sync::transport::{BlobChunk, BlobCommit, RemovingOp, Transport, TransportError};
+use sunrise_sync::transport::{
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, RemovedBlob, Transport, TransportError,
+};
 
 use super::FaultHandle;
 
@@ -89,12 +91,12 @@ impl Transport for ToxicChannel {
     async fn blob_delete(
         &mut self,
         blob_id: &[u8; 16],
-        removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
-        self.link()?.blob_delete(blob_id, removed_by).await
+        removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
+        self.link()?.blob_delete(blob_id, removed).await
     }
 
-    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.link()?.blob_restore(blob_id).await
     }
 }

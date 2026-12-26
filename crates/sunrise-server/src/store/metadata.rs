@@ -28,10 +28,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use super::{
-    Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, GrantCreated,
-    IdentityChainPinned, KeyBundlePinned, NewDevice, NewTombstone, PinnedIdentityChain,
-    PinnedKeyBundle, PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, Store,
-    StoreError, StoreStats, ViewerGrant,
+    Account, AccountSummary, BlobRemovals, CommittedBlob, DeclaredCursor, Device, GrantCreated,
+    IdentityChainPinned, KeyBundlePinned, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
+    PinnedSnapshot, Reinstatement, RetiredRecoveryBlob, SignedBy, Store, StoreError, StoreStats,
+    ViewerGrant,
 };
 use crate::auth::Subject;
 use crate::relay::{FrameHead, StreamKey};
@@ -97,7 +97,7 @@ impl From<StoreError> for MetadataError {
 ///   account's rows and its relay frames together, and nothing of another
 ///   account's.
 #[async_trait::async_trait]
-pub trait MetadataStore: Send + Sync + std::fmt::Debug {
+pub trait MetadataStore: BlobRemovals + Send + Sync + std::fmt::Debug {
     // --- accounts -----------------------------------------------------------
 
     /// [`Store::resolve_account`].
@@ -262,19 +262,6 @@ pub trait MetadataStore: Send + Sync + std::fmt::Debug {
     ) -> Result<Vec<String>, MetadataError>;
     /// [`Store::erase_account`].
     async fn erase_account(&self, account_id: &str) -> Result<bool, MetadataError>;
-    /// [`Store::tombstone_blob`].
-    async fn tombstone_blob(
-        &self,
-        account_id: &str,
-        t: &NewTombstone,
-        now_ms: u64,
-    ) -> Result<(), MetadataError>;
-    /// [`Store::clear_tombstone`].
-    async fn clear_tombstone(
-        &self,
-        account_id: &str,
-        blob_key: &[u8; 16],
-    ) -> Result<(), MetadataError>;
     /// [`Store::record_blob`].
     async fn record_blob(&self, blob: &CommittedBlob) -> Result<(), MetadataError>;
     /// [`Store::forget_blob`].
@@ -338,12 +325,6 @@ pub trait MetadataStore: Send + Sync + std::fmt::Debug {
         grant_id: &[u8; 16],
         account_id: &str,
     ) -> Result<bool, MetadataError>;
-    /// [`Store::collectable_blobs`].
-    async fn collectable_blobs(
-        &self,
-        tombstoned_by_ms: u64,
-        active_since_ms: u64,
-    ) -> Result<Vec<(String, [u8; 16])>, MetadataError>;
     /// [`Store::account_summaries`].
     async fn account_summaries(&self) -> Result<Vec<AccountSummary>, MetadataError>;
     /// [`Store::account_summary`].
@@ -667,21 +648,6 @@ impl MetadataStore for Store {
     async fn erase_account(&self, account_id: &str) -> Result<bool, MetadataError> {
         Ok(Self::erase_account(self, account_id)?)
     }
-    async fn tombstone_blob(
-        &self,
-        account_id: &str,
-        t: &NewTombstone,
-        now_ms: u64,
-    ) -> Result<(), MetadataError> {
-        Ok(Self::tombstone_blob(self, account_id, t, now_ms)?)
-    }
-    async fn clear_tombstone(
-        &self,
-        account_id: &str,
-        blob_key: &[u8; 16],
-    ) -> Result<(), MetadataError> {
-        Ok(Self::clear_tombstone(self, account_id, blob_key)?)
-    }
     async fn record_blob(&self, blob: &CommittedBlob) -> Result<(), MetadataError> {
         Ok(Self::record_blob(self, blob)?)
     }
@@ -762,17 +728,6 @@ impl MetadataStore for Store {
         account_id: &str,
     ) -> Result<bool, MetadataError> {
         Ok(Self::withdraw_viewer_grant(self, grant_id, account_id)?)
-    }
-    async fn collectable_blobs(
-        &self,
-        tombstoned_by_ms: u64,
-        active_since_ms: u64,
-    ) -> Result<Vec<(String, [u8; 16])>, MetadataError> {
-        Ok(Self::collectable_blobs(
-            self,
-            tombstoned_by_ms,
-            active_since_ms,
-        )?)
     }
     async fn account_summaries(&self) -> Result<Vec<AccountSummary>, MetadataError> {
         Ok(Self::account_summaries(self)?)

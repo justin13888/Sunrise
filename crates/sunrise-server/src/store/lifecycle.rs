@@ -5,10 +5,8 @@
 //!   specifies: a confirmation token, then the request that consumes it and
 //!   marks the account. The mark refuses new work at once; the erasure is the
 //!   maintenance pass's, once the grace period has run.
-//! - **Blob deletion** writes a tombstone. The ciphertext is reclaimed only
-//!   when the grace period has passed *and* every active device has declared,
-//!   through its subscribe cursors, that it applied the op the tombstone
-//!   names (`docs/02-domain/attachments.md` §Deletion).
+//! - **Blob deletion** writes a tombstone. Its table is declared here and
+//!   everything that is done with it is `store::tombstones`.
 //! - **The operator's read side** — the summaries and counts `admin` prints —
 //!   lives here too, because it reads the same tables.
 
@@ -64,23 +62,6 @@ CREATE TABLE IF NOT EXISTS device_cursors (
     reported_at_ms INTEGER NOT NULL,
     PRIMARY KEY (device_id, stream_id, origin_device)
 );";
-
-/// The op whose application retires a blob, as `DELETE /blobs/{blob_id}`
-/// names it: the routing head the relay already reads off every op.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewTombstone {
-    /// The blob's 16-byte content key.
-    pub blob_key: [u8; 16],
-    /// The stream the detaching op was published in.
-    pub stream_id: [u8; 16],
-    /// The device that published it.
-    pub origin_device: [u8; 16],
-    /// Its `seq` from that device.
-    pub seq: u64,
-    /// The relay device row that asked, excused from the quorum because it
-    /// wrote the op. `None` where no device signed.
-    pub deleted_by: Option<String>,
-}
 
 /// One cursor a device declared on `POST /sync/subscribe`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +130,8 @@ fn count(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<u64> {
 const SUMMARY: &str = "SELECT a.account_id, a.created_at_ms, a.delete_requested_at_ms,
         (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND d.revoked = 0),
         (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.account_id AND d.revoked = 1),
-        (SELECT COUNT(*) FROM blob_tombstones t WHERE t.account_id = a.account_id)
+        (SELECT COUNT(*) FROM blob_tombstones t
+          WHERE t.account_id = a.account_id AND t.collected_at_ms IS NULL)
    FROM accounts a";
 
 fn row_to_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<AccountSummary> {
@@ -282,41 +264,6 @@ impl Store {
         Ok(erased == 1)
     }
 
-    /// Record a blob's tombstone. A blob already tombstoned keeps its first
-    /// one, whose grace period is already running.
-    pub fn tombstone_blob(
-        &self,
-        account_id: &str,
-        t: &NewTombstone,
-        now_ms: u64,
-    ) -> Result<(), StoreError> {
-        self.tx("store.tombstone_blob").execute(
-            "INSERT INTO blob_tombstones
-                 (account_id, blob_key, stream_id, origin_device, seq, deleted_by, tombstoned_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (account_id, blob_key) DO NOTHING",
-            params![
-                account_id,
-                &t.blob_key[..],
-                &t.stream_id[..],
-                &t.origin_device[..],
-                signed(t.seq),
-                t.deleted_by,
-                signed(now_ms),
-            ],
-        )?;
-        Ok(())
-    }
-
-    /// Forget a blob's tombstone: it was re-uploaded, or it has been collected.
-    pub fn clear_tombstone(&self, account_id: &str, blob_key: &[u8; 16]) -> Result<(), StoreError> {
-        self.tx("store.clear_tombstone").execute(
-            "DELETE FROM blob_tombstones WHERE account_id = ?1 AND blob_key = ?2",
-            params![account_id, &blob_key[..]],
-        )?;
-        Ok(())
-    }
-
     /// Replace what `device_id` has declared about each stream it subscribed
     /// to, stamping every row `now_ms`.
     ///
@@ -350,60 +297,6 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
-    }
-
-    /// Tombstoned blobs that may be reclaimed now: tombstoned at or before
-    /// `tombstoned_by_ms`, and acknowledged by every active device.
-    ///
-    /// A device is **active** when it is unrevoked and has declared a cursor
-    /// at or after `active_since_ms`; one silent longer is abandoned and left
-    /// out, as `attachments.md` §Deletion specifies, so a lost phone does not
-    /// pin a blob forever. The device that asked for the deletion is left out
-    /// too: it published the op. Every other active device must have declared,
-    /// for the tombstone's stream and origin device, a cursor at or past the
-    /// tombstone's `seq`. A blob a stream's snapshot pin or the account's key
-    /// bundle pin names is never collectable: it is not an attachment, and
-    /// only a newer pin releases it.
-    pub fn collectable_blobs(
-        &self,
-        tombstoned_by_ms: u64,
-        active_since_ms: u64,
-    ) -> Result<Vec<(String, [u8; 16])>, StoreError> {
-        let conn = self.tx("store.collectable_blobs");
-        let mut stmt = conn.prepare(
-            "SELECT t.account_id, t.blob_key FROM blob_tombstones t
-              WHERE t.tombstoned_at_ms <= ?1
-                AND NOT EXISTS (
-                    SELECT 1 FROM devices d
-                     WHERE d.account_id = t.account_id
-                       AND d.revoked = 0
-                       AND d.device_id IS NOT t.deleted_by
-                       AND EXISTS (SELECT 1 FROM device_cursors c
-                                    WHERE c.device_id = d.device_id
-                                      AND c.reported_at_ms >= ?2)
-                       AND NOT EXISTS (SELECT 1 FROM device_cursors c
-                                        WHERE c.device_id = d.device_id
-                                          AND c.stream_id = t.stream_id
-                                          AND c.origin_device = t.origin_device
-                                          AND c.applied_seq >= t.seq))
-                AND NOT EXISTS (SELECT 1 FROM stream_snapshots s
-                                 WHERE s.account_id = t.account_id
-                                   AND s.blob_key = t.blob_key)
-                AND NOT EXISTS (SELECT 1 FROM key_bundles k
-                                 WHERE k.account_id = t.account_id
-                                   AND k.blob_key = t.blob_key)
-              ORDER BY t.tombstoned_at_ms",
-        )?;
-        let rows = stmt
-            .query_map(
-                params![signed(tombstoned_by_ms), signed(active_since_ms)],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|(a, k)| <[u8; 16]>::try_from(k.as_slice()).ok().map(|k| (a, k)))
-            .collect())
     }
 
     /// Every account, oldest first.
@@ -450,7 +343,7 @@ impl Store {
                 (SELECT COUNT(*) FROM devices WHERE revoked = 0),
                 (SELECT COUNT(*) FROM devices WHERE revoked = 1),
                 (SELECT COUNT(*) FROM push_tokens),
-                (SELECT COUNT(*) FROM blob_tombstones),
+                (SELECT COUNT(*) FROM blob_tombstones WHERE collected_at_ms IS NULL),
                 (SELECT COALESCE(SUM(size_bytes), 0) FROM committed_blobs),
                 (SELECT finished_at_ms FROM last_backup),
                 (SELECT duration_ms FROM last_backup)",
@@ -487,10 +380,8 @@ mod tests {
     use crate::store::NewDevice;
 
     const NOW: u64 = 1_800_000_000_000;
-    const DAY: u64 = 24 * 60 * 60 * 1000;
     const STREAM: [u8; 16] = [0x11; 16];
     const ORIGIN: [u8; 16] = [0x22; 16];
-    const BLOB: [u8; 16] = [0x33; 16];
 
     fn account(s: &Store, sub: &str) -> String {
         s.resolve_account(&Subject::new("https://idp.example", sub), true, NOW)
@@ -516,16 +407,6 @@ mod tests {
         .device_id
     }
 
-    fn tombstone(seq: u64, deleted_by: Option<String>) -> NewTombstone {
-        NewTombstone {
-            blob_key: BLOB,
-            stream_id: STREAM,
-            origin_device: ORIGIN,
-            seq,
-            deleted_by,
-        }
-    }
-
     fn declare(s: &Store, device_id: &str, applied_seq: u64, at: u64) {
         s.record_cursors(
             device_id,
@@ -537,113 +418,6 @@ mod tests {
             at,
         )
         .unwrap();
-    }
-
-    /// A blob a stream's snapshot pin names is not an attachment, and a
-    /// tombstone naming it collects nothing until a newer pin releases it.
-    #[test]
-    fn a_pinned_snapshot_blob_is_never_collected() {
-        let s = Store::open(None).unwrap();
-        let a = account(&s, "alice");
-        s.tombstone_blob(&a, &tombstone(7, None), NOW).unwrap();
-        let pin = |blob_key| crate::store::PinnedSnapshot {
-            stream_id: STREAM,
-            blob_key,
-            size_bytes: 1,
-            published_by: None,
-            published_at_ms: NOW,
-        };
-        s.pin_snapshot(&a, &pin(BLOB)).unwrap();
-        assert!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().is_empty());
-        assert_eq!(s.pin_snapshot(&a, &pin([0xee; 16])).unwrap(), Some(BLOB));
-        assert_eq!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().len(), 1);
-    }
-
-    /// The same for the account's key bundle (ADR-0069): pinned, its blob is
-    /// kept whatever tombstone names it, and released once a newer pin
-    /// replaces it.
-    #[test]
-    fn a_pinned_key_bundle_blob_is_never_collected() {
-        let s = Store::open(None).unwrap();
-        let a = account(&s, "alice");
-        s.tombstone_blob(&a, &tombstone(7, None), NOW).unwrap();
-        let pin = |blob_key| crate::store::PinnedKeyBundle {
-            blob_key,
-            size_bytes: 1,
-            manifest_digest: [0; 32],
-            published_by: None,
-            published_at_ms: NOW,
-        };
-        s.pin_key_bundle(&a, &pin(BLOB), None).unwrap();
-        assert!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().is_empty());
-        assert_eq!(
-            s.pin_key_bundle(&a, &pin([0xee; 16]), Some(BLOB)).unwrap(),
-            crate::store::KeyBundlePinned::Pinned {
-                released: Some(BLOB)
-            }
-        );
-        assert_eq!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().len(), 1);
-    }
-
-    /// The quorum, one condition at a time: an active device behind the
-    /// tombstone holds the blob, catching up releases it, a device silent past
-    /// the activity window stops counting, and so does a revoked one.
-    #[test]
-    fn a_tombstone_waits_for_every_active_device_and_no_longer() {
-        let s = Store::open(None).unwrap();
-        let a = account(&s, "alice");
-        let deleter = device(&s, &a);
-        let peer = device(&s, &a);
-        s.tombstone_blob(&a, &tombstone(7, Some(deleter.clone())), NOW)
-            .unwrap();
-
-        // Nobody has declared anything: no device is active, so none holds it.
-        assert_eq!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().len(), 1);
-
-        declare(&s, &peer, 6, NOW + 1);
-        assert!(
-            s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().is_empty(),
-            "an active device that has not applied seq 7 holds the blob"
-        );
-        assert!(
-            s.collectable_blobs(NOW - 1, 0).unwrap().is_empty(),
-            "nor is a tombstone newer than the cutoff collectable"
-        );
-
-        // Silent for longer than the activity window: abandoned.
-        assert_eq!(
-            s.collectable_blobs(NOW, NOW + 2).unwrap(),
-            vec![(a.clone(), BLOB)]
-        );
-
-        declare(&s, &peer, 7, NOW + 2);
-        // The deleter declares nothing about the op it wrote, and is excused.
-        declare(&s, &deleter, 0, NOW + 2);
-        assert_eq!(
-            s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap(),
-            vec![(a.clone(), BLOB)]
-        );
-
-        // A cursor that moves back is believed, and a revoked device stops
-        // counting.
-        declare(&s, &peer, 1, NOW + 3);
-        assert!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().is_empty());
-        s.revoke_device(&a, &peer, NOW + 4).unwrap();
-        assert_eq!(s.collectable_blobs(NOW, NOW - 30 * DAY).unwrap().len(), 1);
-    }
-
-    /// The first tombstone's clock keeps running, and clearing one (a
-    /// re-upload of the same ciphertext) takes the blob out of the queue.
-    #[test]
-    fn a_second_tombstone_does_not_restart_the_grace_period() {
-        let s = Store::open(None).unwrap();
-        let a = account(&s, "alice");
-        s.tombstone_blob(&a, &tombstone(1, None), NOW).unwrap();
-        s.tombstone_blob(&a, &tombstone(9, None), NOW + 10 * DAY)
-            .unwrap();
-        assert_eq!(s.collectable_blobs(NOW, 0).unwrap().len(), 1);
-        s.clear_tombstone(&a, &BLOB).unwrap();
-        assert!(s.collectable_blobs(NOW + 100 * DAY, 0).unwrap().is_empty());
     }
 
     /// The token is single use, expires, and a wrong one leaves the right one
@@ -671,7 +445,26 @@ mod tests {
         let d = device(&s, &a);
         s.upsert_push_token(&d, "apns", "tok", NOW).unwrap();
         declare(&s, &d, 1, NOW);
-        s.tombstone_blob(&a, &tombstone(1, None), NOW).unwrap();
+        s.mark_blob_removed(
+            &a,
+            &crate::store::NewTombstone {
+                blob_key: [0x33; 16],
+                stream_id: STREAM,
+                origin_device: ORIGIN,
+                seq: 1,
+                deleted_by: None,
+                removed_for_ms: 0,
+                period_over: false,
+            },
+            &crate::store::RemovalTerms {
+                now_ms: NOW,
+                grace_ms: 1,
+                device_wait_ms: 1,
+                unsigned_wait_ms: 1,
+                settle_ms: 1,
+            },
+        )
+        .unwrap();
         s.put_delete_token(&a, &[1; 32], NOW + 1).unwrap();
         for who in [&a, &b] {
             let key = (crate::account_ns::account_key(who), STREAM);

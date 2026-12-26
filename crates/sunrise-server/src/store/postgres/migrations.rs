@@ -58,6 +58,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "viewer_grants",
         sql: VIEWER_GRANTS,
     },
+    Migration {
+        id: 5,
+        name: "tombstone_states",
+        sql: TOMBSTONE_STATES,
+    },
 ];
 
 /// The version this binary migrates to, and the newest it will open.
@@ -383,6 +388,12 @@ pub(super) async fn stamp(client: &Client, v: i32) {
         .unwrap();
 }
 
+/// 0005: SQLite's 0012, what follows a tombstone's mark.
+const TOMBSTONE_STATES: &str = r"
+ALTER TABLE blob_tombstones ADD COLUMN confirmed_at_ms BIGINT;
+ALTER TABLE blob_tombstones ADD COLUMN collecting_at_ms BIGINT;
+ALTER TABLE blob_tombstones ADD COLUMN collected_at_ms BIGINT;";
+
 /// The SQLite history this baseline matches. A new SQLite migration fails
 /// [`tests::a_new_sqlite_migration_has_a_postgres_counterpart`] until this
 /// list has its counterpart and this number moves with it: nothing else would
@@ -391,7 +402,7 @@ pub(super) async fn stamp(client: &Client, v: i32) {
 /// SQLite's 0011, `last_backup`, has none on purpose: `admin backup` writes it,
 /// and that command copies a SQLite database only.
 #[cfg(test)]
-const SQLITE_COVERED: u32 = 11;
+const SQLITE_COVERED: u32 = 12;
 
 #[cfg(test)]
 mod tests {

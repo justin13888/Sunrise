@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 const T0_MS: u64 = 1_800_000_000_000;
+const HOUR_MS: u64 = 60 * 60 * 1000;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const STREAM: &str = "11111111111111111111111111111111";
 const ORIGIN: &str = "22222222222222222222222222222222";
@@ -145,17 +146,27 @@ impl Harness {
             .find_map(|l| l.strip_prefix(series)?.strip_prefix(' ').map(str::to_owned))
     }
 
-    async fn tombstone(&self, blob_id: &str, seq: u64) -> Res {
+    /// Say, as no device in particular, that op `seq` removed the blob.
+    async fn remove(&self, blob_id: &str, seq: u64) -> Res {
         self.send(
             Method::DELETE,
             &format!("/api/v1/blobs/{blob_id}"),
-            Some(serde_json::json!({
-                "stream_id": STREAM,
-                "device_id": ORIGIN,
-                "seq": seq,
-            })),
+            Some(removal(seq)),
         )
         .await
+    }
+
+    /// Remove a blob and take it all the way to the pass that collects it.
+    async fn collect(&self, blob_id: &str) -> Report {
+        let removed_at = self.clock.now_ms();
+        for at in [removed_at, removed_at + 60 * DAY_MS] {
+            self.at(at);
+            self.remove(blob_id, 1)
+                .await
+                .assert_status(StatusCode::ACCEPTED);
+        }
+        self.at(removed_at + 60 * DAY_MS + HOUR_MS);
+        self.pass().await
     }
 
     async fn fetch(&self, blob_id: &str) -> StatusCode {
@@ -167,6 +178,17 @@ impl Harness {
     fn area(&self, area: Area) -> std::path::PathBuf {
         account_dir(self.dir.path(), area, &self.account_id())
     }
+}
+
+/// What a device says when it finds the blob removed by op `seq`.
+fn removal(seq: u64) -> serde_json::Value {
+    serde_json::json!({
+        "stream_id": STREAM,
+        "device_id": ORIGIN,
+        "seq": seq,
+        "removed_for_ms": 0,
+        "period_over": true,
+    })
 }
 
 /// Where the filesystem backend keeps `account_id`'s `area` under `root`.
@@ -336,69 +358,131 @@ async fn a_deleted_account_is_erased_completely_after_the_grace_period() {
     }
 }
 
-/// **GC, one condition at a time**, on the injected clock: a tombstoned blob
-/// is kept and still readable inside the grace period, kept past it while an
-/// active device has not acknowledged the op, and collected once both hold.
+/// **GC, one condition at a time**, on the injected clock: a removed blob is
+/// kept and readable for its 30 days, and after them until a device asks again
+/// with every other one heard from since. An hour later it goes, and what is
+/// asked of it from then on is answered as gone.
 #[tokio::test]
-async fn a_tombstoned_blob_waits_for_its_grace_period_and_its_quorum() {
+async fn a_removed_blob_waits_for_its_period_and_its_quorum() {
     let h = Harness::new();
     let deleter = register_device(&h.client, 1, "phone", None).await;
     let peer = register_device(&h.client, 2, "laptop", None).await;
     let blob = h.upload(b"to be detached").await;
-    declare(&h, &peer, 4).await;
+    declare(&h, &peer, 5).await;
     declare(&h, &deleter, 0).await;
+    let ask = || async {
+        let res = send_signed_with(
+            &h.client,
+            "DELETE",
+            &format!("/api/v1/blobs/{blob}"),
+            &deleter.0,
+            &deleter.1,
+            Some(&removal(5)),
+            &[],
+        )
+        .await;
+        res.assert_status(StatusCode::ACCEPTED);
+        res.json()
+    };
+    let answer = |ends_in: u64, held: bool, collected: bool| {
+        serde_json::json!({
+            "period_ends_in_ms": ends_in, "held": held, "collected": collected,
+        })
+    };
+    assert_eq!(ask().await, answer(30 * DAY_MS, true, false));
 
-    let res = send_signed_with(
-        &h.client,
-        "DELETE",
-        &format!("/api/v1/blobs/{blob}"),
-        &deleter.0,
-        &deleter.1,
-        Some(&serde_json::json!({ "stream_id": STREAM, "device_id": ORIGIN, "seq": 5 })),
-        &[],
-    )
-    .await;
-    res.assert_status(StatusCode::ACCEPTED);
-    assert_eq!(res.json()["collect_after_ms"], T0_MS + 30 * DAY_MS);
-
-    h.at(T0_MS + 30 * DAY_MS - 1);
-    assert_eq!(h.pass().await.blobs_collected, 0, "inside the grace period");
-    assert_eq!(h.fetch(&blob).await, StatusCode::OK, "still readable");
-
-    h.at(T0_MS + 30 * DAY_MS);
+    let end = T0_MS + 30 * DAY_MS;
+    h.at(end - 1);
+    assert_eq!(ask().await, answer(1, true, false));
+    h.at(end + DAY_MS);
+    assert_eq!(h.pass().await.blobs_collected, 0, "nobody asked again");
+    assert_eq!(ask().await, answer(0, true, false));
+    h.at(end + 2 * DAY_MS);
     assert_eq!(
         h.pass().await.blobs_collected,
         0,
-        "the peer has applied seq 4, not the tombstone's 5"
+        "the peer may hold a restore it made before the period ended"
     );
     assert_eq!(h.fetch(&blob).await, StatusCode::OK);
 
     declare(&h, &peer, 5).await;
-    let report = h.pass().await;
-    assert_eq!(report.blobs_collected, 1);
+    ask().await;
+    assert_eq!(h.pass().await.blobs_collected, 0, "a restore may be coming");
+    h.at(end + 2 * DAY_MS + HOUR_MS);
+    let dry = maintenance::run(&h.state, h.clock.now_ms(), true)
+        .await
+        .unwrap();
+    assert_eq!(dry.blobs_collected, 1);
+    assert_eq!(h.fetch(&blob).await, StatusCode::OK, "a dry run");
+    assert_eq!(h.pass().await.blobs_collected, 1);
     assert_eq!(h.fetch(&blob).await, StatusCode::NOT_FOUND);
     assert_eq!(h.state.metrics.get("sunrise_blob_gc_deleted_total"), 1);
     assert_eq!(h.pass().await.blobs_collected, 0, "collected once");
+    assert_eq!(ask().await, answer(0, false, true));
+    assert_eq!(h.db().stats().unwrap().blob_tombstones, 0);
 }
 
-/// Re-uploading tombstoned ciphertext brings the attachment back, so the
-/// tombstone goes; an unknown blob cannot be tombstoned at all.
+/// Re-uploading removed ciphertext brings the attachment back, before it was
+/// collected and after. A blob that was never here can be removed too, since
+/// its uploader may be on the way, and the answer says it is not held.
 #[tokio::test]
-async fn a_reupload_lifts_the_tombstone_and_an_unknown_blob_is_not_found() {
+async fn a_reupload_calls_the_removal_off() {
     let h = Harness::new();
     let blob = h.upload(b"same bytes").await;
-    h.tombstone(&blob, 1)
-        .await
-        .assert_status(StatusCode::ACCEPTED);
+    h.remove(&blob, 1).await.assert_status(StatusCode::ACCEPTED);
     assert_eq!(h.db().stats().unwrap().blob_tombstones, 1);
     assert_eq!(h.upload(b"same bytes").await, blob);
     assert_eq!(h.db().stats().unwrap().blob_tombstones, 0);
+    assert_eq!(h.collect(&blob).await.blobs_collected, 1);
+    assert_eq!(h.upload(b"same bytes").await, blob);
+    assert_eq!(h.fetch(&blob).await, StatusCode::OK);
 
-    h.at(T0_MS + 365 * DAY_MS);
-    assert_eq!(h.pass().await.blobs_collected, 0);
+    let unknown = h.remove(&format!("blb_{}", "0".repeat(32)), 1).await;
+    unknown.assert_status(StatusCode::ACCEPTED);
+    let said = unknown.json();
+    assert_eq!(
+        (&said["held"], &said["collected"]),
+        (&false.into(), &false.into())
+    );
+}
 
-    let missing = h.tombstone(&format!("blb_{}", "0".repeat(32)), 1).await;
-    missing.assert_status(StatusCode::NOT_FOUND);
+/// While a pass is deleting a blob, an upload of the same bytes waits: written
+/// now, they would go with the old ones.
+#[tokio::test]
+async fn an_upload_waits_for_the_pass_deleting_the_same_bytes() {
+    let h = Harness::new();
+    let blob = h.upload(b"same bytes").await;
+    let key: [u8; 16] = hex::decode(blob.trim_start_matches("blb_"))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    h.remove(&blob, 1).await.assert_status(StatusCode::ACCEPTED);
+    h.at(T0_MS + 60 * DAY_MS);
+    h.remove(&blob, 1).await.assert_status(StatusCode::ACCEPTED);
+    let now = h.clock.now_ms();
+    assert!(h
+        .db()
+        .claim_blob(&h.account_id(), &key, now, now, 0)
+        .unwrap());
+
+    let upload_id = h.start_upload(b"same bytes").await;
+    let finalize = || async {
+        let hash = hex::encode(blake3::hash(b"same bytes").as_bytes());
+        h.send(
+            Method::POST,
+            "/api/v1/blobs/finalize",
+            Some(serde_json::json!({
+                "upload_id": upload_id, "content_hash": hash, "chunk_hashes": [hash],
+            })),
+        )
+        .await
+    };
+    finalize()
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    h.db().blob_collected(&h.account_id(), &key, now).unwrap();
+    finalize().await.assert_status(StatusCode::OK);
+    assert_eq!(h.fetch(&blob).await, StatusCode::OK);
 }
 
 /// **The bytes at rest follow the blobs a reader can have.** A finalize grows
@@ -417,16 +501,13 @@ async fn the_storage_gauge_grows_on_finalize_and_shrinks_on_collection() {
     assert_eq!(h.upload(b"seven b").await, blob);
     assert_eq!(h.scraped(storage).await.as_deref(), Some("19"));
 
-    h.tombstone(&blob, 1)
-        .await
-        .assert_status(StatusCode::ACCEPTED);
+    h.remove(&blob, 1).await.assert_status(StatusCode::ACCEPTED);
     assert_eq!(
         h.scraped(storage).await.as_deref(),
         Some("19"),
-        "a tombstoned blob is still at rest, and still readable"
+        "a removed blob is still at rest, and still readable"
     );
-    h.at(T0_MS + 30 * DAY_MS);
-    assert_eq!(h.pass().await.blobs_collected, 1);
+    assert_eq!(h.collect(&blob).await.blobs_collected, 1);
     assert_eq!(h.fetch(&blob).await, StatusCode::NOT_FOUND);
     assert_eq!(h.scraped(storage).await.as_deref(), Some("12"));
     assert_eq!(h.fetch(&kept).await, StatusCode::OK);

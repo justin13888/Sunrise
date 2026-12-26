@@ -38,6 +38,7 @@ pub use signer::DeviceSigner;
 pub use sse::SseTransport;
 pub use state::SyncState;
 pub use transport::{
-    BlobChunk, BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RemovingOp, RevokeOutcome, SnapshotPin, Transport, TransportError,
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
+    KeyBundlePinned, ReinstateOutcome, RemovedBlob, RemovingOp, RevokeOutcome, SnapshotPin,
+    Transport, TransportError,
 };

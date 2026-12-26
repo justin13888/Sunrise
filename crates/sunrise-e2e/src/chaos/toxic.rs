@@ -57,8 +57,9 @@ use rand::RngExt;
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use sunrise_sync::transport::{
-    BlobChunk, BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RemovingOp, RevokeOutcome, SnapshotPin, Transport, TransportError,
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
+    KeyBundlePinned, ReinstateOutcome, RemovedBlob, RevokeOutcome, SnapshotPin, Transport,
+    TransportError,
 };
 use sunrise_wire_protocol::{decode_frame, MsgKind};
 
@@ -416,13 +417,13 @@ impl<T: Transport> Transport for Toxic<T> {
     async fn blob_delete(
         &mut self,
         blob_id: &[u8; 16],
-        removed_by: &RemovingOp,
-    ) -> Result<bool, TransportError> {
+        removed: &RemovedBlob,
+    ) -> Result<BlobRemoval, TransportError> {
         self.refuse_if_partitioned()?;
-        self.inner.blob_delete(blob_id, removed_by).await
+        self.inner.blob_delete(blob_id, removed).await
     }
 
-    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<bool, TransportError> {
+    async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.refuse_if_partitioned()?;
         self.inner.blob_restore(blob_id).await
     }
