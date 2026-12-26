@@ -21,9 +21,8 @@ leaves the device — is in
 > switches to the `SavedView` entity
 > ([#341](https://github.com/justin13888/Sunrise/issues/341)).
 >
-> **Not built:** the Apple apps never set the content language, so their
-> vaults are stemmed as English ([#1488](https://github.com/justin13888/Sunrise/issues/1488)). No figure has
-> been measured on a phone ([#1502](https://github.com/justin13888/Sunrise/issues/1502)).
+> **Not built:** no figure has been measured on a phone
+> ([#1502](https://github.com/justin13888/Sunrise/issues/1502)).
 
 ## What is indexed
 
@@ -276,7 +275,10 @@ As built, a change of content language changes only whether the word index
 stems, and the trigram index does not depend on it, so the re-index copies the
 word index's own stored text, batch by batch, into a shadow word index with
 the new tokenizer, and swaps it in (`Core::reindex_search`). A write to a doc
-the copy has passed is made to both. A layout change (`search_meta.index_v`)
+the copy has passed is made to both. A client that keeps a vault open calls
+`Core::start_search_upkeep` once: the core then re-indexes whenever a
+preference changes, set on this device or applied from another, and at the
+start for one that changed while it was closed. No client shows its progress. A layout change (`search_meta.index_v`)
 is the other case: the indexes are written from the entity rows at open, in
 one transaction, because there is no old index worth answering from. The
 integrity-check trigger is not built.

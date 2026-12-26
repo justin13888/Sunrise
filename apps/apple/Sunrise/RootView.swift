@@ -57,6 +57,9 @@ struct RootView: View {
                             // vault switch has to start a new one rather than
                             // inherit the old one's.
                             await surfaces.startRoutineTimer()
+                            // Search follows the content language from here
+                            // on, whichever device changes it.
+                            try? await bridge.startSearchUpkeep()
                             // Places, last: after the scheduler has read the
                             // catalog policy an arrival is posted under. Does
                             // nothing until the user opts in on this device;
