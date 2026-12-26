@@ -26,6 +26,7 @@
 //! | `monthly on day 1`, `on the 15th` | `BYMONTHDAY` |
 //! | `monthly on the last day` | `BYMONTHDAY=-1` |
 //! | `yearly`, `annually` | `FREQ=YEARLY` |
+//! | `3 days after completion`, `a week after done` | `FREQ=AFTER_COMPLETION` |
 //! | `… x12` | `COUNT=12` |
 //! | `FREQ=WEEKLY;BYDAY=MO` | passed straight through |
 //!
@@ -33,7 +34,7 @@
 //! what it saw, because a routine that silently fires on the wrong cadence is
 //! discovered weeks later, by which point it has generated the wrong tasks.
 
-use crate::rrule::{Frequency, RRule, Weekday};
+use crate::rrule::{CompletionUnit, Frequency, RRule, Weekday};
 
 /// Parse a recurrence phrase (or a raw RFC 5545 body) into an [`RRule`].
 ///
@@ -75,6 +76,10 @@ pub fn parse_recurrence(input: &str) -> Result<RRule, String> {
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|w| !w.is_empty())
         .collect();
+
+    if let Some(i) = words.iter().position(|w| *w == "after") {
+        return after_completion(&words[..i], &words[i + 1..], text);
+    }
 
     let mut rule = blank();
     let count = take_count(&mut words)?;
@@ -151,12 +156,47 @@ pub fn parse_recurrence(input: &str) -> Result<RRule, String> {
             }
             // Every arm above sets a known frequency; this one cannot be
             // reached from a phrase.
-            Frequency::Unknown(_) => {
+            Frequency::AfterCompletion | Frequency::Unknown(_) => {
                 return Err(format!("cannot read the recurrence \"{text}\""));
             }
         }
     }
     Ok(rule)
+}
+
+/// A rule that repeats after completion (ADR-0082): `interval` is what stands
+/// before "after" (`3 days`, `every 2 weeks`, `a month`), `from` what it is
+/// counted from.
+fn after_completion(interval: &[&str], from: &[&str], text: &str) -> Result<RRule, String> {
+    let unread =
+        || format!("cannot read the recurrence \"{text}\" (try \"3 days after completion\")");
+    if !matches!(
+        from,
+        ["completion" | "completing" | "done" | "finishing"] | ["it's", "done"]
+    ) {
+        return Err(unread());
+    }
+    let interval = interval.strip_prefix(&["every"]).unwrap_or(interval);
+    let (n, unit) = match interval {
+        [unit] | ["a" | "one", unit] => (1, *unit),
+        [n, unit] => (n.parse::<u32>().map_err(|_| unread())?, *unit),
+        _ => return Err(unread()),
+    };
+    if n == 0 {
+        return Err("interval must be at least 1".into());
+    }
+    let unit = match unit {
+        "day" | "days" => CompletionUnit::Day,
+        "week" | "weeks" => CompletionUnit::Week,
+        "month" | "months" => CompletionUnit::Month,
+        other => {
+            return Err(format!(
+                "\"{other}\" is not a unit a routine repeats after completion in (days, weeks \
+                 or months)"
+            ))
+        }
+    };
+    Ok(RRule::after_completion(n, unit))
 }
 
 /// The `BYSETPOS` spelling of an ordinal `BYDAY` token (`1MO`, `-1FR`,
@@ -258,6 +298,7 @@ fn blank() -> RRule {
         count: None,
         until: None,
         wkst: None,
+        unit: None,
         unknown: crate::Unknowns::new(),
     }
 }
@@ -277,6 +318,28 @@ mod tests {
             assert_eq!(r.freq, Frequency::Daily, "{text}");
             assert_eq!(r.interval, 1, "{text}");
         }
+    }
+
+    #[test]
+    fn a_phrase_can_repeat_after_completion() {
+        for (text, n, unit) in [
+            ("3 days after completion", 3, CompletionUnit::Day),
+            ("every 2 weeks after done", 2, CompletionUnit::Week),
+            ("a month after completion", 1, CompletionUnit::Month),
+            ("day after completing", 1, CompletionUnit::Day),
+        ] {
+            assert_eq!(ok(text), RRule::after_completion(n, unit), "{text}");
+        }
+        for text in [
+            "3 years after completion",
+            "0 days after completion",
+            "3 days after lunch",
+            "after completion",
+            "mon after completion",
+        ] {
+            assert!(parse_recurrence(text).is_err(), "{text}");
+        }
+        assert!(parse_recurrence("FREQ=AFTER_COMPLETION;UNIT=day;COUNT=3").is_err());
     }
 
     #[test]

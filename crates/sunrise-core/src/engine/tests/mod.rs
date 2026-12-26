@@ -170,6 +170,30 @@ mod unplanned;
 /// (#331).
 mod series;
 
+/// Which occurrences are live after an edit of the routine (#1465).
+mod occurrences;
+
+/// Occurrences across a merge: touched, taken back and missed (#1465).
+mod routine_merge;
+
+/// Occurrences that wait on each other in a cycle (#1465).
+mod routine_cycles;
+
+/// Skipping and un-skipping an occurrence, in every order (#1465).
+mod routine_skips;
+
+/// Devices offline at random over one routine: they agree, and lose nothing.
+mod routine_fleet;
+
+/// A routine an older build split off another: keyed on the first (#1465).
+mod routine_split;
+
+/// Routines that repeat after completion (ADR-0082).
+mod after_completion;
+
+/// Skips, deadlines and what a view shows of a routine's occurrences.
+mod routine_views;
+
 /// The notification catalog's reads: security events, deadlines, the
 /// outbox's age, routine reminders (#347).
 mod security_events;
@@ -259,6 +283,10 @@ mod revocation_read_bound;
 /// Withdrawing a revocation (ADR-0056): the pair heads, the read-bound
 /// release, and the command that emits one.
 mod revocation_withdraw;
+
+/// Keys a cut-off device plants, and every path that could carry one on to a
+/// device that would write under it.
+mod planted_keys;
 
 /// Share grants as ops: emitted to a Person, folded, re-sealed (#1318).
 mod share_grant;

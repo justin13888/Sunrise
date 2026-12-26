@@ -1,6 +1,6 @@
 //! Recurrence: the rule a routine repeats by.
 
-use sunrise_domain::{Frequency, RRule, SunriseTime, Weekday};
+use sunrise_domain::{CompletionUnit, Frequency, RRule, SunriseTime, Weekday};
 
 use super::{extra_in, extra_out, time::legacy_instant, TimeValue};
 
@@ -34,6 +34,10 @@ pub struct Recurrence {
     /// occurrence keys in civil space). When set it wins over [`Self::until`].
     #[uniffi(default = None)]
     pub until_time: Option<TimeValue>,
+    /// What `interval` counts, of a rule that repeats after completion
+    /// (ADR-0082); none for a calendar rule.
+    #[uniffi(default = None)]
+    pub unit: Option<CompletionUnit>,
 }
 
 impl From<&RRule> for Recurrence {
@@ -48,6 +52,7 @@ impl From<&RRule> for Recurrence {
             count,
             until,
             wkst,
+            unit,
             unknown,
         } = r;
         Self {
@@ -62,6 +67,7 @@ impl From<&RRule> for Recurrence {
             wkst: wkst.clone(),
             extra: extra_out(unknown),
             until_time: until.as_ref().map(TimeValue::from),
+            unit: unit.clone(),
         }
     }
 }
@@ -81,6 +87,7 @@ impl From<Recurrence> for RRule {
                 .map(SunriseTime::from)
                 .or_else(|| r.until.map(SunriseTime::from)),
             wkst: r.wkst,
+            unit: r.unit,
             unknown: extra_in(r.extra.as_deref()),
         }
     }

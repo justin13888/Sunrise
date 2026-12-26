@@ -345,8 +345,9 @@ feature id with the entity kind as its scope.
 A field is never removed from data. It is removed from what builds *write*.
 
 1. Mark it deprecated in the CDDL **and on the Rust field**, with the
-   replacement named. `Routine.skip_dates` is the worked example. It is
-   deprecated in favour of `skipped_keys`, and stage A is complete.
+   replacement named. `Routine.skip_dates` is the worked example: it was
+   deprecated in favour of `skipped_keys`, and left the registry at
+   `DOC_SCHEMA_V` 37. A vault that holds one keeps it as an unknown field.
 2. Stop reading it for new logic. Keep writing it for as long as any build
    below the floor might need it.
 3. Stop writing it. Values already written stay in the merged state and in the

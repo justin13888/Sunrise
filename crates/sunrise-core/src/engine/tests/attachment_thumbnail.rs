@@ -116,6 +116,25 @@ fn a_thumbnail_is_dropped_while_a_paired_device_lacks_the_feature() {
     assert_eq!(a2.thumbnail(), Some(thumb()));
 }
 
+/// A width or a height alone is the feature's too: it is written, and the
+/// vault requires the feature for it.
+#[test]
+fn one_dimension_alone_is_written_and_requires_the_feature() {
+    for (width, height) in [(Some(1920), None), (None, Some(1080))] {
+        let (e, mut db) = (engine(), db());
+        let task = new_task(&e, &mut db, "Scan the receipts");
+        let draft = AttachmentDraft {
+            width,
+            height,
+            ..attachment_draft(task)
+        };
+        let att = e.apply(&mut db, Command::AttachFile(draft)).unwrap().entity;
+        let a = read_attachment(db.conn(), att.bytes()).unwrap().unwrap();
+        assert_eq!((a.width, a.height), (width, height));
+        assert!(required(&db).contains(&"attachment.thumbnail".to_owned()));
+    }
+}
+
 /// A row a build without the columns projected kept the fields in `extra`.
 /// After the upgrade they read back as fields, and leave the unknowns, so the
 /// row is not written with each key twice.

@@ -120,6 +120,7 @@ fn rrule_strategy() -> impl Strategy<Value = RRule> {
                     count,
                     until,
                     wkst,
+                    unit: None,
                     unknown: sunrise_domain::Unknowns::new(),
                 }
             },

@@ -79,7 +79,7 @@ fn every_vault_meta_command_sequences_after_the_key_it_mints() {
             ))
         }),
         ("routine.update", |db| Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: seed_bare_routine(db),
             patch: RoutinePatch {
                 grace_window_s: Some(Some(600)),
@@ -290,7 +290,7 @@ fn no_command_accepts_the_vault_meta_stream_as_an_ordinary_target() {
             let id = e.apply(db, Command::CreateRoutine(d)).unwrap().entity;
             template.stream_id = Some(meta_ref());
             Command::UpdateRoutine {
-                scope: sunrise_domain::EditScope::All,
+                scope: sunrise_domain::RoutineScope::All,
                 id,
                 patch: RoutinePatch {
                     template: Some(template),

@@ -22,7 +22,8 @@ struct DeliberateChange {
     /// The migration that makes it.
     migration: u32,
     table: &'static str,
-    /// The column it rewrites, or `None` when it drops the table's rows.
+    /// The column it rewrites or drops, or `None` when it drops the table's
+    /// rows.
     column: Option<&'static str>,
 }
 
@@ -92,6 +93,44 @@ const DELIBERATE_CHANGES: &[DeliberateChange] = &[
         migration: 44,
         table: "streams",
         column: None,
+    },
+    // The streak is derived from its keys, and skips and splits have no
+    // column. Pinned by
+    // `a_v63_vaults_routines_lose_their_derived_columns_after_0064`.
+    DeliberateChange {
+        migration: 64,
+        table: "routines",
+        column: Some("streak_counter"),
+    },
+    DeliberateChange {
+        migration: 64,
+        table: "routines",
+        column: Some("last_completed_at_ms"),
+    },
+    DeliberateChange {
+        migration: 64,
+        table: "routines",
+        column: Some("last_completed_at_kind"),
+    },
+    DeliberateChange {
+        migration: 64,
+        table: "routines",
+        column: Some("last_completed_at_tz"),
+    },
+    DeliberateChange {
+        migration: 64,
+        table: "routines",
+        column: Some("last_completed_at_civil"),
+    },
+    DeliberateChange {
+        migration: 64,
+        table: "routines",
+        column: Some("skip_dates"),
+    },
+    DeliberateChange {
+        migration: 64,
+        table: "routines",
+        column: Some("split_from"),
     },
 ];
 
@@ -381,6 +420,13 @@ fn the_seed_reaches_every_table_and_column_this_build_creates() {
             if RENAMED_COLUMNS
                 .iter()
                 .any(|r| r.table == row.table && r.from == *column)
+            {
+                continue;
+            }
+            // So is one a later migration drops.
+            if DELIBERATE_CHANGES
+                .iter()
+                .any(|c| c.table == row.table && c.column == Some(*column))
             {
                 continue;
             }

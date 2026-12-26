@@ -36,14 +36,30 @@ fn opened(core: &Core) -> &'static str {
     }
 }
 
-/// The vault's connection is held by the test itself while it searches, on the
-/// same thread: a search that needed it would never return.
-#[tokio::test]
+/// How long a search that waits for nothing is given, on a loaded host.
+const UNHELD: Duration = Duration::from_secs(30);
+
+/// What `q` answers on another thread, which must not wait for this one.
+async fn answered_apart(core: &Arc<Core>, q: Query) -> QueryResult {
+    let core = Arc::clone(core);
+    let asked = tokio::spawn(async move { core.query(q).await });
+    tokio::time::timeout(UNHELD, asked)
+        .await
+        .expect("the search waited for the vault")
+        .unwrap()
+        .unwrap()
+}
+
+/// The searches run on another thread while the test holds the vault's
+/// connection: one that needed it would wait for as long as the test does, so
+/// it is given [`UNHELD`] and then the test fails. Two workers, because the one
+/// such a search holds up cannot run the timer that gives up on it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 // The guard is the point: the searches below run while the vault is held.
 #[allow(clippy::await_holding_lock)]
 async fn a_search_answers_while_a_write_holds_the_vault() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    let core = Arc::new(Core::open(cfg(dir.path()), unlock()).await.unwrap());
     capture(&core, "Renew the passport").await;
     let view = core
         .submit(Command::CreateSavedView(sunrise_domain::SavedViewDraft {
@@ -64,18 +80,22 @@ async fn a_search_answers_while_a_write_holds_the_vault() {
     // Part way through a write, whose row no search may see yet.
     let tx = held.conn_mut().transaction().unwrap();
     tx.execute("DELETE FROM search_docs", []).unwrap();
-    assert_eq!(titles(&core, "passport").await, ["Renew the passport"]);
-    let grouped = core
-        .query(Query::SearchGrouped {
-            text: "pasport".into(),
-            now_ms: 1_700_000_000_000,
-            prefix: true,
-            per_group: None,
-        })
-        .await
-        .unwrap();
+    let plain = Query::Search {
+        text: "passport".into(),
+        limit: 10,
+        prefix: false,
+    };
+    let plain = answered_apart(&core, plain).await;
+    assert!(matches!(plain, QueryResult::Tasks(t) if t.len() == 1));
+    let grouped = Query::SearchGrouped {
+        text: "pasport".into(),
+        now_ms: 1_700_000_000_000,
+        prefix: true,
+        per_group: None,
+    };
+    let grouped = answered_apart(&core, grouped).await;
     assert!(matches!(grouped, QueryResult::Search(r) if r.groups[0].total == 1));
-    let saved = core.query(Query::SavedView(view)).await.unwrap();
+    let saved = answered_apart(&core, Query::SavedView(view)).await;
     assert!(matches!(saved, QueryResult::SavedView(r) if r.tasks.len() == 1));
     drop(tx);
     drop(held);
@@ -89,7 +109,7 @@ async fn a_search_answers_while_a_write_holds_the_vault() {
     let mut found = titles(&core, "passport").await;
     found.sort();
     assert_eq!(found, ["Post the passport form", "Renew the passport"]);
-    core.close().await.unwrap();
+    Arc::into_inner(core).unwrap().close().await.unwrap();
 }
 
 /// The read-only connection never outlives the read-write one, which folds
@@ -219,13 +239,21 @@ async fn a_snapshot_view_searches_on_its_own_connection() {
 }
 
 /// The snapshot at `path`, taken back to what a build before migration 0063
-/// left: no vocabulary, no place indexed, and the older layout on record.
+/// left: no vocabulary, no place indexed, the older layout on record, and the
+/// routine columns 0064 drops.
 fn age(path: &std::path::Path) {
     let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
     db.conn()
         .execute_batch(
             "DROP TABLE search_terms;
-             DELETE FROM schema_history WHERE storage_v = 63;
+             DELETE FROM schema_history WHERE storage_v >= 63;
+             ALTER TABLE routines ADD COLUMN streak_counter INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE routines ADD COLUMN last_completed_at_ms INTEGER;
+             ALTER TABLE routines ADD COLUMN last_completed_at_kind TEXT;
+             ALTER TABLE routines ADD COLUMN last_completed_at_tz TEXT;
+             ALTER TABLE routines ADD COLUMN last_completed_at_civil TEXT;
+             ALTER TABLE routines ADD COLUMN skip_dates BLOB;
+             ALTER TABLE routines ADD COLUMN split_from BLOB;
              UPDATE schema_meta SET storage_v = 62;
              UPDATE search_meta SET index_v = 1;
              DELETE FROM search_words WHERE rowid IN

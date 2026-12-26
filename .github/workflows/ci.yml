@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       # Off, a dispatched run does what a push to `master` does. On, it also
-      # runs the jobs held to `schedule`: about 47 of them, for hours. Such a
+      # runs the jobs held to `schedule`: about 48 of them, for hours. Such a
       # job's `if:` reads `inputs.nightly`, never the dispatch event itself.
       # Empty on every other event. `test_ci_triggers.py` holds this.
       nightly:
@@ -1353,8 +1353,9 @@ jobs:
   # 5,000 mutants at two to four minutes each is about 200 runner-hours, and the
   # weekly pass that tried never once completed. There is no floor. A rate over
   # one day's diff compares with nothing, so the survivors are listed for
-  # whoever made the change to read, and none of them fails the job. It is red
-  # only when the crate could not be measured.
+  # whoever made the change to read, and none of them fails a job. A shard is red
+  # only when it could not measure, and the report after them is red when any
+  # mutant was left untested.
   mutants-core-changed-plan:
     name: Changed core lines
     runs-on: ubuntu-latest
@@ -1375,7 +1376,8 @@ jobs:
       - name: Choose the base
         id: base
         # On `master`, the head of the last nightly that tested its own changed
-        # lines, so one whose shards failed leaves its commits to the next.
+        # lines and reported what it had no time for, so one whose shards
+        # failed leaves its commits to the next.
         # The rule and its other cases: the script's docstring.
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1389,16 +1391,17 @@ jobs:
     runs-on: ubuntu-latest
     needs: mutants-core-changed-plan
     if: needs.mutants-core-changed-plan.outputs.changed == 'true'
-    # Above the shard's own `time-limit`, which is what ends a long one: about
-    # ten minutes of setup and unmutated build on either side of it.
-    timeout-minutes: 120
+    # Above the shard's own `time-limit`, which is what ends a long one: room for
+    # the setup before it and the upload after, under GitHub's 360.
+    timeout-minutes: 340
     strategy:
       fail-fast: false
       matrix:
-        # Fixed rather than counted from the diff. A busy day has been about
-        # 170 mutants, 28 a shard; round-robin sharding makes what a larger
-        # day leaves untested a sample of the whole diff rather than its last
-        # files, and a shard past the end of a small one finishes at once.
+        # Fixed rather than counted from the diff, and the report's `--shards`
+        # below repeats the count. Round-robin sharding makes what a day too
+        # large for the limit leaves untested a sample of the whole diff rather
+        # than its last files, and a shard past the end of a small one finishes
+        # at once.
         shard: [0/6, 1/6, 2/6, 3/6, 4/6, 5/6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1409,20 +1412,52 @@ jobs:
           crate: sunrise-core
           shard: ${{ matrix.shard }}
           base: ${{ needs.mutants-core-changed-plan.outputs.base }}
-          time-limit: 100m
-      - name: List the survivors
+          time-limit: 300m
+      - name: Upload outcomes
+        # `always()`, for a shard whose unmutated tests failed. Not named
+        # `mutants-…`, which the floor gate above downloads.
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: core-changed-${{ strategy.job-index }}
+          # What the shard was given and what it tested. A shard given nothing
+          # has no `mutants.out`, and its stamp stays where it was written.
+          path: |
+            out/mutants/mutants.out/mutants.json
+            out/mutants/mutants.out/outcomes.json
+            out/mutants/revision.json
+
+  mutants-core-changed-report:
+    name: Changed core report
+    runs-on: ubuntu-latest
+    # Six small artifacts and one Python script. Seconds.
+    timeout-minutes: 10
+    needs: [mutants-core-changed-plan, mutants-core-changed]
+    # `always()` to report a shard that failed as well.
+    if: always() && needs.mutants-core-changed-plan.outputs.changed == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: core-changed-*
+          path: outcomes
+      # `mutants-core-base.py` looks for this step by name: a night that did
+      # not get this far has not said what it left untested.
+      - name: Report what was tested and what was not
+        id: report
+        env:
+          RESULT: ${{ needs.mutants-core-changed.result }}
+        run: .github/scripts/mutants-core-report.py outcomes --shards 6 --result "$RESULT"
+      # Red for one night, not for every night after it: the next base is this
+      # commit all the same.
+      - name: Every mutant was tested
+        env:
+          COMPLETE: ${{ steps.report.outputs.complete }}
         run: |
-          out=out/mutants/mutants.out
-          if [ ! -d "$out" ]; then
-            echo "No mutants in this shard." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          if [ "$COMPLETE" != true ]; then
+            echo "::error::Some mutants of changed core lines were not tested. The run's summary names them."
+            exit 1
           fi
-          {
-            echo "Caught $(wc -l < "$out/caught.txt"), missed $(wc -l < "$out/missed.txt"), timed out $(wc -l < "$out/timeout.txt"), did not build $(wc -l < "$out/unviable.txt")."
-            echo '```'
-            cat "$out/missed.txt" "$out/timeout.txt"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
 
   mutants-gate-contract:
     name: Mutation gate contract
@@ -1442,6 +1477,10 @@ jobs:
         run: python3 .github/scripts/test_mutants_shard.py
       - name: Changed-core base contract
         run: python3 .github/scripts/test_mutants_core_base.py
+      - name: Changed-core report contract
+        run: python3 .github/scripts/test_mutants_core_report.py
+      - name: Shard time limit contract
+        run: python3 .github/scripts/test_mutants_limit.py
       # Here because these are the nightly's jobs, and this one has no `if:`.
       - name: Trigger contract
         run: python3 .github/scripts/test_ci_triggers.py

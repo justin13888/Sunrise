@@ -125,6 +125,7 @@ PROPAGATES: dict[str, str] = {
     # Revocation register and its tables (revocation.rs).
     "is_read_bounded": "device_read_bounds read",
     "record_envelope_recipient": "key_envelope_recipients hint write",
+    "record_key_holders": "stream_key_senders provenance write",
     "cap_device_revoke_targets": "device_revoke_ops count; a capped target is Ok(true)",
     "refold_device_revocations": "register fold",
     "compact_device_revoke_ops": "device_revoke_ops delete",

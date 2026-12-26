@@ -218,6 +218,7 @@ impl Core {
             published_key_bundle: parking_lot::Mutex::new(None),
             published_identity_chain: parking_lot::Mutex::new(None),
             restored_from_code: false,
+            routines_moved: std::sync::atomic::AtomicBool::new(false),
             reader_clock,
             place_presence: parking_lot::Mutex::new(sunrise_domain::Presence::new()),
             plans: parking_lot::Mutex::new(super::planner::PlanCache::default()),

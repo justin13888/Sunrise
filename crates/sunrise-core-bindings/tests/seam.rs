@@ -948,6 +948,8 @@ async fn a_routine_round_trips_its_recurrence_through_the_seam() {
                     estimated_duration_s: None,
                     body: None,
                     extra: None,
+                    target_offset: None,
+                    hard_due_offset: None,
                 },
                 rrule: parse_recurrence("every monday".into()).expect("parses"),
                 timezone: "UTC".into(),
@@ -1095,6 +1097,8 @@ fn nested_unknown_fields_survive_a_constraint_rule_and_template_handed_back() {
         estimated_duration_s: None,
         body: None,
         extra: None,
+        target_offset: None,
+        hard_due_offset: None,
     });
     template.unknown = unknowns(&[("template_new", 5)]);
     assert_eq!(TaskTemplate::from(Template::from(&template)), template);
@@ -1122,6 +1126,8 @@ async fn a_routine_keeps_the_nested_fields_its_client_handed_back() {
         estimated_duration_s: None,
         body: None,
         extra: None,
+        target_offset: None,
+        hard_due_offset: None,
     });
     template.unknown = unknowns(&[("template_new", 5)]);
     let mut rule = RRule::from(parse_recurrence("every monday".into()).expect("parses"));

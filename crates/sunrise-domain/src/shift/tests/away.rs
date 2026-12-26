@@ -17,20 +17,19 @@ fn task_at(b: u8, created: Timestamp) -> Task {
 fn while_you_were_away_lists_missed_occurrences_deadlines_and_captures() {
     let (mut unchanged, shifts, _) = tokyo_trip();
     let trip = shifts[0].1.clone();
-    let root = unchanged.series_root();
     // The 10th was completed on time, the 11th done late, the 12th dropped.
     unchanged.streak_keys = vec!["2026-06-10T09:00".into()];
     let mut done = task_at(0x11, utc(2026, 6, 1, 0, 0));
-    done.id = occurrence_task_id(&root, "2026-06-11T09:00");
+    done.id = unchanged.occurrence_task_id(&"2026-06-11T09:00".into());
     done.routine_id = Some(unchanged.id);
     done.state = TaskState::Done;
     let mut dropped = task_at(0x12, utc(2026, 6, 1, 0, 0));
-    dropped.id = occurrence_task_id(&root, "2026-06-12T09:00");
+    dropped.id = unchanged.occurrence_task_id(&"2026-06-12T09:00".into());
     dropped.routine_id = Some(unchanged.id);
     dropped.state = TaskState::Cancelled;
     // The 13th materialized and is still open; the 14th never did.
     let mut open_occ = task_at(0x13, utc(2026, 6, 11, 0, 0));
-    open_occ.id = occurrence_task_id(&root, "2026-06-13T09:00");
+    open_occ.id = unchanged.occurrence_task_id(&"2026-06-13T09:00".into());
     open_occ.routine_id = Some(unchanged.id);
 
     let mut paused = daily("UTC", date(2026, 6, 1).at(7, 0, 0, 0), false);

@@ -256,6 +256,9 @@ pub fn routine_editor_edit(
         priority: form.priority,
         energy: form.energy,
         estimated_duration_s: form.estimated_duration_s,
+        // The form shows no deadlines, so the stored ones stay.
+        target_offset: stored.template.target_offset.clone(),
+        hard_due_offset: stored.template.hard_due_offset.clone(),
         rrule: RRule::from(form.rrule),
         timezone: form.timezone,
         catchup_policy: form.catchup_policy,

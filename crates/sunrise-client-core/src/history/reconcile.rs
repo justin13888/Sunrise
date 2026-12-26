@@ -223,7 +223,15 @@ async fn apply(
     left_out: &mut BTreeSet<EntityRef>,
 ) -> Result<Option<(Pair, EntityRef)>, CoreError> {
     loop {
-        let expected: Vec<_> = facets(&pair.replayed)
+        // What a skip or an un-skip wrote of its occurrence is read off what
+        // the step holds: the command names no task.
+        let of_occurrence = is_skip(&pair.replayed);
+        let written = if of_occurrence {
+            marks.keys().copied().collect()
+        } else {
+            facets(&pair.replayed)
+        };
+        let expected: Vec<_> = written
             .into_iter()
             .map(|(id, facet)| Marked {
                 id,
@@ -245,6 +253,9 @@ async fn apply(
             }
             Replay::Superseded(facets) => {
                 left_out.extend(facets.iter().map(|(id, _)| *id));
+                if of_occurrence {
+                    return Ok(None);
+                }
                 let of = |facet| {
                     let of = facets.iter().filter(|(_, f)| *f == facet);
                     of.map(|(id, _)| *id).collect()
@@ -268,7 +279,16 @@ async fn apply(
     }
 }
 
-/// The endings and deletions `cmd` writes.
+/// Whether `cmd` skips an occurrence or gives one back.
+pub(super) const fn is_skip(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::SkipRoutineOccurrence { .. } | Command::UnskipRoutineOccurrence { .. }
+    )
+}
+
+/// The endings and deletions `cmd` writes, but for the occurrence a skip or
+/// an un-skip is of ([`is_skip`]), whose task the routine names.
 pub(super) fn facets(cmd: &Command) -> Vec<(EntityRef, Facet)> {
     let of = |item: &BulkTaskItem| {
         let facet = match &item.action {

@@ -354,12 +354,13 @@ fn the_command_reinstates_and_resends_keys() {
     let row = device_list_row(eh, &db, &x_id);
     assert!(!row.withdrawable && !row.revoked && !row.read_bounded);
 
-    // A second withdrawal has nothing of this device's left to withdraw.
+    // A second withdrawal has nothing left to withdraw, and sends the keys
+    // again.
     let again = withdraw_cmd(eh, &mut db, x_id).unwrap();
-    assert_eq!(
-        again.withdrawal.map(|w| w.outcome),
-        Some(WithdrawalOutcome::NotAuthor)
-    );
+    assert!(again.logged_nothing());
+    let w = again.withdrawal.unwrap();
+    assert_eq!(w.outcome, WithdrawalOutcome::Reinstated);
+    assert_eq!(usize::try_from(w.keys_resent).unwrap(), want.len());
     assert_eq!(emitted(&db, "device.revoke_withdraw"), 1);
 }
 
@@ -571,6 +572,11 @@ fn the_command_reports_a_device_the_rotation_left_behind() {
         "a device that is not a member gets nothing"
     );
     assert!(!eh.is_revoked(db.conn(), &x_id).unwrap());
+
+    // Nor does repeating it, which has no keys to send again.
+    let w = withdraw_cmd(eh, &mut db, x_id).unwrap().withdrawal.unwrap();
+    assert_eq!(w.outcome, WithdrawalOutcome::NotAuthor);
+    assert_eq!(w.keys_resent, 0);
 }
 
 /// **A device cannot withdraw a revocation of itself.**
@@ -583,4 +589,277 @@ fn the_command_refuses_this_device() {
         withdraw_cmd(&e[0], &mut db, me),
         Err(EngineError::Invalid(_))
     ));
+}
+
+// ---------------------------------------------------------------------------
+// What a withdrawal sends, read by the device it is sent to (issue #1550)
+// ---------------------------------------------------------------------------
+
+/// **A reinstated device opens every key it is handed back** (ADR-0056 §4).
+/// The device is paired, so the envelopes sealed to it are its only route:
+/// it holds no `ID_D_priv` to open the identity's copies with.
+#[test]
+fn a_reinstated_paired_device_opens_every_key_it_is_sent() {
+    let mut n = account(3);
+    let b = n[2].id();
+    n[1].revoke(b);
+    settle(&mut n);
+    let missed = n[1].write("written while B was out");
+    settle(&mut n);
+    assert!(!n[2].reads(missed), "B is cut off");
+
+    let w = n[1].withdraw(b);
+    assert_eq!(w.outcome, WithdrawalOutcome::Reinstated);
+    let since = n[1].write("written since");
+    settle(&mut n);
+
+    assert_eq!(deferred_rows(&n[2].db), 0);
+    assert_eq!(n[2].held(), n[1].held());
+    assert!(n[2].reads(missed) && n[2].reads(since));
+    assert!(!n[2].e.is_revoked(n[2].db.conn(), &b).unwrap());
+}
+
+/// **A device that stays revoked opens nothing new, and neither does the
+/// relay** (ADR-0056 §4). The envelopes carrying the vault-meta keys are sealed
+/// under the genesis epoch, which D still holds, so D reads who was sent which
+/// epoch. The key inside is sealed to B.
+#[test]
+fn a_reinstatement_gives_a_device_that_stays_revoked_no_key() {
+    let mut n = account(4);
+    let (b, d) = (n[2].id(), n[3].id());
+    n[1].revoke(b);
+    n[1].revoke(d);
+    settle(&mut n);
+    let before = n[3].held();
+    let learned_before = envelopes_opened_by(&n[3]);
+
+    assert_eq!(n[1].withdraw(b).outcome, WithdrawalOutcome::Reinstated);
+    let since = n[1].write("written since");
+    settle(&mut n);
+
+    assert_eq!(n[2].held(), n[1].held(), "B is back");
+    assert_eq!(n[3].held(), before, "D learned no epoch");
+    assert!(!n[3].reads(since));
+    // What D does learn: the envelopes of the vault-meta keys, and no others.
+    let learned: Vec<_> = envelopes_opened_by(&n[3])
+        .into_iter()
+        .filter(|e| !learned_before.contains(e))
+        .collect();
+    let meta: Vec<_> = n[1]
+        .held()
+        .into_iter()
+        .filter(|(stream, _)| *stream == META_STREAM)
+        .map(|(_, epoch)| (META_STREAM, epoch, Recipient::Device(b)))
+        .collect();
+    assert_eq!(learned.len(), meta.len());
+    assert!(meta
+        .iter()
+        .all(|e| learned.iter().any(|l| (l.0, l.1, l.2) == *e)));
+
+    // The relay holds the op bytes and nothing else: no key is among them.
+    let ops = all_envs(&n[1].db);
+    for (stream, epoch) in n[1].held() {
+        for key in n[1].e.keychain.stream_keys_at(&stream, epoch) {
+            let raw = key.as_bytes();
+            assert!(!ops.iter().any(|op| op.windows(32).any(|w| w == raw)));
+        }
+    }
+}
+
+/// `(stream, epoch, recipient, seq)` of each `key_envelope` op `n` applied.
+fn envelopes_opened_by(n: &Node) -> Vec<([u8; 16], u32, Recipient, u64)> {
+    let mut out = Vec::new();
+    for env in all_envs(&n.db) {
+        let env = decode_envelope(&env).unwrap();
+        let cert = Engine::lookup_device_cert(&n.db, &env.device_id).unwrap();
+        let d_s_pub = match cert {
+            Some(c) => DeviceCert::from_cbor(&c).unwrap().body.d_s_pub,
+            None => n.e.keychain.device_signing_pub(),
+        };
+        for key in n.e.keychain.stream_keys_at(&env.stream_id, env.epoch) {
+            let Ok(inner) = sunrise_crypto::op_envelope::open_envelope(&env, &d_s_pub, Some(&key))
+            else {
+                continue;
+            };
+            if let Ok(InnerOp::KeyEnvelope(p)) = decode_inner_op(&inner) {
+                out.push((p.stream_id, p.epoch, p.recipient, env.seq));
+            }
+        }
+    }
+    out
+}
+
+/// **Two devices that revoked one device and both withdraw at once reinstate
+/// it.** Each still sees the other's claim, so neither command sends a key;
+/// each sends them when the other's withdrawal releases the bound, and the
+/// three devices end holding the same keys. The two revocations are made at
+/// once too, so both devices mint the same epochs and the reinstated device
+/// needs both keys of each.
+#[test]
+fn two_revokers_that_withdraw_at_once_both_send_the_keys() {
+    let mut n = account(4);
+    let b = n[3].id();
+    n[1].revoke(b);
+    n[2].revoke(b);
+    settle(&mut n);
+    let missed = [
+        n[1].write("A, while B was out"),
+        n[2].write("C, while B was out"),
+    ];
+    settle(&mut n);
+
+    for i in [1, 2] {
+        let w = n[i].withdraw(b);
+        assert_eq!(w.outcome, WithdrawalOutcome::StillClaimed);
+        assert_eq!(w.keys_resent, 0);
+        assert!(!w.read_bound_released);
+    }
+    settle(&mut n);
+
+    let mut doubled = 0;
+    for (stream, epoch) in n[1].held() {
+        let mut want = key_ids(&n[1], &stream, epoch);
+        want.sort_unstable();
+        doubled += usize::from(want.len() > 1);
+        for i in [0, 2, 3] {
+            let mut got = key_ids(&n[i], &stream, epoch);
+            got.sort_unstable();
+            assert_eq!(got, want, "device {i} at epoch {epoch}");
+        }
+    }
+    assert!(doubled > 0, "both revokers minted one epoch");
+    for node in &n {
+        assert!(!node.e.is_revoked(node.db.conn(), &b).unwrap());
+        assert!(!node.e.is_read_bounded(node.db.conn(), &b).unwrap());
+        assert_eq!(deferred_rows(&node.db), 0);
+        assert!(missed.iter().all(|t| node.reads(*t)));
+    }
+    for i in [1, 2] {
+        assert!(!envelopes_to(&n[i].e, &n[i].db, &b).is_empty());
+    }
+}
+
+fn key_ids(n: &Node, stream: &[u8; 16], epoch: u32) -> Vec<[u8; 8]> {
+    n.e.keychain
+        .stream_keys_at(stream, epoch)
+        .iter()
+        .map(stream_key_id)
+        .collect()
+}
+
+/// **A claim anyone still holds keeps the device out** whatever the others
+/// withdraw: A and C withdraw at once while D's revocation stands, so nobody
+/// sends a key and repeating the withdrawal sends none either. D's own
+/// withdrawal is what brings the device back, and then the three agree.
+#[test]
+fn a_claim_still_held_keeps_the_keys_back() {
+    let mut n = account(5);
+    let b = n[4].id();
+    for i in [1, 2, 3] {
+        n[i].revoke(b);
+        settle(&mut n);
+    }
+    let before = n[4].held();
+    n[1].withdraw(b);
+    n[2].withdraw(b);
+    settle(&mut n);
+    let again = n[1].withdraw(b);
+    assert_eq!(again.outcome, WithdrawalOutcome::NotAuthor);
+    assert_eq!(again.keys_resent, 0);
+    settle(&mut n);
+    assert_eq!(n[4].held(), before);
+    for node in &n[..4] {
+        assert!(node.e.is_revoked(node.db.conn(), &b).unwrap());
+        assert!(node.e.is_read_bounded(node.db.conn(), &b).unwrap());
+    }
+
+    assert_eq!(n[3].withdraw(b).outcome, WithdrawalOutcome::Reinstated);
+    settle(&mut n);
+    let want = n[3].held();
+    for node in &mut n {
+        assert_eq!(node.held(), want);
+        assert!(!node.e.is_read_bounded(node.db.conn(), &b).unwrap());
+    }
+}
+
+/// **Repeating a withdrawal repairs a device left without its keys**, as an
+/// older build left one: it sends every key again, writes no withdrawal, and
+/// what it sends is enough on its own. A device that withdrew nothing, or that
+/// a new revocation claims, is sent nothing.
+#[test]
+fn repeating_a_withdrawal_sends_the_keys_again() {
+    let mut n = account(4);
+    let b = n[2].id();
+    let other = n[3].id();
+    n[1].revoke(b);
+    settle(&mut n);
+    let missed = n[1].write("written while B was out");
+    let first = n[1].withdraw(b);
+    // What the first withdrawal wrote never reaches B.
+    let mark = op_count(&n[1].db);
+    let withdrawals = emitted(&n[1].db, "device.revoke_withdraw");
+
+    let author = &mut n[1];
+    let again = withdraw_cmd(&author.e, &mut author.db, b).unwrap();
+    assert!(again.logged_nothing());
+    let w = again.withdrawal.unwrap();
+    assert_eq!(w.outcome, WithdrawalOutcome::Reinstated);
+    assert!(w.read_bound_released && !w.relay_intent_cancelled);
+    assert_eq!(w.keys_resent, first.keys_resent);
+    assert_eq!(emitted(&n[1].db, "device.revoke_withdraw"), withdrawals);
+    let sent: Vec<Vec<u8>> = {
+        let mut stmt = n[1]
+            .db
+            .conn()
+            .prepare("SELECT envelope FROM ops ORDER BY rowid LIMIT -1 OFFSET ?")
+            .unwrap();
+        stmt.query_map([mark], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(sent.len(), usize::try_from(w.keys_resent).unwrap());
+    let (to, _) = two(&mut n, 2, 1);
+    for env in &sent {
+        to.e.apply_remote_all(&mut to.db, env).unwrap();
+    }
+    assert_eq!(n[2].held(), n[1].held());
+    settle(&mut n);
+    assert!(n[2].reads(missed));
+
+    // A device this one never revoked.
+    assert_eq!(n[1].withdraw(other).outcome, WithdrawalOutcome::NotAuthor);
+    assert_eq!(n[1].withdraw(other).keys_resent, 0);
+    // One another device has revoked since.
+    n[3].revoke(b);
+    settle(&mut n);
+    let w = n[1].withdraw(b);
+    assert_eq!(w.outcome, WithdrawalOutcome::NotAuthor);
+    assert_eq!(w.keys_resent, 0);
+}
+
+/// **The genesis key a backfill is sealed under is the one the account
+/// shares**, whatever another device planted beside it: a second key at the
+/// first epoch arrives later, and an envelope under it would be damage to
+/// everyone who does not hold it.
+#[test]
+fn a_key_planted_at_the_first_epoch_is_not_what_a_backfill_is_sealed_under() {
+    let mut n = account(3);
+    let (planter, b) = (n[0].id(), n[2].id());
+    n[1].revoke(b);
+    settle(&mut n);
+    // Eight, so that some sort below the account's own whatever its id.
+    for k in 0..8u8 {
+        let key = StreamKey::from_bytes([k; 32]);
+        let a = &mut n[1];
+        let (kc, rng) = (&a.e.keychain, a.e.rng.as_ref());
+        a.db.with_tx(|tx| {
+            let source = KeySource::Envelope { sender: planter };
+            kc.absorb_stream_key(tx, &META_STREAM, 1, &key, source, rng, T0 + 1)
+        })
+        .unwrap();
+    }
+    n[1].withdraw(b);
+    settle(&mut n);
+    assert_eq!(n[2].held(), n[1].held());
 }

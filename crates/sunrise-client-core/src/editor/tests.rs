@@ -359,6 +359,8 @@ fn routine() -> RoutineFields {
             priority: Some(3),
             estimated_duration_s: None,
             body: Some(NoteBody(vec![1, 2, 3])),
+            target_offset: None,
+            hard_due_offset: None,
             unknown: Unknowns::new(),
         },
         rrule: RRule::parse("FREQ=DAILY").unwrap(),

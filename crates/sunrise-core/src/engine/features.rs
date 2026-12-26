@@ -345,9 +345,7 @@ impl Engine {
     /// Whether the vault's required set holds feature `id`.
     #[allow(
         clippy::unused_self,
-        reason = "the write path reaches it through the `&Engine` it carries (`write::current`, \
-                  `write::as_patch`, `TaskWrite::op_in`); a receiver-free form would strip that \
-                  parameter from three layers that hold it for this read"
+        reason = "asked beside `require_features`, which needs the engine"
     )]
     pub(super) fn vault_requires(&self, conn: &Connection, id: &str) -> rusqlite::Result<bool> {
         conn.query_row(

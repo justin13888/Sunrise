@@ -18,6 +18,7 @@ struct CaptureBar: View {
     let commit: (TaskDraftIn) async -> Bool
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
 
     /// The field and Add side by side, and at the accessibility text sizes
     /// Add below the field: beside it, the field was left a sliver and Add
@@ -57,7 +58,7 @@ struct CaptureBar: View {
                     // hit ⌘N by mistake is one key from the list again rather than
                     // reaching for the mouse.
                     .onKeyPress(.escape) {
-                        focus.wrappedValue = .rows
+                        focus.handToRows(by: keyboard)
                         return .handled
                     }
                 }

@@ -20,6 +20,7 @@ struct TaskInspector: ViewModifier {
     let selection: ListSelection
     @Bindable var sheets: RowSheets
     var focus: FocusState<PaneFocus?>.Binding
+    @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -72,7 +73,7 @@ struct TaskInspector: ViewModifier {
                     presentation: .inspector,
                     focusRequest: sheets.detailRequest,
                     focusTaken: { sheets.detailRequestTaken($0) },
-                    returnFocus: { focus.wrappedValue = .rows },
+                    returnFocus: { focus.handToRows(by: keyboard) },
                     apply: { await list.apply($0, to: task) },
                     delete: { await list.delete(task) }
                 )

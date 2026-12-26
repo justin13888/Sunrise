@@ -16,7 +16,54 @@ enum PaneFocus: Hashable, Sendable {
     case inspector
 }
 
+#if os(iOS)
+extension Keymap {
+    /// `?`, as a key command for the rows to answer: see
+    /// ``SwiftUI/View/holdsRowFocus(_:asList:cheatSheet:)``. With Shift, which
+    /// a ``KeyChord`` drops from a symbol: the system then finds a key for it
+    /// on the layout in use, and without it a Canadian layout had none.
+    static let questionMark = KeyboardShortcut("?", modifiers: .shift)
+}
+#endif
+
 extension View {
+    /// Let the rows hold the keyboard, as ``PaneFocus/rows``.
+    ///
+    /// An iOS `List` (`asList`) refuses a `FocusState` until it is made
+    /// focusable, and leaves the keyboard where it was; Upcoming's stack is
+    /// focusable already. `.edit` is focus for keys alone, so a tap does what
+    /// it did, and the row under the cursor is the focus mark.
+    ///
+    /// `?` is a key command there because `onKeyPress` cannot see it: iOS
+    /// reports the key without Shift, a `/` on a U.S. keyboard. It is off
+    /// whenever the rows do not have the keyboard, so a field still types it.
+    @ViewBuilder
+    func holdsRowFocus(
+        _ focus: FocusState<PaneFocus?>.Binding,
+        asList: Bool,
+        cheatSheet: @escaping () -> Void
+    ) -> some View {
+        #if os(iOS)
+        Group {
+            if asList {
+                focusable(interactions: .edit).focusEffectDisabled()
+            } else {
+                self
+            }
+        }
+        .focused(focus, equals: .rows)
+        .background {
+            Button(AppAction.cheatSheet.title, action: cheatSheet)
+                .keyboardShortcut(Keymap.questionMark)
+                .disabled(focus.wrappedValue != .rows || !KeyboardClass.isDesktopClass)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+        #else
+        focused(focus, equals: .rows)
+        #endif
+    }
+
     /// Bind a menu item to whatever `docs/08-features/keyboard.md` gives this
     /// action.
     ///
@@ -49,13 +96,17 @@ extension View {
     /// `intercept` sees each press first and claims it by returning `true`:
     /// the planning keys a list answers while a plan is on screen, which are
     /// not app actions (``PlanKey``).
+    ///
+    /// Nothing is read while `isLive` says no: something is over the rows.
     func onKeyChord(
         scope: KeyScope,
         vim: VimNormalMode? = nil,
         intercept: ((KeyChord) -> Bool)? = nil,
+        isLive: @escaping () -> Bool = { true },
         perform: @escaping (AppAction) -> Bool
     ) -> some View {
         onKeyPress(phases: .down) { press in
+            guard isLive() else { return .ignored }
             let chord = KeyChord(press)
             if let intercept, intercept(chord) { return .handled }
             if let vim {

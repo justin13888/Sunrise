@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::activity::{fold_activity, OpPayload, OpRecord};
-use crate::routine::{RoutineCatchupPolicy, TaskTemplate};
+use crate::routine::{Routine, RoutineCatchupPolicy, TaskTemplate};
 use crate::rrule::RRule;
 use crate::stats::{fold_trends, WeekGrid};
 use crate::stream::{StreamColor, StreamReviewCadence};
@@ -491,8 +491,8 @@ fn step_four_lists_commitments_that_came_due_and_stayed_open() {
 
 #[test]
 fn step_three_reports_streaks_longest_first_and_only_drifting_routines() {
-    fn routine(id: u8, title: &str, streak: i64) -> Routine {
-        Routine {
+    fn routine(id: u8, title: &str, streak: i64) -> RoutineView {
+        let routine = Routine {
             id: eref(EntityKind::Routine, id),
             created_at: ts(MON),
             updated_at: ts(MON),
@@ -504,6 +504,8 @@ fn step_three_reports_streaks_longest_first_and_only_drifting_routines() {
                 priority: None,
                 estimated_duration_s: None,
                 body: None,
+                target_offset: None,
+                hard_due_offset: None,
                 unknown: crate::Unknowns::new(),
             },
             rrule: RRule::parse("FREQ=DAILY").unwrap(),
@@ -511,16 +513,10 @@ fn step_three_reports_streaks_longest_first_and_only_drifting_routines() {
             starts_at: ts(MON).into(),
             ends_at: None,
             scheduling_constraints: Vec::new(),
-            skip_dates: Vec::new(),
             skipped_keys: Vec::new(),
             catchup_policy: RoutineCatchupPolicy::Skip,
-            streak_counter: streak,
-            last_completed_at: Some(ts(MON + DAY).into()),
             grace_window_s: None,
             forgiveness_enabled: true,
-            streak_started_at: None,
-            forgivenesses_in_window: 0,
-            split_from: None,
             shift_policy: crate::ShiftPolicy::Pause,
             streak_keys: Vec::new(),
             paused: false,
@@ -528,6 +524,15 @@ fn step_three_reports_streaks_longest_first_and_only_drifting_routines() {
             archived: false,
             deleted: false,
             unknown: Unknowns::new(),
+        };
+        RoutineView {
+            routine,
+            streak: crate::DerivedStreak {
+                streak_counter: streak,
+                ..Default::default()
+            },
+            next: None,
+            skipped: Vec::new(),
         }
     }
     fn drift(id: u8, drift: f64, over: bool) -> RoutineDrift {
@@ -555,7 +560,7 @@ fn step_three_reports_streaks_longest_first_and_only_drifting_routines() {
     )
     .unwrap();
     let mut deleted = routine(3, "gone", 99);
-    deleted.deleted = true;
+    deleted.routine.deleted = true;
     let r = build_weekly_review(WeeklyReviewInput {
         window: window(),
         streams: vec![ReviewStream::from(&stream(3, "Work"))],

@@ -290,7 +290,12 @@ async fn withdraw(core: &Core, args: &[String]) -> CmdResult {
         return Err(strings::devices::withdraw_not_author(&id).into());
     }
     let relay = relay_after_withdrawal(w, || core.relay_reinstatement_pending(&target));
-    for line in withdrawal_lines(&id, w, relay) {
+    let lines = if outcome.logged_nothing() {
+        repeated_withdrawal_lines(&id, w, relay)
+    } else {
+        withdrawal_lines(&id, w, relay)
+    };
+    for line in lines {
         println!("{line}");
     }
     Ok(())
@@ -310,6 +315,32 @@ fn relay_after_withdrawal<E>(
         return RelayReinstatement::Clear;
     }
     read().unwrap_or(RelayReinstatement::Clear)
+}
+
+/// The lines [`withdraw`] prints where this device had already withdrawn, so
+/// no withdrawal was written and the device was sent its keys again. The
+/// relay's half gets a line only where a reinstatement is still queued or was
+/// refused: this run queued none.
+fn repeated_withdrawal_lines(id: &str, w: Withdrawal, relay: RelayReinstatement) -> Vec<String> {
+    let mut out = vec![
+        strings::devices::withdraw_again_title(id),
+        format!("  - {}", strings::devices::withdraw_reinstated(id)),
+        format!(
+            "  - {}",
+            strings::devices::withdraw_keys(i64::from(w.keys_resent))
+        ),
+    ];
+    match relay {
+        RelayReinstatement::Clear => {}
+        RelayReinstatement::Pending => {
+            out.push(format!("  - {}", strings::devices::withdraw_relay_queued()))
+        }
+        RelayReinstatement::Refused => out.push(format!(
+            "  - {}",
+            strings::devices::withdraw_relay_refused()
+        )),
+    }
+    out
 }
 
 /// The lines [`withdraw`] prints for a withdrawal that was emitted, separate
@@ -755,6 +786,38 @@ mod tests {
             .is_empty(),
             "nothing was withdrawn, and the command fails instead"
         );
+    }
+
+    /// **Repeating a withdrawal never says something was withdrawn**: it says
+    /// the keys were sent again, and speaks of the relay only while a
+    /// reinstatement is queued or refused.
+    #[test]
+    fn a_repeated_withdrawal_says_only_the_keys_were_sent_again() {
+        let id = "a1".repeat(16);
+        let w = withdrawal(WithdrawalOutcome::Reinstated, true, 5, false);
+        let base = vec![
+            strings::devices::withdraw_again_title(&id),
+            format!("  - {}", strings::devices::withdraw_reinstated(&id)),
+            format!("  - {}", strings::devices::withdraw_keys(5)),
+        ];
+        assert_eq!(
+            repeated_withdrawal_lines(&id, w, RelayReinstatement::Clear),
+            base
+        );
+        for (relay, line) in [
+            (
+                RelayReinstatement::Pending,
+                strings::devices::withdraw_relay_queued(),
+            ),
+            (
+                RelayReinstatement::Refused,
+                strings::devices::withdraw_relay_refused(),
+            ),
+        ] {
+            let mut want = base.clone();
+            want.push(format!("  - {line}"));
+            assert_eq!(repeated_withdrawal_lines(&id, w, relay), want);
+        }
     }
 
     /// **A relay that may have been told gets the line for where its

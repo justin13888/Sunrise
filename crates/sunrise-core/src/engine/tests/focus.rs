@@ -186,7 +186,7 @@ fn completing_a_routine_occurrence_through_focus_advances_the_streak() {
     set_clock(&cb, (occ[0].1 + 3_600_000).cast_unsigned());
     let session = open_session(&ea, &mut dba, occ[0].0);
     end_session(&ea, &mut dba, session, true);
-    assert_eq!(routine_of(&ea, &dba, rid).streak_counter, 1);
+    assert_eq!(routine_of(&ea, &dba, rid).streak.streak_counter, 1);
 
     eb.apply_remote(
         &mut dbb,
@@ -195,7 +195,7 @@ fn completing_a_routine_occurrence_through_focus_advances_the_streak() {
     .unwrap();
     eb.apply_remote(&mut dbb, &env_for_kind(&dba, rid.bytes(), "routine.patch"))
         .unwrap();
-    assert_eq!(routine_of(&eb, &dbb, rid).streak_counter, 1);
+    assert_eq!(routine_of(&eb, &dbb, rid).streak.streak_counter, 1);
     assert_eq!(
         row_stamp(&dba, "routines", "id", &rid),
         row_stamp(&dbb, "routines", "id", &rid),

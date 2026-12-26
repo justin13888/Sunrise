@@ -339,7 +339,7 @@ fn a_backdated_completion_feeds_the_stats_and_the_streak() {
     // On time: the first occurrence.
     set_clock(&clock, (occ[0].1 + 3_600_000).cast_unsigned());
     e.apply(&mut db, Command::CompleteTask(occ[0].0)).unwrap();
-    assert_eq!(routine_of(&e, &db, rid).streak_counter, 1);
+    assert_eq!(routine_of(&e, &db, rid).streak.streak_counter, 1);
     // The second is clicked done two days late, but was done an hour after
     // it fell due: the streak counts it.
     set_clock(&clock, (occ[1].1 + 48 * 3_600_000).cast_unsigned());
@@ -353,7 +353,7 @@ fn a_backdated_completion_feeds_the_stats_and_the_streak() {
     )
     .unwrap();
     assert_eq!(
-        routine_of(&e, &db, rid).streak_counter,
+        routine_of(&e, &db, rid).streak.streak_counter,
         2,
         "the backdated moment is inside the grace window"
     );
@@ -367,7 +367,7 @@ fn a_backdated_completion_feeds_the_stats_and_the_streak() {
     set_clock(&clock2, (occ2[1].1 + 48 * 3_600_000).cast_unsigned());
     e2.apply(&mut db2, Command::CompleteTask(occ2[1].0))
         .unwrap();
-    assert_eq!(routine_of(&e2, &db2, rid2).streak_counter, 1);
+    assert_eq!(routine_of(&e2, &db2, rid2).streak.streak_counter, 1);
 
     // The stats read the completion as written.
     let (e3, clock3) = clocked();

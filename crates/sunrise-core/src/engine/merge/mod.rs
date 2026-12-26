@@ -90,11 +90,13 @@
 //! `create`, or any legacy op, since every legacy op wrote a whole row.
 //! `deleted` is a register of the tombstone class: a delete beats a
 //! concurrent restore, and an edit concurrent with a delete is kept inside the
-//! tombstoned entity and shows again on a restore (ADR-0044 §5, ADR-0065 §3). `created_at` is the legacy register where one wrote it, and
-//! the least create stamp's physical time otherwise; `updated_at` is the later
-//! of the legacy register and the newest `Patch`'s physical time (§10). A
-//! `Patch` may write neither, nor `id`, nor a field the registry declares
-//! derived or nested.
+//! tombstoned entity and shows again on a restore (ADR-0044 §5, ADR-0065 §3).
+//! The routine engine's own delete of an occurrence holds only while nobody has
+//! touched the task ([`touched`], ADR-0082 §9).
+//! `created_at` is the legacy register where one wrote it, and the least create
+//! stamp's physical time otherwise; `updated_at` is the later of the legacy
+//! register and the newest `Patch`'s physical time (§10). A `Patch` may write
+//! neither, nor `id`, nor a field the registry declares derived or nested.
 
 mod patch;
 mod project;
@@ -103,6 +105,7 @@ mod register;
 mod rows;
 mod snapshot;
 mod state;
+mod touched;
 mod versions;
 
 pub(super) use patch::{
@@ -142,6 +145,7 @@ pub(super) fn parents_of(
         .map(|h| crate::inner_op::OpRefWire(h.stream, h.device, h.seq))
         .collect())
 }
+pub(super) use touched::{refresh_named, SKIPPABLE, TAKEN_BACK, UNEDITED, UNTOUCHED};
 pub(super) use versions::unmerged_heads;
 #[cfg(test)]
 pub(super) use versions::{heads, precedes};
@@ -179,8 +183,12 @@ pub(super) use versions::{heads, precedes};
 /// (migration 0049, #1147), where a build before it kept them in `extra`.
 /// `11` projects a Block's `occurrence_tasks` into `block_tasks`, each with
 /// its `occurrence_key` (migration 0051, #1162), where a build before it
-/// kept them in `extra`.
-pub(crate) const FOLD_V: u32 = 11;
+/// kept them in `extra`. `12` projects a routine without its streak,
+/// `skip_dates` and `split_from` (migration 0064, #1465): a value an older
+/// build wrote in one of them is an unknown field, in `extra`, where a build
+/// before it had a column; and it shows a routine occurrence the engine took
+/// back but a user touched ([`touched`]), which a build before it hid.
+pub(crate) const FOLD_V: u32 = 12;
 
 use super::ids::blob16;
 use super::lww::LwwStamp;
@@ -425,13 +433,31 @@ fn fold_patch(
     Ok(())
 }
 
+/// How far writing one entity's row reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// To the tasks it names that the routine engine took back ([`touched`]).
+    Named,
+    /// To no other task's row.
+    Alone,
+}
+
 /// Re-project one entity from its state, folding nothing new.
 fn refresh(tx: &Transaction<'_>, target: EntityRef) -> Result<(), EngineError> {
+    refresh_to(tx, target, Reach::Named)
+}
+
+/// [`refresh`] a task that another entity names, and no task that it names.
+fn refresh_alone(tx: &Transaction<'_>, target: EntityRef) -> Result<(), EngineError> {
+    refresh_to(tx, target, Reach::Alone)
+}
+
+fn refresh_to(tx: &Transaction<'_>, target: EntityRef, reach: Reach) -> Result<(), EngineError> {
     let spec = target.kind().spec();
     let Some(mut meta) = read_meta(tx, target.bytes())? else {
         return Ok(());
     };
-    project_and_write(tx, spec, target, &mut meta)?;
+    project_and_write(tx, spec, target, &mut meta, reach)?;
     write_meta(tx, target.bytes(), spec.tag, &meta)?;
     Ok(())
 }
@@ -533,11 +559,12 @@ fn project_and_write(
     spec: &'static EntitySpec,
     target: EntityRef,
     meta: &mut Meta,
+    reach: Reach,
 ) -> Result<(), EngineError> {
     let Some(value) = project(tx, spec, target, meta)? else {
         return Ok(());
     };
-    write_projection(tx, spec, target, &value, &meta.head.lww())?;
+    write_projection(tx, spec, target, &value, &meta.head.lww(), reach)?;
     Ok(())
 }
 
@@ -680,7 +707,7 @@ fn merge_op_inner(
             regs.flush(tx)?;
         }
     }
-    project_and_write(tx, spec, target, &mut meta)?;
+    project_and_write(tx, spec, target, &mut meta, Reach::Named)?;
     write_meta(tx, id, spec.tag, &meta)?;
     Ok(())
 }

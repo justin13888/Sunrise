@@ -34,6 +34,7 @@ NIGHTLY_ONLY = {
     "mutants",
     "mutants-core-changed",
     "mutants-core-changed-plan",
+    "mutants-core-changed-report",
     "mutants-gate",
     "sync-latency",
 }

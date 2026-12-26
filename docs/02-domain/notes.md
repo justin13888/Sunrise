@@ -19,9 +19,9 @@ Notes are rich-text bodies attached to a parent entity (Task, Stream, Block). No
 > (`crates/sunrise-domain/src/stream.rs:88#Stream`, given a column by migration
 > `0016_stream_description_and_default_context.sql`) and
 > `Routine.template.body`, which is a field of `TaskTemplate`
-> (`crates/sunrise-domain/src/routine.rs:53-83#TaskTemplate`, `body` at `:77`)
+> (`crates/sunrise-domain/src/routine.rs:54-95#TaskTemplate`, `body` at `:80`)
 > reached through `Routine.template`
-> (`crates/sunrise-domain/src/routine.rs:148#Routine`) rather than a field of
+> (`crates/sunrise-domain/src/routine.rs:150#Routine`) rather than a field of
 > `Routine` itself. Two of the three
 > are not called `body` at the path you would guess. A `NoteBody` field is a
 > different thing from a `Note`. The free-standing entity is not built;

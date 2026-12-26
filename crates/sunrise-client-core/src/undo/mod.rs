@@ -66,7 +66,7 @@ use inverse::invert_one;
 use serde::{Deserialize, Serialize};
 use sunrise_core::queries::{ContextRow, StreamRow};
 use sunrise_core::{Command, Facet, Mark};
-use sunrise_domain::{Place, RoutineRow, SavedView, Shift, Task};
+use sunrise_domain::{Place, Routine, SavedView, Shift, Task};
 use sunrise_id::EntityRef;
 
 /// What [`invert`] needs to read out of whatever the client is holding.
@@ -87,8 +87,8 @@ pub trait EntityLookup {
     fn stream(&self, id: EntityRef) -> Option<&StreamRow>;
     /// The context row `id`, if this client is holding it.
     fn context(&self, id: EntityRef) -> Option<&ContextRow>;
-    /// The routine row `id`, if this client is holding it.
-    fn routine(&self, id: EntityRef) -> Option<&RoutineRow>;
+    /// The routine `id`, if this client is holding it.
+    fn routine(&self, id: EntityRef) -> Option<&Routine>;
     /// The saved view `id`, if this client is holding it. A client that
     /// holds none can leave this out: an edit of a view is then not
     /// undoable, which is what a miss always means here.
@@ -262,9 +262,9 @@ pub fn invert_create(cmd: &Command, created: EntityRef) -> Result<Command, NotUn
             disposition: sunrise_domain::Disposition::Detach,
         }),
         Command::CreateContext(_) => Ok(Command::DeleteContext(created)),
-        // Undoing a routine removes the routine, not the occurrences it has
-        // already materialized — `DeleteRoutine` stops generation and leaves
-        // existing Tasks standing, and undo is a new write, not a rollback.
+        // Undoing a routine removes the routine and the untouched occurrences
+        // ahead. One the user has worked on since stays: undo is a new write,
+        // not a rollback.
         Command::CreateRoutine(_) => Ok(Command::DeleteRoutine(created)),
         Command::CreateBlock(_) => Ok(Command::DeleteBlock {
             id: created,

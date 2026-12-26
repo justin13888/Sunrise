@@ -236,7 +236,7 @@ fn update(t: &Task) -> Vec<u8> {
     )]))
 }
 
-fn encode(v: &Value) -> Vec<u8> {
+pub(super) fn encode(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
     ciborium::ser::into_writer(v, &mut out).expect("CBOR encodes");
     out

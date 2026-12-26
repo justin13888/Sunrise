@@ -36,13 +36,15 @@ if [ -n "${FAKE_MUTANTS:-}" ]; then
   [ -d "$out" ] && mv "$out" "$out.old"
   mkdir -p "$out"
   for f in caught missed timeout unviable; do : > "$out/$f.txt"; done
+  echo "${PROPTEST_CASES:-full}" > "$out/cases"
   [ -z "${FAKE_OUTCOME:-}" ] || echo "src/lib.rs:1:1: a mutant" > "$out/$FAKE_OUTCOME.txt"
 fi
 exit "${FAKE_RC:-0}"
 """
 # Runs its command and then reports the limit as reached.
-TIMEOUT = """#!/usr/bin/env bash
-shift 3
+LIMIT = """#!/usr/bin/env bash
+[ "$1" = 100m ] || exit 2
+shift
 "$@"
 exit 124
 """
@@ -73,10 +75,10 @@ class Wrapper(unittest.TestCase):
         self.dir = tmp.name
         for path, text in {
             "bin/cargo": CARGO,
-            "bin/timeout": TIMEOUT,
             "bin/awk": AWK,
             "bin/git": GIT,
             ".github/scripts/mutants-gate.py": STAMP,
+            ".github/scripts/mutants-limit.py": LIMIT,
         }.items():
             self.write(path, text)
             os.chmod(os.path.join(self.dir, path), 0o755)
@@ -96,7 +98,7 @@ class Wrapper(unittest.TestCase):
 
     def bash(self, script: str, **env: str) -> subprocess.CompletedProcess:
         self.write("step.sh", script)
-        env = dict(os.environ, **env)
+        env = {**{k: v for k, v in os.environ.items() if k != "PROPTEST_CASES"}, **env}
         env["PATH"] = os.path.join(self.dir, "bin") + os.pathsep + env["PATH"]
         # GitHub's own invocation for `shell: bash`.
         argv = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "step.sh"]
@@ -108,7 +110,14 @@ class TheAction(Wrapper):
 
     def shard(self, limit: str = "", **env: str) -> subprocess.CompletedProcess:
         inputs = {"CRATE": "sunrise-core", "SHARD": "0/6", "BASE": "abc", "TIME_LIMIT": limit}
-        return self.bash(action_script(), **inputs, **env)
+        return self.bash(action_script(), **{**inputs, **env})
+
+    def test_only_a_changed_lines_run_shortens_the_property_tests(self):
+        """A whole crate is scored against a floor measured at full depth."""
+        for changed_since, cases in (("abc", "8\n"), ("", "full\n")):
+            with self.subTest(changed_since):
+                self.shard(FAKE_MUTANTS="1", BASE=changed_since)
+                self.assertEqual(self.read(f"{self.OUT}/cases"), cases)
 
     def test_a_limit_reached_before_any_mutant_was_tested_fails(self):
         ran = self.shard(limit="100m", FAKE_MUTANTS="1")
@@ -124,8 +133,12 @@ class TheAction(Wrapper):
             with self.subTest(outcome):
                 ran = self.shard(limit="100m", FAKE_MUTANTS="1", FAKE_OUTCOME=outcome)
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-                self.assertIn("::notice::", ran.stdout)
+                self.assertIn("::warning::", ran.stdout)
                 self.assertEqual(self.read(f"{self.OUT}/revision.json"), "this-run\n")
+
+    def test_a_killed_run_is_not_a_limit(self):
+        ran = self.shard(FAKE_MUTANTS="1", FAKE_OUTCOME="caught", FAKE_RC="137")
+        self.assertEqual(ran.returncode, 137)
 
     def test_survivors_and_timeouts_are_a_measurement(self):
         for rc in ("0", "2", "3"):
@@ -148,7 +161,13 @@ class TheMiseTask(Wrapper):
 
     def task(self, **env: str) -> subprocess.CompletedProcess:
         usage = {"usage_crate": "sunrise-id", "usage_shard": "", "usage_base": "abc"}
-        return self.bash(mise_script(), **usage, **env)
+        return self.bash(mise_script(), **{**usage, **env})
+
+    def test_only_a_changed_lines_run_shortens_the_property_tests(self):
+        self.task(FAKE_MUTANTS="1")
+        self.assertEqual(self.read(f"{self.OUT}/cases"), "8\n")
+        self.task(FAKE_MUTANTS="1", usage_base="")
+        self.assertEqual(self.read("out/mutants/sunrise-id/mutants.out/cases"), "full\n")
 
     def test_nothing_to_mutate(self):
         ran = self.task()

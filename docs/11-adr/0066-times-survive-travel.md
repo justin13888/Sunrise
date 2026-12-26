@@ -52,7 +52,7 @@ The tree breaks each of these:
   time anyone meant.
 - **Some writes turn a civil time into an instant.** Defer writes an instant
   (`crates/sunrise-core/src/engine/task.rs#defer_task`), and so does a
-  materialized occurrence (`crates/sunrise-core/src/engine/routine.rs`). So a
+  materialized occurrence (`crates/sunrise-core/src/engine/routine/occurrences.rs`). So a
   task the user meant as "tomorrow" stops following them.
 - **The CLI reads the host zone itself** (`jiff::tz::TimeZone::system()` in
   `crates/sunrise-cli/src/main.rs`), bypassing the core's injected `Clock`.

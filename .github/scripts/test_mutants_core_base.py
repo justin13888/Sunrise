@@ -6,8 +6,8 @@ nightly ever mutates, and every job still goes green. So each way a nightly can
 end without testing its lines is asserted to be passed over.
 
 The cases run the script as the workflow does, in a temporary git repository
-with a `gh` on PATH that answers from fixtures. Two more read this repository's
-ci.yml, because the script finds the jobs by name, and one its history, because
+with a `gh` on PATH that answers from fixtures. Three more read this repository's
+ci.yml, because the script finds jobs and a step by name, and one its history, because
 the script dates nightlies by a commit. Run it directly:
 `python3 .github/scripts/test_mutants_core_base.py`.
 """
@@ -58,7 +58,15 @@ THIS_RUN = 999
 OK = ["success"] * 6
 
 
-def nightly_jobs(plan: str | None, shards: list[str]) -> list[dict]:
+def report_job(step: str, conclusion: str) -> dict:
+    steps = [{"name": "Set up job", "conclusion": "success"}, {"name": base.REPORT_STEP, "conclusion": step}]
+    return {"name": base.REPORT_JOB, "conclusion": conclusion, "steps": steps}
+
+
+REPORTED = report_job("success", "success")
+
+
+def nightly_jobs(plan: str | None, shards: list[str], report: dict | None = REPORTED) -> list[dict]:
     listed = [{"name": "Mutation coverage gate", "conclusion": "failure"}]
     if plan:
         listed.append({"name": base.PLAN_JOB, "conclusion": plan})
@@ -66,6 +74,7 @@ def nightly_jobs(plan: str | None, shards: list[str]) -> list[dict]:
         listed.append({"name": base.SHARD_JOB + "${{ matrix.shard }})", "conclusion": "skipped"})
     else:
         listed += [{"name": f"{base.SHARD_JOB}{i}/6)", "conclusion": c} for i, c in enumerate(shards)]
+        listed += [report] if report else []
     return listed
 
 
@@ -155,6 +164,11 @@ class ChoosesTheBase(unittest.TestCase):
     def test_a_nightly_with_nothing_changed_covered_them(self):
         self.assert_base(self.c[3], [(self.c[3], "failure", nightly_jobs("success", ["skipped"]))])
 
+    def test_a_night_too_large_for_its_time_does_not_hold_the_next(self):
+        """Its shards stopped at their limit, and its report named the rest and went red."""
+        cut_short = nightly_jobs("success", OK, report_job("success", "failure"))
+        self.assert_base(self.c[3], [(self.c[3], "failure", cut_short)])
+
     def test_a_nightly_that_did_not_test_its_lines_is_passed_over(self):
         good = (self.c[1], "success", nightly_jobs("success", OK))
         for why, conclusion, listed in [
@@ -165,6 +179,10 @@ class ChoosesTheBase(unittest.TestCase):
             ("a shard has no conclusion", "failure", nightly_jobs("success", [*OK[:5], None])),
             ("no shard is listed", "failure", nightly_jobs("success", [])),
             ("the plan is not listed", "failure", nightly_jobs(None, [])),
+            ("it could not write its report", "failure", nightly_jobs("success", OK, report_job("failure", "failure"))),
+            ("its report was cancelled", "cancelled", nightly_jobs("success", OK, {**REPORTED, "steps": []})),
+            ("it has no report", "failure", nightly_jobs("success", OK, None)),
+            ("a shard failed and the report says so", "failure", nightly_jobs("success", [*OK[:5], "failure"], report_job("success", "failure"))),
         ]:
             with self.subTest(why):
                 self.assert_base(self.c[1], [(self.c[3], conclusion, listed), good])
@@ -230,13 +248,20 @@ class NamesTheWorkflowsJobs(unittest.TestCase):
 
     def setUp(self):
         with open(WORKFLOW) as f:
-            self.names = re.findall(r"^    name: (.+)$", f.read(), re.M)
+            self.text = f.read()
+        self.names = re.findall(r"^    name: (.+)$", self.text, re.M)
 
     def test_the_plan_job(self):
         self.assertIn(base.PLAN_JOB, self.names)
 
     def test_the_shard_job(self):
         self.assertIn(base.SHARD_JOB + "${{ matrix.shard }})", self.names)
+
+    def test_the_report_and_its_step(self):
+        job = self.text.split(f"\n    name: {base.REPORT_JOB}\n")
+        self.assertEqual(len(job), 2)
+        body = re.split(r"^  [\w-]+:$", job[1], flags=re.M)[0]
+        self.assertEqual(body.count(f"\n      - name: {base.REPORT_STEP}\n"), 1)
 
 
 class DatesNightliesByTheCommitThatAddedTheScript(unittest.TestCase):

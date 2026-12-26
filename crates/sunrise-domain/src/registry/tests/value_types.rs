@@ -59,8 +59,14 @@ fn value_records_write_their_described_names() {
             count: Some(3),
             until: Some(ts().into()),
             wkst: Some(Weekday::Mo),
+            unit: Some(CompletionUnit::Day),
             unknown: Unknowns::new(),
         },
+        &[],
+    );
+    assert_value_wire_names(
+        "CivilOffset",
+        &CivilOffset::new(1, Some(time(9, 0, 0, 0))),
         &[],
     );
     assert_value_wire_names(
@@ -275,6 +281,11 @@ fn aliased_value_types_write_the_type_they_name() {
     };
     assert_eq!(alias("NoteBody"), "Vec<u8>");
     assert_eq!(encode(&NoteBody(vec![1, 2])), CborValue::Bytes(vec![1, 2]));
+    assert_eq!(alias("OccurrenceKey"), "String");
+    assert_eq!(
+        encode(&OccurrenceKey::of_place(1)),
+        CborValue::Text("#1".into())
+    );
     assert_eq!(alias("WeekdaySet"), "Vec<Weekday>");
     assert_eq!(
         encode(&WeekdaySet::from_days([Weekday::Mo, Weekday::Fr])),
@@ -291,6 +302,7 @@ fn every_described_value_record_is_checked_on_the_wire() {
     use sunrise_id::registry::ValueShape;
     let checked = [
         "RRule",
+        "CivilOffset",
         "ScheduleConstraint",
         "TimeOfDayRange",
         "DateRange",

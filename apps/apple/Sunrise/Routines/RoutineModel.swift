@@ -2,9 +2,9 @@ import Foundation
 
 /// The routines list, and everything that can be done to one.
 ///
-/// `Query::Routines` returns whole routines rather than list projections, so
-/// the cadence prose and the next occurrence are asked for per row — both from
-/// the seam, never worded or computed here.
+/// `Query::Routines` returns whole routines with their next occurrence and the
+/// skipped ones ahead. The cadence prose is asked for per row; nothing is
+/// worded or computed here.
 @MainActor
 @Observable
 final class RoutineModel {
@@ -54,11 +54,10 @@ final class RoutineModel {
 
     /// When this routine next fires, as a relative day.
     ///
-    /// Both halves come from the seam: the occurrence from
-    /// `next_occurrence_ms`, which knows the per-frequency horizon and honours
-    /// skips and pauses, and the wording from `relative_day`.
+    /// Both halves come from the seam: the occurrence with the routine, and the
+    /// wording from `relative_day`.
     func nextLabel(for routine: RoutineItem) -> DayLabel? {
-        guard let at = nextOccurrenceMs(routine: routine, nowMs: nowMs) else { return nil }
+        guard let at = routine.next?.at else { return nil }
         return DayLabel(relativeDay(
             at: .instant(at: at),
             nowMs: nowMs,
@@ -108,18 +107,39 @@ final class RoutineModel {
         )
     }
 
-    /// Skip the next occurrence.
-    ///
-    /// The key is `YYYY-MM-DDTHH:MM` **in the routine's own timezone**, not
-    /// the device's: the key is what makes a skip survive a tzdb change, and
-    /// resolving it against the wrong zone would skip the wrong day.
+    /// Skip the next occurrence, by the key the core gave it.
     func skipNext(_ routine: RoutineItem) async {
-        guard let at = nextOccurrenceMs(routine: routine, nowMs: nowMs) else { return }
-        guard let key = Self.occurrenceKey(atMs: at, timeZone: routine.timezone) else { return }
+        guard let next = routine.next else { return }
         await run(
-            .skipRoutineOccurrence(id: routine.id, occurrenceKey: key),
-            label: L10n.Routines.undoSkip(occurrence: key, title: routine.template.title)
+            .skipRoutineOccurrence(id: routine.id, occurrenceKey: next.key),
+            label: L10n.Routines.undoSkip(
+                occurrence: Self.moment(next.at),
+                title: routine.template.title
+            )
         )
+    }
+
+    /// The occurrences ahead that an un-skip gives back. One a context shift
+    /// skips is not among them: it comes back when the shift ends.
+    func givesBack(_ routine: RoutineItem) -> [SkippedRoutineOccurrence] {
+        routine.skipped.filter { !$0.byShift }
+    }
+
+    /// Give back an occurrence that was skipped.
+    func unskip(_ occurrence: SkippedRoutineOccurrence, of routine: RoutineItem) async {
+        await run(
+            .unskipRoutineOccurrence(id: routine.id, occurrenceKey: occurrence.key),
+            label: L10n.Routines.undoUnskip(
+                occurrence: Self.moment(occurrence.at),
+                title: routine.template.title
+            )
+        )
+    }
+
+    /// An occurrence's date and time, for the reader.
+    static func moment(_ at: Timestamp) -> String {
+        Date(timeIntervalSince1970: Double(at) / 1000)
+            .formatted(date: .abbreviated, time: .shortened)
     }
 
     /// Materialize every live routine against the core's clock — the same
@@ -130,17 +150,6 @@ final class RoutineModel {
     }
 
     func dismissUndoNote() { undoNote = nil }
-
-    /// `YYYY-MM-DDTHH:MM` in `timeZone`.
-    static func occurrenceKey(atMs: Int64, timeZone: String) -> String? {
-        guard let zone = TimeZone(identifier: timeZone) else { return nil }
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = zone
-        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: Double(atMs) / 1000))
-    }
 
     private func run(_ command: CoreCommand, label: String) async {
         do {

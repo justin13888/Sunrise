@@ -34,6 +34,8 @@ fn daily(tz: &str, anchor: DateTime, floating: bool) -> Routine {
             priority: None,
             estimated_duration_s: None,
             body: None,
+            target_offset: None,
+            hard_due_offset: None,
             unknown: Unknowns::new(),
         },
         rrule: RRule::parse("FREQ=DAILY").unwrap(),
@@ -45,21 +47,15 @@ fn daily(tz: &str, anchor: DateTime, floating: bool) -> Routine {
         },
         ends_at: None,
         scheduling_constraints: Vec::new(),
-        skip_dates: Vec::new(),
         skipped_keys: Vec::new(),
         catchup_policy: RoutineCatchupPolicy::Skip,
-        streak_counter: 0,
-        last_completed_at: None,
         grace_window_s: None,
         forgiveness_enabled: true,
-        streak_started_at: None,
-        forgivenesses_in_window: 0,
         streak_keys: Vec::new(),
         paused: false,
         paused_until: None,
         archived: false,
         deleted: false,
-        split_from: None,
         shift_policy: crate::ShiftPolicy::Pause,
         unknown: Unknowns::new(),
     }
@@ -90,13 +86,13 @@ const ALL: [ShiftPolicy; 4] = [
 ];
 
 fn keys(occ: &[Occurrence]) -> Vec<String> {
-    occ.iter().map(|o| o.key.clone()).collect()
+    occ.iter().map(|o| o.key.to_string()).collect()
 }
 
 fn generated_keys(g: &ShiftGeneration) -> Vec<String> {
     g.generate
         .iter()
-        .map(|o| o.occurrence.key.clone())
+        .map(|o| o.occurrence.key.to_string())
         .collect()
 }
 

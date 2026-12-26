@@ -3,11 +3,11 @@
 
 use super::creates::deletes;
 use super::patch_fields::{apply, day, touched, ENDING};
+use super::routines::routine;
 use super::*;
 use crate::undo::inverse::delete_of;
 use sunrise_domain::{
-    ContextPatch, Energy, RRule, RoutinePatch, SavedViewPatch, StreamColor, StreamPatch,
-    TaskTemplate,
+    ContextPatch, Energy, RoutinePatch, SavedViewPatch, StreamColor, StreamPatch,
 };
 
 /// A saved view's create is undone by deleting it, a delete by a restore,
@@ -26,7 +26,7 @@ fn saved_view_commands_invert() {
         fn context(&self, _: EntityRef) -> Option<&ContextRow> {
             None
         }
-        fn routine(&self, _: EntityRef) -> Option<&RoutineRow> {
+        fn routine(&self, _: EntityRef) -> Option<&Routine> {
             None
         }
         fn saved_view(&self, id: EntityRef) -> Option<&SavedView> {
@@ -98,7 +98,7 @@ fn place_commands_invert() {
         fn context(&self, _: EntityRef) -> Option<&ContextRow> {
             None
         }
-        fn routine(&self, _: EntityRef) -> Option<&RoutineRow> {
+        fn routine(&self, _: EntityRef) -> Option<&Routine> {
             None
         }
         fn place(&self, id: EntityRef) -> Option<&Place> {
@@ -189,7 +189,7 @@ fn shift_commands_invert() {
         fn context(&self, _: EntityRef) -> Option<&ContextRow> {
             None
         }
-        fn routine(&self, _: EntityRef) -> Option<&RoutineRow> {
+        fn routine(&self, _: EntityRef) -> Option<&Routine> {
             None
         }
         fn shift(&self, id: EntityRef) -> Option<&Shift> {
@@ -701,25 +701,7 @@ fn stream_context_and_routine_edits_invert_from_their_rows() {
             archived: false,
             task_count: 0,
         }],
-        routines: vec![RoutineRow {
-            id: rid(1),
-            title: "Water plants".into(),
-            rrule: "every day".into(),
-            next: None,
-            paused: false,
-            template: TaskTemplate {
-                title: "Water plants".into(),
-                stream_id: Some(sid(1)),
-                contexts: Vec::new(),
-                energy: None,
-                priority: None,
-                estimated_duration_s: None,
-                body: None,
-                unknown: sunrise_domain::Unknowns::new(),
-            },
-            rule: RRule::parse("FREQ=DAILY").expect("valid rrule"),
-            streak: 0,
-        }],
+        routines: vec![routine(1)],
         ..Rows::default()
     };
 
@@ -777,7 +759,7 @@ fn stream_context_and_routine_edits_invert_from_their_rows() {
     let back = invert(
         &rows,
         &[Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid(1),
             patch: RoutinePatch {
                 paused: Some(true),

@@ -97,7 +97,7 @@ fn lossless_enums() -> Vec<(&'static str, Vec<&'static str>, Option<&'static str
     use sunrise_domain::constraint::ConstraintSeverity;
     use sunrise_domain::focus::{FocusKind, InterruptionReason};
     use sunrise_domain::routine::RoutineCatchupPolicy;
-    use sunrise_domain::rrule::{Frequency, Weekday};
+    use sunrise_domain::rrule::{CompletionUnit, Frequency, Weekday};
     use sunrise_domain::saved_view::{LatenessPart, ViewKind, ViewSort, WindowField};
     use sunrise_domain::shift::ShiftPolicy;
     use sunrise_domain::stream::{StreamColor, StreamReviewCadence};
@@ -123,6 +123,7 @@ fn lossless_enums() -> Vec<(&'static str, Vec<&'static str>, Option<&'static str
     vec![
         with_fallback!("BlockKind", BlockKind),
         without_fallback!("BlockSource", BlockSource),
+        without_fallback!("CompletionUnit", CompletionUnit),
         with_fallback!("ConstraintSeverity", ConstraintSeverity),
         with_fallback!("Energy", Energy),
         with_fallback!("FocusKind", FocusKind),

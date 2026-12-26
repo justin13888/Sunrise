@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4e98b192ef07f19cd17eecd267b5a837e4435902e01836081456bc61ad85456c # shrinks to b_out = [], r_out = [], b_back = [Plant { to: 1, meta: false, at: Live, ground: false }], after = []
+cc 2d1a37fe7cfd1aa2beee65b2bf9aec792dedca511d16c456a65e71251f37a58c # shrinks to b_out = [Plant { to: 4, meta: false, at: Above(2), ground: false, names: TheOthers }, All { from: 1, to: 4 }, Write { who: 4 }], r_out = [], b_back = [], after = [], older = false

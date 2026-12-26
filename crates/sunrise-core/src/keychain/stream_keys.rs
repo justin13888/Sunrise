@@ -21,7 +21,9 @@ impl Keychain {
     pub(super) fn load_cache(&self, db: &Db) -> Result<(), KeychainError> {
         let mut stmt = db
             .conn()
-            .prepare("SELECT stream_id, epoch, wrapped FROM stream_keys")?;
+            // Oldest first, the order the recovery blob hands them on in
+            // (`Keychain::preferred_wrap_tx`).
+            .prepare("SELECT stream_id, epoch, wrapped FROM stream_keys ORDER BY rowid")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -63,6 +65,14 @@ impl Keychain {
         Ok(())
     }
 
+    /// [`Self::load_cache`] over a table a test has damaged, as the next open
+    /// would do it.
+    #[cfg(test)]
+    pub(crate) fn reload_cache_for_test(&self, db: &Db) {
+        self.cache.lock().clear();
+        self.load_cache(db).unwrap();
+    }
+
     /// **Every** `(stream_id, epoch)` this device holds a key for.
     ///
     /// It used to be `MAX(epoch)` per stream, and the reasoning recorded
@@ -99,6 +109,9 @@ impl Keychain {
     /// the same transaction as the absorption that provoked it would otherwise
     /// miss exactly the epoch it was called about.
     ///
+    /// A key held below the genesis epoch is left out: an older build could store
+    /// one, and passing it on would be passing on a key somebody made up.
+    ///
     /// Sorted so that two devices running the same backfill emit the same
     /// envelopes in the same order, which keeps a diff of two vaults' op logs
     /// readable.
@@ -106,10 +119,13 @@ impl Keychain {
         tx: &rusqlite::Transaction<'_>,
     ) -> rusqlite::Result<Vec<([u8; 16], u32)>> {
         let mut stmt = tx.prepare(
-            "SELECT DISTINCT stream_id, epoch FROM stream_keys ORDER BY stream_id, epoch",
+            "SELECT DISTINCT stream_id, epoch FROM stream_keys WHERE epoch >= ?
+             ORDER BY stream_id, epoch",
         )?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?)))?
+            .query_map([GENESIS_EPOCH], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         // **A documented fail-open.** A `stream_keys` row whose id is not 16
         // bytes, or whose epoch is outside `u32`, is dropped from the set this
@@ -259,14 +275,7 @@ impl Keychain {
         let Some(max) = self.max_epoch_tx(tx, stream_id)? else {
             return Ok(None);
         };
-        let writable: bool = tx.query_row(
-            &format!(
-                "SELECT EXISTS (SELECT 1 FROM stream_keys k
-                 WHERE k.stream_id = ? AND k.epoch = ? AND {WRITABLE_KEY})"
-            ),
-            params![&stream_id[..], max],
-            |r| r.get(0),
-        )?;
+        let writable = Self::has_writable_key_tx(tx, stream_id, max)?;
         Ok(writable.then_some(max))
     }
 
@@ -319,7 +328,8 @@ impl Keychain {
     /// among the keys [`Self::current_epoch_tx`] may choose, so a device's
     /// choice of which to seal under is deterministic rather than dependent on
     /// row order, and a key a read-bounded device delivered at the live epoch
-    /// is passed over there too.
+    /// is passed over there too. The vault-meta genesis is chosen by row order
+    /// instead; see `Self::preferred_wrap_tx`.
     ///
     /// # Errors
     /// SQLite failure.
@@ -344,22 +354,10 @@ impl Keychain {
         let Some(epoch) = self.current_epoch_tx(tx, stream_id)? else {
             return Ok(None);
         };
-        // A writable key first, then the lowest `key_id`. At an epoch
-        // `current_epoch_tx` chose for holding a writable key, that is the
-        // lowest writable one. At the vault-meta fallback epoch none is
+        // At an epoch `current_epoch_tx` chose for holding a writable key, that
+        // is the lowest writable one. At the vault-meta fallback epoch none is
         // writable, and it is the plain lowest.
-        let wrapped: Option<Vec<u8>> = tx
-            .query_row(
-                &format!(
-                    "SELECT k.wrapped FROM stream_keys k
-                     WHERE k.stream_id = ? AND k.epoch = ?
-                     ORDER BY CASE WHEN {WRITABLE_KEY} THEN 0 ELSE 1 END, k.key_id
-                     LIMIT 1"
-                ),
-                params![&stream_id[..], epoch],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let wrapped = Self::preferred_wrap_tx(tx, stream_id, epoch)?;
         let Some(wrapped) = wrapped else {
             return Ok(None);
         };

@@ -168,10 +168,11 @@ fn concurrent_completions_of_different_occurrences_both_count() {
     let (a, b) = (stored_routine(&p.dba, rid), stored_routine(&p.dbb, rid));
     assert_eq!(a, b);
     assert_eq!(a.streak_keys.len(), 2);
-    assert_eq!(a.streak_counter, 2, "both completions count (#331)");
-    assert_eq!(a.forgivenesses_in_window, 0);
+    let streak = a.derived_streak();
+    assert_eq!(streak.streak_counter, 2, "both completions count (#331)");
+    assert_eq!(streak.forgivenesses_in_window, 0);
     assert_eq!(
-        a.last_completed_at,
+        streak.last_completed_at,
         Some(SunriseTime::instant(ms_to_ts(occ[1].1)))
     );
     p.ea.assert_rebuild_identity(&p.dba);
@@ -195,91 +196,26 @@ fn a_late_completion_between_peers_adds_no_key_and_reads_as_a_miss() {
         .unwrap();
     assert_eq!(kinds_logged(&p.dba, rid).len(), ops_before, "no key, no op");
     let stored = stored_routine(&p.dba, rid);
-    assert_eq!((stored.streak_keys.len(), stored.streak_counter), (1, 1));
+    assert_eq!(
+        (
+            stored.streak_keys.len(),
+            stored.derived_streak().streak_counter
+        ),
+        (1, 1)
+    );
     // Read now, the late occurrence is a miss the allowance absorbs.
-    let read = routine_of(&p.ea, &p.dba, rid);
+    let read = routine_of(&p.ea, &p.dba, rid).streak;
     assert_eq!((read.streak_counter, read.forgivenesses_in_window), (1, 1));
     // The next on-time completion counts on top of it.
     set_clock(&p.ca, (occ[2].1 + 3_600_000).cast_unsigned());
     p.ea.apply(&mut p.dba, Command::CompleteTask(occ[2].0))
         .unwrap();
-    let stored = stored_routine(&p.dba, rid);
+    let stored = stored_routine(&p.dba, rid).derived_streak();
     assert_eq!(
         (stored.streak_counter, stored.forgivenesses_in_window),
         (2, 1)
     );
     p.ea.assert_rebuild_identity(&p.dba);
-}
-
-/// The streak a full-state op carried is what a routine shows while only
-/// full-state ops wrote its keys, even where the keys alone would add up to
-/// another streak. Once a `Patch` writes a key, the keys are what count.
-#[test]
-fn a_legacy_streak_is_kept_until_a_patch_writes_the_keys() {
-    let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
-    let e = engine_clocked(clock.clone());
-    let mut db = db();
-    write_full_state(&db);
-    let (rid, occ) = seed_routine(&e, &mut db);
-    e.require_features(&mut db, &["routine.civil_times"], true)
-        .unwrap();
-    // An older build's completion rule: the first counted, and the second, 25
-    // hours late, was forgiven rather than counted.
-    set_clock(&clock, (occ[1].1 + 25 * 3_600_000).cast_unsigned());
-    let mut written = stored_routine(&db, rid);
-    for (task, due) in &occ[..2] {
-        let key = written
-            .occurrence_key_of(task, ms_to_ts(*due))
-            .expect("the occurrence's key");
-        written.streak_keys.push(key);
-    }
-    written.streak_counter = 1;
-    written.forgivenesses_in_window = 1;
-    written.last_completed_at = Some(ms_to_ts(occ[0].1).into());
-    written.streak_started_at = Some(ms_to_ts(occ[0].1));
-    emit_patch(
-        &e,
-        &mut db,
-        &META_STREAM,
-        &InnerOp::RoutineUpdate(Box::new(written)),
-    );
-    let legacy = stored_routine(&db, rid);
-    assert_eq!(
-        (legacy.streak_counter, legacy.forgivenesses_in_window),
-        (1, 1),
-        "the registers the full-state op carried"
-    );
-    assert_ne!(
-        legacy.derived_streak().streak_counter,
-        legacy.streak_counter,
-        "the keys alone would say otherwise"
-    );
-    e.assert_rebuild_identity(&db);
-
-    // A field-level write of a third key.
-    set_clock(&clock, (occ[2].1 + 3_600_000).cast_unsigned());
-    let key = legacy
-        .occurrence_key_of(&occ[2].0, ms_to_ts(occ[2].1))
-        .expect("the occurrence's key");
-    emit_patch(
-        &e,
-        &mut db,
-        &META_STREAM,
-        &super::field_merge::patch(rid, false, vec![("streak_keys", add(vec![text(&key)]))]),
-    );
-    let derived = stored_routine(&db, rid);
-    assert_eq!(derived.streak_keys.len(), 3);
-    assert_eq!(
-        (derived.streak_counter, derived.forgivenesses_in_window),
-        (3, 0),
-        "derived from the three keys"
-    );
-    assert_eq!(
-        derived.streak_started_at,
-        Some(ms_to_ts(occ[0].1)),
-        "the run starts at its first occurrence"
-    );
-    e.assert_rebuild_identity(&db);
 }
 
 // ---- #333: cycles ----

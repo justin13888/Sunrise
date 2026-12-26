@@ -22,10 +22,10 @@
 // and only in type position.
 #[allow(unused_imports)]
 use crate::{
-    Attachment, Block, BlockException, BlockKind, BlockSource, CborValue, Chunk, CompatTime,
-    Context, Energy, FocusEnd, FocusKind, FocusStart, Interruption, InterruptionReason, Note,
-    NoteBody, OccurrenceBinding, Person, Place, Preferences, RRule, ReviewSnapshot,
-    ReviewSnapshotStream, ReviewTotals, Routine, RoutineCatchupPolicy, SavedView,
+    Attachment, Block, BlockException, BlockKind, BlockSource, CborValue, Chunk, CivilOffset,
+    CompatTime, Context, Energy, FocusEnd, FocusKind, FocusStart, Interruption, InterruptionReason,
+    Note, NoteBody, OccurrenceBinding, OccurrenceKey, Person, Place, Preferences, RRule,
+    ReviewSnapshot, ReviewSnapshotStream, ReviewTotals, Routine, RoutineCatchupPolicy, SavedView,
     ScheduleConstraint, Shift, ShiftPolicy, StreakRow, Stream, StreamColor, StreamReviewCadence,
     SunriseTime, Task, TaskState, TaskTemplate, Unknowns, ViewFilter, ViewKind, ViewSort,
 };
@@ -82,8 +82,8 @@ sunrise_id::for_each_entity!(check_records);
 
 #[allow(unused_imports)]
 use crate::{
-    ConstraintSeverity, DateRange, DateWindow, Frequency, LatenessPart, PriorityRange,
-    TimeOfDayRange, Weekday, WeekdaySet, WindowField,
+    CompletionUnit, ConstraintSeverity, DateRange, DateWindow, Frequency, LatenessPart,
+    PriorityRange, TimeOfDayRange, Weekday, WeekdaySet, WindowField,
 };
 #[allow(unused_imports)]
 use jiff::civil::{Date, DateTime, Time};
@@ -105,6 +105,12 @@ sunrise_id::describe_value_types! {
             count: Option<u32>;
             until: Option<CompatTime>;
             wkst: Option<Weekday>;
+            unit: Option<CompletionUnit>;
+            ..unknown
+        }
+        CivilOffset {
+            days: u32;
+            time: Option<Time>;
             ..unknown
         }
         ScheduleConstraint {
@@ -188,6 +194,7 @@ sunrise_id::describe_value_types! {
     ],
     newtypes: [
         NoteBody(Vec<u8>);
+        OccurrenceKey(String);
     ],
     aliases: [
         WeekdaySet = Vec<Weekday>;
@@ -279,6 +286,8 @@ mod tests {
             priority: None,
             estimated_duration_s: None,
             body: None,
+            target_offset: Some(CivilOffset::new(1, None)),
+            hard_due_offset: Some(CivilOffset::new(1, None)),
             unknown: Unknowns::new(),
         }
     }
@@ -385,22 +394,17 @@ mod tests {
                     count: None,
                     until: None,
                     wkst: None,
+                    unit: None,
                     unknown: Unknowns::new(),
                 },
                 timezone: "UTC".into(),
                 starts_at: ts().into(),
                 ends_at: None,
                 scheduling_constraints: Vec::new(),
-                skip_dates: Vec::new(),
                 skipped_keys: Vec::new(),
                 catchup_policy: RoutineCatchupPolicy::Skip,
-                streak_counter: 0,
-                last_completed_at: None,
                 grace_window_s: None,
                 forgiveness_enabled: true,
-                streak_started_at: None,
-                forgivenesses_in_window: 0,
-                split_from: None,
                 streak_keys: Vec::new(),
                 paused: false,
                 paused_until: None,
@@ -414,10 +418,7 @@ mod tests {
                 "skipped_keys",
                 "grace_window_s",
                 "forgiveness_enabled",
-                "streak_started_at",
-                "forgivenesses_in_window",
                 "streak_keys",
-                "split_from",
                 "shift_policy",
             ],
         );
@@ -446,6 +447,7 @@ mod tests {
                     count: None,
                     until: None,
                     wkst: None,
+                    unit: None,
                     unknown: Unknowns::new(),
                 }),
                 exceptions: BTreeMap::from([(

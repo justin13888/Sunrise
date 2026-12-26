@@ -46,11 +46,12 @@ impl Engine {
         };
         let (from, to) = (first.1.as_millisecond(), last.2.as_millisecond());
 
-        let tasks = read_upcoming_tasks(
+        let mut tasks = read_upcoming_tasks(
             db,
             from.saturating_sub(PREFILTER_SLACK_MS),
             to.saturating_add(PREFILTER_SLACK_MS),
         )?;
+        self.show_as_routines_do(db.conn(), &mut tasks, now_ms)?;
         let QueryResult::Blocks(blocks) = self.query_blocks_between(db, from, to)? else {
             return Err(EngineError::Invalid(
                 "block read returned non-blocks".into(),

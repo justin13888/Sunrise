@@ -515,7 +515,7 @@ pub(super) fn insert_focus_start_row(
             &lww.device[..],
         ],
     )?;
-    Ok(())
+    super::merge::refresh_named(tx, [f.task_id])
 }
 
 /// Write the `end` record. Idempotent on the session id; a second `end` for the

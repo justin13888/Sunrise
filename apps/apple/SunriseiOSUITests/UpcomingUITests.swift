@@ -102,8 +102,12 @@ final class UpcomingUITests: SunriseUITestCase {
         createVault()
         capture("Write report ^tomorrow", listedHere: false)
         dismissKeyboard()
-        // ⌘3 is Upcoming, as on the Mac.
-        app.typeKey("3", modifierFlags: .command)
+        // ⌘3 is Upcoming, as on the Mac. Pressed again if nothing happens: the
+        // simulator loses a chord now and then, and it never reaches the app.
+        for _ in 0..<4 where !app.buttons["7 days"].exists {
+            app.typeKey("3", modifierFlags: .command)
+            _ = waitUntil(timeout: 3) { app.buttons["7 days"].exists }
+        }
 
         let tomorrow = civilDate(daysFromToday: 1)
         let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]

@@ -134,6 +134,8 @@ fn routine() -> RoutineItem {
             priority: None,
             estimated_duration_s: None,
             body: None,
+            target_offset: None,
+            hard_due_offset: Some(sunrise_domain::CivilOffset::new(1, None)),
             unknown: Unknowns::new(),
         },
         rrule: RRule::parse("FREQ=DAILY").unwrap(),
@@ -141,16 +143,10 @@ fn routine() -> RoutineItem {
         starts_at: Timestamp::UNIX_EPOCH.into(),
         ends_at: None,
         scheduling_constraints: Vec::new(),
-        skip_dates: Vec::new(),
         skipped_keys: Vec::new(),
         catchup_policy: RoutineCatchupPolicy::Skip,
-        streak_counter: 0,
-        last_completed_at: None,
         grace_window_s: None,
         forgiveness_enabled: true,
-        streak_started_at: None,
-        forgivenesses_in_window: 0,
-        split_from: None,
         shift_policy: sunrise_domain::ShiftPolicy::Pause,
         streak_keys: Vec::new(),
         paused: false,
@@ -178,5 +174,10 @@ fn a_routine_form_sends_only_what_changed() {
         template.contexts.len(),
         1,
         "the contexts the form hides survive"
+    );
+    assert_eq!(
+        template.hard_due_offset.map(|o| (o.days, o.minute_of_day)),
+        Some((1, None)),
+        "and so do the deadlines"
     );
 }

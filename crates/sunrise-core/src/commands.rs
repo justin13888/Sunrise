@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use sunrise_domain::rrule::RRule;
 use sunrise_domain::{
     AttachmentDraft, BlockDraft, BlockException, BlockPatch, ContextDraft, ContextPatch,
-    Disposition, EditScope, Energy, InterruptionReason, NoteBody, PlaceDraft, PlacePatch,
-    PrefTarget, PrefValue, ReviewSnapshotDraft, RoutineDraft, RoutinePatch, SavedViewDraft,
-    SavedViewPatch, ScheduleConstraint, SessionLength, ShiftDraft, ShiftPatch, StreamDraft,
-    StreamPatch, SunriseTime, TaskDraft, TaskPatch, TaskState,
+    Disposition, EditScope, Energy, InterruptionReason, NoteBody, OccurrenceKey, PlaceDraft,
+    PlacePatch, PrefTarget, PrefValue, ReviewSnapshotDraft, RoutineDraft, RoutinePatch,
+    RoutineScope, SavedViewDraft, SavedViewPatch, ScheduleConstraint, SessionLength, ShiftDraft,
+    ShiftPatch, StreamDraft, StreamPatch, SunriseTime, TaskDraft, TaskPatch, TaskState,
 };
 use sunrise_id::EntityRef;
 
@@ -204,16 +204,11 @@ pub enum Command {
     /// Mutate a Routine, as far as `scope` reaches
     /// (`docs/02-domain/routines-and-recurrence.md` §Edit scope).
     ///
-    /// - [`EditScope::All`] edits the routine. An rrule or anchor change
-    ///   tombstones the untouched future occurrences the new rule no longer
+    /// - [`RoutineScope::All`] edits the routine. An rrule or anchor change
+    ///   takes back the untouched future occurrences the new rule no longer
     ///   has, and a template or constraint change propagates to every
     ///   untouched open occurrence.
-    /// - [`EditScope::ThisAndFuture`] splits the series at the key: the
-    ///   routine ends before it and a new routine, `split_from` the series
-    ///   root, continues it with the edit applied, in one group with the
-    ///   untouched occurrences it adopts or tombstones. The result names the
-    ///   new routine.
-    /// - [`EditScope::This`] writes the edit onto that occurrence's task
+    /// - [`RoutineScope::This`] writes the edit onto that occurrence's task
     ///   only, generating it first if it is not yet. Only the template, the
     ///   anchor's time and the constraint list may be set; the result names
     ///   the task.
@@ -222,20 +217,29 @@ pub enum Command {
         id: EntityRef,
         /// How far the edit reaches. `All` when absent.
         #[serde(default)]
-        scope: EditScope,
+        scope: RoutineScope,
         /// Patch.
         patch: RoutinePatch,
     },
-    /// Soft-delete a Routine (tombstone). Stops generation; existing tasks
-    /// remain.
+    /// Soft-delete a Routine (tombstone). Stops generation and takes back its
+    /// untouched future occurrences; the others remain.
     DeleteRoutine(EntityRef),
-    /// Skip a single occurrence of a Routine by its occurrence key
-    /// (`YYYY-MM-DDTHH:MM` in the routine's tz).
+    /// Skip a single occurrence of a Routine. Refused for a key that names
+    /// none of its occurrences.
     SkipRoutineOccurrence {
         /// Target routine.
         id: EntityRef,
-        /// Occurrence key to skip.
-        occurrence_key: String,
+        /// The occurrence, by a key the core supplied (`Query::Routines`).
+        occurrence_key: OccurrenceKey,
+    },
+    /// Undo [`Command::SkipRoutineOccurrence`]: the routine has the
+    /// occurrence again, and its task is generated when it is due or ahead.
+    /// Refused when the user did not skip it.
+    UnskipRoutineOccurrence {
+        /// Target routine.
+        id: EntityRef,
+        /// The occurrence, by the key it was skipped under.
+        occurrence_key: OccurrenceKey,
     },
     /// Create a time Block (`docs/02-domain/time-blocks.md`).
     ///
@@ -900,7 +904,9 @@ pub struct TimeZoneChange {
 #[serde(rename_all = "snake_case")]
 pub enum WithdrawalOutcome {
     /// This device holds no live revocation of the device, so there was
-    /// nothing of its own to withdraw, and nothing was emitted. A device
+    /// nothing of its own to withdraw, and nothing was emitted. Not returned
+    /// for a device it already withdrew its revocation of and that is back:
+    /// that one is sent its keys again and is `Reinstated`. A device
     /// withdraws only its own claims (ADR-0056 §1); another device's
     /// revocation is withdrawn by that device, or the device is paired again.
     NotAuthor,
@@ -912,7 +918,9 @@ pub enum WithdrawalOutcome {
     /// its certificate names an identity the account has rotated away from,
     /// so it is not a member and must be paired again (ADR-0056 §4).
     RepairRequired,
-    /// The device is a current member again on this replica.
+    /// The device is a current member again on this replica. Where
+    /// [`CommandResult::logged_nothing`] is true no withdrawal was written:
+    /// this device had already withdrawn, and only sent the keys again.
     Reinstated,
 }
 
@@ -934,15 +942,15 @@ impl WithdrawalOutcome {
 pub struct Withdrawal {
     /// Whether the device is back, and if not, why not.
     pub outcome: WithdrawalOutcome,
-    /// Whether this replica released the device's read bound, so it is sent
-    /// keys again. `false` while another claim is live, and while this device
+    /// Whether the device's read bound is released on this replica, so it is
+    /// sent keys. `false` while another claim is live, and while this device
     /// is itself gated by the fold (ADR-0056 §4 (c)): a reinstatement read
     /// off the register with this `false` is the unwind state, current and
     /// sent nothing.
     pub read_bound_released: bool,
-    /// How many `key_envelope`s this command sealed to the device: every
-    /// epoch this device holds and had not already sent it, including the
-    /// epochs minted while it was revoked. The rotation is not undone; the
+    /// How many `key_envelope`s this command sealed to the device: every key
+    /// this device holds, including those of the epochs minted while it was
+    /// revoked. The rotation is not undone; the
     /// device reads those epochs because it was sent them now.
     pub keys_resent: u32,
     /// Whether this replica's queued, unsent telling of the relay was

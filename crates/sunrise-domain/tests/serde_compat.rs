@@ -40,9 +40,6 @@ const R_UPDATED: i64 = 1_762_597_800_456;
 const R_STARTS: i64 = 1_762_680_600_789;
 const R_ENDS: i64 = 1_763_680_600_555;
 const R_UNTIL: i64 = 1_764_680_600_444;
-const R_SKIP1: i64 = 1_762_680_600_789;
-const R_SKIP2: i64 = 1_762_767_000_111;
-const R_LAST_COMPLETED: i64 = 1_762_600_000_222;
 const R_PAUSED_UNTIL: i64 = 1_762_900_000_777;
 
 fn ts(ms: i64) -> Timestamp {
@@ -111,6 +108,8 @@ fn expected_routine() -> Routine {
             priority: Some(2),
             estimated_duration_s: Some(600),
             body: Some(NoteBody(vec![9, 8, 7])),
+            target_offset: None,
+            hard_due_offset: None,
             unknown: Unknowns::new(),
         },
         rrule: RRule {
@@ -123,27 +122,22 @@ fn expected_routine() -> Routine {
             count: Some(10),
             until: Some(ts(R_UNTIL).into()),
             wkst: Some(Weekday::Su),
+            unit: None,
             unknown: Unknowns::new(),
         },
         timezone: "America/Los_Angeles".to_string(),
         starts_at: ts(R_STARTS).into(),
         ends_at: Some(ts(R_ENDS).into()),
         scheduling_constraints: Vec::new(),
-        skip_dates: vec![ts(R_SKIP1), ts(R_SKIP2)],
         // New field: defaults to empty and is skipped on the wire, so the
         // chrono-era fixture still decodes and re-encodes byte-identically.
         skipped_keys: Vec::new(),
         catchup_policy: RoutineCatchupPolicy::Merge,
-        streak_counter: 7,
-        last_completed_at: Some(ts(R_LAST_COMPLETED).into()),
         // Streak-mechanics fields: every one defaults to its "unset" value and
         // is skipped on the wire in that state, so the chrono-era fixture still
         // decodes and re-encodes byte-identically.
         grace_window_s: None,
         forgiveness_enabled: true,
-        streak_started_at: None,
-        forgivenesses_in_window: 0,
-        split_from: None,
         shift_policy: sunrise_domain::ShiftPolicy::Pause,
         streak_keys: Vec::new(),
         paused: true,
@@ -237,24 +231,23 @@ fn chrono_routine_fixture_decodes_under_jiff() {
     let bytes = fixture("routine_chrono_v1.cbor");
     let routine: Routine = decode_lenient(&bytes).expect("v1 routine payload decodes");
 
-    let expected = expected_routine();
+    // The skips by instant and the stored streak are no longer fields (#1465):
+    // what a build that had them wrote is kept as it arrived, for that build.
+    let retired: Vec<&str> = routine.unknown.keys().map(String::as_str).collect();
+    assert_eq!(
+        retired,
+        ["last_completed_at", "skip_dates", "streak_counter"]
+    );
+    let expected = Routine {
+        unknown: routine.unknown.clone(),
+        ..expected_routine()
+    };
     assert_eq!(routine, expected, "full-value identity for Routine");
 
     // The wire value is kept as it arrived: a bare instant.
     assert_eq!(routine.starts_at, SunriseTime::instant(ts(R_STARTS)));
     assert_eq!(routine.ends_at, Some(SunriseTime::instant(ts(R_ENDS))));
     assert_eq!(routine.rrule.until, Some(SunriseTime::instant(ts(R_UNTIL))));
-    assert_eq!(
-        routine.skip_dates,
-        vec![
-            Timestamp::from_millisecond(R_SKIP1).unwrap(),
-            Timestamp::from_millisecond(R_SKIP2).unwrap()
-        ]
-    );
-    assert_eq!(
-        routine.last_completed_at,
-        Some(SunriseTime::instant(ts(R_LAST_COMPLETED)))
-    );
     assert_eq!(
         routine.paused_until,
         Some(SunriseTime::instant(ts(R_PAUSED_UNTIL)))

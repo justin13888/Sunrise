@@ -11,11 +11,10 @@ use crate::engine::task::encode_constraints;
 use rusqlite::{params, Transaction};
 use sunrise_domain::Routine;
 
-/// The four `SunriseTime` columns of a routine (migration 0041) that the row
+/// The three `SunriseTime`s of a routine (migration 0041) that the row
 /// statements do not write: each one's `_kind`, `_tz` and `_civil`. The
-/// index keys are in the row statements. Also `split_from` (migration 0047,
-/// #331), the series root a split routine continues, and `shift_policy`
-/// (migration 0054, ADR-0073 §3), its spelling kept verbatim.
+/// index keys are in the row statements. Also `shift_policy` (migration 0054,
+/// ADR-0073 §3), its spelling kept verbatim.
 ///
 /// `r` is the projected routine read as the engine acts on it
 /// ([`Routine::normalize_legacy_times`]), so a legacy bare-instant anchor is
@@ -24,14 +23,12 @@ fn write_time_sidecars(tx: &Transaction<'_>, id: &[u8], r: &Routine) -> rusqlite
     let (_, s_kind, s_tz, s_civil) = time_to_parts(Some(&r.starts_at));
     let (_, e_kind, e_tz, e_civil) = time_to_parts(r.ends_at.as_ref());
     let (_, p_kind, p_tz, p_civil) = time_to_parts(r.paused_until.as_ref());
-    let (_, l_kind, l_tz, l_civil) = time_to_parts(r.last_completed_at.as_ref());
     tx.execute(
         "UPDATE routines SET
             starts_at_kind = ?, starts_at_tz = ?, starts_at_civil = ?,
             ends_at_kind = ?, ends_at_tz = ?, ends_at_civil = ?,
             paused_until_kind = ?, paused_until_tz = ?, paused_until_civil = ?,
-            last_completed_at_kind = ?, last_completed_at_tz = ?, last_completed_at_civil = ?,
-            split_from = ?, shift_policy = ?
+            shift_policy = ?
          WHERE id = ?",
         params![
             s_kind,
@@ -43,10 +40,6 @@ fn write_time_sidecars(tx: &Transaction<'_>, id: &[u8], r: &Routine) -> rusqlite
             p_kind,
             p_tz,
             p_civil,
-            l_kind,
-            l_tz,
-            l_civil,
-            r.split_from.map(|s| s.bytes().to_vec()),
             r.shift_policy.as_str(),
             id,
         ],
@@ -67,7 +60,6 @@ pub(in crate::engine::merge) fn insert_routine_row(
     let rrule_blob = encode_rrule(&r.rrule)?;
     let template_blob = sunrise_cbor::encode_canonical(&r.template)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    let skip_dates_blob = encode_blob_opt(&r.skip_dates, r.skip_dates.is_empty())?;
     let skipped_keys_blob = encode_blob_opt(&r.skipped_keys, r.skipped_keys.is_empty())?;
     let constraints_blob = encode_constraints(&r.scheduling_constraints)?;
     let streak_blob = encode_streak_state(r)?;
@@ -75,11 +67,10 @@ pub(in crate::engine::merge) fn insert_routine_row(
     tx.execute(
         "INSERT INTO routines
          (id, stream_id, rrule_text, rrule_cbor, timezone, starts_at_ms, ends_at_ms,
-          streak_counter, paused, archived, deleted, scheduling_constraints,
-          template, skip_dates, skipped_keys, catchup_policy,
-          last_completed_at_ms, paused_until_ms, created_at_ms, updated_at_ms,
+          paused, archived, deleted, scheduling_constraints,
+          template, skipped_keys, catchup_policy, paused_until_ms, created_at_ms, updated_at_ms,
           streak_state, extra, lww_hlc_ms, lww_hlc_logical, lww_seq, lww_device)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             id_blob,
             stream_blob,
@@ -88,16 +79,13 @@ pub(in crate::engine::merge) fn insert_routine_row(
             r.timezone,
             time_to_parts(Some(&r.starts_at)).0,
             time_to_parts(r.ends_at.as_ref()).0,
-            r.streak_counter,
             i64::from(r.paused),
             i64::from(r.archived),
             i64::from(r.deleted),
             constraints_blob,
             template_blob,
-            skip_dates_blob,
             skipped_keys_blob,
             catchup_policy_str(&r.catchup_policy),
-            time_to_parts(r.last_completed_at.as_ref()).0,
             time_to_parts(r.paused_until.as_ref()).0,
             now_ms,
             r.updated_at.as_millisecond(),
@@ -124,7 +112,6 @@ pub(in crate::engine::merge) fn update_routine_row(
     let rrule_blob = encode_rrule(&r.rrule)?;
     let template_blob = sunrise_cbor::encode_canonical(&r.template)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    let skip_dates_blob = encode_blob_opt(&r.skip_dates, r.skip_dates.is_empty())?;
     let skipped_keys_blob = encode_blob_opt(&r.skipped_keys, r.skipped_keys.is_empty())?;
     let constraints_blob = encode_constraints(&r.scheduling_constraints)?;
     let streak_blob = encode_streak_state(r)?;
@@ -137,10 +124,9 @@ pub(in crate::engine::merge) fn update_routine_row(
     tx.execute(
         "UPDATE routines SET
             stream_id = ?, rrule_text = ?, rrule_cbor = ?, timezone = ?,
-            starts_at_ms = ?, ends_at_ms = ?, streak_counter = ?, paused = ?,
+            starts_at_ms = ?, ends_at_ms = ?, paused = ?,
             archived = ?, deleted = ?, scheduling_constraints = ?, template = ?,
-            skip_dates = ?, skipped_keys = ?, catchup_policy = ?,
-            last_completed_at_ms = ?, paused_until_ms = ?, updated_at_ms = ?,
+            skipped_keys = ?, catchup_policy = ?, paused_until_ms = ?, updated_at_ms = ?,
             streak_state = ?, extra = ?,
             lww_hlc_ms = ?, lww_hlc_logical = ?, lww_seq = ?, lww_device = ?
          WHERE id = ?",
@@ -151,16 +137,13 @@ pub(in crate::engine::merge) fn update_routine_row(
             r.timezone,
             time_to_parts(Some(&r.starts_at)).0,
             time_to_parts(r.ends_at.as_ref()).0,
-            r.streak_counter,
             i64::from(r.paused),
             i64::from(r.archived),
             i64::from(r.deleted),
             constraints_blob,
             template_blob,
-            skip_dates_blob,
             skipped_keys_blob,
             catchup_policy_str(&r.catchup_policy),
-            time_to_parts(r.last_completed_at.as_ref()).0,
             time_to_parts(r.paused_until.as_ref()).0,
             r.updated_at.as_millisecond(),
             streak_blob,

@@ -16,10 +16,10 @@
 //! rationale there.
 
 use sunrise_domain::{
-    ConstraintSeverity, EffectiveTaskState, Energy, EnergyFit, ExportDataset, ExportFormat,
-    FocusKind, Frequency, InterruptionReason, NoteBody, QuietHoursPolicy, ReminderKind,
-    RoutineCatchupPolicy, SessionLength, ShiftPolicy, SnoozeSpan, StreamColor, StreamReviewCadence,
-    TaskState, UnknownVariant, Weekday,
+    CompletionUnit, ConstraintSeverity, EffectiveTaskState, Energy, EnergyFit, ExportDataset,
+    ExportFormat, FocusKind, Frequency, InterruptionReason, NoteBody, QuietHoursPolicy,
+    ReminderKind, RoutineCatchupPolicy, SessionLength, ShiftPolicy, SnoozeSpan, StreamColor,
+    StreamReviewCadence, TaskState, UnknownVariant, Weekday,
 };
 use sunrise_id::EntityRef;
 use sunrise_sync::SyncState;
@@ -261,6 +261,16 @@ pub enum Frequency {
     Weekly,
     Monthly,
     Yearly,
+    AfterCompletion,
+    Unknown(UnknownVariant),
+}
+
+/// See [`sunrise_domain::CompletionUnit`].
+#[uniffi::remote(Enum)]
+pub enum CompletionUnit {
+    Day,
+    Week,
+    Month,
     Unknown(UnknownVariant),
 }
 

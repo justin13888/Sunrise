@@ -23,8 +23,10 @@ use crate::unlock::{IdentitySeed, Unlock};
 use crate::vault_lock::{VaultLock, VaultLockError};
 use parking_lot::Mutex;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use sunrise_id::EntityKind;
 use sunrise_storage::{Db, DbError, MigrationStamp};
 use sunrise_wire_protocol::{CursorEntry, SubscribeEntry};
 use thiserror::Error;
@@ -172,6 +174,8 @@ pub struct Core {
     /// (`Unlock::RecoveryCode`). Such a vault asks for the account's key
     /// bundle before its first replay (ADR-0070 §4).
     restored_from_code: bool,
+    /// A routine op arrived since routines were last generated from.
+    routines_moved: AtomicBool,
     /// The clock the engine reads, holding the zone a client last reported
     /// through [`Core::on_time_zone_changed`].
     reader_clock: Arc<crate::config::ReportedZoneClock>,
@@ -382,21 +386,22 @@ impl Core {
         // Every vault requires `core.field_ops`, from the open that creates
         // it (ADR-0083): one op, and nothing on any later open.
         engine.require_field_ops_at_open(&mut db)?;
-        // Generation timing (recurrence-engine.md): materialize routines on
-        // every app launch, using the injected clock so this stays deterministic.
+        // Generation timing (recurrence-engine.md): materialize routines at
+        // launch, using the injected clock so this stays deterministic. A
+        // vault with other devices may be about to learn that a routine
+        // changed, so one that generated here within the day leaves it to the
+        // sync driver and the timer: what it would add is days away.
         //
         // A vault that requires a feature this build lacks may lock the tasks
         // it would write (ADR-0045 §8). That is the read-only state working,
         // not a failed open: the vault opens, reads and syncs, and the routine
         // occurrences are left to a build that can write them.
-        match engine.apply(
-            &mut db,
-            Command::MaterializeRoutines {
-                now_ms: cfg.clock.now_ms(),
-            },
-        ) {
-            Ok(_) | Err(EngineError::FeatureMissing { .. }) => {}
-            Err(e) => return Err(e.into()),
+        let now_ms = cfg.clock.now_ms();
+        if !engine.generation_can_wait(&db, now_ms)? {
+            match engine.apply(&mut db, Command::MaterializeRoutines { now_ms }) {
+                Ok(_) | Err(EngineError::FeatureMissing { .. }) => {}
+                Err(e) => return Err(e.into()),
+            }
         }
         let initial_pending = sunrise_storage::Outbox::pending_count(&db).unwrap_or(0);
         let sync_shared = SyncShared::new(sync_tx.clone(), initial_pending);
@@ -427,6 +432,7 @@ impl Core {
             published_key_bundle: Mutex::new(None),
             published_identity_chain: Mutex::new(None),
             restored_from_code,
+            routines_moved: AtomicBool::new(false),
             reader_clock,
             place_presence: Mutex::new(sunrise_domain::Presence::new()),
             plans: Mutex::new(planner::PlanCache::default()),
@@ -601,6 +607,11 @@ impl Core {
             (events, pending)
         };
         for ev in &events {
+            if matches!(ev, DomainEvent::Created(e) | DomainEvent::Updated(e)
+                | DomainEvent::Deleted(e) if e.kind() == EntityKind::Routine)
+            {
+                self.routines_moved.store(true, Ordering::Relaxed);
+            }
             let _ = self.changes_tx.send(ev.clone());
         }
         // Applying a *remote* op can leave *local* outbox rows behind: a
@@ -935,7 +946,7 @@ impl Core {
     /// Start the periodic routine-materialization timer.
     ///
     /// Materializes routines every `interval` while the vault is open, on top
-    /// of the pass [`Core::open`] runs at launch; the caller picks the
+    /// of the passes at launch and after a sync; the caller picks the
     /// interval. Without the timer, a client left running never generates
     /// occurrences past the horizon it computed at open. See
     /// `docs/08-features/recurrence-engine.md` §Generation timing.
@@ -1166,12 +1177,15 @@ impl Core {
     /// admitted by pairing answers [`CoreError`] here rather than sponsoring,
     /// and that is the property, not a limitation to route around.
     ///
-    /// **This reads too.** Issuing a cert is the sponsor signing a statement
-    /// about a device that does not exist yet as far as the op log is
-    /// concerned; the `device_cert` op that makes it real is published by the
-    /// *joiner* at its own first open, through the ordinary path. So a sponsor
-    /// that issues a grant to a user who then abandons the pairing has emitted
-    /// nothing and has no orphan device row to clean up.
+    /// **This reads, with one exception.** Where a read-bounded device delivered
+    /// the highest epoch of a Stream, an epoch is minted above it first, so the
+    /// joiner is handed one it may write under (#1550). Issuing a cert is the
+    /// sponsor signing a statement about a device that does not exist yet as far
+    /// as the op log is concerned; the `device_cert` op that makes it real is
+    /// published by the *joiner* at its own first open, through the ordinary
+    /// path. So a sponsor that issues a grant to a user who then abandons the
+    /// pairing has emitted nothing about the joiner and has no orphan device row
+    /// to clean up.
     ///
     /// # Errors
     /// [`CoreError`] wrapping `KeychainError::IdentitySigningKeyAbsent` on a
@@ -1185,22 +1199,27 @@ impl Core {
         // The read bound travels with the keys, so the joiner starts with
         // this device's bound rather than none (#282). Read under the same
         // lock the keys are held under, from the table the engine owns.
-        let read_bounds = {
-            let db = self.db.lock();
-            crate::engine::read_bounds_for_pairing(db.conn())?
+        let (stream_keys, read_bounds) = {
+            let mut db = self.db.lock();
+            (
+                self.engine.pairing_stream_keys(&mut db)?,
+                crate::engine::read_bounds_for_pairing(db.conn())?,
+            )
         };
-        Ok(self
-            .engine
-            .keychain()
-            .issue_pairing_grant(request, read_bounds, self.now_ms())?)
+        Ok(self.engine.keychain().issue_pairing_grant(
+            request,
+            stream_keys,
+            read_bounds,
+            self.now_ms(),
+        )?)
     }
 
     /// Every Stream key this device holds: `stream_id -> epoch -> key`.
     ///
-    /// See [`crate::keychain::Keychain::held_stream_keys`]. It is what a
-    /// pairing grant carries and, separately, the only honest way to ask
-    /// whether a revocation bounded a device's reads — a revoked device cannot
-    /// sponsor a pairing, so the question cannot be put through the grant.
+    /// See [`crate::keychain::Keychain::held_stream_keys`]. It is the only
+    /// honest way to ask whether a revocation bounded a device's reads: a
+    /// revoked device cannot sponsor a pairing, so the question cannot be put
+    /// through the grant.
     #[must_use]
     pub fn held_stream_keys(
         &self,
@@ -1236,7 +1255,9 @@ impl Core {
         seed_d: [u8; 32],
     ) -> Result<sunrise_pairing::PairingPayload, CoreError> {
         self.ensure_open()?;
-        let db = self.db.lock();
+        let mut db = self.db.lock();
+        // Read again below, once every Stream has an epoch to hand over.
+        self.engine.pairing_stream_keys(&mut db)?;
         Ok(self.engine.keychain().pair_device_in_process(
             &db,
             nickname,
@@ -1723,6 +1744,7 @@ fn format_iso8601(ms: u64) -> String {
     format!("{ms}")
 }
 
+mod generation;
 mod identity_chain;
 mod key_bundle;
 mod notify;

@@ -68,6 +68,8 @@ struct TaskRows: View {
     @State private var pushed: TaskItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.editGate) private var editGate
+    @State var sight = RowSight()
+    @Environment(RowKeyboard.self) var keyboard: RowKeyboard?
     @Environment(\.timeSettings) var timeSettings
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -135,7 +137,24 @@ struct TaskRows: View {
         #endif
     }
 
+    /// The rows, kept scrolled to the cursor: no `List` follows a selection
+    /// that is set for it, on the Mac either.
     private var list: some View {
+        ScrollViewReader { proxy in
+            rows
+                .onChange(of: selection.cursor) { _, cursor in
+                    if let cursor { sight.scroll(to: cursor) }
+                }
+                .onChange(of: sight.request) { _, request in
+                    guard let request else { return }
+                    sight.bring(request.row, among: selection.ids) {
+                        for target in scrollTargets(of: request.row) { proxy.scrollTo(target) }
+                    }
+                }
+        }
+    }
+
+    private var rows: some View {
         container
             .listStyle(.inset)
             // A reorder, a drop, a completion that leaves the list, a fold:
@@ -147,7 +166,7 @@ struct TaskRows: View {
             // they wrote, so the drag that gets them there is allowed to mean
             // it. Inert on macOS, which has no software keyboard to dismiss.
             .scrollDismissesKeyboard(.interactively)
-            .focused(focus, equals: .rows)
+            .holdsRowFocus(focus, asList: !model.kind.isUpcoming, cheatSheet: escapes.openCheatSheet)
             // Every row-scoped binding in `docs/08-features/keyboard.md`
             // arrives here, and only here: a focused capture field consumes
             // its own keystrokes before the list ever sees them, which is what
@@ -155,16 +174,15 @@ struct TaskRows: View {
             .onKeyChord(
                 scope: .list,
                 vim: preferences.vimMode ? vim : nil,
-                intercept: keyIntercept
-            ) { action in
-                ListCommand.perform(
-                    action,
-                    list: model,
-                    selection: selection,
-                    sheets: sheets,
-                    escapes: escapes
-                )
-            }
+                intercept: keyIntercept,
+                isLive: { keyboard?.isCovered != true },
+                perform: { action in
+                    guard !action.actsOnARow || sight.admits(cursor: selection.cursor) else { return true }
+                    return ListCommand.perform(
+                        action, list: model, selection: selection, sheets: sheets, escapes: escapes
+                    )
+                }
+            )
             .accessibilityLabel(model.kind.title)
     }
 
@@ -310,6 +328,8 @@ struct TaskRows: View {
                 .foregroundStyle(.muted)
             }
             .buttonStyle(.plain)
+            .modifier(RowCover(sight: sight))
+            .accessibilityIdentifier("today-section-\(group.section.rank)")
         }
     }
 
@@ -335,6 +355,7 @@ struct TaskRows: View {
             )
         )
         .tag(task.id)
+        .modifier(RowSighting(row: task.id, sight: sight))
         #if os(iOS)
         .onTapGesture { tapped(task) }
         #else

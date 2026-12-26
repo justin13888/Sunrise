@@ -50,6 +50,7 @@ extension TaskRows {
                 identifier: "upcoming-\(section.id)"
             )
             .upcomingHeading()
+            .modifier(RowCover(sight: sight))
             .dropDestination(for: String.self) { items, _ in
                 dropUpcoming(items, on: section.target)
             } isTargeted: { hoverUpcoming(section.target, $0) }
@@ -157,11 +158,12 @@ extension TaskRows {
         if upcoming {
             heading
                 .upcomingHeading()
+                .modifier(RowCover(sight: sight))
                 .dropDestination(for: String.self) { items, _ in
                     dropUpcoming(items, on: .noDate)
                 } isTargeted: { hoverUpcoming(.noDate, $0) }
         } else {
-            heading
+            heading.modifier(RowCover(sight: sight))
         }
     }
 
@@ -182,6 +184,17 @@ extension TaskRows {
         }
     }
 
+    /// Everything `row` can be drawn as here, since Upcoming keys a row by its
+    /// section as well (``SwiftUI/View/upcomingIdentity(_:)``) and draws a grid
+    /// of chips. Asking to scroll to one that is not drawn does nothing. An
+    /// unplanned task is on no day, and asking for the grid too would leave the
+    /// list on the grid.
+    func scrollTargets(of row: EntityRef) -> [String] {
+        guard model.kind.isUpcoming else { return [row] }
+        if model.unplannedTasks.contains(where: { $0.id == row }) { return ["unplanned/\(row)"] }
+        return [Self.gridID, UpcomingTaskChip.scrollID(row)] + model.upcoming.map { "\($0.id)/\(row)" }
+    }
+
     /// What sees a key press before the list's own bindings: Upcoming's
     /// planning keys, and nothing in any other list.
     var keyIntercept: ((KeyChord) -> Bool)? {
@@ -199,6 +212,7 @@ extension TaskRows {
         case .previousDay, .nextDay:
             let ids = selection.targets
             guard !ids.isEmpty else { return false }
+            guard sight.admits(cursor: selection.cursor) else { return true }
             Task { await model.moveUpcoming(ids, days: key == .nextDay ? 1 : -1) }
             return true
         case .commit:

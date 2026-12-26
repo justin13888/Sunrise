@@ -20,6 +20,17 @@ impl Core {
         Ok(self.engine.marks(&db, facets)?)
     }
 
+    /// Whether a skip of the open occurrence `task` takes it back, or leaves
+    /// it because somebody worked on it.
+    ///
+    /// # Errors
+    /// [`CoreError::Closed`] after close; storage.
+    pub async fn skip_takes(&self, task: EntityRef) -> Result<bool, CoreError> {
+        self.ensure_open()?;
+        let db = self.db.lock();
+        Ok(self.engine.skip_takes(&db, task)?)
+    }
+
     /// [`Self::submit`], with the marks of `facets` before and after it.
     ///
     /// # Errors
