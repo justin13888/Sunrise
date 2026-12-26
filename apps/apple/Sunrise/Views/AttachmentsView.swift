@@ -87,7 +87,7 @@ struct AttachmentsView: View {
                 icon(for: row, transfer)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.item.filename)
-                    Text(subtitle(for: row, transfer))
+                    Text(model.subtitle(row))
                         .font(.caption)
                         .foregroundStyle(.muted)
                 }
@@ -244,38 +244,6 @@ struct AttachmentsView: View {
             if type?.conforms(to: .image) == true { return "photo" }
             if type?.conforms(to: .pdf) == true { return "doc.richtext" }
             return "doc"
-        }
-    }
-
-    /// The second line of the placeholder: the size, always, and then what the
-    /// row is waiting for.
-    ///
-    /// "Interrupted" is worth its own wording rather than folding into "not on
-    /// this device". It is the one state where pressing the button again is
-    /// the whole remedy, and a user who cannot tell it from an ordinary
-    /// un-downloaded row has no reason to press anything.
-    private func subtitle(for row: AttachmentRow, _ transfer: AttachmentTransfer) -> String {
-        let percent = model.progress(row).map { String(Int($0 * 100)) }
-        switch transfer {
-        case .here:
-            let facts = "\(row.sizeText) · \(row.item.mimeType)"
-            guard row.isAwaitingUpload else { return facts }
-            return "\(facts) · \(uploadStatus(row, percent))"
-        case .running:
-            let status = percent.map { L10n.Attachments.statusDownloadingPart(percent: $0) }
-            return "\(row.sizeText) · \(status ?? L10n.Attachments.statusDownloading)"
-        case .interrupted: return "\(row.sizeText) · \(L10n.Attachments.statusInterrupted)"
-        case .absent: return "\(row.sizeText) · \(L10n.Attachments.statusAbsent)"
-        }
-    }
-
-    /// What a file not yet on the relay is waiting for.
-    private func uploadStatus(_ row: AttachmentRow, _ percent: String?) -> String {
-        if let percent { return L10n.Attachments.statusUploadingPart(percent: percent) }
-        switch row.uploadHold {
-        case .relayLimit: return L10n.Attachments.statusUploadLimited
-        case .refused: return L10n.Attachments.statusUploadRefused
-        case nil: return L10n.Attachments.statusNotUploaded
         }
     }
 }

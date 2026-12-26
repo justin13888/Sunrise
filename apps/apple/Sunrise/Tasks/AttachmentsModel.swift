@@ -49,6 +49,17 @@ struct AttachmentRow: Identifiable, Equatable {
     }
 }
 
+/// What the pane asks the vault about bytes in motion. ``CoreBridge`` answers
+/// it in the app. The tests answer for one, because a vault with no relay to
+/// talk to never has a transfer, a hold or an erased file.
+protocol AttachmentTransferSource: Sendable {
+    func attachmentTransfers() async -> [AttachmentTransferItem]
+    func attachmentUploadHold(_ attachment: AttachmentItem) async throws -> UploadHold?
+    func fetchAttachment(_ id: EntityRef) async throws
+}
+
+extension CoreBridge: AttachmentTransferSource {}
+
 /// What the pane is showing for the selected row.
 enum AttachmentPreviewing: Equatable {
     /// An image's bytes, drawn inline.
@@ -113,6 +124,7 @@ final class AttachmentsModel {
     @ObservationIgnored private var previewGeneration = 0
 
     private let bridge: CoreBridge
+    private let source: any AttachmentTransferSource
     private let task: EntityRef
     /// Whether this device syncs, which is when "not uploaded yet" is news.
     private let syncs: Bool
@@ -124,8 +136,14 @@ final class AttachmentsModel {
     /// on a row already downloading is a no-op rather than a second transfer.
     private var downloads: [EntityRef: _Concurrency.Task<Void, Never>] = [:]
 
-    init(bridge: CoreBridge, task: EntityRef, syncs: Bool) {
+    init(
+        bridge: CoreBridge,
+        task: EntityRef,
+        syncs: Bool,
+        source: (any AttachmentTransferSource)? = nil
+    ) {
         self.bridge = bridge
+        self.source = source ?? bridge
         self.task = task
         self.syncs = syncs
     }
@@ -153,7 +171,7 @@ final class AttachmentsModel {
                     isLocal: isLocal,
                     fetchState: state,
                     isAwaitingUpload: syncs && isLocal && isQueued,
-                    uploadHold: isQueued ? (try? await bridge.attachmentUploadHold(item)) : nil
+                    uploadHold: isQueued ? (try? await source.attachmentUploadHold(item)) : nil
                 ))
                 // A thumbnail is one chunk and never evicted, so once read it
                 // stays read for as long as the pane is open.
@@ -174,10 +192,10 @@ final class AttachmentsModel {
     /// starts, which is a ``refresh()``, and when it ends, and nothing between.
     private func watchTransfers() {
         guard watch == nil else { return }
-        let bridge = self.bridge
+        let source = self.source
         watch = _Concurrency.Task { [weak self] in
             while true {
-                let running = await bridge.attachmentTransfers()
+                let running = await source.attachmentTransfers()
                 guard let self else { return }
                 let here = Set(self.rows.map(\.id))
                 self.transfers = Dictionary(
@@ -198,6 +216,38 @@ final class AttachmentsModel {
     func progress(_ row: AttachmentRow) -> Double? {
         guard let transfer = transfers[row.id], transfer.totalBytes > 0 else { return nil }
         return min(1, Double(transfer.doneBytes) / Double(transfer.totalBytes))
+    }
+
+    /// The second line of `row`: the size, always, and then what the row is
+    /// waiting for.
+    ///
+    /// "Interrupted" is worth its own wording rather than folding into "not on
+    /// this device". It is the one state where pressing the button again is
+    /// the whole remedy, and a user who cannot tell it from an ordinary
+    /// un-downloaded row has no reason to press anything.
+    func subtitle(_ row: AttachmentRow) -> String {
+        let percent = progress(row).map { String(Int($0 * 100)) }
+        switch transfer(row) {
+        case .here:
+            let facts = "\(row.sizeText) · \(row.item.mimeType)"
+            guard row.isAwaitingUpload else { return facts }
+            return "\(facts) · \(uploadStatus(row, percent))"
+        case .running:
+            let status = percent.map { L10n.Attachments.statusDownloadingPart(percent: $0) }
+            return "\(row.sizeText) · \(status ?? L10n.Attachments.statusDownloading)"
+        case .interrupted: return "\(row.sizeText) · \(L10n.Attachments.statusInterrupted)"
+        case .absent: return "\(row.sizeText) · \(L10n.Attachments.statusAbsent)"
+        }
+    }
+
+    /// What a file not yet on the relay is waiting for.
+    private func uploadStatus(_ row: AttachmentRow, _ percent: String?) -> String {
+        if let percent { return L10n.Attachments.statusUploadingPart(percent: percent) }
+        switch row.uploadHold {
+        case .relayLimit: return L10n.Attachments.statusUploadLimited
+        case .refused: return L10n.Attachments.statusUploadRefused
+        case nil: return L10n.Attachments.statusNotUploaded
+        }
     }
 
     func follow() async {
@@ -305,7 +355,7 @@ final class AttachmentsModel {
     private func runDownload(_ id: EntityRef) async {
         var failure: String?
         do {
-            try await bridge.fetchAttachment(id)
+            try await source.fetchAttachment(id)
         } catch let error as BindingError {
             // The user pressed Cancel. Showing that back to them in an error
             // banner is the failure this variant exists to prevent, which is
