@@ -401,23 +401,114 @@ the rotation is what bounds the keys it was *given*.
 
 - *A replica that has not bounded the device.* It adopts the key as before.
   That is the propagation half of the read bound, and the two local guards are
-  what protect it from an unmodified build.
+  what protect it from an unmodified build. An epoch such a replica mints is
+  sealed to the device too, and stays live once everyone has heard, until the
+  next rotation ([#1558](https://github.com/justin13888/Sunrise/issues/1558)).
 - *The vault-meta window.* Take a replica that has bounded a device but has not
   yet applied the rotation's meta key. On that replica, meta ops are written
   under an epoch a revoked device holds: one the bounded device planted, or,
   when the bounded device was the sole sender of the meta rotation that cut an
   earlier device, the older writable epoch that earlier device was sealed. The rotation's envelopes follow the revocation in
   the same stream, so the window closes as the rotation is applied.
-- *A key re-sealed by a current device.* `backfill_key_envelopes` hands a
-  newly certified device every held epoch under the backfilling device's own
-  signature. The new device records that sender and nothing about the key's
-  origin, so if the bounded device's planted epoch is the highest on that
-  stream, the new device writes under it until the next rotation. Carrying
-  provenance across a re-seal needs a field in the `key_envelope` payload. That
-  is a wire change, and it is left open rather than taken here.
+- *A key re-sealed by a sender that is wrong about it.*
+  `backfill_key_envelopes` seals keys under the sending device's own signature
+  ([#1550](https://github.com/justin13888/Sunrise/issues/1550)). What it sends,
+  and why no recipient writes under a bounded device's key, is below. Two
+  senders escape that.
+  - *One that has not heard of the revocation* sends the bounded device's key
+    like any other, at the live epoch too. Since `DOC_SCHEMA_V = 38` the
+    envelope's `held_by` names the devices known to hold the key, and the
+    recipient records each beside the sender, so the key stops being writable
+    there once the recipient hears. It names every recorded holder that has a
+    certificate, not only the bounded ones, for exactly this case. A recipient
+    before 38 ignores `held_by`, and one that has not applied the holder's
+    certificate yet does not record it. Such a recipient writes under the key
+    until the Stream has a newer epoch, which the rotation that comes with the
+    revocation mints. A key planted beside an honest one gains the bounded
+    device nothing in that time: it was a member at that epoch and holds the
+    honest key too. One planted above that rotation stays in use until the next,
+    as it did before #1550.
+  - *One on a build before 38* sends one key an epoch, the one it has held
+    longest, and names no holder. Where that is the bounded device's key at the
+    live epoch or above it, any recipient writes under it until the next
+    rotation.
+- *A false `held_by`.* It is the sender's claim. It can make a recipient decline
+  a good key, and it can never make a key writable. On an ordinary Stream the
+  recipient mints instead, which costs an epoch. The vault-meta stream never
+  mints on a write, so there the recipient falls back to an older vault-meta
+  epoch, which a device revoked earlier may hold, until the next rotation. The
+  sender is a current member, which can read all of it and pass it on anyway. One
+  about to be revoked can gain by it: it names a device already cut off, the
+  recipient mints, and the epoch is sealed to every member, the sender included.
+  If the revocation comes from a device that has not seen that epoch, the
+  rotation lands no higher, and the epoch stays live
+  ([#1558](https://github.com/justin13888/Sunrise/issues/1558)). Two devices
+  could do the same before `held_by`, where one was already cut off.
 - *Keys absorbed before `STORAGE_V` 29.* No sender was recorded for them, and
   none can be reconstructed. Each stops being live at its stream's next
   rotation.
+
+**What a backfill sends.** A sender cannot tell which build will read what it
+seals, and one before 38 credits every key to its sender. So the choice is the
+same for every recipient, and rests on what no build writes under.
+
+- *Every key the sender would write under is sent*, all of those at one epoch.
+- *A bounded device's key is sent only below the highest epoch with a writable
+  key.* That epoch's key goes with it, and it is the one the recipient writes
+  under. On an ordinary Stream no build ever goes back below its highest epoch.
+- *A bounded device's key at that epoch or above it is kept back.* Where the
+  sender holds an op sealed under it, a device that had not heard wrote there,
+  and the recipient needs the key to read it. So the sender first mints an epoch
+  above, and then sends it. On an ordinary Stream the next write would mint that
+  epoch. On the vault-meta stream it is a rotation, sealed under the live epoch
+  like any other. Where nothing was written, nothing is minted.
+- *On the vault-meta stream, a bounded device's key beside a writable one is
+  never sent.* The live epoch of that stream can fall back to a lower one, so no
+  epoch is out of an older build's reach. A key that has its epoch to itself is
+  sent below the live one, because it alone opens what is there.
+
+A recipient therefore misses three things. It missed the first and the last
+before #1550 too, when one key an epoch was sent.
+
+- Vault-meta ops sealed under a bounded device's key at an epoch that also has a
+  writable one. That is a key it planted there, or one of two that an honest
+  device and one revoked later minted at once. Nothing brings these back. The
+  recipient refuses them as sealed under a key it does not hold.
+- Ops under a key that was kept back, where they reached the sender after it
+  sent the rest. Before #1550 a key alone at its epoch was sent at once, and the
+  recipient then wrote under it. Repeating the withdrawal sends the key. A newly
+  certified device is sent it when it publishes a certificate again, as a rename
+  does, or by another device that applies its certificate later.
+- After a certificate rather than a withdrawal, a second key at an epoch some
+  device already sent it one of, because `key_envelope_recipients` has no key
+  id.
+
+`held_by` is recorded only for a device with a certificate here. An id nobody
+has cannot be revoked, and recording it would let a member grow the table and
+push the real holders out of the 64 an envelope names. One key has at most one
+row for each device of the account, and an envelope costs at most 64 lookups.
+
+**The other ways a key is passed on.**
+
+- *A pairing grant* has no field for a holder. The sponsor first mints an epoch
+  for any Stream whose highest one it would not write under. The grant then
+  carries one key per epoch, up to the live one: a writable key where there is
+  one. Below the live epoch a bounded device's key is carried to read with. On
+  the vault-meta stream, whose live epoch can fall back to a lower one, it is
+  left out. The keys left out reach the joiner in the sponsor's envelopes, on
+  the terms above. A Stream whose live key is damaged on the sponsor is left out
+  whole, and logged, and the pairing goes through: its older epochs were
+  superseded, and the joiner would write under the highest. The vault-meta
+  stream is carried without the damaged key.
+- *The key bundle* leaves out every key a read-bounded device delivered, by
+  either route. A publisher that has not heard of the revocation includes it,
+  and so does a sponsor. That is the propagation half again, and it closes the
+  same way: the envelopes the new device is sent for its certificate name the
+  key's holders.
+- *The recovery blob* carries only vault-meta genesis keys, in the order they
+  were stored. A restored vault writes under the first.
+- *A rotation* seals only the key it just minted. *A snapshot* carries no key,
+  and is sealed under the live one.
 
 ### 5. A paired device adopts its sponsor's read bound
 
