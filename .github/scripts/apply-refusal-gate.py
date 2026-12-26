@@ -113,8 +113,8 @@ PROPAGATES: dict[str, str] = {
     "optional": "rusqlite QueryReturnedNoRows -> None adapter",
     "get": "rusqlite column read",
     # Keychain rows, read and written inside the apply transaction.
-    "max_epoch_tx": "keychain row read",
     "absorb_stream_key": "keychain row write",
+    "refuses_leap": "keychain row read, in tests only",
     # Identity chain storage (identity.rs).
     "current_identity": "identity chain read",
     "chain_identities": "identity chain read",
@@ -124,8 +124,8 @@ PROPAGATES: dict[str, str] = {
     "apply_roster": "roster write",
     # Revocation register and its tables (revocation.rs).
     "is_read_bounded": "device_read_bounds read",
-    "record_envelope_recipient": "key_envelope_recipients hint write",
-    "record_key_holders": "stream_key_senders provenance write",
+    "record_key_recipient": "stream_key_holders provenance write",
+    "record_key_holders": "stream_key_holders provenance write",
     "cap_device_revoke_targets": "device_revoke_ops count; a capped target is Ok(true)",
     "refold_device_revocations": "register fold",
     "compact_device_revoke_ops": "device_revoke_ops delete",

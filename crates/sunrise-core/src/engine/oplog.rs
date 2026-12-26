@@ -8,20 +8,20 @@
 //! checkable in one place.
 
 use crate::bytes::to16;
-use crate::control_op::{KeyEnvelopePayload, Recipient};
+use crate::control_op::{KeyEnvelopePayload, KeyHolder, Recipient};
 use crate::inner_op::{encode_inner_op, InnerOp};
-use crate::keychain::{is_damaged_row, KeyToSend, Keychain, PairingStreamKeys};
+use crate::keychain::{is_damaged_row, KeyToSend, Keychain, PairingStreamKeys, MAX_KEY_HOLDERS};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
 use sunrise_cbor::hlc::Hlc;
-use sunrise_crypto::op_envelope::open_envelope_unverified;
-use sunrise_crypto::{decode_envelope, stream_key_id, StreamKey};
+use sunrise_crypto::{stream_key_id, StreamKey};
 use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 use sunrise_storage::{Db, OpLog, Outbox};
 // `open_op_row` is the only user and is `#[cfg(test)]`.
 use super::chain::{fold_chain, hash_of_stored, set_op_hash, writer_links};
 use super::compaction::floor_seq;
 use super::lww::LwwStamp;
+use super::planted::{written_under, Author};
 use super::share_grant::note_share_named_stream;
 use super::{Engine, EngineError, META_STREAM};
 #[cfg(test)]
@@ -44,12 +44,12 @@ type Minted = BTreeSet<([u8; 16], u32)>;
 /// Which keys [`Engine::backfill_key_envelopes`] sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BackfillScope {
-    /// Those of each `(stream, epoch)` that `key_envelope_recipients` does not
-    /// say the device was sent: what a certificate, which a device may publish
+    /// Those no device is believed to have sent it already
+    /// ([`Keychain::was_sent_tx`]): what a certificate, which a device may publish
     /// again, asks for.
     Missing,
-    /// Every key held, whatever that table says. A withdrawal's: the table is
-    /// a hint, and a row says a key was sent, never that it was opened.
+    /// Every key held, whoever is said to have sent it. A withdrawal's: a key
+    /// that was sent may never have been opened.
     All,
 }
 
@@ -220,8 +220,7 @@ impl Engine {
     /// durable write that syncs, on a call every layer above had written
     /// against as a read. Having base epochs is an invariant of a vault rather
     /// than a fact about pairing, so it is established when the vault is
-    /// opened. This is idempotent — `ensure_stream_epoch` returns the existing
-    /// key when there is one — so it also repairs a vault created before the
+    /// opened. This is idempotent — it mints only where there is no key — so it also repairs a vault created before the
     /// move, and mints nothing on a device that imported the account's epochs
     /// from a pairing payload.
     ///
@@ -230,8 +229,16 @@ impl Engine {
     pub(crate) fn ensure_base_epochs(&self, db: &mut Db) -> Result<(), EngineError> {
         let now_ms = self.clock.now_ms();
         db.with_tx(|tx| -> rusqlite::Result<()> {
-            self.ensure_stream_epoch(tx, &META_STREAM, now_ms)?;
-            self.ensure_stream_epoch(tx, &PRIVATE_DOMAIN_BYTES, now_ms)?;
+            self.control_key(tx, now_ms)?;
+            // Opening a vault is not a write: a Stream that has a key and needs
+            // a new epoch gets it from the next one.
+            if self
+                .keychain
+                .max_epoch_tx(tx, &PRIVATE_DOMAIN_BYTES)?
+                .is_none()
+            {
+                self.ensure_stream_epoch(tx, &PRIVATE_DOMAIN_BYTES, now_ms)?;
+            }
             Ok(())
         })
         .map_err(EngineError::Storage)
@@ -240,17 +247,26 @@ impl Engine {
     /// The live `(epoch, key)` for `stream_id`, minting the next epoch and
     /// telling every other member about it if the stream has none.
     ///
-    /// "None" includes a stream whose highest epoch holds only keys a
-    /// read-bounded device delivered: [`Keychain::current_epoch_tx`](crate::keychain::Keychain::current_epoch_tx)
-    /// reads such a stream as keyless, and the mint lands above every held key.
-    /// The vault-meta stream is the exception, and that function says why.
+    /// "None" includes a stream whose epoch a read-bounded device is known to
+    /// hold a key of ([`Keychain::current_epoch_tx`](crate::keychain::Keychain::current_epoch_tx)).
+    /// This is the one place the rule of ADR-0041 §Decision 4 is enforced: the
+    /// first device that knows of the cut and writes, rotates. Nothing rotates
+    /// on hearing of one, so a Stream nobody writes to costs nothing, and
+    /// several devices that write at once each mint one epoch and are done.
     ///
-    /// The order inside the mint branch matters and is not incidental: the key
+    /// The vault-meta stream mints here too. An op of the engine's own does not
+    /// come here ([`Self::control_key`]).
+    ///
+    /// A device its own register calls revoked holds no pen
+    /// ([`Self::rotate_stream_key`]), and on the vault-meta stream goes on
+    /// under the epoch the others share.
+    ///
+    /// The order inside the first mint matters and is not incidental: the key
     /// row is written **before** the `key_envelope` ops are emitted, because
-    /// emitting one is itself an `ops_insert` into the vault-meta stream, which
-    /// re-enters here. With the row already present the re-entry terminates
-    /// immediately; without it, minting the meta stream's own first key would
-    /// recurse forever.
+    /// emitting one resolves the vault-meta key, which re-enters here where the
+    /// vault has none yet. With the row already present the re-entry ends at
+    /// once; without it, minting the meta stream's own first key would recurse
+    /// forever.
     pub(super) fn ensure_stream_epoch(
         &self,
         tx: &Transaction<'_>,
@@ -260,11 +276,32 @@ impl Engine {
         if let Some(found) = self.keychain.current_stream_key_tx(tx, stream_id)? {
             return Ok(found);
         }
+        if *stream_id == META_STREAM {
+            if let Some(shared) = self.keychain.control_key_tx(tx)? {
+                if self.is_revoked(tx, &self.keychain.device_id())? {
+                    return Ok(shared);
+                }
+            }
+        }
         let (epoch, key) = self
             .keychain
             .mint_epoch(tx, stream_id, self.rng.as_ref(), now_ms)?;
         self.emit_key_envelopes(tx, stream_id, epoch, &key, now_ms, None)?;
         Ok((epoch, key))
+    }
+
+    /// The vault-meta `(epoch, key)` an op of the engine's own is sealed under
+    /// ([`Keychain::control_key_tx`](crate::keychain::Keychain::control_key_tx)),
+    /// minting only where the vault has no vault-meta key at all.
+    pub(super) fn control_key(
+        &self,
+        tx: &Transaction<'_>,
+        now_ms: u64,
+    ) -> rusqlite::Result<(u32, StreamKey)> {
+        match self.keychain.control_key_tx(tx)? {
+            Some(found) => Ok(found),
+            None => self.ensure_stream_epoch(tx, &META_STREAM, now_ms),
+        }
     }
 
     /// Emit one `key_envelope` op per recipient for `(stream_id, epoch)`.
@@ -292,6 +329,9 @@ impl Engine {
     /// `seal_under` chooses the epoch these ops are themselves sealed at; see
     /// [`Self::ops_insert_at`]. `None` means "whatever the meta stream's live
     /// epoch is", which is right for a first mint and wrong for a rotation.
+    ///
+    /// The envelopes of a vault-meta epoch are sealed under the vault-meta
+    /// genesis whatever it says ([`Self::emit_key_envelopes_to`]).
     ///
     /// Every Stream-key rotation distributes its epoch through here, so this
     /// is also where the epoch is re-sealed to the Stream's share recipients
@@ -329,6 +369,13 @@ impl Engine {
     /// exactly who the rotation evicts, and an outgoing holder with the new
     /// epoch could seal a competing transition at it. So the devices get it
     /// first and the successor identity after.
+    ///
+    /// **A vault-meta epoch travels under the genesis**, the one epoch every
+    /// admitted device holds. An envelope is a vault-meta op itself. Under the
+    /// epoch being minted nobody could open it. Under the one before, only a
+    /// device that holds *that* could, and a key planted with this device before
+    /// it heard of a revocation is one no other member holds: every op of the
+    /// engine's own would then be closed to them from there on.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_key_envelopes_to(
         &self,
@@ -341,6 +388,12 @@ impl Engine {
         to: EnvelopeRecipients,
     ) -> rusqlite::Result<()> {
         let key_id = stream_key_id(key);
+        let genesis = if *stream_id == META_STREAM {
+            self.keychain.meta_genesis_tx(tx)?
+        } else {
+            None
+        };
+        let seal_under = genesis.as_ref().or(seal_under);
         let head = self.current_identity(tx)?;
         let mut recipients: Vec<(Recipient, [u8; 32])> = Vec::new();
         if to != EnvelopeRecipients::IdentityOnly {
@@ -428,6 +481,25 @@ impl Engine {
             ));
         }
 
+        // Every envelope lists every device the key is sealed to. Whoever
+        // opens one then knows at once whether a device it has cut off was
+        // given the key too, and need not first receive the envelope addressed
+        // to that device.
+        // Where the key is one a cut-off device planted, its holders come first.
+        let mut sealed_to = self
+            .keychain
+            .key_holders_tx(tx, stream_id, epoch, key_id, None)?;
+        let members = recipients
+            .iter()
+            .filter_map(|(recipient, _)| match recipient {
+                Recipient::Device(device_id) => Some(KeyHolder {
+                    device_id: *device_id,
+                }),
+                Recipient::Identity(_) => None,
+            })
+            .filter(|h| !sealed_to.contains(h))
+            .collect::<Vec<_>>();
+        sealed_to.extend(members);
         for (recipient, recipient_pub) in recipients {
             let Ok(hpke_ciphertext) = self.keychain.seal_key_envelope(
                 &recipient_pub,
@@ -441,18 +513,22 @@ impl Engine {
                 // row must not make the vault unwritable.
                 continue;
             };
+            let mut held_by = sealed_to.clone();
+            held_by.retain(|h| recipient != Recipient::Device(h.device_id));
+            held_by.truncate(MAX_KEY_HOLDERS);
             let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
                 stream_id: *stream_id,
                 epoch,
                 recipient,
                 key_id,
                 hpke_ciphertext,
-                // Freshly minted here: nobody else holds it yet.
-                held_by: Vec::new(),
+                held_by,
             });
             self.emit_control_op(tx, &inner, now_ms, seal_under)?;
             if let Recipient::Device(id) = recipient {
-                record_envelope_recipient(tx, stream_id, epoch, &id, now_ms)?;
+                let me = self.keychain.device_id();
+                self.keychain
+                    .record_key_recipient(tx, stream_id, epoch, key_id, &id, &me)?;
             }
         }
         Ok(())
@@ -483,15 +559,13 @@ impl Engine {
     /// (ADR-0056 §4).
     ///
     /// Vault-meta keys go first and epochs ascend ([`Keychain::held_epochs_tx`]'s
-    /// order): the receiver refuses an epoch far above its highest
-    /// (`MAX_EPOCH_LEAP`), and each one it absorbs raises that.
+    /// order): a `core-v0.2.0` receiver refuses an epoch far above its highest,
+    /// and each one it absorbs raises that.
     ///
     /// # Which keys
     ///
-    /// Every key this device would write under, all of them where two devices
-    /// minted one epoch at once. `key_envelope_recipients` has no key id, so
-    /// [`BackfillScope::Missing`] can still leave out a second key where
-    /// another device already sent the first; [`BackfillScope::All`] cannot.
+    /// Every key of the account's, all of them where two devices minted one
+    /// epoch at once.
     ///
     /// A key a device now cut off planted here is sent only where no build could
     /// write under it ([`Self::keys_to_pass_on`]), because one that predates
@@ -511,8 +585,7 @@ impl Engine {
     ///
     /// Every device that applies the cert runs this, and that is deliberate:
     /// picking one emitter would mean picking a device that might be offline.
-    /// `key_envelope_recipients` carries the first emitter's rows along with
-    /// its ops, so a device that applies those before it applies the cert
+    /// The first emitter's envelopes say which keys the device was sent, so a device that applies those before it applies the cert
     /// emits nothing. The first round is still a race between however many
     /// devices are online, and absorption being idempotent is what makes that
     /// merely wasteful.
@@ -585,107 +658,143 @@ impl Engine {
         let genesis = self.keychain.meta_genesis_tx(tx)?;
         let (keys, minted) = self.keys_to_pass_on(tx, now_ms)?;
         let mut sent = 0;
-        for at in keys.chunk_by(|a, b| (a.stream_id, a.epoch) == (b.stream_id, b.epoch)) {
-            let (stream_id, epoch) = (at[0].stream_id, at[0].epoch);
+        for KeyToSend {
+            stream_id,
+            epoch,
+            key,
+        } in &keys
+        {
+            let (stream_id, epoch, key_id) = (*stream_id, *epoch, stream_key_id(key));
             // The mint sealed its epoch to this device under an epoch it may
             // not hold, so that one does not count as sent.
-            if scope == BackfillScope::Missing && !minted.contains(&(stream_id, epoch)) {
-                let already: i64 = tx.query_row(
-                    "SELECT count(*) FROM key_envelope_recipients
-                     WHERE stream_id = ? AND epoch = ? AND recipient = ?",
-                    params![&stream_id[..], epoch, &device_id[..]],
-                    |r| r.get(0),
-                )?;
-                if already > 0 {
-                    continue;
-                }
+            if scope == BackfillScope::Missing
+                && !minted.contains(&(stream_id, epoch))
+                && Keychain::was_sent_tx(tx, &stream_id, epoch, key_id, device_id)?
+            {
+                continue;
             }
             let seal_under = genesis.as_ref().filter(|_| stream_id == META_STREAM);
-            for KeyToSend { key, .. } in at {
-                let Ok(hpke_ciphertext) = self.keychain.seal_key_envelope(
-                    device_pub,
-                    &stream_id,
-                    epoch,
-                    key,
-                    self.rng.as_ref(),
-                ) else {
-                    continue;
-                };
-                let key_id = stream_key_id(key);
-                let held_by =
-                    self.keychain
-                        .key_holders_tx(tx, &stream_id, epoch, key_id, Some(device_id))?;
-                let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
-                    stream_id,
-                    epoch,
-                    recipient: Recipient::Device(*device_id),
-                    key_id,
-                    hpke_ciphertext,
-                    held_by,
-                });
-                self.emit_control_op(tx, &inner, now_ms, seal_under)?;
-                record_envelope_recipient(tx, &stream_id, epoch, device_id, now_ms)?;
-                sent += 1;
-            }
+            let Ok(hpke_ciphertext) = self.keychain.seal_key_envelope(
+                device_pub,
+                &stream_id,
+                epoch,
+                key,
+                self.rng.as_ref(),
+            ) else {
+                continue;
+            };
+            let held_by =
+                self.keychain
+                    .key_holders_tx(tx, &stream_id, epoch, key_id, Some(device_id))?;
+            let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
+                stream_id,
+                epoch,
+                recipient: Recipient::Device(*device_id),
+                key_id,
+                hpke_ciphertext,
+                held_by,
+            });
+            self.emit_control_op(tx, &inner, now_ms, seal_under)?;
+            let me = self.keychain.device_id();
+            self.keychain
+                .record_key_recipient(tx, &stream_id, epoch, key_id, device_id, &me)?;
+            sent += 1;
         }
         Ok(sent)
     }
 
     /// The keys a backfill sends ([`Keychain::keys_to_pass_on_tx`]), after
-    /// minting an epoch above each key that is needed and could not be sent
-    /// without one. Returns the `(stream_id, epoch)` pairs it minted.
+    /// minting what it needs to send them. Returns the `(stream_id, epoch)`
+    /// pairs it minted.
     ///
-    /// A key is needed where this device holds an op sealed under it: a device
-    /// that had not heard of the revocation wrote under it, and without it the
-    /// recipient never reads what it wrote. Where there is no such op the key is
-    /// left out and nothing is minted, so a key planted for nothing costs no
-    /// epoch. An op that arrives here after the backfill is not covered; the
-    /// next backfill, or the withdrawal repeated, is.
+    /// Two things need an epoch:
+    ///
+    /// * **A Stream this device could not write to without one**
+    ///   ([`Self::mint_missing_epochs`]). The recipient would be left with the
+    ///   epochs below, which a device cut off earlier may hold (#1572).
+    /// * **A key kept back that an op here is sealed under.** A device that had
+    ///   not heard of the revocation wrote under it, and without it the
+    ///   recipient never reads what it wrote. The epoch goes above the key,
+    ///   which is then sent to read with. A key planted for nothing costs no
+    ///   epoch. An op that arrives here after the backfill is not covered; the
+    ///   next backfill, or the withdrawal repeated, is.
     ///
     /// Several devices can apply one certificate and mint here at once. Each
-    /// mints at most one epoch for a Stream, as its next write to that Stream
-    /// would, and a mint starts no backfill, so there is no second round.
+    /// mints what its next write to the Stream would, and a mint starts no
+    /// backfill, so there is no second round.
     fn keys_to_pass_on(
         &self,
         tx: &Transaction<'_>,
         now_ms: u64,
     ) -> rusqlite::Result<(Vec<KeyToSend>, Minted)> {
-        let found = self.keychain.keys_to_pass_on_tx(tx)?;
-        let mut minted = Minted::new();
         // A revoked device holds no pen ([`Self::rotate_stream_key`]).
-        if found.held_back.is_empty() || self.is_revoked(tx, &self.keychain.device_id())? {
-            return Ok((found.send, minted));
+        if self.is_revoked(tx, &self.keychain.device_id())? {
+            return Ok((self.keychain.keys_to_pass_on_tx(tx)?.send, Minted::new()));
         }
-        for (stream_id, keys) in &found.held_back {
-            if !holds_op_under(tx, stream_id, keys)? {
+        let mut minted = self.mint_missing_epochs(tx, now_ms)?;
+        let mut written = Vec::new();
+        for (stream_id, keys) in self.keychain.keys_to_pass_on_tx(tx)?.held_back {
+            let used = written_under(tx, &stream_id, &keys, Author::NotCutOff)?;
+            let Some(top) = used.iter().map(|(epoch, _)| *epoch).max() else {
                 continue;
+            };
+            if let Some(epoch) = self.mint_above(tx, &stream_id, top, now_ms)? {
+                minted.insert((stream_id, epoch));
             }
-            let seal_under = self.ensure_stream_epoch(tx, &META_STREAM, now_ms)?;
-            let (epoch, key) =
-                self.keychain
-                    .mint_epoch(tx, stream_id, self.rng.as_ref(), now_ms)?;
-            self.emit_key_envelopes(tx, stream_id, epoch, &key, now_ms, Some(&seal_under))?;
-            minted.insert((*stream_id, epoch));
+            written.extend(used.into_iter().map(|(epoch, key)| KeyToSend {
+                stream_id,
+                epoch,
+                key,
+            }));
         }
-        if minted.is_empty() {
-            return Ok((found.send, minted));
+        let mut send = self.keychain.keys_to_pass_on_tx(tx)?.send;
+        written.retain(|key| !send.contains(key));
+        send.append(&mut written);
+        send.sort_by_key(|k| (k.stream_id, k.epoch));
+        Ok((send, minted))
+    }
+
+    /// Mint an epoch for each Stream held here that has none this device could
+    /// write under, as its next write there would. Returns the
+    /// `(stream_id, epoch)` pairs it minted.
+    ///
+    /// A Stream whose live key is damaged gets none: a mint would be an
+    /// unannounced rotation ([`Keychain::current_stream_key_tx`]). Nor does any
+    /// where the vault-meta key its envelopes would be sealed under is the
+    /// damaged one.
+    fn mint_missing_epochs(&self, tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Result<Minted> {
+        let intact = |found: rusqlite::Result<bool>| match found {
+            Err(e) if is_damaged_row(&e) => Ok(None),
+            found => found.map(Some),
+        };
+        let mut minted = Minted::new();
+        if intact(self.keychain.control_key_tx(tx).map(|k| k.is_some()))?.is_none() {
+            return Ok(minted);
         }
-        Ok((self.keychain.keys_to_pass_on_tx(tx)?.send, minted))
+        let mut streams: Vec<[u8; 16]> = Keychain::held_epochs_tx(tx)?
+            .into_iter()
+            .map(|(stream_id, _)| stream_id)
+            .collect();
+        streams.dedup();
+        for stream_id in streams {
+            let live = self.keychain.current_stream_key_tx(tx, &stream_id);
+            if intact(live.map(|k| k.is_some()))? == Some(false) {
+                let (epoch, _) = self.ensure_stream_epoch(tx, &stream_id, now_ms)?;
+                minted.insert((stream_id, epoch));
+            }
+        }
+        Ok(minted)
     }
 
     /// The Stream keys a pairing grant hands a joiner
     /// ([`Keychain::pairing_stream_keys_tx`]), after minting an epoch for each
-    /// Stream this device could not write to without one.
+    /// Stream this device could not write to without one
+    /// ([`Self::mint_missing_epochs`]).
     ///
-    /// That is a Stream whose highest epoch a read-bounded device delivered.
     /// The next write here would mint it anyway. Left until then, the joiner
     /// would be handed the epochs below, which the one above superseded. Only
-    /// the sponsor does this, for one pairing, so it is one mint per Stream.
-    ///
-    /// A Stream whose live key is damaged gets none: a mint would be an
-    /// unannounced rotation ([`Keychain::current_stream_key_tx`]). It is left
-    /// out of the grant, and so is one that needs an epoch while the vault-meta
-    /// key the mint would be sealed under is the damaged one.
+    /// the sponsor does this, for one pairing, so it is one mint per Stream. A
+    /// Stream left without a live key is left out of the grant.
     ///
     /// # Errors
     /// Storage failures.
@@ -695,24 +804,7 @@ impl Engine {
     ) -> Result<PairingStreamKeys, sunrise_storage::DbError> {
         let now_ms = self.clock.now_ms();
         db.with_tx(|tx| {
-            let mut streams: Vec<[u8; 16]> = Keychain::held_epochs_tx(tx)?
-                .into_iter()
-                .map(|(stream_id, _)| stream_id)
-                .collect();
-            streams.dedup();
-            let has_live =
-                |stream_id: &[u8; 16]| match self.keychain.current_stream_key_tx(tx, stream_id) {
-                    Ok(found) => Ok(Some(found.is_some())),
-                    Err(e) if is_damaged_row(&e) => Ok(None),
-                    Err(e) => Err(e),
-                };
-            if has_live(&META_STREAM)?.is_some() {
-                for stream_id in &streams {
-                    if has_live(stream_id)? == Some(false) {
-                        self.ensure_stream_epoch(tx, stream_id, now_ms)?;
-                    }
-                }
-            }
+            self.mint_missing_epochs(tx, now_ms)?;
             self.keychain.pairing_stream_keys_tx(tx)
         })
     }
@@ -736,7 +828,7 @@ impl Engine {
         let blob = encode_inner_op(inner).map_err(|_| rusqlite::Error::ExecuteReturnedResults)?;
         let (epoch, key) = match seal_under {
             Some((epoch, key)) => (*epoch, key.clone()),
-            None => self.ensure_stream_epoch(tx, &META_STREAM, now_ms)?,
+            None => self.control_key(tx, now_ms)?,
         };
         let op_id = self.fresh_op_id(now_ms);
         let seq = self.next_seq_tx(tx, &META_STREAM)?;
@@ -881,55 +973,6 @@ pub(super) fn remote_op_id(stream_id: &[u8; 16], device_id: &[u8; 16], seq: u64)
     out
 }
 
-/// Whether an op this device holds in `stream_id` is sealed under one of
-/// `keys`, newest first.
-///
-/// The payload's tag decides. The signature was checked when the op was stored,
-/// and nothing is read out of it here.
-fn holds_op_under(
-    tx: &Transaction<'_>,
-    stream_id: &[u8; 16],
-    keys: &[(u32, StreamKey)],
-) -> rusqlite::Result<bool> {
-    let mut stmt =
-        tx.prepare("SELECT envelope FROM ops WHERE stream_id = ? ORDER BY rowid DESC")?;
-    let mut rows = stmt.query(params![&stream_id[..]])?;
-    while let Some(row) = rows.next()? {
-        let Ok(env) = decode_envelope(&row.get::<_, Vec<u8>>(0)?) else {
-            continue;
-        };
-        if keys
-            .iter()
-            .any(|(epoch, key)| *epoch == env.epoch && open_envelope_unverified(&env, key).is_ok())
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Record that `recipient` has been sent the key for `(stream_id, epoch)`.
-///
-/// `INSERT OR IGNORE`: two devices can back-fill the same recipient
-/// concurrently, and both will record it. The row is a *hint* — being absent
-/// costs a redundant envelope, and being present when the envelope never
-/// arrived is the one failure that matters, which is why it is only ever
-/// written alongside an op that carries the key, never on its own.
-pub(super) fn record_envelope_recipient(
-    tx: &Transaction<'_>,
-    stream_id: &[u8; 16],
-    epoch: u32,
-    recipient: &[u8; 16],
-    now_ms: u64,
-) -> rusqlite::Result<()> {
-    tx.execute(
-        "INSERT OR IGNORE INTO key_envelope_recipients
-         (stream_id, epoch, recipient, recorded_at_ms) VALUES (?, ?, ?, ?)",
-        params![&stream_id[..], epoch, &recipient[..], now_ms],
-    )?;
-    Ok(())
-}
-
 /// The end of the run of `ops` seqs for `(stream_id, device_id)` starting at
 /// `start`, or `start - 1` when `start` itself is absent.
 pub(super) fn ops_run_end(
@@ -966,7 +1009,7 @@ pub(super) fn ops_run_end(
 /// removes it, so the cursor counts the op whatever answer it got. Refusals
 /// above it return before the transaction opens and leave no op row and no
 /// cursor, the half pinned by
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:946#a_stranger_cert_through_apply_remote_is_refused_and_writes_no_cursor`.
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:947#a_stranger_cert_through_apply_remote_is_refused_and_writes_no_cursor`.
 ///
 /// That is a weaker claim than "the apply path does not consult revocation",
 /// and deliberately so, because the apply path does consult it — in three
@@ -980,29 +1023,29 @@ pub(super) fn ops_run_end(
 /// The argument that removed the old behaviour — that advancing made a
 /// reversible decision irreversible — is now settled rather than hedged, and
 /// settled in its favour. The register really is reversible:
-/// `crates/sunrise-core/src/engine/revocation.rs:1457#refold_device_revocations`
+/// `crates/sunrise-core/src/engine/revocation.rs:1459#refold_device_revocations`
 /// empties `device_revocations` and rebuilds it on every applied revocation,
 /// and what it rebuilds is last-writer-wins rather than `MIN` — the ledger is
 /// folded in ascending order at
-/// `crates/sunrise-core/src/engine/revocation.rs:1263-1264#refold_device_revocations`
+/// `crates/sunrise-core/src/engine/revocation.rs:1265-1266#refold_device_revocations`
 /// so a later row simply overwrites an earlier one, written at
-/// `crates/sunrise-core/src/engine/revocation.rs:1331#refold_device_revocations`
+/// `crates/sunrise-core/src/engine/revocation.rs:1333#refold_device_revocations`
 /// — precisely so a cut from a slow clock is corrected by revoking again from
 /// a healthy device. The rationale for choosing LWW over `MIN` is recorded at
-/// `crates/sunrise-core/src/engine/revocation.rs:1552-1558#apply_device_revoke`.
+/// `crates/sunrise-core/src/engine/revocation.rs:1554-1560#apply_device_revoke`.
 /// Nothing below rests on that, because nothing below un-writes an op row.
 ///
 /// # What the apply path consults, and what that read decides
 ///
 /// The read bound, and not the revocation register. A `DeviceCertPublish`
-/// dispatched out of `crates/sunrise-core/src/engine/sync.rs:584#apply_remote_all_unchecked`
+/// dispatched out of `crates/sunrise-core/src/engine/sync.rs:585#apply_remote_all_unchecked`
 /// reaches `crates/sunrise-core/src/engine/oplog.rs#backfill_key_envelopes`,
 /// which returns early on a device
-/// `crates/sunrise-core/src/engine/revocation.rs:789#is_read_bounded` names —
+/// `crates/sunrise-core/src/engine/revocation.rs:791#is_read_bounded` names —
 /// a presence test over `device_read_bounds`, inside the apply transaction, on
 /// remote input. [`Engine::is_revoked`] is consulted nowhere on this path: its
 /// one non-test caller is the local command at
-/// `crates/sunrise-core/src/engine/revocation.rs:359#revoke_device`. ADR-0041
+/// `crates/sunrise-core/src/engine/revocation.rs:357#revoke_device`. ADR-0041
 /// (`docs/11-adr/0041-peer-side-revocation-is-a-fold.md`) is where the two
 /// tables were split, and the split is why the distinction earns a sentence:
 /// the register is a fold and shrinks, `device_read_bounds` never releases a
@@ -1013,15 +1056,15 @@ pub(super) fn ops_run_end(
 /// *not* decide is whether the op applies. The op row went in at the
 /// idempotence gate before the control op was dispatched, the `devices` row is
 /// written before the backfill is attempted, and a backfill error is logged rather than
-/// raised (`crates/sunrise-core/src/engine/sync.rs:1277-1290#try_control_op`). Not one of
+/// raised (`crates/sunrise-core/src/engine/sync.rs:1203-1216#try_control_op`). Not one of
 /// those answers skips this function: it runs on the delivery like any other,
 /// and the op row it left behind counts toward the prefix like any other.
 /// Whether the number this writes actually moves is a question about the seqs
 /// *below* that op and never about the answer the op got — see the
 /// out-of-order paragraph at the end.
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:414#a_revoked_device_cert_through_apply_remote_seals_no_keys`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:415#a_revoked_device_cert_through_apply_remote_seals_no_keys`
 /// walks that trace from the envelope down to the early return, and
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:688#a_failed_backfill_is_logged_and_the_cert_delivery_still_applies`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:689#a_failed_backfill_is_logged_and_the_cert_delivery_still_applies`
 /// holds the backfill-error answer: the error is logged, the cert stands, and
 /// this still runs.
 ///
@@ -1039,14 +1082,14 @@ pub(super) fn ops_run_end(
 /// it writes lands.
 /// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:5#a_revoked_devices_ops_still_apply_at_the_replica`
 /// holds the admitting half, and
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:946#a_stranger_cert_through_apply_remote_is_refused_and_writes_no_cursor`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:947#a_stranger_cert_through_apply_remote_is_refused_and_writes_no_cursor`
 /// the refusing one, which never reaches this function at all.
 ///
 /// # Where this sits relative to the op row
 ///
 /// This function decides nothing and refuses nothing: it writes the end of the
 /// run already in the log, and all three of its call sites reach it having put
-/// the op row in first — `crates/sunrise-core/src/engine/sync.rs:609#apply_remote_all_unchecked`
+/// the op row in first — `crates/sunrise-core/src/engine/sync.rs:611#apply_remote_all_unchecked`
 /// at its step g, past an idempotence gate that returns early when the insert
 /// changed no row and released no parked op;
 /// `crates/sunrise-core/src/engine/oplog.rs:159#ops_insert_at` at the tail of
@@ -1063,7 +1106,7 @@ pub(super) fn ops_run_end(
 /// `crates/sunrise-core/src/engine/oplog.rs:129#ops_insert_at`, and the
 /// `Outbox::enqueue` at
 /// `crates/sunrise-core/src/engine/oplog.rs:152#ops_insert_at` — and
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:812#a_failed_local_emit_leaves_the_cursor_where_it_was`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:813#a_failed_local_emit_leaves_the_cursor_where_it_was`
 /// walks the second and the third, inside the transaction rather than after
 /// the rollback. The seal is the one it does not walk. Nor could any of them
 /// move the number if it did: the prefix is read out of `ops`, never off the
@@ -1073,15 +1116,15 @@ pub(super) fn ops_run_end(
 ///
 /// Two of them belong to revocation, and neither is an op's.
 ///
-/// The first. `crates/sunrise-core/src/engine/sync.rs:969#try_control_op` hands a
+/// The first. `crates/sunrise-core/src/engine/sync.rs:895#try_control_op` hands a
 /// `device_revoke` to
-/// `crates/sunrise-core/src/engine/revocation.rs:1539#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1541#apply_device_revoke`,
 /// which refuses one naming its own sender — logging
 /// `core.device.revoke_refused` with `reason = "self"` — and writes no
 /// register row. That event has a second emitter at
-/// `crates/sunrise-core/src/engine/revocation.rs:1617-1619#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1619-1621#apply_device_revoke`,
 /// `reason = "revoked_sender"`: the fold declines to believe the row. A third,
-/// `crates/sunrise-core/src/engine/revocation.rs:1598-1601#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1600-1603#apply_device_revoke`,
 /// `reason = "sender_over_cap"`, drops a pair past its sender's cap.
 ///
 /// What is refused in the first case is a *register write* rather than the
@@ -1095,22 +1138,16 @@ pub(super) fn ops_run_end(
 ///
 /// The second, and it is the one keyed on the *sender's* standing that the
 /// premise at the top of this comment turns on.
-/// `crates/sunrise-core/src/engine/sync.rs:889#try_control_op` refuses a
-/// read-bounded sender's claim that some third device already holds the key at
-/// a `(stream, epoch)`, logging `core.key.recipient_claim_refused`. What it
-/// declines is a `key_envelope_recipients` **hint** row and nothing else: the
-/// op row went in at the idempotence gate before the control op was
-/// dispatched, this function runs afterwards at step g, and the cursor counts
-/// that op exactly like an applied one. The recipients table is a hint rather
-/// than state, so a replica that declines the row finds no row and
-/// `backfill_key_envelopes` emits the envelope anyway — the gate can only ever
-/// cause *more* key distribution, never less, which is why it reads
-/// `crates/sunrise-core/src/engine/revocation.rs:789#is_read_bounded` and
-/// tolerates that predicate being per-replica
-/// ([#411](https://github.com/justin13888/Sunrise/issues/411)).
+/// `crates/sunrise-core/src/engine/sync.rs:827#try_control_op` does not believe
+/// a read-bounded sender's claim that some third device holds a key, logging
+/// `core.key.recipient_claim_refused`. The claim is stored with its author, and
+/// whoever reads it asks whether the author is bounded: the op row went in at
+/// the idempotence gate before the control op was dispatched, this function
+/// runs afterwards at step g, and the cursor counts that op exactly like a
+/// believed one.
 /// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:273#a_read_bounded_senders_recipient_claim_is_refused_and_the_cursor_counts_the_op`
 /// delivers one through `apply_remote_all` — the only route that can see this
-/// half at all — and holds all three: the declined hint row, the op row, and
+/// half at all — and holds all three: the claim not believed, the op row, and
 /// the cursor.
 ///
 /// Two further revocation refusals live on the local command path and neither
@@ -1123,8 +1160,8 @@ pub(super) fn ops_run_end(
 /// at this `(stream, epoch)` opens the envelope,
 /// `crates/sunrise-core/src/engine/sync.rs:488-490#apply_remote_all_unchecked` when the
 /// sender's clock is outside the drift window, and
-/// `crates/sunrise-core/src/engine/sync.rs:797#try_control_op` when a key
-/// envelope names an epoch above `sync::MAX_EPOCH_LEAP`. The first two return an
+/// `crates/sunrise-core/src/engine/sync.rs:786#try_control_op` when a key
+/// envelope names an epoch below the genesis. The first two return an
 /// error before the transaction opens, so no op row and no cursor; the third
 /// drops a payload with the op row already in, so the op counts toward the
 /// prefix exactly like an applied one.
@@ -1154,10 +1191,10 @@ pub(super) fn ops_run_end(
 /// no call site triggers is an *extra* run for the devices whose revocations
 /// that fold unwound, and none is needed, because their cursors are facts
 /// about `ops` that the fold did not touch.
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:1060#a_refold_that_unwinds_a_revocation_moves_no_cursor`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:1061#a_refold_that_unwinds_a_revocation_moves_no_cursor`
 /// pins all of it, including the half that does *not* unwind:
 /// `device_read_bounds` keeps the device it bounded, which is the asymmetry
-/// `crates/sunrise-core/src/engine/revocation.rs:789#is_read_bounded` exists
+/// `crates/sunrise-core/src/engine/revocation.rs:791#is_read_bounded` exists
 /// for.
 ///
 /// A high-water mark would be wrong, and used to be what this wrote. Ops do
@@ -1175,14 +1212,14 @@ pub(super) fn ops_run_end(
 /// asks for it there —
 /// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor` is where the
 /// start is computed;
-/// `crates/sunrise-core/src/engine/oplog.rs:941#ops_run_end` is parameterised
+/// `crates/sunrise-core/src/engine/oplog.rs:984#ops_run_end` is parameterised
 /// on `start` at
-/// `crates/sunrise-core/src/engine/oplog.rs:945#ops_run_end` and hard-codes
+/// `crates/sunrise-core/src/engine/oplog.rs:988#ops_run_end` and hard-codes
 /// nothing. So an op delivered with a gap below it is in the log and outside
 /// the prefix: with the log holding `{2}` the `ELSE ?3 - 1` arm writes 0, and with
 /// it holding `{1, 3}` the run ends at 1. Refused or applied makes no
 /// difference to either, which is what
-/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:566#a_self_refused_revoke_out_of_order_leaves_the_cursor_short`
+/// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:567#a_self_refused_revoke_out_of_order_leaves_the_cursor_short`
 /// pins.
 ///
 /// # The chain root moves with it

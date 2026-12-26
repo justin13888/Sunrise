@@ -7,7 +7,7 @@ recipient class is how the recovery path reaches the keys) and
 [`../03-crypto/recovery.md`](../03-crypto/recovery.md) §Recovery flow step 8.
 **Depends on** [ADR-0068](./0068-a-streams-snapshot-travels-as-a-pinned-blob.md),
 whose pin machinery it reuses, and on ADR-0041 §4 (a key a read-bounded device
-delivered is never written under).
+holds is never written under).
 **Built by** [#580](https://github.com/justin13888/Sunrise/issues/580).
 
 ## Context
@@ -40,8 +40,9 @@ publishing device's cert, and a cleartext manifest of `(stream_id, epoch,
 n_keys)`. The header is the HPKE AAD and the whole is signed by the
 publisher's `D_S`.
 
-It carries the keys `Keychain::writable_stream_keys_tx` returns: every epoch of
-every stream, except a key some read-bounded device delivered.
+It carries the keys `Keychain::account_stream_keys_tx` returns: every epoch of
+every stream, except a key known only from read-bounded devices, and at the
+highest epoch one such a device holds (ADR-0041 §4).
 
 Rejected: sealing the bundle to the recovery blob's identity rather than the
 identity in force. After a rotation that did not carry the recovery code, the

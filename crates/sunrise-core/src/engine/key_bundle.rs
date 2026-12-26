@@ -91,7 +91,7 @@ impl Engine {
                 return Ok(None);
             }
             self.keychain
-                .writable_stream_keys_tx(tx)
+                .account_stream_keys_tx(tx)
                 .map(Some)
                 .map_err(crate::keychain::sqlite_from)
         })?;

@@ -764,7 +764,13 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// loses `skip_dates`, `streak_counter`, `split_from` and the four columns of
 /// `last_completed_at`. The next open folds the vault again, which moves what
 /// an older build wrote in those fields to `extra`.
-pub const STORAGE_V: u16 = 64;
+///
+/// `65` is migration `0065_stream_key_holders.sql` (#1558, ADR-0041
+/// §Decision 4): `stream_key_holders`, one row per statement that a device
+/// holds a Stream key, with who made it. It is filled from
+/// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
+/// longer read. No projection moves.
+pub const STORAGE_V: u16 = 65;
 
 #[cfg(test)]
 mod tests;

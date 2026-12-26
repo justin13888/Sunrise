@@ -18,7 +18,7 @@ use super::groups::{event_of, Folded};
 use super::identity::{SiblingRank, MAX_ROSTER_ENTRIES};
 use super::lww::{remap_legacy_inbox, LwwStamp};
 use super::merge::{check_patch, to_sql, PatchProblem};
-use super::oplog::{record_envelope_recipient, remote_op_id, upsert_sync_cursor, BackfillScope};
+use super::oplog::{remote_op_id, upsert_sync_cursor, BackfillScope};
 use super::park::{diagnostic_kind, newer_schema, schema_fp_mismatch, LearnedKeys};
 use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::hex_short;
@@ -101,7 +101,7 @@ impl Engine {
                 refused = true;
                 return Ok(());
             }
-            let seal_under = self.ensure_stream_epoch(tx, &META_STREAM, now_ms)?;
+            let seal_under = self.control_key(tx, now_ms)?;
             seq = self.next_seq_tx(tx, &META_STREAM)?;
             let (epoch, key) =
                 self.keychain
@@ -578,10 +578,12 @@ impl Engine {
                 //     into `materialize_remote` would file it under `tasks`,
                 //     because that function's kind table ends in a `_ =>` arm.
                 let awaited = self.withdrawn_and_bounded(tx)?;
+                let bounded = self.bounded_devices(tx)?;
                 match self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)? {
                     Some(learned) => {
                         absorbed = learned;
                         self.resend_to_released(tx, &awaited, now_ms);
+                        self.share_what_was_written_under(tx, &bounded, now_ms);
                     }
                     None if newer_schema(&env) => {
                         unread = true;
@@ -773,38 +775,25 @@ impl Engine {
     ) -> rusqlite::Result<Option<LearnedKeys>> {
         match inner {
             InnerOp::KeyEnvelope(p) => {
-                // The epoch bound runs first, ahead of the recipient match,
-                // because the third-party arm below writes a
-                // `key_envelope_recipients` row and returns before any other
-                // check in this arm can run. An epoch far above this replica's
-                // live one is refused before it can be written anywhere.
+                // No stream has an epoch below the genesis. A key at one would
+                // sort under every epoch the account has (#1550).
                 //
-                // Two distinct harms, one bound. `mint_epoch` counts from the
-                // highest epoch held, so *absorbing* an absurd epoch strands it
-                // at the saturation point, and from an unbounded sender that
-                // epoch is also the live one, redirecting every op this device
-                // seals afterwards to a key nobody else holds. And *recording*
-                // an absurd epoch tells `backfill_key_envelopes` that a device
-                // nobody has served already holds that epoch's key, so it emits
-                // nothing and the device is left unable to read the stream. See
-                // [`MAX_EPOCH_LEAP`].
-                //
-                // Measured from `max_epoch_tx`, the highest epoch held, and not
-                // from the live one: an honest mint lands above every held key,
-                // including one a read-bounded device delivered, and measuring
-                // from the lower live epoch would refuse that honest epoch.
-                //
-                // Nor has any stream an epoch below the genesis. A key at one
-                // would sort under every epoch the account has (#1550).
-                let live = self.keychain.max_epoch_tx(tx, &p.stream_id)?.unwrap_or(0);
-                if p.epoch < GENESIS_EPOCH || p.epoch > live.saturating_add(MAX_EPOCH_LEAP) {
+                // An epoch far above this replica's is stored like any other,
+                // and does not count until every step up to it is known
+                // (`Keychain::counted_epoch_tx`). Refusing it here would decide
+                // on what had arrived so far, and an honest epoch refused once
+                // was lost for good (#1559).
+                if p.epoch < GENESIS_EPOCH {
                     tracing::warn!(
                         ev = "core.key.epoch_refused",
                         stream_h = hex_short(&p.stream_id),
                         epoch = p.epoch,
-                        live_epoch = live,
-                        "a key envelope names an epoch no stream has, or one too far above this vault's own"
+                        "a key envelope names an epoch no stream has"
                     );
+                    return Ok(None);
+                }
+                #[cfg(test)]
+                if self.keychain.refuses_leap(tx, &p.stream_id, p.epoch)? {
                     return Ok(None);
                 }
                 let recipient = match p.recipient {
@@ -817,78 +806,24 @@ impl Engine {
                     // second op family that says the same thing.
                     Recipient::Identity(_) => EnvelopeRecipient::Identity,
                     // Somebody else's copy. Retained in the log — the relay
-                    // fans out to every device — and not opened. It *is*
-                    // recorded: this is how a device learns that some other
-                    // device has already sealed this epoch to that recipient,
-                    // which is what stops every replica emitting the same
-                    // backfill envelope.
+                    // fans out to every device — and not opened. What it says
+                    // is recorded: that device has this key. Two choices read
+                    // it. A backfill does not send the device the key again, and
+                    // this device does not write under a key it knows a cut-off
+                    // device was given (`Keychain::current_epoch_tx`).
                     //
-                    // This is a claim the recorder cannot check: it holds no
-                    // key to open the ciphertext with. A member emitting a
-                    // `key_envelope` full of garbage addressed to a third
-                    // device suppresses that device's backfill for that
-                    // `(stream, epoch)` -- `backfill_key_envelopes` finds a
-                    // row, emits nothing, and the device holds no key, so its
-                    // ops park in `deferred_ops` until `DEFERRED_TTL_MS` drops
-                    // them with nothing surfacing. The harm is a withhold, not
-                    // a leak.
+                    // The recorder cannot check it, since it holds no key to
+                    // open the ciphertext with. So who says it is recorded too,
+                    // and a statement is believed only while that device is not
+                    // read-bounded here. The class is `device_read_bounds` and
+                    // not the register: an unwound device's reads are still
+                    // cut, so it could withhold a key it cannot read.
                     //
-                    // What bounds it is the `MAX_EPOCH_LEAP` check above, which
-                    // now runs before this row is written. Two bounds this
-                    // comment used to claim were not bounds and are gone:
-                    //
-                    // * "the next rotation corrects it, because that is a new
-                    //   epoch this table has no row for" -- false while any
-                    //   epoch could be claimed. Rows filed for e+1, e+2, ...
-                    //   poison rotations that have not happened yet, and the
-                    //   correction never arrives.
-                    // * "a member who can do this can read everything already"
-                    //   -- false for exactly the member class revocation
-                    //   creates. A revoked device's reads are bounded by the
-                    //   rotation and its entity writes are bounded by the relay
-                    //   and not by this engine (see [`Self::apply_remote`] step
-                    //   2), so it could file these rows and could not read what
-                    //   they withhold. That sender class is now refused
-                    //   outright; see the gate in the arm below.
-                    //
-                    // The residual is a claim inside the leap window, which is
-                    // corrected by the first rotation past `live +
-                    // MAX_EPOCH_LEAP`. Closing it outright would need the
-                    // recorder to verify a ciphertext it holds no key for.
-                    //
-                    // What *is* closed since ADR-0041 is the sender class the
-                    // comment two paragraphs up names: a device whose reads are
-                    // bounded does not get its claim recorded. Since migration
-                    // 0028 that class is `device_read_bounds` and not the
-                    // register, so the gate below asks `is_read_bounded`.
-                    // It is defence in depth and it is free of
-                    // the convergence question the rest of that record is
-                    // about, because this table is a hint and not state. A
-                    // replica that declines the row finds no row, so
-                    // `backfill_key_envelopes` emits the envelope — the gate
-                    // can only ever cause *more* backfill, never less, so two
-                    // replicas disagreeing about one row cannot withhold a key
-                    // from anybody.
+                    // A false one from a current member can keep a key from a
+                    // device until the Stream's next epoch, or cost an epoch. It
+                    // names the key by its id, so it can say nothing about an
+                    // epoch nobody has minted yet.
                     Recipient::Device(other) => {
-                        // **`is_read_bounded` and not `is_revoked`**, because
-                        // the class the comment above names — "a revoked
-                        // device's *reads are bounded* by the rotation ... so
-                        // it could file these rows and could not read what
-                        // they withhold" — is the bounded set since migration
-                        // 0028, not the revoked set. An unwound device
-                        // (`read_bounded: true, revoked: false`) is precisely
-                        // the member that sentence describes, and the register
-                        // no longer names it.
-                        //
-                        // Widening the gate is safe in the one direction that
-                        // matters here, for the reason two paragraphs up: a
-                        // replica that declines the row finds no row, so
-                        // `backfill_key_envelopes` emits the envelope. More
-                        // senders refused can only mean *more* backfill, never
-                        // less. It is also why the bound being per-replica
-                        // (#411) costs nothing at this site: two replicas
-                        // disagreeing about one hint row cannot withhold a key
-                        // from anybody.
                         if self.is_read_bounded(tx, sender)? {
                             tracing::warn!(
                                 ev = "core.key.recipient_claim_refused",
@@ -897,11 +832,17 @@ impl Engine {
                                 stream_h = hex_short(&p.stream_id),
                                 epoch = p.epoch,
                                 "a read-bounded device claimed to have sealed this epoch \
-                                 to another device; the claim is not recorded"
+                                 to another device; the claim is not believed"
                             );
-                            return Ok(Some(Vec::new()));
                         }
-                        record_envelope_recipient(tx, &p.stream_id, p.epoch, &other, now_ms)?;
+                        self.keychain.record_key_recipient(
+                            tx,
+                            &p.stream_id,
+                            p.epoch,
+                            p.key_id,
+                            &other,
+                            sender,
+                        )?;
                         return Ok(Some(Vec::new()));
                     }
                 };
@@ -934,38 +875,23 @@ impl Engine {
                     // and which ops a replica could read would then turn on
                     // delivery order (ADR-0034 corollary 3). What the sender's
                     // standing decides is whether this device ever *writes*
-                    // under the key: `Keychain::current_epoch_tx` passes over a
-                    // key any read-bounded device delivered (ADR-0041
+                    // under the key (`Keychain::current_epoch_tx`, ADR-0041
                     // §Decision 4).
                     KeySource::Envelope { sender: *sender },
                     self.rng.as_ref(),
                     now_ms,
                 )?;
-                // Whoever else the sender says holds the key counts as having
-                // delivered it, so a key a cut-off device planted there is not
-                // written under here because an honest device passed it on.
+                // Whoever else the sender says holds the key does, while the
+                // sender is believed. A key sealed to a device this one has cut
+                // off, or planted by one and passed on, is then not written
+                // under here.
                 self.keychain.record_key_holders(
                     tx,
                     &p.stream_id,
                     p.epoch,
                     p.key_id,
                     &p.held_by,
-                )?;
-                // Recorded *here*, and not where the recipient was matched.
-                // Everything between the two is a way for this envelope to be
-                // refused — an unopenable ciphertext, a `key_id` that does not
-                // re-derive — and a row written before those runs would say
-                // "this device has the key" about a key it declined. Nothing
-                // re-sends against a row that is already there, so that mistake
-                // is not self-correcting. (The epoch bound is the exception: it
-                // runs at the top of this arm, because the third-party arm
-                // records and returns before reaching here.)
-                record_envelope_recipient(
-                    tx,
-                    &p.stream_id,
-                    p.epoch,
-                    &self.keychain.device_id(),
-                    now_ms,
+                    sender,
                 )?;
                 // A rotation by a device without `ID_S_priv` reached no share
                 // recipient; a device that holds it re-seals the epoch to the
@@ -1672,42 +1598,3 @@ impl Engine {
         Ok(blob)
     }
 }
-
-/// How far above the highest epoch this replica holds an absorbed Stream key
-/// may sit.
-///
-/// `epoch` is a plain field of the signed envelope, so a member chooses it
-/// freely, and `mint_epoch` counts from the highest epoch held
-/// (`Keychain::max_epoch_tx`). Without a bound a single `key_envelope` at
-/// `u32::MAX` does two things at once:
-/// [`Keychain::mint_epoch`](crate::keychain::Keychain::mint_epoch) saturates,
-/// so rotation can never advance past it again, and, from a sender this
-/// replica has not read-bounded, whose key `current_epoch_tx` adopts as live,
-/// every op this device seals from then on is sealed under a key only the
-/// sender holds — the victim goes
-/// dark to its own account, permanently, from one op.
-///
-/// The window can be this tight because a legitimate epoch is *walked*, never
-/// leapt. Each rotation raises one stream's epoch by exactly one and emits its
-/// `key_envelope` sealed under the meta epoch current at the time; a replica
-/// catching up absorbs the meta key for epoch n, drains the ops that key
-/// releases, and only then sees the envelopes for n+1. So the gap this has to
-/// tolerate is what can arrive out of order within one drain, not the number of
-/// rotations an account has ever performed. Sixty-four is far past that and far
-/// short of anything that would strand `mint_epoch`.
-///
-/// The residual is that a key genuinely more than 64 epochs ahead is refused
-/// and not retried. The refusal is a dropped *payload*, not a dropped op: the
-/// envelope still enters `ops`, and the op counts toward the contiguous prefix
-/// exactly like an applied one. Whether the cursor then moves past it is a
-/// question about the seqs *below* it and never about the refusal — see
-/// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor`. Once it
-/// does, the relay will not re-send the op and nothing re-offers the key. Ops
-/// sealed under that `(stream, epoch)` therefore stay unreadable on this
-/// replica until the device is re-paired, which is what hands it every Stream
-/// key the inviting device holds. That is the recovery, and it is the same one that covers a
-/// device whose `deferred_ops` entry aged out.
-///
-/// It is logged (`core.key.epoch_refused`) rather than swallowed, because the
-/// only ways to reach it are a hostile sender and a bug.
-pub(super) const MAX_EPOCH_LEAP: u32 = 64;

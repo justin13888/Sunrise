@@ -647,3 +647,66 @@ fn a_v63_vaults_routines_lose_their_derived_columns_after_0064() {
         0
     );
 }
+
+/// Migration 0065 (#1558) over a real v64 vault: what the two older tables said
+/// of each key is in the new one, and they keep what they had.
+#[test]
+fn a_v64_vaults_key_holders_are_carried_by_0065() {
+    let (_dir, db) = open_migrated(&fixture_name(64));
+    let kept = |table| row_count(&db, table);
+    assert_eq!(
+        (kept("stream_key_senders"), kept("key_envelope_recipients")),
+        (1, 1)
+    );
+    // The one recipient in the fixture is the vault's own device, which is left
+    // out.
+    let proofs: i64 = db
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM stream_key_holders h JOIN stream_key_senders s
+               ON s.stream_id = h.stream_id AND s.epoch = h.epoch AND s.key_id = h.key_id
+              AND s.sender_device_id = h.holder_device_id
+             WHERE h.named_by = h.holder_device_id",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!((proofs, kept("stream_key_holders")), (1, 1));
+}
+
+/// Each device an epoch was sealed to becomes a holder of every key held at that
+/// epoch, named by nobody, and this device of none.
+#[test]
+fn an_epochs_recipients_become_holders_of_its_keys_in_0065() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE local_identity (device_id BLOB);
+         CREATE TABLE stream_keys (stream_id BLOB, epoch INTEGER, key_id BLOB);
+         CREATE TABLE stream_key_senders
+             (stream_id BLOB, epoch INTEGER, key_id BLOB, sender_device_id BLOB);
+         CREATE TABLE key_envelope_recipients (stream_id BLOB, epoch INTEGER, recipient BLOB);
+         INSERT INTO local_identity VALUES (x'0a');
+         INSERT INTO stream_keys VALUES (x'01', 1, x'11'), (x'01', 2, x'21'), (x'01', 2, x'22');
+         INSERT INTO stream_key_senders VALUES (x'01', 2, x'21', x'0b');
+         INSERT INTO key_envelope_recipients VALUES
+             (x'01', 2, x'0b'), (x'01', 2, x'0c'), (x'01', 2, x'0a'), (x'01', 3, x'0c');",
+    )
+    .unwrap();
+    conn.execute_batch(include_str!("../../migrations/0065_stream_key_holders.sql"))
+        .unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT epoch || ':' || hex(key_id) || ':' || hex(holder_device_id) || ':'
+                 || hex(named_by) FROM stream_key_holders ORDER BY 1",
+        )
+        .unwrap();
+    let rows: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        ["2:21:0B:", "2:21:0B:0B", "2:21:0C:", "2:22:0B:", "2:22:0C:"]
+    );
+}

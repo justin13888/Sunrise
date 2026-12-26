@@ -81,6 +81,7 @@ mod oplog;
 mod park;
 mod place;
 mod planner;
+mod planted;
 mod preferences;
 mod query;
 mod rebuild;

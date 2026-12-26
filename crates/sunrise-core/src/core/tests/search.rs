@@ -245,7 +245,8 @@ fn age(path: &std::path::Path) {
     let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
     db.conn()
         .execute_batch(
-            "DROP TABLE search_terms;
+            "DROP TABLE stream_key_holders;
+             DROP TABLE search_terms;
              DELETE FROM schema_history WHERE storage_v >= 63;
              ALTER TABLE routines ADD COLUMN streak_counter INTEGER NOT NULL DEFAULT 0;
              ALTER TABLE routines ADD COLUMN last_completed_at_ms INTEGER;

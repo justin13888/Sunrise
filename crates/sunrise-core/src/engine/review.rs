@@ -41,9 +41,8 @@ use sunrise_storage::Db;
 /// the request was rewritten. It is a bound on what the fold will *do*, not on
 /// what a caller may *ask*.
 ///
-/// Deliberately unlike [`MAX_EPOCH_LEAP`](super::sync::MAX_EPOCH_LEAP), which
-/// refuses what it cannot accept and documents the residual that refusal leaves
-/// behind. A rewritten chart window still renders a correct chart of a
+/// Deliberately unlike [`MAX_EPOCH_LEAP`](crate::keychain::MAX_EPOCH_LEAP),
+/// under which an epoch counts or does not and is never moved. A rewritten chart window still renders a correct chart of a
 /// different size, so there is nothing for a caller to recover from; a rewritten
 /// epoch would be a key the caller silently does not hold.
 ///

@@ -20,7 +20,7 @@ impl Node {
     /// knows no `held_by`.
     pub(in crate::engine::tests) fn is_older_build(&self, older: bool) {
         let ordering = std::sync::atomic::Ordering::Relaxed;
-        self.e.keychain.ignores_held_by.store(older, ordering);
+        self.e.keychain.older_build.store(older, ordering);
     }
 
     /// Every `(stream, epoch)` this device holds a key for.

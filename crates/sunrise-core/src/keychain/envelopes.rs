@@ -1,5 +1,7 @@
 //! Sealing and opening: key envelopes, the key bundle, and op envelopes.
 
+use std::collections::hash_map::{Entry, HashMap};
+
 use crate::config::Rng;
 use sunrise_crypto::aead::AEAD_NONCE_LEN;
 use sunrise_crypto::op_envelope::open_envelope;
@@ -8,7 +10,7 @@ use sunrise_crypto::{
     key_envelope_info, verify_envelope, AeadAlgId, ChainLinks, OpEnvelopeError, StreamKey,
 };
 
-use super::{EnvelopeRecipient, Keychain, KeychainError, RngAdapter, WRITABLE_KEY};
+use super::{EnvelopeRecipient, Keychain, KeychainError, RngAdapter, COUNTED_KEY, WRITABLE_KEY};
 use crate::bytes::to16;
 
 impl Keychain {
@@ -78,39 +80,55 @@ impl Keychain {
 
     // ---- the key bundle (ADR-0069) ----
 
-    /// Every Stream key this device may **write** under, with its epoch: what
-    /// the account's key bundle carries.
+    /// Every Stream key that is the account's own, with its epoch: what the
+    /// account's key bundle carries.
     ///
-    /// A key a read-bounded device delivered is left out (the `WRITABLE_KEY` predicate).
-    /// The bundle is read by a device that knows nothing else about the
-    /// account yet, and it credits every key to this device; carrying such a
-    /// key would launder it into one the reader writes under, which is the
-    /// hole issue #280 closed for envelopes.
+    /// A key known only from read-bounded devices is left out (the
+    /// `COUNTED_KEY` predicate). The reader credits every key to this device,
+    /// so carrying one would make it a key the reader writes under (issue
+    /// #280). A key an honest device minted is carried even where a device
+    /// since cut off was given it, because it opens what was written then, but
+    /// only below the counted epoch (`Self::counted_epoch_tx`): the reader
+    /// writes under the highest it is handed. The next bundle has it, once an
+    /// epoch is minted above.
     ///
     /// # Errors
     /// SQLite failure, or [`KeychainError::UnreadableRow`] for an epoch that
     /// does not fit.
-    pub fn writable_stream_keys_tx(
+    pub fn account_stream_keys_tx(
         &self,
         tx: &rusqlite::Transaction<'_>,
     ) -> Result<Vec<sunrise_crypto::BundledKey>, KeychainError> {
-        let rows: Vec<(Vec<u8>, i64, Vec<u8>)> = {
+        let rows: Vec<(Vec<u8>, i64, Vec<u8>, bool)> = {
             let sql = format!(
-                "SELECT k.stream_id, k.epoch, k.key_id FROM stream_keys k WHERE {WRITABLE_KEY}"
+                "SELECT k.stream_id, k.epoch, k.key_id, {WRITABLE_KEY}
+                 FROM stream_keys k WHERE {COUNTED_KEY}"
             );
             let mut stmt = tx.prepare(&sql)?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
+        let mut counted = HashMap::new();
+        for (stream, ..) in &rows {
+            if let Some(stream_id) = to16(stream) {
+                if let Entry::Vacant(at) = counted.entry(stream_id) {
+                    at.insert(self.counted_epoch_tx(tx, &stream_id)?);
+                }
+            }
+        }
         let cache = self.cache.lock();
         let mut out = Vec::with_capacity(rows.len());
-        for (stream, epoch, key_id) in rows {
+        for (stream, epoch, key_id, writable) in rows {
             // A malformed stream id is skipped as `load_cache` skips it: it
             // names no stream, so no reader could use the key.
             let Some(stream_id) = to16(&stream) else {
                 continue;
             };
             let epoch = u32::try_from(epoch).map_err(|_| KeychainError::UnreadableRow("epoch"))?;
+            let top = counted.get(&stream_id).copied().flatten();
+            if Some(epoch) > top || (Some(epoch) == top && !writable) {
+                continue;
+            }
             let held = cache.get(&(stream_id, epoch)).and_then(|keys| {
                 keys.iter()
                     .find(|k| sunrise_crypto::stream_key_id(k).as_slice() == key_id.as_slice())
