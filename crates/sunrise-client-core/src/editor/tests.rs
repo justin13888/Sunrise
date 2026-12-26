@@ -194,7 +194,7 @@ fn facets_are_sent_only_when_they_change_and_zero_is_no_estimate() {
     );
 }
 
-fn block(starts_at: SunriseTime, ends_at: SunriseTime) -> Block {
+pub(super) fn block(starts_at: SunriseTime, ends_at: SunriseTime) -> Block {
     Block {
         id: eref(EntityKind::Block, 1),
         created_at: jiff::Timestamp::UNIX_EPOCH,
@@ -573,6 +573,88 @@ fn an_edit_of_every_event_lengthens_no_other_night() {
             let mut form = block_form(&event, &tz);
             (form.starts_at_ms, form.ends_at_ms) = (ms(from), ms(to));
             // From the event on, the event is the anchor of what continues.
+            for anchor_day in [first, day] {
+                let anchor = block(on(anchor_day, was.0), on(anchor_day, was.1));
+                let patch = series_patch(&event, &anchor, &form, &tz).unwrap();
+                assert_eq!(
+                    patched(&anchor, patch),
+                    (on(anchor_day, want.0), on(anchor_day, want.1)),
+                    "{zone} {was:?} to {from} {to}, anchored {anchor_day}"
+                );
+            }
+        }
+    }
+}
+
+/// On a night the clock goes forward a time in the skipped hour is shown later
+/// than it is stored, and an edit moves the series from the time shown
+/// (#1544): 02:00 shows as 03:00, and picking 03:15 adds a quarter of an hour
+/// to every event.
+#[test]
+fn an_edit_of_every_event_is_measured_from_the_time_shown() {
+    // The event as it is stored, the moments picked, and what every event of
+    // the series then says on the clock.
+    let ny = [
+        (
+            ("01:00", "02:00"),
+            ("2026-03-08T06:00Z", "2026-03-08T07:15Z"),
+            ("01:00", "02:15"),
+        ),
+        // 01:45 is a quarter of an hour before 02:00, not 75 minutes.
+        (
+            ("01:00", "02:00"),
+            ("2026-03-08T06:00Z", "2026-03-08T06:45Z"),
+            ("01:00", "01:45"),
+        ),
+        // Shown as 03:15-03:45. Only the start moves, either way.
+        (
+            ("02:15", "02:45"),
+            ("2026-03-08T07:00Z", "2026-03-08T07:45Z"),
+            ("02:00", "02:45"),
+        ),
+        (
+            ("02:15", "02:45"),
+            ("2026-03-08T07:30Z", "2026-03-08T07:45Z"),
+            ("02:30", "02:45"),
+        ),
+        (
+            ("02:15", "02:45"),
+            ("2026-03-08T06:30Z", "2026-03-08T07:45Z"),
+            ("01:30", "02:45"),
+        ),
+        // The start leaves for 03:00, past where the end's distance puts it:
+        // 15 minutes were picked, and 15 minutes it is.
+        (
+            ("01:00", "02:00"),
+            ("2026-03-08T07:00Z", "2026-03-08T07:15Z"),
+            ("03:00", "03:15"),
+        ),
+    ];
+    let lord_howe = [
+        (
+            ("01:00", "02:00"),
+            ("2026-10-03T14:30Z", "2026-10-03T15:45Z"),
+            ("01:00", "02:15"),
+        ),
+        // Shown as 02:45-02:55.
+        (
+            ("02:15", "02:25"),
+            ("2026-10-03T15:40Z", "2026-10-03T15:55Z"),
+            ("02:10", "02:25"),
+        ),
+    ];
+    for (zone, day, first, cases) in [
+        (NY, "2026-03-08", "2026-02-01", &ny[..]),
+        (LORD_HOWE, "2026-10-04", "2026-09-06", &lord_howe[..]),
+    ] {
+        let tz = reader_zone(zone).unwrap();
+        for (&(was, (from, to), want), kind) in
+            cases.iter().flat_map(|c| wall_kinds().map(|k| (c, k)))
+        {
+            let on = |day: &str, time: &str| kind(&format!("{day}T{time}"), zone);
+            let event = block(on(day, was.0), on(day, was.1));
+            let mut form = block_form(&event, &tz);
+            (form.starts_at_ms, form.ends_at_ms) = (ms(from), ms(to));
             for anchor_day in [first, day] {
                 let anchor = block(on(anchor_day, was.0), on(anchor_day, was.1));
                 let patch = series_patch(&event, &anchor, &form, &tz).unwrap();

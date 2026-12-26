@@ -16,13 +16,15 @@ use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::Span;
 use sunrise_core::{Command, Core, CoreError, Query, QueryResult};
-use sunrise_domain::planner::shift_with;
+use sunrise_domain::planner::EndPick;
 use sunrise_domain::{Block, BlockDraft, BlockPatch, SunriseTime, ValidationError, Weekday};
 use sunrise_id::EntityRef;
 use thiserror::Error;
 
-use crate::civil::{instant, same_kind_at, seed_ms, stored_end, value_at, CivilError, TimeKind};
-use crate::editor::{block_form, block_patch, keeps_kind_on_grid, series_patch, EditorError};
+use crate::civil::{instant, same_kind_at, stored_end, value_at, CivilError, TimeKind};
+use crate::editor::{
+    block_form, block_patch, keeps_kind_on_grid, series_edit, series_patch, EditorError,
+};
 
 pub mod chip;
 mod clock;
@@ -172,7 +174,11 @@ pub fn new_block_draft(
 }
 
 /// The patch a drag that moved or resized `block` to `[start_ms, end_ms)`
-/// makes.
+/// makes, or with no `end_ms`, one that moved it whole and kept its length.
+///
+/// A length kept is the time the block lasts. A repeating block keeps the one
+/// its clock times say, which every other event has: 01:00 to 02:00 lasts two
+/// hours on a night the hour repeats, and the series does not.
 ///
 /// Only a bound that moved is sent, and it keeps its kind: a floating block
 /// dragged an hour later stays floating, and a zoned one stays in its own
@@ -189,37 +195,23 @@ pub fn new_block_draft(
 pub fn moved_block_patch(
     block: &Block,
     start_ms: i64,
-    end_ms: i64,
+    end_ms: Option<i64>,
     reader: &TimeZone,
 ) -> Result<BlockPatch, EditorError> {
     let mut form = block_form(block, reader);
+    let lasts = form.ends_at_ms - form.starts_at_ms;
     form.starts_at_ms = start_ms;
-    form.ends_at_ms = end_ms;
+    // A night that skips an hour can show an event with no length, which is
+    // moved like any other.
+    form.ends_at_ms = end_ms.unwrap_or(start_ms.saturating_add(lasts.max(1)));
     if block.rrule.is_some() {
-        return series_patch(block, block, &form, reader);
+        return if end_ms.is_some() {
+            series_patch(block, block, &form, reader)
+        } else {
+            series_edit(block, block, &form, EndPick::KeepsLength, reader)
+        };
     }
     block_patch(block, &form, reader)
-}
-
-/// Where `block` ends when it moves to `start_ms` and keeps its length, epoch
-/// milliseconds.
-///
-/// A block keeps its elapsed length. A repeating one keeps the length its
-/// clock times say, which every other event has: 01:00 to 02:00 lasts two
-/// hours on a night the hour repeats, and the series does not.
-///
-/// # Errors
-/// [`CivilError`] when the start cannot be written or the end is no moment.
-pub fn kept_end_ms(block: &Block, start_ms: i64, reader: &TimeZone) -> Result<i64, CivilError> {
-    let elapsed = seed_ms(&block.ends_at, reader) - seed_ms(&block.starts_at, reader);
-    if block.rrule.is_none() {
-        return Ok(start_ms.saturating_add(elapsed));
-    }
-    let start = moved_start(Some(&block.starts_at), start_ms, reader)?;
-    Ok(shift_with(&block.ends_at, &block.starts_at, &start, reader)
-        .map_or(start_ms.saturating_add(elapsed), |end| {
-            seed_ms(&end, reader)
-        }))
 }
 
 /// A range on the grid, epoch milliseconds, half-open.

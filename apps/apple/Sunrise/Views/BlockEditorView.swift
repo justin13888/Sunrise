@@ -333,8 +333,9 @@ private struct AdjustableBlock: View {
             DatePicker(L10n.BlockEditor.starts, selection: $startsAt)
             DatePicker(L10n.BlockEditor.ends, selection: $endsAt)
             Button(L10n.BlockEditor.apply) {
-                let from = Int64(startsAt.timeIntervalSince1970 * 1000)
-                let to = Int64(endsAt.timeIntervalSince1970 * 1000)
+                // Rounded, so that a time left alone reads as it was shown.
+                let from = Int64((startsAt.timeIntervalSince1970 * 1000).rounded())
+                let to = Int64((endsAt.timeIntervalSince1970 * 1000).rounded())
                 guard row.recurs else {
                     Task { await model.moveBlock(row, toStartMs: from, toEndMs: to) }
                     return

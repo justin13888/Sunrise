@@ -243,13 +243,32 @@ and every way a block gets an end follows it:
   [#1544](https://github.com/justin13888/Sunrise/issues/1544)). A client sends
   what was picked and never writes a `SunriseTime` from an instant itself.
 
-**An edit of more than one event of a repeating block** does not follow it: the
-hour repeats on the edited event's night and on no other, and the longer end
-would lengthen the rest. Each bound the edit moves moves the series' by the same
-distance on the clock, and where the new end is in a second pass, which no clock
-time can say, the series changes length by as much as the event did
-(`crates/sunrise-client-core/src/editor.rs#series_patch`). So 09:00–09:45 moved
-to 01:30 EDT–01:15 EST makes every event 01:30–02:15.
+**An edit of more than one event of a repeating block has one rule**
+([#1544](https://github.com/justin13888/Sunrise/issues/1544)): a bound moves by
+the distance on the clock between what was shown and what was picked, and a
+length that is kept is kept as clock times, never worked out from an instant. The
+block editor, the Adjust times sheet, `sunrise block move`, and the planner's
+drag and resize all follow it, for *this and following events* and *all events*
+alike. It is one pair of functions in
+`crates/sunrise-domain/src/planner/series_edit.rs`: `edited_event` gives the
+edited event its clock times, and `carried` moves the series' anchor as far.
+
+The two nights a clock changes differ from the others in what they can show:
+
+- **A time the night skips** is shown later than it is stored. A 01:00–02:00
+  event in New York shows its end as 03:00 on 2026-03-08; picking 03:15 is a
+  quarter of an hour, and every event becomes 01:00–02:15. A pick from before the
+  skipped hour is taken as it is: 01:45 is a quarter of an hour before 02:00. A
+  time moved later, out of the skipped hour, is the one that does not show what
+  was picked: 02:15, shown as 03:15 and moved to 04:15, moves every event to
+  03:15, that night's too, because the series has one clock time.
+- **An end picked in the second pass of a repeated hour** has no clock time, and
+  the longer end above would lengthen every other night. The series changes
+  length by as much as the edited event did: 09:00–09:45 moved to
+  01:30 EDT–01:15 EST makes every event 01:30–02:15. An end that the distance
+  alone would put at or before the start is worked out the same way.
+- **A kept length** in the skipped hour stays there: 09:00–10:00 moved to 01:30
+  is 01:30–02:30 on every night, and shows as 01:30–03:30 on that one.
 
 **Keys never depend on the rule.** An occurrence key, a skip key, a streak key
 and a day-schedule lookup are all **civil**, the intended wall-clock value, and

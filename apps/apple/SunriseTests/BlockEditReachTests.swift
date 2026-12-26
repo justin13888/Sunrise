@@ -200,6 +200,34 @@ struct BlockEditReachTests {
         }
     }
 
+    /// On the night New York's clocks go forward, 2:00 is shown as 3:00, and an
+    /// end picked at 3:15 is a quarter of an hour later on every other night.
+    @Test
+    func aSkippedHourIsMeasuredFromTheTimeShown() throws {
+        let tz = "America/New_York"
+        let row = BlockGridRow(
+            block: item(starts: "2026-03-08T01:00:00", ends: "2026-03-08T02:00:00"),
+            title: "Review",
+            taskTitles: [],
+            occurrenceKey: "2026-03-08T01:00"
+        )
+        let anchor = item(starts: "2026-03-01T01:00:00", ends: "2026-03-01T02:00:00")
+        var form = try blockEditorForm(block: row.block, tz: tz)
+        form.endsAtMs = timeValueMs(value: floating("2026-03-08T03:15:00"), tz: tz)
+        let ends: [(BlockEditReach, String)] = [
+            (.thisEvent, "2026-03-08T03:15:00"),
+            (.thisAndFollowing, "2026-03-08T02:15:00"),
+            (.allEvents, "2026-03-01T02:15:00")
+        ]
+        for (reach, end) in ends {
+            let sent = try #require(sentEdit(try CalendarModel.updateCommand(
+                row: row, form: form, reach: reach, anchor: anchor, timeZone: tz
+            )))
+            #expect(sent.edit.startsAt == nil, "\(reach)")
+            #expect(sent.edit.endsAt == floating(end), "\(reach)")
+        }
+    }
+
     @Test
     func eachAnswerDeletesAsFarAsItSays() throws {
         let cases: [(BlockEditReach, EditScopeIn)] = [

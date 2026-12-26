@@ -283,7 +283,7 @@ fn a_dragged_block_keeps_its_kind_and_sends_only_what_moved() {
         SunriseTime::floating(date(2026, 3, 4).at(10, 0, 0, 0)),
     );
     let nine = DAY_START + 14 * HOUR;
-    let patch = moved_block_patch(&floating, nine, nine + 2 * HOUR, &tz).unwrap();
+    let patch = moved_block_patch(&floating, nine, Some(nine + 2 * HOUR), &tz).unwrap();
     assert!(patch.starts_at.is_none());
     assert_eq!(
         patch.ends_at,
@@ -291,12 +291,12 @@ fn a_dragged_block_keeps_its_kind_and_sends_only_what_moved() {
     );
     assert!(patch.title.is_none() && patch.title_track_task.is_none());
 
-    let moved = moved_block_patch(&floating, nine + HOUR, nine + 2 * HOUR, &tz).unwrap();
+    let moved = moved_block_patch(&floating, nine + HOUR, Some(nine + 2 * HOUR), &tz).unwrap();
     assert_eq!(
         moved.starts_at,
         Some(SunriseTime::floating(date(2026, 3, 4).at(10, 0, 0, 0)))
     );
-    assert!(moved_block_patch(&floating, nine, nine, &tz).is_err());
+    assert!(moved_block_patch(&floating, nine, Some(nine), &tz).is_err());
 }
 
 #[test]
@@ -429,12 +429,11 @@ fn a_block_moved_without_an_end_lengthens_no_series() {
     let on = |h| SunriseTime::floating(date(2026, 11, 1).at(h, 0, 0, 0));
     let nine = on(9).to_instant(&tz).unwrap().as_millisecond();
     let mut b = block_between(1, on(1), on(2));
-    assert_eq!(kept_end_ms(&b, nine, &tz).unwrap(), nine + 2 * HOUR);
+    let patch = moved_block_patch(&b, nine, None, &tz).unwrap();
+    assert_eq!(patch.ends_at, Some(on(11)));
 
     b.rrule = Some(sunrise_domain::RRule::parse("FREQ=WEEKLY").unwrap());
-    let end = kept_end_ms(&b, nine, &tz).unwrap();
-    assert_eq!(end, nine + HOUR);
-    let patch = moved_block_patch(&b, nine, end, &tz).unwrap();
+    let patch = moved_block_patch(&b, nine, None, &tz).unwrap();
     assert_eq!(
         (patch.starts_at, patch.ends_at),
         (Some(on(9)), Some(on(10)))
@@ -445,6 +444,42 @@ fn a_block_moved_without_an_end_lengthens_no_series() {
     b.starts_at = on(9);
     b.ends_at = quarter(9, 45);
     let half_past = quarter(1, 30).to_instant(&tz).unwrap().as_millisecond();
-    let patch = moved_block_patch(&b, half_past, half_past + 45 * MINUTE, &tz).unwrap();
+    let patch = moved_block_patch(&b, half_past, Some(half_past + 45 * MINUTE), &tz).unwrap();
     assert_eq!(patch.ends_at, Some(quarter(2, 15)));
+}
+
+/// A repeating block moved with no end named keeps its length as clock times,
+/// also where the kept end is in the hour the night skips: 09:00 to 10:00
+/// moved to 01:30 ends at 02:30, which that night shows as 03:30, and no event
+/// becomes two hours long (#1544).
+#[test]
+fn a_kept_end_in_a_skipped_hour_lengthens_no_series() {
+    for (zone, day, until, to, want) in [
+        (
+            "America/New_York",
+            date(2026, 3, 8),
+            (10, 0),
+            (1, 30),
+            (2, 30),
+        ),
+        (
+            "Australia/Lord_Howe",
+            date(2026, 10, 4),
+            (9, 30),
+            (1, 45),
+            (2, 15),
+        ),
+    ] {
+        let tz = reader_zone(zone).unwrap();
+        let on = |(h, m)| SunriseTime::zoned(day.at(h, m, 0, 0), zone);
+        let mut b = block_between(1, on((9, 0)), on(until));
+        b.rrule = Some(sunrise_domain::RRule::parse("FREQ=WEEKLY").unwrap());
+        let start = on(to).to_instant(&tz).unwrap().as_millisecond();
+        let patch = moved_block_patch(&b, start, None, &tz).unwrap();
+        assert_eq!(
+            (patch.starts_at, patch.ends_at),
+            (Some(on(to)), Some(on(want))),
+            "{zone}"
+        );
+    }
 }

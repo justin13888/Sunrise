@@ -1568,6 +1568,33 @@ mod clock_changes {
         }
     }
 
+    /// The hour skipped on a spring night is shown an hour on, and dragging an
+    /// edge there moves every event by the distance from the time shown: from
+    /// 02:00, shown as 03:00, to 03:15 is a quarter of an hour (#1544).
+    #[test]
+    fn a_resize_of_a_series_on_a_spring_night_is_measured_from_the_time_shown() {
+        const NY_SPRING: Date = date(2026, 3, 8);
+        for scope in [OccurrenceScope::All, OccurrenceScope::ThisAndFollowing] {
+            let e = engine_in(NY);
+            let mut db = db();
+            let (id, first) = daily(&e, &mut db, NY_SPRING, ((1, 0), (2, 0)));
+            let intent = PlanIntent::ResizeBlock {
+                block: id,
+                occurrence: Some(occurrence(NY_SPRING, (1, 0), scope)),
+                edge: Edge::End,
+                to: SunriseTime::instant("2026-03-08T07:15:00Z".parse().unwrap()),
+            };
+            commit(&e, &mut db, &intent);
+            if scope == OccurrenceScope::All {
+                assert_eq!(slot(&db, id), (on(first, (1, 0)), on(first, (2, 15))));
+            } else {
+                let next = sunrise_domain::split_block_id(&id, &format!("{NY_SPRING}T01:00"));
+                let want = (on(NY_SPRING, (1, 0)), on(NY_SPRING, (2, 15)));
+                assert_eq!(slot(&db, next), want);
+            }
+        }
+    }
+
     /// Midnight in Mexico City on 2026-11-01 is the instant New York's clock
     /// goes back. A New York block rippled in the last hour of that reader's
     /// day keeps its length once committed: it is not put to end at midnight,
@@ -1602,14 +1629,17 @@ mod clock_changes {
     }
 
     /// A block's end dragged to an instant in the second pass is stored to
-    /// where the repeated hour finishes, for a block with no rule, for one
-    /// event of a series and for every event.
+    /// where the repeated hour finishes, for a block with no rule and for one
+    /// event of a series. Every other night has that hour once, so a drag of
+    /// every event makes them longer by as much as this one became (#1544).
     #[test]
     fn an_end_dragged_into_the_second_pass_is_never_stored_short() {
-        for (zone, d, to) in [
-            (NY, NY_FALL, "2026-11-01T06:00:00Z"),
-            (NY, NY_FALL, "2026-11-01T06:45:00Z"),
-            (LORD_HOWE, LH_FALL, "2026-04-04T15:15:00Z"),
+        // From 01:45 in the first pass: 15 minutes on, an hour, and half an
+        // hour.
+        for (zone, d, to, every) in [
+            (NY, NY_FALL, "2026-11-01T06:00:00Z", (2, 0)),
+            (NY, NY_FALL, "2026-11-01T06:45:00Z", (2, 45)),
+            (LORD_HOWE, LH_FALL, "2026-04-04T15:15:00Z", (2, 15)),
         ] {
             let e = engine_in(zone);
             let to = SunriseTime::instant(to.parse().unwrap());
@@ -1629,13 +1659,14 @@ mod clock_changes {
                 let (id, first) = daily(&e, &mut db, d, bounds);
                 let key = occurrence(d, (0, 30), scope);
                 let diff = commit(&e, &mut db, &resize(id, Some(key.clone())));
+                let all = scope == OccurrenceScope::All;
                 let after = PlanPosition::Slot {
                     start: on(d, (0, 30)),
-                    end: on(d, (2, 0)),
+                    end: on(d, if all { every } else { (2, 0) }),
                 };
                 assert_eq!(diff.moves[0].after, after, "{zone} {scope:?}");
-                if scope == OccurrenceScope::All {
-                    assert_eq!(slot(&db, id), (on(first, (0, 30)), on(first, (2, 0))));
+                if all {
+                    assert_eq!(slot(&db, id), (on(first, (0, 30)), on(first, every)));
                 } else {
                     let x = &read_block_row(&db, id).exceptions[&key.key];
                     assert_eq!(x.ends_at, Some(on(d, (2, 0))));

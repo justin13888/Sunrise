@@ -529,14 +529,15 @@ else that moves ever has one.
   (its `starts_at` and `ends_at`, over whatever else it overrides), as an
   edit of one occurrence does, and leaves the series alone.
 - **All events.** The other occurrences of the series in the window move with
-  the dragged one, so none is in its way. The commit moves the anchor's start
-  and end by the wall-clock distance the dragged event's start moved, read on
-  the anchor's clock and written in its own kind
-  (`crates/sunrise-domain/src/planner/civil.rs#shift_with`), and a drag of one
-  edge moves that edge alone. So a drag on a night the clock changes moves
-  every other night by what the grid showed, no series grows by one night's
-  repeated hour, and the preview ends the dragged event where the moved series
-  will. An event an exception already
+  the dragged one, so none is in its way. The drag follows the one rule for an
+  edit of a series ([`time.md`](../10-cross-cutting/time.md) §3,
+  `crates/sunrise-domain/src/planner/series_edit.rs`): the preview puts the
+  dragged event where the moved series will, and the commit moves each of the
+  anchor's bounds as far on the clock, in its own kind. So a drag on a night the
+  clock changes moves every other night by what the grid showed, and no series
+  grows by one night's repeated hour. A drag of one edge moves that edge alone,
+  except where no clock time says what was picked, and the length changes by as
+  much as the drag changed the event's. An event an exception already
   moved on its own would stay where its exception puts it, so a drag of every
   event from it is flagged as a Blocking `Invalid` violation.
 

@@ -21,6 +21,7 @@ mod civil;
 mod encode;
 mod rules;
 mod search;
+mod series_edit;
 mod world;
 
 #[cfg(test)]
@@ -34,9 +35,10 @@ use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_id::{EntityKind, EntityRef};
 
-pub use civil::{shift_with, stored_end};
+pub use civil::stored_end;
 pub use encode::plan_base;
 pub use rules::{PlanRule, PlanSeverity};
+pub use series_edit::{carried, edited_event, EndPick, SeriesPick};
 use world::{Class, Pos, World};
 
 /// How many placements one solve evaluates before it keeps the best it has
@@ -168,16 +170,6 @@ impl PlanIntent {
             Self::MoveBlock { occurrence, .. } | Self::ResizeBlock { occurrence, .. } => {
                 occurrence.as_ref()
             }
-            _ => None,
-        }
-    }
-
-    /// The edge a block gesture drags, or `None` for one that moves the whole
-    /// item.
-    #[must_use]
-    pub const fn edge(&self) -> Option<Edge> {
-        match self {
-            Self::ResizeBlock { edge, .. } => Some(*edge),
             _ => None,
         }
     }
@@ -531,24 +523,35 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
         } => {
             let i = world.subject_index(*block)?;
             let s = resolve(to_start, &inputs.zone)?;
-            let (end, e) = world.moved_end(i, to_start, s, occurrence.as_ref());
+            let pick = SeriesPick {
+                start: Some(to_ts(s)),
+                end: EndPick::KeepsLength,
+            };
+            let ((start, s), (end, e)) = world
+                .edited_with_series(i, occurrence.as_ref(), pick)
+                .unwrap_or_else(|| ((to_start.clone(), s), world.moved_end(i, to_start, s)));
             if e <= s {
                 invalid_subject = Some(i);
             }
             after[i] = Pos::Slot(s, e.max(s));
-            out_after.insert(
-                i,
-                PlanPosition::Slot {
-                    start: to_start.clone(),
-                    end,
-                },
-            );
+            out_after.insert(i, PlanPosition::Slot { start, end });
         }
         PlanIntent::ResizeBlock {
-            block, edge, to, ..
+            block,
+            occurrence,
+            edge,
+            to,
         } => {
             let i = world.subject_index(*block)?;
             let at = resolve(to, &inputs.zone)?;
+            let pick = SeriesPick {
+                start: (*edge == Edge::Start).then(|| to_ts(at)),
+                end: match edge {
+                    Edge::Start => EndPick::Stays,
+                    Edge::End => EndPick::At(to_ts(at)),
+                },
+            };
+            let with_series = world.edited_with_series(i, occurrence.as_ref(), pick);
             let kind = world.edge_kind(i, *edge);
             let instant = |t: &SunriseTime| matches!(t, SunriseTime::Instant { .. });
             let (to, at) = if instant(to) && !instant(kind) {
@@ -559,15 +562,17 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
             let Pos::Slot(s, e) = world.items[i].before else {
                 return Err(PlanIntentError::Unresolvable);
             };
-            let (start, end) = match edge {
-                Edge::Start => (at, e),
-                Edge::End => (s, at),
-            };
             let item = &world.items[i];
-            let (start_t, end_t) = match edge {
-                Edge::Start => (to.clone(), item.end_kind.clone().unwrap_or(to.clone())),
-                Edge::End => (item.start_kind.clone().unwrap_or(to.clone()), to.clone()),
-            };
+            let ((start_t, start), (end_t, end)) = with_series.unwrap_or_else(|| match edge {
+                Edge::Start => {
+                    let stays = item.end_kind.clone().unwrap_or(to.clone());
+                    ((to, at), (stays, e))
+                }
+                Edge::End => {
+                    let stays = item.start_kind.clone().unwrap_or(to.clone());
+                    ((stays, s), (to, at))
+                }
+            });
             out_after.insert(
                 i,
                 PlanPosition::Slot {

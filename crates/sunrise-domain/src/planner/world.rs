@@ -1,8 +1,9 @@
 //! The world one solve works in: every item the gesture can touch, its
 //! class and position, and the report a solve's final positions make.
 
-use super::civil::{end_at, retime, second_passes, shift_with};
+use super::civil::{end_at, retime, second_passes};
 use super::encode::{diff_id, plan_base};
+use super::series_edit::{edited_event, SeriesPick};
 use super::{
     intent_items, rules, to_ts, Edge, MoveRole, OccurrenceScope, PlanDay, PlanDiff, PlanDiffId,
     PlanInputs, PlanIntent, PlanIntentError, PlanMove, PlanOccurrence, PlanPosition, PlanRule,
@@ -353,30 +354,33 @@ impl<'a> World<'a> {
         !within(starts, s) && !within(ends, e)
     }
 
-    /// The end of block `i` moved to `to_start`, which resolves to `s`, and
-    /// the instant that end reads back as.
-    ///
-    /// A block keeps its length on the timeline ([`end_at`]). An event whose
-    /// drag moves its series ends where the moved series puts it, as far from
-    /// its start on the wall clock as every other event.
-    pub(super) fn moved_end(
-        &self,
-        i: usize,
-        to_start: &SunriseTime,
-        s: i64,
-        occurrence: Option<&PlanOccurrence>,
-    ) -> (SunriseTime, i64) {
-        let zone = &self.inputs.zone;
+    /// The end of block `i` moved on its own to `to_start`, which resolves to
+    /// `s`, and the instant that end reads back as: it keeps its length on the
+    /// timeline ([`end_at`]).
+    pub(super) fn moved_end(&self, i: usize, to_start: &SunriseTime, s: i64) -> (SunriseTime, i64) {
         let item = &self.items[i];
         let kind = item.end_kind.as_ref().unwrap_or(to_start);
-        occurrence
-            .filter(|o| o.scope != OccurrenceScope::This)
-            .and_then(|_| {
-                let end = shift_with(kind, item.start_kind.as_ref()?, to_start, zone)?;
-                let e = end.resolve_in(zone)?.as_second();
-                Some((end, e))
-            })
-            .unwrap_or_else(|| end_at(kind, s + item.dur, zone))
+        end_at(kind, s + item.dur, &self.inputs.zone)
+    }
+
+    /// The bounds of the dragged event `i` once `pick` moves its series, each
+    /// with the instant it reads back as: where the moved series puts the
+    /// event ([`edited_event`]). `None` for a drag that moves one block or
+    /// event alone, and for a range that ends before it starts.
+    pub(super) fn edited_with_series(
+        &self,
+        i: usize,
+        occurrence: Option<&PlanOccurrence>,
+        pick: SeriesPick,
+    ) -> Option<((SunriseTime, i64), (SunriseTime, i64))> {
+        occurrence.filter(|o| o.scope != OccurrenceScope::This)?;
+        let zone = &self.inputs.zone;
+        let item = &self.items[i];
+        let (start, end) = (item.start_kind.as_ref()?, item.end_kind.as_ref()?);
+        let (start, end) = edited_event((start, end), pick, start, zone)?;
+        let at = |t: &SunriseTime| t.resolve_in(zone).map(Timestamp::as_second);
+        let (s, e) = (at(&start)?, at(&end)?);
+        Some(((start, s), (end, e)))
     }
 
     /// A slot `[s, e)` for item `i` that [`Self::reads_back`], written in the

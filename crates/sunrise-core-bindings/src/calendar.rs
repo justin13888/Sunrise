@@ -240,7 +240,7 @@ pub fn moved_block_edit(
     end_ms: i64,
     tz: String,
 ) -> Result<BlockEdit, BindingError> {
-    calendar::moved_block_patch(&block.to_domain(), start_ms, end_ms, &zone(&tz)?)
+    calendar::moved_block_patch(&block.to_domain(), start_ms, Some(end_ms), &zone(&tz)?)
         .map(block_edit)
         .map_err(editor_error)
 }

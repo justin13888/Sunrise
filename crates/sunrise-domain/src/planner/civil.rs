@@ -18,7 +18,7 @@ const LONGEST_REPEAT_S: i64 = 2 * 86_400;
 /// The zone `t`'s wall clock is read in by a reader in `zone`, or `None` for
 /// a kind with no wall clock. A zone this build does not know reads in the
 /// reader's, as [`SunriseTime::resolve_in`] reads it.
-fn clock_of(t: &SunriseTime, zone: &TimeZone) -> Option<TimeZone> {
+pub(super) fn clock_of(t: &SunriseTime, zone: &TimeZone) -> Option<TimeZone> {
     match t {
         SunriseTime::Zoned { tz, .. } => Some(TimeZone::get(tz).unwrap_or_else(|_| zone.clone())),
         SunriseTime::Floating { .. } => Some(zone.clone()),
@@ -41,7 +41,7 @@ pub(super) fn retime(template: &SunriseTime, at: i64, zone: &TimeZone) -> Sunris
 }
 
 /// `civil` in the kind, and the zone, `template` has.
-fn with_civil(template: &SunriseTime, civil: DateTime) -> SunriseTime {
+pub(super) fn with_civil(template: &SunriseTime, civil: DateTime) -> SunriseTime {
     match template {
         SunriseTime::Zoned { tz, .. } => SunriseTime::zoned(civil, tz.clone()),
         _ => SunriseTime::floating(civil),
@@ -127,29 +127,4 @@ pub(super) fn edge_at(
     let start = retime(template, to, zone);
     let at = start.resolve_in(zone).map_or(to, Timestamp::as_second);
     (start, at)
-}
-
-/// `t`, a wall-clock time, moved by the wall-clock distance from `from` to
-/// `to`, both read on `t`'s own clock: how a drag of one event of a series
-/// moves every event it reaches (`docs/08-features/planner.md` §Recurring
-/// blocks). `None` for a kind with no wall clock, or off the calendar.
-#[must_use]
-pub fn shift_with(
-    t: &SunriseTime,
-    from: &SunriseTime,
-    to: &SunriseTime,
-    zone: &TimeZone,
-) -> Option<SunriseTime> {
-    let clock = clock_of(t, zone)?;
-    let read = |v: &SunriseTime| match (v, t) {
-        (SunriseTime::Floating { civil }, SunriseTime::Floating { .. }) => Some(*civil),
-        (SunriseTime::Zoned { civil, tz }, SunriseTime::Zoned { tz: own, .. }) if tz == own => {
-            Some(*civil)
-        }
-        _ => v
-            .resolve_in(zone)
-            .map(|at: Timestamp| at.to_zoned(clock.clone()).datetime()),
-    };
-    let moved = read(to)?.duration_since(read(from)?);
-    Some(with_civil(t, read(t)?.checked_add(moved).ok()?))
 }

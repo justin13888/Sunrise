@@ -20,7 +20,7 @@ use jiff::civil::Date;
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::planner::{
-    plan_base, shift_with, solve, Edge, OccurrenceScope, PlanBlock, PlanBlocker, PlanDay, PlanDiff,
+    carried, plan_base, solve, OccurrenceScope, PlanBlock, PlanBlocker, PlanDay, PlanDiff,
     PlanInputs, PlanIntent, PlanOccurrence, PlanPosition, PlanTask, SlotTarget, DEFAULT_SNAP_S,
     DEFAULT_TASK_DURATION_S, SEARCH_BUDGET,
 };
@@ -285,7 +285,6 @@ impl Engine {
                 db.conn(),
                 block,
                 occurrence,
-                diff.intent.edge(),
                 &m.before,
                 start.clone(),
                 end.clone(),
@@ -436,7 +435,6 @@ impl Engine {
                         db.conn(),
                         block.clone(),
                         occurrence,
-                        diff.intent.edge(),
                         before,
                         start,
                         end,
@@ -1481,9 +1479,8 @@ fn occurrence_at(
 /// - one occurrence, [`OccurrenceScope::This`]: that occurrence's exception,
 ///   as an edit of one occurrence writes it;
 /// - every occurrence, [`OccurrenceScope::All`]: the series' anchor, moved on
-///   the wall clock by as much as the occurrence moved ([`shift_with`]), both
-///   its bounds by as much as the start, or for a drag of `edge`, that edge
-///   alone.
+///   the wall clock, each bound by as much as the occurrence's stored clock
+///   time moved ([`carried`]).
 ///
 /// A move of the anchor carries the block's bindings and exceptions with it
 /// ([`move_anchor`]).
@@ -1497,7 +1494,6 @@ fn occurrence_at(
 fn place_block(
     block: &mut Block,
     occurrence: Option<&PlanOccurrence>,
-    edge: Option<Edge>,
     before: &PlanPosition,
     start: SunriseTime,
     end: SunriseTime,
@@ -1553,18 +1549,12 @@ fn place_block(
             else {
                 return Err(PlanError::Invalid(format!("{id} is a block off the grid")));
             };
-            let shift = |t: &SunriseTime, from: &SunriseTime, to: &SunriseTime| {
-                shift_with(t, from, to, tz)
+            let shift = |t: &SunriseTime, was: &SunriseTime, now: &SunriseTime| {
+                carried(t, was, now, tz)
                     .ok_or_else(|| PlanError::Invalid(format!("block {id} has no such time")))
             };
-            if edge != Some(Edge::End) {
-                block.starts_at = shift(&block.starts_at, was_start, &start)?;
-            }
-            match edge {
-                Some(Edge::Start) => {}
-                Some(Edge::End) => block.ends_at = shift(&block.ends_at, was_end, &end)?,
-                None => block.ends_at = shift(&block.ends_at, was_start, &start)?,
-            }
+            block.starts_at = shift(&block.starts_at, was_start, &start)?;
+            block.ends_at = shift(&block.ends_at, was_end, &end)?;
         }
     }
     // A recurring block's bindings and exceptions move with the occurrences
