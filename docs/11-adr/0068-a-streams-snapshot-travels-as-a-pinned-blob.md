@@ -59,7 +59,11 @@ pinned blob, even under a tombstone. An account's pins go with the account.
 The relay cannot order two records it cannot open, so the latest is the last
 one pinned. Only the compactor publishes, and a replica publishes only a record
 it wrote, only while it is the compactor (`Engine::is_stream_compactor`), so two
-publishers race only while the election changes hands. A reader that applies
+publishers race only while the election changes hands. The publisher can order
+them: it reads a pin that states more than its own record before it replaces it,
+and names the pin it read in `?replaces=`, which the relay holds it to
+(`409 SNAPSHOT_SUPERSEDED`; #1530,
+[compaction.md §Transport](../04-storage/compaction.md#transport)). A reader that applies
 the older of two records corrupts nothing, since applying one is a join; at
 worst its frontier is below what the relay evicted, and the gap stands (§3).
 

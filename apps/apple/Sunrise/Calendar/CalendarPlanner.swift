@@ -70,7 +70,9 @@ final class CalendarPlanner {
     /// The intent for dragging `row` in `mode` so that the held edge lands
     /// at `toMs`: its start for a move, its end for a resize. The time keeps
     /// the kind the block already has: dragging a floating block an hour
-    /// later must not quietly pin it to a zone.
+    /// later must not quietly pin it to a zone. A resize sends the instant
+    /// and the core writes it in that kind, because on a night the clocks go
+    /// back a clock time does not say which of two instants it is.
     ///
     /// One event of a repeating block names its occurrence and how far the
     /// drag reaches, `scope` (`planner.md` §Recurring blocks): the times on
@@ -84,7 +86,7 @@ final class CalendarPlanner {
         scope: OccurrenceScope = .this
     ) -> PlanIntentItem {
         let start = CalendarModel.sameKind(as: row.block.startsAt, ms: toMs, timeZone: timeZone)
-        let end = CalendarModel.sameKind(as: row.block.endsAt, ms: toMs, timeZone: timeZone)
+        let end = TimeValue.instant(at: toMs)
         switch (mode, row.occurrenceKey) {
         case (.move, nil):
             return .moveBlock(block: row.block.id, toStart: start)

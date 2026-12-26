@@ -921,9 +921,10 @@ async fn session(
         core,
         shared,
         transport.as_mut(),
-        &subscribed,
-        &caught_up,
-        &mut recovery.key_bundle_tried,
+        &mut subscribed,
+        &mut caught_up,
+        &mut recovery,
+        &mut pending_sends,
     )
     .await;
 
@@ -1043,14 +1044,24 @@ async fn session(
                     core.sync_publish_due_digests();
                     // The compactor's daily record rides the same tick as the
                     // compaction that wrote it (ADR-0068).
-                    crate::snapshot_sync::publish(core, transport.as_mut()).await;
+                    let meta = meta_read(shared, &caught_up, &recovery);
+                    if crate::snapshot_sync::publish(
+                        core,
+                        transport.as_mut(),
+                        &mut recovery.withheld,
+                        meta,
+                    )
+                    .await
+                    {
+                        replay_again(shared, &mut caught_up, &mut recovery);
+                    }
                     // And the account's key bundle, when this device holds
                     // keys the pinned one lacks (ADR-0069).
                     crate::key_bundle_sync::publish(core, transport.as_mut()).await;
                     // And the account's identity chain, when this device folds
                     // further than the relay's record (ADR-0070).
                     crate::identity_chain_sync::publish(core, transport.as_mut()).await;
-                    match encode_subscribe_all(core) {
+                    match encode_subscribe_all(core, &mut subscribed) {
                         Ok(frame) => pending_sends.push(Outgoing::Frame(frame)),
                         Err(()) => return SessionEnd::Disconnected,
                     }
@@ -1081,6 +1092,7 @@ async fn session(
                     &mut pending_sends,
                     &mut deadlines,
                     &mut gaps,
+                    &mut recovery,
                     &mut regrant,
                 )
                 .await
@@ -1101,8 +1113,8 @@ async fn session(
                 // A gap the relay named a stream for is caught up from that
                 // stream's snapshot record before the next frame is read, so
                 // the replay behind the gap lands on the floors it raised.
-                if !gaps.is_empty() {
-                    recover_gaps(
+                if !gaps.is_empty()
+                    && recover_gaps(
                         core,
                         shared,
                         transport.as_mut(),
@@ -1111,7 +1123,12 @@ async fn session(
                         &mut pending_sends,
                         &mut subscribed,
                     )
-                    .await;
+                    .await
+                {
+                    // What was caught up before the records applied says
+                    // nothing about the replay they ask for: `Live` waits for
+                    // that one.
+                    caught_up.clear();
                 }
                 // A frame that told this vault of an op it does not hold is
                 // loss evidence that names the loss: re-subscribe now rather
@@ -1133,9 +1150,10 @@ async fn session(
                     core,
                     shared,
                     transport.as_mut(),
-                    &subscribed,
-                    &caught_up,
-                    &mut recovery.key_bundle_tried,
+                    &mut subscribed,
+                    &mut caught_up,
+                    &mut recovery,
+                    &mut pending_sends,
                 )
                 .await;
             }
@@ -1262,6 +1280,7 @@ async fn handle_frame(
     pending_sends: &mut Vec<Outgoing>,
     deadlines: &mut Deadlines,
     gaps: &mut Vec<[u8; 16]>,
+    recovery: &mut GapRecovery,
     regrant: &mut bool,
 ) -> Result<(), SessionEnd> {
     let Ok((header, payload)) = decode_frame(bytes) else {
@@ -1324,6 +1343,7 @@ async fn handle_frame(
                         // damaged in transit; an op from a device this vault
                         // has not trusted is a policy outcome and says nothing
                         // about the link. Only the first is evidence.
+                        recovery.op_refused(&batch.stream_id, &e);
                         if is_corruption(&e) {
                             deadlines.note_loss(LossEvidence::CorruptOp);
                         }
@@ -1341,6 +1361,7 @@ async fn handle_frame(
             } else if let Ok(cu) = CaughtUpPayload::decode(&payload) {
                 shared.note_stream_caught_up(cu.stream_id);
                 caught_up.insert(cu.stream_id);
+                recovery.replay_ended(shared, cu.stream_id);
             } else {
                 deadlines.note_loss(LossEvidence::UndecodableFrame);
             }
@@ -1493,6 +1514,31 @@ fn build_outbox_frames(
     Ok(())
 }
 
+/// How much of the vault-meta stream this session has read: whether a cert, key
+/// or revocation of it is still to come.
+fn meta_read(
+    shared: &SyncShared,
+    caught_up: &HashSet<[u8; 16]>,
+    recovery: &GapRecovery,
+) -> crate::core::MetaRead {
+    recovery.meta_read(shared, caught_up.contains(&crate::engine::META_STREAM))
+}
+
+/// A snapshot record applied outside a gap raised this vault's cursors, and the
+/// session is about to re-subscribe from them: what it had caught up before
+/// says nothing about the replay to come.
+fn replay_again(
+    shared: &SyncShared,
+    caught_up: &mut HashSet<[u8; 16]>,
+    recovery: &mut GapRecovery,
+) {
+    caught_up.clear();
+    recovery.resubscribed();
+    if shared.current_state() == SyncState::Live {
+        shared.set_state(SyncState::CatchingUp);
+    }
+}
+
 /// Transition to `Live` once every subscribed stream is caught up and the
 /// outbox is empty (all local ops acked).
 ///
@@ -1505,13 +1551,18 @@ fn build_outbox_frames(
 /// account's key bundle is published the same way and for the same reason
 /// (ADR-0069): a rotation's new keys are on the relay by the time the session
 /// that sent them reports `Live`.
+///
+/// Where the publish read a pinned record that taught this vault something, the
+/// session re-subscribes from the cursors it set, and is `Live` once that
+/// replay has ended.
 async fn maybe_live<T: Transport + ?Sized>(
     core: &Core,
     shared: &SyncShared,
     transport: &mut T,
-    subscribed: &HashSet<[u8; 16]>,
-    caught_up: &HashSet<[u8; 16]>,
-    key_bundle_tried: &mut bool,
+    subscribed: &mut HashSet<[u8; 16]>,
+    caught_up: &mut HashSet<[u8; 16]>,
+    recovery: &mut GapRecovery,
+    pending_sends: &mut Vec<Outgoing>,
 ) {
     if shared.current_state() != SyncState::CatchingUp {
         return;
@@ -1530,12 +1581,21 @@ async fn maybe_live<T: Transport + ?Sized>(
         // epochs before a rotation are sealed to an identity it does not
         // hold, and the account's key bundle, sealed to the identity in
         // force, carries them (ADR-0070 §4). Once a session, as for a gap.
-        if !*key_bundle_tried && core.wants_key_bundle_for_parked_ops() {
-            *key_bundle_tried = true;
+        if !recovery.key_bundle_tried && core.wants_key_bundle_for_parked_ops() {
+            recovery.key_bundle_tried = true;
             crate::key_bundle_sync::recover_if_pinned(core, transport).await;
         }
         core.sync_compact_if_due();
-        crate::snapshot_sync::publish(core, transport).await;
+        let meta = meta_read(shared, caught_up, recovery);
+        if crate::snapshot_sync::publish(core, transport, &mut recovery.withheld, meta).await {
+            // An encode that fails leaves the session `CatchingUp`, and the
+            // resync tick asks again.
+            if let Ok(frame) = encode_subscribe_all(core, subscribed) {
+                pending_sends.push(Outgoing::Frame(frame));
+            }
+            replay_again(shared, caught_up, recovery);
+            return;
+        }
         crate::key_bundle_sync::publish(core, transport).await;
         crate::identity_chain_sync::publish(core, transport).await;
         if shared.current_state() != SyncState::CatchingUp {
@@ -1561,6 +1621,9 @@ async fn maybe_live<T: Transport + ?Sized>(
 fn is_corruption(e: &crate::core::CoreError) -> bool {
     matches!(
         e,
-        crate::core::CoreError::Engine(crate::engine::EngineError::RemoteOpInvalid(_))
+        crate::core::CoreError::Engine(
+            crate::engine::EngineError::RemoteOpInvalid(_)
+                | crate::engine::EngineError::RemoteOpWrongKey
+        )
     )
 }

@@ -562,7 +562,7 @@ frame the driver reads.
 
 Being caught up past everything evicted is **not** a gap — otherwise every healthy long-lived session would be told to resync each time retention turned over. Watermarks are durable, so a restart no longer resets them: a fresh relay reports exactly the gaps that are real. (While they lived only in memory, a restart cleared frames and watermarks together and the relay reported *no* gap at all — telling a returning device it was complete when it was not.)
 
-A client that receives this must not treat the following `CaughtUp` as completeness. The reference client first fetches the stream's pinned snapshot record and applies it, then re-subscribes from the cursors it set; only if no record covers the gap does it latch a degraded sync state for the rest of the session and never report `Live`, because no retry on that connection can produce the missing ops.
+A client that receives this must not treat the following `CaughtUp` as completeness. The reference client first fetches the stream's pinned snapshot record and applies it, then re-subscribes from the cursors it set; only if no record covers the gap does it latch a degraded sync state. It then does not report `Live` until the gap closes: a record that covers it is pinned, or a later replay reports no gap ([`overview.md`](./overview.md) §`Degraded`).
 
 ## Backfill from snapshot
 

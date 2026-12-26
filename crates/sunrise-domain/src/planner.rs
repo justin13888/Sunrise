@@ -10,12 +10,14 @@
 //!
 //! The subject lands where the user put it. Other movable items are moved out
 //! of its way by a bounded depth-first search that minimises, in order, the
-//! hard violations introduced on items other than the subject, the number of
-//! items moved, the soft violations introduced, the total displacement in
+//! hard violations introduced on items other than the subject, the items left
+//! in its way, the number of items moved, the soft violations introduced, the total displacement in
 //! seconds and the ordered list of moved ids (ADR-0048 §4). A rippled item
-//! stays inside its own planner day's plannable window; one with no room
-//! there is unscheduled onto that day rather than spilled into another.
+//! stays inside its own planner day's plannable window; a task with no room
+//! there is unscheduled onto that day rather than spilled into another, and a
+//! block, which has no no-time lane, stays where it is.
 
+mod civil;
 mod encode;
 mod rules;
 mod search;
@@ -32,6 +34,7 @@ use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_id::{EntityKind, EntityRef};
 
+pub use civil::shift_with;
 pub use encode::plan_base;
 pub use rules::{PlanRule, PlanSeverity};
 use world::{Class, Pos, World};
@@ -73,7 +76,7 @@ pub enum PlanIntent {
         /// Its new start: the occurrence's, for a recurring block.
         to_start: SunriseTime,
     },
-    /// Drag a block's top or bottom edge.
+    /// Drag a block's top or bottom edge, to the instant `to` names.
     ResizeBlock {
         /// The block.
         block: EntityRef,
@@ -82,7 +85,9 @@ pub enum PlanIntent {
         occurrence: Option<PlanOccurrence>,
         /// Which edge.
         edge: Edge,
-        /// Where the edge lands.
+        /// Where the edge lands. An instant is written in the kind the edge
+        /// has, and says which pass of a repeated hour it is in, which a
+        /// wall clock cannot; any other kind is written as it is.
         to: SunriseTime,
     },
     /// Move many tasks to a day. `place` = false keeps them date-only on that
@@ -163,6 +168,16 @@ impl PlanIntent {
             Self::MoveBlock { occurrence, .. } | Self::ResizeBlock { occurrence, .. } => {
                 occurrence.as_ref()
             }
+            _ => None,
+        }
+    }
+
+    /// The edge a block gesture drags, or `None` for one that moves the whole
+    /// item.
+    #[must_use]
+    pub const fn edge(&self) -> Option<Edge> {
+        match self {
+            Self::ResizeBlock { edge, .. } => Some(*edge),
             _ => None,
         }
     }
@@ -357,7 +372,7 @@ pub enum UnscheduleReason {
     WouldViolateHard,
 }
 
-/// An item moved to its day's no-time lane.
+/// A task moved to its day's no-time lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanUnscheduled {
     /// The task.
@@ -499,7 +514,7 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
                         i,
                         PlanPosition::Slot {
                             start: t.clone(),
-                            end: retime(t, e, &inputs.zone),
+                            end: civil::end_at(t, e, &inputs.zone).0,
                         },
                     );
                 }
@@ -510,18 +525,22 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
             }
         }
         PlanIntent::MoveBlock {
-            block, to_start, ..
+            block,
+            occurrence,
+            to_start,
         } => {
             let i = world.subject_index(*block)?;
             let s = resolve(to_start, &inputs.zone)?;
-            let e = s + world.items[i].dur;
-            after[i] = Pos::Slot(s, e);
-            let end_kind = world.items[i].end_kind.clone().unwrap_or(to_start.clone());
+            let (end, e) = world.moved_end(i, to_start, s, occurrence.as_ref());
+            if e <= s {
+                invalid_subject = Some(i);
+            }
+            after[i] = Pos::Slot(s, e.max(s));
             out_after.insert(
                 i,
                 PlanPosition::Slot {
                     start: to_start.clone(),
-                    end: retime(&end_kind, e, &inputs.zone),
+                    end,
                 },
             );
         }
@@ -530,6 +549,13 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
         } => {
             let i = world.subject_index(*block)?;
             let at = resolve(to, &inputs.zone)?;
+            let kind = world.edge_kind(i, *edge);
+            let instant = |t: &SunriseTime| matches!(t, SunriseTime::Instant { .. });
+            let (to, at) = if instant(to) && !instant(kind) {
+                civil::edge_at(*edge, kind, at, &inputs.zone)
+            } else {
+                (to.clone(), at)
+            };
             let Pos::Slot(s, e) = world.items[i].before else {
                 return Err(PlanIntentError::Unresolvable);
             };
@@ -710,20 +736,4 @@ fn resolve(t: &SunriseTime, zone: &TimeZone) -> Result<i64, PlanIntentError> {
 
 pub(crate) fn to_ts(s: i64) -> Timestamp {
     Timestamp::from_second(s).unwrap_or(Timestamp::MAX)
-}
-
-/// `at`, epoch seconds, written in the kind `template` is: an instant stays
-/// an instant, a zoned time keeps its zone, and a floating time stays
-/// floating in the reader's zone `zone`.
-#[must_use]
-pub fn retime(template: &SunriseTime, at: i64, zone: &TimeZone) -> SunriseTime {
-    let ts = to_ts(at);
-    match template {
-        SunriseTime::Zoned { tz, .. } => {
-            let z = TimeZone::get(tz).unwrap_or_else(|_| zone.clone());
-            SunriseTime::zoned(ts.to_zoned(z).datetime(), tz.clone())
-        }
-        SunriseTime::Floating { .. } => SunriseTime::floating(ts.to_zoned(zone.clone()).datetime()),
-        _ => SunriseTime::instant(ts),
-    }
 }

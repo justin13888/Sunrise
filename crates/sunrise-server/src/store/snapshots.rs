@@ -47,6 +47,39 @@ pub struct PinnedSnapshot {
     pub published_at_ms: u64,
 }
 
+/// The pin a new one may replace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Replaces {
+    /// Whatever is in place: a publisher that names nothing.
+    Anything,
+    /// Only the blob named, or only no pin at all.
+    Exactly(Option<[u8; 16]>),
+}
+
+impl Replaces {
+    /// Whether a pin may replace `before`, the one in place.
+    pub(crate) fn allows(self, before: Option<[u8; 16]>) -> bool {
+        match self {
+            Self::Anything => true,
+            Self::Exactly(read) => read == before,
+        }
+    }
+}
+
+/// What [`Store::pin_snapshot`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotPinned {
+    /// The record is pinned.
+    Pinned {
+        /// The blob the replaced pin named, when nothing else of the account's
+        /// still names it.
+        released: Option<[u8; 16]>,
+    },
+    /// The pin in place is not the one the publisher read. Nothing was
+    /// written.
+    Superseded,
+}
+
 fn signed(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
@@ -56,18 +89,19 @@ fn key16(v: &[u8]) -> Option<[u8; 16]> {
 }
 
 impl Store {
-    /// Make `pin` its stream's latest snapshot, replacing whatever was pinned
-    /// before, and return the blob the replaced pin named when nothing else
-    /// of this account's still names it: the caller deletes that blob.
+    /// Make `pin` its stream's latest snapshot if `replaces` allows the one in
+    /// place to go, and return the blob the replaced pin named when nothing
+    /// else of this account's still names it: the caller deletes that blob.
     ///
-    /// The relay cannot order two records it cannot read, so the latest is
-    /// the last one pinned. Only the stream's compactor publishes, so two
-    /// writers race only while the election changes hands.
+    /// The comparison and the write are one transaction, so two publishers
+    /// that read the same pin cannot both replace it. The relay cannot order
+    /// two records it cannot read, so the latest is the last one pinned.
     pub fn pin_snapshot(
         &self,
         account_id: &str,
         pin: &PinnedSnapshot,
-    ) -> Result<Option<[u8; 16]>, StoreError> {
+        replaces: Replaces,
+    ) -> Result<SnapshotPinned, StoreError> {
         let mut conn = self.tx("store.pin_snapshot");
         let tx = conn.transaction()?;
         let before: Option<Vec<u8>> = tx
@@ -77,6 +111,10 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
+        let before = before.as_deref().and_then(key16);
+        if !replaces.allows(before) {
+            return Ok(SnapshotPinned::Superseded);
+        }
         tx.execute(
             "INSERT INTO stream_snapshots
                  (account_id, stream_id, blob_key, size_bytes, published_by, published_at_ms)
@@ -94,7 +132,7 @@ impl Store {
                 signed(pin.published_at_ms),
             ],
         )?;
-        let released = match before.as_deref().and_then(key16) {
+        let released = match before {
             Some(old) if old != pin.blob_key => {
                 let still: i64 = tx.query_row(
                     "SELECT COUNT(*) FROM stream_snapshots WHERE account_id = ?1 AND blob_key = ?2",
@@ -106,7 +144,7 @@ impl Store {
             _ => None,
         };
         tx.commit()?;
-        Ok(released)
+        Ok(SnapshotPinned::Pinned { released })
     }
 
     /// The snapshot pinned for `stream_id`, if there is one.
