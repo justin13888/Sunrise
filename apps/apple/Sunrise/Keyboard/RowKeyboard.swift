@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The rule in `docs/08-features/keyboard.md` §Who has the keyboard: a row key
-// acts only on a row the user can see, and the keyboard is never taken from
+// acts only on a row the user can read, and the keyboard is never taken from
 // someone who is typing. ``RowKeyboard`` answers for the window, ``RowSight``
 // for one list in it.
 
@@ -125,9 +125,17 @@ final class RowKeyboard: NSObject {
         }
     }
     #else
-    /// Whether a sheet or an alert has the keyboard. Nothing else can be typed
-    /// into over a Mac window without a window, and so keys, of its own.
-    var isCovered: Bool { NSApp.keyWindow?.sheetParent != nil }
+    @ObservationIgnored fileprivate(set) weak var window: NSWindow?
+
+    init(window: NSWindow? = nil) {
+        self.window = window
+        super.init()
+    }
+
+    /// Whether a sheet or an alert is over the window, or has the keyboard.
+    /// Nothing else can be typed into over a Mac window without a window, and
+    /// so keys, of its own.
+    var isCovered: Bool { window?.attachedSheet != nil || NSApp.keyWindow?.sheetParent != nil }
     #endif
 
     /// Whether a key for `action` runs now.
@@ -149,7 +157,6 @@ extension FocusState<PaneFocus?>.Binding {
     }
 }
 
-#if os(iOS)
 /// Gives the shell's views their window's ``RowKeyboard``, and it the window.
 struct RowKeyboardHost: ViewModifier {
     let keyboard: RowKeyboard
@@ -160,6 +167,30 @@ struct RowKeyboardHost: ViewModifier {
             .environment(keyboard)
     }
 
+    #if os(macOS)
+    private struct WindowReader: NSViewRepresentable {
+        let keyboard: RowKeyboard
+
+        func makeNSView(context: Context) -> Reader {
+            let view = Reader()
+            view.keyboard = keyboard
+            return view
+        }
+
+        func updateNSView(_ view: Reader, context: Context) {}
+    }
+
+    private final class Reader: NSView {
+        weak var keyboard: RowKeyboard?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            keyboard?.window = window
+        }
+    }
+    #else
     private struct WindowReader: UIViewRepresentable {
         let keyboard: RowKeyboard
 
@@ -181,122 +212,5 @@ struct RowKeyboardHost: ViewModifier {
             keyboard?.window = window
         }
     }
+    #endif
 }
-#endif
-
-/// Which of one list's rows are on screen, and which one to scroll to.
-///
-/// The cursor can be on a row that is not: after a scroll by hand, or in a
-/// list just switched to. A key that acts on it then scrolls to it instead,
-/// and the next press acts.
-@MainActor
-@Observable
-final class RowSight {
-    struct Request: Equatable {
-        let id = UUID()
-        let row: EntityRef
-    }
-
-    /// The last row the list was asked to scroll to.
-    private(set) var request: Request?
-    /// A marker behind each row drawn, and more than one for a task that
-    /// Upcoming draws on two days.
-    @ObservationIgnored private let markers = NSHashTable<RowMarker>.weakObjects()
-
-    func add(_ marker: RowMarker) { markers.add(marker) }
-
-    func canSee(_ row: EntityRef) -> Bool {
-        markers.allObjects.contains { $0.row == row && $0.isInSight }
-    }
-
-    func scroll(to row: EntityRef) { request = Request(row: row) }
-
-    /// Whether a key may act on the cursor's row. If the row is out of sight,
-    /// it may not, and the list scrolls to it.
-    func admits(cursor: EntityRef?) -> Bool {
-        guard let cursor, !canSee(cursor) else { return true }
-        scroll(to: cursor)
-        return false
-    }
-}
-
-/// Marks a row to its list's ``RowSight``.
-///
-/// A platform view, measured when a key is pressed. SwiftUI's own
-/// `onScrollVisibilityChange` never says that a row left a Mac `List`, and
-/// calls the rows it draws ahead of the scroll visible.
-struct RowSighting: ViewModifier {
-    let row: EntityRef
-    let sight: RowSight
-
-    func body(content: Content) -> some View {
-        content.background { Marker(row: row, sight: sight).accessibilityHidden(true) }
-    }
-}
-
-#if os(macOS)
-/// The view behind a row that can say whether the row is on screen.
-final class RowMarker: NSView {
-    fileprivate(set) var row: EntityRef = ""
-
-    /// At least half of the row, or a screenful of a taller one.
-    var isInSight: Bool {
-        guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
-        let room = enclosingScrollView?.contentView.bounds.height ?? .infinity
-        return visibleRect.height > 0 && visibleRect.height >= min(bounds.height, room) / 2
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-private struct Marker: NSViewRepresentable {
-    let row: EntityRef
-    let sight: RowSight
-
-    func makeNSView(context: Context) -> RowMarker {
-        let marker = RowMarker()
-        sight.add(marker)
-        return marker
-    }
-
-    func updateNSView(_ marker: RowMarker, context: Context) { marker.row = row }
-}
-#else
-/// The view behind a row that can say whether the row is on screen.
-final class RowMarker: UIView {
-    fileprivate(set) var row: EntityRef = ""
-
-    /// At least half of the row, or of a screenful of a taller one, clear of
-    /// the bars and the software keyboard its scroll views are inset for.
-    var isInSight: Bool {
-        guard let window else { return false }
-        var seen = convert(bounds, to: window).intersection(window.bounds)
-        var room = window.bounds.height
-        var ancestor: UIView? = self
-        while let view = ancestor {
-            if view.isHidden { return false }
-            if let scroll = view as? UIScrollView {
-                let clear = scroll.bounds.inset(by: scroll.adjustedContentInset)
-                room = min(room, clear.height)
-                seen = seen.intersection(scroll.convert(clear, to: window))
-            }
-            ancestor = view.superview
-        }
-        return seen.height > 0 && seen.height >= min(bounds.height, room) / 2
-    }
-}
-
-private struct Marker: UIViewRepresentable {
-    let row: EntityRef
-    let sight: RowSight
-
-    func makeUIView(context: Context) -> RowMarker {
-        let marker = RowMarker()
-        marker.isUserInteractionEnabled = false
-        sight.add(marker)
-        return marker
-    }
-
-    func updateUIView(_ marker: RowMarker, context: Context) { marker.row = row }
-}
-#endif

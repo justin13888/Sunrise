@@ -54,6 +54,7 @@ struct VaultWindow: View {
     /// Off unless the first-run coachmark was ticked — see ``KeyboardTips``.
     @State private var tips = KeyboardTips()
     @FocusState private var pane: PaneFocus?
+    @State private var keyboard = RowKeyboard()
 
     init(bridge: CoreBridge, session: SessionModel, surfaces: AppSurfaces) {
         self.bridge = bridge
@@ -198,7 +199,7 @@ struct VaultWindow: View {
         .onChange(of: surfaces.pendingCommand) { _, command in
             guard let command else { return }
             surfaces.commandTaken()
-            guard RowKeyboard().runs(command) else { return }
+            guard keyboard.runs(command) else { return }
             perform(command)
         }
         .onChange(of: selection) { _, destination in
@@ -270,7 +271,7 @@ struct VaultWindow: View {
         .task { await surfaces.reminders?.follow() }
         .task { await undo.follow() }
         .task { await savedViews.load() }
-        .following(models.time)
+        .following(models.time).modifier(RowKeyboardHost(keyboard: keyboard))
         // "Not actionable here" follows presence, which no change batch announces (#1349).
         .modifier(PresenceRefresh(models: models, monitor: surfaces.places))
         .onChange(of: settings.relayURL) { Task { await startSync() } }

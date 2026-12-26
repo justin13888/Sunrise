@@ -147,7 +147,9 @@ struct TaskRows: View {
                 }
                 .onChange(of: sight.request) { _, request in
                     guard let request else { return }
-                    for target in scrollTargets(of: request.row) { proxy.scrollTo(target) }
+                    sight.bring(request.row) {
+                        for target in scrollTargets(of: request.row) { proxy.scrollTo(target) }
+                    }
                 }
         }
     }
@@ -326,6 +328,8 @@ struct TaskRows: View {
                 .foregroundStyle(.muted)
             }
             .buttonStyle(.plain)
+            .modifier(RowCover(sight: sight))
+            .accessibilityIdentifier("today-section-\(group.section.rank)")
         }
     }
 

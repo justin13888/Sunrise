@@ -59,7 +59,9 @@ extension TaskRows {
             .padding(.horizontal, 8)
             .padding(.bottom, 24)
         }
-        .overlay(alignment: .top) { UpcomingPlanSummary(summary: summary) }
+        .overlay(alignment: .top) { UpcomingPlanSummary(summary: summary, sight: sight) }
+        // The next planning key has to act on a row that can still be read.
+        .onChange(of: summary) { sight.uncover(selection.cursor) }
     }
 
     private var upcomingChipActions: UpcomingChipActions {
@@ -93,6 +95,7 @@ extension TaskRows {
 /// for a drop there.
 private struct UpcomingPlanSummary: View {
     let summary: String?
+    let sight: RowSight
 
     var body: some View {
         if let summary {
@@ -101,6 +104,7 @@ private struct UpcomingPlanSummary: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(.regularMaterial, in: Capsule())
+                .modifier(RowCover(sight: sight))
                 .padding(.top, 6)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("upcoming-plan-summary")

@@ -75,21 +75,27 @@ desktop client is added to the table this page holds, and so to all of them.
 
 ### 4. Who has the keyboard
 
-**A row key acts only on a row the user can see, and the keyboard is never taken
+**A row key acts only on a row the user can read, and the keyboard is never taken
 from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
-(`apps/apple/Sunrise/Keyboard/RowKeyboard.swift`) hold to it:
+(`apps/apple/Sunrise/Keyboard/`) hold to it:
 
 - **Nothing reaches the rows from under a cover.** While a sheet, an alert, a
   popover or the palette is over the list, the rows are not given the keyboard
-  and answer no key.
+  and answer no key. On the Mac, where a popover is a window of its own and may
+  leave the keys with the list, it covers the rows it lies over.
 - **A key that changes the screen does nothing while a sheet is over it**: `⌘1`
   to `⌘3`, both searches, in-app capture, the two daily briefs and the inspector
   toggle. The user could not see the change, and the keyboard would leave the
   field being typed into. Undo, Redo and global capture still work there. A
   command chosen in the palette runs as the palette closes.
-- **The list scrolls to the cursor** whenever the cursor moves. If the cursor's
-  row is out of sight anyway, after a scroll by hand say, a key that acts on it
-  scrolls to it and does nothing else. The next press acts.
+- **The list scrolls to the cursor** whenever the cursor moves, until the whole
+  row is clear of the edges, of the headings pinned over it, of the bars and of
+  the software keyboard. A row taller than the screen shows its first line and
+  at least half a screenful.
+- **A row that is not clear like that cannot be read.** If the cursor's row is
+  not, after a scroll by hand say, a key that acts on it scrolls to it and does
+  nothing else. The next press acts. This is about the cursor: a key acts on
+  every ticked row, wherever it is, because each one was ticked on purpose.
 - **Any field that takes the keyboard keeps it.** On iOS the rows cannot always
   take the keyboard at once, so the window asks for them for up to two seconds.
   There is one such hand-off for each window, and it ends when a field takes the

@@ -49,6 +49,59 @@ final class PadLongListUITests: PadKeyboardTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { !visible(titles).contains(cursor) }, "the next X completed it")
     }
 
+    /// Today pins its sections' headings, and the rows scroll under them. Going
+    /// up, each row comes out from under the heading, so X completes a row
+    /// whose title can be read.
+    func testGoingUpKeepsTheCursorClearOfAPinnedHeading() throws {
+        openVault()
+        let titles = (1...8).map { "Task \($0)" }
+        for title in titles { capture("\(title) ^today", landingAs: title, listedHere: false) }
+        let inspector = app.descendants(matching: .any)["taskEditor.title"].firstMatch
+        XCTAssertTrue(pressing(until: { inspector.exists }, {
+            app.typeKey("1", modifierFlags: .command)
+            app.typeKey("j", modifierFlags: [])
+        }))
+        for _ in titles { app.typeKey("j", modifierFlags: []) }
+        let end = settled(titles)
+        XCTAssertLessThan(end.count, titles.count, "the list is taller than the screen")
+        assertTheCursorIsClear(titles)
+
+        for _ in titles.dropFirst() {
+            app.typeKey("k", modifierFlags: [])
+            _ = settled(titles)
+            assertTheCursorIsClear(titles)
+        }
+        for _ in 1...4 { app.typeKey("j", modifierFlags: []) }
+        app.typeKey("k", modifierFlags: [])
+        _ = settled(titles)
+        let cursor = try XCTUnwrap(assertTheCursorIsClear(titles))
+        app.typeKey("x", modifierFlags: [])
+        XCTAssertTrue(waitUntil(timeout: 10) { !visible(titles).contains(cursor) }, "X completed \(cursor)")
+    }
+
+    /// The cursor's title is on screen whole, below every pinned heading.
+    @discardableResult
+    private func assertTheCursorIsClear(
+        _ titles: [String],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> String? {
+        let rows = app.cells.staticTexts.allElementsBoundByIndex.filter { titles.contains($0.label) }
+        guard let cursor = rows.first(where: \.isSelected) else {
+            XCTFail("a row on screen is the cursor's", file: file, line: line)
+            return nil
+        }
+        let (title, frame) = (cursor.label, cursor.frame)
+        let list = app.collectionViews.containing(.staticText, identifier: title).firstMatch.frame
+        XCTAssertGreaterThanOrEqual(frame.minY, list.minY, title, file: file, line: line)
+        XCTAssertLessThanOrEqual(frame.maxY, list.maxY, title, file: file, line: line)
+        let headings = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'today-section-'"))
+        for heading in headings.allElementsBoundByIndex.map(\.frame) where heading.minY <= frame.minY {
+            XCTAssertLessThanOrEqual(heading.maxY, frame.minY + 1, "\(title) covered", file: file, line: line)
+        }
+        return title
+    }
+
     /// The titles on screen from the top down, once they stop moving.
     private func settled(_ titles: [String]) -> [String] {
         var before = visible(titles)

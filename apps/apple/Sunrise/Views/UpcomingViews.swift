@@ -50,6 +50,7 @@ extension TaskRows {
                 identifier: "upcoming-\(section.id)"
             )
             .upcomingHeading()
+            .modifier(RowCover(sight: sight))
             .dropDestination(for: String.self) { items, _ in
                 dropUpcoming(items, on: section.target)
             } isTargeted: { hoverUpcoming(section.target, $0) }
@@ -157,11 +158,12 @@ extension TaskRows {
         if upcoming {
             heading
                 .upcomingHeading()
+                .modifier(RowCover(sight: sight))
                 .dropDestination(for: String.self) { items, _ in
                     dropUpcoming(items, on: .noDate)
                 } isTargeted: { hoverUpcoming(.noDate, $0) }
         } else {
-            heading
+            heading.modifier(RowCover(sight: sight))
         }
     }
 
