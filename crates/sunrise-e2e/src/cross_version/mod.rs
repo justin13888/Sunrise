@@ -56,7 +56,7 @@ use self::events::{take_head_events, LoggedEvent};
 use self::future::{FutureWriter, STAMP_LEAD_MS};
 use self::model::Model;
 use self::projection::project;
-pub use self::reinstatement::reinstatement_crossing;
+pub use self::reinstatement::{reinstatement_crossing, Planted};
 pub use self::replica::Applied;
 use self::replica::{Closed, HeadReplica, Replica};
 pub use self::snapshot::snapshot_crossing;
