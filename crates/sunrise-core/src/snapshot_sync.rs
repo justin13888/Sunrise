@@ -594,11 +594,12 @@ pub(crate) struct GapRecovery {
     tried: TriedPins,
     /// Streams the relay reported a gap on, in a replay that has not ended.
     gapped: HashSet<[u8; 16]>,
-    /// Whether an op of the vault-meta stream was refused because no key held
-    /// here opens it, since the relay last finished replaying the stream, and
-    /// in the replay before that. It is not in the log, and the relay sends it
-    /// again with every replay until it opens.
-    meta_unopened: [bool; 2],
+    /// Whether an op of the vault-meta stream was refused for something that
+    /// may still come ([`Core::may_apply_later`]), since the relay last
+    /// finished replaying the stream, and in the replay before that. It is not
+    /// in the log, and the relay sends it again with every replay until it
+    /// applies.
+    meta_unread: [bool; 2],
     /// Whether this session already fetched the account's key bundle
     /// (ADR-0069). Once per session: the relay pins one, and asking again
     /// inside the session cannot produce another.
@@ -616,7 +617,7 @@ impl GapRecovery {
             || [&self.gapped, &self.deferred, &self.failed]
                 .iter()
                 .any(|open| open.contains(&META_STREAM));
-        if !replayed || self.meta_unopened != [false; 2] {
+        if !replayed || self.meta_unread != [false; 2] {
             MetaRead::Behind
         } else if gapped {
             MetaRead::Gapped
@@ -625,10 +626,16 @@ impl GapRecovery {
         }
     }
 
-    /// The receive path refused an op of `stream` with `e`.
-    pub(crate) fn op_refused(&mut self, stream: &[u8; 16], e: &CoreError) {
-        if *stream == META_STREAM && matches!(e, CoreError::Engine(EngineError::RemoteOpWrongKey)) {
-            self.meta_unopened[0] = true;
+    /// The receive path refused `envelope`, an op of `stream`, with `e`.
+    pub(crate) fn op_refused(
+        &mut self,
+        core: &Core,
+        stream: &[u8; 16],
+        envelope: &[u8],
+        e: &CoreError,
+    ) {
+        if *stream == META_STREAM && core.may_apply_later(envelope, e) {
+            self.meta_unread[0] = true;
         }
     }
 
@@ -644,7 +651,7 @@ impl GapRecovery {
     /// released ones already held.
     pub(crate) fn replay_ended(&mut self, shared: &SyncShared, stream: [u8; 16]) {
         if stream == META_STREAM {
-            self.meta_unopened = [false, self.meta_unopened[0]];
+            self.meta_unread = [false, self.meta_unread[0]];
         }
         if self.gapped.remove(&stream) {
             return;

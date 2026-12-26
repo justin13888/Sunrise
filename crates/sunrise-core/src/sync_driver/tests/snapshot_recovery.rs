@@ -1558,26 +1558,118 @@ async fn a_pin_that_carries_a_refused_op_is_replaced_on_the_second_look() {
     assert_eq!(publisher.pinned().as_ref(), Some(&own));
 }
 
-/// #1530: an op of the vault-meta stream that no held key opens is refused and
-/// not kept, so the session has not read that stream until the relay replays it
-/// and none is.
-#[test]
-fn a_vault_meta_op_no_key_opens_leaves_the_stream_unread() {
-    let wrong_key = crate::core::CoreError::Engine(crate::engine::EngineError::RemoteOpWrongKey);
+/// `core` makes a Stream, which is an op of the vault-meta stream.
+async fn make_stream(core: &Core) {
+    core.submit(Command::CreateStream(sunrise_domain::StreamDraft {
+        name: "Later".into(),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+}
+
+/// #1530, #1555: an op of the vault-meta stream that is refused for something
+/// still to come is not kept, so the session has not read that stream until the
+/// relay replays it and none is. One that is damaged never applies, and one of
+/// another stream says nothing about this one.
+#[tokio::test]
+async fn a_vault_meta_op_that_may_apply_later_leaves_the_stream_unread() {
+    use crate::core::CoreError;
+    use crate::engine::EngineError;
+    let dirs = [(); 4].map(|()| tempfile::tempdir().unwrap());
+    let founder = open_arc(dirs[0].path()).await;
+    let core = behind(&founder, dirs[1].path()).await;
+    read_meta(&founder, &core).await;
+
+    let ahead = Arc::new(TestClock(T0 + 60 * 60_000));
+    let ahead = behind_as(5, &founder, cfg_on(dirs[2].path(), ahead)).await;
+    make_stream(&ahead).await;
+    let its_ops = unsent(&ahead, META_STREAM);
+    let mut damaged = unsent(&founder, META_STREAM).remove(0);
+    let sig = sunrise_crypto::decode_envelope(&damaged).unwrap().sig;
+    let at = damaged.windows(64).position(|w| *w == sig).unwrap();
+    damaged[at] ^= 1;
+    // Admitted by an identity `core` has not heard of.
+    founder
+        .submit(Command::RotateIdentity {
+            keep_recovery_code: true,
+        })
+        .await
+        .unwrap();
+    let admitted = behind_as(7, &founder, make_cfg(dirs[3].path())).await;
+    make_stream(&admitted).await;
+    let cert = unsent(&admitted, META_STREAM).remove(0);
+
+    // (what, the op, the refusal where the receive path is not to be asked)
+    let refusals = [
+        ("no cert of its author", its_ops.last().unwrap(), None),
+        ("a cert under a later identity", &cert, None),
+        (
+            "no key that opens it",
+            &its_ops[0],
+            Some(EngineError::RemoteOpWrongKey),
+        ),
+    ];
+    let refused = |op: &Vec<u8>| {
+        let (core, op) = (&core, op.clone());
+        async move { core.apply_remote_all(&op).await.unwrap_err() }
+    };
     let shared = SyncShared::new(broadcast::channel(8).0, 0);
     let mut recovery = GapRecovery::default();
     assert_eq!(recovery.meta_read(&shared, false), MetaRead::Behind);
     assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
-    recovery.op_refused(&sunrise_domain::INBOX_STREAM_BYTES, &wrong_key);
-    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
-    recovery.op_refused(&META_STREAM, &wrong_key);
-    recovery.replay_ended(&shared, META_STREAM);
-    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Behind);
-    recovery.replay_ended(&shared, META_STREAM);
-    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
+    for (what, op, e) in refusals {
+        let e = match e {
+            Some(e) => CoreError::Engine(e),
+            None => refused(op).await,
+        };
+        recovery.op_refused(&core, &sunrise_domain::INBOX_STREAM_BYTES, op, &e);
+        assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole, "{what}");
+        recovery.op_refused(&core, &META_STREAM, op, &e);
+        recovery.replay_ended(&shared, META_STREAM);
+        assert_eq!(
+            recovery.meta_read(&shared, true),
+            MetaRead::Behind,
+            "{what}: {e}"
+        );
+        recovery.replay_ended(&shared, META_STREAM);
+        assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole, "{what}");
+    }
+
+    let e = refused(&damaged).await;
+    recovery.op_refused(&core, &META_STREAM, &damaged, &e);
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole, "{e}");
     shared.mark_unnamed_gap();
     assert_eq!(recovery.meta_read(&shared, true), MetaRead::Gapped);
 }
+
+/// #1555: an op of the vault-meta stream stamped further ahead than a clock may
+/// be is unread until the time has come.
+#[tokio::test]
+async fn a_vault_meta_op_ahead_of_the_clock_leaves_the_stream_unread() {
+    let (df, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clock = Arc::new(SetClock(T0.into()));
+    let founder = Core::open(
+        cfg_on(df.path(), clock.clone()),
+        Unlock::DevicePaired {
+            root: VaultRootKey::from_bytes(ROOT),
+            paired: None,
+        },
+    )
+    .await
+    .unwrap();
+    let core = behind(&founder, dir.path()).await;
+    read_meta(&founder, &core).await;
+    clock.set(T0 + 60 * 60_000);
+    make_stream(&founder).await;
+    let op = unsent(&founder, META_STREAM).pop().unwrap();
+    let e = core.apply_remote_all(&op).await.unwrap_err();
+    let shared = SyncShared::new(broadcast::channel(8).0, 0);
+    let mut recovery = GapRecovery::default();
+    recovery.op_refused(&core, &META_STREAM, &op, &e);
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Behind, "{e}");
+}
+
 /// `core`'s ops of `stream` the relay does not have yet, oldest first.
 fn unsent(core: &Core, stream: [u8; 16]) -> Vec<Vec<u8>> {
     let mut ops: Vec<Vec<u8>> = core

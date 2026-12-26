@@ -787,18 +787,50 @@ impl Engine {
     /// `e`, the receive path's refusal of the retained op `envelope`, as the
     /// record's.
     fn retained_refusal(&self, envelope: &[u8], e: EngineError) -> EngineError {
-        let ahead = || {
-            decode_envelope(envelope).is_ok_and(|env| {
-                env.hlc.physical_ms > self.clock.now_ms().saturating_add(MAX_DRIFT_MS)
-            })
-        };
         let kind = match e {
             EngineError::RemoteOpWrongKey => SnapshotRefusal::WrongKey,
-            EngineError::RemoteOpInvalid(_) if ahead() => SnapshotRefusal::ClockAhead,
+            EngineError::RemoteOpInvalid(_)
+                if decode_envelope(envelope).is_ok_and(|env| self.is_ahead(&env)) =>
+            {
+                SnapshotRefusal::ClockAhead
+            }
             EngineError::RemoteOpInvalid(_) => SnapshotRefusal::Unverified,
             e => return e,
         };
         refused(kind, format!("a retained op: {e}"))
+    }
+
+    /// Whether `env` is stamped further ahead of this device's clock than the
+    /// receive path admits.
+    fn is_ahead(&self, env: &OpEnvelope) -> bool {
+        env.hlc.physical_ms > self.clock.now_ms().saturating_add(MAX_DRIFT_MS)
+    }
+
+    /// Whether `envelope`, an op the receive path refused with `e` and so
+    /// neither logged nor deferred, may apply when it is delivered again: its
+    /// key, its author's cert, the identity that cert is of, or the time was
+    /// missing. One that is damaged never does.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn may_apply_later(
+        &self,
+        db: &Db,
+        envelope: &[u8],
+        e: &EngineError,
+    ) -> Result<bool, EngineError> {
+        Ok(match e {
+            EngineError::RemoteOpWrongKey | EngineError::UnknownDevice => true,
+            // An author with no cert here is one whose cert was refused, which
+            // is also how a cert under an identity not heard of yet comes back.
+            EngineError::RemoteOpInvalid(_) => match decode_envelope(envelope) {
+                Ok(env) => {
+                    self.is_ahead(&env) || Self::lookup_device_cert(db, &env.device_id)?.is_none()
+                }
+                Err(_) => false,
+            },
+            _ => false,
+        })
     }
 
     /// Read what `rec`, a record of the vault-meta stream whose writer this

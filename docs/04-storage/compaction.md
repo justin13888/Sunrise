@@ -381,7 +381,10 @@ storage, decides nothing, and the next tick asks again.
 
 This session has the whole vault-meta stream once the relay has replayed it to
 its end, reports no gap on it, and no op of it waits here for a key or for a
-newer build, or was refused because no held key opens it. Until then an op that
+newer build, or was refused in that replay for something that may still come: a
+key that opens it, its author's cert, the identity that cert is under, or the
+time it is stamped at. Such an op is neither logged nor deferred, and the relay
+sends it again with every replay. Until then an op that
 withdraws a revocation may still be to come, so the pin stays however often it
 is looked at. A gap on that stream that no record closes therefore keeps every
 such pin of the other streams in place. The session is `Degraded` for as long,

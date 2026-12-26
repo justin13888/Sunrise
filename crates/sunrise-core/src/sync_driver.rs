@@ -1343,7 +1343,7 @@ async fn handle_frame(
                         // damaged in transit; an op from a device this vault
                         // has not trusted is a policy outcome and says nothing
                         // about the link. Only the first is evidence.
-                        recovery.op_refused(&batch.stream_id, &e);
+                        recovery.op_refused(core, &batch.stream_id, env, &e);
                         if is_corruption(&e) {
                             deadlines.note_loss(LossEvidence::CorruptOp);
                         }

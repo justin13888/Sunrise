@@ -181,6 +181,19 @@ impl Core {
         }
     }
 
+    /// Whether `envelope`, which the receive path refused with `e`, may apply
+    /// when the relay sends it again ([`Engine::may_apply_later`]). Where this
+    /// vault cannot say, it may.
+    pub(crate) fn may_apply_later(&self, envelope: &[u8], e: &CoreError) -> bool {
+        let CoreError::Engine(e) = e else {
+            return false;
+        };
+        let db = self.db.lock();
+        self.engine
+            .may_apply_later(&db, envelope, e)
+            .unwrap_or(true)
+    }
+
     /// What a pin that could not be read waits on ([`PinReadiness`]).
     /// `meta` is how much of the vault-meta stream the session has read; an op
     /// of it that waits here for a key, or for a newer build, makes that less.
