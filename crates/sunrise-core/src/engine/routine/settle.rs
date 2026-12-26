@@ -12,7 +12,7 @@
 //! overlap, and an occurrence both take back is one tombstone made twice.
 
 use super::super::ids::{blob16, ms_to_ts};
-use super::super::merge::{UNEDITED, UNTOUCHED};
+use super::super::merge::{encode_value, SKIPPABLE, UNEDITED, UNTOUCHED};
 use super::super::task::{read_task, ref_of};
 use super::super::{Engine, EngineError};
 use super::completion::resolved_at;
@@ -21,6 +21,7 @@ use super::occurrences::{
     put_deadlines, template_onto,
 };
 use super::rows::read_routine;
+use ciborium::value::Value;
 use jiff::civil::DateTime;
 use jiff::Timestamp;
 use rusqlite::params;
@@ -106,35 +107,79 @@ pub(in crate::engine) fn shifts_changed(
     Ok(ms.map(ms_to_ts))
 }
 
-/// One open occurrence no user has edited, and whether it is untouched.
-type Open = (EntityRef, bool);
+/// What was done to an open occurrence nobody worked on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// Nothing.
+    Untouched,
+    /// No user wrote it, but something refers to it.
+    Referred,
+    /// A user gave it back: only a skip after that takes it again.
+    GivenBack,
+}
 
-/// Every routine's open occurrences no user has edited, by routine.
+/// Every routine's open occurrences nobody worked on, by routine.
 fn open_by_routine(
     conn: &rusqlite::Connection,
-) -> Result<BTreeMap<EntityRef, Vec<Open>>, EngineError> {
+) -> Result<BTreeMap<EntityRef, Vec<(EntityRef, Held)>>, EngineError> {
     let sql = format!(
-        "SELECT routine_id, id, {UNTOUCHED} FROM tasks
+        "SELECT routine_id, id, {UNEDITED}, {UNTOUCHED} FROM tasks
          WHERE routine_id IS NOT NULL AND deleted = 0
-           AND state NOT IN ('done', 'cancelled') AND {UNEDITED}
+           AND state NOT IN ('done', 'cancelled') AND (({UNEDITED}) OR ({SKIPPABLE}))
          ORDER BY id"
     );
-    let mut out: BTreeMap<EntityRef, Vec<Open>> = BTreeMap::new();
+    let mut out: BTreeMap<EntityRef, Vec<(EntityRef, Held)>> = BTreeMap::new();
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], |r| {
         Ok((
             blob16(&r.get::<_, Vec<u8>>(0)?),
             ref_of(EntityKind::Task, &r.get::<_, Vec<u8>>(1)?),
-            r.get::<_, bool>(2)?,
+            match (r.get(2)?, r.get(3)?) {
+                (_, true) => Held::Untouched,
+                (true, false) => Held::Referred,
+                (false, false) => Held::GivenBack,
+            },
         ))
     })?;
     for row in rows {
-        let (routine, task, untouched) = row?;
+        let (routine, task, held) = row?;
         out.entry(EntityRef::new(EntityKind::Routine, routine))
             .or_default()
-            .push((task, untouched));
+            .push((task, held));
     }
     Ok(out)
+}
+
+/// Whether `routine` skips `task`, an occurrence of its calendar rule that a
+/// user gave back, by a skip made after that. A device that skips one it does
+/// not hold live leaves it to the one that does, and an occurrence restored
+/// after its skip was asked for since.
+fn skipped_since(
+    conn: &rusqlite::Connection,
+    routine: &Routine,
+    task: &Task,
+) -> Result<bool, EngineError> {
+    if routine.repeats_after_completion() || routine.skipped_keys.is_empty() {
+        return Ok(false);
+    }
+    let Some(key) = occurrence_key_of_task(routine, task).filter(|k| routine.is_skipped(k)) else {
+        return Ok(false);
+    };
+    let element = encode_value(&Value::serialized(&key).unwrap_or(Value::Null))?;
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM merge_orset_adds a
+             WHERE a.entity_id = ?1 AND a.field = 'skipped_keys' AND a.element = ?2
+               AND NOT EXISTS (SELECT 1 FROM merge_orset_removes x
+                   WHERE x.entity_id = a.entity_id AND x.field = a.field
+                     AND x.element = a.element AND x.tag_stream = a.tag_stream
+                     AND x.tag_device = a.tag_device AND x.tag_seq = a.tag_seq)
+               AND NOT EXISTS (SELECT 1 FROM entity_versions v
+                   WHERE v.entity_id = ?3 AND v.origin != 'generated'
+                     AND (v.hlc_ms, v.hlc_logical, v.device)
+                       > (a.hlc_ms, a.hlc_logical, a.tag_device)))",
+        params![&routine.id.bytes()[..], element, &task.id.bytes()[..]],
+        |r| r.get(0),
+    )?)
 }
 
 /// `task` as the occurrence of `routine` its plan names, for a reader in
@@ -166,18 +211,23 @@ impl Engine {
             };
             let mut open = Vec::with_capacity(held.len());
             let mut untouched = Vec::with_capacity(held.len());
-            for (id, is_untouched) in held {
+            let mut dropped = Vec::new();
+            for (id, how) in held {
                 let Some(task) = read_task(db.conn(), id.bytes())? else {
                     continue;
                 };
-                if is_untouched {
-                    untouched.push(task);
-                } else {
-                    open.push(task);
+                match how {
+                    Held::Untouched => untouched.push(task),
+                    Held::Referred => open.push(task),
+                    Held::GivenBack => {
+                        if skipped_since(db.conn(), &routine, &task)? {
+                            dropped.push(task);
+                        }
+                    }
                 }
             }
             let changed = Changed::read(db.conn(), rid, now)?;
-            let dropped = self.surplus(db.conn(), &routine, &untouched, changed, now)?;
+            dropped.extend(self.surplus(db.conn(), &routine, &untouched, changed, now)?);
             untouched.retain(|t| !dropped.iter().any(|d| d.id == t.id));
             let mut rewritten = Vec::new();
             if !routine.archived && !routine.deleted {

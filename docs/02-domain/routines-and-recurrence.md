@@ -189,7 +189,11 @@ across devices because they are civil.
   so a task the user deleted comes back too when its occurrence is un-skipped.
 - A skipped key generates no task. If the occurrence was already generated and
   is untouched (§Untouched occurrences), skipping it takes that task back in the
-  same command; a touched one is left alone.
+  same command; a touched one is left alone. One whose only user writes deleted it
+  or gave it back, which is all an un-skip and a restore write, is taken back too,
+  so a skip after an un-skip does what the first one did. The device that gave it
+  back does so when it hears of a later skip; an occurrence restored after its skip
+  stays.
 - A skipped occurrence is not a miss: the streak passes over it.
 
 iCal `EXDATE` values map to keys. What an older build left in `skip_dates` is

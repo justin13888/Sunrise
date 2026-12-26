@@ -145,7 +145,7 @@ pub(super) fn parents_of(
         .map(|h| crate::inner_op::OpRefWire(h.stream, h.device, h.seq))
         .collect())
 }
-pub(super) use touched::{refresh_named, UNEDITED, UNTOUCHED};
+pub(super) use touched::{refresh_named, SKIPPABLE, TAKEN_BACK, UNEDITED, UNTOUCHED};
 pub(super) use versions::unmerged_heads;
 #[cfg(test)]
 pub(super) use versions::{heads, precedes};

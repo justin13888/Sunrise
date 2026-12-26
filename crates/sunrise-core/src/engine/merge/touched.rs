@@ -29,6 +29,9 @@ use super::{refresh_alone, to_sql};
 use rusqlite::{params, Transaction};
 use sunrise_id::{EntityKind, EntityRef};
 
+/// The `fields` of a version that wrote only `deleted`: `["deleted"]`.
+pub(super) const ONLY_DELETED: &[u8] = b"\x81\x67deleted";
+
 macro_rules! edited {
     ($id:literal) => {
         concat!(
@@ -41,7 +44,7 @@ macro_rules! edited {
 }
 
 /// Whether a user wrote anything of the task beside whether it is deleted.
-/// The blob is `["deleted"]` in CBOR, all that a deletion, a restore and an un-skip
+/// The blob is [`ONLY_DELETED`], all that a deletion, a restore and an un-skip
 /// write.
 macro_rules! worked_on {
     ($id:literal) => {
@@ -128,6 +131,22 @@ pub(in crate::engine) const UNTOUCHED: &str = concat!(
     referred!("tasks.id")
 );
 
+/// The SQL predicate, over `tasks`, of an occurrence a skip takes back: one
+/// that is [`UNTOUCHED`], or would be but for a user having deleted it or
+/// given it back. Nothing of anyone's is lost with it.
+pub(in crate::engine) const SKIPPABLE: &str = concat!(
+    "EXISTS (SELECT 1 FROM entity_versions v WHERE v.entity_id = tasks.id)
+               AND NOT ",
+    worked_on!("tasks.id"),
+    "
+               AND NOT ",
+    referred!("tasks.id")
+);
+
+/// The SQL predicate, over `tasks`, of a task the engine took back:
+/// `merge::project` reads it as deleted only while nothing keeps it.
+pub(in crate::engine) const TAKEN_BACK: &str = taken_back!("tasks.id");
+
 /// Whether what deletes task `id` is the routine engine taking an occurrence
 /// back, and no user.
 pub(super) fn generated_tombstone(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<bool> {
@@ -138,11 +157,15 @@ pub(super) fn generated_tombstone(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqli
     )
 }
 
-/// Whether task `id` stands although the engine took it back: a user wrote a
-/// version of it, or something refers to it.
+/// Whether task `id` stands although the engine took it back: a user worked
+/// on it, or something refers to it.
+///
+/// A user's bare deletion or restore does not count here. Made without
+/// knowledge of the tombstone it wins the `deleted` register, which is then
+/// not the engine's; otherwise the tombstone is a skip made after it.
 pub(super) fn stands(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<bool> {
     tx.query_row(
-        concat!("SELECT ", edited!("?1"), " OR ", referred!("?1")),
+        concat!("SELECT ", worked_on!("?1"), " OR ", referred!("?1")),
         params![&id[..]],
         |r| r.get(0),
     )

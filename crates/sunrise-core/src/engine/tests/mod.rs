@@ -179,6 +179,9 @@ mod routine_merge;
 /// Occurrences that wait on each other in a cycle (#1465).
 mod routine_cycles;
 
+/// Skipping and un-skipping an occurrence, in every order (#1465).
+mod routine_skips;
+
 /// Devices offline at random over one routine: they agree, and lose nothing.
 mod routine_fleet;
 

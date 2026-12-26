@@ -51,6 +51,7 @@ fn node(me: Stamp, parents: &[Stamp], reaches: &[Stamp]) -> Node {
         frontier,
         head: false,
         by_user: false,
+        beyond_deleted: false,
     }
 }
 
@@ -123,6 +124,22 @@ fn a_register_member_and_the_newest_user_write_stay() {
         BTreeSet::from([c.a[0].op_ref()]),
         "only the newest a user wrote is kept"
     );
+}
+
+/// (b): the newest version in which a user wrote anything beside `deleted`
+/// stays under a later deletion or restore of theirs: it is what says somebody
+/// worked on the entity, so that no skip takes it.
+#[test]
+fn the_newest_user_work_stays_under_a_later_restore() {
+    let mut c = chain();
+    for n in &mut c.nodes {
+        n.by_user = true;
+    }
+    c.nodes[1].beyond_deleted = true;
+    assert_eq!(pass(&c), BTreeSet::from([c.a[0].op_ref()]));
+    c.nodes[0].beyond_deleted = true;
+    c.nodes[1].beyond_deleted = false;
+    assert_eq!(pass(&c), BTreeSet::from([c.a[1].op_ref()]));
 }
 
 /// (b): a device's newest version stays even when it is not a head.

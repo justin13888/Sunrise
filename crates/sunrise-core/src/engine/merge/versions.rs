@@ -555,6 +555,9 @@ pub(in crate::engine) struct Node {
     /// Whether a user wrote it, rather than the routine engine: what tells an
     /// occurrence somebody edited from an untouched one.
     pub(in crate::engine) by_user: bool,
+    /// Whether it wrote anything beside `deleted`: what tells an occurrence
+    /// somebody worked on from one a skip still takes back.
+    pub(in crate::engine) beyond_deleted: bool,
 }
 
 /// Every version of `id` with its frontier, in stamp order.
@@ -584,7 +587,7 @@ pub(super) fn nodes(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<Vec
         }
     }
     let mut stmt = tx.prepare(
-        "SELECT stream, device, seq, hlc_ms, hlc_logical, parents, is_head, origin
+        "SELECT stream, device, seq, hlc_ms, hlc_logical, parents, is_head, origin, fields
          FROM entity_versions WHERE entity_id = ?
          ORDER BY hlc_ms, hlc_logical, device, seq, stream",
     )?;
@@ -604,6 +607,7 @@ pub(super) fn nodes(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<Vec
             frontier: BTreeMap::new(),
             head: r.get::<_, i64>(6)? != 0,
             by_user: r.get::<_, String>(7)? != super::GENERATED,
+            beyond_deleted: r.get::<_, Vec<u8>>(8)? != *super::touched::ONLY_DELETED,
         })
     })?;
     let mut out: Vec<Node> = rows.collect::<rusqlite::Result<_>>()?;

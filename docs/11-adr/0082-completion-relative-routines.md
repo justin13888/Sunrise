@@ -91,7 +91,8 @@ first.** This holds for both kinds of rule.
   tombstone holds only while the occurrence is untouched: no edit, completion,
   attachment, block, focus session or dependency. That is decided where the task
   is projected from the merged state, so every device shows the same without
-  writing anything more. A deletion by a person is still a deletion.
+  writing anything more. A deletion by a person is still a deletion, and giving an
+  occurrence back by an un-skip is no work on it: a later skip takes it again.
 - **The open occurrences ahead are exactly the ones the merged routine has, plus
   the ones a person touched.** Every run of generation takes back the untouched
   rest, on any device, archived and deleted routines included. What it takes back

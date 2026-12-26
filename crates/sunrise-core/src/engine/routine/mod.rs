@@ -65,7 +65,8 @@ use sunrise_storage::Db;
 
 use generate::{build_routine_task, is_stopped};
 use occurrences::{
-    generated_tombstone, is_untouched, planned_after, planned_civil, presence, Presence,
+    generated_tombstone, is_skippable, is_untouched, planned_after, planned_civil, presence,
+    Presence,
 };
 use settle::{occurrence_of_task, Changed};
 
@@ -484,7 +485,8 @@ impl Engine {
     /// streak.
     ///
     /// Of a calendar routine, its task goes with it only when it is untouched:
-    /// one a user edited, or that something refers to, is kept. Of one that
+    /// one a user edited, or that something refers to, is kept. Having given it
+    /// back, which an un-skip does, is no edit of it. Of one that
     /// repeats after completion, a skip resolves the open occurrence, which is
     /// dropped as the user would drop it, and the next one follows (ADR-0082
     /// §8). Skipping one already skipped changes nothing.
@@ -527,7 +529,7 @@ impl Engine {
             };
             return self.write_with_occurrence(db, routine, task_id, drop, now_ms);
         }
-        let dropped: Vec<Task> = if is_untouched(db.conn(), task_id)? {
+        let dropped: Vec<Task> = if is_skippable(db.conn(), task_id)? {
             read_task(db.conn(), task_id.bytes())?.into_iter().collect()
         } else {
             Vec::new()
@@ -546,7 +548,7 @@ impl Engine {
     /// before this one skipped by deleting the task as a user would, and
     /// nothing tells that from a deletion the user made, so a deleted task
     /// comes back too: it is the occurrence the user named. One already due is
-    /// theirs from then on, and no device takes it back.
+    /// theirs from then on: only a later skip takes it back.
     ///
     /// # Errors
     /// [`EngineError::NotFound`] when the user did not skip `key`. A context

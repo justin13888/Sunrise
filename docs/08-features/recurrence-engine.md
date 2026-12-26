@@ -137,6 +137,8 @@ layer dedups it.
   `series.rs` (edit scopes, template propagation, catch-up, the hard-constraint
   flag), `routine_views.rs` (keys, skips, deadlines, shifts),
   `after_completion.rs`, `routine_merge.rs` (what a merge leaves),
+  `routine_cycles.rs` (occurrences that wait on each other), `routine_skips.rs`
+  (a skip, an un-skip and an edit of one occurrence, in every order),
   `routine_split.rs` (routines an older build split) and `routine_fleet.rs` (two or
   three devices, offline at random, that must agree and lose nothing touched). The pure halves are in
   `crates/sunrise-domain/src/routine_gen/`.

@@ -1,7 +1,7 @@
 //! The occurrences of a routine that already exist as tasks: which of them
 //! the routine engine may still rewrite or take back, and the writes that do.
 //!
-//! Two predicates decide it (`docs/02-domain/routines-and-recurrence.md`
+//! Three predicates decide it (`docs/02-domain/routines-and-recurrence.md`
 //! §Untouched occurrences):
 //!
 //! - [`UNEDITED`]: no user wrote the task. A template edit reaches it.
@@ -10,11 +10,14 @@
 //!   occurrence is taken back by a skip, a rule change or the routine's end,
 //!   moved by a zone change, or hidden by the catch-up policy.
 //!
+//! - [`SKIPPABLE`]: untouched, or a user has only deleted it or given it back.
+//!   A skip takes it back.
+//!
 //! What the engine took back it may give again: [`Presence::TakenBack`] tells
 //! its own tombstone from one a user made, which it never undoes.
 
 use super::super::ids::{blob16, domain_bytes};
-use super::super::merge::{to_sql, UNEDITED, UNTOUCHED};
+use super::super::merge::{to_sql, SKIPPABLE, TAKEN_BACK, UNEDITED, UNTOUCHED};
 use super::super::task::read_task;
 use super::super::write::PatchBuilder;
 use super::super::{Engine, EngineError};
@@ -47,13 +50,13 @@ pub(in crate::engine) fn presence(
 ) -> rusqlite::Result<Presence> {
     let row: Option<(bool, bool)> = conn
         .query_row(
-            &format!("SELECT deleted, {UNEDITED} FROM tasks WHERE id = ?"),
+            &format!("SELECT deleted, {TAKEN_BACK} FROM tasks WHERE id = ?"),
             params![&id[..]],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    if let Some((deleted, unedited)) = row {
-        return Ok(if deleted && unedited {
+    if let Some((deleted, taken_back)) = row {
+        return Ok(if deleted && taken_back {
             Presence::TakenBack
         } else {
             Presence::Held
@@ -220,11 +223,24 @@ pub(in crate::engine) fn is_untouched(
     conn: &rusqlite::Connection,
     task: EntityRef,
 ) -> rusqlite::Result<bool> {
+    is_open_and(conn, task, UNTOUCHED)
+}
+
+/// Whether `task` is an open occurrence that is [`SKIPPABLE`].
+pub(super) fn is_skippable(conn: &rusqlite::Connection, task: EntityRef) -> rusqlite::Result<bool> {
+    is_open_and(conn, task, SKIPPABLE)
+}
+
+fn is_open_and(
+    conn: &rusqlite::Connection,
+    task: EntityRef,
+    predicate: &str,
+) -> rusqlite::Result<bool> {
     conn.query_row(
         &format!(
             "SELECT EXISTS (SELECT 1 FROM tasks
              WHERE id = ? AND deleted = 0 AND state NOT IN ('done', 'cancelled')
-               AND {UNTOUCHED})"
+               AND {predicate})"
         ),
         params![&task.bytes()[..]],
         |r| r.get(0),
