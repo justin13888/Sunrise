@@ -457,6 +457,23 @@ run = [
   'RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items --manifest-path fuzz/Cargo.toml',
 ]
 
+# CI's `cargo-deny` job: the root workspace against the whole policy, then the
+# two lockfiles outside it for advisories only. The reasons are above those
+# steps in ci.yml; keep the two together. Not in a git hook, because it fetches
+# the advisory database and goes red when an advisory is published rather than
+# when a change is wrong.
+#
+# Pinned to the version ci.yml's cargo-deny-action carries, and here rather than
+# in `[tools]` for the reason `rust-test-nextest` gives.
+[tasks.rust-deny]
+description = "Check all three Cargo lockfiles against deny.toml (the CI job, run locally)"
+tools = { "aqua:EmbarkStudios/cargo-deny" = "0.22.2" }
+run = [
+  "cargo deny --all-features check",
+  "cargo deny --manifest-path fuzz/Cargo.toml --all-features --config deny.toml check advisories",
+  "cargo deny --manifest-path tools/uniffi-bindgen/Cargo.toml --all-features --config deny.toml check advisories",
+]
+
 [tasks.orphan-crates]
 description = "Reject crates that no shipping binary can reach (the CI gate, run locally)"
 run = ".github/scripts/orphan-crate-gate.py"
