@@ -435,7 +435,7 @@ enum PlanGhosts {
     /// The line under a drag: "Moves 3 · 1 unscheduled · misses its hard
     /// deadline", or that the drop would be refused. The rule named is the
     /// worst one the drop introduces; one already there before it is not
-    /// news about this drop.
+    /// news about this drop. A search that stopped early says so.
     static func summary(of diff: PlanDiffItem) -> String {
         guard diff.committable else { return L10n.Calendar.planRefused }
         var parts = [L10n.Calendar.planMoves(count: diff.moves.count)]
@@ -445,7 +445,8 @@ enum PlanGhosts {
         if let worst = diff.violations.first(where: { $0.introduced && $0.severity != .info }) {
             parts.append(words(for: worst.rule))
         }
-        return parts.joined(separator: " · ")
+        let line = parts.joined(separator: " · ")
+        return diff.truncated ? L10n.Calendar.planSearchStopped(summary: line) : line
     }
 
     /// A rule, as the summary line says it. A table rather than a `switch`

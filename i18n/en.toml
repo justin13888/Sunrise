@@ -1124,6 +1124,9 @@ plan_rule_outside_date_range = "outside its date range"
 plan_rule_outside_day = "outside your day"
 plan_rule_in_past = "in the past"
 plan_rule_invalid = "not a time this block can have"
+# The same line when the search for where everything goes stopped before it had
+# tried everything. {summary} is the line above, which has no full stop.
+plan_search_stopped = "{summary}. There may be a better way to fit everything in."
 # The same line when the drop would be refused, and nothing would move.
 plan_refused = "Can’t drop here"
 # A banner after a drop that was refused: nothing moved.

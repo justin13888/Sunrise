@@ -3169,6 +3169,17 @@
         }
       }
     },
+    "apple.calendar.plan_search_stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@. There may be a better way to fit everything in."
+          }
+        }
+      }
+    },
     "apple.calendar.plan_unscheduled": {
       "extractionState": "manual",
       "localizations": {

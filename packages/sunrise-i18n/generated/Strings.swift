@@ -1427,6 +1427,10 @@ enum L10n {
         static var planRuleInPast: String { L10n.tr("apple.calendar.plan_rule_in_past") }
         /// not a time this block can have
         static var planRuleInvalid: String { L10n.tr("apple.calendar.plan_rule_invalid") }
+        /// {summary}. There may be a better way to fit everything in.
+        static func planSearchStopped(summary: String) -> String {
+            L10n.tr("apple.calendar.plan_search_stopped", summary)
+        }
         /// Can’t drop here
         static var planRefused: String { L10n.tr("apple.calendar.plan_refused") }
         /// Not moved: that drop breaks a rule the block cannot break.

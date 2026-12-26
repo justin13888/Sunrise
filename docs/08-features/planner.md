@@ -644,8 +644,9 @@ where a touch gesture replaces a pointer.
   never from a local palette, and each tint is paired with an icon so colour is
   not the only signal ([`../10-cross-cutting/accessibility.md`](../10-cross-cutting/accessibility.md)).
 - **A summary line** under the pointer names the consequence in words:
-  "Moves 3 · 1 unscheduled · misses hard deadline". It is also announced to
-  VoiceOver when it changes.
+  "Moves 3 · 1 unscheduled · misses hard deadline". When the diff is
+  `truncated` it ends "There may be a better way to fit everything in." It is
+  also announced to VoiceOver when it changes.
 - **Drop** commits the diff on screen. `PLAN_STALE` or `PLAN_UNKNOWN` triggers
   one immediate re-preview at the same position and a second commit only if
   the new diff has the same moves; otherwise the new diff is shown and the drop
