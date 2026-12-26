@@ -9,6 +9,7 @@ use sunrise_domain::planner::{PlanIntent, PlanPosition, PlanRule, PlanSeverity, 
 use sunrise_domain::{BlockKind, BlockSource};
 
 mod clock_properties;
+mod crowded;
 
 const NOW_MS: u64 = 1_700_000_000_000;
 

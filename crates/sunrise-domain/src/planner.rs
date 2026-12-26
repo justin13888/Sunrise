@@ -10,11 +10,12 @@
 //!
 //! The subject lands where the user put it. Other movable items are moved out
 //! of its way by a bounded depth-first search that minimises, in order, the
-//! hard violations introduced on items other than the subject, the number of
-//! items moved, the soft violations introduced, the total displacement in
+//! hard violations introduced on items other than the subject, the items left
+//! in its way, the number of items moved, the soft violations introduced, the total displacement in
 //! seconds and the ordered list of moved ids (ADR-0048 §4). A rippled item
-//! stays inside its own planner day's plannable window; one with no room
-//! there is unscheduled onto that day rather than spilled into another.
+//! stays inside its own planner day's plannable window; a task with no room
+//! there is unscheduled onto that day rather than spilled into another, and a
+//! block, which has no no-time lane, stays where it is.
 
 mod civil;
 mod encode;

@@ -5,6 +5,7 @@ use jiff::civil::{date, time, DateTime};
 mod clock_changes;
 mod clock_properties;
 mod constraints;
+mod crowded;
 mod occurrences;
 mod properties;
 

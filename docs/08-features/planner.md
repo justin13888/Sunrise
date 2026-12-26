@@ -452,7 +452,14 @@ The name match serves this annotation and nothing else.
 6. **Unschedule** what does not fit: a task with no candidate in its day that
    avoids a new Hard or Blocking violation moves to the day's no-time lane
    (`PlanUnscheduled`), rather than into another day. A block has no such lane,
-   so one with no candidate stays where it is, and the overlap is reported.
+   and neither has a task whose own hard rules exclude it: one may instead
+   stay where it is, under the drop, and the overlap is reported. An
+   arrangement with no overlap is always preferred to that, however many items
+   it moves, and then the one that leaves the fewest items under the drop. An
+   item whose place a moved one has taken may not stay, so the only overlaps a
+   drop makes are between it and what it landed on. Only the few nearest slots
+   of each item are tried at first; where that leaves an item under the drop,
+   the rest of the budget goes to every slot of the day.
 7. **Report** every violation in the window after the diff, marking the ones the
    diff introduced.
 
