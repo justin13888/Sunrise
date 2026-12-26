@@ -11,7 +11,8 @@ Six checks, none of which needs a cluster:
   schemas and the CRD schemas of the Gateway API, Cilium and the Prometheus
   operator, strict, so a misspelt field fails. A schema that does not download
   is retried for a while, then fails the run by that name; a manifest that
-  breaks its schema fails at once;
+  breaks its schema fails at once. The examples are then validated again with
+  the network blocked, so the cache this run leaves is enough for the next;
 - the properties the chart promises, read from the rendered manifests: one
   replica and `Recreate` on SQLite, the config passed with `--config`, the
   event stream's route without a timeout, no route to the operator port, the
@@ -27,8 +28,9 @@ CI runs it as the `helm-chart` job. Locally:
 
 Needs `helm` (3.x or 4.x) and `kubeconform` on PATH, or named with `--helm`
 and `--kubeconform`; `--no-kubeconform` skips the schema validation, which
-fetches schemas over the network. Exit 0 when every check passes, 1 when one
-fails, 2 when a tool is missing.
+fetches schemas over the network. `--schema-cache DIR` keeps those schemas in
+DIR, and a later run with the same DIR does not ask for them again. Exit 0
+when every check passes, 1 when one fails, 2 when a tool is missing.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ import contextlib
 import http.server
 import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -67,18 +70,29 @@ DOWNLOAD_FAILED = (
     "failed parsing schema from",
 )
 
-# The Kubernetes schemas, pinned like the CRDs': `default` follows `master`.
-KUBERNETES_SCHEMAS = (
-    "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
-    "d1c4696e4196b30341bd6831f1eaead0585ce936"
-)
-# CRD schemas, pinned to one commit of the catalogue so a run is repeatable.
-CRD_SCHEMAS = (
-    "https://raw.githubusercontent.com/datreeio/CRDs-catalog/"
-    "d2e317b7e8745be8edec578f8fab731be1a4a345/"
-    "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+# Where a schema comes from, each source pinned to one commit so a run is
+# repeatable. It is one location that picks the source by API group, not two
+# locations: kubeconform asks them in order and caches only what it finds, so a
+# CRD would ask the Kubernetes schemas first, on every run, for a file that is
+# not there. A CRD group missing from the list fails with "could not find
+# schema". The text after the last brace must end in `json`, or kubeconform
+# takes the whole for a base URL.
+SCHEMAS = (
+    "https://raw.githubusercontent.com/"
+    '{{if eq .Group "gateway.networking.k8s.io" "cilium.io" "monitoring.coreos.com"}}'
+    "datreeio/CRDs-catalog/d2e317b7e8745be8edec578f8fab731be1a4a345/"
+    "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}"
+    "{{else}}"
+    "yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936/"
+    "{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/"
+    "{{.ResourceKind}}{{.KindSuffix}}"
+    "{{end}}.json"
 )
 KUBERNETES_VERSION = "1.34.0"
+
+# Added to the environment to block the network: nothing listens on port 1.
+DEAD_PROXY = {name: "http://127.0.0.1:1" for name in ("HTTPS_PROXY", "https_proxy")}
+DEAD_PROXY |= {"NO_PROXY": "", "no_proxy": ""}
 
 # The smallest values that render: the five the chart cannot default.
 REQUIRED = {
@@ -336,26 +350,29 @@ class Schemas:
         self,
         binary: str,
         cache: pathlib.Path,
-        locations: tuple[str, ...] = (KUBERNETES_SCHEMAS, CRD_SCHEMAS),
+        location: str = SCHEMAS,
         pauses: tuple[float, ...] = SCHEMA_PAUSES,
     ) -> None:
-        cache.mkdir()
+        cache.mkdir(parents=True, exist_ok=True)
         self.command = [binary, "-strict", "-summary", "-output", "json"]
         self.command += ["-kubernetes-version", KUBERNETES_VERSION, "-cache", str(cache)]
-        for location in locations:
-            self.command += ["-schema-location", location]
-        self.command.append("-")
+        self.command += ["-schema-location", location, "-"]
         self.pauses = pauses
         self.deadline = time.monotonic() + SCHEMA_BUDGET_SECS
         self.tries = 0
 
-    def attempt(self, manifest: str) -> tuple[str, str]:
+    def attempt(self, manifest: str, offline: bool = False) -> tuple[str, str]:
         """One run: `valid`, `invalid`, `download` or `error`, and the detail."""
         self.tries += 1
         limit = min(SCHEMA_TRY_SECS, max(1, self.deadline - time.monotonic()))
         try:
             done = subprocess.run(
-                self.command, input=manifest, capture_output=True, text=True, timeout=limit
+                self.command,
+                input=manifest,
+                capture_output=True,
+                text=True,
+                timeout=limit,
+                env=os.environ | DEAD_PROXY if offline else None,
             )
         except subprocess.TimeoutExpired:
             return "download", f"kubeconform did not finish in {limit:.0f}s, still downloading"
@@ -384,8 +401,11 @@ class Schemas:
         return self.attempt(manifest)
 
 
-def kubeconform(c: Checks, binary: str) -> None:
-    schemas = Schemas(binary, c.tmp / "schemas")
+def kubeconform(c: Checks, binary: str, cache: pathlib.Path | None = None) -> None:
+    cache = cache or c.tmp / "schemas"
+    schemas = Schemas(binary, cache)
+    kept = len(list(cache.iterdir()))
+    valid: dict[str, str] = {}
     for example in EXAMPLES:
         rendered = c.template("-f", str(example))
         if rendered.returncode != 0:
@@ -403,6 +423,8 @@ def kubeconform(c: Checks, binary: str) -> None:
             c.fail(f"kubeconform with {example.name}: {detail}")
         else:
             c.ok(f"kubeconform with {example.name}: {detail}")
+            valid[example.name] = rendered.stdout
+    print(f"schemas: {kept} already cached, {len(list(cache.iterdir())) - kept} downloaded")
 
     # A misspelt field is refused, by a schema from each of the two sources. The
     # manifests are the last example's, so their schemas are cached by now.
@@ -416,6 +438,25 @@ def kubeconform(c: Checks, binary: str) -> None:
             c.fail(f"{what}: the schemas could not be downloaded: {detail}")
         else:
             c.fail(f"{what}: {outcome}: {detail}")
+
+    # What passed passes again from the cache alone, so a run that starts with
+    # this cache makes no request. An empty cache shows the block is real. Both
+    # have a time budget of their own, whatever the downloads used up.
+    offline = Schemas(binary, cache)
+    for name, manifest in valid.items():
+        what = f"kubeconform with {name} from the cache alone"
+        outcome, detail = offline.attempt(manifest, offline=True)
+        if outcome == "valid":
+            c.ok(what)
+        else:
+            c.fail(f"{what}: {outcome}: {detail}")
+    what = "kubeconform with no cache and no network finds no schema"
+    config_map = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n"
+    outcome, detail = Schemas(binary, c.tmp / "schemas-none").attempt(config_map, offline=True)
+    if outcome == "download":
+        c.ok(what)
+    else:
+        c.fail(f"{what}: {outcome}: {detail}")
 
 
 def schema_downloads(c: Checks, binary: str) -> None:
@@ -453,7 +494,7 @@ def schema_downloads(c: Checks, binary: str) -> None:
             ("a schema that does not exist is not retried", ["Missing"], "error", 1),
         ]:
             cache = c.tmp / f"schemas-{'-'.join(kinds)}"
-            schemas = Schemas(binary, cache, (location,), pauses=(0, 0))
+            schemas = Schemas(binary, cache, location, pauses=(0, 0))
             manifest = "---\n".join(
                 f"apiVersion: v1\nkind: {kind}\nmetadata:\n  name: a\n" for kind in kinds
             )
@@ -774,6 +815,7 @@ def main() -> int:
     parser.add_argument("--helm", default="helm")
     parser.add_argument("--kubeconform", default="kubeconform")
     parser.add_argument("--no-kubeconform", action="store_true")
+    parser.add_argument("--schema-cache", type=pathlib.Path, metavar="DIR")
     args = parser.parse_args()
 
     tools = [args.helm] + ([] if args.no_kubeconform else [args.kubeconform])
@@ -789,7 +831,7 @@ def main() -> int:
         if not args.no_kubeconform:
             schema_downloads(c, args.kubeconform)
             stalled_downloads(c)
-            kubeconform(c, args.kubeconform)
+            kubeconform(c, args.kubeconform, args.schema_cache)
         try:
             rendered_properties(c)
         except AssertionError as e:
