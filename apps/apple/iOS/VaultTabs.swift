@@ -61,6 +61,7 @@ struct VaultTabs: View {
                 deviceID: $deviceID,
                 startSync: startSync
             ))
+            .modifier(RowKeyboardHost(keyboard: keyboard))
     }
 
     /// Split out of `body`: with the six modifiers above inline, the type checker gives up.
@@ -312,8 +313,7 @@ struct VaultTabs: View {
     /// Put `destination` on screen, wherever it belongs.
     ///
     /// The stack is *replaced* rather than appended to. A link arriving while
-    /// the user is three screens deep should land them on what the link named,
-    /// not on what the link named on top of wherever they happened to be.
+    /// the user is three screens deep should land them on what the link named.
     private func show(_ destination: Destination) {
         let route = TabRoute.route(to: destination)
         tab = route.tab
@@ -351,13 +351,13 @@ struct VaultTabs: View {
     }
 
     @FocusState private var pane: PaneFocus?
+    @State private var keyboard = RowKeyboard()
     @Environment(\.horizontalSizeClass) private var sizeClass
 }
 
 // The rest of the shell: how it routes, what its toolbars offer, and the
-// long-lived work it starts. An extension so the type's own body — its state,
-// its `body`, its tab roots — stays short enough to read in one pass, which is
-// what `type_body_length` asks for: the wiring is what grows.
+// long-lived work it starts. An extension so the type's own body stays short
+// enough for `type_body_length`: the wiring is what grows.
 extension VaultTabs {
     private var escapes: ListEscapes {
         ListEscapes(
@@ -372,6 +372,7 @@ extension VaultTabs {
 
     /// Run an action from a key command, the palette, a list key or a link.
     private func perform(_ action: AppAction) {
+        keyboard.stop() // it is this action's to place now
         if navigate(action) || present(action) { return }
         _ = ListCommand.perform(action, list: activeList, selection: rows, sheets: sheets, escapes: escapes)
     }
@@ -380,7 +381,7 @@ extension VaultTabs {
         switch action {
         case .today, .inbox, .upcoming: // and the keyboard to the rows, as the Mac does: `?` and `X` answer
             show(.list(action == .today ? .todayAll : action == .inbox ? .inbox : .upcomingDefault))
-            pane = .rows
+            $pane.handToRows(by: keyboard)
         case .morningSummary: show(.morning)
         case .endOfDay: show(.evening)
         // ⌘F keeps the query, ⌘K starts afresh; both land in the field, as the Mac does.
@@ -515,6 +516,5 @@ extension VaultTabs {
     }
 }
 
-/// What ``RootView`` builds once the vault is open — see the macOS twin in
-/// `macOS/VaultWindow.swift` for what this name is for.
+/// What ``RootView`` builds; `macOS/VaultWindow.swift` says what this name is for.
 typealias VaultShell = VaultTabs

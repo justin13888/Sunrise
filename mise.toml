@@ -1810,6 +1810,8 @@ if [ -n "$usage_base" ]; then
   mkdir -p out/mutants
   git diff "$usage_base" -- "crates/$usage_crate" > "out/mutants/$slug.diff"
   diff_arg="--in-diff out/mutants/$slug.diff"
+  # As the nightly's changed-lines run does, and why: the `mutants-shard` action.
+  export PROPTEST_CASES="${PROPTEST_CASES:-8}"
 fi
 # cargo-mutants creates its own `mutants.out` but not the parent it was told
 # to put it in, and `out/` is gitignored so a fresh clone has none.

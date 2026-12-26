@@ -440,11 +440,35 @@ neither the nightly nor a weekly pass of 47 six-hour shards ever completed one.
 The `mutants-core-changed` job mutates only the lines of it that changed since
 the last nightly that tested its own (`cargo mutants --in-diff`, from the commit
 `.github/scripts/mutants-core-base.py` picks), over six shards that each stop
-at a time limit, and lists the survivors in the run's summary. It has no floor
-and no survivor fails it: a rate over one day's diff compares with nothing. A
-day too large for the limit is sampled evenly rather than refused. A shard whose
-limit runs out before it tests one mutant fails, and the next nightly starts
-from the same commit again.
+at a time limit. It has no floor and no survivor fails it: a rate over one day's
+diff compares with nothing.
+
+The `Changed core report` job after the shards writes the run's summary: how
+many mutants were tested and how many were not, the survivors, and every
+untested mutant by name. What a night can come to:
+
+| The night | Its jobs | The next night starts from |
+|---|---|---|
+| tested every mutant | green | this night's commit |
+| ran out of time | the shards green, the report red | this night's commit |
+| had a shard that could not measure (its unmutated tests failed, its runner died, or its limit ran out before the first mutant) | the shard and the report red | the same commit as this one |
+| never wrote its report | the report red | the same commit as this one |
+
+So a day too large for the limit is red for one night and holds no later one.
+The shards deal the mutants out in turn, so what such a night leaves is spread
+over the whole diff. No later night tests it unless its lines change again: to
+test it, run `mise run mutants sunrise-core --base <base>`, with the base that
+night's `Changed core lines` job printed.
+
+Each mutant pays for the crate's whole test suite, and two property tests are
+over half of its wall clock. A changed-lines run, nightly or `--base`, therefore
+runs eight cases a property (`PROPTEST_CASES=8`): 70 s a suite in place of 163 s
+on a laptop, at the price of listing a survivor that only a rarer case would
+catch. The five scored crates keep the full depth their floors were measured at.
+
+The limit is enforced by `.github/scripts/mutants-limit.py`, which stops
+cargo-mutants and everything it started and exits 124. `timeout` did not: it
+exited 137, which reads as a broken run, and left the compiler running.
 
 No other crate is scored. `sunrise-client-core` is out because only its pure
 half is deterministic logic: its default `relay` feature pulls in tokio,
@@ -969,7 +993,7 @@ score a branch before merging it rather than after, run the job on demand:
 gh workflow run ci.yml --ref <branch> -f nightly=true
 ```
 
-That runs every nightly job beside the post-merge ones, up to 47 more, and they
+That runs every nightly job beside the post-merge ones, up to 48 more, and they
 hold the account's runners for hours. Without `-f nightly=true` a dispatched run
 does what a push to `master` does: the post-merge suites, with no mutation
 testing, no full fuzz run, no `Bench limits` and no `Sync latency`. `.github/scripts/test_ci_triggers.py` holds each trigger to its

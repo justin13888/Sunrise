@@ -162,3 +162,41 @@ async fn changes_event_emitted_on_create() {
         "{evt:?}"
     );
 }
+
+/// The build that ships logs the fields a command changed and never the whole
+/// entity, and requires the feature that says so (ADR-0044 §1, ADR-0045 §7).
+///
+/// Here and not beside the engine, because the engine's own tests compile the
+/// switch that lets a test write the older form (`features::writes_full_state`),
+/// and this one runs the function the product has in its place.
+#[tokio::test]
+async fn a_command_logs_the_fields_it_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(cfg(dir.path()), unlock()).await.unwrap();
+    let task = core
+        .submit(Command::CreateTask(TaskDraft {
+            title: "ship the engine".into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .entity;
+    core.submit(Command::CompleteTask(task)).await.unwrap();
+    core.close().await.unwrap();
+
+    let root = VaultRootKey::from_bytes([1u8; 32]);
+    let db = sunrise_storage::Db::open(&dir.path().join("vault.db"), &root).unwrap();
+    let count = |sql: &str| -> i64 { db.conn().query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT count(*) FROM ops WHERE inner_kind = 'task.patch'"),
+        2
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM ops WHERE inner_kind LIKE 'task.%'"),
+        2
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM vault_required_features WHERE feature = 'core.field_ops'"),
+        1
+    );
+}
