@@ -12,7 +12,8 @@ use crate::engine::rebuild::check::dump;
 use crate::queries::{SearchGroup, SearchResults};
 use sunrise_domain::search::{NoticeKind, SearchKind};
 use sunrise_domain::{
-    encode_note_body, Inline, NoteBlock, PrefTarget, PrefValue, StreamDraft, StreamPatch,
+    encode_note_body, Inline, NoteBlock, PrefTarget, PrefValue, SavedViewDraft, StreamDraft,
+    StreamPatch, ViewFilter, ViewKind, ViewSort,
 };
 
 mod finds;
@@ -564,6 +565,76 @@ fn date_operators_resolve_in_the_readers_day() {
     assert_eq!(titles("created:today kind:task").len(), 4);
     assert_eq!(titles("is:late"), ["task:due last month"]);
     assert_eq!(titles("has:deadline").len(), 3);
+}
+
+/// `created:` and `has:note` read each kind's own row, not only a task's: a
+/// block's, a stream's, and those of the kinds that hold no more than the two
+/// times.
+#[test]
+fn created_and_note_match_every_kind_that_has_them() {
+    let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
+    let e = engine_clocked(clock.clone());
+    let mut db = db();
+    new_stream(&e, &mut db, "Launch", None);
+    new_context(&e, &mut db, "Errands");
+    e.apply(
+        &mut db,
+        Command::CreateBlock(block_draft(9, 1, Some("Focus"))),
+    )
+    .unwrap();
+    e.apply(
+        &mut db,
+        Command::CreateSavedView(SavedViewDraft {
+            name: "Papers".into(),
+            view: ViewKind::Search,
+            filter: ViewFilter::default(),
+            sort: ViewSort::Default,
+        }),
+    )
+    .unwrap();
+    for (kind, hit) in [
+        ("stream", "stream:Launch"),
+        ("context", "context:Errands"),
+        ("block", "block:Focus"),
+        ("view", "view:Papers"),
+    ] {
+        let found = |filter: &str| hits(&e, &db, &format!("kind:{kind} {filter}"));
+        assert_eq!(found("created:today"), [hit], "{kind}");
+        assert!(found("created<today").is_empty(), "{kind}");
+        let noted: &[&str] = if kind == "stream" { &[hit] } else { &[] };
+        assert_eq!(found("has:note"), noted, "{kind}");
+    }
+}
+
+/// Streams, like tasks, are listed last changed first where nothing else
+/// tells them apart.
+#[test]
+fn streams_are_listed_last_changed_first() {
+    let clock = Arc::new(FakeClock(PLMutex::new(NOW as u64)));
+    let e = engine_clocked(clock.clone());
+    let mut db = db();
+    let mut made = Vec::new();
+    for (i, name) in ["Garden", "Launch", "Move"].into_iter().enumerate() {
+        set_clock(&clock, NOW as u64 + 1_000 * i as u64);
+        made.push(new_stream(&e, &mut db, name, None));
+    }
+    let want = ["stream:Move", "stream:Launch", "stream:Garden"];
+    assert_eq!(hits(&e, &db, "kind:stream"), want);
+    set_clock(&clock, NOW as u64 + 5_000);
+    e.apply(
+        &mut db,
+        Command::UpdateStream {
+            id: made[0],
+            patch: StreamPatch {
+                name: Some("Garden".into()),
+                description: Some(Some(note("beds and paths"))),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    let want = ["stream:Garden", "stream:Move", "stream:Launch"];
+    assert_eq!(hits(&e, &db, "kind:stream"), want);
 }
 
 /// The three times and lateness in search (ADR-0047): `target:` reads the
