@@ -18,9 +18,12 @@ struct RestoreFromCodeView: View {
     let dismiss: () -> Void
 
     @State private var devices: DeviceListModel?
+    #if os(iOS)
+    @State private var deviceFormHeight: CGFloat = 0
+    #endif
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        SheetScaffold(step: title) {
             HStack(spacing: 10) {
                 Image(systemName: "key.horizontal")
                     .font(.title2)
@@ -29,10 +32,9 @@ struct RestoreFromCodeView: View {
                     .font(.title2.weight(.semibold))
             }
             content
-            Spacer(minLength: 0)
+        } actions: {
             actions
         }
-        .padding(28)
         .macSheetFrame(minWidth: 440, minHeight: 420)
         // A restore in flight cannot be called back, so the sheet cannot be
         // swiped away from under it either.
@@ -132,8 +134,7 @@ struct RestoreFromCodeView: View {
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             if let devices {
-                Form { DeviceListSection(model: devices) }
-                    .frame(minHeight: 160)
+                deviceForm(devices)
             }
             HStack {
                 Button(L10n.Recovery.Restore.rotate) { Task { await model.rotateKeys() } }
@@ -155,25 +156,39 @@ struct RestoreFromCodeView: View {
         }
     }
 
+    /// The device list at its own height. On iOS the sheet scrolls, and a form
+    /// inside it that scrolled too would show a few lines at a time.
+    private func deviceForm(_ devices: DeviceListModel) -> some View {
+        Form { DeviceListSection(model: devices) }
+            #if os(iOS)
+            .scrollDisabled(true)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
+            } action: { _, height in
+                deviceFormHeight = height
+            }
+            .frame(height: max(160, deviceFormHeight))
+            #else
+            .frame(minHeight: 160)
+            #endif
+    }
+
     @ViewBuilder
     private var actions: some View {
-        HStack {
-            switch model.phase {
-            case .entering, .failed:
-                Button(L10n.Action.cancel, role: .cancel, action: dismiss)
-                Spacer()
-                Button(L10n.Recovery.Restore.submit) { Task { await model.restoreAccount() } }
-                    .accentProminentButton()
-                    .disabled(!model.canRestore)
-                    .accessibilityIdentifier("restore.submit")
-            case .signingIn, .restoring:
-                EmptyView()
-            case .restored, .incomplete:
-                Spacer()
-                Button(L10n.Action.done, action: dismiss)
-                    .accentProminentButton()
-                    .accessibilityIdentifier("restore.done")
-            }
+        switch model.phase {
+        case .entering, .failed:
+            Button(L10n.Action.cancel, role: .cancel, action: dismiss)
+            SheetGap()
+            Button(L10n.Recovery.Restore.submit) { Task { await model.restoreAccount() } }
+                .accentProminentButton()
+                .disabled(!model.canRestore)
+                .accessibilityIdentifier("restore.submit")
+        case .signingIn, .restoring:
+            EmptyView()
+        case .restored, .incomplete:
+            Button(L10n.Action.done, action: dismiss)
+                .accentProminentButton()
+                .accessibilityIdentifier("restore.done")
         }
     }
 

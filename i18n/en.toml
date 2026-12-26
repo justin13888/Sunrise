@@ -702,6 +702,9 @@ setting_up = "Setting up recovery…"
 warning = "Sunrise is end-to-end encrypted. We cannot reset your account if you lose this code. This is by design — it means we can't read your data, but it also means we can't recover it for you. Save this code somewhere you'll find it years from now."
 # Under the code.
 shown_once = "Shown once. Not written to any file, and not in any log."
+# Button in place of "I have written it down" while part of the code is still
+# below the screen's edge. It scrolls down a page.
+more_below = "More below"
 # Instruction above the field the user types the code back into.
 verify_instruction = "Type the code back, to prove it is written down somewhere you can read."
 # The typed code did not match. Must keep that the account is fine.

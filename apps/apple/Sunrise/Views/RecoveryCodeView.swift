@@ -19,13 +19,14 @@ struct RecoveryCodeView: View {
     @State private var typed = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        // The words are the one content here the user must have seen to the
+        // end: "I have written it down" is not offered before that.
+        SheetScaffold(step: title, mustReachEnd: model.phase == .show) {
             header
             content
-            Spacer(minLength: 0)
+        } actions: {
             actions
         }
-        .padding(28)
         .macSheetFrame(minWidth: 420, minHeight: 380)
         .task { await model.start() }
         // A swipe would look exactly like "I have written this down".
@@ -116,42 +117,39 @@ struct RecoveryCodeView: View {
 
     @ViewBuilder
     private var actions: some View {
-        HStack {
-            Spacer()
-            switch model.phase {
-            case .idle, .working:
-                EmptyView()
-            case .show:
-                Button(L10n.Recovery.written) { model.beginVerification() }
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("recovery.written")
-            case .verify:
-                Button(L10n.Recovery.showAgain) { model.showAgain() }
-                    .accessibilityIdentifier("recovery.again")
-                Button(L10n.Recovery.confirm) { model.confirm(typed) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(typed.trimmed.isEmpty)
-                    .accessibilityIdentifier("recovery.confirm")
-            case .mismatch:
-                Button(L10n.Recovery.showAgain) {
-                    typed = ""
-                    model.showAgain()
-                }
+        switch model.phase {
+        case .idle, .working:
+            EmptyView()
+        case .show:
+            Button(L10n.Recovery.written) { model.beginVerification() }
                 .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("recovery.written")
+        case .verify:
+            Button(L10n.Recovery.showAgain) { model.showAgain() }
                 .accessibilityIdentifier("recovery.again")
-                Button(L10n.Action.tryAgain) { model.beginVerification() }
-                    .accessibilityIdentifier("recovery.retry")
-            case .done, .notThisDevice:
-                Button(L10n.Action.done, action: dismiss)
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("recovery.done")
-            case .failed:
-                Button(L10n.Action.tryAgain) { Task { await model.start() } }
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("recovery.retry")
-                Button(L10n.Recovery.notNow, action: dismiss)
-                    .accessibilityIdentifier("recovery.later")
+            Button(L10n.Recovery.confirm) { model.confirm(typed) }
+                .keyboardShortcut(.defaultAction)
+                .disabled(typed.trimmed.isEmpty)
+                .accessibilityIdentifier("recovery.confirm")
+        case .mismatch:
+            Button(L10n.Recovery.showAgain) {
+                typed = ""
+                model.showAgain()
             }
+            .keyboardShortcut(.defaultAction)
+            .accessibilityIdentifier("recovery.again")
+            Button(L10n.Action.tryAgain) { model.beginVerification() }
+                .accessibilityIdentifier("recovery.retry")
+        case .done, .notThisDevice:
+            Button(L10n.Action.done, action: dismiss)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("recovery.done")
+        case .failed:
+            Button(L10n.Action.tryAgain) { Task { await model.start() } }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("recovery.retry")
+            Button(L10n.Recovery.notNow, action: dismiss)
+                .accessibilityIdentifier("recovery.later")
         }
     }
 
@@ -177,14 +175,17 @@ struct RecoveryCodeView: View {
 
 /// Rows of four, matching what `sunrise bootstrap` prints — twenty-four words
 /// on one wrapped line is what a transcription error looks like before it
-/// happens. Fewer to a row where four do not fit: an iPhone is too narrow for
-/// four of the longest words, and a word broken over two lines is the same
-/// error by another route.
+/// happens. The four columns share the width evenly where there is room for
+/// four of the longest word, which a Mac's sheet always has. Below that they
+/// are as wide as their words, and then fewer to a row: an iPhone is too
+/// narrow for four of the longest words, and a word broken over two lines is
+/// the same error by another route.
 struct RecoveryWordGrid: View {
     let words: [String]
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
+            grid(columns: 4, evenly: true)
             grid(columns: 4)
             grid(columns: 3)
             grid(columns: 2)
@@ -192,19 +193,36 @@ struct RecoveryWordGrid: View {
         }
     }
 
-    private func grid(columns: Int) -> some View {
+    private func grid(columns: Int, evenly: Bool = false) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
             ForEach(Array(stride(from: 0, to: words.count, by: columns)), id: \.self) { start in
                 GridRow {
                     ForEach(start ..< min(start + columns, words.count), id: \.self) { index in
-                        Text(words[index])
-                            .font(.body.monospaced())
-                            .fixedSize()
+                        if evenly {
+                            // The longest word sets every column's least
+                            // width, so they fit only if equal ones do.
+                            ZStack(alignment: .leading) {
+                                word(longest).hidden()
+                                word(words[index])
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            word(words[index])
+                        }
                     }
                 }
             }
         }
     }
+
+    private func word(_ text: String) -> some View {
+        Text(text)
+            .font(.body.monospaced())
+            .fixedSize()
+    }
+
+    /// In a monospaced font, the one with the most letters.
+    private var longest: String { words.max { $0.count < $1.count } ?? "" }
 }
 
 #Preview("Shown") {

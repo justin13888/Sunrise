@@ -35,6 +35,13 @@ struct RecoveryWordGridTests {
         #expect(wide.height < narrow.height)
     }
 
+    /// Where four fit, the columns share the width evenly: drawn as wide as
+    /// what it was offered, not packed at the left.
+    @Test
+    func theColumnsShareAWideSheet() {
+        #expect(Self.size(of: Self.mixed, offered: 600).width == 600)
+    }
+
     private static func size(of words: [String], offered width: CGFloat) -> CGSize {
         let grid = RecoveryWordGrid(words: words)
         let offered = CGSize(width: width, height: 2000)
