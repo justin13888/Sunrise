@@ -1,0 +1,472 @@
+//! Everything at once: devices that write, read late or not at all, pin over
+//! each other, restart and join, one that was revoked and one that wrote two
+//! histories, and a relay that fails (#1538).
+
+use super::forks::titles;
+use super::*;
+use std::collections::BTreeSet;
+
+/// One thing that happens in the account. A device is named by its place among
+/// those that may do it.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Step {
+    /// A device writes a task.
+    Write(usize),
+    /// The copy of a device writes one, which only [`Storm::whole`] receives
+    /// now, and the copied device when it reads.
+    WriteOther,
+    /// A device reads some of what it has not, oldest first.
+    Read(usize, usize),
+    /// The relay evicts what a device has not read.
+    Evict(usize),
+    /// A device of `core-v0.2.0` pins its own record over whatever is there.
+    PinUnread(usize),
+    /// The pin is one the revoked device left: its record as it is, one that
+    /// says it reaches further than any op, one whose chains are not its own,
+    /// or one with a broken signature.
+    Forge(usize),
+    /// A device's session ticks, with the relay failing the calls after the
+    /// first few.
+    Tick(usize, u32),
+    /// A device's process starts again.
+    Restart(usize),
+    /// Another device joins the account. What was written before is gone.
+    Pair,
+    /// The relay refuses every upload for a day, in which a device ticks.
+    Outage(usize),
+    /// A day passes.
+    Day,
+}
+
+/// The seed of the first device that joins later.
+const LATER: u8 = 41;
+
+struct Storm {
+    account: Account,
+    /// One is revoked, one is copied, and one has every op the relay ever took.
+    /// The last two are never away for longer than the relay keeps ops. The
+    /// fourth has the least id at first.
+    revoked: usize,
+    copied: usize,
+    whole: usize,
+    copy: (Arc<Core>, tempfile::TempDir),
+    relay: Relay,
+    withheld: Vec<crate::snapshot_sync::Withheld>,
+    /// The Inbox ops the relay took, and those each device has not read.
+    ops: Vec<Vec<u8>>,
+    unread: Vec<Vec<usize>>,
+    /// What each device's Inbox held after the step before.
+    held: Vec<Vec<String>>,
+    written: usize,
+    days: u64,
+}
+
+/// `to` reads every vault-meta op `from` ever wrote, in whatever order they
+/// apply.
+async fn read_all_meta(from: &Core, to: &Core) {
+    let mut left = from.own_stream_ops(META_STREAM);
+    loop {
+        let mut refused = Vec::new();
+        for op in &left {
+            if to.apply_remote_all(op).await.is_err() {
+                refused.push(op.clone());
+            }
+        }
+        if refused.is_empty() {
+            return;
+        }
+        assert!(
+            refused.len() < left.len(),
+            "{} ops do not apply",
+            refused.len()
+        );
+        left = refused;
+    }
+}
+
+impl Storm {
+    async fn new() -> Self {
+        let mut account = Account::of(4).await;
+        // The founder is never the one revoked, since it alone can pair.
+        let mut roles: Vec<usize> = (1..4).collect();
+        roles.sort_by_key(|d| *d == account.founder);
+        let [revoked, copied, whole] = roles[..] else {
+            unreachable!()
+        };
+        let copy = account.fork(copied).await;
+        let mut it = Self {
+            revoked,
+            copied,
+            whole,
+            relay: relay_pinning(None),
+            withheld: (0..4)
+                .map(|_| crate::snapshot_sync::Withheld::new())
+                .collect(),
+            ops: Vec::new(),
+            unread: vec![Vec::new(); 4],
+            held: vec![Vec::new(); 4],
+            written: 0,
+            days: 0,
+            copy,
+            account,
+        };
+        // Something of the revoked device's own is in the account.
+        it.write(revoked).await;
+        for d in 0..4 {
+            it.read(d, usize::MAX).await;
+        }
+        revoke(it.core(it.account.founder), it.core(revoked)).await;
+        it.share_meta().await;
+        it
+    }
+
+    /// Every member reads every other's vault-meta ops.
+    async fn share_meta(&self) {
+        for _ in 0..2 {
+            for from in self.members() {
+                for to in self.members().into_iter().filter(|to| *to != from) {
+                    read_all_meta(self.core(from), self.core(to)).await;
+                }
+            }
+        }
+        for d in self.members() {
+            acknowledged(self.core(d));
+        }
+    }
+
+    fn core(&self, d: usize) -> &Arc<Core> {
+        &self.account.devices[d]
+    }
+
+    fn members(&self) -> Vec<usize> {
+        let all = 0..self.account.devices.len();
+        all.filter(|d| *d != self.revoked).collect()
+    }
+
+    /// The `n`th member, around.
+    fn member(&self, n: usize) -> usize {
+        let members = self.members();
+        members[n % members.len()]
+    }
+
+    async fn write(&mut self, d: usize) {
+        self.written += 1;
+        let title = format!("Task {:03}", self.written);
+        let ops = write(self.core(d), &title).await;
+        self.send(d, ops);
+    }
+
+    /// The relay takes `ops` of `d`, and every other device has them to read.
+    fn send(&mut self, d: usize, ops: Vec<Vec<u8>>) {
+        for op in ops {
+            for (reader, unread) in self.unread.iter_mut().enumerate() {
+                if reader != d {
+                    unread.push(self.ops.len());
+                }
+            }
+            self.ops.push(op);
+        }
+    }
+
+    /// What `d`'s log keeping wrote reaches the relay.
+    fn compact(&mut self, d: usize) {
+        self.core(d).compact_op_log().unwrap();
+        let ops = unsent(self.core(d), INBOX);
+        acknowledged(self.core(d));
+        self.send(d, ops);
+    }
+
+    /// `d` reads the first `n` ops it has not, and says what it holds then.
+    async fn read(&mut self, d: usize, n: usize) {
+        let n = n.min(self.unread[d].len());
+        for op in self.unread[d].drain(..n).collect::<Vec<_>>() {
+            // Where it holds the copy's op at that place, it keeps that.
+            let read = self.core(d).apply_remote_all(&self.ops[op]).await;
+            read.unwrap();
+        }
+        self.core(d).sync_publish_due_digests();
+        let ops = unsent(self.core(d), INBOX);
+        acknowledged(self.core(d));
+        self.send(d, ops);
+    }
+
+    /// One tick of `d`'s session. Returns how many records it uploaded.
+    async fn tick(&mut self, d: usize) -> usize {
+        let mut session = publisher(&self.account.devices[d], &self.relay);
+        session.withheld = std::mem::take(&mut self.withheld[d]);
+        session.asked();
+        session.tick(MetaRead::Whole).await;
+        let uploads = session.asked().2;
+        self.withheld[d] = session.withheld;
+        uploads
+    }
+
+    fn day(&mut self) {
+        self.days += 1;
+        self.account.pass(DAY);
+    }
+
+    async fn step(&mut self, step: Step) {
+        match step {
+            Step::Write(d) => self.write(self.member(d)).await,
+            Step::WriteOther => {
+                self.written += 1;
+                let title = format!("Task {:03}, by the copy", self.written);
+                let ops = write(&self.copy.0, &title).await;
+                read(self.core(self.whole), &ops).await;
+                // The relay sends a device what is signed as its own, too.
+                for op in ops {
+                    self.unread[self.copied].push(self.ops.len());
+                    self.ops.push(op);
+                }
+            }
+            Step::Read(d, n) => self.read(self.member(d), n).await,
+            Step::Evict(d) => {
+                let d = self.member(d);
+                if d != self.copied && d != self.whole {
+                    self.unread[d].clear();
+                }
+            }
+            Step::PinUnread(d) => {
+                let own = self.core(self.member(d)).seal_snapshot(INBOX).unwrap();
+                if let Ok(own) = own {
+                    self.relay.lock().pinned = Some(own.record);
+                }
+            }
+            Step::Forge(how) => {
+                let writer = self.core(self.revoked);
+                let record = record_of(writer, INBOX);
+                let mut forged = match how % 4 {
+                    1 => writer.reclaimed_snapshot(&record, 1, |_, seq, _| *seq = u64::MAX >> 2),
+                    2 => writer.reclaimed_snapshot(&record, 1, |_, _, root| root[0] ^= 1),
+                    _ => record,
+                };
+                if how % 4 == 3 {
+                    *forged.last_mut().unwrap() ^= 1;
+                }
+                self.relay.lock().pinned = Some(forged);
+            }
+            Step::Tick(d, calls) => {
+                let d = self.member(d);
+                self.compact(d);
+                self.relay.lock().fails_after = Some(calls);
+                assert!(self.tick(d).await <= 3, "in one tick");
+                self.relay.lock().fails_after = None;
+            }
+            Step::Restart(d) => {
+                let d = self.member(d);
+                self.withheld[d].clear();
+                self.account.restart(d).await;
+            }
+            Step::Pair => self.pair().await,
+            Step::Outage(d) => {
+                let d = self.member(d);
+                self.relay.lock().refuses = true;
+                let mut uploads = 0;
+                for _ in 0..144 {
+                    uploads += self.tick(d).await;
+                    self.account.pass(DAY / 144);
+                }
+                self.days += 1;
+                self.relay.lock().refuses = false;
+                assert!(uploads <= 9, "{uploads} uploads in a day");
+            }
+            Step::Day => self.day(),
+        }
+    }
+
+    async fn pair(&mut self) {
+        let seed = LATER + 2 * u8::try_from(self.account.devices.len()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = repair_cfg(&self.account.clock, dir.path());
+        let new = behind_as(seed, self.core(self.account.founder), cfg).await;
+        self.account.devices.push(Arc::new(new));
+        self.account.dirs.push(dir);
+        self.withheld.push(crate::snapshot_sync::Withheld::new());
+        self.unread.push(Vec::new());
+        self.held.push(Vec::new());
+        self.share_meta().await;
+    }
+
+    /// Nothing a member's Inbox held before is gone from it.
+    async fn nothing_lost(&mut self, after: &str) {
+        for d in self.members() {
+            let now = titles(self.core(d)).await;
+            for title in &self.held[d] {
+                assert!(now.contains(title), "device {d} lost {title:?} to {after}");
+            }
+            self.held[d] = now;
+        }
+    }
+
+    /// Every member's session goes on for three weeks with a relay that works,
+    /// and each catches up from what is pinned. All of them then hold what any
+    /// held, and only a compactor still uploads.
+    async fn settle(mut self) {
+        for d in [self.copied, self.whole] {
+            self.read(d, usize::MAX).await;
+        }
+        self.nothing_lost("reading").await;
+        let all: BTreeSet<String> = self.held.iter().flatten().cloned().collect();
+        // The days each device repaired on.
+        let mut repairs = vec![Vec::new(); self.account.devices.len()];
+        for day in 0..22 {
+            self.day();
+            for d in self.members() {
+                self.read(d, usize::MAX).await;
+                self.compact(d);
+                let compacts = self.core(d).compacts(INBOX);
+                let uploads = self.tick(d).await + self.tick(d).await;
+                assert!(uploads <= 3, "device {d} on day {day}: {uploads}");
+                if !compacts && uploads > 0 {
+                    repairs[d].push(day);
+                }
+                let mut transport = EvictingTransport(Arc::clone(&self.relay));
+                let mut tried = TriedPins::new();
+                crate::snapshot_sync::recover(self.core(d), &mut transport, INBOX, &mut tried)
+                    .await;
+            }
+            self.nothing_lost("a day of ticks").await;
+        }
+        assert!(self.days < 30, "a silent device is forgotten after that");
+        // A device may learn of the fork late, and adds its side then.
+        for days in &repairs {
+            let settled = days.len() <= 4 && days.last().is_none_or(|day| *day < 17);
+            assert!(settled, "each repaired on {repairs:?}");
+        }
+        for d in self.members() {
+            let held: BTreeSet<String> = titles(self.core(d)).await.into_iter().collect();
+            let missing: Vec<_> = all.difference(&held).collect();
+            let (revoked, copied, whole) = (self.revoked, self.copied, self.whole);
+            assert!(
+                missing.is_empty(),
+                "device {d} never got {missing:?}; revoked {revoked}, copied {copied}, whole {whole}"
+            );
+        }
+    }
+}
+
+/// Run `steps`, and then let the account settle.
+async fn weathers(steps: &[Step]) {
+    let mut storm = Storm::new().await;
+    for step in steps {
+        storm.step(*step).await;
+        storm.nothing_lost(&format!("{step:?}")).await;
+    }
+    storm.settle().await;
+}
+
+/// Orders a change to this code could break first, whatever the generator finds.
+#[tokio::test]
+async fn known_storms_settle() {
+    use self::Step::{
+        Day, Evict, Forge, Outage, Pair, PinUnread, Read, Restart, Tick, Write, WriteOther,
+    };
+    const GO: u32 = u32::MAX;
+    for steps in [
+        &[Write(2), Forge(1), Pair, Write(1), Read(3, 9), Tick(2, GO)][..],
+        &[
+            Write(1),
+            WriteOther,
+            Read(0, 9),
+            Evict(2),
+            PinUnread(0),
+            Tick(2, GO),
+        ],
+        &[
+            Write(2),
+            Evict(0),
+            Write(2),
+            Read(0, 9),
+            PinUnread(1),
+            Outage(2),
+        ],
+        &[
+            WriteOther,
+            Forge(2),
+            Day,
+            Tick(2, 3),
+            Restart(2),
+            Tick(2, 1),
+            Pair,
+        ],
+        &[
+            Write(2),
+            Forge(3),
+            Pair,
+            Restart(3),
+            Forge(0),
+            Tick(3, 4),
+            Tick(3, GO),
+        ],
+    ] {
+        weathers(steps).await;
+    }
+}
+
+mod orders {
+    use super::{weathers, Step};
+    use proptest::prelude::*;
+
+    fn step() -> impl Strategy<Value = Step> {
+        let device = || 0..6_usize;
+        prop_oneof![
+            4 => device().prop_map(Step::Write),
+            2 => Just(Step::WriteOther),
+            3 => (device(), 1..6_usize).prop_map(|(d, n)| Step::Read(d, n)),
+            1 => device().prop_map(Step::Evict),
+            2 => device().prop_map(Step::PinUnread),
+            2 => (0..4_usize).prop_map(Step::Forge),
+            4 => (device(), prop_oneof![0..12_u32, Just(u32::MAX)])
+                .prop_map(|(d, calls)| Step::Tick(d, calls)),
+            1 => device().prop_map(Step::Restart),
+            1 => Just(Step::Pair),
+            1 => device().prop_map(Step::Outage),
+            1 => Just(Step::Day),
+        ]
+    }
+
+    /// Any order of steps, of which few enough make a day pass, or a device
+    /// join, that the devices still know each other at the end.
+    fn storm() -> impl Strategy<Value = Vec<Step>> {
+        proptest::collection::vec(step(), 1..24).prop_map(|mut steps| {
+            let (mut days, mut pairs) = (0, 0);
+            steps.retain(|step| match step {
+                Step::Day | Step::Outage(_) => {
+                    days += 1;
+                    days <= 6
+                }
+                Step::Pair => {
+                    pairs += 1;
+                    pairs <= 2
+                }
+                _ => true,
+            });
+            steps
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: sunrise_test_seed::proptest_cases(8),
+            failure_persistence: Some(Box::new(
+                proptest::test_runner::FileFailurePersistence::Direct(
+                    "proptest-regressions/tests/repair_storm.txt",
+                ),
+            )),
+            rng_seed: sunrise_test_seed::proptest_rng_seed(),
+            ..ProptestConfig::default()
+        })]
+
+        /// No op a member holds is ever lost, repairs settle, and what they
+        /// upload stays bounded.
+        #[test]
+        fn any_storm_settles(steps in storm()) {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(weathers(&steps));
+        }
+    }
+}

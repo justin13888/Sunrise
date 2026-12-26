@@ -617,9 +617,12 @@ the op log, so they reach back as far as the retention window and no further.
   repairing devices settle; a revoked or forged pin is never taken for complete
   (`repair/refused.rs`); a repair across a fork adds and then stops
   (`repair/forks.rs`); what a repair that cannot end seals and uploads, across
-  restarts (`repair/backoff.rs`); and a property that devices writing, reading each
+  restarts (`repair/backoff.rs`); a property that devices writing, reading each
   other with gaps and pinning over each other unread, in any order, end with
-  every task everywhere.
+  every task everywhere; and one that nothing a member holds is lost, repairs
+  settle and uploads stay bounded where a device is revoked, one is copied, pins
+  are forged, the relay fails, and devices restart and join
+  (`repair/storm.rs`).
 - `crates/sunrise-e2e/src/cross_version/repair.rs`: the same between a
   `core-v0.2.0` compactor and this build, over the real relay.
 - `crates/sunrise-bench/benches/compaction.rs`: the op log at 10k and 100k
