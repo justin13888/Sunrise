@@ -227,7 +227,8 @@ extension VaultTabs {
                 isPresented: Binding(
                     get: { surfaces.isCapturing && !session.coversTheShell },
                     set: { if !$0 { surfaces.captureDismissed() } }
-                )
+                ),
+                onDismiss: surfaces.openNextCapture
             ) {
                 if let capture = surfaces.capture {
                     QuickCaptureView(

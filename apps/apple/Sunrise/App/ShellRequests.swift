@@ -24,14 +24,15 @@ struct ShellRequests: Equatable {
     private(set) var waiting: [ShellRequest] = []
     /// Links that arrived with no vault open, waiting for one.
     private(set) var heldLinks: [DeepLink] = []
+    /// Texts capture links brought, waiting for the open vault's capture field.
+    private(set) var captureTexts: [String] = []
     /// How many were ever posted. Without it, taking a request and making the
     /// same one again before the window looks is no change to observe, and
     /// that key goes dead (#1536).
     private var posted = 0
 
     /// Ask for `request`. A command is run once per press; a screen or sheet
-    /// already waiting is not asked for twice, because raising a window can
-    /// deliver one link twice.
+    /// already waiting is not asked for twice: showing it once is the answer.
     mutating func post(_ request: ShellRequest) {
         if case .command = request {} else if waiting.contains(request) { return }
         waiting.append(request)
@@ -54,10 +55,25 @@ struct ShellRequests: Equatable {
         return heldLinks
     }
 
+    /// Keep `text` until the capture field is free; one already waiting is
+    /// enough.
+    mutating func queue(captureText text: String) {
+        if !captureTexts.contains(text) { captureTexts.append(text) }
+    }
+
+    /// The oldest text, for the field alone.
+    mutating func takeCaptureText() -> String? {
+        captureTexts.isEmpty ? nil : captureTexts.removeFirst()
+    }
+
     /// The vault these were asked of has closed. Held links were asked of
-    /// none, and stay.
-    mutating func vaultClosed() {
+    /// none, and stay. So does a link's text nobody has added or dismissed,
+    /// which was for no vault in particular: `unsent` is the one in the field.
+    mutating func vaultClosed(unsent: String? = nil) {
         waiting = []
+        let texts = [unsent].compactMap(\.self).filter { !$0.trimmed.isEmpty } + captureTexts
+        captureTexts = []
+        texts.forEach { hold(.capture(text: $0)) }
     }
 }
 
@@ -93,6 +109,33 @@ extension AppSurfaces {
             return
         }
         open(link)
+    }
+
+    /// Follow a URL the system handed to a window.
+    ///
+    /// The window the system chose may not be the one in front: on a Mac that
+    /// can be a snapshot's, which grants nothing, so a vault window comes
+    /// forward. It never opens one, because the system already has.
+    func follow(_ url: URL) {
+        guard let link = DeepLink(url: url) else { return }
+        open(link)
+        #if os(macOS)
+        if link.request != nil { windows.bringForward() }
+        #endif
+    }
+
+    /// Run a link's own write, after every one asked for before it.
+    ///
+    /// One at a time, because each reads before it writes: two focus links in
+    /// one breath would both see no session running and start two. Dropped if
+    /// the vault it was asked of has closed by its turn.
+    func write(_ run: @escaping @MainActor (AppSurfaces) async -> Void) {
+        let (before, asked) = (linkWrites, vault)
+        linkWrites = _Concurrency.Task { [weak self] in
+            await before?.value
+            guard let self, vault === asked else { return }
+            await run(self)
+        }
     }
 
     /// Act on every link that arrived before this vault opened. Called at the
@@ -147,6 +190,9 @@ struct RunsShellRequests: ViewModifier {
         content.onChange(of: Turn(requests: surfaces.requests, isReady: isReady), initial: true) { _, turn in
             guard turn.isReady else { return }
             while let request = surfaces.requests.take() { run(request) }
+        }
+        .onChange(of: session.coversTheShell) { _, isCovered in
+            if !isCovered { surfaces.showCaptureField() }
         }
     }
 }

@@ -128,6 +128,68 @@ enum SunriseWindow: String {
     case main
 }
 
+/// The windows that show a vault, which are the ones a command or a link can
+/// be granted in.
+///
+/// They say so themselves (``IsVaultWindow``). A window that can merely become
+/// main may be a snapshot's, or the About panel, and none of those takes what
+/// ``AppSurfaces/requests`` holds.
+@MainActor
+final class VaultWindows {
+    private let all = NSHashTable<NSWindow>.weakObjects()
+    /// Opens another, for a caller outside every view. Set by each window as
+    /// it appears, and it outlives them.
+    var openAnother: (() -> Void)?
+
+    func add(_ window: NSWindow) { all.add(window) }
+
+    /// Bring the one nearest the front forward, or return `false` when none
+    /// is on screen.
+    @discardableResult
+    func bringForward() -> Bool {
+        let frontFirst = NSApplication.shared.orderedWindows.filter(all.contains) + all.allObjects
+        guard let window = frontFirst.first(where: \.isVisible) else { return false }
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+}
+
+/// Counts the window this is in among the ``VaultWindows``.
+struct IsVaultWindow: ViewModifier {
+    let windows: VaultWindows
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content
+            .background(Finder(windows: windows))
+            .onAppear { windows.openAnother = { openWindow(id: SunriseWindow.main.rawValue) } }
+    }
+
+    private struct Finder: NSViewRepresentable {
+        let windows: VaultWindows
+
+        func makeNSView(context _: Context) -> FinderView { FinderView(windows: windows) }
+        func updateNSView(_: FinderView, context _: Context) {}
+    }
+
+    private final class FinderView: NSView {
+        private let windows: VaultWindows
+
+        init(windows: VaultWindows) {
+            self.windows = windows
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { windows.add(window) }
+        }
+    }
+}
+
 extension OpenWindowAction {
     /// Bring a vault window forward, opening one only when there is none.
     ///
@@ -135,19 +197,11 @@ extension OpenWindowAction {
     /// there is none". Not `openWindow(id:)` on its own: on a `WindowGroup`
     /// that opens a *new* window on every call, so each such command opened
     /// another window beside the one already there. File → Export
-    /// Everything… left two, both showing its sheet (#1353). Panels do not
-    /// count, as in `AppSurfaces.raiseWindow`: the capture panel and the menu
-    /// bar's own window cannot show a screen.
+    /// Everything… left two, both showing its sheet (#1353).
     @MainActor
-    func showMainWindow() {
-        let app = NSApplication.shared
-        app.activate()
-        let shown = { (window: NSWindow) in window.isVisible && window.canBecomeMain }
-        if let window = app.mainWindow.flatMap({ shown($0) ? $0 : nil }) ?? app.windows.first(where: shown) {
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            callAsFunction(id: SunriseWindow.main.rawValue)
-        }
+    func showMainWindow(among windows: VaultWindows) {
+        NSApplication.shared.activate()
+        if !windows.bringForward() { callAsFunction(id: SunriseWindow.main.rawValue) }
     }
 }
 

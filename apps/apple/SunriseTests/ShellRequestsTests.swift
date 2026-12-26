@@ -7,7 +7,7 @@ import Testing
 /// against real vaults and the platform's real shell, because every bug here
 /// was in the hand-over between the two.
 @MainActor
-struct ShellRequestsTests {
+struct ShellRequestsTests: ShellTesting {
     // MARK: - Before a vault is open
 
     /// The issue's own sequence (#1536): a key pressed while the vault is
@@ -82,6 +82,29 @@ struct ShellRequestsTests {
         #expect(try await eventually {
             try await FocusSessions.running(in: vault.bridge)?.start.taskId == task
         })
+        surfaces.detach()
+        await vault.bridge.shutdown()
+    }
+
+    /// Each held focus link reads whether a session is running before it starts
+    /// one, so run together two of them would start two.
+    @Test
+    func twoHeldFocusLinksStartOneSession() async throws {
+        let vault = try await TestVault()
+        let first = try await SystemSurfaceFixture.task("Write the report", in: vault.bridge)
+        let second = try await SystemSurfaceFixture.task("Read the report", in: vault.bridge)
+        let surfaces = AppSurfaces()
+
+        surfaces.open(.focus(first))
+        surfaces.open(.focus(second))
+        surfaces.attach(bridge: vault.bridge)
+        await surfaces.linkWrites?.value
+
+        guard case let .focusSessions(running) = try await vault.bridge.query(.runningFocusSessions) else {
+            Issue.record("the vault answers which sessions run")
+            return
+        }
+        #expect(running.map(\.start.taskId) == [first], "the first asked for, and only it")
         surfaces.detach()
         await vault.bridge.shutdown()
     }
@@ -316,102 +339,4 @@ struct ShellRequestsTests {
         requests.post(.sheet(.triage))
         #expect(requests.waiting.count == 3, "one screen delivered twice is one request")
     }
-
-    // MARK: - Fixtures
-
-    /// Capture `titles` as the app does, so each is one step ⌘Z takes back.
-    private func capture(_ titles: [String], in bridge: CoreBridge) async throws {
-        for title in titles {
-            let draft = TaskDraftIn(
-                title: title, body: nil, streamId: nil, contexts: [], priority: nil, energy: nil,
-                estimatedDurationS: nil, scheduledAt: nil, dueAt: nil, schedulingConstraints: [],
-                assignee: nil, reminderLeadS: nil
-            )
-            _ = try await bridge.submitUndoable(.createTask(draft: draft), label: title)
-        }
-    }
-
-    private func inbox(_ bridge: CoreBridge) async throws -> [String] {
-        let titles = try await SystemSurfaceFixture.inbox(bridge).map(\.title)
-        return ["One", "Two", "Three"].filter(titles.contains)
-    }
-
-    private func eventually(_ holds: () async throws -> Bool) async throws -> Bool {
-        for _ in 0..<200 {
-            if try await holds() { return true }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        return false
-    }
-
-    /// Long enough for anything already asked for to have run.
-    private func settle() async throws { try await Task.sleep(for: .milliseconds(700)) }
 }
-
-/// The platform's own shell on screen, as ``RootView`` builds it.
-@MainActor
-private struct HostedShell {
-    let session: SessionModel
-    #if os(macOS)
-    private let window: NSWindow
-    private let front: Front
-    #else
-    private let window: UIWindow
-    #endif
-
-    init(bridge: CoreBridge, surfaces: AppSurfaces, session: SessionModel? = nil, inFront: Bool = true) {
-        self.session = session ?? SessionModel(
-            location: VaultLocation(directory: URL.temporaryDirectory),
-            rootStore: StubRootStore(),
-            appVersion: "test",
-            account: AccountModel(store: StubCredentialStore())
-        )
-        let shell = VaultShell(bridge: bridge, session: self.session, surfaces: surfaces)
-        #if os(macOS)
-        let frame = CGRect(x: 0, y: 0, width: 900, height: 600)
-        window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        front = Front(isInFront: inFront)
-        window.contentView = NSHostingView(rootView: FrontWindow(front: front, shell: shell))
-        window.orderFront(nil)
-        #else
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first else { preconditionFailure("the test host has a scene") }
-        window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: shell)
-        window.isHidden = false
-        #endif
-    }
-
-    #if os(macOS)
-    func bringForward() { front.isInFront = true }
-    var isEditingText: Bool { window.firstResponder is NSTextView }
-    #endif
-
-    func close() {
-        #if os(macOS)
-        window.contentView = nil
-        window.close()
-        #else
-        window.isHidden = true
-        window.rootViewController = nil
-        #endif
-    }
-}
-
-#if os(macOS)
-/// Which window is in front, said by the test: its host app is not the one in
-/// front, so no real window ever would be.
-@MainActor
-@Observable
-private final class Front {
-    var isInFront: Bool
-    init(isInFront: Bool) { self.isInFront = isInFront }
-}
-
-private struct FrontWindow: View {
-    let front: Front
-    let shell: VaultShell
-    var body: some View { shell.environment(\.appearsActive, front.isInFront) }
-}
-#endif

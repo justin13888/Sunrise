@@ -107,6 +107,14 @@ final class AppSurfaces {
         printRefusal = reason
     }
 
+    /// The session `vault` belongs to, asked whether something covers the
+    /// shell. Its scene owns it, not these surfaces.
+    @ObservationIgnored weak var session: SessionModel?
+
+    /// The last of the links' own writes; each waits for the one before. See
+    /// ``write(_:)``.
+    @ObservationIgnored var linkWrites: _Concurrency.Task<Void, Never>?
+
     /// What a menu item, a key or a link has asked of the window, and the
     /// links waiting for a vault.
     ///
@@ -129,20 +137,23 @@ final class AppSurfaces {
     /// link can seed the field after the surface has cleared it.
     private(set) var capture: CaptureModel?
 
-    #if os(macOS)
-    private let hotkey = HotkeyCenter()
-    private var panel: QuickCapturePanel?
-    private var hotkeyWatcher: _Concurrency.Task<Void, Never>?
-    #else
-    /// Whether the capture sheet should be on screen.
+    /// Whether the capture field has been asked for and not dismissed. It is
+    /// on screen unless the recovery-code or restore sheet covers the shell.
     ///
-    /// iOS's answer to the borderless panel. A panel is a window owned by the
-    /// object that owns the hotkey, which is what lets ⌘⇧N work with every
-    /// window closed; a phone has neither a hotkey nor a second window, so
-    /// capture is a sheet over the app and the request to show it travels the
-    /// same way ``requests`` do — set here, taken by the view that
-    /// can actually present it.
-    private(set) var isCapturing = false
+    /// On iOS this is what presents the sheet. On macOS the panel is a window
+    /// owned by the object that owns the hotkey, which is what lets ⌘⇧N work
+    /// with every window closed, so ``showCaptureField()`` presents it.
+    var isCapturing = false
+    /// Whether what is in the field came from a link, and so is held again if
+    /// the vault closes before it is sent.
+    @ObservationIgnored var captureTextIsALinks = false
+
+    #if os(macOS)
+    /// The windows a request can be granted in.
+    let windows = VaultWindows()
+    private(set) var panel: QuickCapturePanel?
+    private let hotkey = HotkeyCenter()
+    private var hotkeyWatcher: _Concurrency.Task<Void, Never>?
     #endif
 
     /// Bind to an open vault. Called when the session unlocks, and again on
@@ -163,7 +174,10 @@ final class AppSurfaces {
     /// Every new window attaches the vault that is already open, so for the
     /// same bridge the capture field and what is waiting for a window both
     /// stay: the link that opened the window may be what filled them.
-    func attach(bridge: CoreBridge) {
+    ///
+    /// `session` is the one `bridge` belongs to.
+    func attach(bridge: CoreBridge, session: SessionModel? = nil) {
+        self.session = session
         let isAlreadyOpen = vault === bridge
         if isAlreadyOpen { releaseServices() } else { releaseVault() }
         vault = bridge
@@ -213,9 +227,11 @@ final class AppSurfaces {
         #if os(macOS)
         // The panel owns the field on macOS because it owns the window the
         // field lives in — see `macOS/QuickCapturePanel.swift`.
-        let panel = QuickCapturePanel(bridge: bridge) { [weak self] draft in
-            try await self?.commitCapture(draft)
-        }
+        let panel = QuickCapturePanel(
+            bridge: bridge,
+            commit: { [weak self] draft in try await self?.commitCapture(draft) },
+            dismissed: { [weak self] in self?.captureDismissed() }
+        )
         self.panel = panel
         capture = panel.capture
         #else
@@ -265,45 +281,6 @@ final class AppSurfaces {
         routineTimer == .running(vault: ObjectIdentifier(bridge))
     }
 
-    /// Put a capture field in front of the user, over whatever they were doing.
-    ///
-    /// One entry point on both platforms, so that a hotkey, a menu item, a
-    /// Control Center control, a widget tap and a `sunrise://capture` link all
-    /// reach capture the same way. What appears differs — a borderless panel
-    /// on macOS, a sheet on iOS — and that is the only part that is guarded.
-    ///
-    /// A no-op with an explanation rather than a crash when the vault is not
-    /// open: capture writes, and a field that silently discarded what someone
-    /// typed into it is worse than one that never appeared.
-    func openQuickCapture(prefill: String = "") {
-        #if os(macOS)
-        guard let panel else {
-            Platform.refusalFeedback()
-            return
-        }
-        panel.present()
-        #else
-        guard capture != nil else {
-            Platform.refusalFeedback()
-            return
-        }
-        // Cleared here rather than by the sheet, because the panel's
-        // `present()` does the same on macOS: a field still holding last
-        // night's half-typed line commits the wrong thing the first time
-        // someone taps Add without reading it.
-        capture?.clear()
-        isCapturing = true
-        #endif
-        if !prefill.isEmpty { capture?.text = prefill }
-    }
-
-    #if !os(macOS)
-    /// The capture sheet has been dismissed.
-    func captureDismissed() {
-        isCapturing = false
-    }
-    #endif
-
     /// Write one captured line into the vault that is open *now*.
     ///
     /// Undoable, as a capture into a list is. Throws rather than swallowing: a
@@ -317,6 +294,8 @@ final class AppSurfaces {
         #endif
         let label = L10n.Undo.captureTask(title: draft.title)
         _ = try await vault.submitUndoable(.createTask(draft: draft), label: label)
+        captureTextIsALinks = false
+        fillCaptureField()
     }
 
     /// Act on a `sunrise://` link, from wherever it came.
@@ -339,19 +318,21 @@ final class AppSurfaces {
         }
         guard vault != nil else {
             requests.hold(link)
-            if raisingAWindow, link.request != nil { raiseWindow(for: link) }
+            if raisingAWindow, link.request != nil { raiseWindow() }
             return
         }
         switch link {
         case let .capture(text): openQuickCapture(prefill: text)
-        case let .task(entity, .complete): perform(.complete, on: entity)
-        case let .task(entity, .snooze(span)): perform(.snooze(span), on: entity)
-        case let .focus(entity): _Concurrency.Task { await beginFocus(on: entity) }
+        case let .task(entity, .complete):
+            write { await $0.reminders?.perform(.complete, on: entity) }
+        case let .task(entity, .snooze(span)):
+            write { await $0.reminders?.perform(.snooze(span), on: entity) }
+        case let .focus(entity): write { await $0.beginFocus(on: entity) }
         default: break
         }
         guard let request = link.request else { return }
         requests.post(request)
-        if raisingAWindow { raiseWindow(for: link) }
+        if raisingAWindow { raiseWindow() }
     }
 
     /// Start a session on the task a `sunrise://focus/<TaskId>` link names.
@@ -391,33 +372,19 @@ final class AppSurfaces {
         }
     }
 
-    /// Make sure something is on screen to run what ``requests`` holds.
+    /// Make sure a vault window is on screen to run what ``requests`` holds.
     ///
-    /// SwiftUI opens a `WindowGroup` window only from inside a view, and a
-    /// notification tap arrives outside every one, so the link goes back to
-    /// LaunchServices, which opens a window whose `onOpenURL` asks for
-    /// the same thing again, which ``ShellRequests`` counts once. Not
-    /// recursive: `onOpenURL` omits the flag.
-    private func raiseWindow(for link: DeepLink) {
+    /// SwiftUI opens a window only through a view's `openWindow`, and a
+    /// notification tap arrives outside every view, so ``VaultWindows`` keeps
+    /// the one its windows had. The link is not handed back to the system to
+    /// open the window: it would be delivered, and run, a second time.
+    private func raiseWindow() {
         #if os(macOS)
-        let app = NSApplication.shared
-        app.activate(ignoringOtherApps: true)
-        // Panels do not count: the capture field and the menu bar's own window
-        // cannot show a screen.
-        let hasWindow = app.windows.contains { $0.isVisible && $0.canBecomeMain }
-        guard !hasWindow, let url = link.url else { return }
-        Platform.openExternal(url)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        if !windows.bringForward() { windows.openAnother?() }
         #endif
         // Nothing to do on iOS: its one scene is already forward when a tap
         // launches or resumes the app, so there is always somewhere to land.
-    }
-
-    private func perform(_ action: ReminderAction, on entity: EntityRef) {
-        guard let reminders else {
-            Platform.refusalFeedback()
-            return
-        }
-        _Concurrency.Task { await reminders.perform(action, on: entity) }
     }
 
     /// Let go of everything bound to the vault that is open.
@@ -432,17 +399,15 @@ final class AppSurfaces {
     /// panel left on screen over the new vault would take a line and write it
     /// nowhere.
     func releaseVault() {
-        requests.vaultClosed()
+        requests.vaultClosed(unsent: isCapturing && captureTextIsALinks ? capture?.text : nil)
         #if os(macOS)
         panel?.close()
         panel = nil
-        #else
-        // The sheet is dismissed rather than merely forgotten, for the reason
-        // the panel is closed: it holds the old vault's `CaptureModel`, and a
-        // sheet left up over the new vault would take a line and write it
-        // nowhere.
-        isCapturing = false
         #endif
+        // On iOS this dismisses the sheet, for the reason the panel is
+        // closed: it holds the old vault's `CaptureModel`, and a sheet left up
+        // over the new vault would take a line and write it nowhere.
+        isCapturing = false
         capture = nil
         releaseServices()
     }

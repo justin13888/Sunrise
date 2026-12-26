@@ -46,7 +46,7 @@ struct RootView: View {
                         // view — and the surfaces would go on writing to a
                         // core that has been shut down.
                         .task(id: ObjectIdentifier(bridge)) {
-                            surfaces.attach(bridge: bridge)
+                            surfaces.attach(bridge: bridge, session: session)
                             // The OS zone first, so the first schedule and
                             // every screen read in the zone the device is in.
                             await surfaces.timeZone?.start()
@@ -152,10 +152,10 @@ struct RootView: View {
         // `docs/07-clients/interaction-patterns.md`. A share link the parser
         // reads but this account cannot open is not: the accept sheet says
         // why, because the person holding it has someone to ask.
-        .onOpenURL { url in
-            guard let link = DeepLink(url: url) else { return }
-            surfaces.open(link)
-        }
+        .onOpenURL { surfaces.follow($0) }
+        #if os(macOS)
+        .modifier(IsVaultWindow(windows: surfaces.windows))
+        #endif
     }
 }
 

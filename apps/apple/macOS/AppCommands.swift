@@ -44,7 +44,7 @@ struct AppMenuItems: View {
     }
 
     private func show(_ link: DeepLink) {
-        openWindow.showMainWindow()
+        openWindow.showMainWindow(among: surfaces.windows)
         surfaces.request(link)
     }
 }
@@ -79,7 +79,7 @@ struct CommandMenuItem: View {
 
     var body: some View {
         Button(action.title) {
-            openWindow.showMainWindow()
+            openWindow.showMainWindow(among: surfaces.windows)
             surfaces.request(action)
         }
         .keyboardShortcut(for: action)
@@ -113,7 +113,7 @@ struct IcalMenuItems: View {
     var body: some View {
         ForEach(CommandMenus.importExport, id: \.self) { action in
             Button(action.title) {
-                openWindow.showMainWindow()
+                openWindow.showMainWindow(among: surfaces.windows)
                 Task { await surfaces.importIcal() }
             }
             .keyboardShortcut(for: action)
@@ -144,7 +144,7 @@ struct ExportEverythingMenuItem: View {
 
     var body: some View {
         Button(L10n.Commands.exportEverything) {
-            openWindow.showMainWindow()
+            openWindow.showMainWindow(among: surfaces.windows)
             Task { await exporter.start(from: surfaces.vault) }
         }
         .disabled(surfaces.vault == nil || exporter.isRunning)

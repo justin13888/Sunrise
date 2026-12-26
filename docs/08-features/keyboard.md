@@ -291,8 +291,9 @@ works as soon as the vault is open. A `sunrise://` link is held instead
 
 "No vault open" is not "no window". On a Mac with every window closed and the
 vault still open, ⌘1 opens a window and shows Today in it. A command waits for a
-window that can run it: the one in front, once it is not covered by the
-recovery-code or restore sheet. Exactly one window runs each press, and each
+window that can run it: the vault window in front, once it is not covered by the
+recovery-code or restore sheet. A snapshot's window runs none, so with one in
+front the menu brings a vault window forward, or opens one, first. Exactly one window runs each press, and each
 press is run, so ⌘Z pressed twice before the window is up undoes twice.
 Commands still waiting when the vault closes go with it.
 
