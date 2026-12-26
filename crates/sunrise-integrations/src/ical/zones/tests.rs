@@ -118,6 +118,11 @@ fn a_definition_that_cannot_be_followed_is_not_used() {
         EU.replace("FREQ=YEARLY;BYMONTH=3", "FREQ=MONTHLY;BYMONTH=3"),
         EU.replace("BYMONTH=3;BYDAY=-1SU", "BYMONTH=3;BYDAY=SU"),
         EU.replace("BYMONTH=3;BYDAY=-1SU", "BYMONTH=3;BYDAY=-1SU;COUNT=4"),
+        EU.replace("BYMONTH=3;", "BYMONTH=0;"),
+        EU.replace("BYMONTH=3;", "BYMONTH=13;"),
+        EU.replace("BYDAY=-1SU", "BYMONTHDAY=32"),
+        EU.replace("BYDAY=-1SU", "BYMONTHDAY=31,32;BYDAY=SU"),
+        EU.replace("BYMONTH=3;BYDAY=-1SU", "BYMONTH=2;BYMONTHDAY=30"),
         EU.replace("TZOFFSETTO:+0100", "TZOFFSETTO:one hour"),
         EU.replace("TZOFFSETTO:+0100", "TZOFFSETTO:+0160"),
         EU.replace("TZOFFSETFROM:+0200\n", ""),
@@ -126,6 +131,20 @@ fn a_definition_that_cannot_be_followed_is_not_used() {
         String::new(),
     ] {
         assert!(matches!(zones(&bad).resolve("Here", at), Reading::Unknown));
+    }
+}
+
+/// The ends of the year, and the days that come only in some years.
+#[test]
+fn a_rule_for_a_day_some_year_has_is_followed() {
+    for day in [
+        "1;BYMONTHDAY=1",
+        "12;BYMONTHDAY=31",
+        "2;BYMONTHDAY=29",
+        "2;BYDAY=5SU",
+    ] {
+        let rule = EU.replace("3;BYDAY=-1SU", day);
+        assert!(zones(&rule).defined.contains_key("Here"), "{day}");
     }
 }
 

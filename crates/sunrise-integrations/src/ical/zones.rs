@@ -488,11 +488,11 @@ fn yearly(rule: &str, start: DateTime) -> Option<Yearly> {
             "INTERVAL" if value == "1" => {}
             "WKST" => {}
             "UNTIL" => until = Some(parse_bare_time(value)?),
-            "BYMONTH" => month = Some(value.parse::<i8>().ok()?),
+            "BYMONTH" => month = Some(value.parse().ok().filter(|m| (1..=12).contains(m))?),
             "BYDAY" => by_day = Some(weekday_value(value)?),
             "BYMONTHDAY" => {
                 for day in value.split(',') {
-                    month_days.push(day.parse::<i8>().ok().filter(|d| *d > 0)?);
+                    month_days.push(day.parse().ok().filter(|d| (1..=31).contains(d))?);
                 }
             }
             _ => return None,
@@ -520,6 +520,8 @@ fn yearly(rule: &str, start: DateTime) -> Option<Yearly> {
         },
         _ => return None,
     };
+    // The calendar repeats every 28 years, so 30 February never comes.
+    (2000..2028).find_map(|year| day.in_year(year))?;
     Some(Yearly { day, until })
 }
 
