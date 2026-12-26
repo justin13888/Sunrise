@@ -141,3 +141,53 @@ fn a_drawn_block_is_zoned_in_the_readers_zone() {
         TimeValue::Zoned { ref tz, civil } if tz == TZ && civil == date(2026, 3, 8).at(12, 0, 0, 0)
     ));
 }
+
+/// 2026-11-01 in New York: a block drawn or edited to end at 01:00 EST ends at
+/// 02:00, and an edit of every event is not lengthened by it (#1544).
+#[test]
+fn an_end_in_a_repeated_hour_is_not_cut_short_across_the_seam() {
+    let ny = "America/New_York";
+    let ms = |s: &str| s.parse::<Timestamp>().unwrap().as_millisecond();
+    let (from, to) = (ms("2026-11-01T05:30Z"), ms("2026-11-01T06:15Z"));
+    let ends = |t: Option<TimeValue>| match t {
+        Some(TimeValue::Zoned { civil, .. } | TimeValue::Floating { civil }) => civil,
+        other => panic!("{other:?}"),
+    };
+    let on = |h, m| date(2026, 11, 1).at(h, m, 0, 0);
+    let draft = |to| {
+        grid_block_draft(
+            from,
+            to,
+            TimeKind::Zoned,
+            sunrise_domain::inbox_stream_ref(),
+            None,
+            Vec::new(),
+            ny.into(),
+        )
+    };
+    assert_eq!(ends(Some(draft(to).unwrap().ends_at)), on(2, 0));
+    assert!(draft(from).is_err());
+
+    let block = row(
+        1,
+        SunriseTime::floating(on(9, 0)),
+        SunriseTime::floating(on(9, 45)),
+    )
+    .block;
+    let mut form = crate::editing::block_editor_form(block.clone(), ny.into()).unwrap();
+    (form.starts_at_ms, form.ends_at_ms) = (from, to);
+    let edit = crate::editing::block_editor_edit(block.clone(), form.clone(), ny.into()).unwrap();
+    assert_eq!(ends(edit.ends_at), on(2, 0));
+    let edit = crate::editing::series_editor_edit(block.clone(), block, form, ny.into()).unwrap();
+    assert_eq!(ends(edit.ends_at), on(2, 15));
+}
+
+#[test]
+fn a_task_with_no_time_dropped_on_the_grid_takes_a_zoned_one() {
+    let value = moved_start_value(None, 1_772_985_600_000, TZ.into()).unwrap();
+    assert!(matches!(
+        value,
+        TimeValue::Zoned { ref tz, civil } if tz == TZ && civil == date(2026, 3, 8).at(12, 0, 0, 0)
+    ));
+    assert!(moved_start_value(None, 0, "Not/AZone".into()).is_err());
+}

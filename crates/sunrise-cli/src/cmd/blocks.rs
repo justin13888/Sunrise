@@ -9,8 +9,10 @@
 
 use sunrise_cli::i18n::strings;
 use sunrise_cli::when;
-use sunrise_client_core::calendar::{merge_blocks, moved_block_patch, new_block_draft};
-use sunrise_client_core::civil::{seed_ms, TimeKind};
+use sunrise_client_core::calendar::{
+    kept_end_ms, merge_blocks, moved_block_patch, new_block_draft,
+};
+use sunrise_client_core::civil::TimeKind;
 use sunrise_core::{Command, Query, QueryResult};
 use sunrise_domain::{Block, EditScope};
 use sunrise_id::{EntityKind, EntityRef};
@@ -231,7 +233,8 @@ async fn create(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
 
 /// `block move <blk> --from <when> [--to <when>]` — a drag on the grid.
 ///
-/// With no `--to` the block keeps its length. Each bound keeps its kind and,
+/// With no `--to` the block keeps its length
+/// ([`sunrise_client_core::calendar::kept_end_ms`]). Each bound keeps its kind and,
 /// for a zoned one, its own zone
 /// ([`sunrise_client_core::calendar::moved_block_patch`]).
 async fn move_block(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
@@ -247,8 +250,7 @@ async fn move_block(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     let end_ms = if let Some(to) = flag_value(args, "--to") {
         moment(ctx, &to)?
     } else {
-        let len = seed_ms(&block.ends_at, &reader) - seed_ms(&block.starts_at, &reader);
-        start_ms.saturating_add(len)
+        kept_end_ms(&block, start_ms, &reader)?
     };
     let patch = moved_block_patch(&block, start_ms, end_ms, &reader)?;
     ctx.submit(

@@ -142,58 +142,51 @@ extension PlanIntentItem {
     }
 }
 
-extension BlockEdit {
-    /// The edit sets a start or an end.
-    var movesTimes: Bool { startsAt != nil || endsAt != nil }
-}
-
 /// The commands a change to a block sends, by how far it reaches.
 extension CalendarModel {
-    /// The command an edit of `row` sends, or `nil` when it must send none.
+    /// The command the block editor's `form` for `row` sends, or `nil` when
+    /// it must send none.
     ///
     /// A block that does not recur sends no scope: the whole block, as before
     /// there were repeating ones. One event of a repeating block sends the
     /// scope `reach` names, and sends nothing without one, so a change nobody
     /// answered the question for is never applied to a guessed reach.
     ///
-    /// The times on an occurrence's row are that occurrence's. *This event*
-    /// and *this and following* take them as they are: the core writes them
-    /// into the occurrence's exception, or starts the continuing series at
-    /// them. *All events* moves the series' anchor, which `anchor` holds, by
-    /// as much as the occurrence moved; sending the occurrence's own times
-    /// would instead re-anchor the series on that day and drop every event
-    /// before it. Each bound keeps the kind the edit gives it.
+    /// What the form writes is the core's (`blockEditorEdit`), and for more
+    /// than one event `seriesEditorEdit`'s: *all events* moves the series'
+    /// anchor, which `anchor` holds, by as much as the form moved the event;
+    /// sending the event's own times would instead re-anchor the series on
+    /// that day and drop every event before it. *This and following* starts
+    /// the continuing series at the event, which is therefore its own anchor.
     ///
     /// Pure, so the scope each answer sends is testable without a vault —
     /// and no command yet creates a repeating block for a vault to hold.
     static func updateCommand(
         row: BlockGridRow,
-        edit: BlockEdit,
+        form: BlockEditorForm,
         reach: BlockEditReach?,
         anchor: BlockItem?,
         timeZone: String
-    ) -> CoreCommand? {
+    ) throws -> CoreCommand? {
+        let event = row.block
         guard let key = row.occurrenceKey else {
-            return .updateBlock(id: row.block.id, edit: edit)
+            let edit = try blockEditorEdit(block: event, form: form, tz: timeZone)
+            return .updateBlock(id: event.id, edit: edit)
         }
         guard let reach else { return nil }
-        var scoped = edit
-        scoped.scope = reach.scope(at: key)
-        if reach == .allEvents, edit.movesTimes {
+        var edit: BlockEdit
+        switch reach {
+        case .thisEvent:
+            edit = try blockEditorEdit(block: event, form: form, tz: timeZone)
+        case .thisAndFollowing:
+            edit = try seriesEditorEdit(event: event, anchor: event, form: form, tz: timeZone)
+        case .allEvents:
             // Without the anchor there is nothing correct to send.
             guard let anchor else { return nil }
-            if let start = edit.startsAt {
-                scoped.startsAt = shifted(
-                    start, from: row.block.startsAt, onto: anchor.startsAt, timeZone: timeZone
-                )
-            }
-            if let end = edit.endsAt {
-                scoped.endsAt = shifted(
-                    end, from: row.block.endsAt, onto: anchor.endsAt, timeZone: timeZone
-                )
-            }
+            edit = try seriesEditorEdit(event: event, anchor: anchor, form: form, tz: timeZone)
         }
-        return .updateBlock(id: row.block.id, edit: scoped)
+        edit.scope = reach.scope(at: key)
+        return .updateBlock(id: event.id, edit: edit)
     }
 
     /// The command a delete of `row` sends, or `nil` when it must send none:
@@ -212,69 +205,5 @@ extension CalendarModel {
     static func isPart(_ placed: PlacedBlock, of conflict: BlockConflict) -> Bool {
         (conflict.a == placed.blockId || conflict.b == placed.blockId)
             && conflict.fromMs < placed.endMs && conflict.toMs > placed.startMs
-    }
-
-    /// `value`, a new bound for an occurrence whose bound was `was`, carried
-    /// over to the series anchor's bound `anchor`: the anchor moves by the
-    /// same number of milliseconds, in `value`'s kind.
-    private static func shifted(
-        _ value: TimeValue,
-        from was: TimeValue,
-        onto anchor: TimeValue,
-        timeZone: String
-    ) -> TimeValue {
-        let delta = timeValueMs(value: value, tz: timeZone) - timeValueMs(value: was, tz: timeZone)
-        let moved = timeValueMs(value: anchor, tz: timeZone) + delta
-        return sameKind(as: value, ms: moved, timeZone: timeZone)
-    }
-
-    // MARK: - Time values
-
-    /// An instant, expressed in the kind the user chose.
-    ///
-    /// The civil text is this device's calendar rendering of the instant; the
-    /// meaning of that text afterwards is the domain's, which is why the value
-    /// crosses as a `TimeValue` rather than a number.
-    func timeValue(ms: Int64, kind: BlockTimeKind) -> TimeValue {
-        switch kind {
-        case .instant:
-            return .instant(at: ms)
-        case .zoned:
-            return .zoned(civil: Self.civilText(ms: ms, tz: timeZone), tz: timeZone)
-        case .floating:
-            return .floating(civil: Self.civilText(ms: ms, tz: timeZone))
-        }
-    }
-
-    /// The same value at a new instant, keeping whichever of the four kinds it
-    /// already had. `timeZone` is the zone the grid draws in.
-    static func sameKind(as existing: TimeValue, ms: Int64, timeZone: String) -> TimeValue {
-        switch existing {
-        case .instant: .instant(at: ms)
-        case let .zoned(_, tz): .zoned(civil: civilText(ms: ms, tz: tz), tz: tz)
-        case .floating: .floating(civil: civilText(ms: ms, tz: timeZone))
-        // An all-day block dragged to a time is no longer all-day: the user
-        // just gave it one. Widening to zoned is the honest reading of that.
-        case .allDay: .zoned(civil: civilText(ms: ms, tz: timeZone), tz: timeZone)
-        // A kind a newer build wrote cannot be re-expressed at another
-        // instant here; the drag is an explicit set, so it reads as local
-        // time, as all-day does.
-        case .unknown: .zoned(civil: civilText(ms: ms, tz: timeZone), tz: timeZone)
-        }
-    }
-
-    /// `2026-03-04T09:15:00`, the text `jiff` parses a civil date-time from.
-    static func civilText(ms: Int64, tz: String) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: tz) ?? .current
-        let parts = calendar.dateComponents(
-            [.year, .month, .day, .hour, .minute, .second],
-            from: Date(timeIntervalSince1970: Double(ms) / 1000)
-        )
-        return String(
-            format: "%04d-%02d-%02dT%02d:%02d:%02d",
-            parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1,
-            parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0
-        )
     }
 }

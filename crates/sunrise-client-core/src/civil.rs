@@ -126,7 +126,8 @@ pub fn seed_ms(value: &SunriseTime, reader: &TimeZone) -> i64 {
 /// instant of a fall-back fold: it reads the same wall clock as the earlier
 /// instant, and a wall clock in a fold resolves to the earlier one
 /// (`docs/10-cross-cutting/time.md` §3). An `Instant` is always `ms`, and an
-/// `AllDay` date resolves to the start of its day.
+/// `AllDay` date resolves to the start of its day. A range's end goes through
+/// [`stored_end`], so that it never reads back earlier than it was picked.
 ///
 /// # Errors
 /// [`CivilError::OutOfRange`] for milliseconds no timestamp holds.
@@ -172,6 +173,29 @@ pub fn same_kind_at(
         }
         SunriseTime::Unknown { .. } => None,
     })
+}
+
+/// `value`, which [`value_at`] or [`same_kind_at`] wrote for the moment `ms`,
+/// as the end of a range.
+///
+/// An end in the second pass of a repeated hour is stored as the wall clock at
+/// which that hour finishes, the planner's rule
+/// ([`sunrise_domain::planner::stored_end`], `docs/10-cross-cutting/time.md`
+/// §3), so the range is never shorter than was picked. A start has no such
+/// rule: it reads as the first pass, which makes the range no shorter.
+///
+/// # Errors
+/// [`CivilError::OutOfRange`] for milliseconds no timestamp holds.
+pub fn stored_end(
+    value: &SunriseTime,
+    ms: i64,
+    reader: &TimeZone,
+) -> Result<SunriseTime, CivilError> {
+    Ok(sunrise_domain::planner::stored_end(
+        value,
+        instant(ms)?,
+        reader,
+    ))
 }
 
 /// The edit a form makes to one optional time field: `None` leaves it alone,

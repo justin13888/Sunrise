@@ -34,7 +34,7 @@ use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_id::{EntityKind, EntityRef};
 
-pub use civil::shift_with;
+pub use civil::{shift_with, stored_end};
 pub use encode::plan_base;
 pub use rules::{PlanRule, PlanSeverity};
 use world::{Class, Pos, World};

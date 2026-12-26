@@ -349,6 +349,284 @@ fn a_block_title_clears_when_blank_and_the_range_must_be_forward() {
     );
 }
 
+const NY: &str = "America/New_York";
+/// Goes back half an hour on 2026-04-05, 02:00 +11 to 01:30 +10:30.
+const LORD_HOWE: &str = "Australia/Lord_Howe";
+
+fn ms(at: &str) -> i64 {
+    at.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+}
+
+fn clock(at: &str) -> jiff::civil::DateTime {
+    at.parse().unwrap()
+}
+
+/// How each kind that holds a wall clock writes one, given the zone's name.
+fn wall_kinds() -> [fn(&str, &str) -> SunriseTime; 2] {
+    [
+        |at, tz| SunriseTime::zoned(clock(at), tz),
+        |at, _| SunriseTime::floating(clock(at)),
+    ]
+}
+
+/// The block's bounds with `patch` applied.
+fn patched(b: &Block, patch: BlockPatch) -> (SunriseTime, SunriseTime) {
+    (
+        patch.starts_at.unwrap_or_else(|| b.starts_at.clone()),
+        patch.ends_at.unwrap_or_else(|| b.ends_at.clone()),
+    )
+}
+
+/// An edit that ends a block in the second pass of a repeated hour stores the
+/// time that hour finishes, so the block is never shorter than was picked. A
+/// start there keeps its wall clock (#1544).
+#[test]
+fn an_edited_block_is_never_shorter_than_was_picked() {
+    // The picked start and end, and the wall clocks stored.
+    let cases = [
+        // 00:45 EDT to 01:00 EST, and to 01:45 EST.
+        (
+            NY,
+            "2026-11-01T04:45Z",
+            "2026-11-01T06:00Z",
+            "00:45",
+            "02:00",
+        ),
+        (
+            NY,
+            "2026-11-01T04:45Z",
+            "2026-11-01T06:45Z",
+            "00:45",
+            "02:00",
+        ),
+        // 01:30 EDT to 01:15 EST: on the clock it ends before it starts.
+        (
+            NY,
+            "2026-11-01T05:30Z",
+            "2026-11-01T06:15Z",
+            "01:30",
+            "02:00",
+        ),
+        // Both in the second pass.
+        (
+            NY,
+            "2026-11-01T06:15Z",
+            "2026-11-01T06:30Z",
+            "01:15",
+            "02:00",
+        ),
+        // Neither.
+        (
+            NY,
+            "2026-11-01T04:45Z",
+            "2026-11-01T05:45Z",
+            "00:45",
+            "01:45",
+        ),
+        (
+            NY,
+            "2026-11-01T05:30Z",
+            "2026-11-01T07:00Z",
+            "01:30",
+            "02:00",
+        ),
+        (
+            LORD_HOWE,
+            "2026-04-04T14:00Z",
+            "2026-04-04T15:00Z",
+            "01:00",
+            "02:00",
+        ),
+        (
+            LORD_HOWE,
+            "2026-04-04T14:45Z",
+            "2026-04-04T15:15Z",
+            "01:45",
+            "02:00",
+        ),
+        (
+            LORD_HOWE,
+            "2026-04-04T14:00Z",
+            "2026-04-04T14:45Z",
+            "01:00",
+            "01:45",
+        ),
+    ];
+    for (zone, from, to, start, end) in cases {
+        let tz = reader_zone(zone).unwrap();
+        let day = if zone == NY {
+            "2026-11-01"
+        } else {
+            "2026-04-05"
+        };
+        for kind in wall_kinds() {
+            let on_day = |time: &str| kind(&format!("{day}T{time}"), zone);
+            let b = block(on_day("09:00"), on_day("10:00"));
+            let mut form = block_form(&b, &tz);
+            (form.starts_at_ms, form.ends_at_ms) = (ms(from), ms(to));
+            let (starts, ends) = patched(&b, block_patch(&b, &form, &tz).unwrap());
+            assert_eq!(starts, on_day(start), "{zone} {from} {to}");
+            assert_eq!(ends, on_day(end), "{zone} {from} {to}");
+            let lasts = seed_ms(&ends, &tz) - seed_ms(&starts, &tz);
+            assert!(lasts >= ms(to) - ms(from), "{zone} {from} {to}");
+        }
+    }
+}
+
+/// A block that stored instants, made a wall-clock one: the end written for
+/// its unmoved picker follows the same rule.
+#[test]
+fn a_changed_kind_shortens_no_block_that_ends_in_a_repeated_hour() {
+    let tz = reader_zone(NY).unwrap();
+    let at = |s: &str| SunriseTime::instant(s.parse().unwrap());
+    let b = block(at("2026-11-01T04:45Z"), at("2026-11-01T06:00Z"));
+    for (kind, end) in [
+        (
+            TimeKind::Zoned,
+            SunriseTime::zoned(clock("2026-11-01T02:00"), NY),
+        ),
+        (
+            TimeKind::Floating,
+            SunriseTime::floating(clock("2026-11-01T02:00")),
+        ),
+    ] {
+        let mut form = block_form(&b, &tz);
+        form.kind = kind;
+        assert_eq!(block_patch(&b, &form, &tz).unwrap().ends_at, Some(end));
+    }
+}
+
+/// An edit of every event: the anchor, a week or more before the event the
+/// form was opened on, moves by what the form showed, and no event is
+/// lengthened by an hour that repeats on one night (#1544).
+#[test]
+fn an_edit_of_every_event_lengthens_no_other_night() {
+    // The event as it is stored, the moments picked, and what the series'
+    // events then say on the clock.
+    let cases = [
+        // Moved whole: 45 minutes stay 45.
+        (
+            NY,
+            ("09:00", "09:45"),
+            ("2026-11-01T05:30Z", "2026-11-01T06:15Z"),
+            ("01:30", "02:15"),
+        ),
+        // Picked 75 minutes long, and so is every event.
+        (
+            NY,
+            ("00:00", "00:30"),
+            ("2026-11-01T04:45Z", "2026-11-01T06:00Z"),
+            ("00:45", "02:00"),
+        ),
+        // Both in the second pass, fifteen minutes apart.
+        (
+            NY,
+            ("09:00", "10:00"),
+            ("2026-11-01T06:15Z", "2026-11-01T06:30Z"),
+            ("01:15", "01:30"),
+        ),
+        // 01:00-02:00 lasts two hours that night and one on every other. Cut
+        // by half an hour, it is cut by as much on the others.
+        (
+            NY,
+            ("01:00", "02:00"),
+            ("2026-11-01T05:00Z", "2026-11-01T06:30Z"),
+            ("01:00", "01:30"),
+        ),
+        // Moved to 09:00-10:00, as typed.
+        (
+            NY,
+            ("01:00", "02:00"),
+            ("2026-11-01T14:00Z", "2026-11-01T15:00Z"),
+            ("09:00", "10:00"),
+        ),
+        // Cut to less than the hour that repeats, which leaves no length.
+        (
+            NY,
+            ("01:45", "02:00"),
+            ("2026-11-01T05:45Z", "2026-11-01T06:15Z"),
+            ("01:45", "02:00"),
+        ),
+        (
+            LORD_HOWE,
+            ("09:00", "09:30"),
+            ("2026-04-04T14:45Z", "2026-04-04T15:15Z"),
+            ("01:45", "02:15"),
+        ),
+        (
+            LORD_HOWE,
+            ("01:00", "02:00"),
+            ("2026-04-04T14:00Z", "2026-04-04T15:15Z"),
+            ("01:00", "01:45"),
+        ),
+    ];
+    for (zone, was, (from, to), want) in cases {
+        let tz = reader_zone(zone).unwrap();
+        let (day, first) = if zone == NY {
+            ("2026-11-01", "2026-10-04")
+        } else {
+            ("2026-04-05", "2026-03-01")
+        };
+        for kind in wall_kinds() {
+            let on = |day: &str, time: &str| kind(&format!("{day}T{time}"), zone);
+            let event = block(on(day, was.0), on(day, was.1));
+            let mut form = block_form(&event, &tz);
+            (form.starts_at_ms, form.ends_at_ms) = (ms(from), ms(to));
+            // From the event on, the event is the anchor of what continues.
+            for anchor_day in [first, day] {
+                let anchor = block(on(anchor_day, was.0), on(anchor_day, was.1));
+                let patch = series_patch(&event, &anchor, &form, &tz).unwrap();
+                assert_eq!(
+                    patched(&anchor, patch),
+                    (on(anchor_day, want.0), on(anchor_day, want.1)),
+                    "{zone} {was:?} to {from} {to}, anchored {anchor_day}"
+                );
+            }
+        }
+    }
+}
+
+/// The form of one event, sent to every event: a title and an end move only
+/// those, a changed kind keeps each night's wall clock, and an instant moves
+/// by the same time.
+#[test]
+fn an_edit_of_every_event_changes_what_the_form_changed() {
+    let tz = reader_zone(NY).unwrap();
+    let at = |s: &str| SunriseTime::floating(clock(s));
+    let event = block(at("2026-07-08T09:00"), at("2026-07-08T10:00"));
+    let anchor = block(at("2026-03-04T09:00"), at("2026-03-04T10:00"));
+    let mut form = block_form(&event, &tz);
+    form.title = "Review".into();
+    let patch = series_patch(&event, &anchor, &form, &tz).unwrap();
+    assert_eq!(patch.title, Some(Some("Review".into())));
+    assert!(patch.starts_at.is_none() && patch.ends_at.is_none());
+
+    form.ends_at_ms += 1_800_000;
+    let patch = series_patch(&event, &anchor, &form, &tz).unwrap();
+    assert!(patch.starts_at.is_none());
+    assert_eq!(patch.ends_at, Some(at("2026-03-04T10:30")));
+
+    form.kind = TimeKind::Zoned;
+    let patch = series_patch(&event, &anchor, &form, &tz).unwrap();
+    let zoned = |s: &str| Some(SunriseTime::zoned(clock(s), NY));
+    assert_eq!(patch.starts_at, zoned("2026-03-04T09:00"));
+    assert_eq!(patch.ends_at, zoned("2026-03-04T10:30"));
+
+    let fixed = |s: &str| SunriseTime::instant(s.parse().unwrap());
+    let event = block(fixed("2026-07-08T09:00Z"), fixed("2026-07-08T10:00Z"));
+    let anchor = block(fixed("2026-03-04T09:00Z"), fixed("2026-03-04T10:00Z"));
+    let mut form = block_form(&event, &tz);
+    form.starts_at_ms -= 3_600_000;
+    let patch = series_patch(&event, &anchor, &form, &tz).unwrap();
+    assert_eq!(patch.starts_at, Some(fixed("2026-03-04T08:00Z")));
+
+    form.ends_at_ms = form.starts_at_ms;
+    assert_eq!(
+        series_patch(&event, &anchor, &form, &tz).unwrap_err(),
+        EditorError::EndNotAfterStart
+    );
+}
+
 fn routine() -> RoutineFields {
     RoutineFields {
         template: TaskTemplate {

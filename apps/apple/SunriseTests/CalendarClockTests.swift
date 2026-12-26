@@ -38,7 +38,10 @@ struct CalendarClockTests {
     }
 
     private func civil(_ ms: Int64, _ zone: String = toronto) -> String {
-        CalendarModel.civilText(ms: ms, tz: zone)
+        guard case let .floating(civil)? = try? scheduledTimeValue(ms: ms, kind: .floating, tz: zone) else {
+            return ""
+        }
+        return civil
     }
 
     // MARK: - The days the clocks change
@@ -151,6 +154,61 @@ struct CalendarClockTests {
         #expect(civil(block.startMs) == "2030-11-03T00:30:00")
         #expect(civil(block.endMs) == "2030-11-03T02:00:00")
         #expect(block.endMs - block.startMs >= end + Self.hour / 4 - start)
+        await vault.bridge.shutdown()
+    }
+
+    /// A night a wall clock repeats, and a start before it does.
+    struct Night {
+        let zone: String
+        let date: String
+        let noon: String
+        let from: String
+        let start: String
+    }
+
+    /// Added on the grid, then edited, to end in the second pass of the hour
+    /// that repeats: stored to where that hour finishes, never to its first
+    /// pass, which would cut the block short or refuse it (#1544). Lord
+    /// Howe's repeats half an hour.
+    @Test(arguments: [
+        Night(
+            zone: "America/New_York", date: "2026-11-01", noon: "2026-11-01T17:00:00Z",
+            from: "2026-11-01T05:30:00Z", start: "01:30:00"
+        ),
+        Night(
+            zone: "Australia/Lord_Howe", date: "2026-04-05", noon: "2026-04-05T01:30:00Z",
+            from: "2026-04-04T14:45:00Z", start: "01:45:00"
+        )
+    ], [BlockTimeKind.zoned, .floating])
+    func aBlockAddedOrEditedIntoTheRepeatedHourIsNeverCutShort(
+        night: Night, kind: BlockTimeKind
+    ) async throws {
+        let vault = try await TestVault()
+        let model = await model(vault, Clock(night.noon, night.zone))
+        let from = Int64(Clock(night.from, night.zone).ms)
+        // Shorter than what repeats, so the clock says it ends as early as
+        // it starts or earlier.
+        let toMs = from + Self.hour / 2
+
+        await model.createBlock(fromMs: from, toMs: toMs, title: "Watch", kind: kind)
+        #expect(model.errorMessage == nil)
+        var block = try #require(model.placed(dayOffset: 0).first)
+        #expect(civil(block.startMs, night.zone) == "\(night.date)T\(night.start)")
+        #expect(civil(block.endMs, night.zone) == "\(night.date)T02:00:00")
+        #expect(block.endMs >= toMs)
+
+        // To the morning, from the adjuster, and back from the editor.
+        await model.moveBlock(block.row, toStartMs: from + 8 * Self.hour, toEndMs: from + 9 * Self.hour)
+        block = try #require(model.placed(dayOffset: 0).first)
+        var form = try blockEditorForm(block: block.row.block, tz: night.zone)
+        form.startsAtMs = from
+        form.endsAtMs = toMs
+        await model.apply(form, to: block.row, timeZone: night.zone)
+        #expect(model.errorMessage == nil)
+        block = try #require(model.placed(dayOffset: 0).first)
+        #expect(block.startMs == from)
+        #expect(civil(block.endMs, night.zone) == "\(night.date)T02:00:00")
+        #expect(BlockTimeKind(block.row.block.endsAt) == kind)
         await vault.bridge.shutdown()
     }
 

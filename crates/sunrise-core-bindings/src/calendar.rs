@@ -15,7 +15,7 @@
 use sunrise_client_core::calendar::{
     self, CalendarDay, CalendarSpan, ClockChangeKind, ClockSpan, DragMode, GridRange,
 };
-use sunrise_domain::Weekday;
+use sunrise_domain::{SunriseTime, Weekday};
 use sunrise_id::EntityRef;
 
 use crate::dto::{BlockDraftIn, BlockEdit, BlockGridRow, BlockItem, TimeValue};
@@ -193,16 +193,27 @@ pub fn calendar_step(
     calendar::step_anchor(anchor_ms, span.into(), direction, &zone(&tz)?).map_err(civil_error)
 }
 
-/// The moment `ms` as a block bound of `kind`, read in `tz`.
+/// The start of something moved to `ms` on the grid, in the kind `stored` has.
+/// An all-day value, one of an unknown kind and an absent one take the grid's
+/// default, a `Zoned` time in `tz`. An end is never written this way: a block
+/// intent works its own out, and a form's goes through
+/// [`crate::editing::block_editor_edit`].
 #[uniffi::export]
-pub fn block_time_value(ms: i64, kind: TimeKind, tz: String) -> Result<TimeValue, BindingError> {
-    sunrise_client_core::civil::value_at(ms, kind, &zone(&tz)?)
+pub fn moved_start_value(
+    stored: Option<TimeValue>,
+    ms: i64,
+    tz: String,
+) -> Result<TimeValue, BindingError> {
+    let stored = stored.map(SunriseTime::from);
+    calendar::moved_start(stored.as_ref(), ms, &zone(&tz)?)
         .map(|v| TimeValue::from(&v))
         .map_err(civil_error)
 }
 
 /// The draft for a block drawn on the grid or made by dropping tasks on it,
-/// both bounds in `kind` (`TimeKind::Zoned` is the grid's default).
+/// both bounds in `kind` (`TimeKind::Zoned` is the grid's default). An end in
+/// the second pass of a repeated hour is stored where that hour finishes, so
+/// the block is never shorter than the range.
 #[uniffi::export]
 #[allow(clippy::too_many_arguments)]
 pub fn grid_block_draft(
@@ -216,7 +227,7 @@ pub fn grid_block_draft(
 ) -> Result<BlockDraftIn, BindingError> {
     let home = sunrise_domain::home_stream(Some(stream_id));
     let d = calendar::new_block_draft(from_ms, to_ms, kind, home, title, tasks, &zone(&tz)?)
-        .map_err(civil_error)?;
+        .map_err(editor_error)?;
     Ok(BlockDraftIn::from(&d))
 }
 

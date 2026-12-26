@@ -231,11 +231,30 @@ hours, never 86,400 seconds. `DeferTaskTo` writes the result
 (`crates/sunrise-core/src/engine/task.rs#defer_task`).
 
 **An instant in the second pass of a fold has no civil value** that reads back
-as it. Where the planner works out a block's end, or a resize drags one there,
-it stores the wall clock at which the repeated hour finishes, and it places
-nothing else there
-([`planner.md`](../08-features/planner.md) §`PlanIntent`,
-[#1541](https://github.com/justin13888/Sunrise/issues/1541)).
+as it. A range's **end** picked or worked out there is stored as the wall clock
+at which the repeated hour finishes, so what is stored is longer than was meant
+by at most the time repeated, never shorter and never empty. A **start** there
+keeps its wall clock and reads as the first pass, which shortens nothing. The
+rule is one function, `crates/sunrise-domain/src/planner/civil.rs#stored_end`,
+and every way a block gets an end follows it:
+
+- the planner, for the end a move works out and one a resize drags there
+  ([`planner.md`](../08-features/planner.md) §`PlanIntent`,
+  [#1541](https://github.com/justin13888/Sunrise/issues/1541)). Its search
+  places nothing else there;
+- a new block and the block editor
+  (`crates/sunrise-client-core/src/calendar.rs#new_block_draft`,
+  `crates/sunrise-client-core/src/editor.rs#block_patch`,
+  [#1544](https://github.com/justin13888/Sunrise/issues/1544)). A client sends
+  what was picked and never writes a `SunriseTime` from an instant itself.
+
+**An edit of more than one event of a repeating block** does not follow it: the
+hour repeats on the edited event's night and on no other, and the longer end
+would lengthen the rest. Each bound the edit moves moves the series' by the same
+distance on the clock, and where the new end is in a second pass, which no clock
+time can say, the series changes length by as much as the event did
+(`crates/sunrise-client-core/src/editor.rs#series_patch`). So 09:00–09:45 moved
+to 01:30 EDT–01:15 EST makes every event 01:30–02:15.
 
 **Keys never depend on the rule.** An occurrence key, a skip key, a streak key
 and a day-schedule lookup are all **civil**, the intended wall-clock value, and

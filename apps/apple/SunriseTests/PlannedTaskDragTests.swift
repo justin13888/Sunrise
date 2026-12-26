@@ -104,7 +104,8 @@ struct PlannedTaskDragTests {
         let vault = try await TestVault()
         let model = await model(vault)
         let task = try await create(
-            vault, "Call the bank", at: model.timeValue(ms: hour(model, 9), kind: .floating)
+            vault, "Call the bank",
+            at: scheduledTimeValue(ms: hour(model, 9), kind: .floating, tz: model.timeZone)
         )
         await model.refresh()
         #expect(placedTask(model, "Call the bank")?.endMs == hour(model, 9.5))

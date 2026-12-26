@@ -18,6 +18,8 @@
 //! by [`crate::civil::field_edit`].
 
 use jiff::tz::TimeZone;
+use jiff::SignedDuration;
+use sunrise_domain::planner::shift_with;
 use sunrise_domain::{
     Block, BlockPatch, Energy, RRule, Routine, RoutineCatchupPolicy, RoutinePatch, SunriseTime,
     Task, TaskPatch, TaskTemplate,
@@ -25,7 +27,10 @@ use sunrise_domain::{
 use sunrise_id::EntityRef;
 use thiserror::Error;
 
-use crate::civil::{field_edit, same_kind_at, seed_ms, value_at, CivilError, PickedTime, TimeKind};
+use crate::civil::{
+    field_edit, instant, same_kind_at, seed_ms, stored_end, value_at, CivilError, PickedTime,
+    TimeKind,
+};
 
 /// Why a form could not become a patch.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -216,7 +221,7 @@ pub const fn block_picker_kind(value: &SunriseTime) -> TimeKind {
 
 /// Whether a moved bound can keep its stored kind: everything but an all-day
 /// date (a grid gives it a time of day) and a kind this build cannot write.
-const fn keeps_kind_on_grid(value: &SunriseTime) -> bool {
+pub(crate) const fn keeps_kind_on_grid(value: &SunriseTime) -> bool {
     matches!(
         TimeKind::of(value),
         Some(TimeKind::Instant | TimeKind::Zoned | TimeKind::Floating)
@@ -262,7 +267,9 @@ pub fn block_form(block: &Block, reader: &TimeZone) -> BlockForm {
 /// picker's kind in this device's zone, which re-pinned a Berlin 09:00 to
 /// wherever the editor was opened. A changed kind writes both bounds fresh in
 /// the reader's zone, so the two stay the same kind
-/// (`docs/10-cross-cutting/time.md` §1).
+/// (`docs/10-cross-cutting/time.md` §1). An end is written by
+/// [`crate::civil::stored_end`], so the block is never shorter than the form
+/// shows.
 ///
 /// # Errors
 /// [`EditorError::EndNotAfterStart`] when the form's end is not after its
@@ -272,12 +279,70 @@ pub fn block_patch(
     form: &BlockForm,
     reader: &TimeZone,
 ) -> Result<BlockPatch, EditorError> {
+    let [starts_at, ends_at] = picked_bounds(block, form, reader)?;
+    let ends_at = match ends_at {
+        Some(end) => Some(stored_end(&end, form.ends_at_ms, reader)?),
+        None => None,
+    };
+    Ok(BlockPatch {
+        starts_at: starts_at.filter(|t| *t != block.starts_at),
+        ends_at: ends_at.filter(|t| *t != block.ends_at),
+        ..title_patch(block, form)
+    })
+}
+
+/// The patch the block editor's `form`, opened on the event `event` of a
+/// repeating block, makes to every event of the series anchored at `anchor`.
+///
+/// Each bound the form changes moves the anchor's by the same distance on the
+/// clock ([`shift_with`]), as a drag of the series does, so the event ends up
+/// where the form put it and every other event moves by what the form showed.
+/// With `event` as its own anchor this is the patch of the block that
+/// continues the series from it, for *this and following events*.
+///
+/// An end picked in the second pass of a repeated hour is not stored by
+/// [`crate::civil::stored_end`]'s rule here: that hour repeats on one night,
+/// and the rule would lengthen the event on all of them. The series changes
+/// length by as much as the form changed the event's instead.
+///
+/// # Errors
+/// What [`block_patch`] raises.
+pub fn series_patch(
+    event: &Block,
+    anchor: &Block,
+    form: &BlockForm,
+    reader: &TimeZone,
+) -> Result<BlockPatch, EditorError> {
+    let [start, end] = picked_bounds(event, form, reader)?;
+    let end = match end {
+        Some(end) => {
+            let start = start.as_ref().unwrap_or(&event.starts_at);
+            Some(series_end(event, start, end, form, reader)?)
+        }
+        None => None,
+    };
+    let shift = |stored: &SunriseTime, was: &SunriseTime, to: Option<SunriseTime>| {
+        to.map(|to| shifted(stored, was, &to, reader))
+            .transpose()
+            .map(|t| t.filter(|t| t != stored))
+    };
+    Ok(BlockPatch {
+        starts_at: shift(&anchor.starts_at, &event.starts_at, start)?,
+        ends_at: shift(&anchor.ends_at, &event.ends_at, end)?,
+        ..title_patch(event, form)
+    })
+}
+
+/// The bounds `form` writes, each as the wall clock of its picked moment, and
+/// `None` for one it leaves alone.
+fn picked_bounds(
+    block: &Block,
+    form: &BlockForm,
+    reader: &TimeZone,
+) -> Result<[Option<SunriseTime>; 2], EditorError> {
     if form.ends_at_ms <= form.starts_at_ms {
         return Err(EditorError::EndNotAfterStart);
     }
-    let title = form.title.trim();
-    let title = (Some(title) != block.title.as_deref().or(Some("")))
-        .then(|| (!title.is_empty()).then(|| title.to_owned()));
     let bounds = [
         (&block.starts_at, form.starts_at_ms),
         (&block.ends_at, form.ends_at_ms),
@@ -294,24 +359,96 @@ pub fn block_patch(
             .any(|((stored, _), m)| m && !keeps_kind_on_grid(stored));
     let mut next = [None, None];
     for (slot, ((stored, ms), m)) in next.iter_mut().zip(bounds.into_iter().zip(moved)) {
-        let value = if rewrite {
+        *slot = if rewrite {
             Some(value_at(ms, form.kind, reader)?)
         } else if m {
             same_kind_at(stored, ms, reader)?
         } else {
             None
         };
-        *slot = value.filter(|v| v != stored);
     }
-    let [starts_at, ends_at] = next;
-    Ok(BlockPatch {
-        starts_at,
-        ends_at,
-        title,
+    Ok(next)
+}
+
+/// The end the events of a series take from `event`'s, picked in `form` with
+/// the wall clock `end` after the start `start`.
+///
+/// `end` itself, unless it is in the second pass of a repeated hour. The event
+/// then keeps the length its clock times say, changed by as much as the form
+/// changed how long it lasts. An event already running through the repeated
+/// hour can be cut to less than that hour, which leaves no length: it ends
+/// where [`crate::civil::stored_end`] puts it.
+fn series_end(
+    event: &Block,
+    start: &SunriseTime,
+    end: SunriseTime,
+    form: &BlockForm,
+    reader: &TimeZone,
+) -> Result<SunriseTime, EditorError> {
+    let stored = stored_end(&end, form.ends_at_ms, reader)?;
+    if stored == end {
+        return Ok(end);
+    }
+    let lasted = seed_ms(&event.ends_at, reader) - seed_ms(&event.starts_at, reader);
+    let longer = SignedDuration::from_millis(form.ends_at_ms - form.starts_at_ms - lasted);
+    let kept = shift_with(start, &event.starts_at, &event.ends_at, reader);
+    let (Some(from), Some(to)) = (civil_of(start), kept.as_ref().and_then(civil_of)) else {
+        return Ok(stored);
+    };
+    let to = to.checked_add(longer).map_err(|_| CivilError::OutOfRange {
+        ms: form.ends_at_ms,
+    })?;
+    Ok(match end {
+        _ if to <= from => stored,
+        SunriseTime::Zoned { tz, .. } => SunriseTime::zoned(to, tz),
+        _ => SunriseTime::floating(to),
+    })
+}
+
+/// The wall clock a value holds, for the two kinds that hold one.
+const fn civil_of(t: &SunriseTime) -> Option<jiff::civil::DateTime> {
+    match t {
+        SunriseTime::Zoned { civil, .. } | SunriseTime::Floating { civil } => Some(*civil),
+        _ => None,
+    }
+}
+
+/// `stored`, a bound of a series' anchor, moved as far as an event's bound
+/// moved from `was` to `to`, in the kind and zone `to` has.
+fn shifted(
+    stored: &SunriseTime,
+    was: &SunriseTime,
+    to: &SunriseTime,
+    reader: &TimeZone,
+) -> Result<SunriseTime, EditorError> {
+    let ms = seed_ms(stored, reader);
+    let base = match (stored, to) {
+        (SunriseTime::Zoned { tz: a, .. }, SunriseTime::Zoned { tz: b, .. }) if a == b => {
+            Some(stored.clone())
+        }
+        (SunriseTime::Floating { .. }, SunriseTime::Floating { .. }) => Some(stored.clone()),
+        _ => same_kind_at(to, ms, reader)?,
+    };
+    if let Some(moved) = base.and_then(|base| shift_with(&base, was, to, reader)) {
+        return Ok(moved);
+    }
+    // An instant has no wall clock to move on.
+    let by = seed_ms(to, reader) - seed_ms(was, reader);
+    Ok(SunriseTime::instant(instant(ms.saturating_add(by))?))
+}
+
+/// The fields of the patch that are not times.
+fn title_patch(block: &Block, form: &BlockForm) -> BlockPatch {
+    let title = form.title.trim();
+    BlockPatch {
+        starts_at: None,
+        ends_at: None,
+        title: (Some(title) != block.title.as_deref().or(Some("")))
+            .then(|| (!title.is_empty()).then(|| title.to_owned())),
         title_track_task: (form.title_track_task != block.title_track_task)
             .then_some(form.title_track_task),
         stream_id: None,
-    })
+    }
 }
 
 /// The routine fields the routine editor shows, as stored.

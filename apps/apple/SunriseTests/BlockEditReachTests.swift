@@ -13,6 +13,7 @@ import Testing
 struct BlockEditReachTests {
     private static let tz = "UTC"
     private static let key = "2026-03-11T09:00"
+    private static let series = "blk_01000000000000000000000001"
 
     private func floating(_ civil: String) -> TimeValue {
         .floating(civil: civil)
@@ -29,7 +30,7 @@ struct BlockEditReachTests {
 
     private func item(starts: String, ends: String, kind: String = "flexible") -> BlockItem {
         BlockItem(
-            id: "blk_weekly",
+            id: Self.series,
             createdAt: 0,
             updatedAt: 0,
             streamId: inboxStreamId(),
@@ -62,12 +63,17 @@ struct BlockEditReachTests {
         )
     }
 
-    /// The event dragged an hour later.
-    private func anHourLater() -> BlockEdit {
-        var edit = BlockEdit()
-        edit.startsAt = floating("2026-03-11T10:00:00")
-        edit.endsAt = floating("2026-03-11T11:00:00")
-        return edit
+    /// The editor's form on the event, before anything is changed.
+    private func form() throws -> BlockEditorForm {
+        try blockEditorForm(block: occurrence().block, tz: Self.tz)
+    }
+
+    /// The form with the event an hour later.
+    private func anHourLater() throws -> BlockEditorForm {
+        var form = try form()
+        form.startsAtMs = ms("2026-03-11T10:00:00")
+        form.endsAtMs = ms("2026-03-11T11:00:00")
+        return form
     }
 
     private func sentEdit(_ command: CoreCommand?) -> (id: EntityRef, edit: BlockEdit)? {
@@ -82,10 +88,10 @@ struct BlockEditReachTests {
 
     @Test
     func aBlockThatDoesNotRecurSendsNoScope() throws {
-        let sent = try #require(sentEdit(CalendarModel.updateCommand(
-            row: oneOff(), edit: anHourLater(), reach: nil, anchor: nil, timeZone: Self.tz
+        let sent = try #require(sentEdit(try CalendarModel.updateCommand(
+            row: oneOff(), form: anHourLater(), reach: nil, anchor: nil, timeZone: Self.tz
         )))
-        #expect(sent.id == "blk_weekly")
+        #expect(sent.id == Self.series)
         #expect(sent.edit.scope == nil, "the whole block, as before there were repeating ones")
         #expect(sent.edit.startsAt == floating("2026-03-11T10:00:00"))
         let deleted = try #require(sentScope(CalendarModel.deleteCommand(row: oneOff(), reach: nil)))
@@ -95,9 +101,9 @@ struct BlockEditReachTests {
     /// The question went unanswered, so nothing is sent: a reach is never
     /// guessed for a change to a repeating block.
     @Test
-    func anUnansweredEventSendsNothing() {
-        #expect(CalendarModel.updateCommand(
-            row: occurrence(), edit: anHourLater(), reach: nil, anchor: anchor(), timeZone: Self.tz
+    func anUnansweredEventSendsNothing() throws {
+        #expect(try CalendarModel.updateCommand(
+            row: occurrence(), form: anHourLater(), reach: nil, anchor: anchor(), timeZone: Self.tz
         ) == nil)
         #expect(CalendarModel.deleteCommand(row: occurrence(), reach: nil) == nil)
     }
@@ -112,10 +118,10 @@ struct BlockEditReachTests {
             (.thisAndFollowing, .thisAndFuture(key: Self.key))
         ]
         for (reach, scope) in cases {
-            let sent = try #require(sentEdit(CalendarModel.updateCommand(
-                row: occurrence(), edit: anHourLater(), reach: reach, anchor: nil, timeZone: Self.tz
+            let sent = try #require(sentEdit(try CalendarModel.updateCommand(
+                row: occurrence(), form: anHourLater(), reach: reach, anchor: nil, timeZone: Self.tz
             )))
-            #expect(sent.id == "blk_weekly")
+            #expect(sent.id == Self.series)
             #expect(sent.edit.scope == scope)
             #expect(sent.edit.startsAt == floating("2026-03-11T10:00:00"))
             #expect(sent.edit.endsAt == floating("2026-03-11T11:00:00"))
@@ -127,41 +133,71 @@ struct BlockEditReachTests {
     /// the series on 11 March and drop the event before it.
     @Test
     func allEventsShiftsTheAnchorByTheEventsMove() throws {
-        let sent = try #require(sentEdit(CalendarModel.updateCommand(
-            row: occurrence(), edit: anHourLater(), reach: .allEvents, anchor: anchor(), timeZone: Self.tz
+        let sent = try #require(sentEdit(try CalendarModel.updateCommand(
+            row: occurrence(), form: anHourLater(), reach: .allEvents, anchor: anchor(), timeZone: Self.tz
         )))
         #expect(sent.edit.scope == .all)
         #expect(sent.edit.startsAt == floating("2026-03-04T10:00:00"))
         #expect(sent.edit.endsAt == floating("2026-03-04T11:00:00"))
         // And no anchor means nothing correct to send.
-        #expect(CalendarModel.updateCommand(
-            row: occurrence(), edit: anHourLater(), reach: .allEvents, anchor: nil, timeZone: Self.tz
+        #expect(try CalendarModel.updateCommand(
+            row: occurrence(), form: anHourLater(), reach: .allEvents, anchor: nil, timeZone: Self.tz
         ) == nil)
     }
 
     /// A resize moves only the end, and only the end of the anchor moves.
     @Test
     func allEventsShiftsOnlyTheBoundTheEditSets() throws {
-        var longer = BlockEdit()
-        longer.endsAt = floating("2026-03-11T10:30:00")
-        let sent = try #require(sentEdit(CalendarModel.updateCommand(
-            row: occurrence(), edit: longer, reach: .allEvents, anchor: anchor(), timeZone: Self.tz
+        var longer = try form()
+        longer.endsAtMs = ms("2026-03-11T10:30:00")
+        let sent = try #require(sentEdit(try CalendarModel.updateCommand(
+            row: occurrence(), form: longer, reach: .allEvents, anchor: anchor(), timeZone: Self.tz
         )))
         #expect(sent.edit.startsAt == nil)
         #expect(sent.edit.endsAt == floating("2026-03-04T10:30:00"))
-        #expect(ms("2026-03-04T10:30:00") - ms("2026-03-04T10:00:00") == 1_800_000)
     }
 
-    /// A retitle of every event needs no anchor: it moves no time.
+    /// A retitle of every event moves no time.
     @Test
-    func allEventsRetitleNeedsNoAnchor() throws {
-        var retitle = BlockEdit()
-        retitle.setTitle = "Weekly review"
-        let sent = try #require(sentEdit(CalendarModel.updateCommand(
-            row: occurrence(), edit: retitle, reach: .allEvents, anchor: nil, timeZone: Self.tz
+    func allEventsRetitleMovesNothing() throws {
+        var retitle = try form()
+        retitle.title = "Weekly review"
+        let sent = try #require(sentEdit(try CalendarModel.updateCommand(
+            row: occurrence(), form: retitle, reach: .allEvents, anchor: anchor(), timeZone: Self.tz
         )))
         #expect(sent.edit.scope == .all)
         #expect(sent.edit.setTitle == "Weekly review")
+        #expect(sent.edit.startsAt == nil)
+        #expect(sent.edit.endsAt == nil)
+    }
+
+    /// An event of a 45-minute series moved, on the night New York's clocks go
+    /// back, to 1:30 for the first time and 1:15 for the second. That event is
+    /// stored to 2:00, and every other night keeps its 45 minutes (#1544).
+    @Test
+    func aRepeatedHourLengthensNoOtherEvent() throws {
+        let tz = "America/New_York"
+        let row = BlockGridRow(
+            block: item(starts: "2026-11-01T09:00:00", ends: "2026-11-01T09:45:00"),
+            title: "Review",
+            taskTitles: [],
+            occurrenceKey: "2026-11-01T09:00"
+        )
+        let anchor = item(starts: "2026-10-04T09:00:00", ends: "2026-10-04T09:45:00")
+        var form = try blockEditorForm(block: row.block, tz: tz)
+        form.startsAtMs = timeValueMs(value: floating("2026-11-01T01:30:00"), tz: tz)
+        form.endsAtMs = form.startsAtMs + 45 * 60_000
+        let ends: [(BlockEditReach, String)] = [
+            (.thisEvent, "2026-11-01T02:00:00"),
+            (.thisAndFollowing, "2026-11-01T02:15:00"),
+            (.allEvents, "2026-10-04T02:15:00")
+        ]
+        for (reach, end) in ends {
+            let sent = try #require(sentEdit(try CalendarModel.updateCommand(
+                row: row, form: form, reach: reach, anchor: anchor, timeZone: tz
+            )))
+            #expect(sent.edit.endsAt == floating(end), "\(reach)")
+        }
     }
 
     @Test
@@ -173,7 +209,7 @@ struct BlockEditReachTests {
         ]
         for (reach, scope) in cases {
             let sent = try #require(sentScope(CalendarModel.deleteCommand(row: occurrence(), reach: reach)))
-            #expect(sent.id == "blk_weekly")
+            #expect(sent.id == Self.series)
             #expect(sent.scope == scope)
         }
     }
@@ -191,11 +227,11 @@ struct BlockEditReachTests {
             laneCount: 1
         )
         let here = BlockConflict(
-            a: "blk_weekly", b: "blk_other",
+            a: Self.series, b: "blk_other",
             fromMs: ms("2026-03-11T09:30:00"), toMs: ms("2026-03-11T10:00:00")
         )
         let lastWeek = BlockConflict(
-            a: "blk_weekly", b: "blk_other",
+            a: Self.series, b: "blk_other",
             fromMs: ms("2026-03-04T09:30:00"), toMs: ms("2026-03-04T10:00:00")
         )
         let otherBlocks = BlockConflict(

@@ -1,5 +1,5 @@
 //! A solved instant written as the wall-clock time an item stores, on the
-//! nights a clock changes (`docs/10-cross-cutting/time.md` §3, #1541).
+//! nights a clock changes (`docs/10-cross-cutting/time.md` §3, #1541, #1544).
 //!
 //! A `Zoned` or `Floating` value holds its wall clock alone, and a wall clock
 //! that a fall-back night repeats reads as its first pass. An instant in the
@@ -94,6 +94,19 @@ pub(super) fn end_at(template: &SunriseTime, at: i64, zone: &TimeZone) -> (Sunri
         .first()
         .map_or(at, |&(_, finished)| finished);
     (retime(template, at, zone), at)
+}
+
+/// What stores an item's end picked at `at`: `value`, the wall clock `at` has,
+/// or where `at` is in the second pass of a repeated hour, the wall clock at
+/// which that hour finishes. It is `end_at`'s rule, for the clients' forms and
+/// grids, which pick to the millisecond. A value with no wall clock is itself.
+#[must_use]
+pub fn stored_end(value: &SunriseTime, at: Timestamp, zone: &TimeZone) -> SunriseTime {
+    let s = at.as_millisecond().div_euclid(1000);
+    match second_passes(value, (s, s), zone).first() {
+        Some(&(_, finished)) => retime(value, finished, zone),
+        None => value.clone(),
+    }
 }
 
 /// A resized `edge` dragged to `to`, epoch seconds, in the kind `template` is,

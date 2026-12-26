@@ -350,14 +350,16 @@ final class CalendarModel {
         stream: EntityRef? = nil,
         tasks: [EntityRef] = []
     ) async {
-        let draft = BlockDraftIn(
-            streamId: stream ?? inboxStreamId(),
-            startsAt: timeValue(ms: fromMs, kind: kind),
-            endsAt: timeValue(ms: toMs, kind: kind),
-            title: title?.nilIfBlank,
-            titleTrackTask: false,
-            tasks: tasks
-        )
+        let draft: BlockDraftIn
+        do {
+            draft = try gridBlockDraft(
+                fromMs: fromMs, toMs: toMs, kind: kind.timeKind,
+                streamId: stream ?? inboxStreamId(), title: title, tasks: tasks, tz: timeZone
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
         await run(.createBlock(draft: draft), label: L10n.Calendar.undoCreateBlock)
     }
 
@@ -375,10 +377,14 @@ final class CalendarModel {
         toEndMs: Int64,
         reach: BlockEditReach? = nil
     ) async {
-        var edit = BlockEdit()
-        edit.startsAt = Self.sameKind(as: row.block.startsAt, ms: toStartMs, timeZone: timeZone)
-        edit.endsAt = Self.sameKind(as: row.block.endsAt, ms: toEndMs, timeZone: timeZone)
-        await update(row, with: edit, reach: reach, label: L10n.Calendar.undoMoveBlock)
+        do {
+            var form = try blockEditorForm(block: row.block, tz: timeZone)
+            form.startsAtMs = toStartMs
+            form.endsAtMs = toEndMs
+            await update(row, with: form, reach: reach, in: timeZone, label: L10n.Calendar.undoMoveBlock)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func bind(task: EntityRef, to block: EntityRef) async {
@@ -412,40 +418,38 @@ final class CalendarModel {
         await run(command, label: L10n.Calendar.undoDeleteBlock)
     }
 
-    /// Apply an edit from the block editor, as far as `reach` says for one
-    /// event of a repeating block.
-    func apply(_ edit: BlockEdit, to row: BlockGridRow, reach: BlockEditReach? = nil) async {
-        await update(row, with: edit, reach: reach, label: L10n.Calendar.undoEditBlock)
+    /// Apply the block editor's `form`, as far as `reach` says for one event
+    /// of a repeating block. `timeZone` is the zone the form was opened in.
+    func apply(
+        _ form: BlockEditorForm, to row: BlockGridRow, reach: BlockEditReach? = nil, timeZone: String
+    ) async {
+        await update(row, with: form, reach: reach, in: timeZone, label: L10n.Calendar.undoEditBlock)
     }
 
-    /// Send `edit` for `row`. An edit of every event moves the series'
-    /// anchor, which is not on the row, so it is read first.
+    /// Send what `form` changes on `row`. An edit of every event moves the
+    /// series' anchor, which is not on the row, so it is read first.
     private func update(
         _ row: BlockGridRow,
-        with edit: BlockEdit,
+        with form: BlockEditorForm,
         reach: BlockEditReach?,
+        in timeZone: String,
         label: String
     ) async {
-        var anchor: BlockItem?
-        if row.recurs, reach == .allEvents, edit.movesTimes {
-            do {
+        do {
+            var anchor: BlockItem?
+            if row.recurs, reach == .allEvents {
                 guard case let .blocks(stored) = try await bridge.query(.entityById(id: row.block.id)),
                       let first = stored.first
                 else { return }
                 anchor = first.block
-            } catch {
-                errorMessage = error.localizedDescription
-                return
             }
+            guard let command = try Self.updateCommand(
+                row: row, form: form, reach: reach, anchor: anchor, timeZone: timeZone
+            ) else { return }
+            await run(command, label: label)
+        } catch {
+            errorMessage = error.localizedDescription
         }
-        guard let command = Self.updateCommand(
-            row: row,
-            edit: edit,
-            reach: reach,
-            anchor: anchor,
-            timeZone: timeZone
-        ) else { return }
-        await run(command, label: label)
     }
 
     // MARK: - Resolving a conflict
