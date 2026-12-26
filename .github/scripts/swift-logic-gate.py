@@ -206,6 +206,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Places/SystemRegionMonitor.swift": PLATFORM,
     "apps/apple/Sunrise/Places/TaskPlaceRequirementModel.swift": SEAM,
     "apps/apple/Sunrise/Platform/PlatformKit.swift": PLATFORM,
+    "apps/apple/Sunrise/Platform/SheetScaffold.swift": PRESENTATION,
     "apps/apple/Sunrise/Print/PrintDocument.swift": moving("print::PrintDocument::paginate"),
     "apps/apple/Sunrise/Print/PrintPage.swift": PLATFORM,
     "apps/apple/Sunrise/Review/ReviewModel.swift": SEAM,

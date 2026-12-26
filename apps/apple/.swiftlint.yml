@@ -95,3 +95,22 @@ custom_rules:
       - identifier
     message: "Draw secondary text in the palette's .muted, not the system's .secondary, which is under 4.5:1 in light mode"
     severity: error
+  # A width a window can be too narrow for clips the content on both sides:
+  # an iPhone is as narrow as 375 points and an iPad window 320, which leaves
+  # 288 inside 16-point margins. A Mac's sheet takes its width from
+  # `macSheetFrame`, which does nothing on iOS (#1534). Written for literals;
+  # a width behind a constant or a computed value is not seen. `macOS/` is a
+  # Mac's alone, and `maxWidth` lets the content shrink, so neither counts.
+  # The match is `.frame` alone and the width is looked ahead to, so a comment
+  # between the arguments does not hide the call. One that spells out a width
+  # itself is reported too.
+  wide_fixed_frame:
+    name: "Wide fixed frame"
+    regex: '\.frame\b(?=\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\b(?:width|minWidth|idealWidth):\s*(?:289|29\d|[3-9]\d{2}|\d{4,})\b)'
+    included: '/apps/apple/(Sunrise|iOS)/'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Use .macSheetFrame for a Mac's sheet; a fixed width this large is clipped on an iPhone"
+    severity: error

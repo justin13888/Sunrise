@@ -9442,6 +9442,17 @@
         }
       }
     },
+    "apple.recovery.more_below": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More below"
+          }
+        }
+      }
+    },
     "apple.recovery.not_configured": {
       "extractionState": "manual",
       "localizations": {

@@ -124,8 +124,7 @@ final class MultiVaultAccountUITests: SunriseUITestCase {
         let alert = app.alerts["Add a vault"]
         XCTAssertTrue(alert.waitForExistence(timeout: 10), "Add a vault… asks for a name")
         let name = alert.textFields.firstMatch
-        activate(name, named: "the new vault's name field")
-        name.typeText("Second")
+        enter("Second", into: name, named: "the new vault's name field")
         activate(alert.buttons["Add"], named: "the alert's Add button")
 
         // A new vault has no key and no directory, so it lands on first run.

@@ -58,8 +58,7 @@ final class PadKeyboardUITests: PadKeyboardTestCase {
         openVault()
         capture("Renew passport")
         let field = showSearch()
-        activate(field, named: "the search field")
-        field.typeText("passport")
+        enter("passport", into: field, named: "the search field")
         XCTAssertTrue(app.staticTexts["Renew passport"].appears(within: 10), "the search found the task")
 
         app.typeKey(.downArrow, modifierFlags: [])
@@ -95,8 +94,7 @@ final class PadKeyboardUITests: PadKeyboardTestCase {
         openVault()
 
         let field = showSearch()
-        field.tap()
-        field.typeText("ferry")
+        enter("ferry", into: field, named: "the search field")
         app.typeKey(.return, modifierFlags: []) // the field hands the keyboard to the results
 
         app.typeKey("k", modifierFlags: .command)

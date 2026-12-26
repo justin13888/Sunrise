@@ -102,8 +102,7 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         createVault()
         activate(app.buttons["sidebar.stream.new"], named: "the Streams header's + button")
         let name = app.textFields["stream.name"]
-        activate(name, named: "the new stream sheet's name field")
-        name.typeText("Travel")
+        enter("Travel", into: name, named: "the new stream sheet's name field")
         activate(app.buttons["Create"], named: "the new stream sheet's Create button")
         open("stream.travel")
         try audit("A stream")
