@@ -354,7 +354,7 @@ struct SnapshotNoteSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 380)
+        .macSheetFrame(width: 380)
     }
 }
 

@@ -753,6 +753,8 @@ enum L10n {
         static var warning: String { L10n.tr("apple.recovery.warning") }
         /// Shown once. Not written to any file, and not in any log.
         static var shownOnce: String { L10n.tr("apple.recovery.shown_once") }
+        /// More below
+        static var moreBelow: String { L10n.tr("apple.recovery.more_below") }
         /// Type the code back, to prove it is written down somewhere you can read.
         static var verifyInstruction: String { L10n.tr("apple.recovery.verify_instruction") }
         /// That is not the code that was shown. Nothing is wrong with your account — check what you wrote down, or see the code again.

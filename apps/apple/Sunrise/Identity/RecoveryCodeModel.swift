@@ -152,17 +152,6 @@ final class RecoveryCodeModel {
             .map(String.init)
     }
 
-    /// The code as it is read off a screen: rows of four.
-    ///
-    /// The same shape `sunrise-cli`'s `print_recovery_code` uses, and for the
-    /// reason it gives: twenty-four words on one wrapped line is what a
-    /// transcription error looks like before it happens.
-    var rows: [[String]] {
-        stride(from: 0, to: words.count, by: 4).map { start in
-            Array(words[start ..< min(start + 4, words.count)])
-        }
-    }
-
     /// What the Recovery setup screen states, verbatim from
     /// `docs/03-crypto/recovery.md` §What the user is told.
     ///
