@@ -337,6 +337,7 @@ or larger than usual, and than the slowest run, a metric has to be before the li
 | `fts_query_10k_p99_ms` | 1.96, 2.89 | 13 | 6.6x, 4.5x | 3.1, 5.17 | 23 | 7.4x, 4.4x |
 | `plan_preview_auto_place_p99_ms` | 4.38, 6.8 | 30 | 6.8x, 4.4x | 6.57, 24.3 | 33 | 5.0x, 1.4x |
 | `plan_preview_cross_day_p99_ms` | 4.16, 7.49 | 33 | 7.9x, 4.4x | 6, 22.6 | 33 | 5.5x, 1.5x |
+| `plan_preview_crowded_p99_ms` | 11 | 100 | 9.1x | 22.6 | 200 | 8.8x |
 | `plan_preview_occurrence_p99_ms` | 2.68, 4.71 | 21 | 7.8x, 4.5x | 3.85, 8.51 | 33 | 8.6x, 3.9x |
 | `plan_preview_ripple_p99_ms` | 15.8, 31.9 | 100 | 6.3x, 3.1x | 23.5, 89.2 | 200 | 8.5x, 2.2x |
 | `query_today_10k_tasks_p99_ms` | 133, 274 | 1200 | 9.0x, 4.4x | 192, 616 | 2000 | 10.4x, 3.2x |
@@ -353,7 +354,8 @@ or larger than usual, and than the slowest run, a metric has to be before the li
 
 The unit is the end of each name. The `fts_query` row counts only the measurements since
 [#1492](https://github.com/justin13888/Sunrise/issues/1492), 95 on Linux and 10 on macOS, because typo
-correction made that query two to three times slower. The limits themselves did not change.
+correction made that query two to three times slower. The limits themselves did not change. The
+`crowded` row is one run's value on each platform.
 
 A limit is about 4.5 times the slowest value its runner has measured. A lower one stands where it was
 set before that rule and no run has reached half of it, or where the budget is lower, because no limit is above
@@ -365,7 +367,8 @@ the budget it stands for, `ripple` and `crowded` excepted. These are the limits 
 - **`ripple`, above its 33 ms budget.** Its slowest run was 32 ms on Linux and 89 ms on macOS, so a
   limit at the budget would sooner or later fail on noise. It is 100 ms on Linux and 200 ms on macOS.
 - **`crowded`, at `ripple`'s limits.** It was added on 2026-12-26 and has no history to take 4.5 times
-  the slowest run of. It takes about as long as `ripple`, so it has its limits.
+  the slowest run of. In its first run it took 11 ms on Linux, where `ripple` took 12.5 ms, and 23 ms
+  on macOS, where `ripple` took 17 ms, so it has `ripple`'s limits.
 
 **What the limits catch.** A latency has to become 2.5 to 20 times its usual value before the job
 fails, which the table gives for each metric. The weakest are the p99s with a long tail: `submit` at
