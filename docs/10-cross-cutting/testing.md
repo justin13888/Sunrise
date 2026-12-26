@@ -402,7 +402,7 @@ for visual and interaction QA.
     cargo test --workspace --all-targets      # entire Rust workspace
     cargo clippy --workspace --all-targets -- -D warnings
     cargo fmt --check
-    cargo deny check                          # advisories, bans, licences, sources
+    mise run rust-deny                        # advisories, bans, licences, sources
     ```
 
     `mise run validate && mise run rust-test` is the same pass as mise tasks,

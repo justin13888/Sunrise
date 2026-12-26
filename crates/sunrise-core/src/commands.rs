@@ -1087,6 +1087,15 @@ pub struct CommandResult {
     /// other command. Its outcome says what a caller must say about each case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawal: Option<Withdrawal>,
+    /// The tasks a command over several tasks named and left as they were, in
+    /// the order it named them: a row already done in a completion of a
+    /// selection, or already deleted in its delete. What undoes the command
+    /// leaves them out, since it did not change them. Reported by
+    /// `BulkTasks`, `MoveTasks`, `Triage`, `MarkTriaged` and `ReturnToInbox`;
+    /// empty for every other command, whose [`Self::logged_nothing`] says the
+    /// same of the one entity it names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchanged: Vec<EntityRef>,
     /// The change events this write publishes, when the command alone does
     /// not say what it changed: a recurring block's *this and future* scope
     /// can split the series, tombstone the block or only end it. Empty for
@@ -1127,8 +1136,16 @@ impl CommandResult {
             revoked_by_authority: false,
             authority_awaits_update: Vec::new(),
             withdrawal: None,
+            unchanged: Vec::new(),
             events: Vec::new(),
         }
+    }
+
+    /// Record which of the tasks the command named it left as they were.
+    #[must_use]
+    pub fn with_unchanged(mut self, unchanged: Vec<EntityRef>) -> Self {
+        self.unchanged = unchanged;
+        self
     }
 
     /// Record what a withdrawal of a revocation did.

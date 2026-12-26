@@ -1,0 +1,113 @@
+//! What a replay is told: which write an ending or a deletion is, and which
+//! rows of a command the vault refuses.
+
+use super::*;
+use crate::commands::{BulkTaskAction, BulkTaskItem};
+use crate::engine::{Facet, FailureClass, Marked, Replay};
+use sunrise_domain::TriageAction;
+
+fn bulk(ids: &[EntityRef], action: &BulkTaskAction) -> Command {
+    let item = |id: &EntityRef| BulkTaskItem {
+        id: *id,
+        action: action.clone(),
+    };
+    Command::BulkTasks(ids.iter().map(item).collect())
+}
+
+fn to_state(state: TaskState) -> BulkTaskAction {
+    BulkTaskAction::Update(Box::new(TaskPatch {
+        state: Some(state),
+        ..TaskPatch::default()
+    }))
+}
+
+/// A mark follows the write, not the value: it changes when a task is dropped
+/// again for the same reason, or its reason alone is rewritten, and stays
+/// through an unrelated edit and a rebuild of the projection.
+#[test]
+fn a_mark_names_the_write_and_not_the_value() {
+    let mut db = db();
+    let e = engine();
+    let id = new_task(&e, &mut db, "x");
+    let ending = |db: &Db| e.marks(db, &[(id, Facet::Ending)]).unwrap();
+    let drop = |reason: &str| Command::Triage {
+        ids: vec![id],
+        action: TriageAction::Drop {
+            reason: Some(reason.into()),
+        },
+    };
+    e.apply(&mut db, drop("moved")).unwrap();
+    let first = ending(&db);
+    let edit = TaskPatch {
+        title: Some("y".into()),
+        ..TaskPatch::default()
+    };
+    e.apply(&mut db, Command::UpdateTask { id, patch: edit })
+        .unwrap();
+    assert_eq!(ending(&db), first);
+    e.rebuild_projection(&mut db).unwrap();
+    assert_eq!(ending(&db), first);
+
+    e.apply(&mut db, bulk(&[id], &to_state(TaskState::Todo)))
+        .unwrap();
+    e.apply(&mut db, drop("moved")).unwrap();
+    let second = ending(&db);
+    assert_ne!(second, first);
+    e.apply(&mut db, drop("sold")).unwrap();
+    assert_ne!(ending(&db), second);
+}
+
+/// A replay whose facet another write has replaced writes nothing.
+#[test]
+fn a_superseded_replay_writes_nothing() {
+    let mut db = db();
+    let e = engine();
+    let (a, b) = (new_task(&e, &mut db, "a"), new_task(&e, &mut db, "b"));
+    let facets = [(a, Facet::Ending), (b, Facet::Ending)];
+    let mut held: Vec<Marked> = e.marks(&db, &facets).unwrap();
+    e.apply(&mut db, Command::CompleteTask(a)).unwrap();
+    let cmd = bulk(&[a, b], &BulkTaskAction::Complete);
+    match e.replay(&mut db, &cmd, &held).unwrap() {
+        Replay::Superseded(facets) => assert_eq!(facets, [(a, Facet::Ending)]),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(read_task_t(&e, &db, b).state, TaskState::Todo);
+
+    held = e.marks(&db, &facets).unwrap();
+    match e.replay(&mut db, &cmd, &held).unwrap() {
+        Replay::Applied { result, marks } => {
+            assert_eq!(result.unchanged, [a]);
+            assert_eq!(marks, e.marks(&db, &facets).unwrap());
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A refusal names the rows it is for, and none for a whole command.
+#[test]
+fn a_refused_replay_names_the_rows() {
+    let mut db = db();
+    let e = engine();
+    let (a, b) = (new_task(&e, &mut db, "a"), new_task(&e, &mut db, "b"));
+    e.apply(&mut db, Command::DeleteTask(a)).unwrap();
+    let mut refused = |cmd: Command| match e.replay(&mut db, &cmd, &[]).unwrap() {
+        Replay::Refused { rows } => rows,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused(bulk(&[a, b], &BulkTaskAction::Restore)), [b]);
+    let keep = Command::Triage {
+        ids: vec![a, b],
+        action: TriageAction::Keep,
+    };
+    assert_eq!(refused(keep), [a]);
+    assert!(refused(Command::Restore(b)).is_empty());
+
+    let closed = EngineError::Storage(sunrise_storage::DbError::Sqlite(
+        rusqlite::Error::InvalidQuery,
+    ));
+    assert_eq!(closed.class(), FailureClass::Failed);
+    assert_eq!(
+        EngineError::Invalid("no".into()).class(),
+        FailureClass::Refused
+    );
+}
