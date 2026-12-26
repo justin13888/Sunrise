@@ -111,7 +111,7 @@ revoked device never holds it back.
 | `known_device_window_ms` | 30 days | |
 | `snapshot_every_ms` | 1 day | how often the compactor rewrites a stream's snapshot |
 | `repair_after_ms` | 7 days | how long another device holds an op the pinned snapshot lacks before it replaces it (§Repairing a pin) |
-| `repair_every_ms` | 1 day | how often it looks, at most |
+| `repair_every_ms` | 1 day | how often it looks, at most, and the longest wait after a failure |
 
 `Core::set_compaction_policy` replaces it. The sync driver's anti-entropy tick
 runs compaction at most once a day; `Core::compact_op_log` runs it now.
@@ -178,9 +178,12 @@ rows, and `core.compaction.done` logs it as `n_versions`.
 
 The known device with the least `device_id`, in byte order, is the stream's
 compactor. Election is recomputed on every run, so a compactor that goes silent
-is replaced once the window has passed. Only the compactor writes the stream's
+is replaced once the window has passed. The compactor writes the stream's
 snapshot, at most once per `snapshot_every_ms`, and keeps the latest in
-`stream_snapshots`. A snapshot is not needed for a replica to fold its own log:
+`stream_snapshots`. Another device writes one in a single case: to repair a
+pinned snapshot that has long lacked what it holds
+([ADR-0084](../11-adr/0084-any-device-repairs-an-incomplete-snapshot-pin.md);
+§Repairing a pin). A snapshot is not needed for a replica to fold its own log:
 its merge state already holds every op it deletes.
 
 ## Snapshot record
@@ -349,21 +352,22 @@ cover that one again. The next tick publishes it.
 with the least id is the compactor again and writes a record on its first tick,
 before it has read what it missed. So a device never discards a record it could
 still learn from, and never lets one it cannot use stop the stream
-(`crates/sunrise-core/src/snapshot_sync.rs#replace_pin`). Before it replaces a
+(`crates/sunrise-core/src/snapshot_sync/pins.rs#replace_pin`). Before it replaces a
 pin, it fetches the pinned record and compares the two frontiers, which travel
-in clear. One its own record covers is replaced. The frontier is only a claim
+in clear. One its own record covers is replaced, once what it holds is joined. The frontier is only a claim
 until the signature is checked, so one that reaches further is applied, with
 every check of §Applying a snapshot, and what that comes to decides:
 
 | The pinned record | What the device does |
 |---|---|
 | applied, or already held here in full | writes its own record again, which now covers both, and publishes that one |
-| refused, for a reason that can never become untrue; not a record of this stream; a pin whose blob is gone or is another | replaces it with its own at once, and logs `sync.snapshot.replaced_refused` where the record was refused |
+| of another history than this device's (`other_history`), by a member | joins what it states, and publishes a record that has both sides (§Repairing a pin, a forked device) |
+| refused, for another reason that can never become untrue; not a record of this stream; a pin whose blob is gone or is another | replaces it with its own at once, and logs `sync.snapshot.replaced_refused` where the record was refused |
 | refused, for a reason an op of the vault-meta stream can make untrue | keeps it, until this session has the whole vault-meta stream and a second look finds it still refused; then it is replaced as above |
 | not readable until a key, a cert, a newer build or the time has come | keeps it, and logs `sync.snapshot.withheld` |
 
 A replaced record can be the relay's only copy of ops it no longer holds, so
-what decides between the two middle rows is whether the refusal can ever become
+what decides between the two rows of refusals is whether the refusal can ever become
 untrue. Every reason, as `SnapshotRefusal::revised_by`
 (`crates/sunrise-core/src/engine/snapshot.rs#SnapshotRefusal`) states it:
 
@@ -371,7 +375,7 @@ untrue. Every reason, as `SnapshotRefusal::revised_by`
 |---|---|---|
 | `malformed` | never | the bytes alone decide it; a newer format is not refused as this |
 | `forged` | never | a device's id is the hash of its signing key, so no later cert gives the writer another key, and the digest is of the bytes alone |
-| `other_history` | never | the first op held at a position stays the one held, and a floor keeps its root |
+| `other_history` | never | the first op held at a position stays the one held, and a floor keeps its root; what it states is joined all the same |
 | `revoked_writer` | yes, by the vault-meta stream | a revocation is withdrawn by its author ([ADR-0056](../11-adr/0056-a-revocation-is-withdrawn-only-by-its-author.md)), and unwound once its author is found revoked ([ADR-0041](../11-adr/0041-peer-side-revocation-is-a-fold.md)) |
 | `unverified` | yes, by the vault-meta stream | the writer's cert verifies under no identity here, or the receive path refused an op the record carries; that stream brings the certs and identities both are checked against |
 | `wrong_key` | yes, by a key | two devices can have minted one epoch, and the key that opens the body, or an op the record carries, may still arrive |
@@ -380,7 +384,7 @@ untrue. Every reason, as `SnapshotRefusal::revised_by`
 `NoKey`, `Pending`, `UnknownDevice` and a newer build's record are not refusals:
 each names what it waits for, and is kept like the last two rows. A reason has
 to be placed before a new one compiles. A failure of the device's own, such as
-storage, decides nothing, and the next tick asks again.
+storage, decides nothing, and the pin is asked about again after a wait.
 
 This session has the whole vault-meta stream once the relay has replayed it to
 its end, reports no gap on it, and no op of it waits here for a key or for a
@@ -458,7 +462,7 @@ there. A device behind those ops then stays `Degraded`. So a device that is not
 the compactor puts right a pin that has lacked an op it holds for
 `repair_after_ms`
 ([ADR-0084](../11-adr/0084-any-device-repairs-an-incomplete-snapshot-pin.md);
-`crates/sunrise-core/src/snapshot_sync.rs#repair_overdue`), where a day's record
+`crates/sunrise-core/src/snapshot_sync/pins.rs#repair_overdue`), where a day's record
 from the compactor should have covered it. It runs wherever a record is
 published:
 
@@ -466,13 +470,44 @@ published:
    acknowledged (`peer_frontiers`, and the compactor's own record where that was
    applied here). An op counts from when it arrived, or from when the relay had
    it if this device wrote it. Digests do not count. Where the compactor has
-   acknowledged all of it, nothing is asked of the relay.
-2. Otherwise it reads the pin, at most once per `repair_every_ms` for each stream
-   and process, and compares the record's frontier. A record it wrote, applied or
-   has read before is not fetched. One that reaches everything ends it here.
+   acknowledged all of it, and this device knows of no fork, nothing is asked of
+   the relay. Nor is it where this device could publish no record: it holds an op
+   of the stream above a gap, or one of its own that the relay has not
+   acknowledged. Both are seen before a record is written.
+2. Otherwise it reads the pin, at most once per `repair_every_ms` for each stream,
+   and compares the record's frontier. A record it wrote or applied, or that this
+   process has read before, is not fetched. One that reaches everything ends it
+   here, but only where its signature checks out and its writer is not revoked: a
+   record this device refuses is applied by no other either, however far it says
+   it reaches.
 3. Otherwise it replaces the pin as above: it applies the record it can read, and
    pins one that covers both. A record it may come to read stays, and is looked
-   at again when what it waits for has come.
+   at again when what it waits for has come. One refused as `revoked_writer` or
+   `unverified` is replaced on the second look, as above.
+
+A request or an upload that fails is tried again after five minutes, then after
+twice as long each time, up to `repair_every_ms`. Uploads that other devices
+kept overtaking count as a failure. The compactor's own record waits the same
+way. When the next look and the next attempt are due is kept in `pin_repairs`, so
+a restart brings neither forward. A clock put back does not put them off for
+longer than `repair_every_ms`.
+
+**A forked device.** Two chains of one device that differ from some place on are
+a fork. A build from before
+[ADR-0079](../11-adr/0079-a-restore-never-reuses-a-sequence-number.md) made one
+when it restored an older copy of its vault. A device holds one side, and a
+record of the other is of another history (`other_history`). Such a record is
+not thrown away. If its writer is a member, a device that has to replace it or
+catch up from it joins its state, which holds every edit under its own stamp,
+and takes its frontier for every device but the forked one
+(`crates/sunrise-core/src/engine/snapshot/pin.rs#join_fork`). The record it then
+pins has the edits of both sides. Its frontier states only one, so a device
+joins a member's record before it replaces it, also where its own covers all it
+states. A device that is not the compactor adds its side for each forked device,
+and again where a later pin lacks an entity it has held for `repair_after_ms`,
+eight times at most. Then it leaves the pin alone, so the two do not take turns
+for good. The stream is listed in `SyncStatus::forked`, which `sunrise sync
+status` prints.
 
 Two devices that repair one pin settle: the later one reads the other's record
 first, and once the pin reaches what both have held, neither publishes again.
@@ -480,9 +515,10 @@ The compactor, or any other device behind, applies the repaired pin on its next
 re-subscribe. `core-v0.2.0` reads it when its next session starts.
 
 What it does not repair, and why, is in ADR-0084 §Limits. In short: it takes up
-to a week and a day; some device with the ops has to come online; and a
-`core-v0.2.0` compactor that writes its next daily record before it has caught
-up puts its incomplete one back, for the next repair to replace.
+to a week and a day; some device with the ops, and with no gap below one it
+holds, has to come online; and a `core-v0.2.0` compactor that writes its next
+daily record before it has caught up puts its incomplete one back, for the next
+repair to replace.
 
 **What the relay keeps.** One record per stream, the last one pinned: a new pin
 deletes the blob the old one named. Pins are not op retention's, so a record
@@ -578,7 +614,10 @@ the op log, so they reach back as far as the retention window and no further.
   compactor left behind by its own pin catches up in its session once another
   device has repaired it; what a healthy or idle account asks the relay for; an
   absence is not taken for an overdue pin; an unreadable pin is kept; two
-  repairing devices settle; and a property that devices writing, reading each
+  repairing devices settle; a revoked or forged pin is never taken for complete
+  (`repair/refused.rs`); a repair across a fork adds and then stops
+  (`repair/forks.rs`); what a repair that cannot end seals and uploads, across
+  restarts (`repair/backoff.rs`); and a property that devices writing, reading each
   other with gaps and pinning over each other unread, in any order, end with
   every task everywhere.
 - `crates/sunrise-e2e/src/cross_version/repair.rs`: the same between a

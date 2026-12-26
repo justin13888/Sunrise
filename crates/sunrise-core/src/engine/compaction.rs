@@ -48,9 +48,9 @@
 //! in the stream. Its acknowledgement of another device's prefix is the last
 //! frontier it published there ([`record_peer_frontier`]); this replica's own
 //! is its sync cursor. The known device with the least id is the stream's
-//! compactor, and only the compactor writes a snapshot of the stream.
-//! The one exception is a pinned record that has lacked what another device
-//! holds for longer than [`CompactionPolicy::repair_after_ms`]
+//! compactor, and it alone writes the stream's ordinary snapshots.
+//! The one exception is a repair: any other device replaces a pinned record that
+//! has lacked what it holds for longer than [`CompactionPolicy::repair_after_ms`]
 //! ([`Engine::pin_may_lack_ops`], ADR-0084).
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -62,7 +62,7 @@ use sunrise_id::registry::Merge;
 use super::chain::{fold_chain, held_op_hash, root_at};
 use super::ids::i64_of;
 use super::merge::{prune_versions, Passage};
-use super::snapshot::snapshot_reach;
+use super::snapshot::{snapshot_reach, PinMemory};
 use super::{Engine, EngineError};
 use crate::bytes::hex_short;
 use sunrise_storage::Db;
@@ -305,10 +305,10 @@ pub struct CompactionReport {
 
 /// How far something reaches in one stream: by device, the last seq of its
 /// prefix.
-pub(crate) type Reach = BTreeMap<[u8; 16], u64>;
+pub(super) type Reach = BTreeMap<[u8; 16], u64>;
 
 /// Whether `far` reaches everything `near` does.
-pub(crate) fn reaches(far: &Reach, near: &Reach) -> bool {
+fn reaches(far: &Reach, near: &Reach) -> bool {
     near.iter()
         .all(|(device, seq)| far.get(device).is_some_and(|f| f >= seq))
 }
@@ -563,9 +563,11 @@ impl Engine {
     }
 
     /// Whether this replica is `stream_id`'s compactor now: the known device
-    /// with the least id (ADR-0059 §5). Only the compactor publishes the
-    /// stream's snapshot record (ADR-0068), so a device the election has
-    /// moved past never pins its older record over its successor's.
+    /// with the least id (ADR-0059 §5). It publishes the stream's snapshot
+    /// record (ADR-0068), and a device the election has moved past never pins
+    /// its older record over its successor's. Another device pins one only to
+    /// repair a pin that has long lacked what it holds, and then one that covers
+    /// both (ADR-0084).
     ///
     /// # Errors
     /// Storage failures.
@@ -643,9 +645,10 @@ impl Engine {
     /// Whether the record the relay pins for `stream_id` may have lacked an op
     /// of this replica's for `policy.repair_after_ms`, by what this vault holds
     /// alone (ADR-0084 §2): another device is the stream's compactor, and has
-    /// acknowledged less than this replica has held for that long. Digests are
-    /// left out, since no device acknowledges one until there is an edit to
-    /// acknowledge with it.
+    /// acknowledged less than this replica has held for that long, or a device
+    /// has two chains ([`Self::known_forks`]), and then no frontier says what the
+    /// record holds. Digests are left out, since no device acknowledges one
+    /// until there is an edit to acknowledge with it.
     ///
     /// # Errors
     /// Storage failures.
@@ -662,6 +665,11 @@ impl Engine {
         let Some(compactor) = known.first().filter(|d| **d != self.keychain.device_id()) else {
             return Ok(false);
         };
+        if !Self::known_forks(db, stream_id)?.is_empty()
+            || !PinMemory::of(db, stream_id)?.forked.is_empty()
+        {
+            return Ok(true);
+        }
         let mut acked: Reach = {
             let mut stmt = db.conn().prepare(
                 "SELECT device_id, seq FROM peer_frontiers

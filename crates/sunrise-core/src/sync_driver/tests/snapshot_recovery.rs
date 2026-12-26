@@ -1,7 +1,9 @@
 //! A snapshot record is the blob its pin names (issue #604).
 
+mod relay;
 mod repair;
 
+use self::relay::{EvictingRelay, EvictingTransport};
 use super::*;
 use crate::core::{MetaRead, PinRead};
 use crate::engine::{SnapshotRefusal, META_STREAM};
@@ -429,197 +431,6 @@ async fn a_replay_without_a_gap_closes_the_gap() {
     assert_eq!(session.state(), SyncState::Degraded);
 }
 
-/// A relay that has evicted ops of the Inbox, and pins what a test tells it
-/// to. As the SSE transport does, a `Subscribe` drops what was still to be
-/// read of the replay before it.
-#[derive(Default)]
-struct EvictingRelay {
-    inbound: VecDeque<Vec<u8>>,
-    /// The device and `seq` through which the Inbox's ops are gone.
-    evicted: Option<([u8; 16], u64)>,
-    pinned: Option<Vec<u8>>,
-    /// The stream `pinned` is of, where it is not the Inbox.
-    pins: Option<[u8; 16]>,
-    /// Never finish an Inbox replay.
-    hold_inbox: bool,
-    /// Do not report the Inbox's gap: it is still on its way.
-    silent_gap: bool,
-    /// A record another device pins while an upload is under way, and one it
-    /// pins just before the pin that follows.
-    raced: [Option<Vec<u8>>; 2],
-    /// The chunks of each upload, whose id is its index here.
-    uploads: Vec<Vec<u8>>,
-    connects: u32,
-    fetches: u32,
-    /// How often a pin was read, and how many of `uploads` a test has counted.
-    asks: u32,
-    counted: usize,
-}
-
-impl EvictingRelay {
-    fn pins(&self, stream: &[u8; 16]) -> bool {
-        *stream == self.pins.unwrap_or(sunrise_domain::INBOX_STREAM_BYTES)
-    }
-}
-
-struct EvictingTransport(Arc<parking_lot::Mutex<EvictingRelay>>);
-
-#[async_trait]
-impl Transport for EvictingTransport {
-    async fn send_frame(&mut self, bytes: Vec<u8>) -> Result<(), TransportError> {
-        let (h, payload) = decode_frame(&bytes).unwrap();
-        let frame = |kind, payload: &[u8]| encode_frame(kind, FrameFlags::EMPTY, payload).unwrap();
-        let mut relay = self.0.lock();
-        match h.msg_kind {
-            MsgKind::Hello => {
-                let ack = HelloAck {
-                    server_app_v: "evicting".into(),
-                    wire_proto: 1,
-                    crypto_suite: 1,
-                    doc_schema_floor: 1,
-                    capabilities: 0,
-                    server_time_ms: T0,
-                };
-                let mut buf = Vec::new();
-                ciborium::ser::into_writer(&ack, &mut buf).unwrap();
-                relay.inbound.push_back(frame(MsgKind::HelloAck, &buf));
-            }
-            MsgKind::Subscribe => {
-                relay
-                    .inbound
-                    .retain(|f| decode_frame(f).unwrap().0.msg_kind == MsgKind::Ack);
-                for entry in SubscribePayload::decode(&payload).unwrap().streams {
-                    let inbox = entry.stream_id == sunrise_domain::INBOX_STREAM_BYTES;
-                    let gapped = relay.evicted.is_some_and(|(device, through)| {
-                        let held = entry.cursors.iter().find(|c| c.device_id == device);
-                        inbox && held.map_or(0, |c| c.last_applied_seq) < through
-                    });
-                    if gapped && !relay.silent_gap {
-                        let gap = ErrorPayload {
-                            code: ErrorCode::SyncCursorGap,
-                            reason: "evicted".into(),
-                            stream_id: Some(entry.stream_id),
-                        };
-                        let gap = frame(MsgKind::Error, &gap.encode().unwrap());
-                        relay.inbound.push_back(gap);
-                    }
-                    if inbox && relay.hold_inbox {
-                        continue;
-                    }
-                    let stream_id = entry.stream_id;
-                    let done = CaughtUpPayload { stream_id }.encode().unwrap();
-                    relay.inbound.push_back(frame(MsgKind::StreamUpdate, &done));
-                }
-            }
-            MsgKind::OpBatch => {
-                let batch = OpBatchPayload::decode(&payload).unwrap();
-                let ack = AckPayload {
-                    batch_id: batch.batch_id,
-                    stream_id: batch.stream_id,
-                    server_first_seen_ms: T0,
-                };
-                let ack = frame(MsgKind::Ack, &ack.encode().unwrap());
-                relay.inbound.push_back(ack);
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
-        loop {
-            if let Some(f) = self.0.lock().inbound.pop_front() {
-                return Ok(Some(f));
-            }
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    }
-
-    async fn close(&mut self) -> Result<(), TransportError> {
-        Ok(())
-    }
-
-    async fn snapshot_latest(
-        &mut self,
-        stream_id: &[u8; 16],
-    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
-        let mut relay = self.0.lock();
-        relay.asks += 1;
-        let record = relay.pinned.as_ref().filter(|_| relay.pins(stream_id));
-        Ok(record.map(|r| sunrise_sync::SnapshotPin {
-            blob_id: crate::snapshot_sync::blob_id_of(r),
-            size_bytes: r.len() as u64,
-        }))
-    }
-
-    async fn blob_fetch(&mut self, _: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
-        let mut relay = self.0.lock();
-        relay.fetches += 1;
-        Ok(relay.pinned.clone())
-    }
-
-    async fn blob_init(&mut self, _: &[u8; 16], _: u32, _: u64) -> Result<String, TransportError> {
-        let mut relay = self.0.lock();
-        relay.uploads.push(Vec::new());
-        Ok((relay.uploads.len() - 1).to_string())
-    }
-
-    async fn blob_put_chunk(
-        &mut self,
-        upload: &str,
-        _: u32,
-        bytes: &[u8],
-    ) -> Result<(), TransportError> {
-        let upload: usize = upload.parse().unwrap();
-        self.0.lock().uploads[upload].extend_from_slice(bytes);
-        Ok(())
-    }
-
-    async fn blob_finalize(
-        &mut self,
-        upload: &str,
-        _: &[u8; 32],
-        chunks: &[[u8; 32]],
-    ) -> Result<sunrise_sync::BlobCommit, TransportError> {
-        let upload: usize = upload.parse().unwrap();
-        let mut relay = self.0.lock();
-        if let Some(theirs) = relay.raced[0].take() {
-            relay.pinned = Some(theirs);
-        }
-        let bytes = &relay.uploads[upload];
-        Ok(sunrise_sync::BlobCommit {
-            blob_id: crate::snapshot_sync::blob_id_of(bytes),
-            size_bytes: bytes.len() as u64,
-            chunk_count: u32::try_from(chunks.len()).unwrap(),
-        })
-    }
-
-    async fn snapshot_pin(
-        &mut self,
-        stream_id: &[u8; 16],
-        blob_id: &[u8; 16],
-        replaces: Option<&[u8; 16]>,
-    ) -> Result<sunrise_sync::SnapshotPinned, TransportError> {
-        let mut relay = self.0.lock();
-        let named = |b: &&Vec<u8>| crate::snapshot_sync::blob_id_of(b) == *blob_id;
-        let bytes = relay.uploads.iter().find(named).unwrap().clone();
-        if relay.pins(stream_id) {
-            if let Some(theirs) = relay.raced[1].take() {
-                relay.pinned = Some(theirs);
-            }
-            let before = relay
-                .pinned
-                .as_deref()
-                .map(crate::snapshot_sync::blob_id_of);
-            if before.as_ref() != replaces {
-                return Ok(sunrise_sync::SnapshotPinned::Superseded);
-            }
-            relay.pinned = Some(bytes);
-        }
-        Ok(sunrise_sync::SnapshotPinned::Pinned)
-    }
-}
-
 /// A device behind `writer`, syncing with an [`EvictingRelay`] every 100 ms.
 async fn syncing(
     writer: &Core,
@@ -817,7 +628,7 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
     let older = own_inbox_record(&core).await;
     let own = own_inbox_record(&core).await;
     acknowledged(&core);
-    // A member's, over a chain of this device's that is not the one it wrote.
+    // A copy of this device's, over a chain that is not the one it wrote.
     let me = core.device_id();
     let dt = tempfile::tempdir().unwrap();
     let every = crate::sync_driver::DEFAULT_RESYNC_INTERVAL;
@@ -839,13 +650,15 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
         ("not a record", Some(b"not a record".to_vec()), 1, false),
         ("another stream's", Some(meta), 1, false),
         ("a bad signature", Some(forged), 1, false),
-        ("another history", Some(other_history), 1, false),
         ("another device's ops", Some(theirs.clone()), 1, true),
+        ("another history", Some(other_history), 1, false),
     ] {
         let mut publisher = Publisher::new(&core, pinned.clone());
         assert_eq!(publisher.tick(MetaRead::Whole).await, learns, "{what}");
         let now = publisher.pinned();
-        assert_eq!(now.as_ref() == Some(&own), !learns, "{what}");
+        // What another history adds is in the state, and moves no cursor.
+        let adds = learns || what == "another history";
+        assert_eq!(now.as_ref() == Some(&own), !adds, "{what}");
         assert_covers(now.as_ref(), &[&own]);
         if learns {
             assert_covers(now.as_ref(), &[&theirs]);
@@ -856,7 +669,9 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
         assert_eq!(publisher.pinned(), now, "{what}");
         assert_eq!(publisher.fetches(), fetches, "{what}");
     }
-    assert_eq!(inbox_len(&core).await, 3);
+    // Its own two, the writer's, and the copy's, which only the record of
+    // another history had.
+    assert_eq!(inbox_len(&core).await, 4);
 }
 
 /// #1530: a revoked device's record counts for nothing, however far it says it

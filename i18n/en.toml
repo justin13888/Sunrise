@@ -3688,6 +3688,9 @@ not_live = "{badge} with {count, plural, one {# change waiting} other {# changes
 # one cannot read. {stream} is its name, its id, or the phrase below.
 needs_update = "sync: update Sunrise to receive changes to {stream}, which a newer version wrote"
 account_records = "your account's records"
+# One line per stream one device wrote two histories in, as after a backup of its
+# data was copied to a second device. {stream} is as above.
+forked = "sync: one of your devices has two different histories of {stream}; both sets of edits are kept"
 # stderr, from `sync --watch`. {reason} says why the round failed; {seconds}
 # is when the next one runs.
 retrying = "sync: {reason}; retrying in {seconds, plural, one {#s} other {#s}}"

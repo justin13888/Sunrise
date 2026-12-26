@@ -84,6 +84,8 @@ part of this one the relay does hold, still come in.
   the next session. `SyncStatus::needs_update` lists the streams an update of
   the app would catch up, and `SyncStatus::other_gaps` says whether any other
   gap is open ([ADR-0083](../11-adr/0083-one-write-format.md) §4).
+  `SyncStatus::forked` is not about a gap: it lists the streams in which one
+  device wrote two histories (ADR-0084 §3).
 - **A shared Stream's gap is its replica's.** It is recovered by the same
   rules and never makes the account's own state `Degraded`.
 

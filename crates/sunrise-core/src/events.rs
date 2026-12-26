@@ -59,6 +59,24 @@ pub struct SyncStatus {
     /// [`Self::needs_update`], which no update fills.
     #[serde(default)]
     pub other_gaps: bool,
+    /// Streams in which a device of the account wrote two histories, as the
+    /// snapshot the relay pinned has shown (ADR-0084 §3). Each holds the edits
+    /// of both here. An op of either that is not one of the stream's items, such
+    /// as a focus record, is only on the devices that received it.
+    ///
+    /// [`crate::Query::SyncStatus`] answers it. It is empty in what
+    /// [`crate::Core::sync_status`] broadcasts.
+    #[serde(default)]
+    pub forked: Vec<ForkedStream>,
+}
+
+/// A stream a device wrote two histories in ([`SyncStatus::forked`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForkedStream {
+    /// The stream.
+    pub stream_id: [u8; 16],
+    /// Its name here, or `None` where it has none, as the vault-meta stream.
+    pub name: Option<String>,
 }
 
 /// A stream whose snapshot a newer build wrote, so this build cannot catch it

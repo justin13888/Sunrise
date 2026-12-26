@@ -4577,6 +4577,16 @@ pub mod sync {
         out
     }
 
+    /// sync: one of your devices has two different histories of {stream}; both sets of edits are kept
+    #[must_use]
+    pub fn forked(stream: &str) -> String {
+        let mut out = String::new();
+        out.push_str("sync: one of your devices has two different histories of ");
+        out.push_str(stream);
+        out.push_str("; both sets of edits are kept");
+        out
+    }
+
     /// sync: {reason}; retrying in {seconds, plural, one {#s} other {#s}}
     #[must_use]
     pub fn retrying(reason: &str, seconds: i64) -> String {

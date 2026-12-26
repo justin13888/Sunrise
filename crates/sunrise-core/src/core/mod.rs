@@ -164,7 +164,7 @@ pub struct Core {
     /// asks the relay what it pins before uploading anything.
     published_snapshots: Mutex<std::collections::HashMap<[u8; 16], [u8; 16]>>,
     /// The pins this process looked at, for the repair of ADR-0084.
-    pin_looks: Mutex<snapshot::PinLooks>,
+    pin_looks: Mutex<pin::PinLooks>,
     /// The manifest digest of the key bundle this process last saw the relay
     /// hold at least as much as (ADR-0069). Memory only, as
     /// `published_snapshots` is.
@@ -741,13 +741,21 @@ impl Core {
             // Outbox depth is DB truth (accurate offline and online); the live
             // session fields come from the driver's `SyncShared`.
             let (mut needs_update, other_gaps) = self.sync_shared.gap_fields();
-            let outbox_pending = {
+            let (outbox_pending, forked) = {
                 let db = self.db.lock();
                 for stream in &mut needs_update {
-                    stream.name = snapshot::stream_name(&db, stream)?;
+                    stream.name =
+                        snapshot::stream_name(&db, &stream.stream_id, stream.granter_identity_id)?;
                 }
                 let n = sunrise_storage::Outbox::pending_count(&db).unwrap_or(0);
-                u32::try_from(n).unwrap_or(u32::MAX)
+                let mut forked = Vec::new();
+                for stream_id in crate::engine::PinMemory::forked_streams(&db)? {
+                    forked.push(crate::events::ForkedStream {
+                        stream_id,
+                        name: snapshot::stream_name(&db, &stream_id, None)?,
+                    });
+                }
+                (u32::try_from(n).unwrap_or(u32::MAX), forked)
             };
             let (state, last_sync_ms, peer_devices) = self.sync_shared.status_fields();
             let (replay_applied, replay_remaining) = self.sync_shared.replay_fields();
@@ -760,6 +768,7 @@ impl Core {
                 replay_remaining,
                 needs_update,
                 other_gaps,
+                forked,
             }));
         }
         if matches!(
@@ -1741,6 +1750,8 @@ mod generation;
 mod identity_chain;
 mod key_bundle;
 mod notify;
+mod pin;
+pub(crate) use pin::{MetaRead, NoSeal, PinReadiness};
 mod place;
 mod planner;
 mod published;
@@ -1752,7 +1763,7 @@ mod share_records;
 mod shared_read;
 mod shared_replica;
 mod snapshot;
-pub(crate) use snapshot::{MetaRead, PinRead, PinReadiness};
+pub(crate) use snapshot::PinRead;
 mod vault_card;
 mod vault_snapshot;
 

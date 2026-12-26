@@ -292,6 +292,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "routine_derived_columns",
         sql: include_str!("../migrations/0064_routine_derived_columns.sql"),
     },
+    Migration {
+        id: 65,
+        name: "pin_repairs",
+        sql: include_str!("../migrations/0065_pin_repairs.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

@@ -167,6 +167,12 @@ signing seed sealed under the vault root. `outbox` tracks ops still to push
 (`acked_at_ms IS NULL` = pending). `sync_cursors` records the highest applied
 `seq` per `(stream_id, device_id)` for gap detection and pull resumption.
 
+`pin_repairs` (migration 0065) is what this device remembers of the snapshot
+record the relay pins for each stream: when it may look at it again, how often
+that failed, and the forks it found in one
+([`compaction.md`](./compaction.md) §Transport, Repairing a pin). No op carries
+it.
+
 ### Wrapped stream keys — `stream_keys`
 
 Keyed by `(stream_id, epoch)`, so a rotation adds a row rather than replacing

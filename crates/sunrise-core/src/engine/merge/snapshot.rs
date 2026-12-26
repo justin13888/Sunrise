@@ -971,6 +971,34 @@ fn projection_rank(kind: EntityKind) -> u8 {
     }
 }
 
+/// The entities `doc` names.
+///
+/// # Errors
+/// Those of [`join_stream_state`] for a document that does not parse.
+pub(in crate::engine) fn entities_of(doc: &Value) -> Result<BTreeSet<[u8; 16]>, EngineError> {
+    let top = doc.as_map().ok_or_else(|| malformed("not a map"))?;
+    list(top, "entities")?
+        .iter()
+        .map(|e| read_entity(e).map(|e| *e.target.bytes()))
+        .collect()
+}
+
+/// The entities created by an op of `stream` stamped at or before `at_ms`. No
+/// later op, a deletion included, takes one out of [`dump_stream_state`].
+pub(in crate::engine) fn long_held_entities(
+    conn: &rusqlite::Connection,
+    stream: &[u8; 16],
+    at_ms: i64,
+) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
+    let mut stmt = conn.prepare(
+        "SELECT entity_id FROM merge_entities WHERE create_stream = ?1 AND create_hlc_ms <= ?2",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![&stream[..], at_ms], |r| {
+        r.get::<_, Vec<u8>>(0)
+    })?;
+    rows.map(|id| id.map(|id| blob16(&id))).collect()
+}
+
 /// Join `doc_state` into this replica's merge state and re-project every
 /// entity it names. Returns those entities, in the order they were projected.
 ///

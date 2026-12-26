@@ -1,5 +1,9 @@
 //! A pin that keeps a device behind, and what ends it (#1538).
 
+mod backoff;
+mod forks;
+mod refused;
+
 use super::*;
 
 /// #1556: a refused pin that only an unread op of the vault-meta stream keeps in
@@ -51,54 +55,110 @@ const INBOX: [u8; 16] = sunrise_domain::INBOX_STREAM_BYTES;
 struct Account {
     devices: Vec<Arc<Core>>,
     clock: Arc<SetClock>,
-    _dirs: Vec<tempfile::TempDir>,
+    dirs: Vec<tempfile::TempDir>,
+    /// The one that can pair and revoke. Ids are drawn, so it is at any place.
+    founder: usize,
 }
 
 impl Account {
     async fn of(n: u8) -> Self {
-        let dirs: Vec<_> = (0..n).map(|_| tempfile::tempdir().unwrap()).collect();
         let clock = Arc::new(SetClock(T0.into()));
-        let cfg = |dir: &tempfile::TempDir| {
-            let mut cfg = cfg_on(dir.path(), clock.clone());
-            let every = Duration::from_millis(100);
-            cfg.sync = Some(SyncConfig::new("ws://unused/sync").with_resync_interval(every));
-            cfg
-        };
-        let root = VaultRootKey::from_bytes(ROOT);
-        let founder = Core::open(cfg(&dirs[0]), Unlock::DevicePaired { root, paired: None });
-        let mut devices = vec![Arc::new(founder.await.unwrap())];
-        for (i, dir) in (1..n).zip(&dirs[1..]) {
-            let paired = behind_as(2 * i + 1, &devices[0], cfg(dir)).await;
-            devices.push(Arc::new(paired));
+        let dir = tempfile::tempdir().unwrap();
+        let founder = reopened(&clock, dir.path()).await;
+        let mut made = vec![(founder, dir)];
+        for i in 1..n {
+            let dir = tempfile::tempdir().unwrap();
+            let paired = behind_as(2 * i + 1, &made[0].0, repair_cfg(&clock, dir.path())).await;
+            made.push((Arc::new(paired), dir));
         }
         // The certs, the keys each sends a device whose cert it read, and then a
         // digest from each that acknowledges both.
         for digests in [false, false, true] {
-            for from in &devices {
+            for (from, _) in &made {
                 if digests {
                     from.sync_publish_due_digests();
                 }
-                for to in &devices {
+                for (to, _) in &made {
                     if !Arc::ptr_eq(from, to) {
                         read_meta(from, to).await;
                     }
                 }
             }
         }
-        for core in &devices {
+        for (core, _) in &made {
             acknowledged(core);
         }
-        devices.sort_by_key(|core| core.device_id());
+        let founder = made[0].0.device_id();
+        made.sort_by_key(|(core, _)| core.device_id());
+        let founder = made.iter().position(|(c, _)| c.device_id() == founder);
+        let (devices, dirs) = made.into_iter().unzip();
         Self {
             devices,
             clock,
-            _dirs: dirs,
+            dirs,
+            founder: founder.unwrap(),
         }
+    }
+
+    /// The process of device `i` ends, and starts again.
+    async fn restart(&mut self, i: usize) {
+        self.stop(i).await;
+        self.start(i).await;
+    }
+
+    /// Its vault is free once nothing holds the core any more.
+    async fn stop(&mut self, i: usize) {
+        let core = self.devices.remove(i);
+        core.shutdown().await;
+        assert_eq!(Arc::strong_count(&core), 1, "nothing else holds device {i}");
+    }
+
+    async fn start(&mut self, i: usize) {
+        let core = reopened(&self.clock, self.dirs[i].path()).await;
+        self.devices.insert(i, core);
+    }
+
+    /// Another process that is device `i` too, from a copy of its vault as it
+    /// stands. What the two write from now on is one device's history twice.
+    async fn fork(&mut self, i: usize) -> (Arc<Core>, tempfile::TempDir) {
+        self.stop(i).await;
+        let dir = tempfile::tempdir().unwrap();
+        copy_dir(self.dirs[i].path(), dir.path());
+        self.start(i).await;
+        (reopened(&self.clock, dir.path()).await, dir)
     }
 
     fn pass(&self, ms: u64) {
         self.clock.set(self.clock.now_ms() + ms);
     }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+fn repair_cfg(clock: &Arc<SetClock>, dir: &Path) -> CoreConfig {
+    let mut cfg = cfg_on(dir, clock.clone());
+    let every = Duration::from_millis(100);
+    cfg.sync = Some(SyncConfig::new("ws://unused/sync").with_resync_interval(every));
+    cfg
+}
+
+/// The device whose vault is in `dir`, or a new account's first.
+async fn reopened(clock: &Arc<SetClock>, dir: &Path) -> Arc<Core> {
+    let root = VaultRootKey::from_bytes(ROOT);
+    let unlock = Unlock::DevicePaired { root, paired: None };
+    let core = Core::open(repair_cfg(clock, dir), unlock).await;
+    Arc::new(core.unwrap())
 }
 
 /// `core` writes a task, which reaches the relay. Returns its ops of the Inbox.
@@ -127,6 +187,13 @@ async fn digest(core: &Core, to: &Core) {
     read(to, &ops).await;
 }
 
+/// A relay that pins the record of an account's compactor, which another device's
+/// ops are not in.
+async fn relay_lacking(account: &Account) -> Relay {
+    write(&account.devices[0], "Its own").await;
+    relay_pinning(Some(record_of(&account.devices[0], INBOX)))
+}
+
 /// `core`'s record of `stream` as it stands, as `core-v0.2.0` writes the one it
 /// pins without reading the one there.
 fn record_of(core: &Core, stream: [u8; 16]) -> Vec<u8> {
@@ -153,10 +220,12 @@ fn publisher<'a>(core: &'a Core, relay: &Relay) -> Publisher<'a> {
 
 impl Publisher<'_> {
     /// What the relay was asked for since the last call: pins read, records
-    /// fetched and records uploaded.
+    /// fetched, and records of the Inbox uploaded.
     fn asked(&self) -> (u32, u32, usize) {
         let mut relay = self.relay.lock();
-        let uploads = relay.uploads.len() - relay.counted;
+        // A record names its stream first, after the prefix and the key.
+        let inbox = |u: &&Vec<u8>| u.get(8..24).is_none_or(|stream| *stream == INBOX);
+        let uploads = relay.uploads[relay.counted..].iter().filter(inbox).count();
         relay.counted = relay.uploads.len();
         let (asks, fetches) = (relay.asks, relay.fetches);
         (relay.asks, relay.fetches) = (0, 0);
