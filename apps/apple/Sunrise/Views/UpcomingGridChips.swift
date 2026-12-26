@@ -171,6 +171,7 @@ struct UpcomingTaskChip: View {
         .accessibilityLabel(mark.map { "\(task.title), \($0.spoken)" } ?? task.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("upcoming-chip-day-\(date)")
+        .modifier(RowSighting(row: task.id, sight: chips.sight))
         .id(Self.scrollID(task.id))
     }
 
