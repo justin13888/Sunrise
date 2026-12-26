@@ -201,6 +201,7 @@ struct VaultWindow: View {
         .onChange(of: surfaces.pendingCommand) { _, command in
             guard let command else { return }
             surfaces.commandTaken()
+            guard RowKeyboard().runs(command) else { return }
             perform(command)
         }
         .onChange(of: selection) { _, destination in

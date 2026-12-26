@@ -178,6 +178,15 @@ extension TaskRows {
         }
     }
 
+    /// Everything `row` can be drawn as here, since Upcoming keys a row by its
+    /// section as well (``SwiftUI/View/upcomingIdentity(_:)``) and draws a grid
+    /// of chips. Asking to scroll to one that is not drawn does nothing.
+    func scrollTargets(of row: EntityRef) -> [String] {
+        guard model.kind.isUpcoming else { return [row] }
+        return [row, UpcomingTaskChip.scrollID(row), "unplanned/\(row)"]
+            + model.upcoming.map { "\($0.id)/\(row)" }
+    }
+
     /// What sees a key press before the list's own bindings: Upcoming's
     /// planning keys, and nothing in any other list.
     var keyIntercept: ((KeyChord) -> Bool)? {
@@ -195,6 +204,7 @@ extension TaskRows {
         case .previousDay, .nextDay:
             let ids = selection.targets
             guard !ids.isEmpty else { return false }
+            guard sight.admits(cursor: selection.cursor) else { return true }
             Task { await model.moveUpcoming(ids, days: key == .nextDay ? 1 : -1) }
             return true
         case .commit:

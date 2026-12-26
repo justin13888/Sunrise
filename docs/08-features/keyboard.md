@@ -8,7 +8,7 @@ Sunrise must be operable end-to-end with the keyboard alone on every platform th
 
 ## Rules
 
-These three rules are normative for every client with a keyboard. The Apple
+These four rules are normative for every client with a keyboard. The Apple
 clients follow them since [#348](https://github.com/justin13888/Sunrise/issues/348).
 
 ### 1. Hints everywhere
@@ -72,6 +72,28 @@ platform reserves a chord. An iPad or Android tablet with a hardware keyboard is
 held to the same set: palette, cheat sheet, the ⌘/Ctrl bindings and the list
 keymap. A phone with no hardware keyboard is exempt. A binding added to one
 desktop client is added to the table this page holds, and so to all of them.
+
+### 4. Who has the keyboard
+
+**A row key acts only on a row the user can see, and the keyboard is never taken
+from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
+(`apps/apple/Sunrise/Keyboard/RowKeyboard.swift`) hold to it:
+
+- **Nothing reaches the rows from under a cover.** While a sheet, an alert, a
+  popover or the palette is over the list, the rows are not given the keyboard
+  and answer no key.
+- **A key that changes the screen does nothing while a sheet is over it**: `⌘1`
+  to `⌘3`, both searches, in-app capture, the two daily briefs and the inspector
+  toggle. The user could not see the change, and the keyboard would leave the
+  field being typed into. Undo, Redo and global capture still work there. A
+  command chosen in the palette runs as the palette closes.
+- **The list scrolls to the cursor** whenever the cursor moves. If the cursor's
+  row is out of sight anyway, after a scroll by hand say, a key that acts on it
+  scrolls to it and does nothing else. The next press acts.
+- **Any field that takes the keyboard keeps it.** On iOS the rows cannot always
+  take the keyboard at once, so the window asks for them for up to two seconds.
+  There is one such hand-off for each window, and it ends when a field takes the
+  keyboard or another command runs.
 
 ## Per-platform default keymaps
 

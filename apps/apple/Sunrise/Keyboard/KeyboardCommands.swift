@@ -26,43 +26,6 @@ extension Keymap {
 }
 #endif
 
-extension FocusState<PaneFocus?>.Binding {
-    /// Move the keyboard to the rows.
-    ///
-    /// On the Mac that is one assignment. On iOS it is not. A text field that
-    /// has the keyboard clears this value as it lets go, over whatever was
-    /// just asked for, and a list on another tab cannot take the keyboard
-    /// until it is on screen. Neither reports when it is done, so this asks
-    /// again until the rows have the keyboard. It stops when something else
-    /// takes it, and gives up after about two seconds: an empty list draws no
-    /// rows to give it to.
-    ///
-    /// The task is returned for a caller that may have to call it off.
-    @MainActor
-    @discardableResult
-    func handToRows() -> Task<Void, Never>? {
-        #if os(iOS)
-        wrappedValue = nil
-        return Task {
-            var released = false
-            for _ in 0..<40 {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard !Task.isCancelled, wrappedValue != .rows else { return }
-                if wrappedValue == nil {
-                    released = true
-                    wrappedValue = .rows
-                } else if released {
-                    return
-                }
-            }
-        }
-        #else
-        wrappedValue = .rows
-        return nil
-        #endif
-    }
-}
-
 extension View {
     /// Let the rows hold the keyboard, as ``PaneFocus/rows``.
     ///
@@ -133,13 +96,17 @@ extension View {
     /// `intercept` sees each press first and claims it by returning `true`:
     /// the planning keys a list answers while a plan is on screen, which are
     /// not app actions (``PlanKey``).
+    ///
+    /// Nothing is read while `isLive` says no: something is over the rows.
     func onKeyChord(
         scope: KeyScope,
         vim: VimNormalMode? = nil,
         intercept: ((KeyChord) -> Bool)? = nil,
+        isLive: @escaping () -> Bool = { true },
         perform: @escaping (AppAction) -> Bool
     ) -> some View {
         onKeyPress(phases: .down) { press in
+            guard isLive() else { return .ignored }
             let chord = KeyChord(press)
             if let intercept, intercept(chord) { return .handled }
             if let vim {

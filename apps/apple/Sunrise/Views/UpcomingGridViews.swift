@@ -15,6 +15,8 @@ struct UpcomingChipActions {
     /// The drag's payload, read when a drag starts.
     let lend: (EntityRef) -> String
     let menu: (TaskItem) -> AnyView
+    /// Where a chip says it is on screen.
+    let sight: RowSight
 }
 
 /// A day of the grids as a drop target, lent by the rows.
@@ -29,7 +31,7 @@ extension TaskRows {
     /// Upcoming on a Mac and an iPad at regular width: the Unplanned section,
     /// then the span as a grid, chosen by the span chips (``UpcomingGrid``).
     /// The keyboard walks the same rows as the agenda's, a day at a time
-    /// (`model.tasks`); the grid scrolls to whichever chip it stands on.
+    /// (`model.tasks`).
     var upcomingGrid: some View {
         let grid = UpcomingGrid(span: model.upcomingSpan)
         let chips = upcomingChipActions
@@ -42,46 +44,41 @@ extension TaskRows {
         let today = model.upcomingToday
         let zone = model.timeZone
         let summary = model.upcomingPlanner.target == .noDate ? nil : model.upcomingPlanner.summary
-        return ScrollViewReader { proxy in
-            UpcomingStack {
-                unplannedSection
-                Group {
-                    switch grid {
-                    case .week:
-                        UpcomingWeekGrid(days: days, today: today, timeZone: zone, chips: chips, drops: drops)
-                    case .fortnight, .month:
-                        UpcomingDayGrid(
-                            grid: grid, days: days, today: today, timeZone: zone, chips: chips, drops: drops
-                        )
-                    }
+        return UpcomingStack {
+            unplannedSection
+            Group {
+                switch grid {
+                case .week:
+                    UpcomingWeekGrid(days: days, today: today, timeZone: zone, chips: chips, drops: drops)
+                case .fortnight, .month:
+                    UpcomingDayGrid(
+                        grid: grid, days: days, today: today, timeZone: zone, chips: chips, drops: drops
+                    )
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 24)
             }
-            .overlay(alignment: .top) { UpcomingPlanSummary(summary: summary) }
-            .onChange(of: selection.cursor) { _, cursor in
-                guard let cursor else { return }
-                proxy.scrollTo(UpcomingTaskChip.scrollID(cursor), anchor: nil)
-            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 24)
         }
+        .overlay(alignment: .top) { UpcomingPlanSummary(summary: summary) }
     }
 
     private var upcomingChipActions: UpcomingChipActions {
-        let (selection, planner, focus) = (selection, model.upcomingPlanner, focus)
+        let (selection, planner, focus, keyboard) = (selection, model.upcomingPlanner, focus, keyboard)
         return UpcomingChipActions(
             cursor: { selection.cursor },
             isSelected: { selection.isSelected($0) },
             select: { task in
                 tapped(task)
                 // The keys go where the click was, as a `List` takes them.
-                if focus.wrappedValue != .rows { focus.handToRows() }
+                if focus.wrappedValue != .rows { focus.handToRows(by: keyboard) }
             },
             lend: { id in
                 planner.beginDrag([id])
                 TaskDragLedger.lend(id)
                 return id
             },
-            menu: { AnyView(rowMenu($0)) }
+            menu: { AnyView(rowMenu($0)) },
+            sight: sight
         )
     }
 

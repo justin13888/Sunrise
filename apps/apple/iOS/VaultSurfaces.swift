@@ -28,6 +28,7 @@ extension VaultTabs {
         let perform: (AppAction) -> Void
         let showSettings: () -> Void
 
+        @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
         @State private var showingTriage = false
         @State private var showingPlaces = false
 
@@ -46,6 +47,7 @@ extension VaultTabs {
                 .onChange(of: surfaces.pendingCommand) { _, command in
                     guard let command else { return }
                     surfaces.commandTaken()
+                    guard keyboard?.runs(command) != false else { return }
                     perform(command)
                 }
                 // A sync or security notification asked for Settings, where

@@ -208,6 +208,7 @@ struct SearchView: View {
 private struct SearchFieldKeys: ViewModifier {
     let model: SearchModel
     var focus: FocusState<PaneFocus?>.Binding
+    @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
 
     func body(content: Content) -> some View {
         content
@@ -215,11 +216,11 @@ private struct SearchFieldKeys: ViewModifier {
             // the row keys live. Without it, search is the one list you
             // cannot reach from the keyboard.
             .onKeyPress(.downArrow) {
-                focus.handToRows()
+                focus.handToRows(by: keyboard)
                 return .handled
             }
             .onKeyPress(.return) {
-                focus.handToRows()
+                focus.handToRows(by: keyboard)
                 return .handled
             }
             .onKeyPress(Keymap.acceptSuggestion.keyEquivalent) {
