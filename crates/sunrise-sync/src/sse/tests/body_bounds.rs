@@ -268,6 +268,10 @@ fn the_head_bounds_are_the_numbers_they_are_documented_as() {
         super::CHUNK_HEAD_TIMEOUT,
         std::time::Duration::from_secs(60)
     );
+    assert_eq!(
+        super::FINALIZE_HEAD_TIMEOUT,
+        std::time::Duration::from_secs(300)
+    );
     assert!(
         super::CHUNK_HEAD_TIMEOUT > super::HEAD_TIMEOUT,
         "the route whose request is a chunk waits longer for its head"

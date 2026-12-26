@@ -13,7 +13,7 @@
 
 use super::http::{
     protocol, retry_after_value, Reply, BLOB_IDLE_TIMEOUT, BODY_IDLE_TIMEOUT, CHUNK_HEAD_TIMEOUT,
-    HEAD_TIMEOUT, MAX_CHUNK_BYTES, MAX_EVENT_BYTES,
+    FINALIZE_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_CHUNK_BYTES, MAX_EVENT_BYTES,
 };
 use super::SseTransport;
 use crate::transport::TransportError;
@@ -39,6 +39,14 @@ pub(super) const DOCUMENT_CALL: Bounds = Bounds {
 /// reply is an ack, an empty `204` or a short document, and is read as one.
 pub(super) const CHUNK_UPLOAD: Bounds = Bounds {
     head: CHUNK_HEAD_TIMEOUT,
+    success: DOCUMENT,
+    refusal: DOCUMENT,
+};
+
+/// The bounds on a finalize, whose head waits on the relay checking and storing
+/// the whole file.
+pub(super) const FINALIZE: Bounds = Bounds {
+    head: FINALIZE_HEAD_TIMEOUT,
     success: DOCUMENT,
     refusal: DOCUMENT,
 };

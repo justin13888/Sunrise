@@ -20,9 +20,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sunrise_private_file::BlobStore;
 
 use super::{
-    AccountKey, AccountTree, Area, BackupTotals, BlobBackend, BlobError, BlobUsage,
-    CommittedManifest, DiskSpace, Manifest, StaleUpload,
+    AccountKey, AccountTree, Area, BackupTotals, BlobError, BlobUsage, CommittedManifest,
+    DiskSpace, Manifest, StaleUpload,
 };
+
+mod backend;
 
 /// Where uploads wait between `init` and `finalize`.
 const PENDING: &str = "pending";
@@ -30,7 +32,7 @@ const PENDING: &str = "pending";
 /// Where finalized blobs live.
 const COMMITTED: &str = "committed";
 
-/// How [`FsBlobs::disk_space`](BlobBackend::disk_space) reads the filesystem
+/// How [`FsBlobs::disk_space`](super::BlobBackend::disk_space) reads the filesystem
 /// under a path.
 type ReadDiskSpace = fn(&Path) -> std::io::Result<Option<DiskSpace>>;
 
@@ -41,6 +43,12 @@ const OPENED: &str = "opened";
 /// The blob tree rooted at one directory.
 #[derive(Debug, Clone)]
 pub struct FsBlobs {
+    tree: Tree,
+}
+
+/// What [`FsBlobs`] does to its directory, one blocking call at a time.
+#[derive(Debug, Clone)]
+struct Tree {
     root: PathBuf,
     /// [`statvfs_of`] outside tests; a test reports a fixed reading instead
     /// of filling a disk.
@@ -63,27 +71,35 @@ impl FsBlobs {
         #[cfg(not(debug_assertions))]
         let read_disk_space: ReadDiskSpace = statvfs_of;
         Self {
-            root: root.into(),
-            read_disk_space,
+            tree: Tree {
+                root: root.into(),
+                read_disk_space,
+            },
         }
     }
 
     /// The same tree, its free space read by `read` rather than `statvfs`.
     #[cfg(test)]
     pub(crate) fn with_disk_space(mut self, read: ReadDiskSpace) -> Self {
-        self.read_disk_space = read;
+        self.tree.read_disk_space = read;
         self
     }
 
     /// The root directory.
     #[must_use]
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.tree.root
     }
 
     /// One account's directory in one area: `<root>/<area>/<account_h hex>`.
     #[must_use]
     pub fn account_dir(&self, area: Area, account: AccountKey) -> PathBuf {
+        self.tree.account_dir(area, account)
+    }
+}
+
+impl Tree {
+    fn account_dir(&self, area: Area, account: AccountKey) -> PathBuf {
         self.root.join(area_name(area)).join(hex::encode(account))
     }
 
@@ -143,9 +159,10 @@ fn remove_account_tree(dir: &Path) -> std::io::Result<()> {
     remove_if_present(dir)
 }
 
-#[async_trait::async_trait]
-impl BlobBackend for FsBlobs {
-    async fn open_upload(
+/// Every operation, blocking: [`backend`] is what runs them off the relay's
+/// async workers.
+impl Tree {
+    fn open_upload(
         &self,
         account: AccountKey,
         upload: [u8; 16],
@@ -162,7 +179,7 @@ impl BlobBackend for FsBlobs {
     /// A marker that is absent or does not parse is no reading rather than an
     /// error: the duration is a measurement, and a finalize must not fail
     /// over it.
-    async fn upload_opened_at(
+    fn upload_opened_at(
         &self,
         account: AccountKey,
         upload: [u8; 16],
@@ -174,7 +191,7 @@ impl BlobBackend for FsBlobs {
         }
     }
 
-    async fn put_pending(
+    fn put_pending(
         &self,
         account: AccountKey,
         upload: [u8; 16],
@@ -194,7 +211,7 @@ impl BlobBackend for FsBlobs {
             .map_err(unavailable)
     }
 
-    async fn get_pending(
+    fn get_pending(
         &self,
         account: AccountKey,
         upload: [u8; 16],
@@ -210,7 +227,7 @@ impl BlobBackend for FsBlobs {
             .map_err(unavailable)
     }
 
-    async fn pending_chunks(
+    fn pending_chunks(
         &self,
         account: AccountKey,
         upload: [u8; 16],
@@ -224,11 +241,11 @@ impl BlobBackend for FsBlobs {
             .map_err(unavailable)
     }
 
-    async fn discard_upload(&self, account: AccountKey, upload: [u8; 16]) -> Result<(), BlobError> {
+    fn discard_upload(&self, account: AccountKey, upload: [u8; 16]) -> Result<(), BlobError> {
         Ok(remove_if_present(&self.upload_dir(account, upload))?)
     }
 
-    async fn put_committed(
+    fn put_committed(
         &self,
         account: AccountKey,
         blob: [u8; 16],
@@ -241,7 +258,7 @@ impl BlobBackend for FsBlobs {
     }
 
     /// `"<chunk_count> <size_bytes>"`.
-    async fn write_manifest(
+    fn write_manifest(
         &self,
         account: AccountKey,
         blob: [u8; 16],
@@ -258,11 +275,7 @@ impl BlobBackend for FsBlobs {
         Ok(())
     }
 
-    async fn manifest(
-        &self,
-        account: AccountKey,
-        blob: [u8; 16],
-    ) -> Result<Option<Manifest>, BlobError> {
+    fn manifest(&self, account: AccountKey, blob: [u8; 16]) -> Result<Option<Manifest>, BlobError> {
         let raw = match std::fs::read_to_string(self.manifest_path(account, blob)) {
             Ok(s) => s,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -286,7 +299,7 @@ impl BlobBackend for FsBlobs {
         }))
     }
 
-    async fn has_all(
+    fn has_all(
         &self,
         account: AccountKey,
         blob: [u8; 16],
@@ -297,7 +310,7 @@ impl BlobBackend for FsBlobs {
             .map_err(unavailable)
     }
 
-    async fn get_committed(
+    fn get_committed(
         &self,
         account: AccountKey,
         blob: [u8; 16],
@@ -308,7 +321,7 @@ impl BlobBackend for FsBlobs {
             .map_err(unavailable)
     }
 
-    async fn delete_committed(&self, account: AccountKey, blob: [u8; 16]) -> Result<(), BlobError> {
+    fn delete_committed(&self, account: AccountKey, blob: [u8; 16]) -> Result<(), BlobError> {
         match std::fs::remove_file(self.manifest_path(account, blob)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -319,15 +332,15 @@ impl BlobBackend for FsBlobs {
             .map_err(unavailable)
     }
 
-    async fn erase_account(&self, account: AccountKey) -> Result<(), BlobError> {
+    fn erase_account(&self, account: AccountKey) -> Result<(), BlobError> {
         for area in [Area::Pending, Area::Committed] {
             remove_account_tree(&self.account_dir(area, account))?;
         }
         Ok(())
     }
 
-    async fn stale_uploads(&self, now_ms: u64, ttl_ms: u64) -> Result<Vec<StaleUpload>, BlobError> {
-        Ok(stale_children(&self.root.join(PENDING), now_ms, ttl_ms, 2)
+    fn stale_uploads(&self, now_ms: u64, ttl_ms: u64) -> Vec<StaleUpload> {
+        stale_children(&self.root.join(PENDING), now_ms, ttl_ms, 2)
             .into_iter()
             .filter_map(|dir| {
                 dir.strip_prefix(&self.root)
@@ -335,10 +348,10 @@ impl BlobBackend for FsBlobs {
                     .and_then(Path::to_str)
                     .map(|rel| StaleUpload(rel.to_owned()))
             })
-            .collect())
+            .collect()
     }
 
-    async fn remove_upload(&self, upload: &StaleUpload) -> Result<(), BlobError> {
+    fn remove_upload(&self, upload: &StaleUpload) -> Result<(), BlobError> {
         // Only ever a name `stale_uploads` produced, two levels under
         // `pending/`; refusing anything else keeps a forged one from reaching
         // outside the tree.
@@ -357,11 +370,7 @@ impl BlobBackend for FsBlobs {
         Ok(std::fs::remove_dir_all(self.root.join(rel))?)
     }
 
-    async fn stale_account_trees(
-        &self,
-        now_ms: u64,
-        ttl_ms: u64,
-    ) -> Result<Vec<AccountTree>, BlobError> {
+    fn stale_account_trees(&self, now_ms: u64, ttl_ms: u64) -> Vec<AccountTree> {
         let mut out = Vec::new();
         for area in [Area::Pending, Area::Committed] {
             for dir in stale_children(&self.root.join(area_name(area)), now_ms, ttl_ms, 1) {
@@ -378,10 +387,10 @@ impl BlobBackend for FsBlobs {
                 }
             }
         }
-        Ok(out)
+        out
     }
 
-    async fn remove_account_tree(&self, tree: AccountTree) -> Result<(), BlobError> {
+    fn remove_account_tree(&self, tree: AccountTree) -> Result<(), BlobError> {
         Ok(remove_account_tree(
             &self.account_dir(tree.area, tree.account),
         )?)
@@ -389,7 +398,7 @@ impl BlobBackend for FsBlobs {
 
     /// Only names this backend could have written: an account directory and
     /// a manifest file that are each 32 lowercase hex characters.
-    async fn committed_manifests(&self) -> Result<Vec<CommittedManifest>, BlobError> {
+    fn committed_manifests(&self) -> Result<Vec<CommittedManifest>, BlobError> {
         let mut out = Vec::new();
         let Ok(accounts) = std::fs::read_dir(self.root.join(COMMITTED)) else {
             return Ok(out);
@@ -406,7 +415,7 @@ impl BlobBackend for FsBlobs {
                 let Some(blob) = hex16(&m?.file_name()) else {
                     continue;
                 };
-                if let Ok(Some(manifest)) = self.manifest(account, blob).await {
+                if let Ok(Some(manifest)) = self.manifest(account, blob) {
                     out.push(CommittedManifest {
                         account,
                         blob,
@@ -418,7 +427,7 @@ impl BlobBackend for FsBlobs {
         Ok(out)
     }
 
-    async fn usage(&self) -> Result<BlobUsage, BlobError> {
+    fn usage(&self) -> BlobUsage {
         let (blob_files, blob_bytes) = tree_size(&self.root.join(COMMITTED));
         let pending_uploads = std::fs::read_dir(self.root.join(PENDING))
             .into_iter()
@@ -427,11 +436,11 @@ impl BlobBackend for FsBlobs {
             .filter_map(|account| std::fs::read_dir(account.path()).ok())
             .map(|uploads| uploads.filter_map(Result::ok).count() as u64)
             .sum::<u64>();
-        Ok(BlobUsage {
+        BlobUsage {
             blob_files,
             blob_bytes,
             pending_uploads,
-        })
+        }
     }
 
     /// Creating the root first is deliberate: the blob routes create it on
@@ -440,7 +449,7 @@ impl BlobBackend for FsBlobs {
     /// fail on. The probe's name is unique per call, so two concurrent probes
     /// never remove each other's file and a crash mid-probe leaves a name
     /// nothing else uses.
-    async fn probe(&self) -> Result<(), BlobError> {
+    fn probe(&self) -> Result<(), BlobError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         std::fs::create_dir_all(&self.root)?;
         let path = self.root.join(format!(
@@ -457,7 +466,7 @@ impl BlobBackend for FsBlobs {
     /// Read at the root, or at its nearest existing ancestor before the
     /// first write has created it: the filesystem it will be created on is
     /// the one it will fill.
-    async fn disk_space(&self) -> Result<Option<DiskSpace>, BlobError> {
+    fn disk_space(&self) -> Result<Option<DiskSpace>, BlobError> {
         let Some(existing) = self.root.ancestors().find(|p| p.exists()) else {
             return Ok(None);
         };
@@ -474,7 +483,7 @@ impl BlobBackend for FsBlobs {
     /// 3. The listed manifests are copied last, each one only if it still
     ///    exists. Every removal takes a manifest before its chunks, so a blob
     ///    removed during step 2 is left without one.
-    async fn backup_to(&self, dest: &Path) -> Result<BackupTotals, BlobError> {
+    fn backup_to(&self, dest: &Path) -> Result<BackupTotals, BlobError> {
         let manifests = manifests_under(&self.root)?;
         let (mut files, mut bytes) = copy_tree(&self.root, dest)?;
         for manifest in manifests {
@@ -495,10 +504,6 @@ impl BlobBackend for FsBlobs {
             }
         }
         Ok(BackupTotals { files, bytes })
-    }
-
-    fn location(&self) -> String {
-        self.root.display().to_string()
     }
 }
 
@@ -761,12 +766,12 @@ mod tests {
         assert_eq!(upper, lower, "the premise: one upload, two spellings");
 
         assert_eq!(
-            blobs.upload_dir(account, upper),
-            blobs.upload_dir(account, lower),
+            blobs.tree.upload_dir(account, upper),
+            blobs.tree.upload_dir(account, lower),
             "two spellings of one upload must not become two directories"
         );
         assert_eq!(
-            blobs.upload_dir(account, upper),
+            blobs.tree.upload_dir(account, upper),
             root.join(format!("up_{}", "ab".repeat(16))),
             "and the one they share is the canonical lowercase spelling"
         );

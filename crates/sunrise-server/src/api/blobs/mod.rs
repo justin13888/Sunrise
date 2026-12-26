@@ -75,7 +75,7 @@ use kynos::extract::body::json::Json;
 use kynos::extract::params::path::Path;
 use kynos::response::status::NoContent;
 use serde::{Deserialize, Serialize};
-use sunrise_telemetry::{Attr, Count};
+use sunrise_telemetry::{Attr, Count, FutureExt as _};
 
 /// Largest single chunk the relay accepts, per
 /// `docs/02-domain/attachments.md` §Lazy fetch ("chunks are 1 MiB each").
@@ -444,6 +444,23 @@ pub async fn finalize(
         .collect::<Result<_, _>>()?;
     refuse_if_pending(&state, &caller).await?;
 
+    // Its own task, so that a client that hangs up half-way does not have to
+    // ask for all of it again.
+    let traced = sunrise_telemetry::SpanGuard::none().context();
+    tokio::spawn(commit(state, caller, upload, content_hash, expected).with_context(traced))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map(Json)
+}
+
+/// [`finalize`], once its request has been read.
+async fn commit(
+    state: ServerState,
+    caller: Caller,
+    upload: [u8; 16],
+    content_hash: [u8; 32],
+    expected: Vec<[u8; 32]>,
+) -> Result<FinalizeResponse, ApiError> {
     let account = account(&caller);
     let mut hasher = blake3::Hasher::new();
     let mut size_bytes: u64 = 0;
@@ -507,11 +524,11 @@ pub async fn finalize(
         )
         .await?;
     settle(&state, &caller, account, upload, blob, size_bytes).await?;
-    Ok(Json(FinalizeResponse {
+    Ok(FinalizeResponse {
         blob_id: format!("blb_{}", hex::encode(blob)),
         size_bytes,
         chunk_count,
-    }))
+    })
 }
 
 /// What `finalize` owes once the manifest has made `blob` readable: the

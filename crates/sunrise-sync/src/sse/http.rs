@@ -146,6 +146,14 @@ pub(super) const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// the upload in a minute rather than never.
 pub(super) const CHUNK_HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How long this client will wait for the head of a **finalize's** reply.
+///
+/// The one route where the relay's own work is most of the wait: it reads the
+/// file twice, a chunk at a time, and writes it once before it answers. That is
+/// about 1,200 operations for the largest file, which is seconds on a disk and,
+/// at a quarter of a second for each, five minutes on a slow object store.
+pub(super) const FINALIZE_HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 impl SseTransport {
     /// The three `header_sig_v2` headers for one request, or none if this
     /// transport carries no binding.

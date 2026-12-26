@@ -11,6 +11,9 @@ use crate::config::LimitsConfig;
 use crate::state::ServerState;
 use crate::ServerConfig;
 use kynos::http::{Method, StatusCode};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 fn relay_with(limits: LimitsConfig) -> (Client, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -83,6 +86,74 @@ async fn an_interrupted_upload_is_finished_from_what_the_relay_holds() {
 
     let spent = status(&client, BEARER, &upload_id).await;
     assert_upload_refused(&spent, "a finalized upload is no longer open");
+}
+
+/// A finalize reads and writes every chunk, and fsyncs each it writes. None
+/// of that is done on the thread the sessions are served from: on a runtime
+/// with one thread, something else still runs all the way through it.
+#[tokio::test]
+async fn a_finalize_leaves_the_worker_free() {
+    let (client, _guard) = Client::with_blob_root();
+    let chunks: Vec<Vec<u8>> = (0..40u8).map(|i| vec![i; 1000]).collect();
+    let chunks: Vec<&[u8]> = chunks.iter().map(Vec::as_slice).collect();
+    let upload_id = init(&client, 40).await;
+    for (idx, chunk) in (0u32..).zip(&chunks) {
+        put_chunk(&client, &upload_id, idx, chunk).await;
+    }
+    let turns = Arc::new(AtomicU64::new(0));
+    let other = tokio::spawn({
+        let turns = Arc::clone(&turns);
+        async move {
+            loop {
+                turns.fetch_add(1, Ordering::Relaxed);
+                tokio::task::yield_now().await;
+            }
+        }
+    });
+    tokio::task::yield_now().await;
+    let before = turns.load(Ordering::Relaxed);
+    finalize(&client, &upload_id, &chunks)
+        .await
+        .assert_status(StatusCode::OK);
+    let ran = turns.load(Ordering::Relaxed) - before;
+    other.abort();
+    assert!(ran >= 120, "two reads and a write a chunk, and {ran} turns");
+}
+
+/// A client that stops waiting for its finalize does not stop it, so its next
+/// attempt finds the blob rather than starting the commit over.
+#[tokio::test]
+async fn a_finalize_outlives_the_client_that_asked() {
+    let (client, guard) = Client::with_blob_root();
+    let chunks: Vec<Vec<u8>> = (0..60u8).map(|i| vec![i; 1000]).collect();
+    let chunks: Vec<&[u8]> = chunks.iter().map(Vec::as_slice).collect();
+    let upload_id = init(&client, 60).await;
+    for (idx, chunk) in (0u32..).zip(&chunks) {
+        put_chunk(&client, &upload_id, idx, chunk).await;
+    }
+    {
+        let asked = finalize(&client, &upload_id, &chunks);
+        tokio::pin!(asked);
+        // Gone once the first chunk is being committed, or never on a disk
+        // quick enough to have finished.
+        while !guard.path().join("committed").is_dir() {
+            tokio::select! {
+                _ = &mut asked => break,
+                () = tokio::time::sleep(Duration::from_millis(1)) => {}
+            }
+        }
+    }
+    let blob_id = format!("blb_{}", &hex_hash(&chunks.concat())[..32]);
+    let last = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let res = chunk(&client, &blob_id, 59).await;
+            if res.status == StatusCode::OK {
+                return res.bytes;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    assert_eq!(last.await.expect("it was committed"), chunks[59]);
 }
 
 /// One account's open upload is not open for another, and says so in the

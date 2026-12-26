@@ -434,6 +434,22 @@ async fn a_chunk_read_separates_the_bytes_the_end_and_the_absent() {
     assert_byte_binding(&seen[0]);
 }
 
+/// A damaged chunk is refused at the end, in the code that makes the core drop
+/// the upload id and send every chunk again.
+#[tokio::test]
+async fn a_finalize_over_a_damaged_chunk_spends_the_upload_id() {
+    let relay = relay::start(vec![relay::Canned::json(
+        400,
+        r#"{"code":"BLOB_HASH_MISMATCH"}"#,
+    )])
+    .await;
+    let err = dial(&relay)
+        .blob_finalize("up-1", &[7; 32], &[[8; 32]])
+        .await
+        .expect_err("refused");
+    assert_eq!(code_of(&err), "SYNC_OP_INVALID");
+}
+
 /// What a resumed upload asks first: the chunks held, or that the upload is no
 /// longer open.
 #[tokio::test]

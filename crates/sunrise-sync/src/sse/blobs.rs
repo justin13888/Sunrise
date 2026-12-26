@@ -6,7 +6,7 @@
 //! snapshot pin's size, are the description's required fields: a reply
 //! missing one does not decode, where the hand-written reader took it as zero.
 
-use super::rest::{bind, settle, Settled, BLOB_FETCH, CHUNK_UPLOAD, DOCUMENT_CALL};
+use super::rest::{bind, settle, Settled, BLOB_FETCH, CHUNK_UPLOAD, DOCUMENT_CALL, FINALIZE};
 use super::SseTransport;
 use crate::transport::{BlobChunk, BlobCommit, RemovingOp, SnapshotPin, TransportError};
 use sunrise_relay_client::api::{self, types};
@@ -79,7 +79,7 @@ impl SseTransport {
             chunk_hashes: chunk_hashes.iter().map(hex::encode).collect(),
         };
         let binding = self.sign_json("POST", "/api/v1/blobs/finalize", Some(&body))?;
-        let exchange = self.exchange(DOCUMENT_CALL)?;
+        let exchange = self.exchange(FINALIZE)?;
         let result = exchange
             .client()
             .finalize_blob_upload(

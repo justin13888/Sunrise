@@ -163,9 +163,9 @@ impl From<std::io::Error> for BlobError {
 
 /// Where attachment ciphertext lives: ADR-0062's `BlobBackend`.
 ///
-/// Async because a shared object store is across a network; [`FsBlobs`] never
-/// awaits, so moving behind the trait changes no timing on the single-binary
-/// deployment. What an implementation owes beyond the signatures is the
+/// Async because a shared object store is across a network, and a disk is
+/// slow enough to hold up every session on the thread that waits for it:
+/// [`FsBlobs`] does its work on the runtime's blocking threads. What an implementation owes beyond the signatures is the
 /// two-phase commit this module's documentation states, account isolation,
 /// and idempotent removal, which the test-only `conformance::run` checks.
 #[async_trait::async_trait]

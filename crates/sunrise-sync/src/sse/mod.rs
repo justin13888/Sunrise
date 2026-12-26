@@ -97,7 +97,8 @@ use self::events::parse_id;
 #[cfg(test)]
 use self::http::{
     await_head, binding_advice, read_body, retry_after, server_date, Reply, BLOB_IDLE_TIMEOUT,
-    BODY_IDLE_TIMEOUT, CHUNK_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_CHUNK_BYTES, MAX_EVENT_BYTES,
+    BODY_IDLE_TIMEOUT, CHUNK_HEAD_TIMEOUT, FINALIZE_HEAD_TIMEOUT, HEAD_TIMEOUT, MAX_CHUNK_BYTES,
+    MAX_EVENT_BYTES,
 };
 #[cfg(test)]
 use self::session::cursor_json;
