@@ -269,9 +269,10 @@ struct CheatSheetTests {
         let help = sections.filter { $0.title == KeySection.help.title }
 
         #expect(help.count == 1)
-        #expect(help.first?.rows.count == 1)
-        #expect(help.first?.rows.first?.keys.contains("⌘/") == true)
-        #expect(help.first?.rows.first?.keys.contains("?") == true)
+        let rows = help.flatMap(\.rows).filter { $0.title == AppAction.cheatSheet.title }
+        #expect(rows.count == 1)
+        #expect(rows.first?.keys.contains("⌘/") == true)
+        #expect(rows.first?.keys.contains("?") == true)
     }
 
     @Test

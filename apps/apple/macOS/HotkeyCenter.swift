@@ -196,6 +196,10 @@ enum KeyCode {
     ]
 
     /// `nil` when no key types `character` on its own on this layout.
+    ///
+    /// On the main actor because the system ends a process that asks for the
+    /// layout from any other thread.
+    @MainActor
     static func typing(_ character: Character) -> UInt16? {
         if let code = positional[character] { return UInt16(code) }
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),

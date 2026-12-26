@@ -243,6 +243,7 @@ struct RebindingTests {
 
 #if os(macOS)
 /// The key a chord is on, for the system-wide shortcut.
+@MainActor
 struct KeyCodeTests {
     @Test
     func everyDefaultKeyIsOnTheKeyboard() {
