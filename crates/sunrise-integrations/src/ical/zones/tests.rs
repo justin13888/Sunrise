@@ -121,6 +121,8 @@ fn a_definition_that_cannot_be_followed_is_not_used() {
         EU.replace("BYMONTH=3;", "BYMONTH=0;"),
         EU.replace("BYMONTH=3;", "BYMONTH=13;"),
         EU.replace("BYDAY=-1SU", "BYMONTHDAY=32"),
+        EU.replace("BYDAY=-1SU", "BYMONTHDAY=-32"),
+        EU.repeat(25),
         EU.replace("BYDAY=-1SU", "BYMONTHDAY=31,32;BYDAY=SU"),
         EU.replace("BYMONTH=3;BYDAY=-1SU", "BYMONTH=2;BYMONTHDAY=30"),
         EU.replace("TZOFFSETTO:+0100", "TZOFFSETTO:one hour"),
@@ -146,6 +148,24 @@ fn a_rule_for_a_day_some_year_has_is_followed() {
         let rule = EU.replace("3;BYDAY=-1SU", day);
         assert!(zones(&rule).defined.contains_key("Here"), "{day}");
     }
+}
+
+/// `-1` is the last day of the month, and a day listed again is not kept.
+#[test]
+fn month_days_count_from_either_end_and_only_once() {
+    let day = |month_days: &str| {
+        let rule = format!("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY={month_days}");
+        yearly(&rule, date(1970, 1, 1).at(2, 0, 0, 0)).map(|rule| rule.day)
+    };
+    for (rule, last) in [("-1", [28, 29]), ("-1,-4;BYDAY=SA", [28, 26])] {
+        let read = [2026, 2028].map(|year| day(rule)?.in_year(year));
+        assert_eq!(read.map(|on| on.map(Date::day)), last.map(Some), "{rule}");
+    }
+    let long = format!("{}7;BYDAY=SU", "1,".repeat(1_000));
+    assert!(matches!(day(&long), Some(YearDay::Among { days, .. }) if days == [1, 7]));
+    assert!(zones(&EU.repeat(20)).defined.contains_key("Here"));
+    let deep = "/a".repeat(200) + "/Asia/Tokyo";
+    assert_eq!(known_name(&deep), None);
 }
 
 /// A `BYDAY` ordinal is refused outside the five weeks a month can hold, down
