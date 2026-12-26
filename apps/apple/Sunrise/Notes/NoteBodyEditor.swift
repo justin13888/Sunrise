@@ -82,7 +82,9 @@ struct NoteBodyEditor: View {
             .fixedSize()
             .help(L10n.Notes.addBlockHelp)
 
-            Spacer()
+            // No least length: at the inspector's narrowest the buttons only just
+            // fit (#1547).
+            Spacer(minLength: 0)
 
             Button(L10n.Notes.copyMarkdown, systemImage: "doc.on.doc") {
                 PlatformPasteboard.set(model.markdown)

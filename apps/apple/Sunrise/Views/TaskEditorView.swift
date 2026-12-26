@@ -60,7 +60,7 @@ struct TaskEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.editGate) private var editGate
-    @State private var pane: TaskEditorPane = .details
+    @State private var pane: TaskEditorPane
     /// The form, built when the editor first appears rather than in `init`.
     /// SwiftUI rebuilds this struct on every redraw of whatever holds it, and
     /// an initial `@State` value is evaluated on every one of those even
@@ -89,6 +89,7 @@ struct TaskEditorView: View {
         task: TaskItem,
         bridge: CoreBridge,
         presentation: TaskEditorPresentation = .sheet,
+        pane: TaskEditorPane = .details,
         focusRequest: DetailRequest? = nil,
         focusTaken: @escaping (DetailRequest) -> Void = { _ in },
         returnFocus: @escaping () -> Void = {},
@@ -98,6 +99,7 @@ struct TaskEditorView: View {
         self.task = task
         self.bridge = bridge
         self.presentation = presentation
+        _pane = State(initialValue: pane)
         self.focusRequest = focusRequest
         self.focusTaken = focusTaken
         self.returnFocus = returnFocus
@@ -142,12 +144,8 @@ struct TaskEditorView: View {
 
     private func editor(_ draft: Binding<TaskEditorDraft>) -> some View {
         VStack(spacing: 0) {
-            Picker(L10n.TaskEditor.panePicker, selection: $pane) {
-                ForEach(TaskEditorPane.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding([.horizontal, .top], 12)
+            PanePicker(pane: $pane)
+                .padding([.horizontal, .top], 12)
 
             switch pane {
             case .details: details(draft)
@@ -285,6 +283,51 @@ struct TaskEditorView: View {
         }
     }
 }
+
+/// The task editor's four panes: segments where they fit, a menu where they
+/// do not.
+///
+/// A segmented control on the Mac never goes narrower than its labels, and the
+/// inspector's column does: the control then widened the whole editor past the
+/// column, which cut it on both sides (#1547).
+private struct PanePicker: View {
+    @Binding var pane: TaskEditorPane
+
+    var body: some View {
+        #if os(macOS)
+        ViewThatFits(in: .horizontal) {
+            LeastWidth { picker.pickerStyle(.segmented) }
+            picker.pickerStyle(.menu).frame(maxWidth: .infinity)
+        }
+        #else
+        picker.pickerStyle(.segmented)
+        #endif
+    }
+
+    private var picker: some View {
+        Picker(L10n.TaskEditor.panePicker, selection: $pane) {
+            ForEach(TaskEditorPane.allCases) { Text($0.title).tag($0) }
+        }
+        .labelsHidden()
+    }
+}
+
+#if os(macOS)
+/// Asks for the least width its one view can take, where a view asks for its
+/// ideal, so `ViewThatFits` keeps the segments until they really do not fit.
+private struct LeastWidth: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let least = ProposedViewSize(width: proposal.width ?? 0, height: proposal.height)
+        return subviews.first?.sizeThatFits(least) ?? .zero
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+#endif
 
 /// The tasks this one waits on, each saying whether it is still open, and the
 /// way to add another.

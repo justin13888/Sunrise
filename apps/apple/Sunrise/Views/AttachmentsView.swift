@@ -34,7 +34,7 @@ struct AttachmentsView: View {
             preview
         }
         .padding(12)
-        .frame(minWidth: 420, minHeight: 320)
+        .frame(minHeight: 320)
         .dropDestination(for: URL.self) { urls, _ in
             for url in urls {
                 Task { await model.attach(contentsOf: url) }
