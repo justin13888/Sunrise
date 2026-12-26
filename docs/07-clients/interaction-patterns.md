@@ -346,6 +346,44 @@ A link naming an entity that does not exist resolves to the nearest sensible
 screen rather than an error dialog, because a notification tapped after its task
 was deleted elsewhere is an ordinary event, not a failure.
 
+### A link that arrives with no vault open
+
+A `sunrise://` link is **held while no vault is open, and runs once when one
+opens**, in the order the links arrived. That covers every row above, except
+that the share link's accept sheet waits in an inbox of its own. A second copy
+of a link already held is ignored. (A key command or a menu item is dropped
+instead: [`keyboard.md`](../08-features/keyboard.md#with-no-vault-open).)
+
+A tapped notification and a notification's buttons are **not held yet**. What
+receives them is set up only once a vault is open and goes when it closes, so
+one used while there is none does nothing beyond bringing the app forward.
+Delivering them is [#1484](https://github.com/justin13888/Sunrise/issues/1484);
+what the hold can and cannot carry for it is in
+[`notifications.md`](../08-features/notifications.md#notifications-with-no-vault-open).
+
+- **A snooze counts from when it runs.** "One hour" tapped on a locked vault is
+  an hour after the unlock.
+- **A link that changes a task runs only in the vault that holds the task.** The
+  task's id says which vault it was meant for. If a different vault opens first,
+  completing, snoozing or starting a focus session there changes nothing, and
+  the link is spent: it does not run later, when nobody is expecting it.
+- **A capture link fills the capture field and writes nothing**, so the person
+  sees which vault is open before they add it. The field is one line, so a
+  second text waits until the first is added or dismissed, and until a line
+  someone is typing is. Asking for capture again leaves the line that is there.
+- **Links that change a task run one at a time**, so two focus links start one
+  session.
+- **Links held while nothing was open survive a failed unlock.** Links and
+  commands an open vault had not yet acted on are dropped when it closes or is
+  switched, except a capture link's text that nobody has added or dismissed:
+  that is held again for the next vault.
+
+The screen or sheet a link asks for waits, as a command does, for the vault
+window in front, and for the recovery-code and restore sheets to be dismissed.
+The capture field waits for those two sheets as well, on both platforms and
+whatever asked for it. On a Mac a window showing a snapshot is not a vault
+window: a link that arrives with one in front brings a vault window forward.
+
 ### `sunrise://share/<token>` — accepted by the CLI and the Apple app
 
 The link an owner hands the person a Stream is shared with

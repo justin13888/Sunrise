@@ -18,7 +18,7 @@ struct ScheduleSheet: View {
                 ProgressView().frame(minHeight: 360)
             }
         }
-        .frame(width: 412)
+        .macSheetFrame(width: 412)
         .task { pick = await list.schedulePick(for: tasks) }
     }
 }

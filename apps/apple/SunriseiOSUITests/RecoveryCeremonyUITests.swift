@@ -63,4 +63,20 @@ final class RecoveryCeremonyUITests: SunriseUITestCase {
             "and the app is still running"
         )
     }
+
+    /// A link followed before the first vault exists waits for it, and for the
+    /// recovery code that opens over it, and is then on screen (#1536).
+    func testALinkFollowedBeforeTheVaultShowsAfterTheCeremony() throws {
+        XCTAssertTrue(app.buttons["onboarding.create"].appears(within: 30), "no vault yet")
+        app.open(try XCTUnwrap(URL(string: "sunrise://triage")))
+        createVault()
+
+        let later = app.buttons["recovery.later"]
+        XCTAssertTrue(later.appears(within: 30), "the ceremony is on screen")
+        let queue = app.descendants(matching: .any)["triage.queue"]
+        XCTAssertFalse(queue.exists, "and nothing else is over it")
+        activate(later, named: "the ceremony's 'Not now' button", timeout: 30)
+
+        XCTAssertTrue(queue.appears(within: 20), "the link the app was holding is on screen")
+    }
 }

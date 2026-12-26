@@ -290,9 +290,7 @@ private struct PromptSheet<Field: View>: View {
                     }
                 }
         }
-        #if os(macOS)
-        .frame(minWidth: 360, minHeight: 180)
-        #endif
+        .macSheetFrame(minWidth: 360, minHeight: 180)
     }
 }
 
@@ -313,8 +311,6 @@ struct TriageSheet: View {
                     }
                 }
         }
-        #if os(macOS)
-        .frame(minWidth: 520, minHeight: 460)
-        #endif
+        .macSheetFrame(minWidth: 520, minHeight: 460)
     }
 }

@@ -15,11 +15,17 @@ import SwiftUI
 @MainActor
 final class QuickCapturePanel {
     private let panel: NSPanel
-    /// Exposed so a `sunrise://capture?text=…` link can seed the field after
-    /// `present()` has cleared it.
+    /// Exposed so a `sunrise://capture?text=…` link can seed the field.
     let capture: CaptureModel
+    var isOnScreen: Bool { panel.isVisible }
+    /// Escape: take it off screen, and say so.
+    let dismiss: () -> Void
 
-    init(bridge: CoreBridge, commit: @escaping (TaskDraftIn) async throws -> Void) {
+    init(
+        bridge: CoreBridge,
+        commit: @escaping (TaskDraftIn) async throws -> Void,
+        dismissed: @escaping () -> Void
+    ) {
         capture = CaptureModel(bridge: bridge)
         panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 120),
@@ -28,7 +34,11 @@ final class QuickCapturePanel {
             defer: false
         )
         let model = capture
-        let dismiss: () -> Void = { [weak panel] in panel?.orderOut(nil) }
+        let dismiss = { [weak panel] in
+            panel?.orderOut(nil)
+            dismissed()
+        }
+        self.dismiss = dismiss
         panel.contentView = NSHostingView(
             rootView: QuickCaptureView(model: model, commit: commit, dismiss: dismiss)
         )
@@ -36,13 +46,8 @@ final class QuickCapturePanel {
         panel.isReleasedWhenClosed = false
     }
 
-    /// Bring it forward, cleared, and give it the keyboard.
-    ///
-    /// Cleared on purpose: a capture field still holding last night's
-    /// half-typed line is a field that commits the wrong thing the first time
-    /// someone hits return without reading it.
+    /// Bring it forward and give it the keyboard.
     func present() {
-        capture.clear()
         panel.center()
         NSApplication.shared.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
