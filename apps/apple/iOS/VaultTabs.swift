@@ -79,6 +79,7 @@ struct VaultTabs: View {
                     CalendarView(model: models.calendar)
                         .navigationTitle(L10n.Tabs.calendar)
                         .toolbar { captureButton }
+                        .dateHoursMenu(models)
                 }
                 .tint(ThemedColor.accent)
             }
@@ -290,6 +291,7 @@ struct VaultTabs: View {
             .task(id: kind) { await models.list.show(kind) }
         case .calendar:
             CalendarView(model: models.calendar).navigationTitle(L10n.Tabs.calendar)
+                .dateHoursMenu(models)
         case .focus:
             FocusView(model: models.focus).navigationTitle(L10n.Tabs.focus)
         case .routines:

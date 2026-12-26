@@ -17,6 +17,9 @@ enum CoreChange: Equatable, Sendable {
     /// entity did, and every view derived from the zone — Today, lateness,
     /// the calendar — has to be read again.
     case zoneChanged
+    /// The reader's day ended while the app was open (``TimeZoneWatch``). Nothing
+    /// in the vault changed, and Today, lateness and every relative date did.
+    case dayTurned
     /// The vault closed. Nothing further will arrive.
     case closed
 }
@@ -70,8 +73,8 @@ struct ChangeAccumulator {
             // *all* of the truth. Keeping them and clearing the flag would be
             // the bug: a partial list that looks complete.
             lostNotifications = true
-        case .zoneChanged:
-            // No id names what moved: everything derived from the zone did.
+        case .zoneChanged, .dayTurned:
+            // No id names what moved: everything read against the clock did.
             // The batch is incomplete in exactly the sense a lag is, so every
             // consumer re-runs every query on screen.
             lostNotifications = true

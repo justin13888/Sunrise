@@ -15,9 +15,6 @@ struct VaultWindow: View {
     /// shells cannot drift: adding a model means adding it in one place, and
     /// both get it.
     @State private var models: VaultModels
-    /// The day schedule: Settings' weekday and day-of-month defaults, and
-    /// the calendar's per-date override. The Mac's alone until iOS draws it.
-    @State private var daySchedule: DayScheduleModel
 
     private var settings: AppSettings { models.settings }
     private var account: AccountModel { models.account }
@@ -27,6 +24,7 @@ struct VaultWindow: View {
     private var capture: CaptureModel { models.capture }
     private var search: SearchModel { models.search }
     private var calendar: CalendarModel { models.calendar }
+    private var daySchedule: DayScheduleModel { models.time.schedule }
     private var focus: FocusModel { models.focus }
     private var routines: RoutineModel { models.routines }
     private var review: ReviewModel { models.review }
@@ -62,7 +60,6 @@ struct VaultWindow: View {
         self.session = session
         self.surfaces = surfaces
         _models = State(initialValue: VaultModels(bridge: bridge, account: session.account))
-        _daySchedule = State(initialValue: DayScheduleModel(bridge: bridge))
     }
 
     var body: some View {
@@ -151,7 +148,7 @@ struct VaultWindow: View {
                     session: session,
                     devices: models.devices,
                     storage: models.storage,
-                    daySchedule: daySchedule,
+                    time: models.time,
                     reminders: surfaces.reminders, snapshots: SnapshotSettings(model: models.snapshots)
                 )
                 Button(L10n.Action.done) { showingSettings = false }
@@ -272,7 +269,7 @@ struct VaultWindow: View {
         .task { await surfaces.reminders?.follow() }
         .task { await undo.follow() }
         .task { await savedViews.load() }
-        .task { await daySchedule.follow() }
+        .following(models.time)
         // "Not actionable here" follows presence, which no change batch announces (#1349).
         .modifier(PresenceRefresh(models: models, monitor: surfaces.places))
         .onChange(of: settings.relayURL) { Task { await startSync() } }
@@ -432,9 +429,8 @@ struct VaultWindow: View {
 // project lints for. The sign-in's renewal is the session's — see
 // ``SessionModel/renewSessionWhileOpen(every:sleep:)``.
 extension VaultWindow {
-    /// The calendar, with the menu that gives one of its dates its own hours.
-    /// Here rather than in `CalendarView`, which iOS shares and which does not
-    /// offer the menu yet.
+    /// The calendar, with the menu that gives one of its dates its own hours,
+    /// which each shell puts in its own toolbar.
     private var calendarDetail: some View {
         CalendarView(model: calendar)
             .toolbar {

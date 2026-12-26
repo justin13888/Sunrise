@@ -237,7 +237,7 @@ extension CalendarModelTests {
 
         await model.refresh()
 
-        #expect(model.defaultTaskDurationS == 5400)
+        #expect(model.time.settings.defaultTaskDurationS == 5400)
         let placed = try #require(model.placedTasks(dayOffset: 0).first)
         #expect(placed.endMs - placed.startMs == 5_400_000)
         await vault.bridge.shutdown()
@@ -391,17 +391,21 @@ extension CalendarModelTests {
         let first = Date(timeIntervalSince1970: Double(model.windowStartMs) / 1000)
         let last = Date(timeIntervalSince1970: Double(model.windowEndMs) / 1000)
         #expect(calendar.dateComponents([.day], from: first, to: last).day == 7)
-        #expect(model.weekStart == .su)
         #expect(calendar.component(.weekday, from: first) == 1, "Sunday")
+
+        // Chosen in Settings, on the model the calendar shares with it.
+        await model.time.setWeekStart(.mo)
+        await model.refresh()
+        let moved = Date(timeIntervalSince1970: Double(model.windowStartMs) / 1000)
+        #expect(calendar.component(.weekday, from: moved) == 2, "Monday")
         await vault.bridge.shutdown()
     }
 
-    /// Every preference day maps to the `Calendar.firstWeekday` it names, and
-    /// a token this build does not know falls back to the default, Sunday.
+    /// Every preference day maps to the weekday `Calendar` counts it as.
     @Test
     func everyWeekStartMapsToItsCalendarWeekday() {
         let days: [Weekday] = [.su, .mo, .tu, .we, .th, .fr, .sa]
-        #expect(days.map(CalendarModel.firstWeekday) == Array(1...7))
+        #expect(days.map(\.calendarWeekday) == Array(1...7))
     }
 
     /// Keep both is a documented no-op. It writes nothing and says so.

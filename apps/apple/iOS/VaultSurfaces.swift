@@ -111,9 +111,13 @@ extension VaultTabs {
                             NoteBanner(text: shortfall) { models.undo.dismissLastAction() }
                                 .background(.bar)
                         }
+                        if let error = models.time.schedule.errorMessage {
+                            NoteBanner(text: error) { models.time.schedule.dismissError() }
+                        }
                     }
                 }
                 .environment(\.editGate, models.editGate)
+                .following(models.time)
                 .task { await surfaces.reminders?.follow() }
                 .task { await models.undo.follow() }
                 .task { await models.savedViews.load() }
@@ -244,6 +248,18 @@ extension VaultTabs {
                     .presentationDetents([.height(280), .medium])
                     .presentationDragIndicator(.visible)
                 }
+            }
+        }
+    }
+}
+
+extension View {
+    /// The calendar's per-date hours, as on the Mac's toolbar. Beside the
+    /// title rather than with Capture, which stays the one primary action.
+    func dateHoursMenu(_ models: VaultModels) -> some View {
+        toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                DateOverrideMenu(schedule: models.time.schedule, calendar: models.calendar)
             }
         }
     }
