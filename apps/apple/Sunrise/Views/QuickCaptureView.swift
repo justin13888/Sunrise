@@ -96,10 +96,9 @@ struct QuickCaptureView: View {
         // itself to its content and never had the spare height.
         .frame(maxHeight: .infinity, alignment: .top)
         #endif
+        // The panel's own width. On iOS the sheet takes the screen's.
+        .macSheetFrame(width: 560)
         #if os(macOS)
-        // The panel's own width. On iOS the sheet takes the screen's, and a
-        // fixed 560 would be wider than an iPhone.
-        .frame(width: 560)
         .background(.regularMaterial, in: .rect(cornerRadius: 14))
         // Escape. macOS-only as a *command* — `onExitCommand` does not exist on
         // iOS — but the key itself still reaches an iPad with a hardware

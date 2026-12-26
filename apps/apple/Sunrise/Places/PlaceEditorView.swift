@@ -89,9 +89,7 @@ struct PlaceEditorSheet: View {
             }
             .onAppear(perform: recenter)
         }
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 600)
-        #endif
+        .macSheetFrame(minWidth: 480, minHeight: 600)
     }
 
     private var searchField: some View {

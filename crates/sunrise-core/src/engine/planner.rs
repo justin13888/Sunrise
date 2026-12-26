@@ -20,7 +20,7 @@ use jiff::civil::Date;
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::planner::{
-    plan_base, retime, solve, OccurrenceScope, PlanBlock, PlanBlocker, PlanDay, PlanDiff,
+    plan_base, shift_with, solve, Edge, OccurrenceScope, PlanBlock, PlanBlocker, PlanDay, PlanDiff,
     PlanInputs, PlanIntent, PlanOccurrence, PlanPosition, PlanTask, SlotTarget, DEFAULT_SNAP_S,
     DEFAULT_TASK_DURATION_S, SEARCH_BUDGET,
 };
@@ -247,11 +247,13 @@ impl Engine {
     /// block intent on one names the occurrence it drags
     /// (`docs/08-features/planner.md` §Recurring blocks).
     ///
-    /// A block move the commit would refuse because it strands a recurring
-    /// block's exception or occurrence binding (`move_anchor`), or a drag of
-    /// every event from one an exception already moved on its own, is flagged
-    /// here, as a Blocking `Invalid` violation on the block, and the diff is
-    /// not committable.
+    /// A block move the commit would refuse because the block it leaves fails
+    /// its invariants, because it strands a recurring block's exception or
+    /// occurrence binding (`move_anchor`), or because it drags every event
+    /// from one an exception already moved on its own, is flagged here, as a
+    /// Blocking `Invalid` violation on the block, and the diff is not
+    /// committable. So is a task whose write the domain refuses for a reason
+    /// the solve does not read.
     ///
     /// # Errors
     /// [`PlanError::Invalid`] for an intent naming nothing the vault holds,
@@ -283,20 +285,63 @@ impl Engine {
                 db.conn(),
                 block,
                 occurrence,
+                diff.intent.edge(),
                 &m.before,
                 start.clone(),
                 end.clone(),
                 ms_to_ts(i64::try_from(now_ms).unwrap_or(i64::MAX)),
                 &tz,
             );
-            if let Err(PlanError::Invalid(_)) = placed {
-                refused.push(m.item);
+            match placed {
+                Ok(_) => {}
+                Err(PlanError::Invalid(_) | PlanError::Engine(EngineError::Validation(_))) => {
+                    refused.push(m.item);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if diff.committable {
+            let moved = diff.moves.iter().map(|m| (m.item, m.after.clone()));
+            let unscheduled = diff
+                .unscheduled
+                .iter()
+                .map(|u| (u.item, PlanPosition::Day(u.day)));
+            for (item, after) in moved.chain(unscheduled) {
+                if item.kind() != EntityKind::Task {
+                    continue;
+                }
+                match self.plan_task_write(db.conn(), intent, item, after, now_ms) {
+                    Ok(_) => {}
+                    Err(EngineError::Validation(_)) => refused.push(item),
+                    Err(e) => return Err(e.into()),
+                }
             }
         }
         for item in refused {
             diff.refuse(item);
         }
         Ok(diff)
+    }
+
+    /// The write that puts task `item` at `after`, not yet logged: a deferral
+    /// for a [`PlanIntent::BulkDefer`], else an edit of its plan.
+    fn plan_task_write(
+        &self,
+        conn: &rusqlite::Connection,
+        intent: &PlanIntent,
+        item: EntityRef,
+        after: PlanPosition,
+        now_ms: u64,
+    ) -> Result<TaskWrite, EngineError> {
+        let planned = planned_value(after);
+        if let (PlanIntent::BulkDefer { .. }, Some(to)) = (intent, &planned) {
+            return self.plan_defer(conn, item, to.clone(), now_ms);
+        }
+        let patch = TaskPatch {
+            planned_at: Some(planned),
+            ..TaskPatch::default()
+        };
+        self.plan_update(conn, item, patch, now_ms)
     }
 
     /// Write `diff`, previewed at `now_ms`, exactly: `planned_at` for each
@@ -367,31 +412,15 @@ impl Engine {
         for (item, of_occurrence, before, after) in positions {
             match item.kind() {
                 EntityKind::Task => {
-                    let planned = match after {
-                        PlanPosition::Slot { start, .. } => Some(start),
-                        PlanPosition::Day(d) => Some(SunriseTime::all_day(d)),
-                        PlanPosition::Unplanned => None,
-                    };
                     let conn = db.conn();
                     let prior = read_task(conn, item.bytes())?.and_then(|t| t.planned_at);
                     priors.push(Prior {
                         item,
                         field: Written::plain(PlanField::PlannedAt),
                         value: prior,
-                        undefer: defers && planned.is_some(),
+                        undefer: defers && after != PlanPosition::Unplanned,
                     });
-                    tasks.push(match (defers, planned) {
-                        (true, Some(to)) => self.plan_defer(conn, item, to, write_ms)?,
-                        (_, planned) => self.plan_update(
-                            conn,
-                            item,
-                            TaskPatch {
-                                planned_at: Some(planned),
-                                ..TaskPatch::default()
-                            },
-                            write_ms,
-                        )?,
-                    });
+                    tasks.push(self.plan_task_write(conn, &diff.intent, item, after, write_ms)?);
                 }
                 EntityKind::Block => {
                     let PlanPosition::Slot { start, end } = after else {
@@ -407,6 +436,7 @@ impl Engine {
                         db.conn(),
                         block.clone(),
                         occurrence,
+                        diff.intent.edge(),
                         before,
                         start,
                         end,
@@ -1450,9 +1480,10 @@ fn occurrence_at(
 /// - a block with no rule, or a rippled one: its start and end;
 /// - one occurrence, [`OccurrenceScope::This`]: that occurrence's exception,
 ///   as an edit of one occurrence writes it;
-/// - every occurrence, [`OccurrenceScope::All`]: the series' anchor, moved by
-///   as much as the occurrence moved, as the calendar's edit of every event
-///   moves it.
+/// - every occurrence, [`OccurrenceScope::All`]: the series' anchor, moved on
+///   the wall clock by as much as the occurrence moved ([`shift_with`]), both
+///   its bounds by as much as the start, or for a drag of `edge`, that edge
+///   alone.
 ///
 /// A move of the anchor carries the block's bindings and exceptions with it
 /// ([`move_anchor`]).
@@ -1466,6 +1497,7 @@ fn occurrence_at(
 fn place_block(
     block: &mut Block,
     occurrence: Option<&PlanOccurrence>,
+    edge: Option<Edge>,
     before: &PlanPosition,
     start: SunriseTime,
     end: SunriseTime,
@@ -1521,22 +1553,33 @@ fn place_block(
             else {
                 return Err(PlanError::Invalid(format!("{id} is a block off the grid")));
             };
-            let secs = |t: &SunriseTime| {
-                t.resolve_in(tz)
-                    .map(jiff::Timestamp::as_second)
-                    .ok_or_else(|| PlanError::Invalid(format!("block {id} has no instant here")))
+            let shift = |t: &SunriseTime, from: &SunriseTime, to: &SunriseTime| {
+                shift_with(t, from, to, tz)
+                    .ok_or_else(|| PlanError::Invalid(format!("block {id} has no such time")))
             };
-            let moved_start = secs(&start)? - secs(was_start)?;
-            let moved_end = secs(&end)? - secs(was_end)?;
-            let (anchor_start, anchor_end) = (secs(&block.starts_at)?, secs(&block.ends_at)?);
-            block.starts_at = retime(&block.starts_at, anchor_start + moved_start, tz);
-            block.ends_at = retime(&block.ends_at, anchor_end + moved_end, tz);
+            if edge != Some(Edge::End) {
+                block.starts_at = shift(&block.starts_at, was_start, &start)?;
+            }
+            match edge {
+                Some(Edge::Start) => {}
+                Some(Edge::End) => block.ends_at = shift(&block.ends_at, was_end, &end)?,
+                None => block.ends_at = shift(&block.ends_at, was_start, &start)?,
+            }
         }
     }
     // A recurring block's bindings and exceptions move with the occurrences
     // they named, as an edit of the whole block moves them; a move that
     // would strand one is refused, and nothing is written.
     move_anchor(block, &anchor, was, tz).map_err(invalid)
+}
+
+/// What a task's `planned_at` holds at `position`.
+fn planned_value(position: PlanPosition) -> Option<SunriseTime> {
+    match position {
+        PlanPosition::Slot { start, .. } => Some(start),
+        PlanPosition::Day(d) => Some(SunriseTime::all_day(d)),
+        PlanPosition::Unplanned => None,
+    }
 }
 
 /// The task an intent names, which must exist and not be deleted.

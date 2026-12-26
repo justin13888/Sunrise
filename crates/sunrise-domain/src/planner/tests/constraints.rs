@@ -2,13 +2,11 @@
 //! unschedule may put it, and when a broken one refuses the diff.
 
 use super::*;
+use jiff::civil::Time;
 
-fn hard_window(start: i8, end: i8) -> ScheduleConstraint {
+pub(super) fn hard_window(start: Time, end: Time) -> ScheduleConstraint {
     ScheduleConstraint {
-        time_of_day: Some(TimeOfDayRange::new(
-            time(start, 0, 0, 0),
-            time(end, 0, 0, 0),
-        )),
+        time_of_day: Some(TimeOfDayRange::new(start, end)),
         days_of_week: crate::constraint::WeekdaySet::default(),
         date_range: None,
         at_place: Vec::new(),
@@ -17,11 +15,15 @@ fn hard_window(start: i8, end: i8) -> ScheduleConstraint {
     }
 }
 
+fn hours(start: i8, end: i8) -> ScheduleConstraint {
+    hard_window(time(start, 0, 0, 0), time(end, 0, 0, 0))
+}
+
 #[test]
 fn a_drop_outside_a_hard_time_of_day_window_is_refused() {
     let mut i = base_day();
     let mut t = ptask(1, Some(at(D, 9, 0)), 30);
-    t.constraints.push(hard_window(9, 12));
+    t.constraints.push(hours(9, 12));
     i.tasks.push(t);
     let diff = solve(
         &i,
@@ -43,7 +45,7 @@ fn a_rippled_task_with_a_hard_window_moves_only_inside_it() {
     // The task may only start 09:00–10:00; the subject takes 09:00–09:30.
     let mut i = base_day();
     let mut t = ptask(1, Some(at(D, 9, 0)), 30);
-    t.constraints.push(hard_window(9, 10));
+    t.constraints.push(hours(9, 10));
     i.tasks.push(t);
     i.blocks.push(pblock(1, at(D, 14, 0), at(D, 14, 30), false));
     let diff = solve(
@@ -68,7 +70,7 @@ fn a_rippled_task_with_no_lawful_position_stays_where_it_is() {
     // reported rather than a write the core would refuse.
     let mut i = base_day();
     let mut t = ptask(1, Some(at(D, 9, 0)), 60);
-    t.constraints.push(hard_window(9, 10));
+    t.constraints.push(hours(9, 10));
     i.tasks.push(t);
     i.blocks.push(pblock(1, at(D, 14, 0), at(D, 15, 0), false));
     let diff = solve(
@@ -120,7 +122,7 @@ fn a_rippled_task_that_would_miss_its_hard_deadline_is_unscheduled() {
 fn unscheduling_onto_a_day_its_hard_window_excludes_is_refused() {
     let mut i = base_day();
     let mut t = ptask(1, Some(at(D, 9, 0)), 30);
-    t.constraints.push(hard_window(9, 10));
+    t.constraints.push(hours(9, 10));
     i.tasks.push(t);
     let diff = solve(
         &i,
@@ -138,7 +140,7 @@ fn a_hard_window_already_broken_elsewhere_does_not_refuse_an_unrelated_drop() {
     let mut i = base_day();
     // Task 1 may only start 09:00–12:00 and already sits at 14:00.
     let mut flagged = ptask(1, Some(at(D, 14, 0)), 30);
-    flagged.constraints.push(hard_window(9, 12));
+    flagged.constraints.push(hours(9, 12));
     i.tasks.push(flagged);
     i.tasks.push(ptask(2, Some(at(D, 9, 0)), 30));
     let diff = solve(

@@ -43,8 +43,7 @@ final class LibraryReachUITests: SunriseUITestCase {
         // a promise worth resting a test on.
         let name = app.textFields.firstMatch
         XCTAssertTrue(name.appears(within: 10), "the sheet asks for a name")
-        activate(name, named: "the sheet's name field")
-        name.typeText("mornings")
+        enter("mornings", into: name, named: "the sheet's name field")
         activate(app.buttons["Save"], named: "the sheet's Save button")
 
         // The store is a file `sunrise` also reads, so this is a real write

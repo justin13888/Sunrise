@@ -5,8 +5,8 @@ use super::{Class, Pos, UnscheduleReason, World, UNSCHEDULE_DISPLACEMENT_S};
 use std::collections::BTreeSet;
 use sunrise_id::EntityRef;
 
-/// How many placements of one item the search branches over, besides
-/// unscheduling it.
+/// How many placements of one item the search branches over at first, besides
+/// its last resort.
 const BRANCH: usize = 4;
 
 /// What the search decided for one rippled item.
@@ -16,8 +16,8 @@ pub(crate) enum Choice {
     Slot(i64, i64),
     /// The no-time lane of its day.
     Unschedule(UnscheduleReason),
-    /// Where it is: the last resort of an item with no other position that
-    /// an ordinary submit would accept.
+    /// Where it is, in the drop's way: the last resort of an item with no
+    /// no-time lane to go to.
     Stay,
 }
 
@@ -28,9 +28,38 @@ pub(crate) struct Found {
     pub(crate) truncated: bool,
 }
 
-/// The objective's first four terms (ADR-0048 §4): hard violations
-/// introduced, items moved, soft violations introduced, displacement.
-type Score = (u32, u32, u32, i64);
+/// What an assignment costs: every term of the objective (ADR-0048 §4) but
+/// the last, compared in this order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Score {
+    /// Hard violations introduced.
+    hard: u32,
+    /// Items left where they are, overlapping the drop.
+    overlapped: u32,
+    /// Items left where they are, closer to the drop than the gap.
+    crowded: u32,
+    /// Items moved or unscheduled.
+    moved: u32,
+    /// Soft violations introduced.
+    soft: u32,
+    /// Displacement, seconds.
+    displacement: i64,
+}
+
+impl std::ops::Add for Score {
+    type Output = Self;
+
+    fn add(self, o: Self) -> Self {
+        Self {
+            hard: self.hard + o.hard,
+            overlapped: self.overlapped + o.overlapped,
+            crowded: self.crowded + o.crowded,
+            moved: self.moved + o.moved,
+            soft: self.soft + o.soft,
+            displacement: self.displacement + o.displacement,
+        }
+    }
+}
 
 /// A pending item, in the order the search takes them: earliest current
 /// start, then id.
@@ -55,6 +84,8 @@ struct Search<'w, 'a> {
     fixed: Vec<Vec<(i64, i64)>>,
     path: Vec<(usize, Choice)>,
     best: Option<Best>,
+    /// How many slots of one item are tried.
+    branch: usize,
     evals: u32,
     truncated: bool,
 }
@@ -98,6 +129,7 @@ pub(crate) fn ripple(world: &World<'_>, after: &[Pos]) -> Found {
         fixed,
         path: Vec::new(),
         best: None,
+        branch: BRANCH,
         evals: 0,
         truncated: false,
     };
@@ -118,8 +150,21 @@ pub(crate) fn ripple(world: &World<'_>, after: &[Pos]) -> Found {
         }
         search.push_dependents(subj, e, &mut pending);
     }
-    search.dfs(&pending, (0, 0, 0, 0));
-    let assign = search.best.map(|(.., a)| a).unwrap_or_default();
+    search.dfs(&pending, Score::default());
+    // The few nearest slots are enough on most days. Where they left an item
+    // in the drop's way, what is left of the budget goes to every slot.
+    if search
+        .best
+        .as_ref()
+        .is_some_and(|(s, ..)| s.overlapped + s.crowded > 0)
+    {
+        search.branch = usize::MAX;
+        search.dfs(&pending, Score::default());
+    }
+    let assign = search
+        .best
+        .take()
+        .map_or_else(|| search.last_resorts(&pending), |(.., a)| a);
     Found {
         assign,
         truncated: search.truncated,
@@ -154,36 +199,20 @@ impl Search<'_, '_> {
             }
             return;
         };
-        self.evals = self.evals.saturating_add(1);
-        if self.evals > self.world.inputs.search_budget {
+        if self.evals >= self.world.inputs.search_budget {
             self.truncated = true;
+            return;
         }
-        let cands = self.candidates(i);
-        for (k, cand) in cands.into_iter().enumerate() {
-            if k > 0 && (self.truncated && self.best.is_some()) {
+        self.evals += 1;
+        for cand in self.candidates(i) {
+            if self.truncated {
                 break;
             }
             let mut next = pending.clone();
             next.retain(|&(_, _, j)| j != i);
-            let (pos, moved, disp) = match cand.choice {
-                Choice::Slot(s, e) => {
-                    let (b0, _) = self.world.items[i].before.slot().unwrap_or((s, e));
-                    let moved = u32::from(self.world.items[i].before != Pos::Slot(s, e));
-                    (Pos::Slot(s, e), moved, (s - b0).abs())
-                }
-                Choice::Unschedule(_) => {
-                    let d = self.world.items[i].day.unwrap_or(0);
-                    (
-                        Pos::Day(self.world.window[d].date),
-                        1,
-                        UNSCHEDULE_DISPLACEMENT_S,
-                    )
-                }
-                Choice::Stay => (self.cur[i].clone(), 0, 0),
-            };
+            let (pos, mut cost) = self.cost(i, &cand);
             let old = std::mem::replace(&mut self.cur[i], pos);
             self.assigned[i] = true;
-            let mut hard = cand.key.0;
             if let Choice::Slot(s, e) = cand.choice {
                 for (j, item) in self.world.items.iter().enumerate() {
                     if item.class != Class::Movable || self.assigned[j] {
@@ -195,19 +224,116 @@ impl Search<'_, '_> {
                         }
                     }
                 }
-                hard += self.push_dependents(i, e, &mut next);
+                cost.hard += self.push_dependents(i, e, &mut next);
             }
-            let score2 = (
-                score.0 + hard,
-                score.1 + moved,
-                score.2 + cand.key.2,
-                score.3 + disp,
-            );
             self.path.push((i, cand.choice));
-            self.dfs(&next, score2);
+            self.dfs(&next, score + cost);
             self.path.pop();
             self.assigned[i] = false;
             self.cur[i] = old;
+        }
+    }
+
+    /// Where `cand` puts item `i`, and what that costs.
+    fn cost(&self, i: usize, cand: &Cand) -> (Pos, Score) {
+        let item = &self.world.items[i];
+        let (hard, _, soft, ..) = cand.key;
+        let base = Score {
+            hard,
+            soft,
+            ..Score::default()
+        };
+        match cand.choice {
+            Choice::Slot(s, e) => {
+                let (b0, _) = item.before.slot().unwrap_or((s, e));
+                let cost = Score {
+                    moved: u32::from(item.before != Pos::Slot(s, e)),
+                    displacement: (s - b0).abs(),
+                    ..base
+                };
+                (Pos::Slot(s, e), cost)
+            }
+            Choice::Unschedule(_) => {
+                let day = self.world.window[item.day.unwrap_or(0)].date;
+                let cost = Score {
+                    moved: 1,
+                    displacement: UNSCHEDULE_DISPLACEMENT_S,
+                    ..base
+                };
+                (Pos::Day(day), cost)
+            }
+            Choice::Stay => {
+                let near = |gap| {
+                    self.cur[i].slot().is_some_and(|(s, e)| {
+                        self.world.subjects.iter().any(|&j| {
+                            self.cur[j]
+                                .slot()
+                                .is_some_and(|(s2, e2)| s2 < e + gap && s < e2 + gap)
+                        })
+                    })
+                };
+                let overlapped = near(0);
+                let cost = Score {
+                    overlapped: u32::from(overlapped),
+                    crowded: u32::from(!overlapped && near(self.world.gap)),
+                    ..base
+                };
+                (self.cur[i].clone(), cost)
+            }
+        }
+    }
+
+    /// Every item the drop reaches given up where it is: a complete
+    /// assignment that moves nothing onto anything, for a search whose budget
+    /// ran out before its first.
+    fn last_resorts(&mut self, pending: &Pending) -> Vec<(usize, Choice)> {
+        pending
+            .iter()
+            .filter_map(|&(_, _, i)| {
+                let cand = self.candidates(i).into_iter().find(|c| match c.choice {
+                    Choice::Slot(..) => false,
+                    Choice::Unschedule(_) | Choice::Stay => true,
+                })?;
+                self.cur[i] = self.cost(i, &cand).0;
+                self.assigned[i] = true;
+                Some((i, cand.choice))
+            })
+            .collect()
+    }
+
+    /// Whether item `i` may stay where it is: no item moved out of the drop's
+    /// way has taken its place.
+    fn may_stay(&self, i: usize) -> bool {
+        let gap = self.world.gap;
+        let Some((s, e)) = self.cur[i].slot() else {
+            return false;
+        };
+        !self.path.iter().any(|&(j, _)| {
+            self.cur[j] != self.world.items[j].before
+                && self.cur[j]
+                    .slot()
+                    .is_some_and(|(s2, e2)| s2 < e + gap && s < e2 + gap)
+        })
+    }
+
+    /// Item `i` left where it is, breaking the rules the drop now has it
+    /// break there.
+    fn stay(&self, i: usize) -> Cand {
+        let hard = self.cur[i].slot().map_or(0, |(s, e)| {
+            rules_at(self.world, i, s, e, &self.cur)
+                .iter()
+                .filter(|b| b.1 >= PlanSeverity::Hard && !self.was[i].contains(b))
+                .count()
+        });
+        Cand {
+            choice: Choice::Stay,
+            key: (
+                u32::try_from(hard).unwrap_or(u32::MAX),
+                0,
+                1,
+                UNSCHEDULE_DISPLACEMENT_S,
+                usize::MAX,
+            ),
         }
     }
 
@@ -244,7 +370,8 @@ impl Search<'_, '_> {
     }
 
     /// The best few slots for item `i` in its day, nearest its old start
-    /// first, and unscheduling it.
+    /// first, and its last resort: unscheduling a task its day's no-time lane
+    /// can hold, or leaving anything else where it is.
     fn candidates(&self, i: usize) -> Vec<Cand> {
         let world = self.world;
         let item = &world.items[i];
@@ -311,7 +438,7 @@ impl Search<'_, '_> {
                     any = true;
                     seq += 1;
                     let (s, e) = (c, c + dur);
-                    if overlaps_any(&busy, s - gap, e + gap) {
+                    if overlaps_any(&busy, s - gap, e + gap) || !world.reads_back(i, s, e) {
                         continue;
                     }
                     if blocks_at(world, i, s) {
@@ -349,7 +476,7 @@ impl Search<'_, '_> {
                         key: (hard, pushes, soft, (s - s0).abs(), seq),
                     });
                 }
-                if !any || clean >= BRANCH {
+                if !any || clean >= self.branch {
                     break;
                 }
                 step += 1;
@@ -361,16 +488,16 @@ impl Search<'_, '_> {
             UnscheduleReason::NoRoomInDay
         };
         out.sort_by_key(|c| c.key);
-        out.truncate(BRANCH);
-        if !blocks_on_day(world, i, world.window[d].date) {
-            let un = unschedule(reason);
-            let at = out.partition_point(|c| c.key < un.key);
-            out.insert(at, un);
-        } else if out.is_empty() {
-            out.push(Cand {
-                choice: Choice::Stay,
-                key: (0, 0, 1, 0, usize::MAX),
-            });
+        out.truncate(self.branch);
+        // A block has no no-time lane: a commit cannot write it there.
+        let last = if item.is_task && !blocks_on_day(world, i, world.window[d].date) {
+            Some(unschedule(reason))
+        } else {
+            self.may_stay(i).then(|| self.stay(i))
+        };
+        if let Some(last) = last {
+            let at = out.partition_point(|c| c.key < last.key);
+            out.insert(at, last);
         }
         out
     }
@@ -411,7 +538,10 @@ pub(crate) fn auto_place(
         let mut found = None;
         while c + dur <= hi {
             let (s, e) = (c, c + dur);
-            if !overlaps_any(&busy, s - world.gap, e + world.gap) && !blocks_at(world, i, s) {
+            if !overlaps_any(&busy, s - world.gap, e + world.gap)
+                && world.reads_back(i, s, e)
+                && !blocks_at(world, i, s)
+            {
                 found = Some((s, e));
                 break;
             }

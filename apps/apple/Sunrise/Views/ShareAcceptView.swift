@@ -17,14 +17,13 @@ struct ShareAcceptView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        SheetScaffold(step: 0, padding: 20, spacing: 14) {
             Label(L10n.Sharing.title, systemImage: "person.2")
                 .font(.headline)
             content
-            Spacer(minLength: 0)
+        } actions: {
             buttons
         }
-        .padding(20)
         .macSheetFrame(width: 460)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("share.accept")
@@ -72,24 +71,21 @@ struct ShareAcceptView: View {
 
     @ViewBuilder
     private var buttons: some View {
-        HStack {
-            Spacer()
-            switch model.phase {
-            case .offered, .failed, .accepting:
-                // Not while the relay is being asked: the claim goes ahead
-                // whether or not anyone is looking, and the sheet is where
-                // its outcome is said.
-                Button(L10n.Sharing.notNow, role: .cancel, action: done)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.phase.isAccepting)
-                Button(acceptTitle) { Task { await model.accept() } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!model.phase.canAccept)
-                    .accessibilityIdentifier("share.acceptButton")
-            case .opening, .accepted, .refused:
-                Button(L10n.Action.done, action: done)
-                    .keyboardShortcut(.defaultAction)
-            }
+        switch model.phase {
+        case .offered, .failed, .accepting:
+            // Not while the relay is being asked: the claim goes ahead
+            // whether or not anyone is looking, and the sheet is where
+            // its outcome is said.
+            Button(L10n.Sharing.notNow, role: .cancel, action: done)
+                .keyboardShortcut(.cancelAction)
+                .disabled(model.phase.isAccepting)
+            Button(acceptTitle) { Task { await model.accept() } }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!model.phase.canAccept)
+                .accessibilityIdentifier("share.acceptButton")
+        case .opening, .accepted, .refused:
+            Button(L10n.Action.done, action: done)
+                .keyboardShortcut(.defaultAction)
         }
     }
 
