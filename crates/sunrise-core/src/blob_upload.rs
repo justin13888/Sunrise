@@ -456,7 +456,9 @@ pub(crate) async fn upload_queued_blobs<T: Transport + ?Sized>(
                 };
                 // A refusal about the upload *id* is the one thing re-using it
                 // cannot survive, so this is where the id is dropped and a
-                // fresh `init` is allowed. Anything else — a dropped
+                // fresh `init` is allowed. So is a `finalize` that found a
+                // held chunk damaged: the transport reads its
+                // `BLOB_HASH_MISMATCH` as this code too. Anything else — a dropped
                 // connection, a 5xx, a refused signature — keeps it, and with
                 // it every chunk the relay already holds.
                 if matches!(&error, TransportError::Server { code, .. }

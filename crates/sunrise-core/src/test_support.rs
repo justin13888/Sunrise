@@ -251,15 +251,20 @@ impl Transport for BlobRelay {
         ciphertext_hash: &[u8; 32],
         chunk_hashes: &[[u8; 32]],
     ) -> Result<BlobCommit, TransportError> {
-        let (count, held) = self.uploads.remove(upload_id).expect("an open upload");
-        assert_eq!(held.len(), count as usize, "every chunk is here");
-        let chunks: Vec<Vec<u8>> = held.into_values().collect();
-        for (chunk, hash) in chunks.iter().zip(chunk_hashes) {
-            assert_eq!(
-                sunrise_crypto::ciphertext_hash(std::iter::once(chunk.as_slice())),
-                *hash
-            );
+        let (count, held) = self.uploads.get(upload_id).expect("an open upload");
+        assert_eq!(held.len(), *count as usize, "every chunk is here");
+        for (chunk, hash) in held.values().zip(chunk_hashes) {
+            if sunrise_crypto::ciphertext_hash(std::iter::once(chunk.as_slice())) != *hash {
+                return Err(TransportError::Server {
+                    // As `SseTransport` reads `BLOB_HASH_MISMATCH`.
+                    code: ErrorCode::SyncOpInvalid.as_str(),
+                    message: "chunk hash mismatch".into(),
+                    retry_after: None,
+                });
+            }
         }
+        let (count, held) = self.uploads.remove(upload_id).expect("an open upload");
+        let chunks: Vec<Vec<u8>> = held.into_values().collect();
         let mut blob_id = [0u8; 16];
         blob_id.copy_from_slice(&ciphertext_hash[..16]);
         let size_bytes = chunks.iter().map(|c| c.len() as u64).sum();

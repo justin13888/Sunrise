@@ -500,3 +500,36 @@ async fn removing_a_file_stops_the_upload_under_way() {
         "stopping is not a failure"
     );
 }
+
+/// A chunk the relay holds and damaged: its hash is refused at the end, and an
+/// attempt that went on trusting it would be refused for ever.
+#[tokio::test]
+async fn an_upload_whose_chunk_was_damaged_at_the_relay_is_sent_whole_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, clock) = open_stepped(dir.path()).await;
+    let task = a_task(&core).await;
+    let att = core
+        .attach_file(
+            task,
+            "form.pdf".into(),
+            "application/pdf".into(),
+            &a_file_of(3),
+        )
+        .await
+        .unwrap();
+    let mut relay = BlobRelay {
+        refuse_put: Some(Box::new(|idx| (idx == 2).then(dropped))),
+        ..BlobRelay::default()
+    };
+    upload_queued_blobs(&core, &mut relay).await.unwrap();
+    relay.refuse_put = None;
+    for (_, held) in relay.uploads.values_mut() {
+        held.get_mut(&0).expect("the first chunk arrived")[0] ^= 1;
+    }
+    for _ in 0..2 {
+        clock.advance(u64::try_from(UPLOAD_RETRY_MAX_DELAY_MS).unwrap());
+        upload_queued_blobs(&core, &mut relay).await.unwrap();
+    }
+    assert!(relay.blobs.contains_key(&att.relay_blob_id().unwrap()));
+    assert_eq!(attempts(&core, &att.blob_id), None);
+}
