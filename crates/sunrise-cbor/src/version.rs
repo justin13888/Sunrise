@@ -348,9 +348,19 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// `36` adds `unplanned` to `ViewKind` (#1416), unknown to v35, which keeps
 /// such a view verbatim and evaluates it to no tasks: no feature or floor.
 ///
-/// `37` adds `Task.never_stale` (#1473), omitted when false. A v36 build keeps
+/// `37` rebuilds the routine (#1465). `TaskTemplate` gains `target_offset` and
+/// `hard_due_offset`, each a `CivilOffset`, under the feature
+/// `routine.deadlines`; `Frequency` gains `AFTER_COMPLETION` and `RRule` gains
+/// `unit`, under `routine.after_completion` (ADR-0082). `Routine` loses
+/// `skip_dates`, which nothing wrote since skips have keys, `split_from`, and
+/// the four streak fields, which the keys add up to. A v36 build defaults
+/// every field that is gone, and a v37 one keeps what it wrote in them as
+/// unknown fields: the root a split routine names is still what its
+/// occurrences are keyed on. The floor does not move.
+///
+/// `38` adds `Task.never_stale` (#1473), omitted when false. A v37 build keeps
 /// it as an unknown field and still calls the task stale: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 37;
+pub const DOC_SCHEMA_V: u16 = 38;
 
 mod fingerprint;
 #[cfg(test)]
@@ -748,9 +758,14 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// words search corrects a typo to. It starts empty and is written with both
 /// full-text indexes at the next open, whose layout version changed. Not wire.
 ///
-/// `64` is migration `0064_task_never_stale.sql` (#1473): `tasks.never_stale`,
-/// 0 for every existing row. The rebuild `FOLD_V` 12 forces fills it.
-pub const STORAGE_V: u16 = 64;
+/// `64` is migration `0064_routine_derived_columns.sql` (#1465): `routines`
+/// loses `skip_dates`, `streak_counter`, `split_from` and the four columns of
+/// `last_completed_at`. The next open folds the vault again, which moves what
+/// an older build wrote in those fields to `extra`.
+///
+/// `65` is migration `0065_task_never_stale.sql` (#1473): `tasks.never_stale`,
+/// 0 for every existing row. The rebuild `FOLD_V` 13 forces fills it.
+pub const STORAGE_V: u16 = 65;
 
 #[cfg(test)]
 mod tests;

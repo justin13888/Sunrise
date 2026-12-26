@@ -27,9 +27,9 @@ use std::fmt::Debug;
 use std::path::Path;
 use sunrise_cbor::{decode_canonical, encode_canonical};
 use sunrise_domain::{
-    BlockKind, BlockSource, ConstraintSeverity, Energy, FocusKind, Frequency, InterruptionReason,
-    LatenessPart, PlannedFor, RRule, RoutineCatchupPolicy, ShiftPolicy, StreamColor,
-    StreamReviewCadence, TaskState, ViewKind, ViewSort, Weekday, WindowField,
+    BlockKind, BlockSource, CompletionUnit, ConstraintSeverity, Energy, FocusKind, Frequency,
+    InterruptionReason, LatenessPart, PlannedFor, RRule, RoutineCatchupPolicy, ShiftPolicy,
+    StreamColor, StreamReviewCadence, TaskState, ViewKind, ViewSort, Weekday, WindowField,
 };
 
 /// Arbitrary strings, weighted toward `known` spellings and near misses.
@@ -146,7 +146,8 @@ lossless_enums! {
     interruption_reason, InterruptionReason, ["self", "meeting", "blocked", "other"];
     stream_color, StreamColor,
         ["slate", "rose", "amber", "emerald", "sky", "indigo", "violet", "pink"];
-    frequency, Frequency, ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
+    frequency, Frequency, ["DAILY", "WEEKLY", "MONTHLY", "YEARLY", "AFTER_COMPLETION"];
+    completion_unit, CompletionUnit, ["day", "week", "month"];
     weekday, Weekday, ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
     view_kind, ViewKind, [
         "today", "inbox", "stream", "search", "calendar", "upcoming", "unplanned", "focus",
@@ -226,6 +227,7 @@ proptest! {
             count: None,
             until: None,
             wkst: wkst.as_deref().map(Weekday::from_raw),
+unit: None,
             unknown: sunrise_domain::Unknowns::new(),
         };
         let bytes = encode_canonical(&rule).unwrap();

@@ -32,13 +32,6 @@ status: accepted
 >
 > What is not built yet:
 >
-> - **Streaks are stored until a `Patch` writes a key.** The streak fields
->   are registers a full-state routine op carries. Once a `Patch` stamped
->   above the legacy floor has written `streak_keys` or `skipped_keys`,
->   `project` derives them from the keys instead
->   ([#331](https://github.com/justin13888/Sunrise/issues/331), ADR-0065
->   D17); in a field-ops vault every streak advance and skip is such a
->   `Patch`.
 > - **The read-time invariant rules of ADR-0044 §6 are not applied**, except
 >   that a tombstoned context is not shown on a task, and the two cycle rules
 >   of ADR-0065 §5: a `blocked_by` edge that closes a cycle, newest first, and

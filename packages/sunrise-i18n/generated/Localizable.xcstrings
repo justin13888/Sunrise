@@ -11241,7 +11241,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Generation stops and this cannot be undone. Tasks it already made stay. Pause it instead to stop generation and keep it."
+            "value": "Generation stops, and the tasks ahead that you have not touched go with it. Pause it instead to stop generation and keep it."
           }
         }
       }
@@ -11550,6 +11550,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "unarchive “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.routines.undo_unskip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "give back %1$@ of “%2$@”"
+          }
+        }
+      }
+    },
+    "apple.routines.unskip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give back a skipped occurrence"
           }
         }
       }

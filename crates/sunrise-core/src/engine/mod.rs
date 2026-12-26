@@ -534,6 +534,9 @@ impl Engine {
             Command::SkipRoutineOccurrence { id, occurrence_key } => {
                 self.skip_routine_occurrence(db, id, &occurrence_key)
             }
+            Command::UnskipRoutineOccurrence { id, occurrence_key } => {
+                self.unskip_routine_occurrence(db, id, &occurrence_key)
+            }
             Command::CreateBlock(d) => self.create_block(db, d),
             Command::ImportBlock {
                 source,

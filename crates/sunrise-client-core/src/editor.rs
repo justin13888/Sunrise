@@ -19,8 +19,8 @@
 
 use jiff::tz::TimeZone;
 use sunrise_domain::{
-    Block, BlockPatch, Energy, RRule, Routine, RoutineCatchupPolicy, RoutinePatch, SunriseTime,
-    Task, TaskPatch, TaskTemplate,
+    Block, BlockPatch, CivilOffset, Energy, RRule, Routine, RoutineCatchupPolicy, RoutinePatch,
+    SunriseTime, Task, TaskPatch, TaskTemplate,
 };
 use sunrise_id::EntityRef;
 use thiserror::Error;
@@ -356,6 +356,10 @@ pub struct RoutineForm {
     pub energy: Option<Energy>,
     /// Estimate in seconds, or `None` (a zero estimate is none).
     pub estimated_duration_s: Option<u64>,
+    /// How long after its plan each generated task is aimed at, or `None`.
+    pub target_offset: Option<CivilOffset>,
+    /// How long after its plan each generated task must be done, or `None`.
+    pub hard_due_offset: Option<CivilOffset>,
     /// The recurrence the cadence field reads.
     pub rrule: RRule,
     /// IANA zone.
@@ -375,6 +379,8 @@ pub fn routine_form(stored: &RoutineFields) -> RoutineForm {
         priority: stored.template.priority,
         energy: stored.template.energy.clone(),
         estimated_duration_s: stored.template.estimated_duration_s,
+        target_offset: stored.template.target_offset.clone(),
+        hard_due_offset: stored.template.hard_due_offset.clone(),
         rrule: stored.rrule.clone(),
         timezone: stored.timezone.clone(),
         catchup_policy: stored.catchup_policy.clone(),
@@ -409,6 +415,16 @@ pub fn routine_form_onto(
             form.estimated_duration_s,
             &opened.estimated_duration_s,
             stored.estimated_duration_s,
+        ),
+        target_offset: pick(
+            form.target_offset,
+            &opened.target_offset,
+            stored.target_offset,
+        ),
+        hard_due_offset: pick(
+            form.hard_due_offset,
+            &opened.hard_due_offset,
+            stored.hard_due_offset,
         ),
         rrule: pick(form.rrule, &opened.rrule, stored.rrule),
         timezone: pick(form.timezone, &opened.timezone, stored.timezone),
@@ -448,6 +464,8 @@ pub fn routine_patch(
         priority: form.priority,
         energy: form.energy.clone(),
         estimated_duration_s: form.estimated_duration_s.filter(|s| *s > 0),
+        target_offset: form.target_offset.clone(),
+        hard_due_offset: form.hard_due_offset.clone(),
         ..stored.template.clone()
     };
     Ok(RoutinePatch {

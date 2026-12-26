@@ -240,6 +240,8 @@ fn template() -> impl Strategy<Value = TaskTemplate> {
                     priority,
                     estimated_duration_s,
                     body,
+                    target_offset: None,
+                    hard_due_offset: None,
                     unknown: Unknowns::new(),
                 }
             },
@@ -263,6 +265,7 @@ fn rrule() -> impl Strategy<Value = RRule> {
             count,
             until,
             wkst: Some(Weekday::Su),
+            unit: None,
             unknown: Unknowns::new(),
         })
 }
@@ -308,12 +311,15 @@ fn shift_policy() -> impl Strategy<Value = sunrise_domain::ShiftPolicy> {
     raw(&["pause", "shift_tz", "skip", "unchanged"]).prop_map(sunrise_domain::ShiftPolicy::from_raw)
 }
 
-fn edit_scope() -> impl Strategy<Value = EditScope> {
+fn routine_scope() -> impl Strategy<Value = RoutineScope> {
     prop_oneof![
-        Just(EditScope::All),
-        any::<String>().prop_map(|key| EditScope::This { key }),
-        any::<String>().prop_map(|key| EditScope::ThisAndFuture { key }),
+        Just(RoutineScope::All),
+        occurrence_key().prop_map(|key| RoutineScope::This { key }),
     ]
+}
+
+fn occurrence_key() -> impl Strategy<Value = OccurrenceKey> {
+    any::<String>().prop_map(OccurrenceKey::from)
 }
 
 fn triage_action() -> impl Strategy<Value = TriageAction> {
@@ -631,7 +637,7 @@ fn command_arms() -> Vec<BoxedStrategy<Command>> {
             .boxed(),
         id().prop_map(Command::DeleteContext).boxed(),
         routine_draft().prop_map(Command::CreateRoutine).boxed(),
-        (id(), edit_scope(), routine_patch())
+        (id(), routine_scope(), routine_patch())
             .prop_map(|(id, scope, patch)| Command::UpdateRoutine { id, scope, patch })
             .boxed(),
         id().prop_map(Command::DeleteRoutine).boxed(),
@@ -665,6 +671,15 @@ fn command_arms() -> Vec<BoxedStrategy<Command>> {
             .prop_map(|(id, at)| Command::EndShift { id, at })
             .boxed(),
         id().prop_map(Command::DeleteShift).boxed(),
+        (id(), occurrence_key())
+            .prop_map(|(id, occurrence_key)| Command::SkipRoutineOccurrence { id, occurrence_key })
+            .boxed(),
+        (id(), occurrence_key())
+            .prop_map(|(id, occurrence_key)| Command::UnskipRoutineOccurrence {
+                id,
+                occurrence_key,
+            })
+            .boxed(),
         (id(), id(), any::<bool>())
             .prop_map(|(id, blocker, waits)| Command::SetBlocker { id, blocker, waits })
             .boxed(),
@@ -712,7 +727,9 @@ fn cmd_index(cmd: &Cmd) -> usize {
         Cmd::UpdateShift { .. } => 32,
         Cmd::EndShift { .. } => 33,
         Cmd::DeleteShift(_) => 34,
-        Cmd::SetBlocker { .. } => 35,
+        Cmd::SkipOccurrence { .. } => 35,
+        Cmd::UnskipOccurrence { .. } => 36,
+        Cmd::SetBlocker { .. } => 37,
     }
 }
 
@@ -721,7 +738,7 @@ fn cmd_index(cmd: &Cmd) -> usize {
 #[test]
 fn every_persisted_command_has_a_strategy_that_draws_it() {
     let arms = command_arms();
-    assert_eq!(arms.len(), 36, "one arm per variant `cmd_index` names");
+    assert_eq!(arms.len(), 38, "one arm per variant `cmd_index` names");
     let mut runner = TestRunner::deterministic();
     for (index, arm) in arms.iter().enumerate() {
         let command = arm.new_tree(&mut runner).expect("draws").current();

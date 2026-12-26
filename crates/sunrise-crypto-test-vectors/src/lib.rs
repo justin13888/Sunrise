@@ -356,7 +356,10 @@ pub const ENVELOPE_INNER: &[u8] = b"inner-op-canonical-cbor";
 /// The 35 → 36 re-freeze (#1416, the saved view of Unplanned) moved the same
 /// three regions and nothing else.
 ///
-/// The 36 → 37 re-freeze (#1473, `Task.never_stale`) moved the same three
+/// The 36 → 37 re-freeze (#1465, routine deadlines and after-completion rules)
+/// moved the same three regions and nothing else.
+///
+/// The 37 → 38 re-freeze (#1473, `Task.never_stale`) moved the same three
 /// regions and nothing else.
 ///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 7,
@@ -376,10 +379,10 @@ pub mod signed_only_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040705821b0000018bcfe56800000600",
         "070108000958180000000000000000000000000000000000000000000000",
-        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b584070",
-        "8caee180d4d95b9f5b459988ef85c4abaa4743eae724f0f88bd6864ea3fa",
-        "611ebd1e771320499a75ef1f7b96b353d8a8ac3ef7499dcbd785e6157fc4",
-        "01bb030c18250d4840fdbd8e3ee88843",
+        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b584054",
+        "2c57a811acb83f6dfbd5df569aac804d7ed1802cb9f96ca498248d64d3ce",
+        "70c70dd0a14ed79489d90ed647bf4eafd81dc32ce60670a924787ee335d3",
+        "89080b0c18260d4806c30aa89ca1083d",
     ));
 }
 
@@ -496,7 +499,10 @@ pub mod signed_only_envelope {
 /// The 35 → 36 re-freeze (#1416, the saved view of Unplanned) moved the same
 /// four regions; the ciphertext at `[94..117]` is again untouched.
 ///
-/// The 36 → 37 re-freeze (#1473, `Task.never_stale`) moved the same four
+/// The 36 → 37 re-freeze (#1465, routine deadlines and after-completion rules)
+/// moved the same four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 37 → 38 re-freeze (#1473, `Task.never_stale`) moved the same four
 /// regions; the ciphertext at `[94..117]` is again untouched.
 ///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 9,
@@ -518,11 +524,11 @@ pub mod sealed_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040905821b0000018bcfe56801000601",
         "070108030958185555555555555555555555555555555555555555555555",
-        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb8f20161",
-        "b5864a9d965946babc8d1a0a810b58409cd5559159d7090b494677ba24e0",
-        "a8d041850facf6445cce89abc0b51dc656a6fca1e56c76f6ebf350f4cfcb",
-        "3d91e38bda97d2b2b7c984b348badbd9eb38fa0e0c18250d4840fdbd8e3e",
-        "e88843",
+        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb84ef96e",
+        "c4e442291309a764b0d1f6518a0b584088e4b8f6dd4b75e15057421e2b40",
+        "5567baef18dec964273c6cba01760b3846a94ff6ced53c55d56e3f271536",
+        "60c9c6134ccfa3fd4b8660dd858e95b2d79495020c18260d4806c30aa89c",
+        "a1083d",
     ));
 }
 

@@ -118,17 +118,25 @@ pub enum CoreCommand {
         /// The edit.
         edit: RoutineEdit,
     },
-    /// Tombstone a routine. Generation stops; existing tasks remain.
+    /// Tombstone a routine. Generation stops, and the occurrences ahead that
+    /// nobody has worked on go with it.
     DeleteRoutine {
         /// Target.
         id: EntityRef,
     },
-    /// Skip one occurrence by its key (`YYYY-MM-DDTHH:MM` in the routine's
-    /// zone).
+    /// Skip one occurrence. A key that is none of the routine's is refused.
     SkipRoutineOccurrence {
         /// Target.
         id: EntityRef,
-        /// Occurrence key.
+        /// The occurrence, by a key the core supplied (`RoutineItem::next`).
+        occurrence_key: String,
+    },
+    /// Give back an occurrence the user skipped.
+    UnskipRoutineOccurrence {
+        /// Target.
+        id: EntityRef,
+        /// The occurrence, by a key the core supplied
+        /// (`RoutineItem::skipped`).
         occurrence_key: String,
     },
     /// Create a time block. Given no title and exactly one task, the core
@@ -526,8 +534,15 @@ impl CoreCommand {
                 patch: edit.into(),
             },
             Self::DeleteRoutine { id } => Command::DeleteRoutine(id),
-            Self::SkipRoutineOccurrence { id, occurrence_key } => {
-                Command::SkipRoutineOccurrence { id, occurrence_key }
+            Self::SkipRoutineOccurrence { id, occurrence_key } => Command::SkipRoutineOccurrence {
+                id,
+                occurrence_key: occurrence_key.into(),
+            },
+            Self::UnskipRoutineOccurrence { id, occurrence_key } => {
+                Command::UnskipRoutineOccurrence {
+                    id,
+                    occurrence_key: occurrence_key.into(),
+                }
             }
             Self::CreateBlock { draft } => Command::CreateBlock(draft.into()),
             Self::UpdateBlock { id, edit } => Command::UpdateBlock {

@@ -10,7 +10,7 @@ use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, Timestamp};
 use std::collections::HashMap;
 
-/// The most changes of offset one `VTIMEZONE` may list one by one. A full
+/// The most changes of offset one `VTIMEZONE` may list, a rule counting as 20. A full
 /// history of the busiest IANA zone is under 300; a definition past this is
 /// not a zone, and is read as one the file did not define.
 const MAX_LISTED_ONSETS: usize = 1_000;
@@ -88,7 +88,7 @@ impl Zones {
     /// different zones, the reading says so.
     pub(super) fn resolve(&mut self, tzid: &str, at: DateTime) -> Reading {
         let defined = self.defined.get(tzid);
-        let named = known_name(tzid).or_else(|| defined?.location.as_deref().and_then(known_name));
+        let named = known_name(tzid).or_else(|| defined?.location.clone());
         if let Some(name) = named {
             let contradicted = defined.is_some_and(|definition| {
                 definition.reads_apart(&name, at)
@@ -135,7 +135,8 @@ fn known_name(tzid: &str) -> Option<String> {
     if let Some(iana) = windows::iana_name(tzid) {
         return Some(iana.to_string());
     }
-    let mut rest = tzid.strip_prefix('/')?;
+    // Every `/` is another name to look up, and no real id is this long.
+    let mut rest = tzid.strip_prefix('/').filter(|id| id.len() < 256)?;
     while let Some((_, tail)) = rest.split_once('/') {
         // `Area/Place` at the shortest: a bare `Berlin` is no zone, and a
         // bare `EST` at the end of an id is as likely a file name.
@@ -332,7 +333,7 @@ enum YearDay {
 impl YearDay {
     fn in_year(&self, year: i16) -> Option<Date> {
         match self {
-            Self::Fixed { month, day } => Date::new(year, *month, *day).ok(),
+            Self::Fixed { month, day } => month_day(year, *month, *day),
             Self::Nth {
                 month,
                 nth,
@@ -347,10 +348,16 @@ impl YearDay {
                 weekday,
             } => days
                 .iter()
-                .filter_map(|day| Date::new(year, *month, *day).ok())
+                .filter_map(|day| month_day(year, *month, *day))
                 .find(|date| date.weekday() == *weekday),
         }
     }
+}
+
+/// A `BYMONTHDAY`: `-1` is the last day of the month.
+fn month_day(year: i16, month: i8, day: i8) -> Option<Date> {
+    let length = Date::new(year, month, 1).ok()?.days_in_month();
+    Date::new(year, month, if day < 0 { length + 1 + day } else { day }).ok()
 }
 
 /// The year an `UNTIL` falls in.
@@ -380,7 +387,7 @@ impl OpenZone {
         let Some(open) = self.open.as_mut() else {
             match name {
                 "TZID" => self.id = Some(unescape(value)),
-                "X-LIC-LOCATION" => self.location = Some(unescape(value)),
+                "X-LIC-LOCATION" => self.location = known_name(&unescape(value)),
                 "BEGIN" => self.open = Some(OpenObservance::default()),
                 _ => {}
             }
@@ -390,6 +397,7 @@ impl OpenZone {
             match self.open.take().and_then(OpenObservance::close) {
                 Some(observance) => {
                     self.listed += 1 + observance.listed.len();
+                    self.listed += 20 * observance.yearly.iter().len();
                     self.observances.push(observance);
                 }
                 None => self.unreadable = true,
@@ -488,11 +496,14 @@ fn yearly(rule: &str, start: DateTime) -> Option<Yearly> {
             "INTERVAL" if value == "1" => {}
             "WKST" => {}
             "UNTIL" => until = Some(parse_bare_time(value)?),
-            "BYMONTH" => month = Some(value.parse::<i8>().ok()?),
+            "BYMONTH" => month = Some(value.parse().ok().filter(|m| (1..=12).contains(m))?),
             "BYDAY" => by_day = Some(weekday_value(value)?),
             "BYMONTHDAY" => {
-                for day in value.split(',') {
-                    month_days.push(day.parse::<i8>().ok().filter(|d| *d > 0)?);
+                for d in value.split(',') {
+                    let d = d.parse().ok().filter(|d| matches!(d, -31..=-1 | 1..=31))?;
+                    if !month_days.contains(&d) {
+                        month_days.push(d);
+                    }
                 }
             }
             _ => return None,
@@ -520,6 +531,8 @@ fn yearly(rule: &str, start: DateTime) -> Option<Yearly> {
         },
         _ => return None,
     };
+    // The calendar repeats every 28 years, so 30 February never comes.
+    (2000..2028).find_map(|year| day.in_year(year))?;
     Some(Yearly { day, until })
 }
 
@@ -542,7 +555,8 @@ fn weekday_value(value: &str) -> Option<(Option<i8>, Weekday)> {
         nth => Some(
             nth.parse::<i8>()
                 .ok()
-                .filter(|n| (1..=5).contains(&n.abs()))?,
+                // Not by `n.abs()`: `-128` is an `i8` and `128` is not.
+                .filter(|n| matches!(n, -5..=-1 | 1..=5))?,
         ),
     };
     Some((nth, weekday))

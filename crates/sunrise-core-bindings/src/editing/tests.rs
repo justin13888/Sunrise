@@ -135,6 +135,8 @@ fn routine() -> RoutineItem {
             priority: None,
             estimated_duration_s: None,
             body: None,
+            target_offset: None,
+            hard_due_offset: Some(sunrise_domain::CivilOffset::new(1, None)),
             unknown: Unknowns::new(),
         },
         rrule: RRule::parse("FREQ=DAILY").unwrap(),
@@ -142,16 +144,10 @@ fn routine() -> RoutineItem {
         starts_at: Timestamp::UNIX_EPOCH.into(),
         ends_at: None,
         scheduling_constraints: Vec::new(),
-        skip_dates: Vec::new(),
         skipped_keys: Vec::new(),
         catchup_policy: RoutineCatchupPolicy::Skip,
-        streak_counter: 0,
-        last_completed_at: None,
         grace_window_s: None,
         forgiveness_enabled: true,
-        streak_started_at: None,
-        forgivenesses_in_window: 0,
-        split_from: None,
         shift_policy: sunrise_domain::ShiftPolicy::Pause,
         streak_keys: Vec::new(),
         paused: false,
@@ -180,6 +176,11 @@ fn a_routine_form_sends_only_what_changed() {
         1,
         "the contexts the form hides survive"
     );
+    assert_eq!(
+        template.hard_due_offset.map(|o| (o.days, o.minute_of_day)),
+        Some((1, None)),
+        "and so do the deadlines"
+    );
 }
 
 /// A routine another device changed while the editor was open: the save
@@ -192,6 +193,7 @@ fn a_routine_saved_after_a_change_elsewhere_keeps_that_change() {
     let mut stored = opened.clone();
     stored.template.priority = Some(2);
     stored.template.contexts.clear();
+    stored.template.target_offset = stored.template.hard_due_offset.take();
     stored.timezone = "Europe/Paris".into();
 
     let edit = routine_editor_edit_onto(opened, form, stored).unwrap();
@@ -199,5 +201,6 @@ fn a_routine_saved_after_a_change_elsewhere_keeps_that_change() {
     assert_eq!(template.title, "Water the ferns");
     assert_eq!(template.priority, Some(2));
     assert!(template.contexts.is_empty());
+    assert!(template.hard_due_offset.is_none() && template.target_offset.is_some());
     assert!(edit.timezone.is_none() && edit.rrule.is_none() && edit.catchup_policy.is_none());
 }

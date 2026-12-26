@@ -56,6 +56,8 @@ fn every_create() -> Vec<(Command, EntityRef)> {
                     priority: None,
                     estimated_duration_s: None,
                     body: None,
+                    target_offset: None,
+                    hard_due_offset: None,
                     unknown: sunrise_domain::Unknowns::new(),
                 },
                 rrule: RRule::parse("FREQ=DAILY").expect("valid rrule"),

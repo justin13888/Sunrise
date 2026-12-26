@@ -43,13 +43,17 @@ use sunrise_core::{
     BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Facet, Query,
     QueryResult, Submitted,
 };
-use sunrise_domain::{RoutineRow, Task, TaskPatch};
+use sunrise_domain::{Routine, Task, TaskPatch};
 use sunrise_id::EntityRef;
 
+mod occurrence;
 pub mod persist;
 mod reconcile;
 
-use self::reconcile::{entry_of, facets, hold_created, pairs, replay, Part, Renewed, Replayed};
+use self::occurrence::{also_restoring, occurrence_of, skips_nothing, task_of};
+use self::reconcile::{
+    entry_of, facets, hold_created, is_skip, pairs, replay, Part, Renewed, Replayed,
+};
 
 use crate::undo::{
     invert, invert_create, is_create, EntityLookup, Held, NotUndoable, UndoEntry, MAX_DEPTH,
@@ -180,7 +184,7 @@ pub struct VaultRows {
     shifts: BTreeMap<EntityRef, sunrise_domain::Shift>,
     streams: Vec<StreamRow>,
     contexts: Vec<ContextRow>,
-    routines: Vec<RoutineRow>,
+    routines: BTreeMap<EntityRef, Routine>,
 }
 
 impl EntityLookup for VaultRows {
@@ -193,8 +197,8 @@ impl EntityLookup for VaultRows {
     fn context(&self, id: EntityRef) -> Option<&ContextRow> {
         self.contexts.iter().find(|c| c.id == id)
     }
-    fn routine(&self, id: EntityRef) -> Option<&RoutineRow> {
-        self.routines.iter().find(|r| r.id == id)
+    fn routine(&self, id: EntityRef) -> Option<&Routine> {
+        self.routines.get(&id)
     }
     fn saved_view(&self, id: EntityRef) -> Option<&sunrise_domain::SavedView> {
         self.saved_views.get(&id)
@@ -216,7 +220,7 @@ struct Wanted {
     shifts: Vec<EntityRef>,
     streams: bool,
     contexts: bool,
-    routines: bool,
+    routines: Vec<EntityRef>,
 }
 
 /// What [`invert`] will look up for `cmds`, decided without reading anything.
@@ -245,7 +249,9 @@ fn wanted(cmds: &[Command]) -> Wanted {
             }
             Command::UpdateStream { .. } => wanted.streams = true,
             Command::UpdateContext { .. } => wanted.contexts = true,
-            Command::UpdateRoutine { .. } => wanted.routines = true,
+            Command::UpdateRoutine { id, .. }
+            | Command::SkipRoutineOccurrence { id, .. }
+            | Command::UnskipRoutineOccurrence { id, .. } => wanted.routines.push(*id),
             // Everything else needs no rows read: a delete and a restore
             // invert into each other by id alone, and the rest has no
             // inverse and reaches `invert` as a refusal.
@@ -291,6 +297,11 @@ pub async fn snapshot_for(core: &Core, cmds: &[Command]) -> Result<VaultRows, Co
             }
         }
     }
+    for id in wanted.routines {
+        if let QueryResult::Routine(r) = core.query(Query::EntityById(id)).await? {
+            rows.routines.insert(id, r.routine);
+        }
+    }
     if wanted.streams {
         if let QueryResult::Streams(s) = core.query(Query::StreamList).await? {
             rows.streams = s;
@@ -299,15 +310,6 @@ pub async fn snapshot_for(core: &Core, cmds: &[Command]) -> Result<VaultRows, Co
     if wanted.contexts {
         if let QueryResult::Contexts(c) = core.query(Query::Contexts).await? {
             rows.contexts = c;
-        }
-    }
-    if wanted.routines {
-        if let QueryResult::Routines(r) = core.query(Query::Routines).await? {
-            // `RoutineRow` is what `EntityLookup` speaks, and the projection
-            // that makes one is the domain's — not a shape invented here. The
-            // instant is the core's injected clock, never an ambient one.
-            let now = sunrise_domain::epoch_ms::from_u64(core.now_ms());
-            rows.routines = sunrise_domain::routine_rows(&r, now, &core.reader_zone());
         }
     }
     Ok(rows)
@@ -329,6 +331,11 @@ pub async fn record(
     let rows = snapshot_for(core, &cmds)
         .await
         .map_err(|_| NotUndoable::Unsupported)?;
+    for cmd in &cmds {
+        if skips_nothing(core, cmd).await {
+            return Err(NotUndoable::Unsupported);
+        }
+    }
     let backward = invert(&rows, &cmds)?;
     Ok(UndoEntry {
         label,
@@ -413,13 +420,23 @@ impl UndoHistory {
         } else {
             // Read before write. The order is the whole correctness argument.
             let recorded = record(core, label, vec![cmd.clone()]).await;
-            let written = facets(&cmd);
+            let mut written = facets(&cmd);
+            let mut found = None;
+            if is_skip(&cmd) {
+                if let Some((_, _, task)) = occurrence_of(core, &cmd).await {
+                    written = vec![(task, Facet::Deletion), (task, Facet::Ending)];
+                    found = task_of(core, task).await;
+                }
+            }
             let done = core.submit_marked(cmd, &written).await?;
             if recorded.is_ok() && done.result.logged_nothing() {
                 return Ok((done.result, None));
             }
             let entry = match recorded {
-                Ok(entry) => entry_of_changes(core, entry, &done).await,
+                Ok(entry) => match (entry_of_changes(core, entry, &done).await, found) {
+                    (Ok(entry), Some(found)) => also_restoring(core, entry, &found).await,
+                    (entry, _) => entry,
+                },
                 Err(refusal) => Err(refusal),
             };
             (done.result, entry)

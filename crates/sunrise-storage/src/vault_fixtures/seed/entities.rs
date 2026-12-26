@@ -235,7 +235,7 @@ pub(super) const ROWS: &[SeedRow] = &[
             // 0046's drop reason and triage Keep.
             ("cancel_reason", T(b"no longer needed")),
             ("late_acknowledged_at_ms", I(1_700_000_660_000)),
-            // 0064's staleness exemption.
+            // 0065's staleness exemption.
             ("never_stale", I(1)),
             ("deferred_count", I(5)),
             ("routine_id", B(&ROUTINE)),

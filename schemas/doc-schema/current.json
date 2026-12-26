@@ -851,7 +851,9 @@
         },
         {
             "features": [
+                "routine.after_completion",
                 "routine.civil_times",
+                "routine.deadlines",
                 "routine.series",
                 "routine.shift_policy"
             ],
@@ -921,12 +923,6 @@
                             "type": "bool"
                         },
                         {
-                            "conflict": "merge",
-                            "crdt": "derived",
-                            "name": "forgivenesses_in_window",
-                            "type": "u32"
-                        },
-                        {
                             "conflict": "quiet",
                             "crdt": "register",
                             "name": "grace_window_s",
@@ -937,12 +933,6 @@
                             "crdt": "register",
                             "name": "id",
                             "type": "EntityRef"
-                        },
-                        {
-                            "conflict": "merge",
-                            "crdt": "derived",
-                            "name": "last_completed_at",
-                            "type": "Option<CompatTime>"
                         },
                         {
                             "conflict": "quiet",
@@ -975,22 +965,10 @@
                             "type": "ShiftPolicy"
                         },
                         {
-                            "conflict": "tracked",
-                            "crdt": "register",
-                            "name": "skip_dates",
-                            "type": "Vec<Timestamp>"
-                        },
-                        {
                             "conflict": "merge",
                             "crdt": "or_set",
                             "name": "skipped_keys",
-                            "type": "Vec<String>"
-                        },
-                        {
-                            "conflict": "quiet",
-                            "crdt": "register",
-                            "name": "split_from",
-                            "type": "Option<EntityRef>"
+                            "type": "Vec<OccurrenceKey>"
                         },
                         {
                             "conflict": "tracked",
@@ -1000,21 +978,9 @@
                         },
                         {
                             "conflict": "merge",
-                            "crdt": "derived",
-                            "name": "streak_counter",
-                            "type": "i64"
-                        },
-                        {
-                            "conflict": "merge",
                             "crdt": "or_set",
                             "name": "streak_keys",
-                            "type": "Vec<String>"
-                        },
-                        {
-                            "conflict": "merge",
-                            "crdt": "derived",
-                            "name": "streak_started_at",
-                            "type": "Option<Timestamp>"
+                            "type": "Vec<OccurrenceKey>"
                         },
                         {
                             "conflict": "merge",
@@ -1067,6 +1033,12 @@
                         {
                             "conflict": "tracked",
                             "crdt": "register",
+                            "name": "hard_due_offset",
+                            "type": "Option<CivilOffset>"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
                             "name": "priority",
                             "type": "Option<u8>"
                         },
@@ -1075,6 +1047,12 @@
                             "crdt": "register",
                             "name": "stream_id",
                             "type": "Option<EntityRef>"
+                        },
+                        {
+                            "conflict": "tracked",
+                            "crdt": "register",
+                            "name": "target_offset",
+                            "type": "Option<CivilOffset>"
                         },
                         {
                             "conflict": "tracked",
@@ -1623,6 +1601,11 @@
             "variants": ["import:ics", "sunrise"]
         },
         {
+            "fallback": null,
+            "name": "CompletionUnit",
+            "variants": ["day", "month", "week"]
+        },
+        {
             "fallback": "soft",
             "name": "ConstraintSeverity",
             "variants": ["hard", "soft"]
@@ -1640,7 +1623,13 @@
         {
             "fallback": null,
             "name": "Frequency",
-            "variants": ["DAILY", "MONTHLY", "WEEKLY", "YEARLY"]
+            "variants": [
+                "AFTER_COMPLETION",
+                "DAILY",
+                "MONTHLY",
+                "WEEKLY",
+                "YEARLY"
+            ]
         },
         {
             "fallback": "other",
@@ -1841,22 +1830,30 @@
         },
         {
             "field_op_kinds": [],
+            "fields": ["rrule.unit"],
+            "id": "routine.after_completion",
+            "op_kinds": [],
+            "retyped": [],
+            "scope": {
+                "entity": "routine"
+            },
+            "since": 37
+        },
+        {
+            "field_op_kinds": [],
             "fields": [],
             "id": "routine.civil_times",
             "op_kinds": [],
             "retyped": [
                 "RoutineCreate.ends_at",
-                "RoutineCreate.last_completed_at",
                 "RoutineCreate.paused_until",
                 "RoutineCreate.rrule.until",
                 "RoutineCreate.starts_at",
                 "RoutineDelete.ends_at",
-                "RoutineDelete.last_completed_at",
                 "RoutineDelete.paused_until",
                 "RoutineDelete.rrule.until",
                 "RoutineDelete.starts_at",
                 "RoutineUpdate.ends_at",
-                "RoutineUpdate.last_completed_at",
                 "RoutineUpdate.paused_until",
                 "RoutineUpdate.rrule.until",
                 "RoutineUpdate.starts_at"
@@ -1865,6 +1862,17 @@
                 "entity": "routine"
             },
             "since": 15
+        },
+        {
+            "field_op_kinds": [],
+            "fields": ["template.hard_due_offset", "template.target_offset"],
+            "id": "routine.deadlines",
+            "op_kinds": [],
+            "retyped": [],
+            "scope": {
+                "entity": "routine"
+            },
+            "since": 37
         },
         {
             "field_op_kinds": [],
@@ -2087,6 +2095,21 @@
             ],
             "keeps_unknowns": true,
             "name": "Chunk",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "days",
+                    "type": "u32"
+                },
+                {
+                    "name": "time",
+                    "type": "Option<Time>"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "CivilOffset",
             "shape": "record"
         },
         {
@@ -2381,6 +2404,11 @@
             "shape": "tuple"
         },
         {
+            "name": "OccurrenceKey",
+            "shape": "alias",
+            "type": "String"
+        },
+        {
             "items": ["[u8;16]", "[u8;16]", "u64"],
             "name": "OpRefWire",
             "shape": "tuple"
@@ -2460,6 +2488,10 @@
                 {
                     "name": "interval",
                     "type": "u32"
+                },
+                {
+                    "name": "unit",
+                    "type": "Option<CompletionUnit>"
                 },
                 {
                     "name": "until",

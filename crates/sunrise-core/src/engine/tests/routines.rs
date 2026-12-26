@@ -94,6 +94,8 @@ fn two_engines_produce_identical_task_ids() {
                 priority: None,
                 estimated_duration_s: None,
                 body: None,
+                target_offset: None,
+                hard_due_offset: None,
                 unknown: Unknowns::new(),
             },
             rrule: RRule::parse("FREQ=DAILY").unwrap(),
@@ -101,16 +103,10 @@ fn two_engines_produce_identical_task_ids() {
             starts_at: ms_to_ts(NOW + 3_600_000).into(),
             ends_at: None,
             scheduling_constraints: Vec::new(),
-            skip_dates: Vec::new(),
             skipped_keys: Vec::new(),
             catchup_policy: RoutineCatchupPolicy::Skip,
-            streak_counter: 0,
-            last_completed_at: None,
             grace_window_s: None,
             forgiveness_enabled: true,
-            streak_started_at: None,
-            forgivenesses_in_window: 0,
-            split_from: None,
             shift_policy: sunrise_domain::ShiftPolicy::Pause,
             streak_keys: Vec::new(),
             paused: false,
@@ -296,7 +292,7 @@ fn update_routine_regenerates_future_but_keeps_started() {
     e.apply(
         &mut db,
         Command::UpdateRoutine {
-            scope: sunrise_domain::EditScope::All,
+            scope: sunrise_domain::RoutineScope::All,
             id: rid,
             patch,
         },
@@ -333,6 +329,8 @@ fn deterministic_routine_task_converges() {
                 priority: None,
                 estimated_duration_s: None,
                 body: None,
+                target_offset: None,
+                hard_due_offset: None,
                 unknown: Unknowns::new(),
             },
             rrule: RRule::parse("FREQ=DAILY").unwrap(),
@@ -340,16 +338,10 @@ fn deterministic_routine_task_converges() {
             starts_at: ms_to_ts(NOW + 3_600_000).into(),
             ends_at: None,
             scheduling_constraints: Vec::new(),
-            skip_dates: Vec::new(),
             skipped_keys: Vec::new(),
             catchup_policy: RoutineCatchupPolicy::Skip,
-            streak_counter: 0,
-            last_completed_at: None,
             grace_window_s: None,
             forgiveness_enabled: true,
-            streak_started_at: None,
-            forgivenesses_in_window: 0,
-            split_from: None,
             shift_policy: sunrise_domain::ShiftPolicy::Pause,
             streak_keys: Vec::new(),
             paused: false,
@@ -416,33 +408,42 @@ fn streak_survives_a_gap_inside_grace_and_resets_outside_it() {
     let e = engine_clocked(clock.clone());
     let mut db = db();
     let (rid, occ) = seed_routine(&e, &mut db);
-    assert_eq!(routine_of(&e, &db, rid).streak_counter, 0);
+    assert_eq!(routine_of(&e, &db, rid).streak.streak_counter, 0);
 
     // 1. On time.
     set_clock(&clock, (occ[0].1 + 3_600_000).cast_unsigned());
     e.apply(&mut db, Command::CompleteTask(occ[0].0)).unwrap();
-    assert_eq!(routine_of(&e, &db, rid).streak_counter, 1);
+    assert_eq!(routine_of(&e, &db, rid).streak.streak_counter, 1);
 
     // 2. 23h late — inside the 24h default grace window, streak survives.
     set_clock(&clock, (occ[1].1 + 23 * 3_600_000).cast_unsigned());
     e.apply(&mut db, Command::CompleteTask(occ[1].0)).unwrap();
     let r = routine_of(&e, &db, rid);
-    assert_eq!(r.streak_counter, 2, "a gap inside grace keeps the streak");
-    assert_eq!(r.forgivenesses_in_window, 0);
+    assert_eq!(
+        r.streak.streak_counter, 2,
+        "a gap inside grace keeps the streak"
+    );
+    assert_eq!(r.streak.forgivenesses_in_window, 0);
 
     // 3. 25h late — outside grace. Forgiveness absorbs the first miss.
     set_clock(&clock, (occ[2].1 + 25 * 3_600_000).cast_unsigned());
     e.apply(&mut db, Command::CompleteTask(occ[2].0)).unwrap();
     let r = routine_of(&e, &db, rid);
-    assert_eq!(r.streak_counter, 2, "forgiven, not advanced, not reset");
-    assert_eq!(r.forgivenesses_in_window, 1);
+    assert_eq!(
+        r.streak.streak_counter, 2,
+        "forgiven, not advanced, not reset"
+    );
+    assert_eq!(r.streak.forgivenesses_in_window, 1);
 
     // 4. A second miss in the same 30-day window resets.
     set_clock(&clock, (occ[3].1 + 25 * 3_600_000).cast_unsigned());
     e.apply(&mut db, Command::CompleteTask(occ[3].0)).unwrap();
     let r = routine_of(&e, &db, rid);
-    assert_eq!(r.streak_counter, 0, "a gap outside grace resets the streak");
-    assert_eq!(r.streak_started_at, None);
+    assert_eq!(
+        r.streak.streak_counter, 0,
+        "a gap outside grace resets the streak"
+    );
+    assert_eq!(r.streak.streak_started_at, None);
 }
 
 #[test]
@@ -455,7 +456,7 @@ fn re_completing_an_occurrence_never_moves_the_streak() {
     set_clock(&clock, (occ[0].1 + 3_600_000).cast_unsigned());
     e.apply(&mut db, Command::CompleteTask(occ[0].0)).unwrap();
     let after_first = routine_of(&e, &db, rid);
-    assert_eq!(after_first.streak_counter, 1);
+    assert_eq!(after_first.streak.streak_counter, 1);
     assert_eq!(after_first.streak_keys.len(), 1);
     let routine_ops_before = routine_op_count(&db);
 
@@ -479,11 +480,11 @@ fn re_completing_an_occurrence_never_moves_the_streak() {
     let after = super::routine::read_routine(db.conn(), rid.bytes())
         .unwrap()
         .unwrap();
-    assert_eq!(after.streak_counter, 1);
+    assert_eq!(after.derived_streak().streak_counter, 1);
     assert_eq!(after.streak_keys, after_first.streak_keys);
     // A read applies the occurrences that lapsed since, ten days of them:
     // the first is forgiven and the second ends the run (ADR-0065 §5).
-    assert_eq!(routine_of(&e, &db, rid).streak_counter, 0);
+    assert_eq!(routine_of(&e, &db, rid).streak.streak_counter, 0);
     assert_eq!(
         routine_op_count(&db),
         routine_ops_before,
@@ -537,8 +538,8 @@ fn the_streak_advance_converges_to_the_other_replica() {
 
     let ra = routine_of(&ea, &dba, rid);
     let rb = routine_of(&eb, &dbb, rid);
-    assert_eq!(ra.streak_counter, 1);
-    assert_eq!(rb.streak_counter, 1, "streak converged");
+    assert_eq!(ra.streak.streak_counter, 1);
+    assert_eq!(rb.streak.streak_counter, 1, "streak converged");
     assert_eq!(ra.streak_keys, rb.streak_keys);
-    assert_eq!(ra.streak_started_at, rb.streak_started_at);
+    assert_eq!(ra.streak.streak_started_at, rb.streak.streak_started_at);
 }

@@ -90,28 +90,7 @@ async fn seed(core: &Core) {
     }))
     .await
     .unwrap();
-    core.submit(Command::CreateRoutine(RoutineDraft {
-        template: TaskTemplate {
-            title: "Water plants".into(),
-            stream_id: Some(stream),
-            contexts: Vec::new(),
-            energy: None,
-            priority: None,
-            estimated_duration_s: None,
-            body: None,
-            unknown: Unknowns::new(),
-        },
-        rrule: sunrise_domain::RRule::parse("FREQ=WEEKLY").unwrap(),
-        timezone: "UTC".into(),
-        starts_at: jiff::Timestamp::from_millisecond(1_767_225_600_000)
-            .unwrap()
-            .into(),
-        ends_at: None,
-        scheduling_constraints: Vec::new(),
-        catchup_policy: RoutineCatchupPolicy::Skip,
-    }))
-    .await
-    .unwrap();
+    seed_routine(core, stream).await;
     core.attach_file(task, "../quote.txt".into(), "text/plain".into(), b"42 EUR")
         .await
         .unwrap();
@@ -148,6 +127,34 @@ async fn seed(core: &Core) {
     .unwrap();
     seed_place(core).await;
     seed_shift(core).await;
+}
+
+/// One routine, so `entities/routine.jsonl` has a row.
+async fn seed_routine(core: &Core, stream: sunrise_id::EntityRef) {
+    core.submit(Command::CreateRoutine(RoutineDraft {
+        template: TaskTemplate {
+            title: "Water plants".into(),
+            stream_id: Some(stream),
+            contexts: Vec::new(),
+            energy: None,
+            priority: None,
+            estimated_duration_s: None,
+            body: None,
+            target_offset: None,
+            hard_due_offset: None,
+            unknown: Unknowns::new(),
+        },
+        rrule: sunrise_domain::RRule::parse("FREQ=WEEKLY").unwrap(),
+        timezone: "UTC".into(),
+        starts_at: jiff::Timestamp::from_millisecond(1_767_225_600_000)
+            .unwrap()
+            .into(),
+        ends_at: None,
+        scheduling_constraints: Vec::new(),
+        catchup_policy: RoutineCatchupPolicy::Skip,
+    }))
+    .await
+    .unwrap();
 }
 
 /// One context shift, so `entities/shift.jsonl` has a row.

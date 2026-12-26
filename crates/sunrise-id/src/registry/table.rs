@@ -156,7 +156,13 @@ macro_rules! for_each_entity {
                 tag: "routine",
                 merge: Lww,
                 owner: Meta,
-                features: ["routine.civil_times", "routine.series", "routine.shift_policy"],
+                features: [
+                    "routine.civil_times",
+                    "routine.series",
+                    "routine.shift_policy",
+                    "routine.deadlines",
+                    "routine.after_completion",
+                ],
                 ops: [
                     /// Create a routine (full state). Boxed to keep the enum small.
                     RoutineCreate(Box<Routine>) = "routine.create", Create, id;
@@ -178,23 +184,15 @@ macro_rules! for_each_entity {
                         starts_at: CompatTime => Register(Tracked);
                         ends_at: Option<CompatTime> => Register(Tracked);
                         scheduling_constraints: Vec<ScheduleConstraint> => Register(Tracked);
-                        skip_dates: Vec<Timestamp> => Register(Tracked);
-                        skipped_keys: Vec<String> => OrSet;
+                        skipped_keys: Vec<OccurrenceKey> => OrSet;
                         catchup_policy: RoutineCatchupPolicy => Register(Quiet);
-                        streak_counter: i64 => Derived;
-                        last_completed_at: Option<CompatTime> => Derived;
                         grace_window_s: Option<u64> => Register(Quiet);
                         forgiveness_enabled: bool => Register(Quiet);
-                        streak_started_at: Option<Timestamp> => Derived;
-                        forgivenesses_in_window: u32 => Derived;
-                        streak_keys: Vec<String> => OrSet;
+                        streak_keys: Vec<OccurrenceKey> => OrSet;
                         paused: bool => Register(Quiet);
                         paused_until: Option<CompatTime> => Register(Tracked);
                         archived: bool => Register(Quiet);
                         deleted: bool => Register(Tombstone);
-                        // #331: the series root a split routine continues,
-                        // written once, at the split.
-                        split_from: Option<EntityRef> => Register(Quiet);
                         // ADR-0073 §3: what the routine does while a shift
                         // is in force. Absent reads as `pause`.
                         shift_policy: ShiftPolicy => Register(Quiet);
@@ -208,6 +206,9 @@ macro_rules! for_each_entity {
                         priority: Option<u8> => Register(Tracked);
                         estimated_duration_s: Option<u64> => Register(Tracked);
                         body: Option<NoteBody> => Register(Tracked);
+                        // #1465: deadlines counted from the occurrence.
+                        target_offset: Option<CivilOffset> => Register(Tracked);
+                        hard_due_offset: Option<CivilOffset> => Register(Tracked);
                         ..unknown
                     }
                 ],

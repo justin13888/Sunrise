@@ -90,6 +90,17 @@ struct RoutinesView: View {
         // archiving is an update, which re-materializes: each writes tasks.
         Group {
             Button(L10n.Routines.skipNext) { Task { await model.skipNext(routine) } }
+                .disabled(routine.next == nil)
+            let skipped = model.givesBack(routine)
+            if !skipped.isEmpty {
+                Menu(L10n.Routines.unskip) {
+                    ForEach(skipped, id: \.key) { occurrence in
+                        Button(RoutineModel.moment(occurrence.at)) {
+                            Task { await model.unskip(occurrence, of: routine) }
+                        }
+                    }
+                }
+            }
             Button(routine.paused ? L10n.Routines.resume : L10n.Routines.pause) {
                 Task { await model.setPaused(routine, !routine.paused) }
             }

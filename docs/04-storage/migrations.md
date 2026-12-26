@@ -426,8 +426,11 @@ a later write of `Task.routine_id` into its column. `FOLD_V` 10 (#1147)
 projects a Block's `kind`, `rrule`, `exceptions`, `split_from`, `location`,
 `notes`, `source` and `external_id` into the columns migration 0049 adds.
 `FOLD_V` 11 (#1162) projects a Block's `occurrence_tasks` into `block_tasks`
-under the `occurrence_key` migration 0051 adds. `FOLD_V` 12 (#1473) projects a
-Task's `never_stale` into the column migration 0064 adds.
+under the `occurrence_key` migration 0051 adds. `FOLD_V` 12 (#1465) stops
+projecting a routine's `skip_dates`, `split_from` and stored streak, whose
+columns migration 0064 drops, and keeps what an older build wrote in them in
+`extra`. `FOLD_V` 13 (#1473) projects a Task's `never_stale` into the column
+migration 0065 adds.
 
 How it behaves on a large vault, decided for ADR-0065's fourth pull request:
 
@@ -497,9 +500,9 @@ vault is kept.
   somewhere, either in its column or in the entity's `extra`. That holds even
   after this build stops modelling the field. Values that arrive from other
   devices are never the migration's to discard.
-  - Example: removing `Routine.skip_dates` from the registry does not license
-    dropping the data it holds. Those values move into `extra`, or the column
-    stays.
+  - Example: removing `Routine.skip_dates` from the registry did not license
+    dropping the data it held. Migration 0064 drops the column only because the
+    rebuild after it (`FOLD_V` 12) folds those values into `extra`.
 - **Downgrades stay unsupported.** A newer `STORAGE_V` is refused by an older
   binary (`STORAGE_V_TOO_NEW`). Because of rule 2, the user still holds the
   pre-migration copy, and the relay still holds every op.

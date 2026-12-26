@@ -1,4 +1,4 @@
--- 0064: a task that is never stale (issue #1473, ADR-0047 §2).
+-- 0065: a task that is never stale (issue #1473, ADR-0047 §2).
 --
 -- Why
 -- ---

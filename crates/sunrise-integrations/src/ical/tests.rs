@@ -205,6 +205,21 @@ DTSTART;TZID=\"(UTC-05:00) Eastern Time, office\":20260702T090000\r\nEND:VEVENT\
     }
 }
 
+/// A definition that cannot be trusted says no more than a missing one: the
+/// same time, and the same notice.
+#[test]
+fn a_zone_defined_by_an_impossible_month_reads_as_an_undefined_one() {
+    let event = "BEGIN:VEVENT\r\nUID:ev1\r\nDTSTART;TZID=Here:20260702T090000\r\nEND:VEVENT\r\n";
+    let zone = "BEGIN:VTIMEZONE\r\nTZID:Here\r\nBEGIN:DAYLIGHT\r\nDTSTART:19810329T020000\r\n\
+TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;BYMONTH=13;BYDAY=-1SU\r\n\
+END:DAYLIGHT\r\nEND:VTIMEZONE\r\n";
+    let undefined = parse(&wrap(event)).unwrap();
+    assert_eq!(undefined.notices[0].code, NoticeCode::UnknownTimezone);
+    let refused = parse(&wrap(&format!("{zone}{event}"))).unwrap();
+    assert_eq!(refused.notices, undefined.notices);
+    assert_eq!(refused.events[0].dtstart, undefined.events[0].dtstart);
+}
+
 /// Rules no known zone follows still give the right moment. What is lost
 /// is the zone, and that is said.
 #[test]

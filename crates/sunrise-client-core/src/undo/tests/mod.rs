@@ -1,11 +1,13 @@
 //! The tests of [`super`]: the fixtures every file here shares, and one child
 //! per concern. [`edits`] holds the inverses read off rows before a write,
 //! [`patch_fields`] the task patch inverse field by field, [`triage`] what undoes
-//! a triage action, and [`creates`] the inverses read off the result after one.
+//! a triage action, [`routines`] a routine's edits and skips, and [`creates`]
+//! the inverses read off the result after one.
 
 mod creates;
 mod edits;
 mod patch_fields;
+mod routines;
 mod triage;
 
 use super::*;
@@ -20,7 +22,7 @@ struct Rows {
     tasks: Vec<Task>,
     streams: Vec<StreamRow>,
     contexts: Vec<ContextRow>,
-    routines: Vec<RoutineRow>,
+    routines: Vec<Routine>,
 }
 
 impl EntityLookup for Rows {
@@ -33,7 +35,7 @@ impl EntityLookup for Rows {
     fn context(&self, id: EntityRef) -> Option<&ContextRow> {
         self.contexts.iter().find(|c| c.id == id)
     }
-    fn routine(&self, id: EntityRef) -> Option<&RoutineRow> {
+    fn routine(&self, id: EntityRef) -> Option<&Routine> {
         self.routines.iter().find(|r| r.id == id)
     }
 }
