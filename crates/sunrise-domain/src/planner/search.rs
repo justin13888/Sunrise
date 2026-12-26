@@ -244,7 +244,7 @@ impl Search<'_, '_> {
     }
 
     /// The best few slots for item `i` in its day, nearest its old start
-    /// first, and unscheduling it.
+    /// first, and for a task unscheduling it.
     fn candidates(&self, i: usize) -> Vec<Cand> {
         let world = self.world;
         let item = &world.items[i];
@@ -362,7 +362,8 @@ impl Search<'_, '_> {
         };
         out.sort_by_key(|c| c.key);
         out.truncate(BRANCH);
-        if !blocks_on_day(world, i, world.window[d].date) {
+        // A block has no no-time lane: a commit cannot write it there.
+        if item.is_task && !blocks_on_day(world, i, world.window[d].date) {
             let un = unschedule(reason);
             let at = out.partition_point(|c| c.key < un.key);
             out.insert(at, un);

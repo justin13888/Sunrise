@@ -369,7 +369,7 @@ pub enum UnscheduleReason {
     WouldViolateHard,
 }
 
-/// An item moved to its day's no-time lane.
+/// A task moved to its day's no-time lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanUnscheduled {
     /// The task.

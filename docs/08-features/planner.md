@@ -439,9 +439,10 @@ The name match serves this annotation and nothing else.
 5. **Stop** when the space is exhausted or `search_budget` (a count of
    evaluated assignments, **4096**) is spent. Keep the best assignment found;
    set `truncated` if the budget ran out.
-6. **Unschedule** what does not fit: an item with no candidate in its day that
+6. **Unschedule** what does not fit: a task with no candidate in its day that
    avoids a new Hard or Blocking violation moves to the day's no-time lane
-   (`PlanUnscheduled`), rather than into another day.
+   (`PlanUnscheduled`), rather than into another day. A block has no such lane,
+   so one with no candidate stays where it is, and the overlap is reported.
 7. **Report** every violation in the window after the diff, marking the ones the
    diff introduced.
 

@@ -338,6 +338,30 @@ fn nothing_is_placed_past_sleep_and_a_full_evening_unschedules() {
 }
 
 #[test]
+/// A block has no no-time lane, so one with nowhere else to go stays where it
+/// is and overlaps: a diff that unscheduled it could not be committed.
+#[test]
+fn a_block_with_no_room_in_its_day_stays_where_it_is() {
+    let mut i = inputs(ts(D, 6, 0), vec![plan_day(D, 21, 23)]);
+    i.blocks.push(pblock(1, at(D, 6, 0), at(D, 7, 30), false));
+    i.blocks.push(pblock(2, at(D, 21, 0), at(D, 22, 0), false));
+    let intent = PlanIntent::MoveBlock {
+        occurrence: None,
+        block: bid(1),
+        to_start: at(D, 21, 0),
+    };
+    let diff = solve(&i, &intent).unwrap();
+    assert!(diff.unscheduled.is_empty(), "{diff:#?}");
+    assert_eq!(diff.moves.len(), 1, "{diff:#?}");
+    assert!(diff.committable);
+    assert!(
+        diff.violations
+            .iter()
+            .any(|v| v.introduced && v.with.is_some()),
+        "the overlap is reported: {diff:#?}"
+    );
+}
+
 fn a_sleep_past_midnight_is_part_of_the_day() {
     // Plannable 09:00 to 01:00 the next morning; the only free time is
     // 00:00–01:00, which still belongs to D.
