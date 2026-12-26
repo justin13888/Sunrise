@@ -804,12 +804,6 @@ impl Core {
         self.sync_shared.last_refusal()
     }
 
-    /// The driver's live state: what a `Subscribe` built from this core
-    /// records it named, read where a frame for one of those Streams lands.
-    pub(crate) fn sync_live(&self) -> &SyncShared {
-        &self.sync_shared
-    }
-
     /// Mark the core closed; subsequent submit/query calls fail with
     /// [`CoreError::Closed`]. Signals the sync driver (if running) to stop and
     /// joins it, then drops the vault lock when this `Core` drops.
@@ -904,12 +898,6 @@ impl Core {
         let handle = tokio::spawn(sync_driver::run(weak, shared, factory, rng));
         *guard = Some(handle);
         Ok(())
-    }
-
-    /// The cancellation flags and outcome broadcast behind
-    /// [`Core::fetch_attachment`].
-    pub(crate) fn blob_fetch_signals(&self) -> &crate::blob_fetch::BlobFetchSignals {
-        &self.blob_fetch
     }
 
     /// Whether [`Core::start_sync`] has run, and therefore whether anything in
@@ -1117,12 +1105,6 @@ impl Core {
     /// unrepeatable.
     pub(crate) fn rng(&self) -> &dyn crate::config::Rng {
         self.cfg.rng.as_ref()
-    }
-
-    /// The reported network and the open previews behind the attachment
-    /// cache ([`crate::blob_cache`]).
-    pub(crate) fn cache_signals(&self) -> &crate::blob_cache::CacheSignals {
-        &self.cache
     }
 
     /// One preference, resolved as [`Query::Preferences`] resolves it, or
