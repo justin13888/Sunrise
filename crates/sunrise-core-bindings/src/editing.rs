@@ -234,6 +234,29 @@ pub fn routine_editor_edit(
     form: RoutineEditorForm,
 ) -> Result<RoutineEdit, BindingError> {
     let stored = routine_fields(routine);
+    editor::routine_patch(&stored, &routine_form_in(form, &stored))
+        .map(routine_edit)
+        .map_err(editor_error)
+}
+
+/// [`routine_editor_edit`] for a form opened on `opened`, when the routine is
+/// now `stored`: only what the user changed is written, over the rest as it is
+/// now. See [`editor::routine_form_onto`].
+#[uniffi::export]
+pub fn routine_editor_edit_onto(
+    opened: RoutineItem,
+    form: RoutineEditorForm,
+    stored: RoutineItem,
+) -> Result<RoutineEdit, BindingError> {
+    let (opened, stored) = (routine_fields(opened), routine_fields(stored));
+    let form = editor::routine_form_onto(routine_form_in(form, &opened), &opened, &stored);
+    editor::routine_patch(&stored, &form)
+        .map(routine_edit)
+        .map_err(editor_error)
+}
+
+/// `form` as the core reads it, opened on `stored`.
+fn routine_form_in(form: RoutineEditorForm, stored: &editor::RoutineFields) -> editor::RoutineForm {
     let zone = sunrise_client_core::vocab::zone_or_utc(&stored.timezone);
     let ends_at = match (form.ends_at_time, form.ends_at) {
         (Some(t), _) => Some(SunriseTime::from(t)),
@@ -249,7 +272,7 @@ pub fn routine_editor_edit(
         }
         (None, other) => other.map(SunriseTime::from),
     };
-    let form = editor::RoutineForm {
+    editor::RoutineForm {
         title: form.title,
         // The legacy Inbox id means no stream (ADR-0046 §5).
         stream_id: sunrise_domain::home_stream(Some(form.stream_id)),
@@ -260,10 +283,7 @@ pub fn routine_editor_edit(
         timezone: form.timezone,
         catchup_policy: form.catchup_policy,
         ends_at,
-    };
-    editor::routine_patch(&stored, &form)
-        .map(routine_edit)
-        .map_err(editor_error)
+    }
 }
 
 /// Where a task scheduled at `scheduled_at` lands when deferred to `days`

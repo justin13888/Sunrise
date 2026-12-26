@@ -205,6 +205,26 @@ pub fn place_requirement_addable(
         .collect()
 }
 
+/// The task's list and plan changed under the editor. See
+/// [`PlaceRequirement::rebase`].
+#[uniffi::export]
+#[must_use]
+pub fn place_requirement_rebase(
+    state: PlaceRequirementState,
+    constraints: Vec<Constraint>,
+    plan: Option<RequirementPlan>,
+) -> PlaceRequirementState {
+    let state = PlaceRequirementState { plan, ..state };
+    edit(state, |r| {
+        r.rebase(
+            constraints
+                .into_iter()
+                .map(ScheduleConstraint::from)
+                .collect(),
+        );
+    })
+}
+
 /// Set the picker's severity.
 #[uniffi::export]
 #[must_use]

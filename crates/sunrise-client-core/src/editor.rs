@@ -382,6 +382,45 @@ pub fn routine_form(stored: &RoutineFields) -> RoutineForm {
     }
 }
 
+/// `form`, opened on `opened` and saved over `stored`: a field the form left
+/// as it opened takes the routine's value now. The patch writes the template
+/// whole, so without this a save would put back every field of it another
+/// device changed while the editor was open.
+#[must_use]
+pub fn routine_form_onto(
+    form: RoutineForm,
+    opened: &RoutineFields,
+    stored: &RoutineFields,
+) -> RoutineForm {
+    fn pick<T: PartialEq>(form: T, opened: &T, stored: T) -> T {
+        if form == *opened {
+            stored
+        } else {
+            form
+        }
+    }
+    let (opened, stored) = (routine_form(opened), routine_form(stored));
+    RoutineForm {
+        title: pick(form.title, &opened.title, stored.title),
+        stream_id: pick(form.stream_id, &opened.stream_id, stored.stream_id),
+        priority: pick(form.priority, &opened.priority, stored.priority),
+        energy: pick(form.energy, &opened.energy, stored.energy),
+        estimated_duration_s: pick(
+            form.estimated_duration_s,
+            &opened.estimated_duration_s,
+            stored.estimated_duration_s,
+        ),
+        rrule: pick(form.rrule, &opened.rrule, stored.rrule),
+        timezone: pick(form.timezone, &opened.timezone, stored.timezone),
+        catchup_policy: pick(
+            form.catchup_policy,
+            &opened.catchup_policy,
+            stored.catchup_policy,
+        ),
+        ends_at: pick(form.ends_at, &opened.ends_at, stored.ends_at),
+    }
+}
+
 /// The patch the routine editor's `form` makes to `stored`.
 ///
 /// The template is one field in the patch and replaces the whole template,

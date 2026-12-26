@@ -181,3 +181,23 @@ fn a_routine_form_sends_only_what_changed() {
         "the contexts the form hides survive"
     );
 }
+
+/// A routine another device changed while the editor was open: the save
+/// writes the user's change over the routine as it is now.
+#[test]
+fn a_routine_saved_after_a_change_elsewhere_keeps_that_change() {
+    let opened = routine();
+    let mut form = routine_editor_form(opened.clone());
+    form.title = "Water the ferns".into();
+    let mut stored = opened.clone();
+    stored.template.priority = Some(2);
+    stored.template.contexts.clear();
+    stored.timezone = "Europe/Paris".into();
+
+    let edit = routine_editor_edit_onto(opened, form, stored).unwrap();
+    let template = edit.template.expect("the title changed");
+    assert_eq!(template.title, "Water the ferns");
+    assert_eq!(template.priority, Some(2));
+    assert!(template.contexts.is_empty());
+    assert!(edit.timezone.is_none() && edit.rrule.is_none() && edit.catchup_policy.is_none());
+}

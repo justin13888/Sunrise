@@ -255,6 +255,62 @@ impl PlaceRequirement {
             .collect();
     }
 
+    /// The task's list is now `stored`, changed by another device or by an
+    /// undo. What the user changed here and has not written stays; every
+    /// other rule is taken as it now is, so writing the whole list neither
+    /// drops a rule added elsewhere nor brings back one removed there. A rule
+    /// both changed keeps this editor's version, except that places both
+    /// added to one requirement are all kept.
+    pub fn rebase(&mut self, stored: Vec<ScheduleConstraint>) {
+        let seed = std::mem::replace(&mut self.seed, stored);
+        if self.constraints == seed {
+            self.constraints.clone_from(&self.seed);
+            return;
+        }
+        let stored = &self.seed;
+        let mine = std::mem::take(&mut self.constraints);
+        // Untouched here and gone there: removed or replaced elsewhere.
+        let mut merged: Vec<_> = mine
+            .iter()
+            .filter(|c| !seed.contains(c) || stored.contains(c))
+            .cloned()
+            .collect();
+        for (i, theirs) in stored.iter().enumerate() {
+            if seed.contains(theirs) || merged.contains(theirs) {
+                continue;
+            }
+            let was = seed.get(i).filter(|c| !stored.contains(c));
+            let owned = is_place_only(theirs)
+                .then(|| merged.iter().position(is_place_only))
+                .flatten();
+            if let Some(at) = owned {
+                let owned = &mut merged[at];
+                let was = was.map_or(&[][..], |c| &c.at_place);
+                owned
+                    .at_place
+                    .retain(|p| !was.contains(p) || theirs.at_place.contains(p));
+                for place in &theirs.at_place {
+                    if !was.contains(place) && !owned.at_place.contains(place) {
+                        owned.at_place.push(*place);
+                    }
+                }
+                owned.at_place.truncate(MAX_PLACES_PER_CONSTRAINT);
+                if owned.at_place.is_empty() {
+                    merged.remove(at);
+                }
+                continue;
+            }
+            // The rule this one replaced was changed or removed here too.
+            if was.is_some_and(|c| !mine.contains(c)) {
+                continue;
+            }
+            if merged.len() < MAX_TASK_CONSTRAINTS {
+                merged.push(theirs.clone());
+            }
+        }
+        self.constraints = merged;
+    }
+
     /// Whether the list is not what the task held.
     #[must_use]
     pub fn is_changed(&self) -> bool {
