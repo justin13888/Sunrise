@@ -14,7 +14,7 @@
 
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import type { JSHandle, Page } from "@playwright/test";
 import type { CoreCallName, CoreRequest, WorkerMessage } from "../src/wasm";
 import { ROOT_FILE } from "../src/worker-core";
 
@@ -161,36 +161,58 @@ const VAULT_SLOT = {
 };
 
 /**
- * Replace the vault's SQLite file in this origin's OPFS with `bytes`. There
- * must be a vault already, and the page must not be running the core, whose
- * worker holds every slot: go to another document first.
+ * The pool slot holding the vault. There must be a vault already, and the
+ * page must not be running the core, whose worker holds every slot: go to
+ * another document first.
  */
-export function writeVaultFile(page: Page, bytes: Buffer): Promise<void> {
-    return page.evaluate(
-        async ([slot, base64]) => {
-            let dir = await navigator.storage.getDirectory();
-            for (const part of slot.path) {
-                dir = await dir.getDirectoryHandle(part);
+function vaultSlot(page: Page): Promise<JSHandle<FileSystemFileHandle>> {
+    return page.evaluateHandle(async (slot) => {
+        let dir = await navigator.storage.getDirectory();
+        for (const part of slot.path) {
+            dir = await dir.getDirectoryHandle(part);
+        }
+        for await (const handle of dir.values()) {
+            if (!(handle instanceof FileSystemFileHandle)) {
+                continue;
             }
-            for await (const handle of dir.values()) {
-                if (!(handle instanceof FileSystemFileHandle)) {
-                    continue;
-                }
-                const head = (await handle.getFile()).slice(0, slot.header);
-                if ((await head.text()).split("\0")[0] !== slot.name) {
-                    continue;
-                }
-                const data = await fetch(
-                    `data:application/octet-stream;base64,${base64}`,
-                );
-                const file = new Blob([head, await data.blob()]);
-                const writable = await handle.createWritable();
-                await writable.write(file);
-                await writable.close();
-                return;
+            const head = (await handle.getFile()).slice(0, slot.header);
+            if ((await head.text()).split("\0")[0] === slot.name) {
+                return handle;
             }
-            throw new Error(`no ${slot.name} in the pool`);
+        }
+        throw new Error(`no ${slot.name} in the pool`);
+    }, VAULT_SLOT);
+}
+
+/** The vault's SQLite file as OPFS stores it, on `vaultSlot`'s terms. */
+export async function readVaultFile(page: Page): Promise<Buffer> {
+    const slot = await vaultSlot(page);
+    const url = await slot.evaluate(async (handle, header) => {
+        const file = await handle.getFile();
+        const reader = new FileReader();
+        return new Promise<string>((resolve, reject) => {
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file.slice(header));
+        });
+    }, VAULT_SLOT.header);
+    return Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
+}
+
+/** Replace the vault's SQLite file with `bytes`, on `vaultSlot`'s terms. */
+export async function writeVaultFile(page: Page, bytes: Buffer): Promise<void> {
+    const slot = await vaultSlot(page);
+    await slot.evaluate(
+        async (handle, [header, base64]) => {
+            const head = (await handle.getFile()).slice(0, header);
+            const data = await fetch(
+                `data:application/octet-stream;base64,${base64}`,
+            );
+            const file = new Blob([head, await data.blob()]);
+            const writable = await handle.createWritable();
+            await writable.write(file);
+            await writable.close();
         },
-        [VAULT_SLOT, bytes.toString("base64")] as const,
+        [VAULT_SLOT.header, bytes.toString("base64")] as const,
     );
 }

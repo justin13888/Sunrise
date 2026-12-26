@@ -39,7 +39,7 @@ Not implemented:
 3. Client generates the first device's `D_S`, `D_D` and assembles a `DeviceCert`.
 4. Client requires the user to set up an unlock method:
    - **Preferred:** OS keystore-backed passcode/biometric (iOS, macOS, modern Android, Windows Hello).
-   - *Target state — fallback:* passphrase, with UI-enforced minimum entropy via a zxcvbn-style estimator (≥ 60 bits). Neither the passphrase path nor the estimator exists: `Unlock::Passphrase` has no caller, and every vault root is 32 random bytes held by the OS keystore ([`../04-storage/local-database.md`](../04-storage/local-database.md) §SQLCipher key).
+   - *Target state — fallback:* passphrase, with UI-enforced minimum entropy via a zxcvbn-style estimator (≥ 60 bits). Neither the passphrase path nor the estimator exists: `Unlock::Passphrase` has no caller, and every vault root is 32 random bytes that the device stores: in the OS keystore, in the CLI's mode-0600 key file ([`../04-storage/local-database.md`](../04-storage/local-database.md) §SQLCipher configuration), or, on the web, [unprotected beside the database](../11-adr/0055-web-wasm-core.md#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it).
 5. Client requires the user to **save the recovery code** (see [`recovery.md`](./recovery.md)). Account creation is blocked until the user passes a paste-back challenge.
 6. Client opens a TLS 1.3 connection to the server and sends a signed account-creation request:
    ```cddl
