@@ -6,8 +6,8 @@ use sunrise_domain::AwaySummary;
 use sunrise_domain::{
     ActivityEvent, Attachment, Block, Context, DailyReview, EffectiveTaskState, EndOfDayPlan,
     Energy, EnergyFit, ExportDataset, ExportFormat, FocusSession, FocusStats, MorningSummary,
-    Place, ReminderIntent, ReminderSettings, ResolvedPref, ReviewSnapshot, Routine, SavedView,
-    SessionPlan, Shift, Stream, StreamColor, Task, Trends, UnblockCascade, WeeklyReview,
+    Place, ResolvedPref, ReviewSnapshot, Routine, SavedView, SessionPlan, Shift, Stream,
+    StreamColor, Task, Trends, UnblockCascade, WeeklyReview,
 };
 use sunrise_id::EntityRef;
 
@@ -261,21 +261,6 @@ pub enum Query {
         /// filtered.
         contexts: Vec<EntityRef>,
     },
-    /// The local notifications a client should schedule with the OS, between
-    /// `now_ms` and `horizon_ms`.
-    ///
-    /// `settings` carries the per-**device** half of the configuration —
-    /// global lead time, quiet hours, and whether this device is the primary
-    /// one. Those are per-device by specification and never synced, so they
-    /// travel in with the query rather than living on a replicated entity.
-    ReminderIntents {
-        /// "Now" (ms since epoch).
-        now_ms: u64,
-        /// End of the scheduling window (ms since epoch).
-        horizon_ms: u64,
-        /// This device's notification settings.
-        settings: ReminderSettings,
-    },
     /// Live Attachments on one Task, oldest first.
     ///
     /// Metadata only — the bytes are fetched separately from the blob store
@@ -493,8 +478,6 @@ pub enum QueryResult {
     /// `Upcoming` returns the days and the no-date lane. Boxed to keep the
     /// enum small.
     Upcoming(Box<Upcoming>),
-    /// `ReminderIntents` returns what to schedule, earliest first.
-    Reminders(Vec<ReminderIntent>),
     /// `ExportStats` returns the rendered document.
     Export(String),
     /// `ParkedOpsSummary` returns one row per reason with at least one parked

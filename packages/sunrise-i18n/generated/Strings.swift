@@ -267,10 +267,8 @@ enum L10n {
             static func remindOnDevice(device: String) -> String {
                 L10n.tr("apple.account.notifications.remind_on_device", device)
             }
-            /// This is my primary device
-            static var primaryDevice: String { L10n.tr("apple.account.notifications.primary_device") }
-            /// Only the primary device delivers reminders — the core hands the others nothing to schedule, so an account with four devices still rings once.
-            static var primaryCaption: String { L10n.tr("apple.account.notifications.primary_caption") }
+            /// Every device with this on reminds you. Completing or snoozing on one clears the reminder on the others once they sync. Security alerts always show.
+            static var everyDeviceCaption: String { L10n.tr("apple.account.notifications.every_device_caption") }
             /// Remind me
             static var remindMe: String { L10n.tr("apple.account.notifications.remind_me") }
             /// At the scheduled time
@@ -3307,14 +3305,6 @@ enum L10n {
         static func explainUnavailable(reason: String) -> String {
             L10n.tr("apple.notifications.explain_unavailable", reason)
         }
-        /// Time block starting
-        static var blockStarting: String { L10n.tr("apple.notifications.block_starting") }
-        /// Held for quiet hours
-        static var quietHoursNote: String { L10n.tr("apple.notifications.quiet_hours_note") }
-        /// due {time}
-        static func dueAt(time: String) -> String {
-            L10n.tr("apple.notifications.due_at", time)
-        }
         /// Mark Done
         static var markDone: String { L10n.tr("apple.notifications.mark_done") }
         /// Defer 1 Hour
@@ -3347,6 +3337,8 @@ enum L10n {
         static var actionAddFiveMinutes: String { L10n.tr("apple.notifications.action_add_five_minutes") }
         /// Start Break
         static var actionStartBreak: String { L10n.tr("apple.notifications.action_start_break") }
+        /// End Session
+        static var actionEndSession: String { L10n.tr("apple.notifications.action_end_session") }
         /// Review Times
         static var actionReviewTimes: String { L10n.tr("apple.notifications.action_review_times") }
         /// Keep

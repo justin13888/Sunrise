@@ -128,10 +128,11 @@ pub use note_body::{
     NOTE_BODY_SOFT_LIMIT_BYTES,
 };
 pub use notify::{
-    apply_quiet_hours, build_end_of_day_plan, build_morning_summary, lead_time_s, plan_reminders,
-    plan_reminders_reported, EndOfDayPlan, MorningSummary, QuietHours, QuietHoursPolicy,
-    ReminderCandidate, ReminderIntent, ReminderKind, ReminderPlan, ReminderSettings, SnoozeSpan,
-    UnscheduledReminder, BLOCK_DEFAULT_LEAD_S, QUIET_HOURS_QUEUE_CAP_S,
+    apply_quiet_hours, build_end_of_day_plan, build_morning_summary, lead_time_s, occurrence_token,
+    plan_reminders, plan_reminders_reported, snoozes, EndOfDayPlan, MorningSummary, QuietHours,
+    QuietHoursPolicy, ReminderCandidate, ReminderIntent, ReminderKind, ReminderPlan,
+    ReminderSettings, Snooze, SnoozeKey, SnoozeSpan, UnscheduledReminder, BLOCK_DEFAULT_LEAD_S,
+    QUIET_HOURS_QUEUE_CAP_S, SNOOZED_PREFIX,
 };
 pub use notify_catalog::{
     deadline_fire_at, focus_hold, place, Delivery, FocusWindow, InterruptionLevel,

@@ -35,7 +35,7 @@ Content in pushes would require either:
 So:
 
 - **Sync pushes** (peer made a change): content-less wake-up.
-- **Reminder pushes** (the user's own reminder fires): scheduled locally on the device that owns the upcoming reminder; uses local-notification APIs, not server pushes.
+- **Reminder pushes** (the user's own reminder fires): scheduled locally on every device; uses local-notification APIs, not server pushes.
 
 ## Providers
 
@@ -217,19 +217,6 @@ FCM data-only messages CAN wake the app on most devices, rate-limited by Android
 - Enforcement is **client-side**: the client decides whether to surface a notification; the server always sends the push.
 - "Server-side coalescing" above is time-zone-agnostic — based purely on `(device, stream, kind)` tuples.
 
-## Reminder target device (not implemented)
-
-`devices.last_seen_at_ms` is maintained (`Store::touch_device` stamps it on
-every authenticated request), so the input exists; the selection below does not.
-There is no `device_state` heartbeat frame in the wire protocol.
-
-"Most-recently-active device" = the device whose `last_seen_at_ms` is highest among devices that:
-
-1. Have `last_seen_at_ms > now - 24h`, AND
-2. Are not in client-reported "do not push to me" mode (sent in the `device_state` heartbeat).
-
-Tie-break by lex `device_id`.
-
 ## Self-host without push
 
 Self-hosted servers can omit push entirely — no `[push]` table, which is the
@@ -242,10 +229,8 @@ Documented as a tradeoff for self-hosters.
 
 ## Reminder pushes (local)
 
-Task reminders ("remind me at 3pm") are scheduled by each device that has the responsibility:
-
-- The most-recently-active device (defined above) is the "primary scheduler" for reminders.
-- That device registers OS-level local notifications.
-- Other devices' schedules of the same reminder are de-duped by `reminder_id`.
+Every device schedules every reminder with its own OS, and one answered on one
+device goes from the others when they sync
+([ADR-0084](../11-adr/0084-every-device-reminds.md)).
 
 Local notifications carry plaintext (because they're rendered on the device that has the keys). The server is not involved.

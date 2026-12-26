@@ -98,7 +98,7 @@ mod test_support;
 pub mod unlock;
 pub mod vault_lock;
 
-pub use alerts::{DeadlineCandidate, SecurityEvent, SecurityEventKind};
+pub use alerts::{DeadlineCandidate, SecurityEvent, SecurityEventKind, SharedChange};
 pub use attach::{AttachError, AttachPreview, ThumbnailImage};
 pub use blob_cache::{auto_fetch_policy, AutoFetchPolicy, CacheUsage, NetworkClass};
 pub use blob_sync::AUTO_FETCH_MAX_BYTES;

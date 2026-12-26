@@ -7,6 +7,7 @@
 //! module's job is to read the rows and resolve the planner-day bounds.
 
 use super::ids::{blob16, ms_to_ts};
+use super::preferences::read_preferences;
 use super::review::read_live_tasks;
 use super::stream::read_stream;
 use super::{Engine, EngineError};
@@ -14,8 +15,8 @@ use crate::queries::QueryResult;
 use rusqlite::OptionalExtension;
 use std::collections::BTreeMap;
 use sunrise_domain::{
-    build_end_of_day_plan, build_morning_summary, plan_reminders_reported, ReminderCandidate,
-    ReminderKind, ReminderPlan, ReminderSettings, TaskState,
+    build_end_of_day_plan, build_morning_summary, plan_reminders_reported, snoozes,
+    ReminderCandidate, ReminderKind, ReminderPlan, ReminderSettings, Snooze, SnoozeKey, TaskState,
 };
 use sunrise_storage::Db;
 
@@ -76,29 +77,16 @@ impl Engine {
         ))))
     }
 
-    /// Everything worth scheduling with the OS between `now` and the horizon.
+    /// Every reminder that falls due between `since_ms` and the horizon, and
+    /// the candidates that could not be planned because their time has no
+    /// instant for this reader (`docs/11-adr/0066-times-survive-travel.md`
+    /// §3).
     ///
     /// Two sources: a Task's `planned_at` and a Block's start. A routine
     /// occurrence is already a Task by the time it is due — that is what
     /// materialization produces — so it needs no separate source, and having
     /// one would double every routine reminder. Its intent is
     /// [`ReminderKind::Routine`] instead of [`ReminderKind::Task`].
-    pub(super) fn query_reminder_intents(
-        &self,
-        db: &Db,
-        now_ms: u64,
-        horizon_ms: u64,
-        settings: &ReminderSettings,
-    ) -> Result<QueryResult, EngineError> {
-        Ok(QueryResult::Reminders(
-            self.reminder_plan(db, now_ms, horizon_ms, settings)?
-                .intents,
-        ))
-    }
-
-    /// [`Engine::query_reminder_intents`], with the candidates it could not
-    /// schedule because their time has no instant for this reader
-    /// (`docs/11-adr/0066-times-survive-travel.md` §3).
     ///
     /// Planned in the reader's zone at the moment of the call, so a zone
     /// change re-plans every reminder by being read again: a floating one
@@ -107,14 +95,10 @@ impl Engine {
     pub(crate) fn reminder_plan(
         &self,
         db: &Db,
-        now_ms: u64,
+        since_ms: u64,
         horizon_ms: u64,
         settings: &ReminderSettings,
     ) -> Result<ReminderPlan, EngineError> {
-        // A non-primary device is silent, so do not even read the rows.
-        if !settings.is_primary_device {
-            return Ok(ReminderPlan::default());
-        }
         // Each stream's lead, read once. No stream has none: the device
         // default is the fallback.
         let mut stream_leads: BTreeMap<[u8; 16], Option<u32>> = BTreeMap::new();
@@ -139,7 +123,7 @@ impl Engine {
             .into_iter()
             .filter(|t| matches!(t.state.effective(), TaskState::Todo | TaskState::InProgress))
             .collect();
-        self.apply_catchup(db.conn(), &mut open, now_ms.max(self.clock.now_ms()))?;
+        self.apply_catchup(db.conn(), &mut open, since_ms.max(self.clock.now_ms()))?;
         for t in open {
             let Some(at) = t.planned_at.clone() else {
                 continue;
@@ -159,6 +143,7 @@ impl Engine {
                 title: t.title.clone(),
                 own_lead_s: t.reminder_lead_s,
                 stream_lead_s: stream_lead,
+                occurrence_key: None,
             });
         }
 
@@ -166,7 +151,7 @@ impl Engine {
         // a block's reminder back before the window's start, and the horizon
         // filter in `plan_reminders` is what actually decides.
         let pad = 86_400_000i64;
-        let from = (now_ms.cast_signed()).saturating_sub(pad);
+        let from = (since_ms.cast_signed()).saturating_sub(pad);
         let to = (horizon_ms.cast_signed()).saturating_add(pad);
         let QueryResult::Blocks(rows) = self.query_blocks_between(db, from, to)? else {
             return Err(EngineError::Invalid(
@@ -184,16 +169,31 @@ impl Engine {
                 title: row.title.unwrap_or_default(),
                 own_lead_s: None,
                 stream_lead_s: stream_lead,
+                occurrence_key: row.occurrence_key,
             });
         }
 
         Ok(plan_reminders_reported(
             &candidates,
-            ms_to_ts(now_ms.cast_signed()),
+            ms_to_ts(since_ms.cast_signed()),
             ms_to_ts(horizon_ms.cast_signed()),
             &self.device_zone(),
             settings,
         ))
+    }
+
+    /// The notifications snoozed on any of the account's devices.
+    #[allow(
+        clippy::unused_self,
+        reason = "`Core` reads it through the engine it holds (`core/notify.rs`); the receiver \
+                  keeps that call shape"
+    )]
+    pub(crate) fn snoozes(&self, db: &Db) -> Result<BTreeMap<SnoozeKey, Snooze>, EngineError> {
+        Ok(
+            read_preferences(db.conn(), &sunrise_domain::PREFERENCES_BYTES)?
+                .map(|p| snoozes(&p.values))
+                .unwrap_or_default(),
+        )
     }
 
     /// Every open, live, unarchived task with a hard deadline, by id: what

@@ -310,11 +310,8 @@ Focus is on:
   scheduler, or opens the vault the way any intent does, re-plans once and
   closes it again. A reminder is let through when its stream
   cannot be read; dropping an alert over a failed read is the worse mistake.
-  The Apple client also lets every time block through, on the belief that a
-  block belongs to no stream. It does: `Block.stream_id` is required. The
-  client layer's rules file a block under its stream like a task
-  (`crates/sunrise-client-core/src/reminders/schedule.rs#streams_of`), and the
-  Apple client follows once it adopts them.
+  A block is filed under its stream like a task
+  (`crates/sunrise-client-core/src/reminders/schedule.rs#streams_of`).
 
 These rules are normative for any client that adds a Focus filter:
 

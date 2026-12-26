@@ -232,8 +232,8 @@ document's intent, not yet implemented).
   that is an ordinary state (`HotkeyStatus`), not an error — the menu bar item
   still opens capture.
 - **built — Notification Center** for reminders, with action buttons.
-  `docs/08-features/notifications.md` owns quiet hours and primary-device
-  dedup; the app schedules from the intents the core emits. Scheduling
+  `docs/08-features/notifications.md` owns quiet hours and what clears a
+  reminder on the other devices; the core plans every one. Scheduling
   **follows the change feed** (500 ms debounce) rather than polling, and
   reconciles the desired set against `UNUserNotificationCenter`'s pending
   requests, so a re-run adds and cancels rather than duplicating. Snooze

@@ -172,6 +172,59 @@ async fn a_recipient_applies_the_owners_tasks_in_a_replica_of_its_own() {
     assert_eq!(accepted[0].grant_revoked_at_ms, None);
 }
 
+/// What the owner does to a shared task after the share was accepted is news
+/// once it arrives, once per watermark; the stream's history before it, and a
+/// task the owner just made, are not.
+#[tokio::test]
+async fn an_owners_edit_after_the_share_is_a_change_to_tell() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clock = Arc::new(FakeClock(PLMutex::new(T)));
+    let owner = account_at(da.path(), &clock).await;
+    let recipient = account_at(db.path(), &clock).await;
+    let s = stream(&owner, "Garden").await;
+    let water = owner
+        .submit(Command::CreateTask(TaskDraft {
+            title: "Water".into(),
+            stream_id: Some(s),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .entity;
+    let rename = |title: &str| Command::UpdateTask {
+        id: water,
+        patch: sunrise_domain::TaskPatch {
+            title: Some(title.into()),
+            ..Default::default()
+        },
+    };
+    owner.submit(rename("Water the beds")).await.unwrap();
+    *clock.0.lock() += 1_000;
+    share_and_accept(&owner, s, &recipient, None);
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    assert_eq!(recipient.shared_changes(0).unwrap(), [], "history");
+
+    *clock.0.lock() += 1_000;
+    owner.submit(rename("Water the roses")).await.unwrap();
+    task(&owner, s, "Weed").await;
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    let changed = recipient.shared_changes(0).unwrap();
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert_eq!(changed[0].task, water);
+    assert_eq!(changed[0].stream, "Garden");
+    assert_eq!(changed[0].title, "Water the roses");
+    assert!(!changed[0].done);
+    let seen = changed[0].received_ms;
+    assert_eq!(recipient.shared_changes(seen).unwrap(), []);
+
+    *clock.0.lock() += 1_000;
+    owner.submit(Command::CompleteTask(water)).await.unwrap();
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    let done = recipient.shared_changes(seen).unwrap();
+    assert_eq!(done.len(), 1);
+    assert!(done[0].done);
+}
+
 /// `envelope` with one byte of its signature flipped: it decodes as the
 /// original does, and verifies under nobody's key.
 fn forged(envelope: &[u8]) -> Vec<u8> {

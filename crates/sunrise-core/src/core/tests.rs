@@ -896,16 +896,11 @@ async fn the_notification_reads_answer_through_the_core() {
         core.query(Query::EndOfDayPlan { now_ms }).await.unwrap(),
         QueryResult::EndOfDayPlan(_)
     ));
-    assert!(matches!(
-        core.query(Query::ReminderIntents {
-            now_ms,
-            horizon_ms: now_ms + 86_400_000,
-            settings: ReminderSettings::default(),
-        })
-        .await
-        .unwrap(),
-        QueryResult::Reminders(_)
-    ));
+    assert!(core
+        .reminder_plan(now_ms, now_ms + 86_400_000, &ReminderSettings::default())
+        .unwrap()
+        .intents
+        .is_empty());
 
     // The catalog's reads (#347): a fresh vault's own announcement waits in
     // the outbox, it has no news, and a hard deadline is a candidate.

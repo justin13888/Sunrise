@@ -1,10 +1,13 @@
 //! The whole re-plan against a vault.
 
 use super::*;
-use crate::reminders::{identifier, primary_claim};
+use crate::reminders::{press, Press, PressOutcome, FOCUS_NOTE};
 use std::sync::Arc;
 use sunrise_core::{Command, CoreConfig, Unlock};
-use sunrise_domain::{PrefTarget, PrefValue, ReminderKind, StreamDraft, SunriseTime, TaskDraft};
+use sunrise_domain::{
+    NotificationAction as Action, PrefTarget, PrefValue, SnoozeSpan, StreamDraft, SunriseTime,
+    TaskDraft,
+};
 
 /// 2026-06-01T12:00:00Z.
 const NOW: u64 = 1_780_315_200_000;
@@ -60,6 +63,7 @@ fn request(pending: Vec<PendingNotification>) -> ScheduleRequest {
         authorized: true,
         focus_scope: None,
         pending,
+        delivered: Vec::new(),
         clock: ClockStyle::H24,
         ledger: NotificationLedger::new(),
         network_available: true,
@@ -67,13 +71,59 @@ fn request(pending: Vec<PendingNotification>) -> ScheduleRequest {
 }
 
 fn held(s: &Schedule) -> Vec<PendingNotification> {
-    s.desired
+    s.planned
         .iter()
         .map(|n| PendingNotification {
             identifier: n.identifier.clone(),
             revision: Some(n.revision.clone()),
         })
         .collect()
+}
+
+/// What `s` planned of the kinds that are about a task.
+fn about_tasks(s: &Schedule) -> Vec<&PlannedNotification> {
+    s.planned.iter().filter(|n| n.entity.is_some()).collect()
+}
+
+async fn set(core: &Core, key: &str, value: PrefValue, target: PrefTarget) {
+    core.submit(Command::SetPreference {
+        key: key.into(),
+        value,
+        target,
+    })
+    .await
+    .unwrap();
+}
+
+async fn plan(core: &Core) -> Schedule {
+    schedule(core, request(Vec::new())).await.unwrap()
+}
+
+async fn later(core: &Core, now_ms: u64) -> Schedule {
+    let req = ScheduleRequest {
+        now_ms,
+        ..request(Vec::new())
+    };
+    schedule(core, req).await.unwrap()
+}
+
+fn at(ms: u64) -> i64 {
+    i64::try_from(ms).unwrap()
+}
+
+/// Press `action` on `n`, `now_ms` being when.
+async fn pressed(
+    core: &Core,
+    now_ms: u64,
+    n: &PlannedNotification,
+    action: Action,
+) -> PressOutcome {
+    let p = Press {
+        identifier: n.identifier.clone(),
+        occurrence: n.occurrence.clone(),
+        action,
+    };
+    press(core, now_ms, &p).await.unwrap()
 }
 
 /// The whole loop against a vault: plan, hold, re-plan to nothing, mute a
@@ -85,306 +135,159 @@ async fn a_vaults_reminders_are_planned_muted_and_withdrawn() {
     let (work, _) = task_in(&core, "Work", 10).await;
     let (_, home_task) = task_in(&core, "Home", 20).await;
 
-    let first = schedule(&core, request(Vec::new())).await.unwrap();
-    assert_eq!(first.desired.len(), 2);
-    assert_eq!(first.reconciliation.add.len(), 2);
-    assert!(first.policy.claim_primary);
+    let first = plan(&core).await;
+    assert_eq!(about_tasks(&first).len(), 2);
+    assert_eq!(first.changes.add.len(), first.planned.len());
     assert!(!first.zone_unknown);
+    assert!(first.alerts.is_empty() && first.ledger.initialized);
+    assert_eq!(first.ledger.last_zone.as_deref(), Some("America/Toronto"));
 
     let again = schedule(&core, request(held(&first))).await.unwrap();
-    assert!(
-        again.reconciliation.is_empty(),
-        "{:?}",
-        again.reconciliation
-    );
+    assert!(again.changes.is_empty(), "{:?}", again.changes);
 
-    let focused = schedule(
-        &core,
-        ScheduleRequest {
-            focus_scope: crate::focus::scope([work]),
-            ..request(held(&first))
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(focused.desired.len(), 1);
+    let focused = ScheduleRequest {
+        focus_scope: crate::focus::scope([work]),
+        ..request(held(&first))
+    };
+    let focused = schedule(&core, focused).await.unwrap();
+    assert_eq!(about_tasks(&focused).len(), 1);
     assert_eq!(
-        focused.reconciliation.cancel,
-        [identifier(home_task, ReminderKind::Task)],
+        focused.changes.cancel,
+        [format!("sunrise.notify.task_reminder.{home_task}")],
         "a muted reminder is withdrawn, not merely not added"
     );
 
-    let refused = schedule(
-        &core,
-        ScheduleRequest {
-            authorized: false,
-            ..request(held(&first))
-        },
-    )
-    .await
-    .unwrap();
-    assert!(refused.desired.is_empty());
-    assert_eq!(refused.reconciliation.cancel.len(), 2);
+    let refused = ScheduleRequest {
+        authorized: false,
+        ..request(held(&first))
+    };
+    let refused = schedule(&core, refused).await.unwrap();
+    assert!(refused.planned.is_empty());
+    assert_eq!(refused.changes.cancel.len(), first.planned.len());
 
-    core.submit(Command::SetPreference {
-        key: "notifications.enabled".into(),
-        value: PrefValue::Bool(false),
-        target: PrefTarget::Device,
-    })
-    .await
-    .unwrap();
+    let off = PrefValue::Bool(false);
+    set(&core, "notifications.enabled", off, PrefTarget::Device).await;
     let off = schedule(&core, request(held(&first))).await.unwrap();
-    assert!(off.desired.is_empty() && !off.policy.enabled);
-    assert_eq!(off.reconciliation.cancel.len(), 2);
+    assert!(off.planned.is_empty() && !off.policy.enabled);
+    assert_eq!(off.changes.cancel.len(), first.planned.len());
     core.shutdown().await;
 }
 
-/// Another device holding the register silences this one.
+/// The soonest fill the OS limit, whatever their kind, and the alerts the OS
+/// still holds are counted in it.
 #[tokio::test]
-async fn a_device_that_is_not_primary_plans_nothing() {
+async fn the_soonest_fill_the_limit() {
     let dir = tempfile::tempdir().unwrap();
     let core = vault(dir.path()).await;
-    task_in(&core, "Work", 10).await;
-    let (key, value, target) = primary_claim(EntityRef::new(EntityKind::Device, [9; 16]));
-    core.submit(Command::SetPreference {
-        key: key.into(),
-        value,
-        target,
-    })
-    .await
-    .unwrap();
-    let s = schedule(&core, request(Vec::new())).await.unwrap();
-    assert!(!s.policy.settings.is_primary_device);
-    assert!(s.desired.is_empty());
-    assert!(
-        s.wind_down.is_none(),
-        "a device that is not primary is silent"
-    );
+    let (_, far) = task_in(&core, "Far", 40 * 24 * 60).await;
+    let (_, near) = task_in(&core, "Near", 20 * 24 * 60).await;
+    let s = plan(&core).await;
+    assert_eq!(s.planned.len(), MAX_SCHEDULED, "a month of briefs fills it");
+    let entities: Vec<_> = about_tasks(&s).iter().filter_map(|n| n.entity).collect();
+    assert_eq!(entities, [near], "and {far} is past what fits");
+    assert!(s
+        .planned
+        .windows(2)
+        .all(|w| w[0].fire_at_ms <= w[1].fire_at_ms));
+
+    let alert = PendingNotification {
+        identifier: "sunrise.alert.sync_stalled".into(),
+        revision: None,
+    };
+    let fewer = schedule(&core, request(vec![alert])).await.unwrap();
+    assert_eq!(fewer.planned.len(), MAX_SCHEDULED - 1);
+    assert!(fewer.changes.cancel.is_empty());
+
+    for kind in ["morning_brief", "evening_plan"] {
+        let key = format!("notifications.{kind}.enabled");
+        set(&core, &key, PrefValue::Bool(false), PrefTarget::Device).await;
+    }
+    let wide = plan(&core).await;
+    let entities: Vec<_> = wide.planned.iter().filter_map(|n| n.entity).collect();
+    assert_eq!(entities, [near, far], "with room, the window grows");
     core.shutdown().await;
 }
 
-/// #301's trigger against a vault: once a sleep time is set the plan
-/// carries a wind-down an hour before it, and a zone change re-plans it to
-/// the same wall clock in the new zone under the same identifier.
+/// Once a sleep time is set the plan carries a wind-down an hour before it,
+/// and a zone change re-plans it to the same wall clock in the new zone under
+/// the same identifier.
 #[tokio::test]
 async fn a_sleep_time_plans_a_wind_down_that_follows_the_zone() {
     let dir = tempfile::tempdir().unwrap();
     let core = vault(dir.path()).await;
-    let none = schedule(&core, request(Vec::new())).await.unwrap();
-    assert!(none.wind_down.is_none(), "no sleep time, no wind-down");
-    assert_eq!(none.wind_down_change, WindDownChange::Keep);
-
-    core.submit(Command::SetPreference {
-        key: "day_schedule.weekday.MO".into(),
-        value: PrefValue::DayWindow {
-            wake: jiff::civil::time(7, 0, 0, 0),
-            sleep: jiff::civil::time(23, 0, 0, 0),
-        },
-        target: PrefTarget::Vault,
-    })
-    .await
-    .unwrap();
-    // 2026-06-01 is a Monday: 23:00 EDT in Toronto is 03:00Z the next day.
-    let toronto = schedule(&core, request(Vec::new())).await.unwrap();
-    let w = toronto.wind_down.clone().unwrap();
-    assert_eq!(w.fire_at_ms, 1_780_365_600_000, "22:00 EDT");
-    assert!(matches!(toronto.wind_down_change, WindDownChange::Add(_)));
-    assert!(
-        toronto
-            .reconciliation
-            .add
+    let wind_down = |s: &Schedule| {
+        s.planned
             .iter()
-            .all(|n| n.identifier != w.identifier),
-        "the reminder reconcile never names it"
-    );
-
-    let held = vec![PendingNotification {
-        identifier: w.identifier.clone(),
-        revision: Some(w.revision.clone()),
-    }];
-    let again = schedule(&core, request(held.clone())).await.unwrap();
-    assert_eq!(again.wind_down_change, WindDownChange::Keep);
-    assert!(
-        again.reconciliation.cancel.is_empty(),
-        "a held wind-down is not one of the reminders to withdraw"
-    );
-
+            .find(|n| n.kind == NotificationKind::WindDown)
+            .cloned()
+    };
+    assert_eq!(wind_down(&plan(&core).await), None);
+    let night = PrefValue::DayWindow {
+        wake: jiff::civil::time(7, 0, 0, 0),
+        sleep: jiff::civil::time(23, 0, 0, 0),
+    };
+    set(&core, "day_schedule.weekday.MO", night, PrefTarget::Vault).await;
+    // 2026-06-01 is a Monday: 23:00 EDT in Toronto is 03:00Z the next day.
+    let w = wind_down(&plan(&core).await).unwrap();
+    assert_eq!(w.fire_at_ms, 1_780_365_600_000, "22:00 EDT");
     core.on_time_zone_changed("America/Vancouver").unwrap();
-    let moved = schedule(&core, request(held)).await.unwrap();
-    let m = moved.wind_down.clone().unwrap();
-    assert_eq!(m.identifier, w.identifier);
-    assert_eq!(m.fire_at_ms, 1_780_376_400_000, "22:00 PDT");
-    assert!(matches!(moved.wind_down_change, WindDownChange::Replace(_)));
-
-    core.submit(Command::SetPreference {
-        key: "notifications.wind_down.enabled".into(),
-        value: PrefValue::Bool(false),
-        target: PrefTarget::Device,
-    })
-    .await
-    .unwrap();
-    let off = schedule(
-        &core,
-        request(vec![PendingNotification {
-            identifier: m.identifier.clone(),
-            revision: Some(m.revision),
-        }]),
-    )
-    .await
-    .unwrap();
-    assert!(off.wind_down.is_none());
-    assert_eq!(off.wind_down_change, WindDownChange::Cancel);
+    let moved = wind_down(&plan(&core).await).unwrap();
+    assert_eq!(moved.identifier, w.identifier);
+    assert_eq!(moved.fire_at_ms, 1_780_376_400_000, "22:00 PDT");
     core.shutdown().await;
 }
 
-/// The catalog against a vault: the briefs and a deadline beside the
-/// reminders, a focus session holding both, a re-plan with what is held
-/// changing nothing, and the ledger carried across.
+/// A focus session in the vault holds a reminder, and ending it early lets
+/// the reminder go, the ledger carrying what was held from plan to plan.
 #[tokio::test]
-async fn the_catalog_is_planned_beside_the_reminders_and_focus_holds_both() {
+async fn a_running_session_holds_reminders_until_it_ends() {
     let dir = tempfile::tempdir().unwrap();
     let core = vault(dir.path()).await;
     let (_, task) = task_in(&core, "Work", 10).await;
-    let due =
-        jiff::Timestamp::from_millisecond(i64::try_from(NOW).unwrap() + 3 * 3_600_000).unwrap();
-    let taxes = core
-        .submit(Command::CreateTask(TaskDraft {
-            title: "File taxes".into(),
-            hard_due_at: Some(SunriseTime::instant(due)),
-            ..TaskDraft::default()
+    let session = core
+        .submit(Command::StartFocus(sunrise_core::FocusStartDraft {
+            task_id: task,
+            kind: sunrise_domain::FocusKind::Work,
+            length: sunrise_domain::SessionLength::OnePomodoro,
+            energy: None,
         }))
         .await
         .unwrap()
         .entity;
+    let first = plan(&core).await;
+    let reminder = about_tasks(&first)
+        .into_iter()
+        .find(|n| n.kind == NotificationKind::TaskReminder)
+        .unwrap()
+        .clone();
+    assert_eq!(reminder.fire_at_ms, at(NOW) + 25 * 60_000 + 30_000);
+    assert!(reminder.body.starts_with(FOCUS_NOTE), "{}", reminder.body);
+    let end = first
+        .planned
+        .iter()
+        .find(|n| n.kind == NotificationKind::FocusEnd)
+        .unwrap();
+    assert_eq!(end.fire_at_ms, at(NOW) + 25 * 60_000);
 
-    let first = schedule(&core, request(Vec::new())).await.unwrap();
-    let kinds: Vec<_> = first.catalog.iter().map(|n| n.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            NotificationKind::MorningBrief,
-            NotificationKind::Deadline,
-            NotificationKind::EveningPlan
-        ],
-        "08:00 and 20:00 Toronto with no day schedule, the deadline an hour before"
-    );
-    assert_eq!(first.catalog[0].fire_at_ms, i64::try_from(NOW).unwrap());
-    assert_eq!(first.catalog[1].entity, Some(taxes));
-    assert_eq!(first.catalog_changes.add.len(), 3);
-    assert!(first.alerts.is_empty() && first.ledger.initialized);
-    assert_eq!(first.ledger.last_zone.as_deref(), Some("America/Toronto"));
-
-    let mut pending = held(&first);
-    pending.extend(first.catalog.iter().map(|n| PendingNotification {
-        identifier: n.identifier.clone(),
-        revision: Some(n.revision.clone()),
-    }));
-    let again = schedule(
-        &core,
-        ScheduleRequest {
-            ledger: first.ledger.clone(),
-            ..request(pending.clone())
-        },
-    )
-    .await
-    .unwrap();
-    assert!(
-        again.catalog_changes.is_empty(),
-        "{:?}",
-        again.catalog_changes
-    );
-    assert!(
-        again.reconciliation.is_empty(),
-        "neither reconcile cancels the other's"
-    );
-
-    // A 25-minute session from now holds the task reminder and the brief
-    // until 30 s after it; the deadline, after it, is untouched.
-    core.submit(Command::StartFocus(sunrise_core::FocusStartDraft {
-        task_id: task,
-        kind: sunrise_domain::FocusKind::Work,
-        length: sunrise_domain::SessionLength::OnePomodoro,
-        energy: None,
-    }))
-    .await
-    .unwrap();
-    let released = i64::try_from(NOW).unwrap() + 25 * 60_000 + 30_000;
-    let focused = schedule(&core, request(pending)).await.unwrap();
-    let reminder = &focused.desired[0];
-    assert_eq!(reminder.fire_at_ms, released);
-    assert!(
-        reminder.body.starts_with(crate::reminders::FOCUS_NOTE),
-        "{}",
-        reminder.body
-    );
-    assert_eq!(focused.reconciliation.replace.len(), 1);
-    assert_eq!(focused.catalog[0].kind, NotificationKind::MorningBrief);
-    assert_eq!(focused.catalog[0].fire_at_ms, released);
-    assert_eq!(focused.catalog[1].fire_at_ms, first.catalog[1].fire_at_ms);
-    assert_eq!(focused.catalog_changes.replace.len(), 1);
-
-    core.submit(Command::SetPreference {
-        key: "notifications.deadline.enabled".into(),
-        value: PrefValue::Bool(false),
-        target: PrefTarget::Device,
+    core.submit(Command::EndFocus {
+        session,
+        actual_focused_ms: None,
+        completed_task: false,
     })
     .await
     .unwrap();
-    let off = schedule(&core, request(Vec::new())).await.unwrap();
-    assert!(off
-        .catalog
-        .iter()
-        .all(|n| n.kind != NotificationKind::Deadline));
-    assert!(!off.catalog_policy.is_on(NotificationKind::Deadline));
+    let now_ms = NOW + 15 * 60_000;
+    let after = ScheduleRequest {
+        now_ms,
+        ledger: first.ledger.clone(),
+        ..request(held(&first))
+    };
+    let after = schedule(&core, after).await.unwrap();
+    let released = about_tasks(&after)[0];
+    assert_eq!(released.identifier, reminder.identifier);
+    assert_eq!(released.fire_at_ms, at(now_ms) + 30_000);
+    assert!(after.changes.cancel.contains(&end.identifier));
     core.shutdown().await;
-}
-
-/// The cap is over reminders and catalog notifications together, the
-/// earliest kept, ties on the identifier.
-#[test]
-fn the_cap_keeps_the_earliest_of_both_lists() {
-    let reminder = |ms: i64, id: &str| PlannedNotification {
-        identifier: id.to_owned(),
-        revision: String::new(),
-        title: String::new(),
-        body: String::new(),
-        category: crate::reminders::ReminderCategory::Task,
-        kind: ReminderKind::Task,
-        entity: EntityRef::new(EntityKind::Task, [1; 16]),
-        fire_at_ms: ms,
-        deferred_from_ms: None,
-    };
-    let brief = |ms: i64, id: &str| CatalogNotification {
-        identifier: id.to_owned(),
-        revision: String::new(),
-        kind: NotificationKind::MorningBrief,
-        title: String::new(),
-        body: String::new(),
-        entity: None,
-        subject: None,
-        count: None,
-        link: String::new(),
-        actions: Vec::new(),
-        level: sunrise_domain::InterruptionLevel::Active,
-        fire_at_ms: ms,
-        deferred_from_ms: None,
-    };
-    let (r, c) = cap(
-        vec![reminder(1, "a"), reminder(3, "c"), reminder(4, "d")],
-        vec![brief(2, "b"), brief(3, "b2")],
-        3,
-    );
-    assert_eq!(
-        r.iter().map(|n| n.identifier.as_str()).collect::<Vec<_>>(),
-        ["a"]
-    );
-    assert_eq!(
-        c.iter().map(|n| n.identifier.as_str()).collect::<Vec<_>>(),
-        ["b", "b2"],
-        "b2 sorts before c at the same instant"
-    );
-    let (r, c) = cap(vec![reminder(1, "a")], vec![brief(2, "b")], 3);
-    assert_eq!((r.len(), c.len()), (1, 1));
 }
 
 /// The vault's triage queue reaches the morning brief: a task past its hard
@@ -393,7 +296,7 @@ fn the_cap_keeps_the_earliest_of_both_lists() {
 async fn the_triage_queue_is_folded_into_the_morning_brief() {
     let dir = tempfile::tempdir().unwrap();
     let core = vault(dir.path()).await;
-    let past = jiff::Timestamp::from_millisecond(i64::try_from(NOW).unwrap() - 86_400_000).unwrap();
+    let past = jiff::Timestamp::from_millisecond(at(NOW) - 86_400_000).unwrap();
     core.submit(Command::CreateTask(TaskDraft {
         title: "Renew passport".into(),
         hard_due_at: Some(SunriseTime::instant(past)),
@@ -401,13 +304,221 @@ async fn the_triage_queue_is_folded_into_the_morning_brief() {
     }))
     .await
     .unwrap();
-    let s = schedule(&core, request(Vec::new())).await.unwrap();
-    let brief = s
-        .catalog
-        .iter()
-        .find(|n| n.kind == NotificationKind::MorningBrief)
-        .unwrap();
+    let s = plan(&core).await;
+    let brief = &s.planned[0];
+    assert_eq!(brief.kind, NotificationKind::MorningBrief);
     assert_eq!(brief.count, Some(1));
     assert_eq!(brief.body, "1 task needs a decision");
+    core.shutdown().await;
+}
+
+/// A snooze is written to the vault, so every device moves the notification;
+/// the same press again finds nothing to do.
+#[tokio::test]
+async fn a_snooze_pressed_twice_moves_the_notification_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let due = jiff::Timestamp::from_millisecond(at(NOW) + 60 * 60_000).unwrap();
+    let id = core
+        .submit(Command::CreateTask(TaskDraft {
+            title: "File taxes".into(),
+            hard_due_at: Some(SunriseTime::instant(due)),
+            ..TaskDraft::default()
+        }))
+        .await
+        .unwrap()
+        .entity;
+    let rang = about_tasks(&plan(&core).await)[0].clone();
+    assert_eq!(
+        (rang.kind, rang.fire_at_ms),
+        (NotificationKind::Deadline, at(NOW))
+    );
+
+    let press_at = NOW + 60_000;
+    let hour = Action::SnoozeOneHour;
+    assert_eq!(
+        pressed(&core, press_at, &rang, hour).await,
+        PressOutcome::Done
+    );
+    let request = ScheduleRequest {
+        now_ms: press_at,
+        delivered: vec![DeliveredNotification {
+            identifier: rang.identifier.clone(),
+            occurrence: Some(rang.occurrence.clone()),
+        }],
+        ..request(Vec::new())
+    };
+    let s = schedule(&core, request).await.unwrap();
+    let again = about_tasks(&s)[0].clone();
+    assert_eq!(again.fire_at_ms, at(press_at) + 60 * 60_000);
+    assert_eq!(s.changes.clear, std::slice::from_ref(&rang.identifier));
+    assert_eq!(
+        pressed(&core, press_at, &rang, hour).await,
+        PressOutcome::Stale
+    );
+    // The snoozed one can be snoozed in its turn.
+    let next = press_at + 60 * 60_000;
+    assert_eq!(pressed(&core, next, &again, hour).await, PressOutcome::Done);
+    let s = later(&core, next).await;
+    assert_eq!(about_tasks(&s)[0].fire_at_ms, at(next) + 60 * 60_000);
+
+    // Mark Done on the one on screen now completes the task, and after that no
+    // button does anything.
+    let rings = s.planned.iter().find(|n| n.entity == Some(id)).unwrap();
+    let done = Action::MarkDone;
+    assert_eq!(pressed(&core, next, rings, done).await, PressOutcome::Done);
+    let QueryResult::Task(t) = core.query(Query::EntityById(id)).await.unwrap() else {
+        panic!("the task is there");
+    };
+    assert_eq!(t.state.effective(), sunrise_domain::TaskState::Done);
+    assert_eq!(pressed(&core, next, rings, done).await, PressOutcome::Stale);
+    core.shutdown().await;
+}
+
+/// A task reminder's snooze is a move of the task's plan, the client's to
+/// make so it can be undone; a time since changed makes it stale.
+#[tokio::test]
+async fn a_task_reminders_snooze_is_handed_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let (_, task) = task_in(&core, "Work", 0).await;
+    let rang = about_tasks(&plan(&core).await)[0].clone();
+    assert_eq!(
+        pressed(&core, NOW, &rang, Action::SnoozeTomorrow).await,
+        PressOutcome::SnoozeTask(task, SnoozeSpan::Tomorrow)
+    );
+    core.submit(Command::DeferTaskTo {
+        id: task,
+        to: SunriseTime::instant(jiff::Timestamp::from_millisecond(at(NOW) + 1).unwrap()),
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        pressed(&core, NOW, &rang, Action::SnoozeTomorrow).await,
+        PressOutcome::Stale
+    );
+    core.shutdown().await;
+}
+
+/// `+5 min` moves the end every device announces; `Start Break` ends the
+/// session and starts one, once.
+#[tokio::test]
+async fn a_sessions_buttons_extend_it_and_start_its_break() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let (_, task) = task_in(&core, "Work", 60 * 24).await;
+    core.submit(Command::StartFocus(sunrise_core::FocusStartDraft {
+        task_id: task,
+        kind: sunrise_domain::FocusKind::Work,
+        length: sunrise_domain::SessionLength::OnePomodoro,
+        energy: None,
+    }))
+    .await
+    .unwrap();
+    let end = |s: Schedule| {
+        s.planned
+            .into_iter()
+            .find(|n| n.kind == NotificationKind::FocusEnd)
+    };
+    let over = end(plan(&core).await).unwrap();
+    let now_ms = NOW + 26 * 60_000;
+    let more = Action::AddFiveMinutes;
+    assert_eq!(
+        pressed(&core, now_ms, &over, more).await,
+        PressOutcome::Done
+    );
+    let longer = end(later(&core, now_ms).await).unwrap();
+    assert_eq!(longer.fire_at_ms, at(now_ms) + 5 * 60_000);
+
+    let rest = Action::StartBreak;
+    assert_eq!(
+        pressed(&core, now_ms, &longer, rest).await,
+        PressOutcome::Done
+    );
+    let running = running_sessions(&core).await.unwrap();
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].kind, sunrise_domain::FocusKind::Break);
+    assert_eq!(
+        pressed(&core, now_ms, &longer, rest).await,
+        PressOutcome::Stale
+    );
+    let resting = end(plan(&core).await).unwrap();
+    let stop = Action::EndSession;
+    assert_eq!(
+        pressed(&core, NOW, &resting, stop).await,
+        PressOutcome::Done
+    );
+    assert!(running_sessions(&core).await.unwrap().is_empty());
+    core.shutdown().await;
+}
+
+/// `Skip` on a routine reminder drops that occurrence, and `Start Focus` on a
+/// block starts a session on its first open task, never a second one.
+#[tokio::test]
+async fn a_routine_is_skipped_and_a_blocks_task_is_focused_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    core.submit(Command::CreateRoutine(sunrise_domain::RoutineDraft {
+        template: sunrise_domain::TaskTemplate {
+            title: "Stretch".into(),
+            stream_id: None,
+            contexts: Vec::new(),
+            energy: None,
+            priority: None,
+            estimated_duration_s: None,
+            body: None,
+            unknown: sunrise_domain::Unknowns::new(),
+        },
+        rrule: sunrise_domain::RRule::parse("FREQ=DAILY").unwrap(),
+        timezone: "America/Toronto".into(),
+        starts_at: SunriseTime::floating(jiff::civil::date(2026, 6, 1).at(9, 0, 0, 0)),
+        ends_at: None,
+        scheduling_constraints: Vec::new(),
+        catchup_policy: sunrise_domain::RoutineCatchupPolicy::Skip,
+    }))
+    .await
+    .unwrap();
+    let now_ms = u64::try_from(at(NOW)).unwrap();
+    core.submit(Command::MaterializeRoutines { now_ms })
+        .await
+        .unwrap();
+    let due = |s: Schedule| {
+        s.planned
+            .into_iter()
+            .find(|n| n.kind == NotificationKind::RoutineDue)
+    };
+    let first = due(plan(&core).await).unwrap();
+    assert_eq!(first.fire_at_ms, at(NOW) + 60 * 60_000, "09:00 EDT");
+    let skip = Action::Skip;
+    assert_eq!(pressed(&core, NOW, &first, skip).await, PressOutcome::Done);
+    let next = due(plan(&core).await).unwrap();
+    assert_eq!(next.fire_at_ms, first.fire_at_ms + 24 * 60 * 60_000);
+    assert_eq!(pressed(&core, NOW, &first, skip).await, PressOutcome::Stale);
+
+    let (_, task) = task_in(&core, "Work", 5 * 60).await;
+    let starts = jiff::Timestamp::from_millisecond(at(NOW) + 15 * 60_000).unwrap();
+    core.submit(Command::CreateBlock(sunrise_domain::BlockDraft {
+        stream_id: None,
+        starts_at: SunriseTime::instant(starts),
+        ends_at: SunriseTime::instant(starts + jiff::SignedDuration::from_mins(60)),
+        title: Some("Deep work".into()),
+        title_track_task: false,
+        tasks: vec![task],
+    }))
+    .await
+    .unwrap();
+    let s = plan(&core).await;
+    let block = s
+        .planned
+        .iter()
+        .find(|n| n.kind == NotificationKind::BlockStart)
+        .unwrap();
+    assert_eq!(block.fire_at_ms, at(NOW), "15 minutes before");
+    let focus = Action::StartFocus;
+    assert_eq!(pressed(&core, NOW, block, focus).await, PressOutcome::Done);
+    assert_eq!(pressed(&core, NOW, block, focus).await, PressOutcome::Done);
+    let running = running_sessions(&core).await.unwrap();
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].task, task);
     core.shutdown().await;
 }

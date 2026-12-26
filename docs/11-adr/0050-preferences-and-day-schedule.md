@@ -6,6 +6,9 @@
 whose rule that notification settings "are configured per device and never
 synced" is replaced by per-key scope (§2).
 
+**Amended by** [ADR-0084](./0084-every-device-reminds.md): there is no primary
+notification device; every device reminds.
+
 **Depends on** [ADR-0044](./0044-per-field-ops.md) (per-field registers) and
 ADR-0045 (lossless unknown values). **Used by**
 [ADR-0047](./0047-deadlines-and-lateness.md) (`stale_after_days`, the end of a

@@ -1,37 +1,238 @@
-//! The planner and the reconcile, ported from the Apple client's
-//! `ReminderPlanTests` and corrected where that client keyed a reminder on
-//! its fire time.
+//! The plan without a vault: what each kind says and when.
 
+use super::plan::{extended, place_all, snoozed, stale, Placement};
+use super::sources::{candidates, Candidate, Sources};
 use super::*;
-use jiff::civil;
-use sunrise_domain::{plan_reminders, ReminderCandidate, ReminderSettings, SunriseTime};
+use jiff::civil::{self, time};
+use jiff::SignedDuration;
+use sunrise_core::DeadlineCandidate;
+use sunrise_domain::{
+    occurrence_token, plan_reminders, DaySchedule, DayWindow, FocusKind, FocusWindow, PrefScope,
+    PrefSource, PrefValue, ReminderCandidate, ReminderKind, ResolvedPref, Snooze, SnoozeKey,
+    SunriseTime,
+};
 use sunrise_id::EntityKind;
 
-fn task_ref() -> EntityRef {
-    EntityRef::new(EntityKind::Task, [1; 16])
-}
-fn block_ref() -> EntityRef {
-    EntityRef::new(EntityKind::Block, [2; 16])
+mod holds;
+mod identity;
+
+fn ts(s: &str) -> Timestamp {
+    s.parse().expect(s)
 }
 
-const AT: i64 = 1_700_000_000_000;
+fn ms(s: &str) -> i64 {
+    ts(s).as_millisecond()
+}
 
-fn reminder(entity: EntityRef, kind: ReminderKind, fire_at_ms: i64) -> ReminderIntent {
-    ReminderIntent {
-        entity,
-        kind,
-        fire_at: Timestamp::from_millisecond(fire_at_ms).unwrap(),
-        title: "Renew passport".to_owned(),
-        deferred_from: None,
+fn task(n: u8) -> EntityRef {
+    EntityRef::new(EntityKind::Task, [n; 16])
+}
+
+fn set(key: &'static str, value: PrefValue) -> ResolvedPref {
+    ResolvedPref {
+        key,
+        scope: PrefScope::VaultOverridable,
+        value: Some(value),
+        source: PrefSource::Overlay,
+        vault_set: false,
     }
 }
 
-fn task_at(ms: i64) -> ReminderIntent {
-    reminder(task_ref(), ReminderKind::Task, ms)
+fn off(key: &'static str) -> ResolvedPref {
+    set(key, PrefValue::Bool(false))
 }
 
-fn plan_utc(intents: &[ReminderIntent]) -> Vec<PlannedNotification> {
-    plan(intents, &TimeZone::UTC, ClockStyle::H24, MAX_SCHEDULED)
+const NO_BRIEF: &str = "notifications.morning_brief.enabled";
+const NO_EVENING: &str = "notifications.evening_plan.enabled";
+
+/// Wake 07:00, sleep 23:00 every day.
+fn day() -> DaySchedule {
+    DaySchedule {
+        weekday: [DayWindow::new(time(7, 0, 0, 0), time(23, 0, 0, 0)); 7],
+        ..DaySchedule::default()
+    }
+}
+
+struct Case {
+    prefs: Vec<ResolvedPref>,
+    now: Timestamp,
+    zone: &'static str,
+    schedule: DaySchedule,
+    reminders: Vec<ReminderCandidate>,
+    deadlines: Vec<DeadlineCandidate>,
+    triage: Vec<EntityRef>,
+    sessions: Vec<RunningSession>,
+    snoozes: BTreeMap<SnoozeKey, Snooze>,
+    horizon_s: i64,
+}
+
+impl Case {
+    /// 05:00 EST on Monday 2026-03-02, planning a day, with the wind-down
+    /// off: `day()` has a sleep time, and most cases are not about it.
+    fn new() -> Self {
+        Self {
+            prefs: vec![off("notifications.wind_down.enabled")],
+            now: ts("2026-03-02T10:00Z"),
+            zone: "America/New_York",
+            schedule: day(),
+            reminders: Vec::new(),
+            deadlines: Vec::new(),
+            triage: Vec::new(),
+            sessions: Vec::new(),
+            snoozes: BTreeMap::new(),
+            horizon_s: 24 * 3600,
+        }
+    }
+
+    /// The same with neither brief nor evening plan.
+    fn bare() -> Self {
+        let mut c = Self::new();
+        c.prefs.extend([off(NO_BRIEF), off(NO_EVENING)]);
+        c
+    }
+
+    fn at(mut self, now: &str) -> Self {
+        self.now = ts(now);
+        self
+    }
+
+    fn tz(&self) -> TimeZone {
+        TimeZone::get(self.zone).unwrap()
+    }
+
+    fn horizon(&self) -> Timestamp {
+        self.now + SignedDuration::from_secs(self.horizon_s)
+    }
+
+    fn candidates(&self, ledger: &mut NotificationLedger) -> Vec<(Candidate, bool)> {
+        let policy = notification_policy(&self.prefs);
+        let tz = self.tz();
+        let due = sunrise_domain::ReminderSettings {
+            quiet_hours: None,
+            ..policy.reminders.clone()
+        };
+        let reminders = plan_reminders(
+            &self.reminders,
+            self.now - SignedDuration::from_hours(7 * 24),
+            self.horizon(),
+            &tz,
+            &due,
+        );
+        candidates(
+            &policy,
+            &Sources {
+                now: self.now,
+                horizon: self.horizon(),
+                tz: &tz,
+                clock: ClockStyle::H24,
+                schedule: &self.schedule,
+                reminders: &reminders,
+                deadlines: &self.deadlines,
+                triage: &self.triage,
+                sessions: &self.sessions,
+            },
+            ledger,
+        )
+        .into_iter()
+        .map(|c| snoozed(c, &self.snoozes))
+        .collect()
+    }
+
+    fn plan(&self, ledger: &mut NotificationLedger) -> Vec<PlannedNotification> {
+        let policy = notification_policy(&self.prefs);
+        let all = self.candidates(ledger);
+        let windows: Vec<FocusWindow> = self
+            .sessions
+            .iter()
+            .map(|s| FocusWindow {
+                start: s.start,
+                end: extended(s, &self.snoozes),
+            })
+            .collect();
+        place_all(
+            all,
+            &Placement {
+                now: self.now,
+                horizon: self.horizon(),
+                tz: &self.tz(),
+                clock: ClockStyle::H24,
+                quiet: policy.reminders.quiet_hours.as_ref(),
+                sessions: &windows,
+            },
+            ledger,
+        )
+    }
+
+    fn fresh(&self) -> Vec<PlannedNotification> {
+        self.plan(&mut NotificationLedger::new())
+    }
+
+    fn kinds(&self) -> Vec<(NotificationKind, i64)> {
+        self.fresh()
+            .iter()
+            .map(|n| (n.kind, n.fire_at_ms))
+            .collect()
+    }
+
+    fn snooze(&mut self, kind: NotificationKind, entity: Option<EntityRef>, of: &str, to: &str) {
+        self.snoozes.insert(
+            SnoozeKey { kind, entity },
+            Snooze {
+                of: of.to_owned(),
+                until_ms: ms(to),
+            },
+        );
+    }
+
+    fn cleared(&self, shown: &[PlannedNotification]) -> Vec<String> {
+        let delivered: Vec<DeliveredNotification> = shown
+            .iter()
+            .map(|n| DeliveredNotification {
+                identifier: n.identifier.clone(),
+                occurrence: Some(n.occurrence.clone()),
+            })
+            .collect();
+        stale(
+            &self.candidates(&mut NotificationLedger::new()),
+            &delivered,
+            self.now,
+        )
+    }
+}
+
+fn candidate(kind: ReminderKind, entity: EntityRef, at: SunriseTime) -> ReminderCandidate {
+    ReminderCandidate {
+        entity,
+        kind,
+        at,
+        title: "Renew passport".to_owned(),
+        own_lead_s: Some(0),
+        stream_lead_s: None,
+        occurrence_key: None,
+    }
+}
+
+fn task_at(n: u8, at: &str) -> ReminderCandidate {
+    candidate(ReminderKind::Task, task(n), SunriseTime::instant(ts(at)))
+}
+
+fn deadline(n: u8, at: SunriseTime) -> DeadlineCandidate {
+    DeadlineCandidate {
+        task: task(n),
+        title: format!("deadline {n}"),
+        hard_due_at: at,
+    }
+}
+
+fn session(kind: FocusKind, start: &str, end: Option<&str>) -> RunningSession {
+    RunningSession {
+        id: EntityRef::new(EntityKind::FocusSession, [7; 16]),
+        task: task(1),
+        title: "Write the report".to_owned(),
+        kind,
+        start: ts(start),
+        end: end.map(ts),
+    }
 }
 
 fn pending_of(planned: &[PlannedNotification]) -> Vec<PendingNotification> {
@@ -44,388 +245,412 @@ fn pending_of(planned: &[PlannedNotification]) -> Vec<PendingNotification> {
         .collect()
 }
 
-/// The identity that makes rescheduling idempotent: the same intent computed
-/// twice, on either side of a sync, gives the same string.
+// --- the daily kinds ----------------------------------------------------
+
+/// Every planner day in the window has its own brief and evening plan: a
+/// device not opened for days still gets each morning's.
 #[test]
-fn the_same_intent_always_gets_the_same_identifier() {
-    assert_eq!(identifier_of(&task_at(AT)), identifier_of(&task_at(AT)));
-    assert!(identifier_of(&task_at(AT)).starts_with(IDENTIFIER_PREFIX));
+fn every_day_of_the_window_has_a_brief_and_an_evening_plan() {
+    let c = Case {
+        horizon_s: 3 * 24 * 3600,
+        ..Case::new()
+    };
+    let plan = c.fresh();
+    let got: Vec<_> = plan
+        .iter()
+        .map(|n| (n.identifier.as_str(), n.fire_at_ms))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "sunrise.notify.morning_brief.2026-03-02",
+                ms("2026-03-02T12:15Z")
+            ),
+            (
+                "sunrise.notify.evening_plan.2026-03-02",
+                ms("2026-03-03T02:00Z")
+            ),
+            (
+                "sunrise.notify.morning_brief.2026-03-03",
+                ms("2026-03-03T12:15Z")
+            ),
+            (
+                "sunrise.notify.evening_plan.2026-03-03",
+                ms("2026-03-04T02:00Z")
+            ),
+            (
+                "sunrise.notify.morning_brief.2026-03-04",
+                ms("2026-03-04T12:15Z")
+            ),
+            (
+                "sunrise.notify.evening_plan.2026-03-04",
+                ms("2026-03-05T02:00Z")
+            ),
+        ],
+        "07:15 and 21:00 EST"
+    );
+    assert_eq!(plan[0].link, "sunrise://morning");
+    assert_eq!(plan[0].body, MORNING_BODY);
+    assert_eq!(plan[0].actions, [NotificationAction::PlanMyDay]);
+    assert!(plan.iter().all(|n| n.deferred_from_ms.is_none()));
 }
 
-/// Entity and rule change the identity; the fire time does not
-/// (`docs/11-adr/0066-times-survive-travel.md` §5). The Apple planner put the
-/// fire time in, so a moved reminder was a different alert; here it is the
-/// same alert at a new revision.
 #[test]
-fn entity_and_kind_change_the_identity_and_the_fire_time_does_not() {
-    let base = identifier_of(&task_at(AT));
-    assert_ne!(
-        base,
-        identifier_of(&reminder(block_ref(), ReminderKind::Task, AT))
-    );
-    assert_ne!(
-        base,
-        identifier_of(&reminder(task_ref(), ReminderKind::Block, AT))
-    );
-    assert_ne!(
-        base,
-        identifier_of(&reminder(task_ref(), ReminderKind::Routine, AT))
-    );
-    assert_eq!(base, identifier_of(&task_at(AT + 60_000)));
-    assert_ne!(
-        notification(&task_at(AT), &TimeZone::UTC, ClockStyle::H24).revision,
-        notification(&task_at(AT + 60_000), &TimeZone::UTC, ClockStyle::H24).revision,
-    );
-}
-
-/// A change feed that fires forty times during a sync burst must not produce
-/// forty alerts.
-#[test]
-fn a_second_reconcile_with_the_same_intents_does_nothing() {
-    let desired = plan_utc(&[task_at(AT), reminder(block_ref(), ReminderKind::Block, AT)]);
-    let first = reconcile(&desired, &[]);
-    assert_eq!(first.add.len(), 2);
-    assert!(first.cancel.is_empty() && first.replace.is_empty());
-
-    let second = reconcile(&desired, &pending_of(&first.add));
-    assert!(second.is_empty(), "an unchanged schedule is not rewritten");
-    assert_eq!(second.kept.len(), 2);
-}
-
-/// A task moved to a new time keeps its identifier and is replaced in place:
-/// nothing is cancelled, nothing added beside it.
-#[test]
-fn a_reminder_that_moved_is_replaced_under_its_identifier() {
-    let before = plan_utc(&[task_at(AT)]);
-    let after = plan_utc(&[task_at(AT + 3_600_000)]);
-    let r = reconcile(&after, &pending_of(&before));
-    assert!(r.add.is_empty() && r.cancel.is_empty());
-    assert_eq!(r.replace, after);
-}
-
-/// A retitled reminder fires at the same instant and still has to be
-/// replaced, or the OS shows the old title.
-#[test]
-fn a_retitled_reminder_is_replaced() {
-    let before = plan_utc(&[task_at(AT)]);
-    let mut renamed = task_at(AT);
-    renamed.title = "Renew the passport".to_owned();
-    let r = reconcile(&plan_utc(&[renamed]), &pending_of(&before));
-    assert_eq!(r.replace.len(), 1);
-}
-
-/// Requests from a build that keyed on the fire time carry no revision and
-/// another identifier: they are withdrawn and their reminders re-added once,
-/// under the stable identifier.
-#[test]
-fn a_request_from_before_stable_identifiers_is_withdrawn_once() {
-    let legacy = format!("{IDENTIFIER_PREFIX}task.{}.{AT}", task_ref());
-    let desired = plan_utc(&[task_at(AT)]);
-    let r = reconcile(
-        &desired,
-        &[PendingNotification {
-            identifier: legacy.clone(),
-            revision: None,
-        }],
-    );
-    assert_eq!(r.cancel, [legacy]);
-    assert_eq!(r.add, desired);
-
-    let held_without_revision = PendingNotification {
-        identifier: desired[0].identifier.clone(),
-        revision: None,
+fn without_a_day_schedule_the_briefs_fire_at_eight_and_twenty() {
+    let c = Case {
+        schedule: DaySchedule::default(),
+        ..Case::new()
     };
     assert_eq!(
-        reconcile(&desired, &[held_without_revision]).replace,
-        desired
+        c.kinds(),
+        [
+            (NotificationKind::MorningBrief, ms("2026-03-02T13:00Z")),
+            (NotificationKind::EveningPlan, ms("2026-03-03T01:00Z")),
+        ]
     );
 }
 
-/// Nothing wanted means everything of ours withdrawn — a device demoted from
-/// primary, or a user turning reminders off.
 #[test]
-fn an_empty_schedule_cancels_what_was_pending() {
-    let pending = pending_of(&plan_utc(&[task_at(AT)]));
-    let r = reconcile(&[], &pending);
-    assert_eq!(r.cancel, [pending[0].identifier.clone()]);
-    assert!(r.add.is_empty());
+fn offsets_move_the_briefs_and_a_toggle_silences_its_kind() {
+    let mut c = Case::new();
+    c.prefs.extend([
+        set(
+            "notifications.morning_brief.offset_s",
+            PrefValue::Int(-1800),
+        ),
+        set("notifications.evening_plan.offset_s", PrefValue::Int(600)),
+    ]);
+    assert_eq!(
+        c.kinds(),
+        [
+            (NotificationKind::MorningBrief, ms("2026-03-02T11:30Z")),
+            (NotificationKind::EveningPlan, ms("2026-03-03T03:50Z")),
+        ]
+    );
+    for (key, left) in [
+        (NO_BRIEF, NotificationKind::EveningPlan),
+        (NO_EVENING, NotificationKind::MorningBrief),
+    ] {
+        let mut c = Case::new();
+        c.prefs.push(off(key));
+        let kinds: Vec<_> = c.kinds().iter().map(|k| k.0).collect();
+        assert_eq!(kinds, [left], "{key}");
+    }
 }
 
-/// Reconciliation cancels; without a namespace it would cancel others' work.
+/// A brief on a DST day lands on its wall clock; one in the fold fires once,
+/// from the earlier instant; one in the gap moves forward by the gap.
 #[test]
-fn nothing_outside_the_namespace_is_touched() {
-    let foreign = ["com.apple.something", "sunrise.other.thing"].map(|id| PendingNotification {
-        identifier: id.to_owned(),
-        revision: None,
-    });
-    assert!(reconcile(&[], &foreign).is_empty());
+fn a_brief_on_a_dst_day_lands_at_its_wall_clock() {
+    let spring = Case::new().at("2026-03-08T06:00Z");
+    assert_eq!(spring.kinds()[0].1, ms("2026-03-08T11:15Z"), "07:15 EDT");
+    let autumn = Case::new().at("2026-11-01T04:00Z");
+    assert_eq!(autumn.kinds()[0].1, ms("2026-11-01T12:15Z"), "07:15 EST");
+    assert_eq!(autumn.kinds()[1].1, ms("2026-11-02T02:00Z"), "21:00 EST");
+
+    let wakes = |h: i8, now: &str| {
+        let c = Case {
+            schedule: DaySchedule {
+                weekday: [DayWindow::new(time(h, 30, 0, 0), time(23, 0, 0, 0)); 7],
+                ..DaySchedule::default()
+            },
+            horizon_s: 48 * 3600,
+            ..Case::new()
+        };
+        let mut briefs = c.at(now).kinds();
+        briefs.retain(|(k, _)| *k == NotificationKind::MorningBrief);
+        briefs[0].1
+    };
+    assert_eq!(wakes(1, "2026-11-01T04:00Z"), ms("2026-11-01T05:45Z"));
+    assert_eq!(
+        wakes(1, "2026-11-01T05:50Z"),
+        ms("2026-11-02T06:45Z"),
+        "tomorrow's, not the fold's second 01:45"
+    );
+    assert_eq!(wakes(2, "2026-03-08T05:00Z"), ms("2026-03-08T07:45Z"));
 }
 
-/// The earliest survive the cap, in order, and the cut is the same on every
-/// run.
+fn winds_down(h: i8, m: i8, now: &str) -> (String, i64) {
+    let mut c = Case::bare().at(now);
+    c.prefs.remove(0);
+    c.zone = "America/Toronto";
+    c.horizon_s = 48 * 3600;
+    c.schedule.weekday = [DayWindow::new(time(7, 0, 0, 0), time(h, m, 0, 0)); 7];
+    let n = c.fresh().remove(0);
+    assert_eq!(n.kind, NotificationKind::WindDown);
+    (n.occurrence, n.fire_at_ms)
+}
+
+/// An hour before the sleep time, by the timeline: a sleep time in the fold
+/// takes its earlier instant, and one in the gap moves forward.
 #[test]
-fn the_earliest_reminders_are_the_ones_that_survive_the_cap() {
-    let mut many: Vec<ReminderIntent> = (0..80u8)
-        .map(|n| {
-            reminder(
-                EntityRef::new(EntityKind::Task, [n; 16]),
-                ReminderKind::Task,
-                AT + i64::from(n) * 60_000,
-            )
-        })
+fn a_wind_down_fires_its_lead_before_each_nights_sleep() {
+    let is = |got: (String, i64), date: &str, at: &str| {
+        assert_eq!(got, (date.to_owned(), ms(at)));
+    };
+    is(
+        winds_down(1, 0, "2026-03-03T03:00Z"),
+        "2026-03-02",
+        "2026-03-03T05:00Z",
+    );
+    is(
+        winds_down(1, 30, "2026-11-01T02:00Z"),
+        "2026-10-31",
+        "2026-11-01T04:30Z",
+    );
+    is(
+        winds_down(1, 30, "2026-11-01T04:31Z"),
+        "2026-11-01",
+        "2026-11-02T05:30Z",
+    );
+    is(
+        winds_down(2, 15, "2026-11-01T02:00Z"),
+        "2026-10-31",
+        "2026-11-01T06:15Z",
+    );
+    is(
+        winds_down(2, 30, "2026-03-08T02:00Z"),
+        "2026-03-07",
+        "2026-03-08T06:30Z",
+    );
+    let mut none = Case::bare();
+    none.prefs.remove(0);
+    none.schedule = DaySchedule::default();
+    assert!(none.kinds().is_empty(), "no sleep time, no wind-down");
+}
+
+/// The weekly review comes on its weekday and time, each under its date: on
+/// Fridays at 16:00 until someone picks another.
+#[test]
+fn the_weekly_review_follows_its_cadence() {
+    let mut c = Case::bare();
+    c.horizon_s = 15 * 24 * 3600;
+    let review = NotificationKind::WeeklyReview;
+    assert_eq!(
+        c.kinds(),
+        [
+            (review, ms("2026-03-06T21:00Z")),
+            (review, ms("2026-03-13T20:00Z"))
+        ]
+    );
+    c.prefs.push(set(
+        "review.cadence",
+        PrefValue::Cadence {
+            day: sunrise_domain::Weekday::Su,
+            at: time(17, 0, 0, 0),
+        },
+    ));
+    let plan = c.fresh();
+    let got: Vec<_> = plan
+        .iter()
+        .map(|n| (n.occurrence.as_str(), n.fire_at_ms))
         .collect();
-    many.reverse();
-    let planned = plan_utc(&many);
-    assert_eq!(planned.len(), MAX_SCHEDULED);
-    assert_eq!(planned[0].fire_at_ms, AT);
-    assert!(planned
-        .windows(2)
-        .all(|w| w[0].fire_at_ms <= w[1].fire_at_ms));
-    assert!(plan(&many, &TimeZone::UTC, ClockStyle::H24, 0).is_empty());
+    assert_eq!(
+        got,
+        [
+            ("2026-03-08", ms("2026-03-08T21:00Z")),
+            ("2026-03-15", ms("2026-03-15T21:00Z")),
+        ],
+        "17:00 EDT, from the day the clocks change"
+    );
+    assert_eq!(plan[0].link, "sunrise://review");
+    c.prefs.push(off("notifications.weekly_review.enabled"));
+    assert!(c.kinds().is_empty());
 }
 
-/// Ties on the instant break on the identifier, and one identity is held once.
+// --- tasks, blocks, routines, deadlines ---------------------------------
+
 #[test]
-fn a_tie_is_ordered_and_a_duplicate_identity_is_held_once() {
-    let a = reminder(task_ref(), ReminderKind::Task, AT);
-    let b = reminder(block_ref(), ReminderKind::Block, AT);
-    let one = plan_utc(&[a.clone(), b.clone()]);
-    let two = plan_utc(&[b, a.clone()]);
-    assert_eq!(one, two);
-    assert_eq!(plan_utc(&[task_at(AT + 1), a]).len(), 1);
+fn a_reminder_carries_its_link_and_its_buttons() {
+    let mut c = Case::bare();
+    let block = EntityRef::new(EntityKind::Block, [2; 16]);
+    let at = SunriseTime::instant(ts("2026-03-02T15:00Z"));
+    let mut occurrence = candidate(ReminderKind::Block, block, at.clone());
+    occurrence.occurrence_key = Some("2026-03-02T10:00".into());
+    c.reminders = vec![
+        task_at(1, "2026-03-02T14:00Z"),
+        occurrence,
+        candidate(ReminderKind::Routine, task(3), at),
+    ];
+    let plan = c.fresh();
+    assert_eq!(plan.len(), 3);
+    let of = |k| plan.iter().find(|n| n.kind == k).unwrap();
+
+    let t = of(NotificationKind::TaskReminder);
+    assert_eq!(
+        t.identifier,
+        format!("sunrise.notify.task_reminder.{}", task(1))
+    );
+    assert_eq!(t.link, format!("sunrise://task/{}", task(1)));
+    assert!(t.body.is_empty());
+
+    let b = of(NotificationKind::BlockStart);
+    assert_eq!(
+        b.identifier,
+        format!("sunrise.notify.block_start.{block}.2026-03-02T10:00")
+    );
+    assert_eq!(b.link, format!("sunrise://entity/{block}"));
+    assert_eq!(b.body, BLOCK_STARTING);
+    assert_eq!(
+        b.actions,
+        [
+            NotificationAction::StartFocus,
+            NotificationAction::SnoozeFiveMinutes
+        ]
+    );
+    let r = of(NotificationKind::RoutineDue);
+    assert!(r.actions.contains(&NotificationAction::Skip));
+    assert_eq!(r.link, format!("sunrise://task/{}", task(3)));
 }
 
-/// A block has no Mark Done and no snooze behind it; a task has both.
 #[test]
-fn a_block_carries_no_actions_and_a_task_carries_three() {
-    assert!(ReminderCategory::Block.snooze_spans().is_empty());
-    assert!(!ReminderCategory::Block.offers_completion());
-    assert!(ReminderCategory::Task.offers_completion());
+fn a_hard_deadline_fires_its_lead_before_or_at_the_brief_of_its_date() {
+    let mut c = Case::bare();
+    c.deadlines = vec![
+        deadline(1, SunriseTime::instant(ts("2026-03-02T22:00Z"))),
+        deadline(
+            2,
+            SunriseTime::AllDay {
+                date: civil::date(2026, 3, 2),
+            },
+        ),
+        deadline(3, SunriseTime::instant(ts("2026-03-02T09:00Z"))),
+    ];
+    let plan = c.fresh();
+    let got: Vec<_> = plan
+        .iter()
+        .map(|n| (n.entity, n.fire_at_ms, n.body.as_str()))
+        .collect();
     assert_eq!(
-        ReminderCategory::Task.snooze_spans(),
-        [SnoozeSpan::OneHour, SnoozeSpan::Tomorrow]
+        got,
+        [
+            (Some(task(2)), ms("2026-03-02T12:15Z"), "Due today"),
+            (Some(task(1)), ms("2026-03-02T21:00Z"), "Due 17:00"),
+        ],
+        "an hour before, and one already past is not planned"
+    );
+    assert_eq!(plan[1].link, format!("sunrise://task/{}", task(1)));
+    c.prefs
+        .push(set("notifications.deadline.lead_s", PrefValue::Uint(600)));
+    assert_eq!(c.fresh()[1].fire_at_ms, ms("2026-03-02T21:50Z"));
+    c.prefs.push(off("notifications.deadline.enabled"));
+    assert!(c.kinds().is_empty());
+}
+
+/// The window is closed at both ends.
+#[test]
+fn the_window_holds_its_ends_and_nothing_past_them() {
+    let mut c = Case::bare();
+    c.horizon_s = 3600;
+    c.prefs
+        .push(set("notifications.deadline.lead_s", PrefValue::Uint(0)));
+    c.deadlines = [
+        "2026-03-02T10:00Z",
+        "2026-03-02T11:00Z",
+        "2026-03-02T11:00:01Z",
+    ]
+    .iter()
+    .zip(1u8..)
+    .map(|(at, n)| deadline(n, SunriseTime::instant(ts(at))))
+    .collect();
+    let planned: Vec<_> = c.fresh().iter().filter_map(|n| n.entity).collect();
+    assert_eq!(planned, [task(1), task(2)]);
+}
+
+// --- the triage nudge ---------------------------------------------------
+
+/// With the brief on, the queue is folded into the next one only: what it
+/// will hold later is not known today.
+#[test]
+fn the_triage_queue_is_named_by_the_next_brief_alone() {
+    let mut c = Case::new();
+    c.triage = vec![task(1), task(2), task(3)];
+    c.horizon_s = 48 * 3600;
+    let mut briefs = c.fresh();
+    assert!(briefs
+        .iter()
+        .all(|n| n.kind != NotificationKind::TriageNudge));
+    briefs.retain(|n| n.kind == NotificationKind::MorningBrief);
+    assert_eq!(briefs[0].body, "3 tasks need a decision");
+    assert_eq!(briefs[0].count, Some(3));
+    assert!(briefs[0].actions.contains(&NotificationAction::OpenTriage));
+    assert_eq!(
+        (briefs[1].body.as_str(), briefs[1].count),
+        (MORNING_BODY, None)
     );
 }
 
-/// A routine occurrence gets the task buttons, but not the task identity.
+/// With the brief off the nudge fires alone, once a day, and only for a queue
+/// that changed.
 #[test]
-fn a_routine_is_scheduled_as_a_task_with_its_own_identity() {
-    let routine = notification(
-        &reminder(task_ref(), ReminderKind::Routine, AT),
-        &TimeZone::UTC,
-        ClockStyle::H24,
+fn the_triage_nudge_fires_once_for_a_changed_queue() {
+    let mut c = Case::bare();
+    c.triage = vec![task(1), task(2), task(3)];
+    let mut ledger = NotificationLedger::new();
+    let nudge = c.plan(&mut ledger);
+    assert_eq!(nudge.len(), 1);
+    assert_eq!(nudge[0].kind, NotificationKind::TriageNudge);
+    assert_eq!(nudge[0].fire_at_ms, ms("2026-03-02T12:15Z"));
+    assert_eq!(nudge[0].link, "sunrise://triage");
+    assert_eq!(nudge[0].level, InterruptionLevel::Passive);
+    assert_eq!(c.plan(&mut ledger.clone()), nudge, "the same request");
+
+    // It fired. An untouched queue does not nag tomorrow; a changed one does.
+    c.now = ts("2026-03-02T13:00Z");
+    assert!(c.plan(&mut ledger).is_empty());
+    assert_eq!(
+        ledger.nudged.as_ref().map(|n| n.date),
+        Some(civil::date(2026, 3, 2))
     );
-    assert_eq!(routine.category, ReminderCategory::Task);
-    assert_ne!(routine.identifier, identifier_of(&task_at(AT)));
+    let shown = [DeliveredNotification {
+        identifier: nudge[0].identifier.clone(),
+        occurrence: Some(nudge[0].occurrence.clone()),
+    }];
+    let standing = c.candidates(&mut ledger.clone());
+    assert!(stale(&standing, &shown, c.now).is_empty(), "still waiting");
+
+    c.triage.push(task(4));
+    let changed = c.plan(&mut ledger);
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].fire_at_ms, ms("2026-03-03T12:15Z"));
+    assert_eq!(changed[0].body, "4 tasks need a decision");
+
+    // An empty queue nudges nothing, forgets the one planned so it never
+    // counts as fired, and takes the one on screen away.
+    c.triage.clear();
+    let empty = c.candidates(&mut ledger);
+    assert_eq!(stale(&empty, &shown, c.now), [shown[0].identifier.clone()]);
+    assert_eq!(ledger.nudge_planned, None);
+    c.triage.push(task(9));
+    c.prefs.push(off("notifications.triage_nudge.enabled"));
+    assert!(c.fresh().is_empty());
 }
 
-/// The visible half of quiet-hours queueing, with the original time read in
-/// the reader's zone and written in the caller's clock style.
 #[test]
-fn a_quiet_hours_deferral_is_explained_on_the_notification() {
-    let mut queued = task_at(AT);
-    // 2023-11-14T06:30:00Z.
-    queued.deferred_from = Some(Timestamp::from_second(1_699_943_400).unwrap());
-    let utc = notification(&queued, &TimeZone::UTC, ClockStyle::H24);
-    assert_eq!(utc.body, "Held for quiet hours · due 06:30");
+fn a_queues_fingerprint_reads_its_ids_in_any_order() {
     assert_eq!(
-        utc.deferred_from_ms,
-        Some(1_699_943_400_000),
-        "the fact a localized body says"
+        triage_fingerprint(&[task(1), task(2)]),
+        triage_fingerprint(&[task(2), task(1)])
     );
-    let toronto = TimeZone::get("America/Toronto").unwrap();
-    assert_eq!(
-        body(&queued, &toronto, ClockStyle::H12),
-        "Held for quiet hours · due 1:30 AM"
+    assert_ne!(
+        triage_fingerprint(&[task(1)]),
+        triage_fingerprint(&[task(1), task(2)])
     );
-    assert!(notification(&task_at(AT), &TimeZone::UTC, ClockStyle::H24)
-        .body
-        .is_empty());
-
-    let mut block = reminder(block_ref(), ReminderKind::Block, AT);
-    assert_eq!(
-        body(&block, &TimeZone::UTC, ClockStyle::H24),
-        BLOCK_STARTING
-    );
-    block.deferred_from = queued.deferred_from;
-    assert_eq!(
-        body(&block, &TimeZone::UTC, ClockStyle::H24),
-        "Time block starting · Held for quiet hours · due 06:30"
-    );
+    // FNV-1a over the bytes and a terminating zero, the same on every build.
+    assert_eq!(fnv(FNV_BASIS, "a"), 0x089b_e207_b544_f1e4);
 }
 
 #[test]
 fn the_clock_style_follows_the_time_format_preference() {
-    assert_eq!(
-        ClockStyle::from_time_format(Some("h12"), true),
-        ClockStyle::H12
-    );
-    assert_eq!(
-        ClockStyle::from_time_format(Some("h24"), false),
-        ClockStyle::H24
-    );
-    assert_eq!(
-        ClockStyle::from_time_format(Some("locale"), true),
-        ClockStyle::H24
-    );
-    assert_eq!(ClockStyle::from_time_format(None, false), ClockStyle::H12);
-}
-
-fn toronto_candidate(n: u8, at: SunriseTime) -> ReminderCandidate {
-    ReminderCandidate {
-        entity: EntityRef::new(EntityKind::Task, [n; 16]),
-        kind: ReminderKind::Task,
-        at,
-        title: format!("task {n}"),
-        own_lead_s: None,
-        stream_lead_s: None,
-    }
-}
-
-/// `candidates` planned by a reader in Toronto over `[now, to]`.
-fn toronto_plan(candidates: &[ReminderCandidate], now: &str, to: &str) -> Vec<PlannedNotification> {
-    let toronto = TimeZone::get("America/Toronto").unwrap();
-    let intents = plan_reminders(
-        candidates,
-        now.parse().unwrap(),
-        to.parse().unwrap(),
-        &toronto,
-        &ReminderSettings::default(),
-    );
-    plan(&intents, &toronto, ClockStyle::H24, MAX_SCHEDULED)
-}
-
-/// A floating and a zoned reminder at the wall clock `at`.
-fn both_kinds_at(n: u8, at: civil::DateTime) -> [ReminderCandidate; 2] {
-    [
-        toronto_candidate(n, SunriseTime::floating(at)),
-        toronto_candidate(n + 1, SunriseTime::zoned(at, "America/Toronto")),
-    ]
-}
-
-fn ms_of(s: &str) -> i64 {
-    s.parse::<Timestamp>().unwrap().as_millisecond()
-}
-
-/// 2026-11-01 falls back in Toronto: a reminder at 01:30 fires at the earlier
-/// instant, 01:30 EDT, and one at 09:00 at 09:00 EST.
-#[test]
-fn a_reminder_in_a_fold_fires_at_the_earlier_instant() {
-    let day = civil::date(2026, 11, 1);
-    let candidates = [
-        both_kinds_at(1, day.at(1, 30, 0, 0)),
-        both_kinds_at(3, day.at(9, 0, 0, 0)),
-    ]
-    .concat();
-    let planned = toronto_plan(&candidates, "2026-11-01T04:00Z", "2026-11-01T20:00Z");
-    let fires: Vec<i64> = planned.iter().map(|n| n.fire_at_ms).collect();
-    let (fold, morning) = (ms_of("2026-11-01T05:30Z"), ms_of("2026-11-01T14:00Z"));
-    assert_eq!(fires, [fold, fold, morning, morning]);
-}
-
-/// Once the earlier instant has passed, the fold's second 01:30 is not a
-/// second firing: the reminder has gone from the plan.
-#[test]
-fn a_reminder_in_a_fold_is_not_planned_again_at_the_later_instant() {
-    let candidates = both_kinds_at(1, civil::date(2026, 11, 1).at(1, 30, 0, 0));
-    assert!(toronto_plan(&candidates, "2026-11-01T05:31Z", "2026-11-01T20:00Z").is_empty());
-}
-
-/// 2026-03-08 springs forward in Toronto: a reminder at 02:30 moves forward by
-/// the gap to 03:30 EDT, and one at 09:00 is 09:00 EDT.
-#[test]
-fn a_reminder_in_a_gap_moves_forward_by_the_gap() {
-    let day = civil::date(2026, 3, 8);
-    let candidates = [
-        both_kinds_at(1, day.at(2, 30, 0, 0)),
-        both_kinds_at(3, day.at(9, 0, 0, 0)),
-    ]
-    .concat();
-    let planned = toronto_plan(&candidates, "2026-03-08T05:00Z", "2026-03-08T20:00Z");
-    let fires: Vec<i64> = planned.iter().map(|n| n.fire_at_ms).collect();
-    let (gap, morning) = (ms_of("2026-03-08T07:30Z"), ms_of("2026-03-08T13:00Z"));
-    assert_eq!(fires, [gap, gap, morning, morning]);
-}
-
-/// Re-planning later on a DST day, before anything fires, gives the same
-/// requests, so the second reconcile has nothing to do.
-#[test]
-fn a_second_reconcile_on_a_dst_day_is_empty() {
-    for (at, first, again, to) in [
-        (
-            civil::date(2026, 11, 1).at(1, 30, 0, 0),
-            "2026-11-01T04:00Z",
-            "2026-11-01T05:00Z",
-            "2026-11-01T20:00Z",
-        ),
-        (
-            civil::date(2026, 3, 8).at(2, 30, 0, 0),
-            "2026-03-08T05:00Z",
-            "2026-03-08T07:00Z",
-            "2026-03-08T20:00Z",
-        ),
+    for (format, locale_24h, style) in [
+        (Some("h12"), true, ClockStyle::H12),
+        (Some("h24"), false, ClockStyle::H24),
+        (Some("locale"), true, ClockStyle::H24),
+        (None, false, ClockStyle::H12),
     ] {
-        let candidates = both_kinds_at(1, at);
-        let armed = toronto_plan(&candidates, first, to);
-        let added = reconcile(&armed, &[]);
-        assert_eq!(added.add, armed, "{first}");
-        let replanned = toronto_plan(&candidates, again, to);
-        let second = reconcile(&replanned, &pending_of(&added.add));
-        assert!(second.is_empty(), "{first}: {second:?}");
-        assert_eq!(second.kept.len(), 2, "{first}");
+        assert_eq!(ClockStyle::from_time_format(format, locale_24h), style);
     }
-}
-
-/// A zone change re-plans a floating reminder to its wall clock in the new
-/// zone, and the reconcile replaces it under the same identifier — the core
-/// half of #520. A zoned reminder keeps its instant and its revision.
-#[test]
-fn a_zone_change_replaces_a_floating_reminder_and_keeps_a_zoned_one() {
-    let nine = civil::date(2026, 6, 1).at(9, 0, 0, 0);
-    let toronto = TimeZone::get("America/Toronto").unwrap();
-    let london = TimeZone::get("Europe/London").unwrap();
-    let candidate = |n: u8, at: SunriseTime| ReminderCandidate {
-        entity: EntityRef::new(EntityKind::Task, [n; 16]),
-        kind: ReminderKind::Task,
-        at,
-        title: format!("task {n}"),
-        own_lead_s: None,
-        stream_lead_s: None,
-    };
-    let candidates = [
-        candidate(1, SunriseTime::floating(nine)),
-        candidate(
-            2,
-            SunriseTime::Instant {
-                at: nine.to_zoned(toronto.clone()).unwrap().timestamp(),
-            },
-        ),
-    ];
-    let now = Timestamp::from_second(1_780_272_000).unwrap(); // 2026-06-01T00:00Z
-    let horizon = now + jiff::SignedDuration::from_hours(48);
-    let settings = ReminderSettings::default();
-    let in_zone = |tz: &TimeZone| {
-        plan(
-            &plan_reminders(&candidates, now, horizon, tz, &settings),
-            tz,
-            ClockStyle::H24,
-            MAX_SCHEDULED,
-        )
-    };
-
-    let armed = in_zone(&toronto);
-    assert_eq!(armed.len(), 2);
-    let moved = in_zone(&london);
-    let r = reconcile(&moved, &pending_of(&armed));
-    assert!(r.add.is_empty() && r.cancel.is_empty(), "{r:?}");
-    assert_eq!(r.replace.len(), 1, "the floating one moved");
-    assert_eq!(r.replace[0].entity, candidates[0].entity);
-    assert_eq!(
-        r.replace[0].fire_at_ms,
-        nine.to_zoned(london).unwrap().timestamp().as_millisecond()
-    );
-    assert_eq!(
-        r.kept,
-        [identifier(candidates[1].entity, ReminderKind::Task)]
-    );
+    let at = ts("2026-03-02T11:30Z");
+    assert_eq!(ClockStyle::H12.format(at, &TimeZone::UTC), "11:30 AM");
 }

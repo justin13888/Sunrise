@@ -243,5 +243,7 @@ async fn the_old_checks_refuse(core: &Core, task: EntityRef) {
     );
     refused("deadline_candidates", core.deadline_candidates());
     refused("security_events", core.security_events());
+    refused("snoozes", core.snoozes());
+    refused("shared_changes", core.shared_changes(0));
     refused("oldest_unacked_ms", core.oldest_unacked_ms());
 }

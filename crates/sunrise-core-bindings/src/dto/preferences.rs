@@ -60,6 +60,14 @@ pub enum PreferenceValue {
     /// A `day_schedule.date.*` override saying there is no schedule that
     /// date.
     NoSchedule,
+    /// A snoozed notification (`notifications.snoozed.*` entries), which
+    /// [`crate::SunriseCore::press_notification`] writes.
+    Snooze {
+        /// Which firing was moved.
+        of: String,
+        /// When it fires instead, epoch ms.
+        until_ms: i64,
+    },
 }
 
 impl From<PrefValue> for PreferenceValue {
@@ -74,6 +82,7 @@ impl From<PrefValue> for PreferenceValue {
             PrefValue::TimeWindow { start, end } => Self::TimeWindow { start, end },
             PrefValue::DayWindow { wake, sleep } => Self::DayWindow { wake, sleep },
             PrefValue::NoSchedule => Self::NoSchedule,
+            PrefValue::Snooze { of, until_ms } => Self::Snooze { of, until_ms },
         }
     }
 }
@@ -90,6 +99,7 @@ impl From<PreferenceValue> for PrefValue {
             PreferenceValue::TimeWindow { start, end } => Self::TimeWindow { start, end },
             PreferenceValue::DayWindow { wake, sleep } => Self::DayWindow { wake, sleep },
             PreferenceValue::NoSchedule => Self::NoSchedule,
+            PreferenceValue::Snooze { of, until_ms } => Self::Snooze { of, until_ms },
         }
     }
 }

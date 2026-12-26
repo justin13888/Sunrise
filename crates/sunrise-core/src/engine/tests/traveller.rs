@@ -209,10 +209,7 @@ fn a_traveller_and_a_desk_at_home_agree_on_every_routine_occurrence() {
     );
     sync_both((&ea, &ca), &mut dba, (&eb, &cb), &mut dbb);
     let ny = TimeZone::get("America/New_York").unwrap();
-    let primary = ReminderSettings {
-        is_primary_device: true,
-        ..ReminderSettings::default()
-    };
+    let settings = ReminderSettings::default();
 
     let mut stretch_done = 0i64;
     let mut standup_done = 0i64;
@@ -243,7 +240,7 @@ fn a_traveller_and_a_desk_at_home_agree_on_every_routine_occurrence() {
             &dba,
             now.cast_signed(),
             now.cast_signed() + 4 * 3_600_000,
-            primary.clone(),
+            &settings.clone(),
         );
         let intent = intents
             .iter()

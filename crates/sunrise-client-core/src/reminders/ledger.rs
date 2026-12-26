@@ -7,7 +7,9 @@
 //! nudge do. A security alert is posted once per event and device; a stall
 //! is raised once and cleared silently; the zone notice compares with the
 //! zone this device last observed; the nudge fires at most once a day and
-//! only when the queue changed since it last fired.
+//! only when the queue changed since it last fired; a shared stream's changes
+//! are named once. So does what a focus session holds: when it ends early,
+//! nothing else tells a held reminder from one that already rang.
 //!
 //! # The caller keeps it
 //!
@@ -27,7 +29,7 @@
 //! since; one that just paired holds no events yet
 //! ([`sunrise_core::Core::security_events`] starts at its own certificate).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +45,18 @@ pub struct NudgeRecord {
     pub fingerprint: String,
     /// When it fires, epoch ms.
     pub fire_at_ms: i64,
+}
+
+/// A notification a focus session holds, or held until it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldForFocus {
+    /// Which firing of it is held.
+    pub occurrence: String,
+    /// When it fires, epoch ms: after the session's planned end, or after the
+    /// end it really had. `None` while an open-ended session holds it.
+    pub fires_at_ms: Option<i64>,
+    /// Whether the session has ended and let it go.
+    pub released: bool,
 }
 
 /// What this device has shown. See the module docs.
@@ -69,6 +83,14 @@ pub struct NotificationLedger {
     /// The last nudge that came due.
     #[serde(default)]
     pub nudged: Option<NudgeRecord>,
+    /// The notifications a focus session holds, by identifier.
+    #[serde(default)]
+    pub held: BTreeMap<String, HeldForFocus>,
+    /// When the newest change of a shared stream shown here reached this
+    /// device, epoch ms. `None` before the first plan, which adopts what the
+    /// streams already hold.
+    #[serde(default)]
+    pub shared_seen_ms: Option<u64>,
 }
 
 impl Default for NotificationLedger {
@@ -81,6 +103,8 @@ impl Default for NotificationLedger {
             last_zone: None,
             nudge_planned: None,
             nudged: None,
+            held: BTreeMap::new(),
+            shared_seen_ms: None,
         }
     }
 }

@@ -26,10 +26,10 @@
 //! * [`vocab`] — the shared vocabulary read in the caller's zone: Today's
 //!   sections, relative days, snoozes, block conflicts, session timers,
 //!   routine occurrence keys.
-//! * [`reminders`] — the core's reminder intents as an OS schedule: the cap,
-//!   the order, the body text, identifiers stable across re-plans, the
-//!   reconcile against what the OS holds, and the notification preferences
-//!   read off the core's `Preferences`.
+//! * [`reminders`] — every notification this device should hold, as one OS
+//!   schedule: the text, the order and the cap, identifiers stable across
+//!   re-plans, the reconcile against what the OS holds and shows, and what a
+//!   notification's button does.
 //! * [`focus`] — what an OS Focus filter lets through, for Today and for the
 //!   reminder schedule alike.
 //! * [`brief`] — the morning and evening briefs' sections and headlines.

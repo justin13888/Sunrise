@@ -443,22 +443,16 @@ pub(super) fn reminders(
     db: &Db,
     now_ms: i64,
     horizon_ms: i64,
-    settings: ReminderSettings,
+    settings: &ReminderSettings,
 ) -> Vec<sunrise_domain::ReminderIntent> {
-    match e
-        .query(
-            db,
-            Query::ReminderIntents {
-                now_ms: now_ms.cast_unsigned(),
-                horizon_ms: horizon_ms.cast_unsigned(),
-                settings,
-            },
-        )
-        .unwrap()
-    {
-        QueryResult::Reminders(r) => r,
-        other => panic!("expected reminders, got {other:?}"),
-    }
+    e.reminder_plan(
+        db,
+        now_ms.cast_unsigned(),
+        horizon_ms.cast_unsigned(),
+        settings,
+    )
+    .unwrap()
+    .intents
 }
 
 /// Have `db`'s commands log the full-state ops a build before

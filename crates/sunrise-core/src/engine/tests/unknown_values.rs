@@ -948,7 +948,7 @@ fn a_task_in_an_unknown_state_still_produces_a_reminder() {
         &db,
         NOTIFY_NOON,
         NOTIFY_NOON + 86_400_000,
-        ReminderSettings::default(),
+        &ReminderSettings::default(),
     );
     assert_eq!(
         out.iter().map(|r| r.entity).collect::<Vec<_>>(),

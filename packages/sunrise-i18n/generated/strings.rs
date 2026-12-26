@@ -3142,15 +3142,6 @@ pub mod reminders {
         out.push_str(reason);
         out
     }
-
-    /// wind down before sleeping at {sleep}
-    #[must_use]
-    pub fn wind_down(sleep: &str) -> String {
-        let mut out = String::new();
-        out.push_str("wind down before sleeping at ");
-        out.push_str(sleep);
-        out
-    }
 }
 
 /// `views` messages.
@@ -3446,6 +3437,14 @@ pub mod prefs {
     pub fn expect_day_override() -> String {
         let mut out = String::new();
         out.push_str("a wake and a sleep time, e.g. 07:00-23:00, or none");
+        out
+    }
+
+    /// an occurrence and an instant, e.g. 2026-06-01 2026-06-01T13:05:00Z
+    #[must_use]
+    pub fn expect_snooze() -> String {
+        let mut out = String::new();
+        out.push_str("an occurrence and an instant, e.g. 2026-06-01 2026-06-01T13:05:00Z");
         out
     }
 }

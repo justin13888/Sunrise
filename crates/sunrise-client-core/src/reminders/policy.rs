@@ -1,103 +1,95 @@
 //! The notification preferences, read off the core's `Preferences`
 //! (`docs/08-features/notifications.md` §Preference keys, #489).
 //!
-//! The Apple client used to keep its own copy of these in `UserDefaults` —
-//! a master switch, a primary-device flag, a lead time and a quiet window —
-//! and hand the core a `ReminderSettings` built from it. Every one of them is
-//! a key in the core's key table, resolved there (overlay, then vault, then
-//! default), so this module reads them from [`sunrise_core::Query::Preferences`]
-//! and nothing is kept beside the vault.
+//! Every one is a key in the core's key table, resolved there (this device's
+//! overlay, then the vault, then the default), so this module reads them from
+//! [`sunrise_core::Query::Preferences`] and nothing is kept beside the vault.
+
+use std::collections::BTreeMap;
+
+use jiff::civil;
+use sunrise_domain::{
+    NotificationKind, PrefValue, QuietHours, QuietHoursPolicy, ReminderSettings, ResolvedPref,
+    Weekday,
+};
 
 use crate::preferences::resolved as value;
-use sunrise_domain::{
-    PrefTarget, PrefValue, QuietHours, QuietHoursPolicy, ReminderKind, ReminderSettings,
-    ResolvedPref,
-};
-use sunrise_id::{EntityKind, EntityRef};
 
-/// The register naming the account's primary reminder device.
-pub const PRIMARY_DEVICE_KEY: &str = "notifications.primary_device";
-
-/// What this device's reminders are allowed to do, from its preferences.
-#[derive(Debug, Clone)]
-// Each flag is one independent `.enabled` key of the table, not a state
-// machine folded into booleans.
-#[allow(clippy::struct_excessive_bools)]
-pub struct ReminderPolicy {
-    /// `notifications.enabled`: the master switch on this install. Off means
-    /// nothing is handed to the OS, and anything held is withdrawn.
+/// What this device's notifications are allowed to do, from its preferences.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationPolicy {
+    /// `notifications.enabled`: this device's own switch. Off means nothing
+    /// is handed to the OS but security alerts, and anything held is
+    /// withdrawn.
     pub enabled: bool,
-    /// What the core's planner takes.
-    pub settings: ReminderSettings,
-    /// `notifications.task_reminder.enabled`.
-    pub task_enabled: bool,
-    /// `notifications.block_start.enabled`.
-    pub block_enabled: bool,
-    /// `notifications.routine_due.enabled`.
-    pub routine_enabled: bool,
-    /// `notifications.wind_down.enabled`: fire the wind-down
-    /// ([`super::wind_down_notification`]) on this device when it is the
-    /// primary one and the night has a sleep time.
-    pub wind_down_enabled: bool,
-    /// `notifications.wind_down.lead_s`: how long before the sleep time.
+    /// Each toggleable kind's `.enabled`.
+    pub kinds: BTreeMap<NotificationKind, bool>,
+    /// Lead times and quiet hours.
+    pub reminders: ReminderSettings,
+    /// `notifications.deadline.lead_s`.
+    pub deadline_lead_s: u32,
+    /// `notifications.morning_brief.offset_s`: after wake.
+    pub morning_offset_s: i32,
+    /// `notifications.evening_plan.offset_s`: before sleep.
+    pub evening_offset_s: i32,
+    /// `notifications.wind_down.lead_s`: before sleep.
     pub wind_down_lead_s: u32,
-    /// Whether this device should claim the primary register: it is unset (or
-    /// names a revoked device) and notifications are on here. Write
-    /// [`primary_claim`] when it is.
-    pub claim_primary: bool,
+    /// `review.cadence`: when the weekly review is due.
+    pub cadence: Option<(Weekday, civil::Time)>,
 }
 
-impl ReminderPolicy {
-    /// Whether reminders of `kind` are on.
+impl NotificationPolicy {
+    /// Whether `kind` is on. A security event always is.
     #[must_use]
-    pub const fn kind_enabled(&self, kind: ReminderKind) -> bool {
-        match kind {
-            ReminderKind::Task => self.task_enabled,
-            ReminderKind::Block => self.block_enabled,
-            ReminderKind::Routine => self.routine_enabled,
+    pub fn is_on(&self, kind: NotificationKind) -> bool {
+        kind.is_security()
+            || self
+                .kinds
+                .get(&kind)
+                .copied()
+                .unwrap_or_else(|| kind.default_enabled())
+    }
+
+    /// The same, with every kind on: what a notification already delivered is
+    /// looked up under, whichever switch was turned since.
+    #[must_use]
+    pub(super) fn with_every_kind(mut self) -> Self {
+        for on in self.kinds.values_mut() {
+            *on = true;
         }
+        self
     }
 }
 
-pub(super) fn flag(prefs: &[ResolvedPref], key: &str, default: bool) -> bool {
+fn flag(prefs: &[ResolvedPref], key: &str, default: bool) -> bool {
     match value(prefs, key) {
         Some(PrefValue::Bool(b)) => b,
         _ => default,
     }
 }
 
-/// The policy `prefs` describe for the device `this_device`, with `revoked`
-/// the devices the account currently calls revoked.
-///
-/// **Primary device.** `notifications.primary_device` naming this device, or
-/// naming nothing — unset, or a revoked device, which the spec reads as unset
-/// (§Multi-device dedup) — makes this device primary. Unset reads as primary
-/// rather than silent because a fresh install is usually somebody's only
-/// device, and a reading that silenced it would ship reminders that never
-/// fire; [`ReminderPolicy::claim_primary`] then asks the client to write the
-/// claim, so a second device reads it as taken.
+fn uint(prefs: &[ResolvedPref], key: &str, default: u32) -> u32 {
+    match value(prefs, key) {
+        Some(PrefValue::Uint(v)) => u32::try_from(v).unwrap_or(u32::MAX),
+        _ => default,
+    }
+}
+
+fn offset(prefs: &[ResolvedPref], key: &str, default: i32) -> i32 {
+    match value(prefs, key) {
+        Some(PrefValue::Int(v)) => i32::try_from(v.clamp(-86_400, 86_400)).unwrap_or(default),
+        _ => default,
+    }
+}
+
+/// The policy `prefs` describe, with the key table's defaults for anything
+/// unset.
 ///
 /// **Quiet hours.** `notifications.quiet_hours.window` absent means never
 /// quiet. The key table refuses a window whose start equals its end, so one
 /// never reaches the planner.
 #[must_use]
-pub fn reminder_policy(
-    prefs: &[ResolvedPref],
-    this_device: EntityRef,
-    revoked: &[EntityRef],
-) -> ReminderPolicy {
-    let enabled = flag(prefs, "notifications.enabled", true);
-    let primary = match value(prefs, PRIMARY_DEVICE_KEY) {
-        Some(PrefValue::Text(s)) => EntityRef::parse(&s, EntityKind::Device)
-            .ok()
-            .filter(|d| !revoked.contains(d)),
-        _ => None,
-    };
-    let is_primary_device = primary.is_none_or(|d| d == this_device);
-    let default_lead_s = match value(prefs, "notifications.task_reminder.lead_s") {
-        Some(PrefValue::Uint(s)) => u32::try_from(s).unwrap_or(u32::MAX),
-        _ => 0,
-    };
+pub fn notification_policy(prefs: &[ResolvedPref]) -> NotificationPolicy {
     let policy = match value(prefs, "notifications.quiet_hours.policy") {
         Some(PrefValue::Text(p)) if p == "drop" => QuietHoursPolicy::Drop,
         _ => QuietHoursPolicy::Queue,
@@ -108,45 +100,41 @@ pub fn reminder_policy(
         }
         _ => None,
     };
-    ReminderPolicy {
-        enabled,
-        settings: ReminderSettings {
-            default_lead_s,
+    let defaults = ReminderSettings::default();
+    NotificationPolicy {
+        enabled: flag(prefs, "notifications.enabled", true),
+        kinds: NotificationKind::ALL
+            .into_iter()
+            .filter_map(|k| Some((k, flag(prefs, k.enabled_key()?, k.default_enabled()))))
+            .collect(),
+        reminders: ReminderSettings {
+            default_lead_s: uint(
+                prefs,
+                "notifications.task_reminder.lead_s",
+                defaults.default_lead_s,
+            ),
+            block_lead_s: uint(
+                prefs,
+                "notifications.block_start.lead_s",
+                defaults.block_lead_s,
+            ),
             quiet_hours,
-            is_primary_device,
         },
-        task_enabled: flag(prefs, "notifications.task_reminder.enabled", true),
-        block_enabled: flag(prefs, "notifications.block_start.enabled", true),
-        routine_enabled: flag(prefs, "notifications.routine_due.enabled", true),
-        wind_down_enabled: flag(prefs, "notifications.wind_down.enabled", true),
-        wind_down_lead_s: match value(prefs, "notifications.wind_down.lead_s") {
-            Some(PrefValue::Uint(s)) => u32::try_from(s).unwrap_or(u32::MAX),
-            _ => 3600,
+        deadline_lead_s: uint(prefs, "notifications.deadline.lead_s", 3600),
+        morning_offset_s: offset(prefs, "notifications.morning_brief.offset_s", 900),
+        evening_offset_s: offset(prefs, "notifications.evening_plan.offset_s", 7200),
+        wind_down_lead_s: uint(prefs, "notifications.wind_down.lead_s", 3600),
+        cadence: match value(prefs, "review.cadence") {
+            Some(PrefValue::Cadence { day, at }) => Some((day, at)),
+            _ => None,
         },
-        claim_primary: enabled && primary.is_none(),
     }
-}
-
-/// The write that makes `this_device` the primary reminder device: the key,
-/// its value, and the vault as its target (the register is `vault`-scoped, so
-/// every device reads the claim).
-#[must_use]
-pub fn primary_claim(this_device: EntityRef) -> (&'static str, PrefValue, PrefTarget) {
-    (
-        PRIMARY_DEVICE_KEY,
-        PrefValue::Text(this_device.to_string()),
-        PrefTarget::Vault,
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sunrise_domain::{PrefScope, PrefSource};
-
-    fn dev(n: u8) -> EntityRef {
-        EntityRef::new(EntityKind::Device, [n; 16])
-    }
+    use sunrise_domain::{PrefScope, PrefSource, BLOCK_DEFAULT_LEAD_S};
 
     fn set(key: &'static str, value: PrefValue) -> ResolvedPref {
         ResolvedPref {
@@ -158,21 +146,23 @@ mod tests {
         }
     }
 
-    fn time(s: &str) -> jiff::civil::Time {
+    fn time(s: &str) -> civil::Time {
         s.parse().unwrap()
     }
 
-    /// The Swift `NotificationPreferences` defaults, read off the key table:
-    /// on, primary, fire at the scheduled time, never quiet.
     #[test]
-    fn a_fresh_install_is_on_primary_and_fires_at_the_scheduled_time() {
-        let p = reminder_policy(&[], dev(1), &[]);
+    fn a_fresh_install_is_on_and_fires_at_the_scheduled_time() {
+        let p = notification_policy(&[]);
         assert!(p.enabled);
-        assert!(p.settings.is_primary_device);
-        assert_eq!(p.settings.default_lead_s, 0, "the spec's default lead time");
-        assert!(p.settings.quiet_hours.is_none(), "no window is never quiet");
-        assert!(p.task_enabled && p.block_enabled && p.routine_enabled);
-        assert!(p.claim_primary, "an unset register is claimed");
+        assert_eq!(
+            p.reminders.default_lead_s, 0,
+            "the spec's default lead time"
+        );
+        assert_eq!(p.reminders.block_lead_s, BLOCK_DEFAULT_LEAD_S);
+        assert!(p.reminders.quiet_hours.is_none(), "no window, never quiet");
+        for kind in NotificationKind::ALL {
+            assert_eq!(p.is_on(kind), kind.default_enabled(), "{kind:?}");
+        }
     }
 
     #[test]
@@ -190,78 +180,55 @@ mod tests {
                 PrefValue::Text("drop".into()),
             ),
         ];
-        let q = reminder_policy(&prefs, dev(1), &[])
-            .settings
-            .quiet_hours
-            .unwrap();
+        let q = notification_policy(&prefs).reminders.quiet_hours.unwrap();
         assert_eq!((q.start, q.end), (time("22:30"), time("07:00")));
         assert_eq!(q.policy, QuietHoursPolicy::Drop);
-
-        let queue = reminder_policy(&prefs[..1], dev(1), &[]);
+        let queue = notification_policy(&prefs[..1]).reminders.quiet_hours;
         assert_eq!(
-            queue.settings.quiet_hours.unwrap().policy,
+            queue.unwrap().policy,
             QuietHoursPolicy::Queue,
             "the spec's default policy is queue"
         );
     }
 
+    /// Every timing key reaches the plan; `block_start.lead_s` did not
+    /// (#1484).
     #[test]
-    fn the_lead_time_reaches_the_planner_in_seconds() {
-        let prefs = [set(
-            "notifications.task_reminder.lead_s",
-            PrefValue::Uint(900),
-        )];
+    fn every_timing_key_is_read() {
+        let p = notification_policy(&[
+            set("notifications.task_reminder.lead_s", PrefValue::Uint(900)),
+            set("notifications.block_start.lead_s", PrefValue::Uint(300)),
+            set("notifications.deadline.lead_s", PrefValue::Uint(60)),
+            set("notifications.morning_brief.offset_s", PrefValue::Int(-60)),
+            set("notifications.evening_plan.offset_s", PrefValue::Int(120)),
+            set("notifications.wind_down.lead_s", PrefValue::Uint(30)),
+            set(
+                "review.cadence",
+                PrefValue::Cadence {
+                    day: Weekday::Su,
+                    at: time("18:00"),
+                },
+            ),
+        ]);
         assert_eq!(
-            reminder_policy(&prefs, dev(1), &[]).settings.default_lead_s,
-            900
+            (p.reminders.default_lead_s, p.reminders.block_lead_s),
+            (900, 300)
         );
-    }
-
-    /// One register, one primary: the device it names is primary, every other
-    /// stays silent, and a revoked one reads as unset.
-    #[test]
-    fn only_the_device_the_register_names_is_primary() {
-        let prefs = [set(PRIMARY_DEVICE_KEY, PrefValue::Text(dev(1).to_string()))];
-        assert!(
-            reminder_policy(&prefs, dev(1), &[])
-                .settings
-                .is_primary_device
-        );
-        let other = reminder_policy(&prefs, dev(2), &[]);
-        assert!(!other.settings.is_primary_device);
-        assert!(!other.claim_primary, "a held register is not claimed");
-
-        let after_revoke = reminder_policy(&prefs, dev(2), &[dev(1)]);
-        assert!(after_revoke.settings.is_primary_device);
-        assert!(after_revoke.claim_primary);
+        assert_eq!((p.deadline_lead_s, p.wind_down_lead_s), (60, 30));
+        assert_eq!((p.morning_offset_s, p.evening_offset_s), (-60, 120));
+        assert_eq!(p.cadence, Some((Weekday::Su, time("18:00"))));
     }
 
     #[test]
     fn the_master_switch_and_each_kind_are_read() {
-        let prefs = [
+        let p = notification_policy(&[
             set("notifications.enabled", PrefValue::Bool(false)),
             set("notifications.block_start.enabled", PrefValue::Bool(false)),
-        ];
-        let p = reminder_policy(&prefs, dev(1), &[]);
+        ]);
         assert!(!p.enabled);
-        assert!(
-            !p.claim_primary,
-            "a device with reminders off claims nothing"
-        );
-        assert!(p.kind_enabled(ReminderKind::Task));
-        assert!(!p.kind_enabled(ReminderKind::Block));
-        assert!(p.kind_enabled(ReminderKind::Routine));
-    }
-
-    #[test]
-    fn the_claim_writes_this_device_to_the_vault() {
-        let (key, value, target) = primary_claim(dev(3));
-        assert_eq!(key, PRIMARY_DEVICE_KEY);
-        assert_eq!(target, PrefTarget::Vault);
-        let PrefValue::Text(text) = value else {
-            panic!("a device ref is text")
-        };
-        assert_eq!(EntityRef::parse(&text, EntityKind::Device).unwrap(), dev(3));
-        assert!(sunrise_domain::pref_spec(key).is_some());
+        assert!(p.is_on(NotificationKind::TaskReminder));
+        assert!(!p.is_on(NotificationKind::BlockStart));
+        assert!(p.is_on(NotificationKind::DeviceRevoked), "always on");
+        assert!(p.with_every_kind().is_on(NotificationKind::BlockStart));
     }
 }

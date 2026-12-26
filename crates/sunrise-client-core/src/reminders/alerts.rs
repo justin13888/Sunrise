@@ -1,23 +1,24 @@
-//! The on-event kinds: security events, sync stalled, time zone changed
-//! (`docs/08-features/notifications.md` #10, #12–#15).
+//! The on-event kinds: security events, sync stalled, time zone changed,
+//! shared change (`docs/08-features/notifications.md` #10, #12–#15, #17).
 //!
 //! Each is posted once and never reconciled: its identifier is under
 //! [`super::ALERT_PREFIX`], which no reconcile cancels, and the
-//! [`NotificationLedger`] remembers it was posted. A security event goes to
-//! every device and passes focus and quiet hours; the stall notice is this
-//! device's and follows both; the zone notice is the primary device's, off
-//! by default, and follows both.
+//! [`NotificationLedger`] remembers it was posted. A security event passes
+//! focus, quiet hours and this device's own switch: it is always on. The
+//! others follow all three.
 
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
-use sunrise_core::{SecurityEvent, SecurityEventKind};
+use std::collections::BTreeMap;
+use sunrise_core::{SecurityEvent, SecurityEventKind, SharedChange};
 use sunrise_domain::{place, FocusWindow, NotificationKind};
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_sync::SyncState;
 
-use super::catalog::{CatalogNotification, CatalogPolicy, Draft, ALERT_PREFIX};
 use super::ledger::NotificationLedger;
-use super::ReminderPolicy;
+use super::policy::NotificationPolicy;
+use super::sources::Candidate;
+use super::{PlannedNotification, ALERT_PREFIX};
 
 /// How long local ops may wait unacknowledged, with the network up, before
 /// sync reads as stalled: 6 hours (#12).
@@ -69,6 +70,9 @@ pub struct AlertInputs<'a> {
     pub events: &'a [SecurityEvent],
     /// Sync on this device.
     pub sync: Option<SyncHealth>,
+    /// [`sunrise_core::Core::shared_changes`] since the ledger's
+    /// `shared_seen_ms`.
+    pub shared: &'a [SharedChange],
     /// The focus sessions running.
     pub sessions: &'a [FocusWindow],
 }
@@ -99,7 +103,7 @@ pub fn alert_identifier(kind: NotificationKind) -> String {
     format!("{ALERT_PREFIX}{}", kind.tag())
 }
 
-fn security_draft(event: &SecurityEvent) -> Draft {
+fn security_alert(event: &SecurityEvent, now: Timestamp) -> Candidate {
     let name = event
         .nickname
         .clone()
@@ -126,46 +130,84 @@ fn security_draft(event: &SecurityEvent) -> Draft {
             "Your old recovery code no longer works.".to_owned(),
         ),
     };
-    let mut d = Draft::new(security_identifier(event), kind, title, body);
+    let alert = alert(security_identifier(event), kind, now).saying(title, body);
     if kind == NotificationKind::RecoveryCode {
-        d = d.linked("sunrise://settings/security");
-    } else {
-        d.entity = Some(EntityRef::new(EntityKind::Device, event.subject));
-        d.subject.clone_from(&event.nickname);
-        d = d.linked("sunrise://devices");
+        return alert.linked("sunrise://settings/security");
     }
-    d
+    let mut alert = alert
+        .about(EntityRef::new(EntityKind::Device, event.subject))
+        .linked("sunrise://devices");
+    alert.subject.clone_from(&event.nickname);
+    alert
+}
+
+/// An alert raised at `now`. Its occurrence is that instant: it is posted
+/// once, so nothing looks it up again.
+fn alert(identifier: String, kind: NotificationKind, now: Timestamp) -> Candidate {
+    Candidate::new(identifier, kind, now.as_millisecond().to_string(), now)
+}
+
+/// One alert per shared stream that changed, whatever number of its tasks
+/// did: the stream's name, over the one task or how many.
+fn shared_alerts(changes: &[SharedChange], now: Timestamp) -> Vec<Candidate> {
+    let mut streams: BTreeMap<[u8; 16], Vec<&SharedChange>> = BTreeMap::new();
+    for c in changes {
+        streams.entry(c.stream_id).or_default().push(c);
+    }
+    streams
+        .into_iter()
+        .map(|(stream, changes)| {
+            let kind = NotificationKind::SharedChange;
+            let identifier = format!(
+                "{ALERT_PREFIX}{}.{}",
+                kind.tag(),
+                crate::ids::hex_id(&stream)
+            );
+            let name = changes.first().map_or("", |c| c.stream.as_str());
+            let body = match changes.as_slice() {
+                [one] if one.done => format!("“{}” is done", one.title),
+                [one] => format!("“{}” changed", one.title),
+                many => format!("{} tasks changed", many.len()),
+            };
+            let mut a = alert(identifier, kind, now)
+                .saying(name, body)
+                .linked("sunrise://shared");
+            a.count = u32::try_from(changes.len()).ok();
+            a
+        })
+        .collect()
 }
 
 /// The alerts to post now, each once; updates `ledger`.
 ///
-/// Nothing is posted with notifications off on this device: what is due
-/// stays due, and posts once they are on again. A fresh ledger adopts the
-/// security events already held without posting them (see
+/// With notifications off on this device only a security event is posted: it
+/// is always on (§Security events). What else is due stays due, and posts
+/// once they are on again. A fresh ledger adopts the security events and the
+/// shared changes already held without posting them (see
 /// [`super::NotificationLedger`]), and the zone it first sees.
 #[must_use]
 pub fn raise_alerts(
-    policy: &ReminderPolicy,
-    catalog: &CatalogPolicy,
+    policy: &NotificationPolicy,
     inputs: &AlertInputs<'_>,
     ledger: &mut NotificationLedger,
-) -> Vec<CatalogNotification> {
+) -> Vec<PlannedNotification> {
     let mut out = Vec::new();
-    if !policy.enabled {
-        return out;
-    }
-    let quiet = policy.settings.quiet_hours.as_ref();
+    let quiet = policy.reminders.quiet_hours.as_ref();
     let now = inputs.now;
-    let placed = |draft: Draft| -> Option<CatalogNotification> {
-        let at = place(now, draft.kind, inputs.sessions, quiet, inputs.tz)?;
-        Some(draft.at(at, now))
+    let placed = |c: Candidate| -> Option<PlannedNotification> {
+        let at = place(now, c.kind, inputs.sessions, quiet, inputs.tz)?;
+        let body = c.body.clone();
+        Some(PlannedNotification::of(c, &body, at))
     };
     let fresh = !ledger.initialized;
     ledger.initialized = true;
     for event in inputs.events {
         if ledger.posted.insert(security_identifier(event)) && !fresh {
-            out.extend(placed(security_draft(event)));
+            out.extend(placed(security_alert(event, now)));
         }
+    }
+    if !policy.enabled {
+        return out;
     }
 
     let stalled = inputs
@@ -174,7 +216,7 @@ pub fn raise_alerts(
     match stalled {
         Some(why) if !ledger.stall_raised => {
             ledger.stall_raised = true;
-            if catalog.is_on(NotificationKind::SyncStalled) {
+            if policy.is_on(NotificationKind::SyncStalled) {
                 let (title, body) = match why {
                     Stall::Refused => (
                         "Sync stopped",
@@ -185,14 +227,12 @@ pub fn raise_alerts(
                         "Changes made here have not reached the relay for 6 hours.",
                     ),
                 };
-                let mut d = Draft::new(
-                    alert_identifier(NotificationKind::SyncStalled),
-                    NotificationKind::SyncStalled,
-                    title,
-                    body.to_owned(),
-                );
-                d = d.linked("sunrise://sync");
-                out.extend(placed(d));
+                let kind = NotificationKind::SyncStalled;
+                out.extend(placed(
+                    alert(alert_identifier(kind), kind, now)
+                        .saying(title, body)
+                        .linked("sunrise://sync"),
+                ));
             }
         }
         Some(_) => {}
@@ -206,22 +246,27 @@ pub fn raise_alerts(
                 !sunrise_domain::time::same_zone(&l, inputs.tz, now)
             })
         });
-        if moved
-            && policy.settings.is_primary_device
-            && catalog.is_on(NotificationKind::TimezoneChanged)
-        {
-            let mut d = Draft::new(
-                alert_identifier(NotificationKind::TimezoneChanged),
-                NotificationKind::TimezoneChanged,
-                "Time zone changed",
-                format!("Times now read in {zone}."),
-            );
-            d.subject = Some(zone.to_owned());
-            d = d.linked("sunrise://upcoming");
-            out.extend(placed(d));
+        let kind = NotificationKind::TimezoneChanged;
+        if moved && policy.is_on(kind) {
+            let mut a = alert(alert_identifier(kind), kind, now)
+                .saying("Time zone changed", format!("Times now read in {zone}."))
+                .linked("sunrise://upcoming");
+            a.subject = Some(zone.to_owned());
+            out.extend(placed(a));
         }
         ledger.last_zone = Some(zone.to_owned());
     }
+
+    if ledger.shared_seen_ms.is_some() && policy.is_on(NotificationKind::SharedChange) {
+        for a in shared_alerts(inputs.shared, now) {
+            out.extend(placed(a));
+        }
+    }
+    let newest = inputs.shared.iter().map(|c| c.received_ms).max();
+    let floor = ledger
+        .shared_seen_ms
+        .unwrap_or_else(|| u64::try_from(now.as_millisecond()).unwrap_or(0));
+    ledger.shared_seen_ms = Some(newest.map_or(floor, |n| n.max(floor)));
     out
 }
 

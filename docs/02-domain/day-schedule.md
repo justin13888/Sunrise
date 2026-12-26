@@ -177,12 +177,9 @@ trigger #301 asks for.
   the civil date after a late night into the night's planner day. Making an
   `all_day` value resolve to its planner day's bounds is a change to every
   `SunriseTime` comparison and is not part of #338.
-- **Wind-down** is planned by `crates/sunrise-client-core/src/reminders/wind_down.rs`
-  beside the reminder schedule (`Schedule::wind_down`), under its own
-  identifier `sunrise.wind_down`, re-planned in the reader's zone on every
-  call, so a zone change replaces it. The seam exports it as
-  `SunriseCore::wind_down_plan`, and the Apple apps' `ReminderScheduler`
-  schedules it.
+- **Wind-down** is planned by `crates/sunrise-client-core/src/reminders/sources.rs`
+  with every other notification, one per date, in the reader's zone on every
+  call, so a zone change replaces it.
 - **The Mac, the iPhone and the iPad** edit it in two places, both through
   `apps/apple/Sunrise/Calendar/DayScheduleModel.swift`, which reads
   `Query::DaySchedule`, writes each entry with `SetPreference` /

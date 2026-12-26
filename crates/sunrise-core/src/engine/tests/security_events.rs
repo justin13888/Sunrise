@@ -478,7 +478,7 @@ fn a_scheduled_task_and_a_block_both_produce_reminders() {
         &db,
         NOTIFY_NOON,
         NOTIFY_NOON + 86_400_000,
-        ReminderSettings::default(),
+        &ReminderSettings::default(),
     );
     assert_eq!(out.len(), 2);
     // The block leads by 15 minutes, so it sorts first.
@@ -547,7 +547,7 @@ fn the_lead_time_hierarchy_resolves_against_real_rows() {
         default_lead_s: 300,
         ..ReminderSettings::default()
     };
-    let out = reminders(&e, &db, NOTIFY_NOON, NOTIFY_NOON + 86_400_000, settings);
+    let out = reminders(&e, &db, NOTIFY_NOON, NOTIFY_NOON + 86_400_000, &settings);
     let fired = |id: EntityRef| {
         out.iter()
             .find(|r| r.entity == id)
@@ -581,7 +581,7 @@ fn a_completed_task_stops_producing_reminders() {
             &db,
             NOTIFY_NOON,
             NOTIFY_NOON + 86_400_000,
-            ReminderSettings::default()
+            &ReminderSettings::default()
         )
         .len(),
         1
@@ -592,27 +592,7 @@ fn a_completed_task_stops_producing_reminders() {
         &db,
         NOTIFY_NOON,
         NOTIFY_NOON + 86_400_000,
-        ReminderSettings::default()
+        &ReminderSettings::default()
     )
     .is_empty());
-}
-
-/// The spec's dedup rule, enforced before a single row is read.
-#[test]
-fn a_non_primary_device_is_handed_nothing_to_schedule() {
-    let (e, mut db) = engine_at_ms(NOTIFY_NOON);
-    e.apply(
-        &mut db,
-        Command::CreateTask(TaskDraft {
-            title: "Call the bank".into(),
-            planned_at: Some(SunriseTime::instant(ms_to_ts(NOTIFY_NOON + 3_600_000))),
-            ..Default::default()
-        }),
-    )
-    .unwrap();
-    let settings = ReminderSettings {
-        is_primary_device: false,
-        ..ReminderSettings::default()
-    };
-    assert!(reminders(&e, &db, NOTIFY_NOON, NOTIFY_NOON + 86_400_000, settings).is_empty());
 }

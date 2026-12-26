@@ -1,9 +1,10 @@
 //! The on-event kinds, pure: each posted once, security on every device and
-//! through focus and quiet hours, the stall raised once per stall, the zone
-//! notice off by default and primary-only, a fresh ledger adopting.
+//! through focus, quiet hours and the device's switch, the stall raised once
+//! per stall, the zone notice off by default, a shared stream's changes told
+//! as one, a fresh ledger adopting.
 
 use super::*;
-use crate::reminders::{reminder_policy, CatalogPolicy};
+use crate::reminders::notification_policy;
 use jiff::civil::time;
 use sunrise_domain::{PrefScope, PrefSource, PrefValue, ResolvedPref};
 
@@ -33,11 +34,11 @@ fn joined(n: u8, at: &str) -> SecurityEvent {
 
 struct Case {
     prefs: Vec<ResolvedPref>,
-    primary: bool,
     now: Timestamp,
     zone: &'static str,
     events: Vec<SecurityEvent>,
     sync: Option<SyncHealth>,
+    shared: Vec<SharedChange>,
     sessions: Vec<FocusWindow>,
 }
 
@@ -45,33 +46,26 @@ impl Case {
     fn new() -> Self {
         Self {
             prefs: Vec::new(),
-            primary: true,
             now: ts("2026-03-02T15:00Z"),
             zone: "America/New_York",
             events: Vec::new(),
             sync: None,
+            shared: Vec::new(),
             sessions: Vec::new(),
         }
     }
 
-    fn raise(&self, ledger: &mut NotificationLedger) -> Vec<CatalogNotification> {
-        let mut policy = reminder_policy(
-            &self.prefs,
-            EntityRef::new(EntityKind::Device, [1; 16]),
-            &[],
-        );
-        policy.settings.is_primary_device = self.primary;
-        let catalog: CatalogPolicy = crate::reminders::catalog_policy(&self.prefs);
+    fn raise(&self, ledger: &mut NotificationLedger) -> Vec<PlannedNotification> {
         let tz = TimeZone::get(self.zone).unwrap();
         raise_alerts(
-            &policy,
-            &catalog,
+            &notification_policy(&self.prefs),
             &AlertInputs {
                 now: self.now,
                 tz: &tz,
                 zone: Some(self.zone),
                 events: &self.events,
                 sync: self.sync,
+                shared: &self.shared,
                 sessions: &self.sessions,
             },
             ledger,
@@ -128,13 +122,13 @@ fn a_fresh_ledger_adopts_what_is_there_and_then_each_event_posts_once() {
     );
 }
 
-/// Every device posts a security event, whatever the primary register, the
-/// focus session, the quiet window or its policy says.
+/// Every device posts a security event, whatever its own switch, the focus
+/// session, the quiet window or its policy says.
 #[test]
-fn security_events_pass_the_primary_rule_focus_and_quiet_hours() {
+fn security_events_pass_the_switch_focus_and_quiet_hours() {
     let mut c = Case {
-        primary: false,
         prefs: vec![
+            set("notifications.enabled", PrefValue::Bool(false)),
             set(
                 "notifications.quiet_hours.window",
                 PrefValue::TimeWindow {
@@ -180,15 +174,6 @@ fn security_events_pass_the_primary_rule_focus_and_quiet_hours() {
     assert!(posted
         .iter()
         .all(|a| a.fire_at_ms == c.now.as_millisecond()));
-
-    // Only the master switch on this device holds them, and they stay due.
-    let mut l = seen();
-    let mut quiet = Case::new();
-    quiet.events = vec![joined(4, "2026-03-02T14:00Z")];
-    quiet.prefs = vec![set("notifications.enabled", PrefValue::Bool(false))];
-    assert!(quiet.raise(&mut l).is_empty());
-    quiet.prefs.clear();
-    assert_eq!(quiet.raise(&mut l).len(), 1);
 }
 
 #[test]
@@ -223,13 +208,12 @@ fn a_stall_is_raised_once_and_cleared_silently() {
     assert_eq!(stall(&caught_up, now_ms), None);
 
     let mut c = Case {
-        primary: false,
         sync: Some(waiting(7, true)),
         ..Case::new()
     };
     let mut ledger = seen();
     let raised = c.raise(&mut ledger);
-    assert_eq!(raised.len(), 1, "this device's, primary or not");
+    assert_eq!(raised.len(), 1);
     assert_eq!(raised[0].identifier, "sunrise.alert.sync_stalled");
     assert_eq!(raised[0].title, "Sync is stalled");
     assert!(c.raise(&mut ledger).is_empty(), "once per stall");
@@ -238,6 +222,17 @@ fn a_stall_is_raised_once_and_cleared_silently() {
     assert!(!ledger.stall_raised, "cleared silently");
     c.sync = Some(refused);
     assert_eq!(c.raise(&mut ledger)[0].title, "Sync stopped");
+
+    // The switch on this device holds it, and it stays due.
+    let mut silent = Case {
+        sync: Some(refused),
+        prefs: vec![set("notifications.enabled", PrefValue::Bool(false))],
+        ..Case::new()
+    };
+    let mut ledger = seen();
+    assert!(silent.raise(&mut ledger).is_empty());
+    silent.prefs.clear();
+    assert_eq!(silent.raise(&mut ledger).len(), 1);
 
     let mut off = Case {
         sync: Some(refused),
@@ -257,7 +252,7 @@ fn a_stall_is_raised_once_and_cleared_silently() {
 }
 
 #[test]
-fn the_zone_notice_is_off_by_default_primary_only_and_names_the_new_zone() {
+fn the_zone_notice_is_off_by_default_and_names_the_new_zone() {
     let on = set(
         "notifications.timezone_changed.enabled",
         PrefValue::Bool(true),
@@ -272,7 +267,7 @@ fn the_zone_notice_is_off_by_default_primary_only_and_names_the_new_zone() {
         moved.raise(&mut ledger.clone()).is_empty(),
         "off by default"
     );
-    let mut c = Case {
+    let c = Case {
         prefs: vec![on.clone()],
         ..moved
     };
@@ -281,12 +276,6 @@ fn the_zone_notice_is_off_by_default_primary_only_and_names_the_new_zone() {
     assert_eq!(posted[0].identifier, "sunrise.alert.timezone_changed");
     assert_eq!(posted[0].body, "Times now read in Europe/Paris.");
     assert_eq!(posted[0].subject.as_deref(), Some("Europe/Paris"));
-    c.primary = false;
-    assert!(
-        c.raise(&mut ledger.clone()).is_empty(),
-        "the primary device's"
-    );
-    c.primary = true;
     let _ = c.raise(&mut ledger);
     assert!(
         c.raise(&mut ledger).is_empty(),
@@ -301,4 +290,58 @@ fn the_zone_notice_is_off_by_default_primary_only_and_names_the_new_zone() {
         ..Case::new()
     };
     assert!(alias.raise(&mut l).is_empty());
+}
+
+fn change(stream: u8, task: u8, done: bool, received_ms: u64) -> SharedChange {
+    SharedChange {
+        stream_id: [stream; 16],
+        stream: format!("stream {stream}"),
+        task: EntityRef::new(EntityKind::Task, [task; 16]),
+        title: format!("task {task}"),
+        done,
+        received_ms,
+    }
+}
+
+/// One alert a stream, however many of its tasks changed; each change is told
+/// once, and what the streams held before the first plan is not told at all.
+#[test]
+fn a_shared_streams_changes_are_told_once_and_together() {
+    let now_ms = u64::try_from(ts("2026-03-02T15:00Z").as_millisecond()).unwrap();
+    let mut c = Case::new();
+    c.shared = vec![change(1, 1, false, now_ms - 5)];
+    let mut ledger = NotificationLedger::new();
+    assert!(c.raise(&mut ledger).is_empty(), "adopted");
+    assert_eq!(ledger.shared_seen_ms, Some(now_ms));
+
+    c.shared = vec![
+        change(1, 1, false, now_ms + 1),
+        change(1, 2, true, now_ms + 3),
+        change(2, 3, true, now_ms + 2),
+    ];
+    let posted = c.raise(&mut ledger);
+    let said: Vec<_> = posted
+        .iter()
+        .map(|a| (a.title.as_str(), a.body.as_str(), a.count))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("stream 1", "2 tasks changed", Some(2)),
+            ("stream 2", "“task 3” is done", Some(1)),
+        ]
+    );
+    assert_eq!(
+        posted[0].identifier,
+        format!("sunrise.alert.shared_change.{}", "01".repeat(16))
+    );
+    assert_eq!(ledger.shared_seen_ms, Some(now_ms + 3));
+
+    c.shared = vec![change(2, 3, false, now_ms + 9)];
+    c.prefs = vec![set(
+        "notifications.shared_change.enabled",
+        PrefValue::Bool(false),
+    )];
+    assert!(c.raise(&mut ledger).is_empty());
+    assert_eq!(ledger.shared_seen_ms, Some(now_ms + 9), "seen, not owed");
 }

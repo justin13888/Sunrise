@@ -286,6 +286,56 @@ impl Core {
         }
     }
 
+    /// The tasks edited in the replica of the share `key` by an op that
+    /// reached this device after `after_ms`, each with when the last did. Only
+    /// an op written since the share was accepted counts, and not one on a task
+    /// first heard of since then: an owner's create is logged as the same
+    /// `task.patch` an edit is, so a new task is told by its first op.
+    pub(super) fn shared_edits(
+        &self,
+        key: ShareKey,
+        after_ms: u64,
+    ) -> Result<HashMap<[u8; 16], u64>, CoreError> {
+        self.ensure_open()?;
+        let db = self.db.lock();
+        if !self.replica_path(key).exists() {
+            return Ok(HashMap::new());
+        }
+        let accepted_ms: i64 = db.conn().query_row(
+            "SELECT COALESCE(MIN(accepted_at_ms), 0) FROM held_share_keys
+             WHERE granter_identity_id = ? AND stream_id = ?",
+            params![&key.0[..], &key.1[..]],
+            |r| r.get(0),
+        )?;
+        let mut replicas = self.shared_replicas.lock();
+        let replica = self.share_replica(&db, &mut replicas, key)?;
+        let mut stmt = replica.conn().prepare(
+            "SELECT target_id, MAX(received_at) FROM ops
+             WHERE stream_id = ?1 AND target_kind = 'task'
+               AND received_at > ?2 AND ts_ms > ?3
+               AND target_id NOT IN (
+                   SELECT target_id FROM ops
+                   WHERE stream_id = ?1 AND target_kind = 'task'
+                   GROUP BY target_id
+                   HAVING MIN(received_at) > ?2 AND MIN(ts_ms) > ?3)
+             GROUP BY target_id",
+        )?;
+        let rows = stmt
+            .query_map(
+                params![
+                    &key.1[..],
+                    i64::try_from(after_ms).unwrap_or(i64::MAX),
+                    accepted_ms
+                ],
+                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, at)| Some((to16(&id)?, u64::try_from(at).ok()?)))
+            .collect())
+    }
+
     /// Record that the relay refused or ended reading the owner's
     /// `stream_id` through the share's relay grant with
     /// `RELAY_GRANT_REVOKED`: nothing more of the share is read, and what was

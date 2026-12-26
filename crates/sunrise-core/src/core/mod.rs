@@ -650,16 +650,17 @@ impl Core {
             .map_err(crate::EngineError::from)?)
     }
 
-    /// What `Query::ReminderIntents` schedules, and the candidates it could
-    /// not because their time has no instant for this reader, each with the
-    /// reason (`docs/11-adr/0066-times-survive-travel.md` §3).
+    /// The task, routine and block reminders that fall due between `since_ms`
+    /// and the horizon, and the candidates that could not be planned because
+    /// their time has no instant for this reader, each with the reason
+    /// (`docs/11-adr/0066-times-survive-travel.md` §3).
     ///
     /// # Errors
     ///
     /// [`CoreError::Closed`] after close, or the failed read.
     pub fn reminder_plan(
         &self,
-        now_ms: u64,
+        since_ms: u64,
         horizon_ms: u64,
         settings: &sunrise_domain::ReminderSettings,
     ) -> Result<sunrise_domain::ReminderPlan, CoreError> {
@@ -667,7 +668,7 @@ impl Core {
         let db = self.db.lock();
         Ok(self
             .engine
-            .reminder_plan(&db, now_ms, horizon_ms, settings)?)
+            .reminder_plan(&db, since_ms, horizon_ms, settings)?)
     }
 
     /// Whether the reader's zone is a stand-in: no zone the tzdb resolves has

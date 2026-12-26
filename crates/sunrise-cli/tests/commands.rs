@@ -486,7 +486,7 @@ fn the_daily_reports_run_on_a_fresh_vault() {
         .find(|l| l.contains(&soon))
         .unwrap_or_else(|| panic!("the reminder is planned: {plan}"));
     assert!(
-        row.contains("task") && row.contains("Call the bank"),
+        row.contains("task_reminder") && row.contains("Call the bank"),
         "{row}"
     );
     assert!(!plan.contains(&rent), "{plan}");
@@ -494,15 +494,12 @@ fn the_daily_reports_run_on_a_fresh_vault() {
 }
 
 /// Every kind of the catalog is listed with its state; a kind is turned off
-/// and back on; a security kind refuses; the plan shows the catalog kinds
-/// beside the reminders and keeps its ledger beside the vault.
+/// and back on; a security kind refuses; the plan holds every kind and keeps
+/// its ledger beside the vault.
 #[test]
 fn notification_kinds_are_listed_toggled_and_planned() {
     let dir = tempfile::tempdir().unwrap();
     let v = dir.path();
-    // Midday in a zone with no DST, so the evening plan is inside the plan's
-    // 24-hour horizon at any host hour, as in the test above.
-    ok(v, &["tz", "set", &zone_where_it_is_midday()]);
     let kinds = json_of(v, &["reminders", "kinds"]);
     let kinds = kinds.as_array().unwrap();
     assert_eq!(kinds.len(), 18);

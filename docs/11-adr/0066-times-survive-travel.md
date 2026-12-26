@@ -8,6 +8,9 @@ recurring-block anchor. It adds four rules that time.md implies but does not
 state (§2–§5 below). The rest of time.md stands and still wins over any other
 document.
 
+**Amended by** [ADR-0084](./0084-every-device-reminds.md) §4: what a
+notification's identifier is made of.
+
 **Builds on** [ADR-0017](./0017-sunrise-time-representation.md),
 [ADR-0011](./0011-datetime-jiff.md) and
 [ADR-0065](./0065-copy-on-write-entity-versions.md). Time fields are *tracked*

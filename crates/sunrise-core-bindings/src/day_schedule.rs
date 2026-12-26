@@ -1,7 +1,7 @@
 //! The day schedule across the seam (`docs/02-domain/day-schedule.md`, #338):
 //! the schedule and the reader's planner day as `CoreQuery::DaySchedule`
-//! answers them, the keys a settings screen writes one entry at a time, the
-//! Today section over planner days, and the wind-down plan.
+//! answers them, the keys a settings screen writes one entry at a time, and
+//! the Today section over planner days.
 //!
 //! Additive only. An entry is written with the existing
 //! `CoreCommand::SetPreference` / `ClearPreference`, its key from
@@ -9,14 +9,12 @@
 //! `PreferenceValue::NoSchedule` for a date with none). Nothing here changes
 //! a record or an enum case Swift already reads.
 
-use sunrise_client_core::reminders as plan;
 use sunrise_domain::{
     DayOverride, DaySchedule, DayScheduleEntry, DayWindow, SunriseTime, TodaySection, Weekday,
 };
 
 use crate::dto::TimeValue;
-use crate::reminders::PendingReminder;
-use crate::{BindingError, SunriseCore};
+use crate::BindingError;
 
 /// See [`sunrise_domain::DayWindow`]: a wake and a sleep time; a sleep at or
 /// before the wake is the next morning.
@@ -247,122 +245,6 @@ pub fn today_section_in_schedule(
         &tz,
         &DaySchedule::from(&schedule),
     )
-}
-
-/// The one identifier a wind-down is held under: what a client withdraws on
-/// [`WindDownChangeItem::Cancel`], which names none.
-#[uniffi::export]
-#[must_use]
-pub fn wind_down_identifier() -> String {
-    plan::WIND_DOWN_IDENTIFIER.to_owned()
-}
-
-/// See [`sunrise_client_core::reminders::WindDownNotification`].
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct WindDownItem {
-    /// Always the same: a moved wind-down replaces the held one.
-    pub identifier: String,
-    /// Changes whenever the fire instant does.
-    pub revision: String,
-    /// The planner day whose sleep time it counts back from.
-    pub date: jiff::civil::Date,
-    /// That sleep time, epoch ms.
-    pub sleep_at_ms: i64,
-    /// When it fires, epoch ms.
-    pub fire_at_ms: i64,
-    /// The title, in English.
-    pub title: String,
-}
-
-impl From<plan::WindDownNotification> for WindDownItem {
-    fn from(n: plan::WindDownNotification) -> Self {
-        Self {
-            identifier: n.identifier,
-            revision: n.revision,
-            date: n.date,
-            sleep_at_ms: n.sleep_at_ms,
-            fire_at_ms: n.fire_at_ms,
-            title: plan::WIND_DOWN_TITLE.to_owned(),
-        }
-    }
-}
-
-/// See [`sunrise_client_core::reminders::WindDownChange`].
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum WindDownChangeItem {
-    /// Schedule it; none is held.
-    Add {
-        /// What to schedule.
-        notification: WindDownItem,
-    },
-    /// Schedule it again under the same identifier; the held one moved.
-    Replace {
-        /// What to schedule.
-        notification: WindDownItem,
-    },
-    /// Withdraw the held one.
-    Cancel,
-    /// Nothing to do.
-    Keep,
-}
-
-impl From<plan::WindDownChange> for WindDownChangeItem {
-    fn from(c: plan::WindDownChange) -> Self {
-        match c {
-            plan::WindDownChange::Add(n) => Self::Add {
-                notification: n.into(),
-            },
-            plan::WindDownChange::Replace(n) => Self::Replace {
-                notification: n.into(),
-            },
-            plan::WindDownChange::Cancel => Self::Cancel,
-            plan::WindDownChange::Keep => Self::Keep,
-        }
-    }
-}
-
-/// The wind-down this device should hold, and what to do with the one it
-/// holds.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct WindDownPlan {
-    /// The next wind-down; absent when this device fires none.
-    pub desired: Option<WindDownItem>,
-    /// What to change.
-    pub change: WindDownChangeItem,
-}
-
-#[uniffi::export(async_runtime = "tokio")]
-impl SunriseCore {
-    /// Plan the wind-down notification (`docs/08-features/notifications.md`
-    /// #8): `notifications.wind_down.lead_s` before the resolved sleep time,
-    /// on the primary device, with wind-down on. Read in the reader's zone at
-    /// the call, so call it again on every zone change and change batch, as
-    /// with [`SunriseCore::schedule_reminders`]; `pending` is what the OS
-    /// holds, the wind-down's identifier among it or not.
-    pub async fn wind_down_plan(
-        &self,
-        now_ms: u64,
-        authorized: bool,
-        pending: Vec<PendingReminder>,
-    ) -> Result<WindDownPlan, BindingError> {
-        let pending: Vec<plan::PendingNotification> = pending.into_iter().map(Into::into).collect();
-        let desired = if authorized {
-            let policy = plan::read_policy(&self.inner).await?;
-            let schedule = plan::read_day_schedule(&self.inner, now_ms).await?;
-            plan::wind_down_notification(
-                &policy,
-                &schedule,
-                sunrise_client_core::vocab::instant_at(now_ms),
-                &self.inner.reader_zone(),
-            )
-        } else {
-            None
-        };
-        Ok(WindDownPlan {
-            change: plan::reconcile_wind_down(desired.as_ref(), &pending).into(),
-            desired: desired.map(Into::into),
-        })
-    }
 }
 
 #[cfg(test)]

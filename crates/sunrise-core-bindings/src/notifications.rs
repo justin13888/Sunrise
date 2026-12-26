@@ -1,20 +1,21 @@
-//! The notification catalog across the seam (`docs/08-features/notifications.md`,
-//! #347): [`sunrise_client_core::reminders`]'s catalog kinds, alerts and
-//! ledger, and the catalog itself as data.
+//! Notifications across the seam (`docs/08-features/notifications.md`):
+//! [`sunrise_client_core::reminders`]'s schedule, its button presses, and the
+//! catalog itself as data.
 //!
-//! Additive to [`crate::reminders`]: nothing there changed shape, and no enum
-//! a client switches over gained a case. The catalog's kinds are a new enum,
-//! [`NotificationKind`], carried by a new record, [`CatalogNotificationItem`],
-//! and [`SunriseCore::schedule_notifications`] returns the old
-//! [`ReminderSchedule`] beside them.
+//! One call, [`SunriseCore::schedule_notifications`], answers for every kind:
+//! what the OS should hold, what to change, what to post and what to take off
+//! the screen. The other, [`SunriseCore::press_notification`], runs a button.
+//! Every body here converts a record and delegates.
 
 use sunrise_client_core::reminders as plan;
 use sunrise_domain::{
     Delivery, InterruptionLevel, NotificationAction, NotificationAudience, NotificationKind,
+    SnoozeSpan,
 };
 use sunrise_id::EntityRef;
 
-use crate::reminders::{ClockStyle, PendingReminder, ReminderSchedule};
+use crate::dto::QuietWindow;
+use crate::reminders::{ClockStyle, UnscheduledReminderItem};
 use crate::{BindingError, SunriseCore};
 
 /// See [`sunrise_domain::NotificationKind`]: one kind of the catalog, in
@@ -59,7 +60,6 @@ pub enum Delivery {
 /// See [`sunrise_domain::NotificationAudience`].
 #[uniffi::remote(Enum)]
 pub enum NotificationAudience {
-    Primary,
     EveryDevice,
     ThisDevice,
 }
@@ -82,6 +82,7 @@ pub enum NotificationAction {
     SeeTomorrow,
     AddFiveMinutes,
     StartBreak,
+    EndSession,
     ReviewTimes,
     Keep,
     StartReview,
@@ -102,6 +103,9 @@ pub struct NotificationKindInfo {
     pub tag: String,
     /// The key that turns it off; absent for a security event.
     pub enabled_key: Option<String>,
+    /// Whether any client sends it yet. A Settings screen shows no switch for
+    /// one that is not.
+    pub sent: bool,
     /// Whether it is on before its key is set.
     pub default_enabled: bool,
     /// How loud it is.
@@ -112,6 +116,8 @@ pub struct NotificationKindInfo {
     pub audience: NotificationAudience,
     /// Its buttons, in order.
     pub actions: Vec<NotificationAction>,
+    /// The buttons of its other shape, in order; empty for a kind with one.
+    pub other_actions: Vec<NotificationAction>,
     /// Whether an in-app focus session lets it through.
     pub passes_focus: bool,
     /// Whether quiet hours hold it.
@@ -128,51 +134,58 @@ pub fn notification_catalog() -> Vec<NotificationKindInfo> {
             kind,
             tag: kind.tag().to_owned(),
             enabled_key: kind.enabled_key().map(str::to_owned),
+            sent: kind.is_sent(),
             default_enabled: kind.default_enabled(),
             level: kind.level(),
             delivery: kind.delivery(),
             audience: kind.audience(),
             actions: kind.actions().to_vec(),
+            other_actions: kind.other_actions().to_vec(),
             passes_focus: kind.passes_focus(),
             held_by_quiet_hours: kind.held_by_quiet_hours(),
         })
         .collect()
 }
 
-/// The two identifier namespaces of the catalog.
+/// The identifier namespaces of the app's notifications.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NotificationPrefixes {
-    /// Scheduled catalog kinds; [`CatalogChangesItem::cancel`] names only these.
-    pub catalog: String,
-    /// Posted alerts; nothing cancels these.
+    /// Everything the app hands the OS: what to withdraw when the vault it
+    /// came from goes.
+    pub app: String,
+    /// Posted alerts; no plan cancels these.
     pub alert: String,
 }
 
-/// The catalog's identifier namespaces.
+/// The identifier namespaces.
 #[uniffi::export]
 #[must_use]
 pub fn notification_prefixes() -> NotificationPrefixes {
     NotificationPrefixes {
-        catalog: plan::CATALOG_PREFIX.to_owned(),
+        app: plan::PREFIX.to_owned(),
         alert: plan::ALERT_PREFIX.to_owned(),
     }
 }
 
-/// See [`sunrise_client_core::reminders::CatalogNotification`].
+/// See [`sunrise_client_core::reminders::PlannedNotification`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct CatalogNotificationItem {
-    /// Stable across re-plans.
+pub struct PlannedNotificationItem {
+    /// Stable across re-plans: what it is about, never the fire time.
     pub identifier: String,
-    /// Changes when anything shown or fired on changes; store it with the
-    /// request and hand it back in [`PendingReminder`].
+    /// Changes when anything shown, fired on or handed back changes. Store it
+    /// with the request and hand it back in [`PendingNotificationItem`].
     pub revision: String,
     /// Which kind.
     pub kind: NotificationKind,
-    /// The title, in English.
+    /// Which firing of it. Store it with the request, and hand it back in
+    /// [`DeliveredNotificationItem`] and to
+    /// [`SunriseCore::press_notification`].
+    pub occurrence: String,
+    /// The title, in English unless it is the entity's.
     pub title: String,
-    /// The line under it, in English.
+    /// The line under it, in English; empty when the title says everything.
     pub body: String,
-    /// The task or device it is about.
+    /// The task, block, session or device it is about.
     pub entity: Option<EntityRef>,
     /// A name it carries: a device's nickname, a zone.
     pub subject: Option<String>,
@@ -184,18 +197,21 @@ pub struct CatalogNotificationItem {
     pub actions: Vec<NotificationAction>,
     /// How loud.
     pub level: InterruptionLevel,
-    /// The absolute instant to fire at, epoch ms.
+    /// The absolute instant to fire at, epoch ms. Arm a trigger that stays at
+    /// this instant across a zone change (a calendar trigger whose components
+    /// carry their zone); a floating reminder follows the zone by re-planning.
     pub fire_at_ms: i64,
     /// When focus or quiet hours moved it, the instant it was due.
     pub deferred_from_ms: Option<i64>,
 }
 
-impl From<plan::CatalogNotification> for CatalogNotificationItem {
-    fn from(n: plan::CatalogNotification) -> Self {
+impl From<plan::PlannedNotification> for PlannedNotificationItem {
+    fn from(n: plan::PlannedNotification) -> Self {
         Self {
             identifier: n.identifier,
             revision: n.revision,
             kind: n.kind,
+            occurrence: n.occurrence,
             title: n.title,
             body: n.body,
             entity: n.entity,
@@ -210,138 +226,234 @@ impl From<plan::CatalogNotification> for CatalogNotificationItem {
     }
 }
 
-/// See [`sunrise_client_core::reminders::CatalogChanges`].
+/// See [`sunrise_client_core::reminders::PendingNotification`]: a request the
+/// OS holds, read back.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct CatalogChangesItem {
-    /// Not held yet: schedule each.
-    pub add: Vec<CatalogNotificationItem>,
-    /// Held with another revision: schedule each again.
-    pub replace: Vec<CatalogNotificationItem>,
-    /// Held under the catalog prefix and no longer wanted.
-    pub cancel: Vec<String>,
-    /// Held and right.
-    pub kept: Vec<String>,
+pub struct PendingNotificationItem {
+    /// Its identifier.
+    pub identifier: String,
+    /// The revision it was scheduled with; absent is always replaced.
+    pub revision: Option<String>,
 }
 
-impl From<plan::CatalogChanges> for CatalogChangesItem {
-    fn from(c: plan::CatalogChanges) -> Self {
+/// See [`sunrise_client_core::reminders::DeliveredNotification`]: a
+/// notification still on screen, read back.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeliveredNotificationItem {
+    /// Its identifier.
+    pub identifier: String,
+    /// The occurrence it was scheduled with; absent never stands.
+    pub occurrence: Option<String>,
+}
+
+/// See [`sunrise_client_core::reminders::Changes`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NotificationChanges {
+    /// Not held yet: schedule each.
+    pub add: Vec<PlannedNotificationItem>,
+    /// Held with another revision: schedule each again, replacing it.
+    pub replace: Vec<PlannedNotificationItem>,
+    /// Ours and no longer wanted: withdraw each pending request.
+    pub cancel: Vec<String>,
+    /// Held and right: leave alone.
+    pub kept: Vec<String>,
+    /// On screen and no longer true: remove each delivered notification.
+    pub clear: Vec<String>,
+}
+
+impl From<plan::Changes> for NotificationChanges {
+    fn from(c: plan::Changes) -> Self {
         Self {
             add: c.add.into_iter().map(Into::into).collect(),
             replace: c.replace.into_iter().map(Into::into).collect(),
             cancel: c.cancel,
             kept: c.kept,
+            clear: c.clear,
         }
     }
 }
 
-/// One kind's toggle, resolved for this device.
+/// One kind's switch, resolved for this device.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct CatalogToggle {
+pub struct NotificationToggle {
     /// The kind.
     pub kind: NotificationKind,
     /// Whether it is on. A security event always is.
     pub enabled: bool,
 }
 
-/// See [`sunrise_client_core::reminders::CatalogPolicy`].
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct CatalogPolicyItem {
+/// See [`sunrise_client_core::reminders::NotificationPolicy`]: this device's
+/// notification preferences, read off the core's `Preferences`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NotificationPolicyItem {
+    /// `notifications.enabled`: whether this device reminds at all.
+    pub enabled: bool,
     /// Every kind in catalog order, with whether it is on.
-    pub toggles: Vec<CatalogToggle>,
-    /// `notifications.deadline.lead_s`.
-    pub deadline_lead_s: u32,
-    /// `notifications.morning_brief.offset_s`.
-    pub morning_offset_s: i32,
-    /// `notifications.evening_plan.offset_s`.
-    pub evening_offset_s: i32,
+    pub toggles: Vec<NotificationToggle>,
+    /// `notifications.task_reminder.lead_s`.
+    pub task_lead_s: u32,
+    /// The quiet window; absent means never quiet.
+    pub quiet_hours: Option<QuietWindow>,
 }
 
-impl From<&plan::CatalogPolicy> for CatalogPolicyItem {
-    fn from(p: &plan::CatalogPolicy) -> Self {
+impl From<&plan::NotificationPolicy> for NotificationPolicyItem {
+    fn from(p: &plan::NotificationPolicy) -> Self {
         Self {
-            toggles: plan::catalog_entries(p)
+            enabled: p.enabled,
+            toggles: NotificationKind::ALL
                 .into_iter()
-                .map(|e| CatalogToggle {
-                    kind: e.kind,
-                    enabled: e.enabled,
+                .map(|kind| NotificationToggle {
+                    kind,
+                    enabled: p.is_on(kind),
                 })
                 .collect(),
-            deadline_lead_s: p.deadline_lead_s,
-            morning_offset_s: p.morning_offset_s,
-            evening_offset_s: p.evening_offset_s,
+            task_lead_s: p.reminders.default_lead_s,
+            quiet_hours: p.reminders.quiet_hours.as_ref().map(|q| QuietWindow {
+                start: q.start,
+                end: q.end,
+                policy: q.policy,
+            }),
         }
     }
 }
 
-/// See [`sunrise_client_core::reminders::schedule`]: one re-plan of every
-/// kind this build plans.
+/// See [`sunrise_client_core::reminders::ScheduleRequest`]: what the client
+/// knows and the vault does not.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NotificationScheduleRequest {
+    /// "Now", from the core's clock (epoch ms).
+    pub now_ms: u64,
+    /// Whether the OS lets the app notify.
+    pub authorized: bool,
+    /// The streams the Focus filter in force picked; empty for none.
+    pub focus_scope: Vec<EntityRef>,
+    /// What the OS holds, every one of the app's.
+    pub pending: Vec<PendingNotificationItem>,
+    /// What is on screen, every one of the app's.
+    pub delivered: Vec<DeliveredNotificationItem>,
+    /// How times are written.
+    pub clock: ClockStyle,
+    /// What the last call returned as `ledger_json`; absent the first time.
+    pub ledger_json: Option<String>,
+    /// Whether the OS says there is a network, for the sync-stalled rule.
+    pub network_available: bool,
+}
+
+/// See [`sunrise_client_core::reminders::Schedule`]: one re-plan's answer.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct NotificationSchedule {
-    /// The reminders, as [`SunriseCore::schedule_reminders`] returns them.
-    pub reminders: ReminderSchedule,
-    /// The scheduled catalog kinds the OS should hold, earliest first.
-    pub catalog: Vec<CatalogNotificationItem>,
-    /// What to change for them.
-    pub catalog_changes: CatalogChangesItem,
+    /// What the OS should hold, every scheduled kind, earliest first.
+    pub planned: Vec<PlannedNotificationItem>,
+    /// What to change to make it so.
+    pub changes: NotificationChanges,
     /// Alerts to post now, each once, never cancelled.
-    pub alerts: Vec<CatalogNotificationItem>,
-    /// The catalog preferences the plan was made under.
-    pub catalog_policy: CatalogPolicyItem,
+    pub alerts: Vec<PlannedNotificationItem>,
+    /// The preferences the plan was made under.
+    pub policy: NotificationPolicyItem,
     /// The ledger after this plan: keep it on this device once the alerts are
     /// posted, and pass it to the next call.
     pub ledger_json: String,
+    /// Reminders that could not be placed, each with why.
+    pub unscheduled: Vec<UnscheduledReminderItem>,
+    /// The reader's zone is a stand-in: report the OS zone
+    /// ([`SunriseCore::on_time_zone_changed`]) and schedule again.
+    pub zone_unknown: bool,
+}
+
+/// See [`sunrise_client_core::reminders::PressOutcome`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum NotificationPressOutcome {
+    /// The notification stands, and what the button does in the vault is
+    /// done. What it opens is the client's to open.
+    Done,
+    /// The notification no longer stands: do nothing.
+    Stale,
+    /// Snooze this task as the lists do, so that it can be undone.
+    SnoozeTask {
+        /// The task.
+        task: EntityRef,
+        /// How far.
+        span: SnoozeSpan,
+    },
 }
 
 #[uniffi::export(async_runtime = "tokio")]
 impl SunriseCore {
-    /// Re-plan every kind: the reminders, the deadline, the briefs and the
-    /// triage nudge, and the alerts to post. `ledger_json` is what the last
-    /// call returned, absent the first time; `network_available` is the OS's
-    /// answer, for the sync-stalled rule. The other arguments are
-    /// [`SunriseCore::schedule_reminders`]'s.
-    #[allow(clippy::too_many_arguments)]
+    /// Re-plan this device's notifications, every kind, and say what the OS
+    /// must change. Call it on every change batch, every clock or zone change
+    /// and every Focus change: an unchanged plan comes back with nothing to
+    /// do. See [`sunrise_client_core::reminders::schedule`].
     pub async fn schedule_notifications(
         &self,
-        now_ms: u64,
-        authorized: bool,
-        focus_scope: Vec<EntityRef>,
-        pending: Vec<PendingReminder>,
-        clock: ClockStyle,
-        ledger_json: Option<String>,
-        network_available: bool,
+        request: NotificationScheduleRequest,
     ) -> Result<NotificationSchedule, BindingError> {
         let s = plan::schedule(
             &self.inner,
             plan::ScheduleRequest {
-                now_ms,
-                authorized,
-                focus_scope: sunrise_client_core::focus::scope(focus_scope),
-                pending: pending.into_iter().map(Into::into).collect(),
-                clock: clock.into(),
-                ledger: plan::NotificationLedger::from_json(ledger_json.as_deref()),
-                network_available,
+                now_ms: request.now_ms,
+                authorized: request.authorized,
+                focus_scope: sunrise_client_core::focus::scope(request.focus_scope),
+                pending: request
+                    .pending
+                    .into_iter()
+                    .map(|p| plan::PendingNotification {
+                        identifier: p.identifier,
+                        revision: p.revision,
+                    })
+                    .collect(),
+                delivered: request
+                    .delivered
+                    .into_iter()
+                    .map(|d| plan::DeliveredNotification {
+                        identifier: d.identifier,
+                        occurrence: d.occurrence,
+                    })
+                    .collect(),
+                clock: request.clock.into(),
+                ledger: plan::NotificationLedger::from_json(request.ledger_json.as_deref()),
+                network_available: request.network_available,
             },
         )
         .await?;
         Ok(NotificationSchedule {
-            catalog: s.catalog.into_iter().map(Into::into).collect(),
-            catalog_changes: s.catalog_changes.into(),
+            planned: s.planned.into_iter().map(Into::into).collect(),
+            changes: s.changes.into(),
             alerts: s.alerts.into_iter().map(Into::into).collect(),
-            catalog_policy: (&s.catalog_policy).into(),
+            policy: (&s.policy).into(),
             ledger_json: s.ledger.to_json(),
-            reminders: ReminderSchedule {
-                desired: s.desired.into_iter().map(Into::into).collect(),
-                changes: s.reconciliation.into(),
-                unscheduled: s.unscheduled.iter().map(Into::into).collect(),
-                policy: (&s.policy).into(),
-                zone_unknown: s.zone_unknown,
-            },
+            unscheduled: s.unscheduled.iter().map(Into::into).collect(),
+            zone_unknown: s.zone_unknown,
         })
     }
 
-    /// This device's catalog preferences, for Settings → Notifications.
-    pub async fn notification_policy(&self) -> Result<CatalogPolicyItem, BindingError> {
-        Ok((&plan::read_catalog_policy(&self.inner).await?).into())
+    /// Run the button `action` of the notification scheduled as `identifier`
+    /// and `occurrence`, once: a press on one that no longer stands is
+    /// [`NotificationPressOutcome::Stale`] and changes nothing. A snooze
+    /// counts from `now_ms`. See [`sunrise_client_core::reminders::press`].
+    pub async fn press_notification(
+        &self,
+        now_ms: u64,
+        identifier: String,
+        occurrence: String,
+        action: NotificationAction,
+    ) -> Result<NotificationPressOutcome, BindingError> {
+        let press = plan::Press {
+            identifier,
+            occurrence,
+            action,
+        };
+        Ok(match plan::press(&self.inner, now_ms, &press).await? {
+            plan::PressOutcome::Done => NotificationPressOutcome::Done,
+            plan::PressOutcome::Stale => NotificationPressOutcome::Stale,
+            plan::PressOutcome::SnoozeTask(task, span) => {
+                NotificationPressOutcome::SnoozeTask { task, span }
+            }
+        })
+    }
+
+    /// This device's notification preferences, for a Settings screen.
+    pub async fn notification_policy(&self) -> Result<NotificationPolicyItem, BindingError> {
+        Ok((&plan::read_policy(&self.inner).await?).into())
     }
 }
 
@@ -365,7 +477,8 @@ mod tests {
         assert!(!tz.default_enabled);
         assert_eq!(tz.delivery, Delivery::OnEvent);
         let p = notification_prefixes();
-        assert!(p.catalog.starts_with("sunrise.") && p.alert.starts_with("sunrise."));
-        assert_ne!(p.catalog, p.alert);
+        assert!(p.alert.starts_with(&p.app) && p.alert != p.app);
+        let unsent: Vec<_> = all.iter().filter(|k| !k.sent).map(|k| k.kind).collect();
+        assert_eq!(unsent, [NotificationKind::CalendarReconnect]);
     }
 }

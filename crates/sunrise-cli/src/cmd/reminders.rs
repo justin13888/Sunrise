@@ -12,7 +12,7 @@ use std::path::Path;
 
 use sunrise_cli::i18n::strings;
 use sunrise_client_core::reminders::{
-    self, catalog_entries, CatalogNotification, ClockStyle, NotificationLedger, ScheduleRequest,
+    self, ClockStyle, NotificationLedger, PlannedNotification, ScheduleRequest,
 };
 use sunrise_core::{Command, Query, QueryResult};
 use sunrise_domain::{NotificationKind, ReminderKind, UnscheduledReminder};
@@ -23,7 +23,7 @@ use super::{CmdResult, Ctx};
 /// name and a fingerprint, no content, so it is not sealed.
 pub(super) const LEDGER_FILE: &str = "notification-ledger.json";
 
-/// The name a reminder kind is printed under. A kind name, not prose.
+/// The name a reminder's source is printed under. A kind name, not prose.
 const fn kind_name(kind: ReminderKind) -> &'static str {
     match kind {
         ReminderKind::Task => "task",
@@ -37,8 +37,8 @@ fn load_ledger(vault_dir: &Path) -> NotificationLedger {
     NotificationLedger::from_json(json.as_deref())
 }
 
-/// The plan for this device: what it would hand the OS over the next day,
-/// and the alerts it would post now.
+/// The plan for this device: what it would hand the OS, and the alerts it
+/// would post now.
 async fn plan(ctx: &Ctx<'_>) -> CmdResult<reminders::Schedule> {
     let QueryResult::Preferences(prefs) = ctx.core.query(Query::Preferences).await? else {
         return Err(strings::general::unexpected_result().into());
@@ -58,6 +58,7 @@ async fn plan(ctx: &Ctx<'_>) -> CmdResult<reminders::Schedule> {
         // Nothing is held by an OS on this surface, so the reconciliation
         // against it is everything desired.
         pending: Vec::new(),
+        delivered: Vec::new(),
         // `locale` reads as 24-hour on a terminal: there is no OS locale
         // setting to ask, and 24-hour is what every other time here prints.
         clock: ClockStyle::from_time_format(time_format.as_deref(), true),
@@ -70,7 +71,60 @@ async fn plan(ctx: &Ctx<'_>) -> CmdResult<reminders::Schedule> {
     Ok(s)
 }
 
-fn catalog_json(n: &CatalogNotification) -> serde_json::Value {
+/// The source of a planned notification that is a reminder: a task, a routine
+/// occurrence or a block at its time.
+const fn reminder_source(kind: NotificationKind) -> Option<ReminderKind> {
+    match kind {
+        NotificationKind::TaskReminder => Some(ReminderKind::Task),
+        NotificationKind::RoutineDue => Some(ReminderKind::Routine),
+        NotificationKind::BlockStart => Some(ReminderKind::Block),
+        _ => None,
+    }
+}
+
+fn reminder_json(n: &PlannedNotification) -> Option<serde_json::Value> {
+    Some(serde_json::json!({
+        "identifier": n.identifier,
+        "fire_at_ms": n.fire_at_ms,
+        "kind": kind_name(reminder_source(n.kind)?),
+        "entity": n.entity.map(|e| e.to_str()),
+        "title": n.title,
+        "body": n.body,
+    }))
+}
+
+/// The next wind-down of the plan, with the sleep time it counts back from.
+async fn wind_down_json(
+    ctx: &Ctx<'_>,
+    planned: &[PlannedNotification],
+) -> CmdResult<serde_json::Value> {
+    let next = planned
+        .iter()
+        .find(|n| n.kind == NotificationKind::WindDown);
+    let Some((n, date)) = next.and_then(|n| Some((n, n.occurrence.parse().ok()?))) else {
+        return Ok(serde_json::Value::Null);
+    };
+    let QueryResult::DaySchedule(day) = ctx
+        .core
+        .query(Query::DaySchedule {
+            at_ms: ctx.core.now_ms(),
+        })
+        .await?
+    else {
+        return Err(strings::general::unexpected_result().into());
+    };
+    let night = sunrise_domain::wind_down_at(&day.schedule, date, &ctx.reader(), 0)
+        .ok()
+        .flatten();
+    Ok(serde_json::json!({
+        "identifier": n.identifier,
+        "date": date.to_string(),
+        "fire_at_ms": n.fire_at_ms,
+        "sleep_at_ms": night.map(|w| w.sleep_at.as_millisecond()),
+    }))
+}
+
+fn notification_json(n: &PlannedNotification) -> serde_json::Value {
     serde_json::json!({
         "identifier": n.identifier,
         "kind": n.kind.tag(),
@@ -116,35 +170,35 @@ pub(super) async fn reminders(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
 /// `reminders kinds`: every kind of the catalog, whether it is on here, and
 /// how it is delivered.
 async fn kinds(ctx: &Ctx<'_>) -> CmdResult {
-    let policy = reminders::read_catalog_policy(ctx.core).await?;
-    let entries = catalog_entries(&policy);
+    let policy = reminders::read_policy(ctx.core).await?;
+    let entries = NotificationKind::ALL.map(|kind| (kind, policy.is_on(kind)));
     if ctx.json {
         sunrise_cli::json::print(&serde_json::json!(entries
             .iter()
-            .map(|e| serde_json::json!({
-                "kind": e.kind.tag(),
-                "enabled": e.enabled,
-                "always": e.kind.is_security(),
-                "key": e.kind.enabled_key(),
-                "level": e.kind.level(),
-                "delivery": e.kind.delivery(),
-                "audience": e.kind.audience(),
-                "actions": e.kind.actions(),
+            .map(|(kind, on)| serde_json::json!({
+                "kind": kind.tag(),
+                "enabled": on,
+                "always": kind.is_security(),
+                "key": kind.enabled_key(),
+                "level": kind.level(),
+                "delivery": kind.delivery(),
+                "audience": kind.audience(),
+                "actions": kind.actions(),
             }))
             .collect::<Vec<_>>()));
         return Ok(());
     }
-    for e in entries {
-        let state = match (e.kind.is_security(), e.enabled) {
+    for (kind, on) in entries {
+        let state = match (kind.is_security(), on) {
             (true, _) => "always",
             (false, true) => "on",
             (false, false) => "off",
         };
         println!(
             "{:<20} {:<7} {}",
-            e.kind.tag(),
+            kind.tag(),
             state,
-            serde_json::to_value(e.kind.audience())
+            serde_json::to_value(kind.audience())
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_default()
@@ -185,10 +239,10 @@ async fn toggle(ctx: &Ctx<'_>, on: bool, names: &[String], rest: &[String]) -> C
     Ok(())
 }
 
-/// `reminders [plan]`: this device's schedule for the next day, as the
-/// client layer plans it for an OS: capped, earliest first, with the body
-/// each would show, the ones it could not place with why, and the alerts it
-/// posts now.
+/// `reminders [plan]`: this device's schedule, as the client layer plans it
+/// for an OS: every kind in one list, earliest first and capped at what an OS
+/// holds, with the body each would show, the ones it could not place with
+/// why, and the alerts it posts now.
 async fn print_plan(ctx: &Ctx<'_>) -> CmdResult {
     let s = plan(ctx).await?;
     let reader = ctx.reader();
@@ -196,23 +250,12 @@ async fn print_plan(ctx: &Ctx<'_>) -> CmdResult {
         sunrise_cli::json::print(&serde_json::json!({
             "enabled": s.policy.enabled,
             "zone_unknown": s.zone_unknown,
-            "planned": s.desired.iter().map(|n| serde_json::json!({
-                "identifier": n.identifier,
-                "fire_at_ms": n.fire_at_ms,
-                "kind": kind_name(n.kind),
-                "entity": n.entity.to_str(),
-                "title": n.title,
-                "body": n.body,
-            })).collect::<Vec<_>>(),
+            "planned": s.planned.iter().filter_map(reminder_json).collect::<Vec<_>>(),
             "unscheduled": s.unscheduled.iter().map(unscheduled_json).collect::<Vec<_>>(),
-            "wind_down": s.wind_down.as_ref().map(|w| serde_json::json!({
-                "identifier": w.identifier,
-                "date": w.date.to_string(),
-                "fire_at_ms": w.fire_at_ms,
-                "sleep_at_ms": w.sleep_at_ms,
-            })),
-            "catalog": s.catalog.iter().map(catalog_json).collect::<Vec<_>>(),
-            "alerts": s.alerts.iter().map(catalog_json).collect::<Vec<_>>(),
+            "wind_down": wind_down_json(ctx, &s.planned).await?,
+            "catalog": s.planned.iter().filter(|n| reminder_source(n.kind).is_none())
+                .map(notification_json).collect::<Vec<_>>(),
+            "alerts": s.alerts.iter().map(notification_json).collect::<Vec<_>>(),
         }));
         return Ok(());
     }
@@ -231,46 +274,14 @@ async fn print_plan(ctx: &Ctx<'_>) -> CmdResult {
             .strftime("%Y-%m-%d %H:%M")
             .to_string()
     };
-    for a in &s.alerts {
+    for n in s.alerts.iter().chain(&s.planned) {
+        let entity = n.entity.map(|e| e.to_str() + "  ").unwrap_or_default();
         println!(
-            "{}  {:<16} {}  {}",
-            at(a.fire_at_ms),
-            a.kind.tag(),
-            a.title,
-            a.body
-        );
-    }
-    for n in &s.desired {
-        println!(
-            "{}  {:<16} {}  {}  {}",
-            at(n.fire_at_ms),
-            kind_name(n.kind),
-            n.entity.to_str(),
-            n.title,
-            n.body
-        );
-    }
-    for n in &s.catalog {
-        println!(
-            "{}  {:<16} {}  {}",
+            "{}  {:<16} {entity}{}  {}",
             at(n.fire_at_ms),
             n.kind.tag(),
             n.title,
             n.body
-        );
-    }
-    if let Some(w) = &s.wind_down {
-        let sleep =
-            sunrise_client_core::vocab::instant_at(u64::try_from(w.sleep_at_ms).unwrap_or(0))
-                .to_zoned(reader.clone())
-                .strftime("%H:%M")
-                .to_string();
-        println!(
-            "{}  {:<16} {}  {}",
-            at(w.fire_at_ms),
-            "wind-down",
-            w.identifier,
-            strings::reminders::wind_down(&sleep)
         );
     }
     for u in &s.unscheduled {

@@ -394,16 +394,13 @@ stays on today when it was on today, and on its date otherwise
 A name the tzdb does not know is refused with `CoreError::UnknownTimeZone`.
 The reader's zone stays as it was (§2), and nothing is published. The reminder
 schedule is re-planned the same way as every other view: by being read again.
-`Query::ReminderIntents` resolves each candidate in the reader's zone at the
+`Core::reminder_plan` resolves each candidate in the reader's zone at the
 time of the read, so a `floating` 09:00 reminder moves to 09:00 in the new
-zone and a `zoned` one keeps its instant. A reminder's identity is
-`ReminderIntent::identity`, the entity and its source rule, never its fire
-time ([#520](https://github.com/justin13888/Sunrise/issues/520)).
-`Core::reminder_plan` returns the same intents together with the candidates
-it could not schedule (§2). The Apple client still builds its notification
-identifier from the fire time as well
-(`apps/apple/Sunrise/Notifications/ReminderPlan.swift`). It replaces a moved
-reminder by cancelling the old identifier and adding the new one.
+zone and a `zoned` one keeps its instant, and returns with them the candidates
+it could not schedule (§2). A notification's identifier is what it is about,
+never its fire time ([#520](https://github.com/justin13888/Sunrise/issues/520),
+[ADR-0084](../11-adr/0084-every-device-reminds.md) §4), so a moved reminder
+replaces its request.
 
 ## 8. Test matrix
 

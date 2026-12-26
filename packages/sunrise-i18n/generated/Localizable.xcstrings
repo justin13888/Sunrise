@@ -639,6 +639,17 @@
         }
       }
     },
+    "apple.account.notifications.every_device_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every device with this on reminds you. Completing or snoozing on one clears the reminder on the others once they sync. Security alerts always show."
+          }
+        }
+      }
+    },
     "apple.account.notifications.lead_at_time": {
       "extractionState": "manual",
       "localizations": {
@@ -701,28 +712,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "These settings could not be read or saved, so the ones shown may not be in effect: %1$@"
-          }
-        }
-      }
-    },
-    "apple.account.notifications.primary_caption": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only the primary device delivers reminders — the core hands the others nothing to schedule, so an account with four devices still rings once."
-          }
-        }
-      }
-    },
-    "apple.account.notifications.primary_device": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This is my primary device"
           }
         }
       }
@@ -7036,6 +7025,17 @@
         }
       }
     },
+    "apple.notifications.action_end_session": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Session"
+          }
+        }
+      }
+    },
     "apple.notifications.action_keep": {
       "extractionState": "manual",
       "localizations": {
@@ -7289,28 +7289,6 @@
         }
       }
     },
-    "apple.notifications.block_starting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Time block starting"
-          }
-        }
-      }
-    },
-    "apple.notifications.due_at": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "due %1$@"
-          }
-        }
-      }
-    },
     "apple.notifications.explain_allowed": {
       "extractionState": "manual",
       "localizations": {
@@ -7373,17 +7351,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mark Done"
-          }
-        }
-      }
-    },
-    "apple.notifications.quiet_hours_note": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Held for quiet hours"
           }
         }
       }

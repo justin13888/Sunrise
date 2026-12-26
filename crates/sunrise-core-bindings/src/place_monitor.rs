@@ -18,7 +18,7 @@ use sunrise_domain::InterruptionLevel;
 use sunrise_id::EntityRef;
 
 use crate::dto::TaskItem;
-use crate::notifications::CatalogPolicyItem;
+use crate::notifications::NotificationPolicyItem;
 use crate::places::{ApproxPosition, PlaceItem, TaskPlaceStatusItem};
 
 /// See [`sunrise_client_core::places::regions::LocationAccess`].
@@ -373,7 +373,7 @@ pub fn place_arrival_identifier() -> String {
 pub fn place_arrival_may_post(
     allows_scheduling: bool,
     notifications_on: bool,
-    policy: Option<CatalogPolicyItem>,
+    policy: Option<NotificationPolicyItem>,
     task_count: u32,
 ) -> bool {
     let toggles = policy.map(|p| p.toggles).unwrap_or_default();

@@ -1,22 +1,36 @@
-//! One re-plan against a live vault: preferences, plan, Focus, reconcile,
-//! and the rest of the catalog beside them.
+//! One re-plan against a live vault: everything the plan reads, the plan, and
+//! what the OS must change.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 use sunrise_core::{Core, CoreError, DeadlineCandidate, Query, QueryResult};
 use sunrise_domain::{
-    apply_quiet_hours, focus_hold, FocusWindow, NotificationKind, QuietHoursPolicy, ReminderIntent,
-    ResolvedPref, UnscheduledReminder,
+    DaySchedule, FocusWindow, NotificationKind, ReminderIntent, ReminderSettings, Snooze,
+    SnoozeKey, UnscheduledReminder,
 };
-use sunrise_id::{EntityKind, EntityRef};
+use sunrise_id::EntityRef;
 
+use super::alerts::{raise_alerts, AlertInputs, SyncHealth};
+use super::plan::{extended, place_all, snoozed, stale, Placement};
+use super::policy::{notification_policy, NotificationPolicy};
+use super::sources::{candidates, Candidate, RunningSession, Sources};
 use super::{
-    catalog_policy, identifier_of, plan_catalog, plan_noted, raise_alerts, read_day_schedule,
-    reconcile, reconcile_catalog, reconcile_wind_down, reminder_policy, wind_down_notification,
-    AlertInputs, CatalogChanges, CatalogInputs, CatalogNotification, CatalogPolicy, ClockStyle,
-    NotificationLedger, PendingNotification, PlannedNotification, Reconciliation, ReminderPolicy,
-    SyncHealth, WindDownChange, WindDownNotification, HORIZON_MS, MAX_SCHEDULED,
+    reconcile, Changes, ClockStyle, DeliveredNotification, NotificationLedger, PendingNotification,
+    PlannedNotification, ALERT_PREFIX, MAX_SCHEDULED,
 };
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// How far ahead to plan, in days, tried in order until the OS limit is
+/// filled. A month of briefs alone fills it, so the year is read only by a
+/// vault with few reminders and the daily kinds off.
+const WINDOWS_DAYS: [u64; 2] = [32, 366];
+
+/// How far back a reminder already due is still read: one held or snoozed is
+/// yet to fire, and one on screen stands while its candidate is here.
+const LOOK_BACK_MS: u64 = 7 * DAY_MS;
 
 /// What a client knows that the vault does not.
 #[derive(Debug, Clone)]
@@ -30,6 +44,8 @@ pub struct ScheduleRequest {
     pub focus_scope: Option<BTreeSet<EntityRef>>,
     /// What the OS is holding, read back.
     pub pending: Vec<PendingNotification>,
+    /// What is still on screen, read back. Empty where the OS cannot say.
+    pub delivered: Vec<DeliveredNotification>,
     /// How wall-clock times are written in a body.
     pub clock: ClockStyle,
     /// What this device has already shown; see [`super::NotificationLedger`].
@@ -42,141 +58,207 @@ pub struct ScheduleRequest {
 /// One re-plan's answer.
 #[derive(Debug, Clone)]
 pub struct Schedule {
-    /// What the OS should hold, earliest first.
-    pub desired: Vec<PlannedNotification>,
+    /// What the OS should hold, earliest first, every scheduled kind.
+    pub planned: Vec<PlannedNotification>,
     /// What to do to make it so.
-    pub reconciliation: Reconciliation,
-    /// Reminders the core could not place, each with why
-    /// (`docs/11-adr/0066-times-survive-travel.md` §3). A settings screen
-    /// says so rather than leaving a reminder that never fires unexplained.
-    pub unscheduled: Vec<UnscheduledReminder>,
-    /// The preferences the plan was made under.
-    pub policy: ReminderPolicy,
-    /// The catalog preferences it was made under.
-    pub catalog_policy: CatalogPolicy,
-    /// Whether the reader's zone is a stand-in, so floating reminders were
-    /// placed in UTC; the client reports the OS zone and re-plans.
-    pub zone_unknown: bool,
-    /// The next wind-down this device should hold, if it fires one
-    /// ([`super::wind_down_notification`]). Planned in the reader's zone, so
-    /// a zone change moves it.
-    pub wind_down: Option<WindDownNotification>,
-    /// What to do with the wind-down the OS holds. [`Self::reconciliation`]
-    /// never names it.
-    pub wind_down_change: WindDownChange,
-    /// The scheduled catalog kinds the OS should hold, earliest first:
-    /// deadlines, the morning brief or the triage nudge, the evening plan.
-    pub catalog: Vec<CatalogNotification>,
-    /// What to do to make it so; names only [`super::CATALOG_PREFIX`].
-    pub catalog_changes: CatalogChanges,
+    pub changes: Changes,
     /// On-event alerts to post now, each once: hand each to the OS (at its
     /// `fire_at_ms`, which quiet hours may have moved) and never cancel it.
-    pub alerts: Vec<CatalogNotification>,
+    pub alerts: Vec<PlannedNotification>,
     /// The ledger after this plan. Keep it once the alerts are posted, and
     /// pass it to the next plan.
     pub ledger: NotificationLedger,
+    /// The preferences it was planned under.
+    pub policy: NotificationPolicy,
+    /// Reminders the plan could not place, and why
+    /// (`docs/11-adr/0066-times-survive-travel.md` §3).
+    pub unscheduled: Vec<UnscheduledReminder>,
+    /// Whether the reader's zone is a stand-in, so a floating reminder may
+    /// be at the wrong wall clock.
+    pub zone_unknown: bool,
 }
 
-/// Re-plan this device's reminders against `core` and say what the OS must
-/// change.
+/// Everything a plan reads from the vault, once.
+pub(super) struct Inputs {
+    pub(super) now: Timestamp,
+    pub(super) horizon: Timestamp,
+    pub(super) tz: TimeZone,
+    pub(super) clock: ClockStyle,
+    pub(super) policy: NotificationPolicy,
+    pub(super) schedule: DaySchedule,
+    pub(super) reminders: Vec<ReminderIntent>,
+    pub(super) unscheduled: Vec<UnscheduledReminder>,
+    pub(super) deadlines: Vec<DeadlineCandidate>,
+    pub(super) triage: Vec<EntityRef>,
+    pub(super) sessions: Vec<RunningSession>,
+    pub(super) snoozes: BTreeMap<SnoozeKey, Snooze>,
+}
+
+impl Inputs {
+    /// What there is to notify about, as the vault has it.
+    pub(super) fn candidates(&self, ledger: &mut NotificationLedger) -> Vec<Candidate> {
+        candidates(
+            &self.policy,
+            &Sources {
+                now: self.now,
+                horizon: self.horizon,
+                tz: &self.tz,
+                clock: self.clock,
+                schedule: &self.schedule,
+                reminders: &self.reminders,
+                deadlines: &self.deadlines,
+                triage: &self.triage,
+                sessions: &self.sessions,
+            },
+            ledger,
+        )
+    }
+
+    /// The running sessions as the focus rule reads them.
+    fn windows(&self) -> Vec<FocusWindow> {
+        self.sessions
+            .iter()
+            .map(|s| FocusWindow {
+                start: s.start,
+                end: extended(s, &self.snoozes),
+            })
+            .collect()
+    }
+}
+
+/// Read everything a plan of `now_ms..=horizon_ms` needs.
+pub(super) async fn read_inputs(
+    core: &Core,
+    policy: NotificationPolicy,
+    now_ms: u64,
+    horizon_ms: u64,
+    clock: ClockStyle,
+) -> Result<Inputs, CoreError> {
+    // Due instants: quiet hours are applied where focus is, after both the
+    // snoozes and what the focus session holds.
+    let due = ReminderSettings {
+        quiet_hours: None,
+        ..policy.reminders.clone()
+    };
+    let plan = core.reminder_plan(now_ms.saturating_sub(LOOK_BACK_MS), horizon_ms, &due)?;
+    let QueryResult::DaySchedule(day) = core.query(Query::DaySchedule { at_ms: now_ms }).await?
+    else {
+        return Err(unexpected("day schedule"));
+    };
+    Ok(Inputs {
+        now: crate::vocab::instant_at(now_ms),
+        horizon: crate::vocab::instant_at(horizon_ms),
+        tz: core.reader_zone(),
+        clock,
+        policy,
+        schedule: day.schedule,
+        reminders: plan.intents,
+        unscheduled: plan.unscheduled,
+        deadlines: core.deadline_candidates()?,
+        triage: triage_queue(core).await?,
+        sessions: running_sessions(core).await?,
+        snoozes: core.snoozes()?,
+    })
+}
+
+/// Re-plan this device's notifications against `core` and say what the OS
+/// must change.
 ///
-/// Safe to call on every change batch and every zone change: the plan is
-/// read again in the reader's zone each time, so a floating reminder moves
-/// to its wall clock in the new zone under the same identifier, and an
+/// Safe to call on every change batch and every clock or zone change: the
+/// plan is read again in the reader's zone each time, so a floating reminder
+/// moves to its wall clock in the new zone under the same identifier, and an
 /// unchanged plan reconciles to nothing.
 ///
-/// Three ways it ends with nothing desired are not failures: the OS refused
-/// permission, the master switch is off, or this is not the primary device.
-/// Each withdraws whatever is held, which is the point — a device demoted
-/// from primary must go quiet, not merely stop adding. Security alerts are
-/// the exception to the third: every device posts them.
+/// Two ways it ends with nothing planned are not failures: the OS refused
+/// permission, and this device's switch is off. Each withdraws whatever is
+/// held. Security alerts are posted with the switch off too.
 ///
-/// At most [`MAX_SCHEDULED`] reminders and scheduled catalog notifications
-/// together are left pending, the earliest kept.
+/// The soonest [`MAX_SCHEDULED`] are planned, less the alerts the OS is still
+/// holding, so nothing far off ever takes the place of something near.
 ///
 /// # Errors
 ///
 /// A failed read of the vault.
 pub async fn schedule(core: &Core, req: ScheduleRequest) -> Result<Schedule, CoreError> {
-    let prefs = read_prefs(core).await?;
-    let policy = policy_of(core, &prefs).await?;
-    let catalog_policy = catalog_policy(&prefs);
-    let zone = core.reader_zone();
-    let now = crate::vocab::instant_at(req.now_ms);
-    let horizon = crate::vocab::instant_at(req.now_ms.saturating_add(HORIZON_MS));
-    let delivering = req.authorized && policy.enabled;
-    let sessions = if delivering {
-        focus_windows(core).await?
-    } else {
-        Vec::new()
-    };
-    let day = read_day_schedule(core, req.now_ms).await?;
+    let policy = read_policy(core).await?;
     let mut ledger = req.ledger;
+    let now = crate::vocab::instant_at(req.now_ms);
+    let tz = core.reader_zone();
 
-    let (desired, unscheduled, catalog) = if delivering {
-        let planned = core.reminder_plan(
-            req.now_ms,
-            req.now_ms.saturating_add(HORIZON_MS),
-            &policy.settings,
-        )?;
-        let intents: Vec<ReminderIntent> = planned
-            .intents
-            .into_iter()
-            .filter(|i| policy.kind_enabled(i.kind))
-            .collect();
-        let (audible, deadlines) = under_focus_filter(
-            core,
-            req.focus_scope.as_ref(),
-            intents,
-            core.deadline_candidates()?,
-        )
-        .await;
-        let (held, focus_held) = hold_for_focus(audible, &sessions, &policy, &zone);
-        let triage = triage_queue(core).await?;
-        let catalog = plan_catalog(
-            &policy,
-            &catalog_policy,
-            &CatalogInputs {
-                now,
-                horizon,
-                tz: &zone,
-                schedule: &day,
-                deadlines: &deadlines,
-                triage: &triage,
-                sessions: &sessions,
-                clock: req.clock,
-            },
-            &mut ledger,
-        );
-        let reminders = plan_noted(&held, &zone, req.clock, MAX_SCHEDULED, &focus_held);
-        let (reminders, catalog) = cap(reminders, catalog, MAX_SCHEDULED);
-        (reminders, planned.unscheduled, catalog)
+    let mut windows = Vec::new();
+    let mut planned = Vec::new();
+    let mut unscheduled = Vec::new();
+    let mut clear = Vec::new();
+    if req.authorized && policy.enabled {
+        let held_alerts = req
+            .pending
+            .iter()
+            .filter(|p| p.identifier.starts_with(ALERT_PREFIX))
+            .count();
+        let limit = MAX_SCHEDULED.saturating_sub(held_alerts);
+        let before = ledger;
+        let mut after = before.clone();
+        for days in WINDOWS_DAYS {
+            after = before.clone();
+            let horizon_ms = req.now_ms.saturating_add(days * DAY_MS);
+            let inputs =
+                read_inputs(core, policy.clone(), req.now_ms, horizon_ms, req.clock).await?;
+            let all: Vec<(Candidate, bool)> = inputs
+                .candidates(&mut after)
+                .into_iter()
+                .map(|c| snoozed(c, &inputs.snoozes))
+                .collect();
+            clear = stale(&all, &req.delivered, now);
+            windows = inputs.windows();
+            let audible = under_focus_filter(core, req.focus_scope.as_ref(), all).await;
+            planned = place_all(
+                audible,
+                &Placement {
+                    now,
+                    horizon: inputs.horizon,
+                    tz: &tz,
+                    clock: req.clock,
+                    quiet: policy.reminders.quiet_hours.as_ref(),
+                    sessions: &windows,
+                },
+                &mut after,
+            );
+            unscheduled = inputs.unscheduled;
+            if planned.len() >= limit {
+                planned.truncate(limit);
+                break;
+            }
+        }
+        ledger = after;
     } else {
-        (Vec::new(), Vec::new(), Vec::new())
-    };
-    let wind_down = if req.authorized {
-        wind_down_notification(&policy, &day, now, &zone)
-    } else {
-        None
-    };
+        ledger.nudge_planned = None;
+        ledger.held = BTreeMap::new();
+    }
+
+    let wants_shared =
+        req.authorized && policy.enabled && policy.is_on(NotificationKind::SharedChange);
+    if !wants_shared && ledger.shared_seen_ms.is_some() {
+        // What a stream changed while nobody wanted to hear it is not told
+        // in one burst when they do.
+        ledger.shared_seen_ms = Some(req.now_ms);
+    }
     let alerts = if req.authorized {
         let events = core.security_events()?;
         let sync = sync_health(core, req.network_available).await?;
-        let zone_name = if core.zone_unknown() {
-            None
-        } else {
-            zone.iana_name()
+        let shared = match ledger.shared_seen_ms {
+            Some(after) if wants_shared => core.shared_changes(after)?,
+            _ => Vec::new(),
         };
         raise_alerts(
             &policy,
-            &catalog_policy,
             &AlertInputs {
                 now,
-                tz: &zone,
-                zone: zone_name,
+                tz: &tz,
+                zone: tz.iana_name().filter(|_| !core.zone_unknown()),
                 events: &events,
                 sync: Some(sync),
-                sessions: &sessions,
+                shared: &shared,
+                sessions: &windows,
             },
             &mut ledger,
         )
@@ -184,121 +266,73 @@ pub async fn schedule(core: &Core, req: ScheduleRequest) -> Result<Schedule, Cor
         Vec::new()
     };
 
+    // An alert held for quiet hours waits with the OS as well.
+    let waiting = alerts
+        .iter()
+        .filter(|a| a.fire_at_ms > now.as_millisecond())
+        .count();
+    planned.truncate(MAX_SCHEDULED.saturating_sub(waiting));
+
+    let mut changes = reconcile(&planned, &req.pending);
+    changes.clear = clear;
     Ok(Schedule {
-        reconciliation: reconcile(&desired, &req.pending),
-        wind_down_change: reconcile_wind_down(wind_down.as_ref(), &req.pending),
-        catalog_changes: reconcile_catalog(&catalog, &req.pending),
-        wind_down,
-        desired,
-        unscheduled,
-        policy,
-        catalog_policy,
-        zone_unknown: core.zone_unknown(),
-        catalog,
+        planned,
+        changes,
         alerts,
         ledger,
+        policy,
+        unscheduled,
+        zone_unknown: core.zone_unknown(),
     })
 }
 
-/// What the OS Focus filter `scope` leaves audible: the reminders and the
-/// deadlines whose entity is filed in a picked stream.
+/// What the OS Focus filter `scope` leaves audible: everything about no
+/// stream, and what is filed in a picked one.
 async fn under_focus_filter(
     core: &Core,
     scope: Option<&BTreeSet<EntityRef>>,
-    intents: Vec<ReminderIntent>,
-    deadlines: Vec<DeadlineCandidate>,
-) -> (Vec<ReminderIntent>, Vec<DeadlineCandidate>) {
+    all: Vec<(Candidate, bool)>,
+) -> Vec<(Candidate, bool)> {
     if scope.is_none() {
-        return (intents, deadlines);
+        return all;
     }
-    let mut entities: BTreeSet<EntityRef> = intents.iter().map(|i| i.entity).collect();
-    entities.extend(deadlines.iter().map(|d| d.task));
+    let filed = |c: &Candidate| {
+        c.entity
+            .filter(|_| !matches!(c.kind, NotificationKind::FocusEnd))
+    };
+    let entities: BTreeSet<EntityRef> = all.iter().filter_map(|(c, _)| filed(c)).collect();
     let streams = streams_of(core, entities).await;
-    let deadlines = deadlines
-        .into_iter()
-        .filter(|d| crate::focus::allows(streams.get(&d.task).copied(), scope))
-        .collect();
-    (crate::focus::muting(intents, scope, &streams), deadlines)
+    crate::focus::scoping_by(all, scope, |(c, _)| {
+        filed(c).and_then(|e| streams.get(&e).copied())
+    })
 }
 
-/// The earliest `limit` of both lists together, ties broken on the
-/// identifier, split back into the two.
-fn cap(
-    reminders: Vec<PlannedNotification>,
-    catalog: Vec<CatalogNotification>,
-    limit: usize,
-) -> (Vec<PlannedNotification>, Vec<CatalogNotification>) {
-    let mut keys: Vec<(i64, String)> = reminders
-        .iter()
-        .map(|n| (n.fire_at_ms, n.identifier.clone()))
-        .chain(catalog.iter().map(|n| (n.fire_at_ms, n.identifier.clone())))
-        .collect();
-    if keys.len() <= limit {
-        return (reminders, catalog);
-    }
-    keys.sort_unstable();
-    keys.truncate(limit);
-    let kept: BTreeSet<(i64, String)> = keys.into_iter().collect();
-    let keep = |ms: i64, id: &str| kept.contains(&(ms, id.to_owned()));
-    (
-        reminders
-            .into_iter()
-            .filter(|n| keep(n.fire_at_ms, &n.identifier))
-            .collect(),
-        catalog
-            .into_iter()
-            .filter(|n| keep(n.fire_at_ms, &n.identifier))
-            .collect(),
-    )
-}
-
-/// The reminders a focus session holds, moved to 30 s after it under the
-/// quiet-hours rule and then through quiet hours again, and the identifiers
-/// of those it moved. One it drops is left out.
-fn hold_for_focus(
-    intents: Vec<ReminderIntent>,
-    sessions: &[FocusWindow],
-    policy: &ReminderPolicy,
-    tz: &jiff::tz::TimeZone,
-) -> (Vec<ReminderIntent>, BTreeSet<String>) {
-    let quiet = policy.settings.quiet_hours.as_ref();
-    let rule = quiet.map_or(QuietHoursPolicy::Queue, |q| q.policy);
-    let mut held = BTreeSet::new();
-    let kept = intents
-        .into_iter()
-        .filter_map(|mut i| {
-            let kind = NotificationKind::of_reminder(i.kind);
-            let at = focus_hold(i.fire_at, kind, sessions, rule)?;
-            if at == i.fire_at {
-                return Some(i);
-            }
-            let at = apply_quiet_hours(&at.to_zoned(tz.clone()), quiet)?;
-            i.deferred_from = Some(i.deferred_from.unwrap_or(i.fire_at));
-            i.fire_at = at;
-            held.insert(identifier_of(&i));
-            Some(i)
-        })
-        .collect();
-    (kept, held)
-}
-
-/// The focus sessions running, as the notification rules read them.
-async fn focus_windows(core: &Core) -> Result<Vec<FocusWindow>, CoreError> {
+/// The focus sessions running, with the title of the task each is on.
+async fn running_sessions(core: &Core) -> Result<Vec<RunningSession>, CoreError> {
     let QueryResult::FocusSessions(rows) = core.query(Query::RunningFocusSessions).await? else {
         return Err(unexpected("running focus sessions"));
     };
-    Ok(rows
-        .iter()
-        .map(|r| {
-            let start = r.session.start.started_at;
-            FocusWindow {
-                start,
-                end: r.session.start.planned_ms.map(|ms| {
-                    start + jiff::SignedDuration::from_millis(i64::try_from(ms).unwrap_or(0))
-                }),
-            }
-        })
-        .collect())
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let s = r.session.start;
+        let title = match core.query(Query::EntityById(s.task_id)).await {
+            Ok(QueryResult::Task(t)) => t.title,
+            _ => String::new(),
+        };
+        let end = s.planned_ms.and_then(|ms| {
+            let length = jiff::SignedDuration::from_millis(i64::try_from(ms).ok()?);
+            s.started_at.checked_add(length).ok()
+        });
+        out.push(RunningSession {
+            id: s.id,
+            task: s.task_id,
+            title,
+            kind: s.kind,
+            start: s.started_at,
+            end,
+        });
+    }
+    Ok(out)
 }
 
 /// The triage queue's task ids, in its order.
@@ -321,52 +355,23 @@ async fn sync_health(core: &Core, network_available: bool) -> Result<SyncHealth,
     })
 }
 
-async fn read_prefs(core: &Core) -> Result<Vec<ResolvedPref>, CoreError> {
+/// This device's [`NotificationPolicy`], from the vault's preferences.
+///
+/// # Errors
+///
+/// A failed read of the vault.
+pub async fn read_policy(core: &Core) -> Result<NotificationPolicy, CoreError> {
     let QueryResult::Preferences(prefs) = core.query(Query::Preferences).await? else {
         return Err(unexpected("preferences"));
     };
-    Ok(prefs)
-}
-
-async fn policy_of(core: &Core, prefs: &[ResolvedPref]) -> Result<ReminderPolicy, CoreError> {
-    let this_device = EntityRef::new(EntityKind::Device, core.device_id());
-    let QueryResult::Devices(devices) = core.query(Query::DeviceList).await? else {
-        return Err(unexpected("device list"));
-    };
-    let revoked: Vec<EntityRef> = devices
-        .iter()
-        .filter(|d| d.revoked)
-        .map(|d| EntityRef::new(EntityKind::Device, d.device_id))
-        .collect();
-    Ok(reminder_policy(prefs, this_device, &revoked))
-}
-
-/// This device's [`ReminderPolicy`], from the vault's preferences and the
-/// devices it calls revoked.
-///
-/// # Errors
-///
-/// A failed read of the vault.
-pub async fn read_policy(core: &Core) -> Result<ReminderPolicy, CoreError> {
-    let prefs = read_prefs(core).await?;
-    policy_of(core, &prefs).await
-}
-
-/// The catalog's preferences on this device: each kind's toggle, the
-/// deadline's lead and the briefs' offsets.
-///
-/// # Errors
-///
-/// A failed read of the vault.
-pub async fn read_catalog_policy(core: &Core) -> Result<CatalogPolicy, CoreError> {
-    Ok(catalog_policy(&read_prefs(core).await?))
+    Ok(notification_policy(&prefs))
 }
 
 /// The stream each entity is filed in: a task's own, a routine's template's,
 /// a block's own, and the legacy Inbox reference for none
 /// ([`sunrise_domain::stream_key`]). A read that fails leaves the entity
 /// out, which [`crate::focus::allows`] lets through. Read only while a Focus
-/// filter is on, for a day's reminders and the open deadlines.
+/// filter is on.
 async fn streams_of(core: &Core, entities: BTreeSet<EntityRef>) -> BTreeMap<EntityRef, EntityRef> {
     let mut streams = BTreeMap::new();
     for entity in entities {
@@ -386,7 +391,7 @@ async fn streams_of(core: &Core, entities: BTreeSet<EntityRef>) -> BTreeMap<Enti
     streams
 }
 
-pub(super) fn unexpected(what: &str) -> CoreError {
+fn unexpected(what: &str) -> CoreError {
     CoreError::Engine(sunrise_core::EngineError::Invalid(format!(
         "{what} read returned another shape"
     )))

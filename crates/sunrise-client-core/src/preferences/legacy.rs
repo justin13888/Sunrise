@@ -50,11 +50,6 @@ pub struct Migration {
     pub account_email: Option<String>,
     /// Whether keyboard tips were turned on.
     pub keyboard_tips: Option<bool>,
-    /// The old switch said this device is the primary reminder device. The
-    /// register is account-wide, so the caller claims it only while it is
-    /// unset ([`crate::reminders::ReminderPolicy::claim_primary`]); `false`
-    /// carries nothing, since another device claims it.
-    pub claim_primary: bool,
     /// Keys handed in that map nowhere, so the caller can leave them alone.
     pub unmapped: Vec<String>,
 }
@@ -93,7 +88,8 @@ fn int(value: Option<&LegacyValue>) -> Option<i64> {
     }
 }
 
-/// Every old key this module knows.
+/// Every old key this module knows. `notify.isPrimaryDevice` is known and
+/// carried nowhere: every device reminds.
 const KNOWN: &[&str] = &[
     "notify.enabled",
     "notify.isPrimaryDevice",
@@ -175,7 +171,6 @@ pub fn migrate(old: &BTreeMap<String, LegacyValue>) -> Migration {
     if let Some(LegacyValue::Streams(s)) = get("focus.filter.streams") {
         m.focus_filter = (!s.is_empty()).then(|| s.clone());
     }
-    m.claim_primary = flag(get("notify.isPrimaryDevice")).unwrap_or(true);
     m.unmapped = old
         .keys()
         .filter(|k| !KNOWN.contains(&k.as_str()))
@@ -199,8 +194,7 @@ pub enum ApplyError {
 /// client settings into `dir`, the directory the client keeps both files in.
 ///
 /// Idempotent: run twice, it writes the same values twice. The caller drops
-/// the old keys once it returns `Ok`, and claims the primary register itself
-/// ([`Migration::claim_primary`]).
+/// the old keys once it returns `Ok`.
 ///
 /// # Errors
 ///
@@ -260,7 +254,6 @@ mod tests {
         ]));
         assert!(m.preferences.is_empty(), "{:?}", m.preferences);
         assert!(m.bootstrap.is_empty());
-        assert!(m.claim_primary, "the old default was primary");
     }
 
     #[test]
@@ -303,7 +296,11 @@ mod tests {
             .preferences
             .iter()
             .all(|(_, _, t)| *t == PrefTarget::Device));
-        assert!(!m.claim_primary);
+        assert!(
+            m.unmapped.is_empty(),
+            "the primary switch is dropped: {:?}",
+            m.unmapped
+        );
         for (key, value, target) in &m.preferences {
             let spec = sunrise_domain::pref_spec(key).expect("a key in the table");
             assert!(spec.scope.permits(*target), "{key}");

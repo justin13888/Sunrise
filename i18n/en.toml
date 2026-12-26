@@ -309,10 +309,9 @@ system_permission = "System permission"
 allow = "Allow…"
 # Toggle. {device} is the platform's word for this device.
 remind_on_device = "Remind me on this {device}"
-# Toggle: this device is the one that delivers reminders for the account.
-primary_device = "This is my primary device"
-# Caption under the primary-device toggle.
-primary_caption = "Only the primary device delivers reminders — the core hands the others nothing to schedule, so an account with four devices still rings once."
+# Caption under that toggle. Must keep that completing or snoozing on one
+# device removes the reminder from the others only after they sync.
+every_device_caption = "Every device with this on reminds you. Completing or snoozing on one clears the reminder on the others once they sync. Security alerts always show."
 # Picker label: how long before a task's time a reminder fires.
 remind_me = "Remind me"
 # Picker choices for that lead time.
@@ -322,7 +321,7 @@ lead_minutes = "{minutes, plural, one {# minute before} other {# minutes before}
 lead_caption = "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this."
 # Label beside the number of reminders the system is holding right now.
 scheduled_now = "Scheduled now"
-# Under the primary-device caption when the settings could not be read from or
+# Under that caption when the settings could not be read from or
 # written to the vault. {reason} is the error. Must keep that the values shown
 # may not be the ones in effect.
 not_stored = "These settings could not be read or saved, so the ones shown may not be in effect: {reason}"
@@ -2479,11 +2478,6 @@ explain_allowed = "Reminders for scheduled tasks and time blocks are delivered b
 explain_provisional = "Reminders arrive quietly, in Notification Centre only, until you allow them properly."
 # {reason} is the system's error, untranslated.
 explain_unavailable = "The system refused the request ({reason}). Reminders are off; the rest of Sunrise is unaffected."
-# A reminder's body line for a calendar time block that is about to begin.
-block_starting = "Time block starting"
-# A reminder's body when quiet hours delayed it. {time} is when it was due.
-quiet_hours_note = "Held for quiet hours"
-due_at = "due {time}"
 # Buttons on a reminder notification, and on the evening view's snooze menu.
 mark_done = "Mark Done"
 snooze_hour = "Defer 1 Hour"
@@ -2504,6 +2498,7 @@ action_open = "Open"
 action_see_tomorrow = "See Tomorrow"
 action_add_five_minutes = "+5 Minutes"
 action_start_break = "Start Break"
+action_end_session = "End Session"
 action_review_times = "Review Times"
 action_keep = "Keep"
 action_start_review = "Start Review"
@@ -3461,8 +3456,6 @@ always_on = "`{kind}` is a security notification and cannot be turned off"
 disabled = "reminders are switched off on this device (notifications.enabled), so nothing is planned"
 # A reminder the planner could not place. {entity} is its id; {reason} why.
 unscheduled = "{entity} has a reminder that cannot be placed: {reason}"
-# The wind-down line of `reminders plan`. {sleep} is the sleep time, HH:MM.
-wind_down = "wind down before sleeping at {sleep}"
 
 [cli.views]
 save_usage = "usage: views save <name> <view> [--query <text>] [--contexts a,b] [--stream <s>] [--sort <order>]"
@@ -3506,6 +3499,8 @@ expect_cadence = "a weekday and a time, e.g. MO 09:00"
 expect_window = "a start and an end, e.g. 22:00-07:00"
 expect_day_window = "a wake and a sleep time, e.g. 07:00-23:00 (a sleep at or before the wake is the next morning)"
 expect_day_override = "a wake and a sleep time, e.g. 07:00-23:00, or none"
+# A snoozed notification's entry: which firing was moved, then when it fires.
+expect_snooze = "an occurrence and an instant, e.g. 2026-06-01 2026-06-01T13:05:00Z"
 
 [cli.undo]
 usage = "usage: undo"
