@@ -176,6 +176,8 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Keyboard/Keymap.swift": SHELL,
     "apps/apple/Sunrise/Keyboard/ListCommands.swift": SHELL,
     "apps/apple/Sunrise/Keyboard/ListSelection.swift": moving("selection::ListSelection"),
+    "apps/apple/Sunrise/Keyboard/RowKeyboard.swift": SHELL,
+    "apps/apple/Sunrise/Keyboard/RowSight.swift": SHELL,
     "apps/apple/Sunrise/Keyboard/VimMode.swift": SHELL,
     "apps/apple/Sunrise/Menu/MenuBarModel.swift": SHELL,
     "apps/apple/Sunrise/Notes/NoteEditorBlock.swift": moving("note_blocks::EditorBlock"),
