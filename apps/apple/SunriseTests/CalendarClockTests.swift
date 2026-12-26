@@ -134,6 +134,26 @@ struct CalendarClockTests {
         await vault.bridge.shutdown()
     }
 
+    /// 12:30 to 1:45 before the clocks go back, made fifteen minutes longer:
+    /// it ends at 1:00 for the second time, which no stored clock time reads
+    /// as, so it is stored to 2:00 and never back to the first 1:00.
+    @Test
+    func anEndMovedIntoTheRepeatedHourNeverShortensItsBlock() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault, Clock("2030-11-03T17:00:00Z", Self.toronto))
+        let start = model.clock(dayOffset: 0).fromMs + Self.hour / 2
+        let end = start + 5 * Self.hour / 4
+        await model.createBlock(fromMs: start, toMs: end, title: "Watch", kind: .zoned)
+        let row = try #require(model.placed(dayOffset: 0).first).row
+        await model.planner.press(.longer, on: row, snapMinutes: 15, timeZone: Self.toronto)
+        await model.planner.press(.commit, on: row, snapMinutes: 15, timeZone: Self.toronto)
+        let block = try #require(model.placed(dayOffset: 0).first)
+        #expect(civil(block.startMs) == "2030-11-03T00:30:00")
+        #expect(civil(block.endMs) == "2030-11-03T02:00:00")
+        #expect(block.endMs - block.startMs >= end + Self.hour / 4 - start)
+        await vault.bridge.shutdown()
+    }
+
     @Test
     func aHeightOnTheColumnIsATimeOnTheClock() {
         let metrics = CalendarMetrics(hourHeight: 50)
