@@ -484,7 +484,7 @@ fn note_forked(stream: &[u8; 16], pinned: &[u8; 16], whole: bool) {
         ev = "sync.snapshot.forked",
         stream_h = hex_short(stream),
         blob_h = hex_short(pinned),
-        whole,
+        result = if whole { "joined" } else { "joined_in_part" },
         "a device of this account wrote two histories, and the relay's snapshot record has the one this device lacks"
     );
 }
