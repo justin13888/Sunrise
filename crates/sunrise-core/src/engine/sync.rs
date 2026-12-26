@@ -18,7 +18,7 @@ use super::groups::{event_of, Folded};
 use super::identity::{SiblingRank, MAX_ROSTER_ENTRIES};
 use super::lww::{remap_legacy_inbox, LwwStamp};
 use super::merge::{check_patch, to_sql, PatchProblem};
-use super::oplog::{record_envelope_recipient, remote_op_id, upsert_sync_cursor};
+use super::oplog::{record_envelope_recipient, remote_op_id, upsert_sync_cursor, BackfillScope};
 use super::park::{diagnostic_kind, newer_schema, schema_fp_mismatch, LearnedKeys};
 use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::hex_short;
@@ -581,8 +581,12 @@ impl Engine {
                 //     state. They have no row and no LWW contest; routing one
                 //     into `materialize_remote` would file it under `tasks`,
                 //     because that function's kind table ends in a `_ =>` arm.
+                let awaited = self.withdrawn_and_bounded(tx)?;
                 match self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)? {
-                    Some(learned) => absorbed = learned,
+                    Some(learned) => {
+                        absorbed = learned;
+                        self.resend_to_released(tx, &awaited, now_ms);
+                    }
                     None if newer_schema(&env) => {
                         unread = true;
                         return Err(rusqlite::Error::InvalidQuery);
@@ -1279,6 +1283,7 @@ impl Engine {
                     &cert.body.device_id,
                     &cert.body.d_d_pub,
                     now_ms,
+                    BackfillScope::Missing,
                 ) {
                     tracing::warn!(
                         ev = "core.device.backfill_failed",

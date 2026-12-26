@@ -36,6 +36,18 @@ pub(super) enum EnvelopeRecipients {
     IdentityOnly,
 }
 
+/// Which keys [`Engine::backfill_key_envelopes`] sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BackfillScope {
+    /// Those of each `(stream, epoch)` that `key_envelope_recipients` does not
+    /// say the device was sent: what a certificate, which a device may publish
+    /// again, asks for.
+    Missing,
+    /// Every key held, whatever that table says. A withdrawal's: the table is
+    /// a hint, and a row says a key was sent, never that it was opened.
+    All,
+}
+
 impl Engine {
     /// Seal `inner_op` into a real [`sunrise_crypto::OpEnvelope`] under the routing stream's
     /// **live** epoch and append it to the op log, enqueueing it in the outbox
@@ -439,16 +451,49 @@ impl Engine {
         Ok(())
     }
 
-    /// Emit the `key_envelope` ops `device_id` is missing, and no others.
+    /// Emit the `key_envelope` ops that give `device_id` the keys this device
+    /// holds, those `scope` selects, and return how many.
     ///
-    /// Called when a `device_cert` is applied. Before `#76` this did not need
-    /// to exist: a device left out of an epoch's recipient list opened the
-    /// identity copy instead, so the gap between "an epoch was minted" and
-    /// "the minter had heard of this device" closed itself. It does not close
-    /// itself any more, and the gap is not rare — creating a Stream mints its
-    /// first epoch, so a Stream created on one device while a second device's
-    /// cert was still in flight would be unreadable on that second device
-    /// permanently.
+    /// # Which epoch the envelopes are sealed under
+    ///
+    /// An envelope is itself a vault-meta op, so the device has to open that op
+    /// before it can open the key inside. Every envelope that carries a
+    /// **vault-meta** key is therefore sealed under the lowest vault-meta epoch
+    /// held here, the genesis. Pairing hands a device every epoch of its day
+    /// and recovery the genesis, so it is the one epoch an admitted device
+    /// surely holds. The current epoch is the one the device is missing: an
+    /// envelope under it carries the key that opens it (#1550), which is what
+    /// stranded both a reinstated device and one whose certificate arrived
+    /// after a rotation.
+    ///
+    /// The other envelopes go under the current epoch like any op. They wait
+    /// in `deferred_ops` until the vault-meta keys arrive.
+    ///
+    /// Every key stays HPKE-sealed to `device_id` alone. What the genesis epoch
+    /// exposes is the envelope's other fields: any device that ever held it, a
+    /// revoked one included, reads that the device was sent vault-meta epoch
+    /// `N` with key id `K` (ADR-0056 §4).
+    ///
+    /// Vault-meta keys go first and epochs ascend ([`Keychain::held_epochs_tx`]'s
+    /// order): the receiver refuses an epoch far above its highest
+    /// (`MAX_EPOCH_LEAP`), and each one it absorbs raises that.
+    ///
+    /// # Every key at an epoch
+    ///
+    /// Two devices can mint one epoch at once, and both keys are live, so all
+    /// of them are sent. `key_envelope_recipients` has no key id, so
+    /// [`BackfillScope::Missing`] can still leave out a second key where
+    /// another device already sent the first; [`BackfillScope::All`] cannot.
+    ///
+    /// # When a certificate is applied
+    ///
+    /// Before `#76` this did not need to exist: a device left out of an epoch's
+    /// recipient list opened the identity copy instead, so the gap between "an
+    /// epoch was minted" and "the minter had heard of this device" closed itself.
+    /// It does not close itself any more, and the gap is not rare — creating a
+    /// Stream mints its first epoch, so a Stream created on one device while a
+    /// second device's cert was still in flight would be unreadable on that second
+    /// device permanently.
     ///
     /// Every device that applies the cert runs this, and that is deliberate:
     /// picking one emitter would mean picking a device that might be offline.
@@ -486,12 +531,13 @@ impl Engine {
         device_id: &[u8; 16],
         device_pub: &[u8; 32],
         now_ms: u64,
-    ) -> rusqlite::Result<()> {
+        scope: BackfillScope,
+    ) -> rusqlite::Result<u32> {
         if *device_id == self.keychain.device_id() {
-            return Ok(());
+            return Ok(0);
         }
         if self.is_read_bounded(tx, device_id)? {
-            return Ok(());
+            return Ok(0);
         }
         // **This is the line that closes #105's round trip.**
         //
@@ -520,8 +566,10 @@ impl Engine {
             .optional()?
             .flatten();
         if member.as_deref().and_then(to16) != Some(head.identity_id) {
-            return Ok(());
+            return Ok(0);
         }
+        let genesis = self.keychain.lowest_stream_key_tx(tx, &META_STREAM)?;
+        let mut sent = 0;
         for (stream_id, epoch) in Keychain::held_epochs_tx(tx)? {
             let already: i64 = tx.query_row(
                 "SELECT count(*) FROM key_envelope_recipients
@@ -529,33 +577,33 @@ impl Engine {
                 params![&stream_id[..], epoch, &device_id[..]],
                 |r| r.get(0),
             )?;
-            if already > 0 {
+            if already > 0 && scope == BackfillScope::Missing {
                 continue;
             }
-            let keys = self.keychain.stream_keys_at(&stream_id, epoch);
-            let Some(key) = keys.first() else {
-                continue;
-            };
-            let Ok(hpke_ciphertext) = self.keychain.seal_key_envelope(
-                device_pub,
-                &stream_id,
-                epoch,
-                key,
-                self.rng.as_ref(),
-            ) else {
-                continue;
-            };
-            let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
-                stream_id,
-                epoch,
-                recipient: Recipient::Device(*device_id),
-                key_id: stream_key_id(key),
-                hpke_ciphertext,
-            });
-            self.emit_control_op(tx, &inner, now_ms, None)?;
-            record_envelope_recipient(tx, &stream_id, epoch, device_id, now_ms)?;
+            let seal_under = genesis.as_ref().filter(|_| stream_id == META_STREAM);
+            for key in self.keychain.stream_keys_at(&stream_id, epoch) {
+                let Ok(hpke_ciphertext) = self.keychain.seal_key_envelope(
+                    device_pub,
+                    &stream_id,
+                    epoch,
+                    &key,
+                    self.rng.as_ref(),
+                ) else {
+                    continue;
+                };
+                let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
+                    stream_id,
+                    epoch,
+                    recipient: Recipient::Device(*device_id),
+                    key_id: stream_key_id(&key),
+                    hpke_ciphertext,
+                });
+                self.emit_control_op(tx, &inner, now_ms, seal_under)?;
+                record_envelope_recipient(tx, &stream_id, epoch, device_id, now_ms)?;
+                sent += 1;
+            }
         }
-        Ok(())
+        Ok(sent)
     }
 
     /// Log one control op into the vault-meta stream.
@@ -989,9 +1037,9 @@ pub(super) fn ops_run_end(
 /// asks for it there —
 /// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor` is where the
 /// start is computed;
-/// `crates/sunrise-core/src/engine/oplog.rs:747#ops_run_end` is parameterised
+/// `crates/sunrise-core/src/engine/oplog.rs:795#ops_run_end` is parameterised
 /// on `start` at
-/// `crates/sunrise-core/src/engine/oplog.rs:751#ops_run_end` and hard-codes
+/// `crates/sunrise-core/src/engine/oplog.rs:799#ops_run_end` and hard-codes
 /// nothing. So an op delivered with a gap below it is in the log and outside
 /// the prefix: with the log holding `{2}` the `ELSE ?3 - 1` arm writes 0, and with
 /// it holding `{1, 3}` the run ends at 1. Refused or applied makes no

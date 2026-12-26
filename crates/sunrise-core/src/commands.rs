@@ -900,7 +900,9 @@ pub struct TimeZoneChange {
 #[serde(rename_all = "snake_case")]
 pub enum WithdrawalOutcome {
     /// This device holds no live revocation of the device, so there was
-    /// nothing of its own to withdraw, and nothing was emitted. A device
+    /// nothing of its own to withdraw, and nothing was emitted. Not returned
+    /// for a device it already withdrew its revocation of and that is back:
+    /// that one is sent its keys again and is `Reinstated`. A device
     /// withdraws only its own claims (ADR-0056 §1); another device's
     /// revocation is withdrawn by that device, or the device is paired again.
     NotAuthor,
@@ -912,7 +914,9 @@ pub enum WithdrawalOutcome {
     /// its certificate names an identity the account has rotated away from,
     /// so it is not a member and must be paired again (ADR-0056 §4).
     RepairRequired,
-    /// The device is a current member again on this replica.
+    /// The device is a current member again on this replica. Where
+    /// [`CommandResult::logged_nothing`] is true no withdrawal was written:
+    /// this device had already withdrawn, and only sent the keys again.
     Reinstated,
 }
 
@@ -934,15 +938,15 @@ impl WithdrawalOutcome {
 pub struct Withdrawal {
     /// Whether the device is back, and if not, why not.
     pub outcome: WithdrawalOutcome,
-    /// Whether this replica released the device's read bound, so it is sent
-    /// keys again. `false` while another claim is live, and while this device
+    /// Whether the device's read bound is released on this replica, so it is
+    /// sent keys. `false` while another claim is live, and while this device
     /// is itself gated by the fold (ADR-0056 §4 (c)): a reinstatement read
     /// off the register with this `false` is the unwind state, current and
     /// sent nothing.
     pub read_bound_released: bool,
-    /// How many `key_envelope`s this command sealed to the device: every
-    /// epoch this device holds and had not already sent it, including the
-    /// epochs minted while it was revoked. The rotation is not undone; the
+    /// How many `key_envelope`s this command sealed to the device: every key
+    /// this device holds, including those of the epochs minted while it was
+    /// revoked. The rotation is not undone; the
     /// device reads those epochs because it was sent them now.
     pub keys_resent: u32,
     /// Whether this replica's queued, unsent telling of the relay was

@@ -200,6 +200,44 @@ is undone.** The epochs that were minted stay minted, and the device reads
 them because it was sent them now, not because the cut was reversed. A
 replica that never re-seals does not hand them over.
 
+**The vault-meta keys go under the genesis epoch, and everything else under the
+current one**
+([#1550](https://github.com/justin13888/Sunrise/issues/1550)). An envelope is
+itself a vault-meta op, so the device must open that op before it can open the
+key inside. The revocation rotated the vault-meta stream, so an envelope sealed
+under its current epoch carries the very key that opens it. A device admitted by
+pairing has no other route to that key, and it stayed locked out for good. So
+each envelope that carries a vault-meta key is sealed under the lowest
+vault-meta epoch the withdrawing device holds. That is the genesis, the one
+epoch every admitted device was handed. The withdrawal op and the other
+envelopes stay under the current epoch, and wait in `deferred_ops` until the
+vault-meta keys arrive. All the keys held at an epoch are sent, because two
+devices can mint one epoch at once.
+
+This exposes one thing it did not before. Every device that was ever a member
+holds the genesis epoch, a revoked one included. Such a device can now read, of
+each of these envelopes, that a named device was sent vault-meta epoch `N` with
+key id `K`. The key itself is HPKE-sealed to the reinstated device's `D_D_pub`,
+so nobody else opens it, and no other op moves to an older epoch. The relay
+holds no Stream key, so it opens neither the op nor the key in it.
+
+**Where two devices both revoked the device, the release is what sends the
+keys.** If both withdraw at once, each command still sees the other's claim, so
+neither sends anything. When a peer's op then releases the bound on a replica
+that has itself withdrawn, that replica runs the same backfill. The three
+conditions still decide, so while anyone's claim is live nothing is sent, and a
+device that never withdrew sends nothing. Both devices may send every key, which
+costs ops and changes no state.
+
+**Repeating the withdrawal sends the keys again.** `sunrise device withdraw` on
+a device that already withdrew writes no new withdrawal. It re-seals every key
+it holds, provided the device is a member, no revocation of it is live and its
+bound is released on this replica. Those are the devices the next rotation would
+seal to anyway. It repairs a device a build before #1550 left without its keys,
+and one that missed an epoch a third device minted before it heard of the
+withdrawal. The repair is CLI only: the apps offer a withdrawal only on a row
+with a live claim, and nothing sends the keys again unasked.
+
 **What stays on this replica, stated rather than hoped away:**
 
 - **The release is per-replica, like the bound.** A replica that learned the

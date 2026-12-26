@@ -259,7 +259,7 @@ impl Two {
     }
 }
 
-async fn wait(what: &str, mut done: impl AsyncFnMut() -> bool) {
+pub(super) async fn wait(what: &str, mut done: impl AsyncFnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     while !done().await {
         assert!(

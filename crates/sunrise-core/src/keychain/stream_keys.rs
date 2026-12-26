@@ -388,6 +388,40 @@ impl Keychain {
         }
     }
 
+    /// The lowest `(epoch, key)` this device holds for `stream_id`: the epoch
+    /// a device cut off from the later ones still opens.
+    ///
+    /// Where that epoch holds several keys, a writable one comes first, as in
+    /// [`Self::current_stream_key_tx`], and then the one held longest: a key
+    /// planted at an old epoch arrives after the one this device joined with.
+    /// A row that does not unwrap is passed over, as [`Self::load_cache`]
+    /// passes over it.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn lowest_stream_key_tx(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        stream_id: &[u8; 16],
+    ) -> rusqlite::Result<Option<(u32, StreamKey)>> {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT k.epoch, k.wrapped FROM stream_keys k WHERE k.stream_id = ?
+             ORDER BY k.epoch, CASE WHEN {WRITABLE_KEY} THEN 0 ELSE 1 END,
+                      k.created_at_ms, k.key_id"
+        ))?;
+        let mut rows = stmt.query(params![&stream_id[..]])?;
+        while let Some(r) = rows.next()? {
+            let Ok(epoch) = u32::try_from(r.get::<_, i64>(0)?) else {
+                continue;
+            };
+            let wrapped: Vec<u8> = r.get(1)?;
+            if let Ok(key) = unwrap_stream_key(&self.vault_root, &wrapped, stream_id, epoch) {
+                return Ok(Some((epoch, key)));
+            }
+        }
+        Ok(None)
+    }
+
     /// Mint the next epoch for `stream_id`: 32 fresh random bytes, wrapped and
     /// persisted, returned so the caller can seal `key_envelope` ops with it.
     ///
