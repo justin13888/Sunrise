@@ -130,9 +130,15 @@ A rolling, day-by-day view of what is coming. [#351](https://github.com/justin13
 > (`UpcomingGrid.swift`, `UpcomingGridViews.swift`): a chip clicked selects
 > its task and the inspector follows, ↑/↓ walk the tasks day by day as the
 > agenda's rows, a chip drags to another day like a row, and a whole day is
-> its drop target. A timed task with no estimate is drawn for 30 minutes,
-> the default of `planner.default_task_duration_s`. Blocks are drawn, not
-> edited: the calendar edits them. The phone, and an iPad at compact width,
+> its drop target. A timed task with no estimate is drawn for
+> `planner.default_task_duration_s`, and the 14 and 30 day grids' weeks start
+> on `week_start`, both as on the calendar. Blocks and time-blocked tasks
+> share one set of lanes there and on the calendar
+> (`crates/sunrise-client-core/src/calendar.rs#place_spans`): an item has the
+> whole width of its day, and shares it only with what overlaps it. Both grids
+> are ruled by the clock, on the days it changes too
+> ([`time.md`](../10-cross-cutting/time.md) §7). Blocks are
+> drawn, not edited: the calendar edits them. The phone, and an iPad at compact width,
 > keep the agenda, a time-blocked row marked by its time. The Apple app
 > does not draw the report's per-stream no-date lane: the pinned Unplanned
 > section (§Unplanned) takes its place above the days, so an undated task is

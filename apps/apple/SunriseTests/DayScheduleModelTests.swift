@@ -57,6 +57,60 @@ struct DayScheduleModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// Settings lists the dates still to come; one that is past has nothing
+    /// left to change.
+    @Test
+    func settingsListsTheDatesFromTodayOn() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault)
+        let today = model.newDate().date
+        await model.set(.date(date: "2020-01-01"), window: late)
+        await model.set(.date(date: "2199-12-31"), window: nil)
+        await model.set(.date(date: today), window: late)
+        #expect(model.comingDates.map(\.date) == [today, "2199-12-31"])
+        #expect(model.schedule.date.count == 3)
+        await vault.bridge.shutdown()
+    }
+
+    /// After midnight the day before is still running until its sleep, or the
+    /// next wake: its hours can still be changed, so they are still listed.
+    @Test
+    func settingsStillListsYesterdayWhileItsDayRuns() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault)
+        let today = model.newDate().date
+        let yesterday = UpcomingLayout.adding(-1, to: today)
+        // Today not starting until 23:59 leaves now in yesterday's day.
+        await model.set(.date(date: yesterday), window: DayWindowItem(wake: "00:01:00", sleep: "23:58:00"))
+        await model.set(.date(date: today), window: DayWindowItem(wake: "23:59:00", sleep: "23:00:00"))
+        #expect(model.comingDates.map(\.date) == [yesterday, today])
+        await vault.bridge.shutdown()
+    }
+
+    /// Save writes over what the sheet showed and nothing else: an entry set
+    /// elsewhere since then is kept, for the sheet to show.
+    @Test
+    func savingKeepsAnEntryTheSheetDidNotShow() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault)
+        let elsewhere = await self.model(vault)
+        let christmas: CivilDate = "2026-12-25"
+        let usual = DayScheduleModel.defaultWindow
+
+        await elsewhere.set(.date(date: christmas), window: nil)
+        #expect(await !model.save(usual, on: christmas, seen: nil), "it has No schedule now")
+        #expect(model.dateOverride(on: christmas)?.window == nil)
+        let none = try #require(model.dateOverride(on: christmas))
+        #expect(await model.save(usual, on: christmas, seen: none))
+        #expect(model.dateOverride(on: christmas)?.window == usual)
+
+        await elsewhere.set(.date(date: christmas), window: late)
+        let shown = DateOverrideItem(date: christmas, window: usual)
+        #expect(await !model.save(nil, on: christmas, seen: shown))
+        #expect(model.dateOverride(on: christmas)?.window == late)
+        await vault.bridge.shutdown()
+    }
+
     /// The calendar's three actions on one date: its own hours, none at all,
     /// and back to the usual schedule.
     @Test

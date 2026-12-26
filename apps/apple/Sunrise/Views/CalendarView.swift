@@ -129,9 +129,12 @@ struct CalendarView: View {
     }
 
     private var grid: some View {
-        ScrollView {
+        let home = HomeClock(
+            zone: model.time.settings.homeZone, days: model.days, timeZone: model.timeZone
+        )
+        return ScrollView {
             HStack(alignment: .top, spacing: 0) {
-                HourGutter(timeZone: model.timeZone)
+                HourGutter(home: home)
                 ForEach(0..<model.span.dayCount, id: \.self) { offset in
                     DayColumn(
                         model: model,
@@ -148,7 +151,9 @@ struct CalendarView: View {
             }
             .padding(.bottom, 24)
         }
-        .environment(\.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight))
+        .environment(
+            \.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight, homeLines: home.lines)
+        )
     }
 }
 
@@ -175,24 +180,27 @@ struct CalendarMetrics {
     let hourHeight: CGFloat
     var dayHeight: CGFloat { hourHeight * 24 }
 
-    /// The geometry for an hour label `labelHeight` points tall.
-    init(labelHeight: CGFloat) {
-        self.init(hourHeight: max(44, (labelHeight + 12).rounded()))
+    /// The geometry for an hour label `labelHeight` points tall with
+    /// `homeLines` lines of the home clock under it (``HomeClock/lines``).
+    init(labelHeight: CGFloat, homeLines: Int = 0) {
+        self.init(hourHeight: max(44, (labelHeight * CGFloat(1 + homeLines) + 12).rounded()))
     }
 
     init(hourHeight: CGFloat) {
         self.hourHeight = hourHeight
     }
 
-    /// Where an instant sits in a day column.
-    func offset(ms: Int64, dayStartMs: Int64) -> CGFloat {
-        CGFloat(ms - dayStartMs) / 3_600_000 * hourHeight
+    /// How far down a day column a time on the clock is, in milliseconds from
+    /// midnight (``DayClock``).
+    func offset(clockMs: Int64) -> CGFloat {
+        CGFloat(clockMs) / 3_600_000 * hourHeight
     }
 
-    /// The instant at a vertical position.
-    func instant(at y: CGFloat, dayStartMs: Int64) -> Int64 {
-        dayStartMs + Int64(max(0, min(dayHeight, y)) / hourHeight * 3_600_000)
-    }
+    /// The time on the clock at a vertical position.
+    func clock(at y: CGFloat) -> Int64 { clock(across: max(0, min(dayHeight, y))) }
+
+    /// How much of the clock a drag of `points` crosses.
+    func clock(across points: CGFloat) -> Int64 { Int64(points / hourHeight * 3_600_000) }
 }
 
 extension EnvironmentValues {
@@ -222,6 +230,7 @@ private struct DayColumn: View {
     @Environment(\.calendarMetrics) private var metrics
 
     private var dayStartMs: Int64 { model.dayStartMs(offset: dayOffset) }
+    private var clock: DayClock { model.clock(dayOffset: dayOffset) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -248,22 +257,15 @@ private struct DayColumn: View {
 
     private var canvas: some View {
         GeometryReader { proxy in
-            let tasks = model.placedTasks(dayOffset: dayOffset)
-            let ghosts = model.planner.ghosts(
-                fromMs: dayStartMs,
-                toMs: model.dayStartMs(offset: dayOffset + 1),
-                timeZone: model.timeZone
-            )
-            let showsTasks = !tasks.isEmpty || ghosts.contains(where: \.isTask)
-            let track = TaskTrack(width: proxy.size.width, shown: showsTasks)
+            let layout = model.layout(dayOffset: dayOffset)
+            let width = proxy.size.width
             ZStack(alignment: .topLeading) {
-                hourLines
+                HourLines(clock: clock)
                 shading
-                ForEach(model.placed(dayOffset: dayOffset)) { placed in
+                ForEach(layout.blocks) { placed in
                     BlockChip(
                         placed: placed,
-                        width: track.blockWidth,
-                        dayStartMs: dayStartMs,
+                        columnWidth: width,
                         conflicted: isConflicted(placed),
                         streamName: model.names.stream(placed.row.block.streamId),
                         timeZone: model.timeZone,
@@ -283,10 +285,11 @@ private struct DayColumn: View {
                         planKey(chord, on: placed)
                     })
                 }
-                ForEach(tasks) { TaskChip(placed: $0, model: model, dayOffset: dayOffset, track: track) }
-                ForEach(ghosts) { ghost in
-                    PlanGhostView(ghost: ghost, dayStartMs: dayStartMs, width: track.width(of: ghost))
-                        .offset(x: track.x(of: ghost))
+                ForEach(layout.tasks) {
+                    TaskChip(placed: $0, model: model, dayOffset: dayOffset, columnWidth: width)
+                }
+                ForEach(layout.ghosts) {
+                    PlanGhostView(placed: $0, clock: clock, columnWidth: width)
                 }
                 if let ghost = ghostRect {
                     RoundedRectangle(cornerRadius: 4)
@@ -309,14 +312,13 @@ private struct DayColumn: View {
         .modifier(DayColumnName(name: day("EEEE d MMMM"), insideDragAndDrop: false))
     }
 
-    private var hourLines: some View { HourLines() }
-
     /// The overlap regions, shaded. `docs/02-domain/time-blocks.md` §Conflicts
     /// asks for exactly this and for the Resolve menu on top of it.
     private var shading: some View {
         ForEach(model.shading(dayOffset: dayOffset)) { placed in
-            let top = metrics.offset(ms: placed.conflict.fromMs, dayStartMs: dayStartMs)
-            let bottom = metrics.offset(ms: placed.conflict.toMs, dayStartMs: dayStartMs)
+            let place = clock.place(startMs: placed.conflict.fromMs, endMs: placed.conflict.toMs)
+            let top = metrics.offset(clockMs: place.topMs)
+            let bottom = metrics.offset(clockMs: place.bottomMs)
             Rectangle()
                 .fill(Color.orange.opacity(0.22))
                 .frame(height: max(2, bottom - top))
@@ -342,19 +344,12 @@ private struct DayColumn: View {
                     dragFrom = nil
                     dragTo = nil
                 }
-                let start = model.snap(
-                    metrics.instant(at: value.startLocation.y, dayStartMs: dayStartMs),
-                    dayOffset: dayOffset
-                )
-                let end = model.snap(
-                    metrics.instant(at: value.location.y, dayStartMs: dayStartMs),
-                    dayOffset: dayOffset
-                )
-                let from = min(start, end)
-                // A block must end after it starts; a flick that snapped to one
-                // slot becomes one slot long rather than being rejected.
-                let to = max(end, from + Int64(model.snapMinutes) * 60_000)
-                beginDraft(from, to)
+                guard let drawn = clock.drawn(
+                    from: metrics.clock(at: value.startLocation.y),
+                    to: metrics.clock(at: value.location.y),
+                    snapMinutes: model.snapMinutes
+                ) else { return }
+                beginDraft(drawn.startMs, drawn.endMs)
             }
     }
 
@@ -379,9 +374,14 @@ private struct DayColumn: View {
     ) {
         let row = placed.row
         let zone = model.timeZone
-        let held = timeValueMs(value: mode == .move ? row.block.startsAt : row.block.endsAt, tz: zone)
-        let deltaMs = Int64(points / metrics.hourHeight * 3_600_000)
-        let toMs = model.snap(held + deltaMs, dayOffset: dayOffset)
+        let item = GridSpan(
+            startMs: timeValueMs(value: row.block.startsAt, tz: zone),
+            endMs: timeValueMs(value: row.block.endsAt, tz: zone)
+        )
+        let held = mode == .move ? item.startMs : item.endMs
+        let toMs = clock.dragged(
+            mode, item, by: metrics.clock(across: points), snapMinutes: model.snapMinutes
+        )
         let planner = model.planner
         guard ended else {
             guard !dragCancelled, toMs != dragSnapped else { return }

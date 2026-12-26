@@ -230,6 +230,22 @@ extension CalendarModel {
 
     // MARK: - Time values
 
+    /// An instant, expressed in the kind the user chose.
+    ///
+    /// The civil text is this device's calendar rendering of the instant; the
+    /// meaning of that text afterwards is the domain's, which is why the value
+    /// crosses as a `TimeValue` rather than a number.
+    func timeValue(ms: Int64, kind: BlockTimeKind) -> TimeValue {
+        switch kind {
+        case .instant:
+            return .instant(at: ms)
+        case .zoned:
+            return .zoned(civil: Self.civilText(ms: ms, tz: timeZone), tz: timeZone)
+        case .floating:
+            return .floating(civil: Self.civilText(ms: ms, tz: timeZone))
+        }
+    }
+
     /// The same value at a new instant, keeping whichever of the four kinds it
     /// already had. `timeZone` is the zone the grid draws in.
     static func sameKind(as existing: TimeValue, ms: Int64, timeZone: String) -> TimeValue {
