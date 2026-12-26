@@ -131,6 +131,78 @@ async fn a_search_connection_follows_a_reindex() {
     core.close().await.unwrap();
 }
 
+/// Write the vault's content language, as Settings does.
+async fn speak(core: &Core, language: &str) {
+    use sunrise_domain::{PrefTarget, PrefValue};
+    core.submit(Command::SetPreference {
+        key: "search.content_language".into(),
+        value: PrefValue::Text(language.into()),
+        target: PrefTarget::Vault,
+    })
+    .await
+    .unwrap();
+}
+
+/// Wait for a search for `text` to find `want` tasks: the upkeep runs on its
+/// own task, so nothing here is told when it has caught up.
+async fn until_found(core: &Core, text: &str, want: usize) {
+    for _ in 0..1000 {
+        if titles(core, text).await.len() == want {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("a search for {text} never found {want}");
+}
+
+/// The upkeep is what makes a language chosen in Settings take effect: once
+/// at the start, for a change made while nothing was listening, and after
+/// every change since, with no screen asking for it.
+#[tokio::test]
+async fn the_upkeep_reindexes_when_the_content_language_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Arc::new(Core::open(cfg(dir.path()), unlock()).await.unwrap());
+    capture(&core, "running shoes").await;
+    speak(&core, "ko").await;
+    assert_eq!(
+        titles(&core, "runs").await.len(),
+        1,
+        "nothing has re-indexed"
+    );
+    core.start_search_upkeep().unwrap();
+    core.start_search_upkeep().unwrap();
+    until_found(&core, "runs", 0).await;
+    speak(&core, "en-GB").await;
+    until_found(&core, "runs", 1).await;
+    core.shutdown().await;
+    assert!(core.search_upkeep.lock().is_none(), "shutdown reaps it");
+}
+
+/// A language chosen on one device re-indexes the others when it arrives.
+#[tokio::test]
+async fn a_content_language_set_on_another_device_reindexes_this_one() {
+    let (owner_dir, sibling_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = Core::open(cfg(owner_dir.path()), unlock()).await.unwrap();
+    let payload = owner
+        .pair_device_in_process("Phone".into(), "ios".into(), [0x71; 32], [0x72; 32])
+        .unwrap();
+    let paired = Unlock::DevicePaired {
+        root: VaultRootKey::from_bytes([2u8; 32]),
+        paired: Some(Box::new(payload)),
+    };
+    let sibling = Core::open(cfg(sibling_dir.path()), paired).await.unwrap();
+    let sibling = Arc::new(sibling);
+    capture(&sibling, "running shoes").await;
+    sibling.start_search_upkeep().unwrap();
+    assert_eq!(titles(&sibling, "runs").await.len(), 1);
+
+    speak(&owner, "ko").await;
+    super::rename::deliver(&owner, &sibling).await;
+    until_found(&sibling, "runs", 0).await;
+    sibling.shutdown().await;
+    owner.close().await.unwrap();
+}
+
 /// A snapshot's view writes nothing a search could hold up, so it searches
 /// on the connection it has.
 #[tokio::test]

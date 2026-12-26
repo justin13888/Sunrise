@@ -8,6 +8,7 @@
 //! default), so this module reads them from [`sunrise_core::Query::Preferences`]
 //! and nothing is kept beside the vault.
 
+use crate::preferences::resolved as value;
 use sunrise_domain::{
     PrefTarget, PrefValue, QuietHours, QuietHoursPolicy, ReminderKind, ReminderSettings,
     ResolvedPref,
@@ -55,23 +56,6 @@ impl ReminderPolicy {
             ReminderKind::Block => self.block_enabled,
             ReminderKind::Routine => self.routine_enabled,
         }
-    }
-}
-
-/// The value `key` resolves to: from `prefs` when it is there, else the key
-/// table's default.
-pub(super) fn value(prefs: &[ResolvedPref], key: &str) -> Option<PrefValue> {
-    match prefs.iter().find(|p| p.key == key) {
-        Some(p) => p.value.clone(),
-        None => sunrise_domain::pref_spec(key).and_then(|spec| {
-            sunrise_domain::resolve_preference(
-                spec,
-                None,
-                None,
-                sunrise_domain::DeviceClass::Desktop,
-            )
-            .value
-        }),
     }
 }
 

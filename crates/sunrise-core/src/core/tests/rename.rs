@@ -26,7 +26,7 @@ async fn listed_name(core: &Core, id: [u8; 16]) -> Option<String> {
 
 /// `from`'s own envelopes delivered to `to`: its device certs first, in the
 /// order it published them, since every other op is verified under one.
-async fn deliver(from: &Core, to: &Core) {
+pub(super) async fn deliver(from: &Core, to: &Core) {
     let me = from.device_id();
     let mut envelopes: Vec<(String, Vec<u8>)> = {
         let db = from.db.lock();
