@@ -34,6 +34,7 @@ struct AppMenuItems: View {
     }
 
     /// Capture needs no window; the two briefs are deep links, which open one.
+    /// Asked for as commands, so with no vault open they are dropped, not held.
     private func run(_ action: AppAction) {
         switch action {
         case .morningSummary: show(.morningSummary)
@@ -43,8 +44,8 @@ struct AppMenuItems: View {
     }
 
     private func show(_ link: DeepLink) {
-        openWindow.showMainWindow()
-        surfaces.open(link)
+        openWindow.showMainWindow(among: surfaces.windows)
+        surfaces.request(link)
     }
 }
 
@@ -78,7 +79,7 @@ struct CommandMenuItem: View {
 
     var body: some View {
         Button(action.title) {
-            openWindow.showMainWindow()
+            openWindow.showMainWindow(among: surfaces.windows)
             surfaces.request(action)
         }
         .keyboardShortcut(for: action)
@@ -112,7 +113,7 @@ struct IcalMenuItems: View {
     var body: some View {
         ForEach(CommandMenus.importExport, id: \.self) { action in
             Button(action.title) {
-                openWindow.showMainWindow()
+                openWindow.showMainWindow(among: surfaces.windows)
                 Task { await surfaces.importIcal() }
             }
             .keyboardShortcut(for: action)
@@ -143,7 +144,7 @@ struct ExportEverythingMenuItem: View {
 
     var body: some View {
         Button(L10n.Commands.exportEverything) {
-            openWindow.showMainWindow()
+            openWindow.showMainWindow(among: surfaces.windows)
             Task { await exporter.start(from: surfaces.vault) }
         }
         .disabled(surfaces.vault == nil || exporter.isRunning)
