@@ -17,7 +17,10 @@
 //! - `cross_day`: a task dragged onto a busy hour of the next day;
 //! - `auto_place`: twenty unplanned tasks placed into a day's free time;
 //! - `occurrence`: one event of a daily recurring stand-in dragged onto the
-//!   day's blocks, with four more series expanded into every day's inputs.
+//!   day's blocks, with four more series expanded into every day's inputs;
+//! - `crowded`: a 90-minute block dropped, at a five-minute snap, on a day of
+//!   its own vault that has hardly any room, so the search spends its whole
+//!   budget and the slots a fine snap adds cost the most they can (#1561).
 
 #![allow(clippy::doc_markdown)]
 
@@ -28,7 +31,7 @@ use jiff::civil::{date, Date};
 use sunrise_bench::{open_vault, BenchVault, FIXED_NOW_MS};
 use sunrise_core::Command;
 use sunrise_domain::planner::{OccurrenceScope, PlanIntent, PlanOccurrence, SlotTarget};
-use sunrise_domain::{BlockDraft, RRule, SunriseTime, TaskDraft, TaskPatch};
+use sunrise_domain::{BlockDraft, PrefTarget, PrefValue, RRule, SunriseTime, TaskDraft, TaskPatch};
 use sunrise_id::EntityRef;
 
 /// The Monday after `FIXED_NOW_MS` (2025-06-15).
@@ -236,6 +239,32 @@ fn seed(v: &mut BenchVault) -> Week {
     }
 }
 
+/// A day filled from midnight to midnight with 45-minute blocks ten minutes
+/// apart, in a vault that snaps to five minutes, the finest the calendar
+/// offers; and a 90-minute block of the day before, dropped at 10:00.
+fn crowded(v: &mut BenchVault) -> PlanIntent {
+    v.engine
+        .apply(
+            &mut v.db,
+            Command::SetPreference {
+                key: "planner.snap_s".into(),
+                value: PrefValue::Uint(300),
+                target: PrefTarget::Vault,
+            },
+        )
+        .expect("snap");
+    let dragged = block(v, "Deep work".into(), at(0, 7 * 60), at(0, 8 * 60 + 30));
+    for n in 0..26i32 {
+        let start = n * 55;
+        block(v, format!("block {n}"), at(1, start), at(1, start + 45));
+    }
+    PlanIntent::MoveBlock {
+        block: dragged,
+        occurrence: None,
+        to_start: at(1, 10 * 60),
+    }
+}
+
 fn bench_plan_preview(c: &mut Criterion) {
     let mut vault = open_vault(3);
     let week = seed(&mut vault);
@@ -247,13 +276,24 @@ fn bench_plan_preview(c: &mut Criterion) {
         ripple.moves.len() >= 4,
         "the ripple fixture moves the block and its three tasks: {ripple:#?}"
     );
+    let mut crowded_vault = open_vault(4);
+    let crowded = crowded(&mut crowded_vault);
+    let diff = crowded_vault
+        .engine
+        .plan_preview(&crowded_vault.db, &crowded, FIXED_NOW_MS)
+        .expect("crowded");
+    assert!(
+        diff.truncated,
+        "the crowded fixture spends the whole budget: {diff:#?}"
+    );
 
     let mut group = c.benchmark_group("plan_preview");
-    for (name, intent) in [
-        ("ripple", &week.ripple),
-        ("cross_day", &week.cross_day),
-        ("auto_place", &week.auto_place),
-        ("occurrence", &week.occurrence),
+    for (name, vault, intent) in [
+        ("ripple", &vault, &week.ripple),
+        ("cross_day", &vault, &week.cross_day),
+        ("auto_place", &vault, &week.auto_place),
+        ("occurrence", &vault, &week.occurrence),
+        ("crowded", &crowded_vault, &crowded),
     ] {
         group.bench_function(BenchmarkId::from_parameter(name), |b| {
             b.iter(|| {

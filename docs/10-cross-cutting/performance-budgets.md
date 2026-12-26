@@ -17,7 +17,7 @@ are targets nothing measures yet, and a change can break one without anything sa
 | [Op apply rate](#op-apply-rate) | Unmeasured | |
 | [Initial sync](#initial-sync-10k-tasks) | Unmeasured | |
 | [Sync propagation](#sync-propagation-commit-on-one-device--applied-on-another) | Enforced at 500 ms. The split between its legs is unmeasured. | `sync_latency` |
-| [Planner preview](#planner-preview) | p99 enforced at 33 ms or less for three of the four gestures. `ripple` is held to 100 ms on Linux and 200 ms on macOS, over its budget. The p95 and Baseline B are unmeasured. | `plan_preview` bench |
+| [Planner preview](#planner-preview) | p99 enforced at 33 ms or less for three of the five gestures. `ripple` and `crowded` are held to 100 ms on Linux and 200 ms on macOS, over the budget. The p95 and Baseline B are unmeasured. | `plan_preview` bench |
 | [Search](#search) | 10k tasks enforced at 100 ms. 100k tasks are unmeasured in CI, as is every phone. | `fts` bench |
 | [Memory ceiling](#memory-ceiling-steady-state) | The core alone is enforced at the CLI's 80 MB. The apps and the web tab are unmeasured. | `rss` bench |
 | [Background impact](#background-impact) | Unmeasured | |
@@ -161,18 +161,22 @@ in for external events and 20 dependencies. External events are not stored
 until [#930](https://github.com/justin13888/Sunrise/issues/930) and are always fixed, so their
 stand-ins are written through `ImportBlock` as an `.ics` import writes them, marked
 `source = import:ics`, which reads as `fixed`. Each iteration is one `Engine::plan_preview`, the input gather and the
-solve, for four gestures: `ripple` (a 90-minute block dropped onto a busy afternoon, so the
+solve, for five gestures: `ripple` (a 90-minute block dropped onto a busy afternoon, so the
 ripple chains), `cross_day` (a task dragged onto a busy hour of the next day), `auto_place` (20
-unplanned tasks into one day) and `occurrence` (one event of a daily recurring stand-in dragged onto
-the day's blocks, with four more series expanded into every day's inputs). The rows
-`plan_preview/{ripple,cross_day,auto_place,occurrence}` are in `bench/baseline.json`.
+unplanned tasks into one day), `occurrence` (one event of a daily recurring stand-in dragged onto
+the day's blocks, with four more series expanded into every day's inputs) and `crowded`. That last one
+is not of the typical week: it drops a 90-minute block, at a five-minute snap, on a day of its own vault
+filled with 45-minute blocks ten minutes apart, so the search spends its whole budget
+([#1561](https://github.com/justin13888/Sunrise/issues/1561)). The rows
+`plan_preview/{ripple,cross_day,auto_place,occurrence,crowded}` are in `bench/baseline.json`.
 
 **What is enforced.** `cross_day`, `auto_place` and `occurrence` must stay under the 33 ms p99, and
 on Linux `auto_place` under 30 ms and `occurrence` under 21 ms. The worst measured, in
 [Regression policy](#regression-policy), was 7.5 ms on Linux and 24 ms on macOS. `ripple` is held to
 100 ms on Linux and 200 ms on macOS instead: its p99 was 8 to 32 ms on Linux but 13 to 89 ms on the Mac
 runner, over 33 ms in 14 of its 59 runs. That runner cannot say whether it meets its
-budget. No bench reports a p95, and nothing runs on Baseline B.
+budget. `crowded` has the same limits. The budget is for a typical week and `crowded` is the worst day the
+search can meet, but it takes about as long as `ripple`, so it is expected to vary as much. No bench reports a p95, and nothing runs on Baseline B.
 
 Measured on an Apple M3 Pro under load from other work (not Baseline A), release build, rustc
 1.91.1, at the revision that built [#343](https://github.com/justin13888/Sunrise/issues/343):
@@ -333,6 +337,7 @@ or larger than usual, and than the slowest run, a metric has to be before the li
 | `fts_query_10k_p99_ms` | 1.96, 2.89 | 13 | 6.6x, 4.5x | 3.1, 5.17 | 23 | 7.4x, 4.4x |
 | `plan_preview_auto_place_p99_ms` | 4.38, 6.8 | 30 | 6.8x, 4.4x | 6.57, 24.3 | 33 | 5.0x, 1.4x |
 | `plan_preview_cross_day_p99_ms` | 4.16, 7.49 | 33 | 7.9x, 4.4x | 6, 22.6 | 33 | 5.5x, 1.5x |
+| `plan_preview_crowded_p99_ms` | 11 | 100 | 9.1x | 22.6 | 200 | 8.8x |
 | `plan_preview_occurrence_p99_ms` | 2.68, 4.71 | 21 | 7.8x, 4.5x | 3.85, 8.51 | 33 | 8.6x, 3.9x |
 | `plan_preview_ripple_p99_ms` | 15.8, 31.9 | 100 | 6.3x, 3.1x | 23.5, 89.2 | 200 | 8.5x, 2.2x |
 | `query_today_10k_tasks_p99_ms` | 133, 274 | 1200 | 9.0x, 4.4x | 192, 616 | 2000 | 10.4x, 3.2x |
@@ -349,17 +354,21 @@ or larger than usual, and than the slowest run, a metric has to be before the li
 
 The unit is the end of each name. The `fts_query` row counts only the measurements since
 [#1492](https://github.com/justin13888/Sunrise/issues/1492), 95 on Linux and 10 on macOS, because typo
-correction made that query two to three times slower. The limits themselves did not change.
+correction made that query two to three times slower. The limits themselves did not change. The
+`crowded` row is one run's value on each platform.
 
 A limit is about 4.5 times the slowest value its runner has measured. A lower one stands where it was
 set before that rule and no run has reached half of it, or where the budget is lower, because no limit is above
-the budget it stands for, `ripple` excepted. These are the limits that sit closer to the slowest run:
+the budget it stands for, `ripple` and `crowded` excepted. These are the limits that sit closer to the slowest run:
 
 - **Held at the budget.** The median cold start at 1 s, `submit`'s p99 on Linux at 50 ms, three planner
   gestures on macOS and `cross_day` on Linux at 33 ms, and memory at the CLI's 80 MB (76 MiB). Memory
   does not swing with the runner's load, so a fifth of room is enough.
 - **`ripple`, above its 33 ms budget.** Its slowest run was 32 ms on Linux and 89 ms on macOS, so a
   limit at the budget would sooner or later fail on noise. It is 100 ms on Linux and 200 ms on macOS.
+- **`crowded`, at `ripple`'s limits.** It was added on 2026-12-26 and has no history to take 4.5 times
+  the slowest run of. In its first run it took 11 ms on Linux, where `ripple` took 12.5 ms, and 23 ms
+  on macOS, where `ripple` took 17 ms, so it has `ripple`'s limits.
 
 **What the limits catch.** A latency has to become 2.5 to 20 times its usual value before the job
 fails, which the table gives for each metric. The weakest are the p99s with a long tail: `submit` at

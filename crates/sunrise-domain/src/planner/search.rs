@@ -1,7 +1,7 @@
 //! The bounded search (`docs/08-features/planner.md` §Solver, steps 2–6).
 
 use super::rules::{blocks_at, blocks_on_day, rules_at, Broken, PlanSeverity};
-use super::{Class, Pos, UnscheduleReason, World, UNSCHEDULE_DISPLACEMENT_S};
+use super::{Class, Pos, UnscheduleReason, World, DEFAULT_SNAP_S, UNSCHEDULE_DISPLACEMENT_S};
 use std::collections::BTreeSet;
 use sunrise_id::EntityRef;
 
@@ -86,6 +86,8 @@ struct Search<'w, 'a> {
     best: Option<Best>,
     /// How many slots of one item are tried.
     branch: usize,
+    /// What has been spent of the budget: one for each item placed, and more
+    /// where the snap is finer than the default ([`evals_for`]).
     evals: u32,
     truncated: bool,
 }
@@ -203,8 +205,9 @@ impl Search<'_, '_> {
             self.truncated = true;
             return;
         }
-        self.evals += 1;
-        for cand in self.candidates(i) {
+        let (candidates, evals) = self.candidates(i);
+        self.evals = self.evals.saturating_add(evals);
+        for cand in candidates {
             if self.truncated {
                 break;
             }
@@ -290,7 +293,7 @@ impl Search<'_, '_> {
         pending
             .iter()
             .filter_map(|&(_, _, i)| {
-                let cand = self.candidates(i).into_iter().find(|c| match c.choice {
+                let cand = self.candidates(i).0.into_iter().find(|c| match c.choice {
                     Choice::Slot(..) => false,
                     Choice::Unschedule(_) | Choice::Stay => true,
                 })?;
@@ -371,8 +374,9 @@ impl Search<'_, '_> {
 
     /// The best few slots for item `i` in its day, nearest its old start
     /// first, and its last resort: unscheduling a task its day's no-time lane
-    /// can hold, or leaving anything else where it is.
-    fn candidates(&self, i: usize) -> Vec<Cand> {
+    /// can hold, or leaving anything else where it is. With them, what looking
+    /// for them takes of the budget.
+    fn candidates(&self, i: usize) -> (Vec<Cand>, u32) {
         let world = self.world;
         let item = &world.items[i];
         let unschedule = |reason| Cand {
@@ -380,7 +384,7 @@ impl Search<'_, '_> {
             key: (0, 0, 0, UNSCHEDULE_DISPLACEMENT_S, usize::MAX),
         };
         let (Some(d), Some((s0, _))) = (item.day, item.before.slot()) else {
-            return vec![unschedule(UnscheduleReason::NoRoomInDay)];
+            return (vec![unschedule(UnscheduleReason::NoRoomInDay)], 1);
         };
         let snap = world.snap;
         let gap = world.gap;
@@ -420,9 +424,9 @@ impl Search<'_, '_> {
         let mut out: Vec<Cand> = Vec::new();
         let mut clean = 0;
         let mut hit_hard = false;
+        let mut seq = 0usize;
         if lo <= hi {
             let anchor = floor_snap(s0.clamp(lo, hi), snap).max(lo);
-            let mut seq = 0usize;
             let mut step = 0i64;
             loop {
                 let after = anchor + step * snap;
@@ -499,8 +503,17 @@ impl Search<'_, '_> {
             let at = out.partition_point(|c| c.key < last.key);
             out.insert(at, last);
         }
-        out
+        (out, evals_for(seq, hi - lo))
     }
+}
+
+/// What looking at `slots` slots takes of the budget, for an item that can
+/// start anywhere in `room` seconds: one for as many as the default snap has
+/// there, and one more for each time as many again. So a budget lets a search
+/// at a fine snap look at no more slots than one at the default snap.
+fn evals_for(slots: usize, room: i64) -> u32 {
+    let at_default = usize::try_from(room.max(0) / i64::from(DEFAULT_SNAP_S)).unwrap_or(0) + 1;
+    u32::try_from(slots.div_ceil(at_default).max(1)).unwrap_or(u32::MAX)
 }
 
 /// Place each of `order` in the first free slot of window day `d`, in order,

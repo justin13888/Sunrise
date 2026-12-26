@@ -2,7 +2,7 @@
 //! second pass of a repeated hour, which no stored wall clock reads back as,
 //! and one past a skipped hour (`docs/10-cross-cutting/time.md` §3, #1541).
 
-use super::super::civil::{end_at, retime, second_passes, shift_with};
+use super::super::civil::{end_at, retime, second_passes};
 use super::*;
 
 const LORD_HOWE: &str = "Australia/Lord_Howe";
@@ -267,13 +267,14 @@ fn an_event_dragged_with_its_series_keeps_its_wall_clock_length() {
 }
 
 /// An event whose series would end before it starts that night is refused:
-/// 02:45 is skipped and read an hour on, past 03:15.
+/// 02:00-02:45 is shown as 03:00-03:45, and moved to 03:15 it is 02:15-03:00,
+/// of which only the start is skipped and read an hour on.
 #[test]
 fn a_series_drag_that_inverts_its_event_is_blocking() {
     let mut i = whole_day(NY_SPRING, NY);
     i.blocks.push(PlanBlock {
         occurrence: Some("key".into()),
-        ..pblock(1, at(NY_SPRING, 9, 0), at(NY_SPRING, 9, 30), false)
+        ..pblock(1, at(NY_SPRING, 2, 0), at(NY_SPRING, 2, 45), false)
     });
     let diff = solve(
         &i,
@@ -283,7 +284,7 @@ fn a_series_drag_that_inverts_its_event_is_blocking() {
                 key: "key".into(),
                 scope: OccurrenceScope::All,
             }),
-            to_start: at(NY_SPRING, 2, 45),
+            to_start: at(NY_SPRING, 3, 15),
         },
     )
     .unwrap();
@@ -501,32 +502,129 @@ fn an_instant_reads_back_exactly_outside_a_second_pass() {
     }
 }
 
-/// The distance is the one the moved value's own clock shows, whatever kind
-/// the drag's times are, and a skipped time counts as the time it names.
+/// The anchor goes as far as the event's stored times went, on the clock the
+/// event has: in its own zone while the edit keeps the event's kind, and in the
+/// event's new kind once the edit changes it.
 #[test]
-fn a_shift_is_measured_on_the_moved_values_clock() {
+fn an_anchor_is_carried_by_the_distance_its_event_went() {
     let zone = tz(NY);
-    let anchor = SunriseTime::floating(dt(date(2026, 10, 1), 9, 0));
-    let from = SunriseTime::floating(dt(NY_FALL, 9, 0));
-    let want = SunriseTime::floating(dt(date(2026, 10, 1), 0, 30));
-    // 00:30 EDT, as a wall clock and as the instant it is.
-    let instant = SunriseTime::instant(utc("2026-11-01T04:30:00Z"));
-    for to in [SunriseTime::floating(dt(NY_FALL, 0, 30)), instant] {
-        assert_eq!(shift_with(&anchor, &from, &to, &zone), Some(want.clone()));
-    }
-    // A Berlin series moved from New York moves on Berlin's clock.
-    let berlin = |h| SunriseTime::zoned(dt(NY_FALL, h, 0), "Europe/Berlin");
-    let nine_est = at(NY_FALL, 9, 0);
+    let oct = date(2026, 10, 1);
+    let floating = |d, h, m| SunriseTime::floating(dt(d, h, m));
+    let berlin = |d, h| SunriseTime::zoned(dt(d, h, 0), "Europe/Berlin");
+    let was = floating(NY_FALL, 9, 0);
+    let go = |bound: &SunriseTime, was: &SunriseTime, now: &SunriseTime| {
+        super::super::carried(bound, was, now, &zone)
+    };
     assert_eq!(
-        shift_with(&berlin(9), &berlin(9), &nine_est, &zone),
-        Some(berlin(15))
+        go(&floating(oct, 9, 0), &was, &floating(NY_FALL, 0, 30)),
+        Some(floating(oct, 0, 30))
     );
-    let skipped = SunriseTime::floating(dt(NY_SPRING, 2, 30));
-    let later = SunriseTime::floating(dt(NY_SPRING, 4, 30));
     assert_eq!(
-        shift_with(&anchor, &skipped, &later, &zone),
-        Some(SunriseTime::floating(dt(date(2026, 10, 1), 11, 0)))
+        go(&berlin(oct, 9), &berlin(NY_FALL, 9), &berlin(NY_FALL, 15)),
+        Some(berlin(oct, 15))
+    );
+    // Berlin is six hours ahead that day and five the week before; every
+    // event takes the clock time the form showed.
+    assert_eq!(
+        go(
+            &berlin(date(2026, 10, 27), 9),
+            &berlin(date(2026, 11, 3), 9),
+            &floating(date(2026, 11, 3), 3, 0)
+        ),
+        Some(floating(date(2026, 10, 27), 3, 0))
+    );
+    // An event moved alone to another zone moves the series on its own clock.
+    assert_eq!(
+        go(&berlin(oct, 9), &was, &floating(NY_FALL, 10, 0)),
+        Some(berlin(oct, 10))
     );
     let fixed = SunriseTime::instant(utc("2026-11-01T04:30:00Z"));
-    assert_eq!(shift_with(&fixed, &from, &later, &zone), None);
+    assert_eq!(go(&was, &was, &fixed), None);
+}
+
+/// An edge of every event, dragged on a night the clock changes, moves by the
+/// distance from where it was shown, and one dragged into the second pass of a
+/// repeated hour lengthens no other night: 01:00-02:00 cut to 01:30 EST lasts
+/// half an hour less.
+#[test]
+fn a_resized_series_moves_by_the_distance_from_the_time_shown() {
+    use Edge::{End, Start};
+    let cases = [
+        // 02:00 is shown as 03:00.
+        (
+            NY,
+            NY_SPRING,
+            ((1, 0), (2, 0)),
+            End,
+            "2026-03-08T07:15:00Z",
+            ((1, 0), (2, 15)),
+        ),
+        (
+            NY,
+            NY_SPRING,
+            ((1, 0), (2, 0)),
+            End,
+            "2026-03-08T06:45:00Z",
+            ((1, 0), (1, 45)),
+        ),
+        (
+            NY,
+            NY_SPRING,
+            ((2, 15), (2, 45)),
+            Start,
+            "2026-03-08T07:00:00Z",
+            ((2, 0), (2, 45)),
+        ),
+        (
+            LORD_HOWE,
+            LH_SPRING,
+            ((1, 0), (2, 0)),
+            End,
+            "2026-10-03T15:45:00Z",
+            ((1, 0), (2, 15)),
+        ),
+        (
+            NY,
+            NY_FALL,
+            ((1, 0), (2, 0)),
+            End,
+            "2026-11-01T06:30:00Z",
+            ((1, 0), (1, 30)),
+        ),
+        (
+            LORD_HOWE,
+            LH_FALL,
+            ((1, 0), (2, 0)),
+            End,
+            "2026-04-04T15:15:00Z",
+            ((1, 0), (1, 45)),
+        ),
+    ];
+    for (name, d, (from, until), edge, to, want) in cases {
+        for scope in [OccurrenceScope::All, OccurrenceScope::ThisAndFollowing] {
+            for at in kinds(name) {
+                let mut i = whole_day(d, name);
+                i.blocks.push(PlanBlock {
+                    occurrence: Some("key".into()),
+                    ..pblock(1, at(d, from), at(d, until), false)
+                });
+                let intent = PlanIntent::ResizeBlock {
+                    block: bid(1),
+                    occurrence: Some(PlanOccurrence {
+                        key: "key".into(),
+                        scope,
+                    }),
+                    edge,
+                    to: SunriseTime::instant(utc(to)),
+                };
+                let diff = solve(&i, &intent).unwrap();
+                assert!(diff.committable, "{name} {to}: {diff:#?}");
+                let after = PlanPosition::Slot {
+                    start: at(d, want.0),
+                    end: at(d, want.1),
+                };
+                assert_eq!(diff.moves[0].after, after, "{name} {to}");
+            }
+        }
+    }
 }
