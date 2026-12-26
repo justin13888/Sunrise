@@ -622,19 +622,6 @@ impl Core {
         Ok(events)
     }
 
-    /// Generate from the routines as they are now merged: once a session has
-    /// caught up, and again whenever a routine op arrives after that.
-    ///
-    /// Best effort, as a tick of the timer is: a vault that may not write
-    /// tasks, or that failed to, generates at the next chance.
-    pub(crate) async fn generate_after_sync(&self, caught_up: bool) {
-        let moved = self.routines_moved.swap(false, Ordering::Relaxed);
-        if caught_up || moved {
-            let now_ms = self.cfg.clock.now_ms();
-            let _ = self.submit(Command::MaterializeRoutines { now_ms }).await;
-        }
-    }
-
     /// The features this vault requires that this build does not have, each
     /// with what it locks (ADR-0045 §8). Empty is the ordinary case.
     ///
@@ -1737,6 +1724,7 @@ fn format_iso8601(ms: u64) -> String {
     format!("{ms}")
 }
 
+mod generation;
 mod identity_chain;
 mod key_bundle;
 mod notify;

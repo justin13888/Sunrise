@@ -1514,7 +1514,7 @@ async fn maybe_live<T: Transport + ?Sized>(
     recovery: &mut GapRecovery,
 ) {
     if shared.current_state() == SyncState::Live {
-        core.generate_after_sync(false).await;
+        core.generate_after_sync(false);
     }
     if shared.current_state() != SyncState::CatchingUp {
         return;
@@ -1542,7 +1542,7 @@ async fn maybe_live<T: Transport + ?Sized>(
         // What that writes is acknowledged before `Live`, like any local op.
         if !recovery.generated {
             recovery.generated = true;
-            core.generate_after_sync(true).await;
+            core.generate_after_sync(true);
             if core.sync_pending().unwrap_or(0) > 0 {
                 return;
             }
