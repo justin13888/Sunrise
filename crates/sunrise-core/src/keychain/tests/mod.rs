@@ -10,6 +10,7 @@ mod open;
 mod pairing;
 mod recovery;
 mod refusals;
+mod rng;
 mod stream_keys;
 mod succession;
 
