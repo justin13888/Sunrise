@@ -59,6 +59,10 @@ pub struct SyncStatus {
     /// [`Self::needs_update`], which no update fills.
     #[serde(default)]
     pub other_gaps: bool,
+    /// Whether the relay is too old to erase a file, so that it keeps every
+    /// one that was deleted until it is updated.
+    #[serde(default)]
+    pub relay_keeps_files: bool,
 }
 
 /// A stream whose snapshot a newer build wrote, so this build cannot catch it

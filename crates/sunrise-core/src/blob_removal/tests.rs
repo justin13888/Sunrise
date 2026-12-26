@@ -166,6 +166,9 @@ impl Transport for Meddling<'_> {
     async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.relay.blob_restore(blob_id).await
     }
+    async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        self.relay.blob_restores_told(as_of_ms).await
+    }
 }
 
 #[tokio::test]
@@ -639,4 +642,5 @@ async fn a_file_with_no_name_on_the_relay_waits_twice_as_long() {
     assert!(!f.local());
 }
 
+mod passes;
 mod simulation;

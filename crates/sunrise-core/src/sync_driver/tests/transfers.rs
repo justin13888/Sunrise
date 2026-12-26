@@ -147,6 +147,10 @@ impl Transport for Shared {
     async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.0.lock().await.blob_restore(blob_id).await
     }
+
+    async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        self.0.lock().await.blob_restores_told(as_of_ms).await
+    }
 }
 
 /// An upload the relay never answers, and the session goes on: it becomes

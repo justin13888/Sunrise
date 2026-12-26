@@ -629,7 +629,7 @@ fn a_v54_vault_gains_an_empty_reinstatement_queue_beside_its_revocation_queue() 
     assert_eq!((attempts, refused), (0, None));
 }
 
-/// Migration 0064 (#1490) over a real v63 vault: what records a file being
+/// Migration 0066 (#1490) over a real v63 vault: what records a file being
 /// written and one being removed starts empty, every blob the cache holds
 /// counts as whole, and a queued upload has no refusal to show.
 #[test]
@@ -639,6 +639,10 @@ fn a_v63_vaults_attachments_are_whole_and_none_is_being_written_or_removed() {
     assert_eq!(row_count(&db, "blob_removals"), 0);
     assert_eq!(row_count(&db, "blob_returns"), 0);
     let count = |sql: &str| -> i64 { db.conn().query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert!(row_count(&db, "attachments") > 0);
+    let unnoted = "SELECT count(*) FROM attachments a WHERE NOT EXISTS
+        (SELECT 1 FROM blob_checks WHERE blob_id = a.blob_id)";
+    assert_eq!(count(unnoted), 0, "each is looked at once");
     let cached = row_count(&db, "blob_cache");
     assert!(cached > 0, "the fixture's cached blob survives");
     assert_eq!(

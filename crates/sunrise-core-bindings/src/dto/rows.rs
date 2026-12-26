@@ -253,6 +253,9 @@ pub struct SyncSnapshot {
     /// Whether the session also misses changes no update brings.
     #[uniffi(default = false)]
     pub other_gaps: bool,
+    /// Whether the relay is too old to erase the files of deleted tasks.
+    #[uniffi(default = false)]
+    pub relay_keeps_files: bool,
 }
 
 /// A stream whose snapshot a newer build wrote, so this build cannot read it.
@@ -295,6 +298,7 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
             replay_remaining: _,
             needs_update,
             other_gaps,
+            relay_keeps_files,
         } = s;
         Self {
             state: *state,
@@ -303,6 +307,7 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
             last_sync_ms: *last_sync_ms,
             needs_update: needs_update.iter().map(Into::into).collect(),
             other_gaps: *other_gaps,
+            relay_keeps_files: *relay_keeps_files,
         }
     }
 }

@@ -23,7 +23,7 @@
 //! | When | On the relay | Here |
 //! |---|---|---|
 //! | a pass finds the blob removed | `DELETE /blobs/{id}` marks it, naming the op, and the 30 days run | a queued upload is withheld |
-//! | they are over | the same request again confirms it, once every device in use has been heard from since they ended | the chunks and every row about them go, once the relay says it still holds the file, or has let it go for this removal |
+//! | they are over | the same request again confirms it, once every other device in use has said since that it told of all it restored | the chunks and every row about them go, once the relay says it still holds the file, or has let it go for this removal |
 //! | an hour later | a maintenance pass deletes the ciphertext | |
 //!
 //! Two clocks have to agree before anything goes: the relay counts from the
@@ -34,10 +34,13 @@
 //! wrong clock wrote. It is time this device *witnessed*: what passed between
 //! one look and the next, of which at most a day counts
 //! ([`MAX_WITNESSED_MS`]), so that a clock set years ahead adds a day and no
-//! more, and [`CLOCK_MARGIN_MS`] takes that day off again.
+//! more, and [`CLOCK_MARGIN_MS`] takes that day off again. A clock that is put
+//! right takes off what it had added while it was wrong, so being wrong again
+//! at the next launch adds nothing to it.
 //!
 //! Nothing is erased while this device may be behind: the restore could be the
-//! next op to arrive. So a pass runs only in a session that is `Live`. The one
+//! next op to arrive. So a pass runs only in a session that is `Live`, and asks
+//! for nothing while an op this device knows of has not been applied. The one
 //! exception is a vault no other device has ever joined, which may never have a
 //! session at all. It erases at launch, on witnessed time alone.
 //!
@@ -51,8 +54,14 @@
 //! uploads them again. One that does not marks it lost, which turns the
 //! Download button's answer from "try again later" into
 //! [`crate::AttachError::Erased`], and keeps asking, in case another does.
-
-use std::collections::{BTreeMap, HashMap};
+//!
+//! A device that was away may be bringing a file back that is gone from every
+//! other. The relay therefore keeps it until that device has said that the
+//! relay knows of everything it restored
+//! (`sunrise_sync::Transport::blob_restores_told`), which it says only once no
+//! op and no restored blob waits to be sent. A session that is cut off before
+//! that, at whatever point, has said nothing, and neither has a client from
+//! before this existed: both keep files longer, and neither can lose one.
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use sunrise_domain::Attachment;
@@ -65,7 +74,10 @@ use crate::bytes::{hex_short, to16};
 use crate::core::{Core, CoreError};
 use crate::engine::read_attachment;
 
+mod look;
 mod settle;
+use look::note_return;
+pub(crate) use look::{note_change, Live};
 pub(crate) use settle::settle_removals;
 
 const HOUR_MS: i64 = 60 * 60 * 1_000;
@@ -81,6 +93,10 @@ const MAX_WITNESSED_MS: i64 = DAY_MS;
 /// Taken off witnessed time wherever something is erased on the strength of
 /// it: what one jump of the clock can have added.
 const CLOCK_MARGIN_MS: i64 = MAX_WITNESSED_MS;
+
+/// How many blobs one hold of the database lock looks at. A task with
+/// thousands of files can be deleted by one op, and typing waits for the lock.
+const AT_ONCE: usize = 64;
 
 /// How often witnessed time is written down.
 const LOOK_EVERY_MS: i64 = HOUR_MS;
@@ -270,87 +286,33 @@ impl Core {
         )?)
     }
 
-    /// Record every removed blob with the op that removed it, starting the 30
-    /// days of each whose op is new, and add the time since the last look to
-    /// the others'.
-    ///
-    /// # Errors
-    /// Storage failures.
-    pub(crate) fn note_removed_blobs(&self) -> Result<(), CoreError> {
-        let now_ms = self.wall_ms();
-        let mut db = self.db();
-        let removed = removed_blobs(db.conn())?;
-        let recorded = recorded_ops(db.conn())?;
-        let mut fresh = Vec::new();
-        for (blob_id, (attachment, by)) in removed {
-            if recorded.get(&blob_id).copied() == Some(by.as_ref().map(Stamp::op)) {
-                continue;
-            }
-            let att = read_attachment(db.conn(), &attachment)?;
-            fresh.extend(att.and_then(|a| named_blob(&a, &blob_id)).map(|b| (b, by)));
-        }
-        db.with_tx(|tx| {
-            for (blob, by) in &fresh {
-                let op = by.as_ref().map(Stamp::op);
-                tx.execute(
-                    "INSERT OR REPLACE INTO blob_removals
-                     (blob_id, attachment_id, relay_id, stream_id, device_id, seq,
-                      removed_at_ms, looked_at_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        &blob.blob_id[..],
-                        &blob.attachment.bytes()[..],
-                        relay_name(blob).as_ref().map(|id| &id[..]),
-                        op.as_ref().map(|op| &op.stream_id[..]),
-                        op.as_ref().map(|op| &op.device_id[..]),
-                        op.map(|op| i64::try_from(op.seq).unwrap_or(i64::MAX)),
-                        by.map_or(now_ms, |s| s.hlc_ms),
-                        now_ms,
-                    ],
-                )?;
-            }
-            tx.execute(
-                &format!(
-                    "UPDATE blob_removals
-                     SET kept_ms = kept_ms + MIN(MAX(?1 - looked_at_ms, 0), ?2),
-                         looked_at_ms = ?1
-                     WHERE lost_at_ms IS NULL AND NOT (collected AND erased_at_ms IS NOT NULL)
-                       AND NOT (?1 - looked_at_ms BETWEEN 0 AND ?3)
-                       AND {}",
-                    removed_sql("blob_id")
-                ),
-                params![now_ms, MAX_WITNESSED_MS, LOOK_EVERY_MS - 1],
-            )?;
-            Ok(())
-        })?;
-        Ok(())
-    }
-
-    /// The removed blobs there is something to do about now: those to ask the
-    /// relay about, and those it cannot be asked about whose time is up.
+    /// The next few removed blobs there is something to do about now: those to
+    /// ask the relay about, and those it cannot be asked about whose time is
+    /// up. `after` is where the last call got to; `None` is the end.
     ///
     /// For the latter this device may hold the only copy, and no relay hears
     /// from the others. So it waits another 30 days, for one that is away and
     /// may be bringing the file back.
-    fn removals_due(&self) -> Result<Vec<Removal>, CoreError> {
+    fn removals_due(&self, after: &mut [u8; 16]) -> Result<Option<Vec<Removal>>, CoreError> {
         let now_ms = self.wall_ms();
-        let due = self.removals_where(
-            "NOT (r.collected AND r.erased_at_ms IS NOT NULL)
+        let page = self.removals_where(
+            "r.blob_id > ?1 AND NOT (r.collected AND r.erased_at_ms IS NOT NULL)
              AND (r.asked_at_ms IS NULL
-                  OR NOT (?1 - r.asked_at_ms BETWEEN 0 AND r.ask_after_ms - 1))",
-            params![now_ms],
+                  OR NOT (?2 - r.asked_at_ms BETWEEN 0 AND r.ask_after_ms - 1))",
+            params![&after[..], now_ms],
         )?;
-        Ok(due
-            .into_iter()
-            .filter(|r| {
-                r.request(now_ms).is_some()
-                    || r.kept_ms >= 2 * REMOVED_FILE_KEPT_MS + CLOCK_MARGIN_MS
-            })
-            .collect())
+        let Some(last) = page.last() else {
+            return Ok(None);
+        };
+        *after = last.blob_id;
+        let due = page.into_iter().filter(|r| {
+            r.request(now_ms).is_some() || r.kept_ms >= 2 * REMOVED_FILE_KEPT_MS + CLOCK_MARGIN_MS
+        });
+        Ok(Some(due.collect()))
     }
 
-    /// The recorded removals of blobs that are still removed, where
-    /// `condition` holds of the row `r`.
+    /// The first [`AT_ONCE`] recorded removals of blobs that are still removed,
+    /// where `condition` holds of the row `r`.
     fn removals_where(
         &self,
         condition: &str,
@@ -362,7 +324,7 @@ impl Core {
                     r.removed_at_ms, r.kept_ms
              FROM blob_removals r
              WHERE r.lost_at_ms IS NULL AND {condition} AND {}
-             ORDER BY r.removed_at_ms, r.blob_id",
+             ORDER BY r.blob_id LIMIT {AT_ONCE}",
             removed_sql("r.blob_id")
         ))?;
         let rows = stmt
@@ -466,70 +428,31 @@ impl Core {
         if others {
             return Ok(());
         }
-        if !synced {
-            for back in self.returns_due()? {
+        let mut after = [0; 16];
+        while let Some(page) = (!synced)
+            .then(|| self.returns_due(&mut after))
+            .transpose()?
+            .flatten()
+        {
+            for back in page {
                 self.settle_return(&back, None)?;
             }
         }
-        let due = self.removals_where(
-            "r.erased_at_ms IS NULL AND r.kept_ms >= ?1
-             AND (?2 OR NOT EXISTS (SELECT 1 FROM blob_uploads u WHERE u.blob_id = r.blob_id))",
-            params![REMOVED_FILE_KEPT_MS + CLOCK_MARGIN_MS, !synced],
-        )?;
-        for removal in due {
-            self.erase_if_removed(&removal)?;
-        }
-        Ok(())
-    }
-
-    /// The live blobs to ask the relay for: brought back by an op it has not
-    /// been told of, recorded here as removed, or lost.
-    fn returns_due(&self) -> Result<Vec<Return>, CoreError> {
-        let now_ms = self.wall_ms();
-        let db = self.db();
-        let conn = db.conn();
-        let mut due = Vec::new();
-        for (blob_id, (attachment, by)) in returned_blobs(conn)? {
-            let by = by.as_ref().map(Stamp::op);
-            let (removal_open, lost): (bool, bool) = conn
-                .query_row(
-                    "SELECT lost_at_ms IS NULL, lost_at_ms IS NOT NULL
-                     FROM blob_removals WHERE blob_id = ?",
-                    params![&blob_id[..]],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?
-                .unwrap_or_default();
-            let last: Option<(Option<RemovingOp>, bool, i64)> = conn
-                .query_row(
-                    "SELECT stream_id, device_id, seq, settled, asked_at_ms
-                     FROM blob_returns WHERE blob_id = ?",
-                    params![&blob_id[..]],
-                    |r| Ok((read_op(r, 0)?, r.get(3)?, r.get(4)?)),
-                )
-                .optional()?;
-            let wanted = match last {
-                Some((op, settled, asked_at_ms)) if op == by => {
-                    let waited = |ms: i64| !(0..ms).contains(&(now_ms - asked_at_ms));
-                    if settled {
-                        removal_open || (lost && waited(LOST_EVERY_MS))
-                    } else {
-                        waited(REFUSED_RETURN_EVERY_MS)
-                    }
-                }
-                _ => by.is_some() || removal_open,
+        let mut after = [0; 16];
+        loop {
+            let due = self.removals_where(
+                "r.blob_id > ?1 AND r.erased_at_ms IS NULL AND r.kept_ms >= ?2
+                 AND (?3 OR NOT EXISTS (SELECT 1 FROM blob_uploads u WHERE u.blob_id = r.blob_id))",
+                params![&after[..], REMOVED_FILE_KEPT_MS + CLOCK_MARGIN_MS, !synced],
+            )?;
+            let Some(last) = due.last() else {
+                return Ok(());
             };
-            if !wanted {
-                continue;
+            after = last.blob_id;
+            for removal in due {
+                self.erase_if_removed(&removal)?;
             }
-            let att = read_attachment(conn, &attachment)?;
-            due.extend(att.and_then(|a| named_blob(&a, &blob_id)).map(|b| Return {
-                blob_id,
-                relay_id: relay_name(&b),
-                brought_back_by: by,
-            }));
         }
-        Ok(due)
     }
 
     /// `back` is live, and the relay answered for it or, where it has no name
@@ -574,7 +497,8 @@ impl Core {
                     params![&back.blob_id[..], &att.id.bytes()[..], now_ms],
                 )?;
             }
-            note_return(tx, back, true, now_ms)
+            let by = back.brought_back_by.as_ref();
+            note_return(tx, &back.blob_id, by, true, Some(now_ms))
         })?;
         drop(db);
         if lost {
@@ -589,7 +513,9 @@ impl Core {
 
     /// The relay would not answer for `back`; it is asked again later.
     fn put_return_off(&self, back: &Return) -> Result<(), CoreError> {
-        note_return(self.db().conn(), back, false, self.wall_ms())?;
+        let by = back.brought_back_by.as_ref();
+        let now_ms = self.wall_ms();
+        note_return(self.db().conn(), &back.blob_id, by, false, Some(now_ms))?;
         Ok(())
     }
 
@@ -604,29 +530,6 @@ impl Core {
         )?;
         Ok(())
     }
-}
-
-/// Record that the relay was asked for `back`, and whether it answered.
-fn note_return(
-    conn: &Connection,
-    back: &Return,
-    settled: bool,
-    now_ms: i64,
-) -> rusqlite::Result<()> {
-    let op = back.brought_back_by.as_ref();
-    conn.execute(
-        "INSERT OR REPLACE INTO blob_returns
-         (blob_id, stream_id, device_id, seq, settled, asked_at_ms) VALUES (?, ?, ?, ?, ?, ?)",
-        params![
-            &back.blob_id[..],
-            op.map(|op| &op.stream_id[..]),
-            op.map(|op| &op.device_id[..]),
-            op.map(|op| i64::try_from(op.seq).unwrap_or(i64::MAX)),
-            settled,
-            now_ms,
-        ],
-    )?;
-    Ok(())
 }
 
 fn is_removed(conn: &Connection, blob_id: &[u8; 16]) -> rusqlite::Result<bool> {
@@ -650,110 +553,40 @@ fn is_current(conn: &Connection, removal: &Removal) -> rusqlite::Result<bool> {
 /// A blob's attachment, and the op that decided its fate.
 type Decided = ([u8; 16], Option<Stamp>);
 
-/// Every removed blob, with the op that removed it.
-fn removed_blobs(conn: &Connection) -> rusqlite::Result<BTreeMap<[u8; 16], Decided>> {
-    removed_blobs_where(conn, "1", params![])
-}
-
+/// The op that removed `blob_id`, if it is removed.
 fn removed_blob(conn: &Connection, blob_id: &[u8; 16]) -> rusqlite::Result<Option<Decided>> {
-    Ok(removed_blobs_where(conn, "n.blob = ?1", params![&blob_id[..]])?.remove(blob_id))
-}
-
-fn removed_blobs_where(
-    conn: &Connection,
-    condition: &str,
-    params: impl rusqlite::Params,
-) -> rusqlite::Result<BTreeMap<[u8; 16], Decided>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT n.blob, n.id, n.deleted, COALESCE(t.deleted, 0), {}, {} {NAMED_FROM}
-         WHERE (n.deleted = 1 OR t.deleted = 1) AND {condition} AND NOT {}",
+        "SELECT n.id, n.deleted, COALESCE(t.deleted, 0), {}, {} {NAMED_FROM}
+         WHERE n.blob = ?1 AND (n.deleted = 1 OR t.deleted = 1) AND NOT {}",
         stamp_sql("ra"),
         stamp_sql("rt"),
-        live_sql("n.blob")
+        live_sql("?1")
     ))?;
-    let mut rows = stmt.query(params)?;
-    let mut out = BTreeMap::new();
+    let mut rows = stmt.query(params![&blob_id[..]])?;
+    let mut latest = None;
     while let Some(r) = rows.next()? {
-        let own = Stamp::read(r, 4)?.filter(|_| r.get(2).unwrap_or(false));
-        let task = Stamp::read(r, 9)?.filter(|_| r.get(3).unwrap_or(false));
+        let own = Stamp::read(r, 3)?.filter(|_| r.get(1).unwrap_or(false));
+        let task = Stamp::read(r, 8)?.filter(|_| r.get(2).unwrap_or(false));
         // Whichever came first removed it; the other changed nothing.
         let by = [own, task].into_iter().flatten().min();
-        keep_latest(&mut out, r, by)?;
+        keep_latest(&mut latest, r, by)?;
     }
-    Ok(out)
+    Ok(latest)
 }
 
-/// Every live blob an op may have brought back, with the newest op that did: a
-/// restore of an attachment or its task, or the creation of a second attachment
-/// of the same blob. Those recorded as removed are here whether or not such an
-/// op can be named.
-fn returned_blobs(conn: &Connection) -> rusqlite::Result<BTreeMap<[u8; 16], Decided>> {
-    // A `deleted` register the entity's creation wrote brought nothing back.
-    let restored = |r: &str, e: &str| {
-        format!(
-            "{r}.seq IS NOT NULL AND NOT ({r}.device IS {e}.create_device
-              AND {r}.seq IS {e}.create_seq AND {r}.stream IS {e}.create_stream)"
-        )
-    };
-    let (own, task) = (restored("ra", "ea"), restored("rt", "et"));
-    let shared = "(EXISTS (SELECT 1 FROM attachments o WHERE o.blob_id = n.blob AND o.id <> n.id)
-        OR EXISTS (SELECT 1 FROM attachments o
-                   WHERE o.thumbnail_blob_id = n.blob AND o.id <> n.id))";
-    let mut stmt = conn.prepare(&format!(
-        "SELECT n.blob, n.id, {own}, {task}, {}, {}, {shared},
-                ea.create_hlc_ms, ea.create_hlc_logical, ea.create_device, ea.create_seq,
-                ea.create_stream
-         {NAMED_FROM}
-         LEFT JOIN merge_entities ea ON ea.entity_id = n.id
-         LEFT JOIN merge_entities et ON et.entity_id = t.id
-         WHERE n.deleted = 0 AND COALESCE(t.deleted, 0) = 0
-           AND (({own}) OR ({task}) OR {shared}
-                OR EXISTS (SELECT 1 FROM blob_removals r WHERE r.blob_id = n.blob))",
-        stamp_sql("ra"),
-        stamp_sql("rt"),
-    ))?;
-    let mut rows = stmt.query([])?;
-    let mut out = BTreeMap::new();
-    while let Some(r) = rows.next()? {
-        let own = Stamp::read(r, 4)?.filter(|_| r.get(2).unwrap_or(false));
-        let task = Stamp::read(r, 9)?.filter(|_| r.get(3).unwrap_or(false));
-        let made = Stamp::read(r, 15)?.filter(|_| r.get(14).unwrap_or(false));
-        let by = [own, task, made].into_iter().flatten().max();
-        keep_latest(&mut out, r, by)?;
-    }
-    Ok(out)
-}
-
-/// Fold one row of `(blob, attachment, …)` decided by `by` into `out`, which
-/// keeps the latest op of each blob.
+/// Take the attachment in the first column of `r`, decided by `by`, where that
+/// is later than what `latest` holds.
 fn keep_latest(
-    out: &mut BTreeMap<[u8; 16], Decided>,
+    latest: &mut Option<Decided>,
     r: &Row<'_>,
     by: Option<Stamp>,
 ) -> rusqlite::Result<()> {
-    let blob = to16(&r.get::<_, Vec<u8>>(0)?);
-    let attachment = to16(&r.get::<_, Vec<u8>>(1)?);
-    if let Some((blob, attachment)) = blob.zip(attachment) {
-        let kept = out.entry(blob).or_insert((attachment, by));
-        if by > kept.1 {
-            *kept = (attachment, by);
+    if let Some(attachment) = to16(&r.get::<_, Vec<u8>>(0)?) {
+        if latest.is_none_or(|(_, kept)| by > kept) {
+            *latest = Some((attachment, by));
         }
     }
     Ok(())
-}
-
-/// The op each recorded removal is counted from. A lost blob's is as good as
-/// none: removed again, it starts over.
-fn recorded_ops(conn: &Connection) -> rusqlite::Result<HashMap<[u8; 16], Option<RemovingOp>>> {
-    let mut stmt = conn.prepare(
-        "SELECT blob_id, stream_id, device_id, seq FROM blob_removals WHERE lost_at_ms IS NULL",
-    )?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(to16(&r.get::<_, Vec<u8>>(0)?).zip(Some(read_op(r, 1)?)))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows.into_iter().flatten().collect())
 }
 
 /// Delete this device's copy of a removed blob: its chunks, and every row

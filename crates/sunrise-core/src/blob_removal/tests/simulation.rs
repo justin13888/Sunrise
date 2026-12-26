@@ -10,16 +10,27 @@
 //! gone from everywhere, and every other one opens on every device, or is said
 //! to be erased on every one.
 //!
+//! A session can end between any two messages, in either direction: a request
+//! the relay never saw, or an answer the device never did. What the device said
+//! until then stands, and what it had still to say waits for its next session,
+//! which may be weeks away. [`World::session`] takes the message to be cut off
+//! at, [`a_restore_survives_a_session_cut_anywhere`] tries every one of them,
+//! and the random runs cut a good part of their sessions. Another device's whole
+//! session can also fall between two messages of one.
+//!
 //! The relay here is a model of the one in `sunrise-server`, whose own rules
 //! `store::conformance::removals` holds to the same contract over SQL.
 //!
 //! `SUNRISE_FUZZ_SEED` sets the first seed, and
-//! `SUNRISE_REMOVAL_SIMULATIONS` how many follow it.
+//! `SUNRISE_REMOVAL_SIMULATIONS` how many follow it. With the latter set, the
+//! two cuts of [`a_restore_survives_a_session_cut_anywhere`] are tried in every
+//! combination.
 
 use super::*;
 use crate::core::CoreError;
 use crate::engine::EngineError;
 use crate::test_support::reopen_stepped;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use sunrise_crypto::keys::VaultRootKey;
 use sunrise_sync::{BlobChunk, BlobCommit};
 
@@ -65,6 +76,8 @@ impl Mark {
 #[derive(Default)]
 struct Declared {
     at: Option<u64>,
+    /// Up to when it has said that all it restored is known here.
+    told: u64,
     applied: HashMap<([u8; 16], [u8; 16]), u64>,
 }
 
@@ -75,19 +88,39 @@ struct ModelRelay {
     blobs: BlobRelay,
     log: Vec<Vec<u8>>,
     marks: BTreeMap<[u8; 16], Mark>,
+    /// When each blob was last restored, or uploaded again.
+    restored: BTreeMap<[u8; 16], u64>,
     declared: Vec<Declared>,
     /// The device whose request is being answered.
     caller: usize,
+    /// How many more messages the caller's link carries, where it breaks.
+    left: Option<usize>,
+    /// How many it has carried, or tried to.
+    messages: usize,
 }
 
 impl ModelRelay {
+    /// One message, in either direction. From the one that is lost on, the link
+    /// is down.
+    fn message(&mut self) -> Result<(), TransportError> {
+        self.messages += 1;
+        match &mut self.left {
+            None => Ok(()),
+            Some(0) => Err(dropped()),
+            Some(n) => {
+                *n -= 1;
+                Ok(())
+            }
+        }
+    }
+
     fn outstanding(&self, mark: &Mark) -> bool {
         let end = mark.since + PERIOD;
         self.declared.iter().enumerate().any(|(who, d)| {
             who != self.caller
                 && d.at.is_some_and(|at| {
                     at + 2 * PERIOD >= self.now
-                        && (at < end
+                        && (d.told < end
                             || d.applied
                                 .get(&(mark.by.stream_id, mark.by.device_id))
                                 .is_none_or(|seq| *seq < mark.by.seq))
@@ -120,15 +153,22 @@ impl Transport for ModelRelay {
         chunk_count: u32,
         size_bytes: u64,
     ) -> Result<String, TransportError> {
-        self.blobs
+        self.message()?;
+        let id = self
+            .blobs
             .blob_init(stream_id, chunk_count, size_bytes)
-            .await
+            .await?;
+        self.message()?;
+        Ok(id)
     }
     async fn blob_upload_status(
         &mut self,
         upload_id: &str,
     ) -> Result<Option<Vec<u32>>, TransportError> {
-        self.blobs.blob_upload_status(upload_id).await
+        self.message()?;
+        let held = self.blobs.blob_upload_status(upload_id).await?;
+        self.message()?;
+        Ok(held)
     }
     async fn blob_put_chunk(
         &mut self,
@@ -136,7 +176,11 @@ impl Transport for ModelRelay {
         chunk_idx: u32,
         bytes: &[u8],
     ) -> Result<(), TransportError> {
-        self.blobs.blob_put_chunk(upload_id, chunk_idx, bytes).await
+        self.message()?;
+        self.blobs
+            .blob_put_chunk(upload_id, chunk_idx, bytes)
+            .await?;
+        self.message()
     }
     async fn blob_finalize(
         &mut self,
@@ -144,11 +188,17 @@ impl Transport for ModelRelay {
         ciphertext_hash: &[u8; 32],
         chunk_hashes: &[[u8; 32]],
     ) -> Result<BlobCommit, TransportError> {
+        self.message()?;
+        let gone: HashSet<_> = self.blobs.collected.clone();
         let done = self
             .blobs
             .blob_finalize(upload_id, ciphertext_hash, chunk_hashes)
             .await?;
         self.marks.remove(&done.blob_id);
+        if gone.contains(&done.blob_id) {
+            self.restored.insert(done.blob_id, self.now);
+        }
+        self.message()?;
         Ok(done)
     }
     async fn blob_fetch_chunk(
@@ -157,23 +207,32 @@ impl Transport for ModelRelay {
         chunk_idx: u32,
         grant: Option<&[u8; 16]>,
     ) -> Result<BlobChunk, TransportError> {
-        self.blobs.blob_fetch_chunk(blob_id, chunk_idx, grant).await
+        self.message()?;
+        let chunk = self
+            .blobs
+            .blob_fetch_chunk(blob_id, chunk_idx, grant)
+            .await?;
+        self.message()?;
+        Ok(chunk)
     }
     async fn blob_delete(
         &mut self,
         blob_id: &[u8; 16],
         removed: &RemovedBlob,
     ) -> Result<BlobRemoval, TransportError> {
-        let since = self.now.saturating_sub(removed.removed_for_ms);
+        self.message()?;
+        let mut since = self.now.saturating_sub(removed.removed_for_ms);
+        let mut confirmed_at = None;
+        let held = self.marks.remove(blob_id);
+        if let Some(held) = held.filter(|m| m.by == removed.removed_by) {
+            since = held.since.min(since);
+            confirmed_at = held.confirmed_at;
+        }
         let mut mark = Mark {
             by: removed.removed_by,
-            since,
-            confirmed_at: None,
+            since: since.max(self.restored.get(blob_id).copied().unwrap_or(0)),
+            confirmed_at,
         };
-        if let Some(held) = self.marks.remove(blob_id).filter(|m| m.by == mark.by) {
-            mark.since = held.since.min(since);
-            mark.confirmed_at = held.confirmed_at;
-        }
         let over = self.now >= mark.since + PERIOD;
         if over && removed.period_over && !self.outstanding(&mark) {
             mark.confirmed_at.get_or_insert(self.now);
@@ -181,6 +240,7 @@ impl Transport for ModelRelay {
         let period_ends_in_ms = (mark.since + PERIOD).saturating_sub(self.now);
         let collected = self.blobs.collected.contains(blob_id) && mark.settled(self.now);
         self.marks.insert(*blob_id, mark);
+        self.message()?;
         Ok(BlobRemoval {
             period_ends_in_ms,
             held: self.blobs.blobs.contains_key(blob_id),
@@ -188,8 +248,21 @@ impl Transport for ModelRelay {
         })
     }
     async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
+        self.message()?;
         self.marks.remove(blob_id);
-        self.blobs.blob_restore(blob_id).await
+        self.restored.insert(*blob_id, self.now);
+        let said = self.blobs.blob_restore(blob_id).await?;
+        self.message()?;
+        Ok(said)
+    }
+    async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        self.message()?;
+        if let Some(as_of_ms) = as_of_ms {
+            let told = &mut self.declared[self.caller].told;
+            *told = (*told).max(as_of_ms.min(self.now));
+        }
+        self.message()?;
+        Ok(self.now)
     }
 }
 
@@ -298,6 +371,8 @@ struct World {
     /// the relay's as the only one. None is then away for so long that the
     /// relay stops waiting for it.
     evicting: bool,
+    /// Whether sessions of two devices overlap.
+    interleaving: bool,
 }
 
 impl World {
@@ -362,20 +437,24 @@ impl World {
             onlooker,
             onlookers_clock,
             _dir: dir,
+            interleaving: false,
             relay: ModelRelay {
                 now,
                 blobs: BlobRelay::default(),
                 log: Vec::new(),
                 marks: BTreeMap::new(),
+                restored: BTreeMap::new(),
                 declared: (0..DEVICES).map(|_| Declared::default()).collect(),
                 caller: 0,
+                left: None,
+                messages: 0,
             },
             files: Vec::new(),
             evicting,
         };
         for _ in 0..3 {
             for who in 0..DEVICES {
-                world.session(who).await;
+                world.session(who, None).await;
             }
         }
         world
@@ -412,26 +491,96 @@ impl World {
         }
     }
 
-    /// One session: what the driver does from connecting to being idle.
-    async fn session(&mut self, who: usize) {
-        self.declare(who);
+    /// One session: what the driver does from connecting to being idle, on a
+    /// link that carries `cut` messages. Returns how many it needed, or took
+    /// until it broke.
+    async fn session(&mut self, who: usize, cut: Option<usize>) -> usize {
+        self.relay.left = cut;
+        self.relay.messages = 0;
         self.relay.caller = who;
+        // The whole of it, or as far as the link carries.
+        let _ = self.talk(who, false).await;
+        self.end(who).await;
+        self.relay.left = None;
+        self.relay.messages
+    }
+
+    async fn end(&mut self, who: usize) {
+        self.devices[who]
+            .core()
+            .pretend_sync_state(SyncState::Disconnected);
+        self.watch(who).await;
+    }
+
+    /// `Err` where the link broke. `within` is set for a session that falls
+    /// between two messages of another, which has none within it.
+    async fn talk(&mut self, who: usize, within: bool) -> Result<(), TransportError> {
         let core = self.devices[who].core().clone();
         core.pretend_sync_state(SyncState::CatchingUp);
-        take(&core, &self.relay.log[self.devices[who].read..]).await;
-        // Another device's pass, and the relay's, can fall in here.
-        self.relay.maintain();
-        self.watch(who).await;
-        let (ids, ops): (Vec<_>, Vec<_>) = self.devices[who].unsent().into_iter().unzip();
-        self.relay.log.extend(ops);
-        core.sync_mark_acked(&ids).unwrap();
-        self.devices[who].read = self.relay.log.len();
-        core.pretend_sync_state(SyncState::Live);
+        self.relay.message()?;
         self.declare(who);
-        up_pass(&core, &mut self.relay).await.unwrap();
-        down_pass(&core, &mut self.relay).await.unwrap();
-        core.pretend_sync_state(SyncState::Disconnected);
+        self.relay.message()?;
+        self.read_all(who).await?;
+        self.meanwhile(who, within).await;
         self.watch(who).await;
+        for (id, op) in self.devices[who].unsent() {
+            self.relay.message()?;
+            self.relay.log.push(op);
+            self.relay.message()?;
+            core.sync_mark_acked(&[id]).unwrap();
+        }
+        self.read_all(who).await?;
+        core.pretend_sync_state(SyncState::Live);
+        // Its first pass can begin before the resync says what it applied, and
+        // before it reads what another device has sent since.
+        self.meanwhile(who, within).await;
+        let broke = |()| dropped();
+        up_pass(&core, &mut self.relay).await.map_err(broke)?;
+        self.relay.message()?;
+        self.declare(who);
+        self.read_all(who).await?;
+        up_pass(&core, &mut self.relay).await.map_err(broke)?;
+        down_pass(&core, &mut self.relay).await.map_err(broke)?;
+        self.relay.message()
+    }
+
+    /// Read the log from where this device was, a message an op.
+    async fn read_all(&mut self, who: usize) -> Result<(), TransportError> {
+        let from = self.devices[who].read;
+        let all = self.relay.log.len() - from;
+        let n = self.relay.left.map_or(all, |left| left.min(all));
+        let core = self.devices[who].core().clone();
+        take(&core, &self.relay.log[from..from + n]).await;
+        self.devices[who].read += n;
+        self.relay.messages += n;
+        if let Some(left) = &mut self.relay.left {
+            *left -= n;
+        }
+        if n < all {
+            self.relay.messages += 1;
+            return Err(dropped());
+        }
+        Ok(())
+    }
+
+    /// What can fall between two messages of one device's session: the relay's
+    /// pass, and a whole session of another device, cut off or not.
+    async fn meanwhile(&mut self, who: usize, within: bool) {
+        self.relay.maintain();
+        if within || !self.interleaving || !self.choices.chance(30) {
+            return;
+        }
+        let other = (who + 1 + self.choices.below(DEVICES - 1)) % DEVICES;
+        if self.devices[other].back_at > self.now {
+            return;
+        }
+        let mine = self.relay.left.take();
+        self.relay.left = self.choices.chance(30).then(|| self.choices.below(30));
+        self.relay.caller = other;
+        let _ = Box::pin(self.talk(other, true)).await;
+        self.end(other).await;
+        self.relay.caller = who;
+        self.relay.left = mine;
     }
 
     async fn attach(&mut self, who: usize) {
@@ -476,6 +625,14 @@ impl World {
         }
     }
 
+    /// `who` does one thing to the first file.
+    async fn act(&mut self, who: usize, what: impl Fn(&File) -> Command) {
+        let act = what(&self.files[0]);
+        self.devices[who].core().submit(act).await.unwrap();
+        self.watch(who).await;
+        self.observe();
+    }
+
     async fn step(&mut self) {
         let hours = 1 + self.choices.below(36) as u64;
         self.advance(hours * HOUR);
@@ -495,14 +652,22 @@ impl World {
             }
             self.watch(who).await;
             if self.devices[who].back_at <= self.now && self.choices.chance(10) {
-                let longest = if self.evicting { 57 } else { 90 };
-                self.devices[who].back_at = self.now + self.choices.below(longest) as u64 * DAY;
+                self.away(who);
             }
             if self.choices.chance(25) {
                 self.launch(who).await;
             }
             if self.devices[who].back_at <= self.now {
-                self.session(who).await;
+                let mut cut = self.choices.chance(35).then(|| self.choices.below(40));
+                if self.heard_by(who).is_some_and(|by| by <= self.now) {
+                    // Far enough for the relay to hear from it.
+                    cut = cut.map(|n| n.max(1));
+                }
+                self.session(who, cut).await;
+                // A link that broke is often one that stays down for a while.
+                if cut.is_some() && self.choices.chance(40) {
+                    self.away(who);
+                }
             }
             if self.evicting && self.choices.chance(20) {
                 self.evict(who);
@@ -510,6 +675,22 @@ impl World {
         }
         self.relay.maintain();
         self.check();
+    }
+
+    /// `who` is away for a while. Where caches are cleared the relay may hold
+    /// the last copy, which it keeps for a device it heard from in the last 60
+    /// days, so there no two absences add up to more.
+    fn away(&mut self, who: usize) {
+        self.devices[who].back_at = self.now + self.choices.below(90) as u64 * DAY;
+        if let Some(by) = self.heard_by(who) {
+            self.devices[who].back_at = self.devices[who].back_at.min(by);
+        }
+    }
+
+    /// When the relay has to hear from `who` at the latest.
+    fn heard_by(&self, who: usize) -> Option<u64> {
+        let at = self.relay.declared[who].at.unwrap_or(self.now);
+        self.evicting.then_some(at + 57 * DAY)
     }
 
     /// Start the app with no session, now and then with a clock that is years
@@ -598,16 +779,17 @@ impl World {
 
     /// Everybody is online every day from here on, and nobody does anything.
     async fn settle(&mut self) {
+        self.interleaving = false;
         for _ in 0..(PERIOD + SLACK) / DAY {
             self.advance(DAY);
             for _ in 0..2 {
                 for who in 0..DEVICES {
-                    self.session(who).await;
+                    self.session(who, None).await;
                 }
             }
             self.advance(6 * HOUR);
             for who in 0..DEVICES {
-                self.session(who).await;
+                self.session(who, None).await;
             }
             self.advance(HOUR);
             self.relay.maintain();
@@ -637,9 +819,87 @@ async fn no_file_is_lost_and_every_removed_one_goes() {
     for seed in (0..runs).map(|n| first.wrapping_add(n)) {
         sunrise_test_seed::announce("blob-removal", seed);
         let mut world = World::new(seed).await;
+        world.interleaving = true;
         for _ in 0..160 {
             world.step().await;
         }
         world.settle().await;
     }
+}
+
+/// Two devices let a file go on day 35 while the third, which has no copy of it
+/// and restored it offline on day 20, is cut off in its first session back, and
+/// again in the next one, five days later. Whichever message each of the two
+/// ends at, the file is there for everybody in the end.
+#[tokio::test]
+async fn a_restore_survives_a_session_cut_anywhere() {
+    // Every place for the first cut, and unless asked for more a spread of
+    // them for the next.
+    let every = std::env::var_os("SUNRISE_REMOVAL_SIMULATIONS").is_some();
+    let apart = if every { 1 } else { 7 };
+    let (mut cases, mut first) = (0, 0);
+    loop {
+        let mut second = 0;
+        loop {
+            let (needed, then_needed) = cut_twice(first, second).await;
+            cases += 1;
+            if second >= then_needed {
+                if first >= needed {
+                    assert!(
+                        first > 12 && cases > 40,
+                        "{cases} cases, of {needed} messages"
+                    );
+                    return;
+                }
+                break;
+            }
+            second += apart;
+        }
+        first += 1;
+    }
+}
+
+/// Returns how many messages each of the two sessions took.
+async fn cut_twice(first: usize, second: usize) -> (usize, usize) {
+    let mut world = World::new(0).await;
+    world.attach(0).await;
+    for _ in 0..2 {
+        for who in 0..DEVICES {
+            world.session(who, None).await;
+        }
+    }
+    world.act(0, |f| Command::DeleteTask(f.att.parent)).await;
+    for who in [0, 1, 2] {
+        world.session(who, None).await;
+    }
+    world.evict(2);
+    world.advance(20 * DAY);
+    world.act(2, |f| Command::Restore(f.att.parent)).await;
+    world.watch(2).await;
+    world.advance(15 * DAY);
+
+    let mut needed = [0; 2];
+    for (n, cut) in [first, second].into_iter().enumerate() {
+        world.session(0, None).await;
+        needed[n] = world.session(2, Some(cut)).await;
+        if (first + second) % 2 == 0 {
+            world.devices[2].relaunch().await;
+        }
+        for _ in 0..10 {
+            for who in [0, 1] {
+                world.session(who, None).await;
+            }
+            world.advance(6 * HOUR);
+            world.relay.maintain();
+            world.check();
+            world.advance(6 * HOUR);
+        }
+    }
+    world.settle().await;
+    let (on_relay, holders) = world.holders(&world.files[0].att);
+    assert!(
+        on_relay && holders.len() == DEVICES,
+        "cut at {first} and {second}: {on_relay}, {holders:?}"
+    );
+    (needed[0], needed[1])
 }

@@ -4,6 +4,7 @@
 //!
 //! * [`a_removed_file_is_gone_30_days_after_its_last_deletion`].
 //! * [`a_restore_made_offline_keeps_the_file`].
+//! * [`a_restore_made_offline_survives_a_session_cut_anywhere`].
 //!
 //! Every order in which these can happen is `sunrise_core`'s
 //! `blob_removal::tests::simulation`, over a model of the relay.
@@ -12,13 +13,14 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use sunrise_core::{Clock, Command, Core, SystemClock};
+use sunrise_core::{BoxTransport, Clock, Command, Core, SystemClock, TransportFactory};
 use sunrise_crypto::blob_chunk::CHUNK_PLAINTEXT_LEN;
 use sunrise_domain::{Attachment, TaskDraft};
+use sunrise_e2e::chaos::cut::Cut;
 use sunrise_e2e::{
     open_core_offline, open_paired_core_offline, signed_ws_factory, spawn_relay_with, wait_live,
 };
@@ -33,6 +35,8 @@ const ROOT: [u8; 32] = [0x5c; 32];
 const TIMEOUT: Duration = Duration::from_secs(60);
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const DAY_MS: u64 = 24 * HOUR_MS;
+/// More messages than a device needs to come back with one restore.
+const CUTS: i64 = 30;
 
 /// The system's clock, and as far ahead as a test has moved it.
 #[derive(Debug, Default)]
@@ -122,13 +126,27 @@ impl Relay {
     }
 
     async fn go_online(&self, core: &Arc<Core>, device_id: &str) {
-        core.sync_credential().set(Some(BEARER.to_owned()));
-        core.start_sync(signed_ws_factory(
-            self.addr,
-            core.device_signer(device_id.to_owned()),
-        ))
-        .expect("start sync");
+        self.dial(core, device_id, None);
         wait_live(core, TIMEOUT).await;
+    }
+
+    /// Start `core`'s sync, on a link that carries as many messages as `left`
+    /// says where it says so.
+    fn dial(&self, core: &Arc<Core>, device_id: &str, left: Option<Arc<AtomicI64>>) {
+        core.sync_credential().set(Some(BEARER.to_owned()));
+        let whole = signed_ws_factory(self.addr, core.device_signer(device_id.to_owned()));
+        let Some(left) = left else {
+            core.start_sync(whole).expect("start sync");
+            return;
+        };
+        let factory: TransportFactory = Arc::new(move |read| {
+            let (dial, left) = (whole(read), left.clone());
+            Box::pin(async move {
+                let link = dial.await?;
+                Ok(Box::new(Cut::new(link, left)) as BoxTransport)
+            })
+        });
+        core.start_sync(factory).expect("start sync");
     }
 
     async fn reopen(&self, dir: &Path) -> Arc<Core> {
@@ -271,8 +289,8 @@ async fn a_removed_file_is_gone_30_days_after_its_last_deletion() {
 }
 
 /// One device restores the task on day 20 with no network, and is back on day
-/// 40. The relay has kept its copy, because it had not heard from that device
-/// since the period ended, and the other device has let its own go.
+/// 40. The relay has kept its copy, because that device had not said since
+/// the period ended that it told of all it restored, and the other device has let its own go.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restore_made_offline_keeps_the_file() {
     let Pair {
@@ -315,4 +333,75 @@ async fn a_restore_made_offline_keeps_the_file() {
     a.shutdown().await;
     b.shutdown().await;
     relay.serving.abort();
+}
+
+/// The same restore, by a device that has no copy of the file and is cut off
+/// in its first session back, after `messages` of them. It stays away for two
+/// days more, in which the relay and the other device do as they please.
+async fn cut_after(messages: i64) {
+    let Pair {
+        relay,
+        dirs,
+        ids,
+        a,
+        b,
+        task,
+        att,
+        bytes,
+    } = Pair::new().await;
+    a.submit(Command::DeleteTask(task)).await.expect("delete");
+    a_while().await;
+    b.shutdown().await;
+    drop(b);
+    relay.clock.advance(20 * DAY_MS);
+    let b = relay.reopen(dirs[1].path()).await;
+    // Its cache is empty, so the relay's copy is the last one in the end.
+    b.clear_attachment_cache().expect("clear the cache");
+    assert!(!b.attachment_is_local(&att).expect("locality"));
+    b.submit(Command::Restore(task)).await.expect("restore");
+    relay.clock.advance(20 * DAY_MS);
+    until("the other device has let go", || {
+        !a.attachment_is_local(&att).expect("locality")
+    })
+    .await;
+
+    let left = Arc::new(AtomicI64::new(messages));
+    relay.dial(&b, &ids[1], Some(left.clone()));
+    until("the link is down", || left.load(Ordering::SeqCst) < 0).await;
+    b.shutdown().await;
+    drop(b);
+    for _ in 0..2 {
+        a_while().await;
+        relay.clock.advance(DAY_MS);
+        a_while().await;
+        assert_eq!(relay.collected().await, 0, "cut after {messages}");
+    }
+
+    let b = relay.reopen(dirs[1].path()).await;
+    relay.go_online(&b, &ids[1]).await;
+    until(&format!("the file is back, cut after {messages}"), || {
+        a.attachment_is_local(&att).expect("locality")
+    })
+    .await;
+    // What was cleared from the cache comes back when somebody asks for it.
+    b.fetch_attachment(att.id).await.expect("fetch");
+    assert_eq!(b.attachment_bytes(att.id).await.expect("read"), bytes);
+    assert_eq!(relay.removals().await, 0, "cut after {messages}");
+    a.shutdown().await;
+    b.shutdown().await;
+    relay.serving.abort();
+}
+
+/// Every message of that session in turn is the first one lost, the ones that
+/// say what the device has applied and what it restored among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_made_offline_survives_a_session_cut_anywhere() {
+    for from in (0..CUTS).step_by(6) {
+        let cases: Vec<_> = (from..from + 6)
+            .map(|n| tokio::spawn(cut_after(n)))
+            .collect();
+        for case in cases {
+            case.await.expect("every case");
+        }
+    }
 }

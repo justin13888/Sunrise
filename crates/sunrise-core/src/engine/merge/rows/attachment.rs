@@ -84,5 +84,6 @@ pub(in crate::engine::merge) fn upsert_attachment_row(
             a.thumbnail_ciphertext_hash.as_ref().map(|b| &b[..]),
         ],
     )?;
+    crate::blob_removal::note_change(tx, a.id.bytes())?;
     index_attachment(tx, a)
 }

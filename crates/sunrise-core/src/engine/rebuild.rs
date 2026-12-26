@@ -233,6 +233,9 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("blob_staging", Source),
         ("blob_removals", Source),
         ("blob_returns", Source),
+        // The blobs an op may have removed or brought back since this device
+        // last looked. A refold notes every one of them again.
+        ("blob_checks", Source),
         ("blob_cache", Source),
         ("blob_cache_backfill", Source),
         // The inverse of each planner commit, which `plan_undo` reads.

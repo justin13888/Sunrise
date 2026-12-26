@@ -288,9 +288,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0063_search_terms.sql"),
     },
     Migration {
-        id: 64,
+        id: 66,
         name: "blob_lifecycle",
-        sql: include_str!("../migrations/0064_blob_lifecycle.sql"),
+        sql: include_str!("../migrations/0066_blob_lifecycle.sql"),
     },
 ];
 

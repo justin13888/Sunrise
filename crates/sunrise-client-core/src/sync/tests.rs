@@ -10,6 +10,7 @@ fn status(state: SyncState, outbox_pending: u32) -> SyncStatus {
         replay_remaining: None,
         needs_update: Vec::new(),
         other_gaps: false,
+        relay_keeps_files: false,
     }
 }
 
@@ -208,6 +209,9 @@ impl Transport for Echo {
     ) -> Result<sunrise_sync::BlobRestored, TransportError> {
         Err(echoed("blob_restore"))
     }
+    async fn blob_restores_told(&mut self, _as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        Err(echoed("blob_restores_told"))
+    }
     fn blob_channel(&self, _bearer: Option<&str>) -> Option<sunrise_core::BoxTransport> {
         Some(Box::new(Echo))
     }
@@ -332,6 +336,10 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
         ),
         ("blob_delete", t.blob_delete(&id, &removed).await.map(drop)),
         ("blob_restore", t.blob_restore(&id).await.map(drop)),
+        (
+            "blob_restores_told",
+            t.blob_restores_told(None).await.map(drop),
+        ),
         (
             "blob_channel",
             // It has no error to answer with: `Echo` is the one that has a

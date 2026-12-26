@@ -152,6 +152,8 @@ pub struct Core {
     /// How far the running attachment transfers are, and the wakes of what
     /// runs them.
     transfers: crate::blob_transfer::TransferSignals,
+    /// What the passes over removed files remember.
+    removals: crate::blob_removal::Live,
     /// What [`Core::compact_op_log`] may fold (ADR-0059). Set by
     /// [`Core::set_compaction_policy`]; the design of record's numbers until
     /// then.
@@ -425,6 +427,7 @@ impl Core {
             blob_fetch: Arc::new(crate::blob_fetch::BlobFetchSignals::new()),
             cache: crate::blob_cache::CacheSignals::default(),
             transfers: crate::blob_transfer::TransferSignals::default(),
+            removals: crate::blob_removal::Live::default(),
             compaction_policy: Mutex::new(crate::engine::CompactionPolicy::default()),
             last_compaction_ms: Mutex::new(None),
             published_snapshots: Mutex::new(std::collections::HashMap::new()),
@@ -750,6 +753,7 @@ impl Core {
                 replay_remaining,
                 needs_update,
                 other_gaps,
+                relay_keeps_files: self.sync_shared.relay_keeps_files(),
             }));
         }
         if matches!(
@@ -1124,6 +1128,11 @@ impl Core {
     /// The live state of attachment transfers ([`crate::blob_transfer`]).
     pub(crate) fn transfers(&self) -> &crate::blob_transfer::TransferSignals {
         &self.transfers
+    }
+
+    /// What the passes over removed files remember ([`crate::blob_removal`]).
+    pub(crate) const fn removals(&self) -> &crate::blob_removal::Live {
+        &self.removals
     }
 
     /// One preference, resolved as [`Query::Preferences`] resolves it, or

@@ -200,7 +200,7 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     // A file an attach was writing when the process ended, and one whose
-    // attachment was removed (0064).
+    // attachment was removed (0066).
     SeedRow {
         table: "blob_staging",
         values: &[
@@ -237,6 +237,10 @@ pub(super) const ROWS: &[SeedRow] = &[
             ("settled", I(1)),
             ("asked_at_ms", I(300)),
         ],
+    },
+    SeedRow {
+        table: "blob_checks",
+        values: &[("blob_id", B(b"\x3anoted-blob-id--"))],
     },
     // How they were built, mid-way through a re-index.
     SeedRow {

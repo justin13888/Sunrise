@@ -1,4 +1,4 @@
--- 0064: the life of an attachment's bytes on this device, from the first
+-- 0066: the life of an attachment's bytes on this device, from the first
 -- chunk sealed to the last copy erased (issue #1490,
 -- docs/02-domain/attachments.md).
 --
@@ -31,6 +31,13 @@
 -- that never saw the removal and holds the only copy left, so this is kept
 -- apart from the removals.
 --
+-- `asked_at_ms` is NULL until the relay was asked once.
+--
+-- `blob_checks`: the blobs an op may have removed or brought back since this
+-- device last looked. The transaction that folds the op writes them, so what
+-- changed is known without reading every attachment, and they leave in the one
+-- that records what became of them.
+--
 -- `blob_cache.complete`: 0 while a download holds only some of the chunks, so
 -- the cache's limit and Clear cache cover those too. Every row before this
 -- was written once all of them were there.
@@ -40,8 +47,9 @@
 --
 -- The two indexes answer "does anything still name this blob".
 --
--- The new tables start empty and are local to this device. No row is
--- rewritten and no projection moves.
+-- The new tables are local to this device. All start empty but `blob_checks`,
+-- which starts with every blob there is, so that what was removed before this
+-- is found. No row is rewritten and no projection moves.
 
 CREATE TABLE blob_staging (
     blob_id        BLOB PRIMARY KEY,
@@ -71,8 +79,16 @@ CREATE TABLE blob_returns (
     device_id    BLOB,
     seq          INTEGER,
     settled      INTEGER NOT NULL,
-    asked_at_ms  INTEGER NOT NULL
+    asked_at_ms  INTEGER
 ) WITHOUT ROWID;
+
+CREATE TABLE blob_checks (
+    blob_id  BLOB PRIMARY KEY
+) WITHOUT ROWID;
+
+INSERT OR IGNORE INTO blob_checks (blob_id)
+    SELECT blob_id FROM attachments
+    UNION SELECT thumbnail_blob_id FROM attachments WHERE thumbnail_blob_id IS NOT NULL;
 
 ALTER TABLE blob_cache ADD COLUMN complete INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE blob_uploads ADD COLUMN last_error TEXT;

@@ -23,6 +23,7 @@
 //! same variable seeds every property test in the workspace, and `Toxic::new`
 //! announces the value it resolved.
 
+pub mod cut;
 pub mod loopback;
 pub mod toxic;
 

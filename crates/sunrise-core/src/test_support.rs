@@ -185,6 +185,12 @@ pub(crate) struct BlobRelay {
     pub deletes: Vec<([u8; 16], RemovedBlob)>,
     /// Every restore asked for.
     pub restores: Vec<[u8; 16]>,
+    /// Every word of having told of all restores, and every ask for the time.
+    pub told: Vec<Option<u64>>,
+    /// Loses every restore on the way here.
+    pub drop_restores: bool,
+    /// Knows nothing of being told of restores.
+    pub too_old: bool,
     /// Uploads reserved so far.
     pub inits: u32,
     /// The chunk of every `PUT`, refused or not.
@@ -339,12 +345,26 @@ impl Transport for BlobRelay {
         })
     }
     async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
+        if self.drop_restores {
+            return Err(dropped());
+        }
         self.restores.push(*blob_id);
         self.removals.remove(blob_id);
         Ok(BlobRestored {
             held: self.blobs.contains_key(blob_id),
             erased: self.collected.contains(blob_id),
         })
+    }
+    async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        if self.too_old {
+            return Err(TransportError::Server {
+                code: ErrorCode::SyncOpInvalid.as_str(),
+                message: "no such route".into(),
+                retry_after: None,
+            });
+        }
+        self.told.push(as_of_ms);
+        Ok(self.now_ms())
     }
 }
 
