@@ -4,7 +4,30 @@ status: accepted
 
 # Performance Budgets
 
-Numbers we promise. CI fails when a regression breaks them.
+Numbers we aim for. The nightly CI run fails when one of the enforced ones below is broken. The rest
+are targets nothing measures yet, and a change can break one without anything saying so.
+
+## What is enforced
+
+| Budget | Status | What measures it |
+|---|---|---|
+| [Cold start](#cold-start-app-launch--first-render-of-today) | The core's share is enforced, as a median of 1 s at most. The per-platform figures are unmeasured. | `cold_start` bench |
+| [Quick capture](#quick-capture-trigger--input-ready) | Unmeasured | |
+| [Capture commit](#capture-commit-enter-pressed--confirmation-visible) | The commit is enforced at 50 ms. The confirmation on screen is unmeasured. | `search_capture_latency`, `submit` bench |
+| [Op apply rate](#op-apply-rate) | Unmeasured | |
+| [Initial sync](#initial-sync-10k-tasks) | Unmeasured | |
+| [Sync propagation](#sync-propagation-commit-on-one-device--applied-on-another) | Enforced at 500 ms. The split between its legs is unmeasured. | `sync_latency` |
+| [Planner preview](#planner-preview) | p99 enforced at 33 ms or less for three of the four gestures. `ripple` is held to 100 ms on Linux and 200 ms on macOS, over its budget. The p95 and Baseline B are unmeasured. | `plan_preview` bench |
+| [Search](#search) | 10k tasks enforced at 100 ms. 100k tasks are unmeasured in CI, as is every phone. | `fts` bench |
+| [Memory ceiling](#memory-ceiling-steady-state) | The core alone is enforced at the CLI's 80 MB. The apps and the web tab are unmeasured. | `rss` bench |
+| [Background impact](#background-impact) | Unmeasured | |
+| [Network](#network) | Unmeasured | |
+| [Battery](#battery) | Unmeasured | |
+
+Enforced means that the nightly run, on GitHub's `ubuntu-latest` runner and for the benches `macos-15`
+too, fails over that number. Neither runner is one of the baselines below, so no figure here has been
+shown to hold on the hardware it is stated for. [Regression policy](#regression-policy) has every
+limit and how it was chosen.
 
 ## Cold start (app launch → first render of Today)
 
@@ -38,16 +61,25 @@ keychain, `prime_hlc` and the open-time checks, then the query. The app's own la
 render are not in it. Each open is a new connection with an empty page cache, but the operating
 system's file cache is warm after the first, because dropping it needs root. The row
 `cold_start/today_10000` records `cold_start_today_10k_tasks_p50_ms` and `_p99_ms` in
-`bench/baseline.json`, taken from the nightly runners like every value there (its `_provenance`
-names the run; [#1250](https://github.com/justin13888/Sunrise/issues/1250)).
+`bench/baseline.json`.
+
+**What is enforced.** The median must stay under 1 s, the desktop hard cap, and the p99 under 2 s.
+The runners do not meet the p50 and p95 above on the core's share alone: over the measurements
+in [Regression policy](#regression-policy) the median was 265 to 545 ms and the p99 275 to 695 ms. Those
+targets are for hardware and for an app launch that nothing measures, so they are unmeasured, as is
+every other row of the table.
 
 ## Quick capture (trigger → input ready)
 
-All platforms: ≤100ms p95.
+All platforms: ≤100ms p95. Unmeasured.
 
 ## Capture commit (Enter pressed → confirmation visible)
 
 ≤50ms p95 on every platform.
+
+The core's part, a commit, is enforced twice. The [capture beside a search](#search) measurement fails
+above 50 ms at p95, and the `submit` bench above 50 ms at p99, or 33 ms on macOS. Drawing the confirmation is
+unmeasured on every platform.
 
 ## Op apply rate
 
@@ -57,11 +89,17 @@ All platforms: ≤100ms p95.
 - Web (V8 + WASM, Baseline A): ≥5k ops/sec.
 - CLI (Baseline A): ≥40k ops/sec.
 
+Unmeasured. The nearest bench is `rebuild`, which folds the 11k ops of a 10k-task vault again and took
+2.2 to 6.3 s on the runners. That is 2k to 5k ops a second, far under every desktop figure above. A
+rebuild is not an op arriving from a peer, but it does say these rates are targets, not results.
+
 ## Initial sync (10k tasks)
 
 - Desktop: ≤5 s.
 - Mobile: ≤30 s.
 - Web (cold OPFS): ≤60 s.
+
+Unmeasured.
 
 ## Sync propagation (commit on one device → applied on another)
 
@@ -127,8 +165,14 @@ solve, for four gestures: `ripple` (a 90-minute block dropped onto a busy aftern
 ripple chains), `cross_day` (a task dragged onto a busy hour of the next day), `auto_place` (20
 unplanned tasks into one day) and `occurrence` (one event of a daily recurring stand-in dragged onto
 the day's blocks, with four more series expanded into every day's inputs). The rows
-`plan_preview/{ripple,cross_day,auto_place,occurrence}` join `bench/baseline.json`, with the
-values a nightly run's runners reported.
+`plan_preview/{ripple,cross_day,auto_place,occurrence}` are in `bench/baseline.json`.
+
+**What is enforced.** `cross_day`, `auto_place` and `occurrence` must stay under the 33 ms p99, and
+on Linux `auto_place` under 30 ms and `occurrence` under 21 ms. The worst measured, in
+[Regression policy](#regression-policy), was 7.5 ms on Linux and 24 ms on macOS. `ripple` is held to
+100 ms on Linux and 200 ms on macOS instead: its p99 was 8 to 32 ms on Linux but 13 to 89 ms on the Mac
+runner, over 33 ms in 14 of its 59 runs. That runner cannot say whether it meets its
+budget. No bench reports a p95, and nothing runs on Baseline B.
 
 Measured on an Apple M3 Pro under load from other work (not Baseline A), release build, rustc
 1.91.1, at the revision that built [#343](https://github.com/justin13888/Sunrise/issues/343):
@@ -158,8 +202,15 @@ path: a third of the tasks carry a note, one block per twenty tasks, one stream 
 rare word, a substring, a two-character CJK term, a stream filter with a word, a negation with a
 state filter, a typed prefix and a mistyped word, which is compared with a vocabulary widened
 by one made-up word for every two tasks, 20 rounds each, and prints the p95 over all of them, the bytes the
-indexes occupy (`dbstat`) and the process's peak RSS. Nightly, at 10k only
-(`SUNRISE_BENCH_FTS_TASKS`); it does not gate.
+indexes occupy (`dbstat`) and the process's peak RSS. It fails when that p95 is over the budget for
+its size, or when it measured nothing. Nightly it runs at 10k only (`SUNRISE_BENCH_FTS_TASKS`), where the runners measured 11 to
+28 ms.
+
+Typo correction roughly doubled the bench's rare-word query: one runner measured its p99 at 0.57 ms
+before [#1492](https://github.com/justin13888/Sunrise/issues/1492) and 1.39 ms after. A word of five
+letters or more is now compared with every word in the vault, and the bench adds 5 000 made-up ones
+for it to be compared with. That is accepted: it is a millisecond of a 100 ms budget, and the whole
+vocabulary has to be read because a mistake can be in the first letter.
 
 Measured on a shared Linux x86-64 host under load (not Baseline A), release build, at the revision
 that built #345:
@@ -214,15 +265,18 @@ sample is the process's resident set after its queries: `VmRSS` from `/proc/self
 `ps -o rss=` elsewhere. It is the whole bench process, the async runtime and Criterion's
 bookkeeping included, so it overstates the core slightly and never understates it. The value goes
 through a custom Criterion measurement whose unit is bytes, and the row `rss/steady_10000` records
-`rss_steady_10k_tasks_p99_mib` in `bench/baseline.json`, taken from the nightly runners
-([#1250](https://github.com/justin13888/Sunrise/issues/1250)). Nothing compares it with the ceilings
-above yet; the regression comparisons in [Regression policy](#regression-policy) compare it with
-itself.
+`rss_steady_10k_tasks_p99_mib` in `bench/baseline.json`.
+
+**What is enforced.** 76 MiB, which is the CLI's 80 MB, the lowest ceiling above. The runners measured
+45 to 48 MiB on Linux and 54 to 63 MiB on macOS. This is the core with nothing drawn, so an app's or a
+web tab's ceiling is unmeasured.
 
 ## Background impact
 
 - iOS: average background CPU per day ≤30s.
 - Android: average background CPU per day ≤40s; respects Doze.
+
+Unmeasured. The fleet below is specification: no build reports these metrics to anyone.
 
 ### iOS background-CPU measurement
 
@@ -237,69 +291,114 @@ itself.
 - Idle steady-state: ≤2 KB/min keepalive.
 - Per-op delivery: envelope size + framing; typical 200 B – 1.5 KB.
 
+Unmeasured.
+
 ## Battery
 
-- A device that opens Sunrise 10 times/day and receives 100 ops/day should consume ≤1% of battery on a modern phone.
+- A device that opens Sunrise 10 times/day and receives 100 ops/day should consume ≤1% of battery on a modern phone. Unmeasured.
 
 ## Tooling
 
-- `cargo bench` for core operations (Criterion).
-- Lighthouse for web cold-start budget.
-- Custom harnesses for app-launch numbers (Instruments on macOS, hyperfine for the CLI).
+- `cargo bench` for core operations (Criterion), and the two release-build harnesses in
+  `crates/sunrise-e2e/tests` for sync and capture latency.
+- Not built: Lighthouse for the web cold start, and harnesses for app launch (Instruments on macOS,
+  hyperfine for the CLI).
 
 ## Regression policy
 
-- **As specified:** any benchmark exceeding budget by >5% is a P1 and blocks
-  merge via a required check, and a "Hard cap" violation on the user's path
-  blocks release.
-- **As built, the Criterion suite:** the `bench-regression` job in `ci.yml`
-  runs on `schedule`, and on a `workflow_dispatch` with the `nightly` input
-  set — never on a pull request, a push or a default dispatch —
-  on `ubuntu-latest` and on the pinned `macos-15` image, one leg per platform
-  key in `bench/baseline.json`. It carries `continue-on-error: true` and
-  compares with a **60%** tolerance rather than 5%. It reports; it blocks
-  nothing, and no automated check enforces the hard caps in the table above.
-- The job's own comment records why: measured on the shared runner, the same
-  binary against its own recorded baseline swings +270% (`ws_handshake`, since
-  renamed `sync_session`) and −39% (`submit_create_task`) from scheduling noise
-  and a short measurement window alone. A gate that red-lights on noise is
-  ignored within a week, and then it protects nothing. The 5% figure assumes
-  the dedicated hardware named under "Calibration cadence" below, which the
-  project does not have yet.
-- **What the comparison reads.** `crates/sunrise-bench/src/bin/baseline.rs`
-  keeps one row per directory Criterion writes, and a unit test holds that
-  table to every `bench_function` and `benchmark_group` name in
-  `crates/sunrise-bench/benches/*.rs`, in both directions. A row whose bench did
-  not run, or a directory no row names, is printed and fails `--check`; it is
-  never skipped in silence, which is how `sync_session` went uncompared after
-  it replaced `ws_handshake`.
-- **As built, the same-runner A/B:** the `Bench A/B (base vs head)` job in
-  `ci.yml` benches the base and the head one after the other on one runner and
-  compares the two with `baseline --compare`, so the runner's speed cancels.
-  It runs after a merge to master and on a dispatch, never on a pull request.
-  Its tolerance comes from a recorded A/A run; until one is recorded it reports
-  and judges nothing
-  ([`testing.md`](./testing.md#perf-bench-ci-integration),
-  [#1250](https://github.com/justin13888/Sunrise/issues/1250)).
-- **As built, the sync propagation budget:** the `Sync latency` job runs the
-  harness under [Sync propagation](#sync-propagation-commit-on-one-device--applied-on-another)
-  nightly and on a dispatch with `nightly` set, and it does gate: it fails when
-  the p99 at any RTT the budget covers reaches 500 ms. An absolute budget with the measured tail far
-  below it is not at the mercy of runner noise the way a 5% relative gate is.
-  It is still not a pull-request check — it takes minutes — so a regression
-  there turns the nightly run red rather than stopping a merge. **Before
-  merging a change to sync or the relay, run it yourself:** a default dispatch
-  leaves it out, so use
-  `cargo test --release -p sunrise-e2e --test sync_latency -- --ignored --nocapture`
-  (about 17 minutes once built), or
-  `gh workflow run ci.yml --ref <branch> -f nightly=true`, which also starts
-  every other nightly job.
-- Otherwise a budget regression is something a human notices in the nightly
-  report, not something that stops a merge or a release. Tracked in
-  [#33](https://github.com/justin13888/Sunrise/issues/33).
+Two nightly jobs of `ci.yml` enforce the budgets, and neither is `continue-on-error`: one of them over
+a limit turns the nightly run red. They run on `schedule` and on a `workflow_dispatch` with the
+`nightly` input set, never on a pull request or a push, because they take 20 to 40 minutes. So a
+regression is found the next morning and does not stop a merge.
+
+**`Bench limits`** (`bench-regression`) runs the Criterion suite on `ubuntu-latest` and on the pinned
+`macos-15` image, then `baseline --check`. That holds each metric to its platform's entry in the
+`limits` of `bench/baseline.json`. It fails when a metric is over its limit or has none,
+when a bench in `baseline.rs`'s table did not run, and when a directory the table does not name
+appeared. A unit test holds the table to every bench name in `crates/sunrise-bench/benches/*.rs`, and
+the limits to the table.
+
+The limits are for the shared runners, not for the hardware baselines above, and each platform has its
+own. They were chosen from every measurement CI took of the suite from 2026-11-06 to 2026-12-26: up to
+447 on Linux, most of them the two halves of the A/B runs there used to be, and up to 68 on macOS. The
+runs before that measured much slower code. The last column of each platform is how many times slower
+or larger than usual, and than the slowest run, a metric has to be before the limit catches it:
+
+| Metric | Linux, median and worst | Limit | Catches | macOS, median and worst | Limit | Catches |
+|---|---|---|---|---|---|---|
+| `cold_start_today_10k_tasks_p50_ms` | 396, 522 | 1000 | 2.5x, 1.9x | 408, 545 | 1000 | 2.5x, 1.8x |
+| `cold_start_today_10k_tasks_p99_ms` | 447, 677 | 2000 | 4.5x, 3.0x | 536, 695 | 2000 | 3.7x, 2.9x |
+| `compaction_fold_10k_tasks_p99_ms` | 917, 1868 | 5000 | 5.5x, 2.7x | 964, 1462 | 5000 | 5.2x, 3.4x |
+| `compaction_snapshot_10k_tasks_p99_ms` | 442, 766 | 2500 | 5.7x, 3.3x | 447, 845 | 2500 | 5.6x, 3.0x |
+| `fts_query_10k_p99_ms` | 1.96, 2.89 | 13 | 6.6x, 4.5x | 3.1, 5.17 | 23 | 7.4x, 4.4x |
+| `plan_preview_auto_place_p99_ms` | 4.38, 6.8 | 30 | 6.8x, 4.4x | 6.57, 24.3 | 33 | 5.0x, 1.4x |
+| `plan_preview_cross_day_p99_ms` | 4.16, 7.49 | 33 | 7.9x, 4.4x | 6, 22.6 | 33 | 5.5x, 1.5x |
+| `plan_preview_occurrence_p99_ms` | 2.68, 4.71 | 21 | 7.8x, 4.5x | 3.85, 8.51 | 33 | 8.6x, 3.9x |
+| `plan_preview_ripple_p99_ms` | 15.8, 31.9 | 100 | 6.3x, 3.1x | 23.5, 89.2 | 200 | 8.5x, 2.2x |
+| `query_today_10k_tasks_p99_ms` | 133, 274 | 1200 | 9.0x, 4.4x | 192, 616 | 2000 | 10.4x, 3.2x |
+| `query_upcoming_30d_10k_tasks_p99_ms` | 258, 529 | 2400 | 9.3x, 4.5x | 346, 891 | 3000 | 8.7x, 3.4x |
+| `rebuild_refold_10k_tasks_p99_ms` | 3948, 5540 | 15000 | 3.8x, 2.7x | 3861, 6311 | 15000 | 3.9x, 2.4x |
+| `rss_steady_10k_tasks_p99_mib` | 46.2, 48 | 76 | 1.6x, 1.6x | 58.3, 63.4 | 76 | 1.3x, 1.2x |
+| `submit_create_task_p50_us` | 1962, 2894 | 10000 | 5.1x, 3.5x | 1315, 1710 | 7500 | 5.7x, 4.4x |
+| `submit_create_task_p99_us` | 2698, 33596 | 50000 | 18.5x, 1.5x | 1794, 7357 | 33000 | 18.4x, 4.5x |
+| `sync_session_p99_ms` | 0.35, 1.11 | 5 | 14.3x, 4.5x | 1.27, 3.9 | 17.5 | 13.8x, 4.5x |
+| `vault_open_prime_hlc_indexed_100k_ops_p99_ms` | 0.31, 0.55 | 2.5 | 8.1x, 4.5x | 0.37, 1.68 | 7.5 | 20.3x, 4.5x |
+| `vault_open_prime_hlc_indexed_10k_ops_p99_ms` | 0.26, 0.4 | 1.8 | 6.9x, 4.5x | 0.3, 0.56 | 2.5 | 8.3x, 4.5x |
+| `vault_open_prime_hlc_scan_100k_ops_p99_ms` | 276, 354 | 1500 | 5.4x, 4.2x | 222, 484 | 1500 | 6.8x, 3.1x |
+| `vault_open_prime_hlc_scan_10k_ops_p99_ms` | 27.4, 37.2 | 150 | 5.5x, 4.0x | 21.7, 31.5 | 140 | 6.4x, 4.4x |
+
+The unit is the end of each name. The `fts_query` row counts only the measurements since
+[#1492](https://github.com/justin13888/Sunrise/issues/1492), 95 on Linux and 10 on macOS, because typo
+correction made that query two to three times slower. The limits themselves did not change.
+
+A limit is about 4.5 times the slowest value its runner has measured. A lower one stands where it was
+set before that rule and no run has reached half of it, or where the budget is lower, because no limit is above
+the budget it stands for, `ripple` excepted. These are the limits that sit closer to the slowest run:
+
+- **Held at the budget.** The median cold start at 1 s, `submit`'s p99 on Linux at 50 ms, three planner
+  gestures on macOS and `cross_day` on Linux at 33 ms, and memory at the CLI's 80 MB (76 MiB). Memory
+  does not swing with the runner's load, so a fifth of room is enough.
+- **`ripple`, above its 33 ms budget.** Its slowest run was 32 ms on Linux and 89 ms on macOS, so a
+  limit at the budget would sooner or later fail on noise. It is 100 ms on Linux and 200 ms on macOS.
+
+**What the limits catch.** A latency has to become 2.5 to 20 times its usual value before the job
+fails, which the table gives for each metric. The weakest are the p99s with a long tail: `submit` at
+18 times, `sync_session` at 14, and the indexed clock read over 100k ops at 20 on macOS. They cannot be
+tightened to match the others, because the runner alone has moved each of them 3 to 12 times from its
+median. `fts_query` fails at about 7 times on both. `submit`'s p50, held at 5 to 6 times, is what
+notices a slower commit first. The search mix's p95 fails at 100 ms, 5 to 6 times its usual 17 ms on
+Linux and 20 ms on macOS, and 3.6 times the slowest. The sync p99 fails at 500 ms, 7 times its usual
+71 ms at 20 ms RTT and 2.7 times the slowest. Memory fails at 1.3 to 1.6 times its usual size.
+
+Nothing here sees a smaller move: `query_today` got about 30% slower between early October and
+early December 2026 ([#1355](https://github.com/justin13888/Sunrise/issues/1355)), and that is accepted
+as it stands.
+
+To change a limit, change `bench/baseline.json` in a commit that names the runs and says why. Raising
+one above the budget it stands for means the budget is no longer enforced, and the table at the top
+of this page has to say so.
+
+**The recorded values** under `platforms` in the same file are one run's, and only a point to read
+from: the check prints how far each metric is from them and judges nothing by it. It once failed on a
+move of more than 60%. Of the 22 macOS runs 15 did, and one commit passed one night and failed the
+nights either side.
+
+**`Sync latency`** runs the harness under
+[Sync propagation](#sync-propagation-commit-on-one-device--applied-on-another), then the capture
+measurement under [Search](#search). The first fails when the p99 at an RTT the budget covers reaches
+500 ms. The slowest p99 of the 65 runs that passed in the same period was 189 ms. The second fails
+above 50 ms at p95. It has five runs so far, the slowest with a p95 of 16 ms.
+
+**Before merging a change to sync, the relay or anything a bench times, run it yourself.** Either
+`cargo test --release -p sunrise-e2e --test sync_latency -- --ignored --nocapture` (about 17 minutes
+once built), or `gh workflow run ci.yml --ref <branch> -f nightly=true`, which also starts every
+other nightly job.
 
 ## Calibration cadence
 
-- Benchmarks are calibrated on bare-metal CI runners owned by the project (rented dedicated hosts, not shared cloud VMs). Shared-VM runners introduce too much variance to defend a 5 % gate.
-- Recalibration runs **monthly**, and additionally whenever the CI runner image changes.
+Not in place. It needs hardware the project does not have, and until then no figure above is shown to
+hold on its baseline.
+
+- Benchmarks are to be calibrated on bare-metal CI runners owned by the project (rented dedicated hosts, not shared cloud VMs). Shared-VM runners introduce too much variance to judge a small move.
+- Recalibration is to run **monthly**, and additionally whenever the CI runner image changes.
 - If a calibration result diverges by more than 5 % from the previous calibration, page the on-call and hold baseline updates until the divergence is investigated.

@@ -17,6 +17,8 @@
 // of the workspace relaxes this pedantic lint the same way.
 #![allow(clippy::doc_markdown)]
 
+pub mod budget;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
