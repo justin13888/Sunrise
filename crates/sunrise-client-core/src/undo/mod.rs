@@ -64,9 +64,8 @@ mod tests;
 
 use inverse::invert_one;
 use serde::{Deserialize, Serialize};
-use sunrise_core::queries::{ContextRow, StreamRow};
 use sunrise_core::{Command, Facet, Mark};
-use sunrise_domain::{Place, Routine, SavedView, Shift, Task};
+use sunrise_domain::{Context, Place, Routine, SavedView, Shift, Stream, Task};
 use sunrise_id::EntityRef;
 
 /// What [`invert`] needs to read out of whatever the client is holding.
@@ -83,10 +82,11 @@ use sunrise_id::EntityRef;
 pub trait EntityLookup {
     /// The task `id`, if this client is holding it.
     fn task(&self, id: EntityRef) -> Option<&Task>;
-    /// The stream row `id`, if this client is holding it.
-    fn stream(&self, id: EntityRef) -> Option<&StreamRow>;
-    /// The context row `id`, if this client is holding it.
-    fn context(&self, id: EntityRef) -> Option<&ContextRow>;
+    /// The stream `id`, if this client is holding it. The entity and not a
+    /// sidebar row, which leaves out most of what an edit can write.
+    fn stream(&self, id: EntityRef) -> Option<&Stream>;
+    /// The context `id`, if this client is holding it.
+    fn context(&self, id: EntityRef) -> Option<&Context>;
     /// The routine `id`, if this client is holding it.
     fn routine(&self, id: EntityRef) -> Option<&Routine>;
     /// The saved view `id`, if this client is holding it. A client that

@@ -38,12 +38,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use sunrise_core::queries::{ContextRow, StreamRow};
 use sunrise_core::{
     BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Facet, Query,
     QueryResult, Submitted,
 };
-use sunrise_domain::{Routine, Task, TaskPatch};
+use sunrise_domain::{Context, Routine, Stream, Task, TaskPatch};
 use sunrise_id::EntityRef;
 
 mod occurrence;
@@ -182,8 +181,8 @@ pub struct VaultRows {
     saved_views: BTreeMap<EntityRef, sunrise_domain::SavedView>,
     places: BTreeMap<EntityRef, sunrise_domain::Place>,
     shifts: BTreeMap<EntityRef, sunrise_domain::Shift>,
-    streams: Vec<StreamRow>,
-    contexts: Vec<ContextRow>,
+    streams: BTreeMap<EntityRef, Stream>,
+    contexts: BTreeMap<EntityRef, Context>,
     routines: BTreeMap<EntityRef, Routine>,
 }
 
@@ -191,11 +190,11 @@ impl EntityLookup for VaultRows {
     fn task(&self, id: EntityRef) -> Option<&Task> {
         self.tasks.get(&id)
     }
-    fn stream(&self, id: EntityRef) -> Option<&StreamRow> {
-        self.streams.iter().find(|s| s.id == id)
+    fn stream(&self, id: EntityRef) -> Option<&Stream> {
+        self.streams.get(&id)
     }
-    fn context(&self, id: EntityRef) -> Option<&ContextRow> {
-        self.contexts.iter().find(|c| c.id == id)
+    fn context(&self, id: EntityRef) -> Option<&Context> {
+        self.contexts.get(&id)
     }
     fn routine(&self, id: EntityRef) -> Option<&Routine> {
         self.routines.get(&id)
@@ -218,8 +217,8 @@ struct Wanted {
     saved_views: Vec<EntityRef>,
     places: Vec<EntityRef>,
     shifts: Vec<EntityRef>,
-    streams: bool,
-    contexts: bool,
+    streams: Vec<EntityRef>,
+    contexts: Vec<EntityRef>,
     routines: Vec<EntityRef>,
 }
 
@@ -246,8 +245,8 @@ fn wanted(cmds: &[Command]) -> Wanted {
             Command::UpdateShift { id, .. } | Command::EndShift { id, .. } => {
                 wanted.shifts.push(*id);
             }
-            Command::UpdateStream { .. } => wanted.streams = true,
-            Command::UpdateContext { .. } => wanted.contexts = true,
+            Command::UpdateStream { id, .. } => wanted.streams.push(*id),
+            Command::UpdateContext { id, .. } => wanted.contexts.push(*id),
             Command::UpdateRoutine { id, .. }
             | Command::SkipRoutineOccurrence { id, .. }
             | Command::UnskipRoutineOccurrence { id, .. } => wanted.routines.push(*id),
@@ -301,14 +300,14 @@ pub async fn snapshot_for(core: &Core, cmds: &[Command]) -> Result<VaultRows, Co
             rows.routines.insert(id, r.routine);
         }
     }
-    if wanted.streams {
-        if let QueryResult::Streams(s) = core.query(Query::StreamList).await? {
-            rows.streams = s;
+    for id in wanted.streams {
+        if let QueryResult::Stream(s) = core.query(Query::EntityById(id)).await? {
+            rows.streams.insert(id, *s);
         }
     }
-    if wanted.contexts {
-        if let QueryResult::Contexts(c) = core.query(Query::Contexts).await? {
-            rows.contexts = c;
+    for id in wanted.contexts {
+        if let QueryResult::Context(c) = core.query(Query::EntityById(id)).await? {
+            rows.contexts.insert(id, *c);
         }
     }
     Ok(rows)

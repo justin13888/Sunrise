@@ -4,11 +4,10 @@
 use super::creates::deletes;
 use super::patch_fields::{apply, day, touched, ENDING};
 use super::routines::routine;
+use super::streams_contexts::{context, stream};
 use super::*;
 use crate::undo::inverse::delete_of;
-use sunrise_domain::{
-    ContextPatch, Energy, RoutinePatch, SavedViewPatch, StreamColor, StreamPatch,
-};
+use sunrise_domain::{ContextPatch, Energy, RoutinePatch, SavedViewPatch, StreamPatch};
 
 /// A saved view's create is undone by deleting it, a delete by a restore,
 /// and an edit by writing back the fields it touched, read off the view.
@@ -20,10 +19,10 @@ fn saved_view_commands_invert() {
         fn task(&self, _: EntityRef) -> Option<&Task> {
             None
         }
-        fn stream(&self, _: EntityRef) -> Option<&StreamRow> {
+        fn stream(&self, _: EntityRef) -> Option<&Stream> {
             None
         }
-        fn context(&self, _: EntityRef) -> Option<&ContextRow> {
+        fn context(&self, _: EntityRef) -> Option<&Context> {
             None
         }
         fn routine(&self, _: EntityRef) -> Option<&Routine> {
@@ -92,10 +91,10 @@ fn place_commands_invert() {
         fn task(&self, _: EntityRef) -> Option<&Task> {
             None
         }
-        fn stream(&self, _: EntityRef) -> Option<&StreamRow> {
+        fn stream(&self, _: EntityRef) -> Option<&Stream> {
             None
         }
-        fn context(&self, _: EntityRef) -> Option<&ContextRow> {
+        fn context(&self, _: EntityRef) -> Option<&Context> {
             None
         }
         fn routine(&self, _: EntityRef) -> Option<&Routine> {
@@ -183,10 +182,10 @@ fn shift_commands_invert() {
         fn task(&self, _: EntityRef) -> Option<&Task> {
             None
         }
-        fn stream(&self, _: EntityRef) -> Option<&StreamRow> {
+        fn stream(&self, _: EntityRef) -> Option<&Stream> {
             None
         }
-        fn context(&self, _: EntityRef) -> Option<&ContextRow> {
+        fn context(&self, _: EntityRef) -> Option<&Context> {
             None
         }
         fn routine(&self, _: EntityRef) -> Option<&Routine> {
@@ -685,22 +684,8 @@ fn a_batch_unwinds_in_the_order_it_was_wound() {
 #[test]
 fn stream_context_and_routine_edits_invert_from_their_rows() {
     let rows = Rows {
-        streams: vec![StreamRow {
-            id: sid(1),
-            name: "Travel".into(),
-            color: StreamColor::Slate,
-            open_task_count: 0,
-            archived: false,
-            paused: false,
-            sort_order: "N".into(),
-        }],
-        contexts: vec![ContextRow {
-            id: cid(1),
-            name: "home".into(),
-            description: None,
-            archived: false,
-            task_count: 0,
-        }],
+        streams: vec![stream(1)],
+        contexts: vec![context(1)],
         routines: vec![routine(1)],
         ..Rows::default()
     };
