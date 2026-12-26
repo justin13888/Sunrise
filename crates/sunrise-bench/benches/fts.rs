@@ -14,7 +14,8 @@
 //! title scan answers, a stream filter with a word, a negation and a state
 //! filter, a typed prefix and a mistyped word), the bytes the indexes occupy,
 //! and the process's peak resident set (Linux; `VmHWM`). A size whose p95 is
-//! over the budget fails the bench, once every size has been measured.
+//! over the budget fails the bench, once every size has been measured, and so
+//! does a run that measured none ([`search_budget_failures`]).
 //!
 //! The mistyped word is compared with every word in the vocabulary, and the
 //! seeded text is written from a short list of words. So the vocabulary is
@@ -31,6 +32,7 @@
 use std::time::Duration;
 
 use criterion::{criterion_group, criterion_main, Criterion};
+use sunrise_bench::budget::{p95, search_budget_failures, search_budget_ms};
 use sunrise_bench::{open_vault, seed_search_vault, BenchVault, FIXED_NOW_MS, RARE_WORD};
 use sunrise_core::Query;
 
@@ -144,20 +146,13 @@ fn peak_rss_kib() -> Option<u64> {
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
 }
 
-/// The p95 of a sample, in milliseconds.
-fn p95(samples: &mut [f64]) -> f64 {
-    samples.sort_by(f64::total_cmp);
-    let rank = (samples.len() * 95).div_ceil(100).saturating_sub(1);
-    samples[rank]
-}
-
 /// The p95 of `rounds` passes over `queries`, in milliseconds, and the
-/// slowest query by its own p95.
+/// slowest query by its own p95. `None` when nothing was timed.
 fn p95_ms<'q>(
     vault: &BenchVault,
     queries: &[(&'q str, bool)],
     rounds: usize,
-) -> (f64, &'q str, f64) {
+) -> Option<(f64, &'q str, f64)> {
     let mut all = Vec::with_capacity(queries.len() * rounds);
     let mut each = vec![Vec::with_capacity(rounds); queries.len()];
     for _ in 0..rounds {
@@ -173,12 +168,11 @@ fn p95_ms<'q>(
         }
     }
     let (slowest, worst) = each
-        .iter_mut()
-        .map(|s| p95(s))
+        .iter()
         .enumerate()
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap_or((0, 0.0));
-    (p95(&mut all), queries[slowest].0, worst)
+        .filter_map(|(i, s)| Some((i, p95(s)?)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    Some((p95(&all)?, queries[slowest].0, worst))
 }
 
 fn bench_fts(c: &mut Criterion) {
@@ -186,7 +180,7 @@ fn bench_fts(c: &mut Criterion) {
     group
         .sample_size(50)
         .measurement_time(Duration::from_secs(5));
-    let mut over_budget = Vec::new();
+    let mut measured = Vec::new();
     for n in sizes() {
         let mut vault = open_vault(3);
         vault
@@ -212,33 +206,36 @@ fn bench_fts(c: &mut Criterion) {
             ("invocie", false),
         ];
         widen_vocabulary(&vault, n / 2);
-        let (p95, slowest, slowest_p95) = p95_ms(&vault, &queries, 20);
-        let budget = if n <= 10_000 { 100.0 } else { 250.0 };
-        let (bytes, measured) = index_bytes(&vault);
+        let mix = p95_ms(&vault, &queries, 20);
+        measured.push((n, mix.map(|(p95, _, _)| p95)));
+        let timing = mix.map_or_else(
+            || "nothing timed".to_owned(),
+            |(p95, slowest, slowest_p95)| {
+                format!("p95 {p95:.2} ms, slowest `{slowest}` at p95 {slowest_p95:.2} ms")
+            },
+        );
+        let (bytes, counted) = index_bytes(&vault);
         let rss = peak_rss_kib().map_or_else(
             || "unavailable on this OS".to_owned(),
             |k| format!("{:.1} MiB", mib(k * 1024)),
         );
         eprintln!(
-            "fts/{n} tasks: p95 {p95:.2} ms over {} queries (budget {budget} ms), \
-             slowest `{slowest}` at p95 {slowest_p95:.2} ms; \
-             index {:.1} MiB ({measured}); peak RSS {rss}",
+            "fts/{n} tasks: {timing}, over {} queries (budget {} ms); \
+             index {:.1} MiB ({counted}); peak RSS {rss}",
             queries.len() * 20,
+            search_budget_ms(n),
             mib(bytes),
         );
-        if benching() && p95 > budget {
-            over_budget.push(format!("{n} tasks: p95 {p95:.2} ms of {budget} ms"));
-        }
 
         group.bench_function(format!("query_{n}"), |b| {
             b.iter(|| search(&vault, RARE_WORD, false));
         });
     }
     group.finish();
-    assert!(
-        over_budget.is_empty(),
-        "over the search budget: {over_budget:?}"
-    );
+    if benching() {
+        let failures = search_budget_failures(&measured);
+        assert!(failures.is_empty(), "the search budget: {failures:?}");
+    }
 }
 
 criterion_group!(benches, bench_fts);
