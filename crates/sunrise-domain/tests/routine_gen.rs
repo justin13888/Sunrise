@@ -22,7 +22,7 @@ fn rule(body: &str) -> RRule {
 }
 
 fn keys(occ: &[Occurrence]) -> Vec<String> {
-    occ.iter().map(|o| o.key.clone()).collect()
+    occ.iter().map(|o| o.key.to_string()).collect()
 }
 
 /// Convert an occurrence instant back to a local civil time in `tz`.
@@ -221,9 +221,9 @@ fn golden_g_invalid_monthday_skipped() {
 #[test]
 fn task_id_derivation_is_deterministic_and_key_sensitive() {
     let rid = EntityRef::new(EntityKind::Routine, [7u8; 16]);
-    let a = occurrence_task_id(&rid, "2025-01-31T08:00");
-    let b = occurrence_task_id(&rid, "2025-01-31T08:00");
-    let c = occurrence_task_id(&rid, "2025-02-28T08:00");
+    let a = occurrence_task_id(&rid, &"2025-01-31T08:00".into());
+    let b = occurrence_task_id(&rid, &"2025-01-31T08:00".into());
+    let c = occurrence_task_id(&rid, &"2025-02-28T08:00".into());
     assert_eq!(a, b, "same inputs -> same id");
     assert_ne!(a, c, "different key -> different id");
     assert_eq!(a.kind(), EntityKind::Task);
@@ -297,81 +297,82 @@ mod prop {
     }
 
     proptest! {
-        // `Direct`, not the `SourceParallel` default: nothing above a `tests/` file
-        // holds a `lib.rs` or `main.rs`, so the default warns and drops the
-        // counterexample beside this source instead. See
-        // docs/10-cross-cutting/testing.md section 2.
-        #![proptest_config(ProptestConfig {
-            cases: sunrise_test_seed::proptest_cases(400),
-            rng_seed: sunrise_test_seed::proptest_rng_seed(),
-            failure_persistence: Some(Box::new(
-                proptest::test_runner::FileFailurePersistence::Direct(
-                    "proptest-regressions/tests/routine_gen.txt",
-                ),
-            )),
-            ..ProptestConfig::default()
-        })]
+            // `Direct`, not the `SourceParallel` default: nothing above a `tests/` file
+            // holds a `lib.rs` or `main.rs`, so the default warns and drops the
+            // counterexample beside this source instead. See
+            // docs/10-cross-cutting/testing.md section 2.
+            #![proptest_config(ProptestConfig {
+                cases: sunrise_test_seed::proptest_cases(400),
+                rng_seed: sunrise_test_seed::proptest_rng_seed(),
+                failure_persistence: Some(Box::new(
+                    proptest::test_runner::FileFailurePersistence::Direct(
+                        "proptest-regressions/tests/routine_gen.txt",
+                    ),
+                )),
+                ..ProptestConfig::default()
+            })]
 
-        #[test]
-        fn expansion_invariants(
-            tz_idx in 0usize..TZS.len(),
-            freq in freq_strat(),
-            interval in 1u32..=3,
-            by_day in proptest::collection::vec(weekday_strat(), 0..3),
-            by_set_pos in proptest::collection::vec(-2i32..=2, 0..2),
-            count in proptest::option::of(1u32..=6),
-            // Anchor within a bounded epoch-day range so we never approach the
-            // iteration cap.
-            anchor_day in 16_000i64..17_500,
-            tod_min in 0i64..1440,
-            win_start_off in -30i64..365,
-            win_len in 1i64..120,
-        ) {
-            let tz = TimeZone::get(TZS[tz_idx]).unwrap();
-            let anchor = Timestamp::from_millisecond(
-                (anchor_day * 86_400 + tod_min * 60) * 1000,
-            ).unwrap();
-            let rrule = RRule {
-                freq,
-                interval,
-                by_day,
-                by_month_day: Vec::new(),
-                by_month: Vec::new(),
-                by_set_pos,
-                count,
-                until: None,
-                wkst: None,
-                unknown: sunrise_domain::Unknowns::new(),
-            };
-            let ws = Timestamp::from_millisecond(
-                ((anchor_day + win_start_off) * 86_400) * 1000,
-            ).unwrap();
-            let we = Timestamp::from_millisecond(
-                ((anchor_day + win_start_off + win_len) * 86_400) * 1000,
-            ).unwrap();
-            let window = (ws, we);
+            #[test]
+            fn expansion_invariants(
+                tz_idx in 0usize..TZS.len(),
+                freq in freq_strat(),
+                interval in 1u32..=3,
+                by_day in proptest::collection::vec(weekday_strat(), 0..3),
+                by_set_pos in proptest::collection::vec(-2i32..=2, 0..2),
+                count in proptest::option::of(1u32..=6),
+                // Anchor within a bounded epoch-day range so we never approach the
+                // iteration cap.
+                anchor_day in 16_000i64..17_500,
+                tod_min in 0i64..1440,
+                win_start_off in -30i64..365,
+                win_len in 1i64..120,
+            ) {
+                let tz = TimeZone::get(TZS[tz_idx]).unwrap();
+                let anchor = Timestamp::from_millisecond(
+                    (anchor_day * 86_400 + tod_min * 60) * 1000,
+                ).unwrap();
+                let rrule = RRule {
+                    freq,
+                    interval,
+                    by_day,
+                    by_month_day: Vec::new(),
+                    by_month: Vec::new(),
+                    by_set_pos,
+                    count,
+                    until: None,
+                    wkst: None,
+    unit: None,
+                    unknown: sunrise_domain::Unknowns::new(),
+                };
+                let ws = Timestamp::from_millisecond(
+                    ((anchor_day + win_start_off) * 86_400) * 1000,
+                ).unwrap();
+                let we = Timestamp::from_millisecond(
+                    ((anchor_day + win_start_off + win_len) * 86_400) * 1000,
+                ).unwrap();
+                let window = (ws, we);
 
-            let Ok(occ) = expand(&rrule, local(&tz, anchor), &tz, window) else {
-                return Ok(());
-            };
+                let Ok(occ) = expand(&rrule, local(&tz, anchor), &tz, window) else {
+                    return Ok(());
+                };
 
-            // Determinism: same inputs, same outputs.
-            let occ2 = expand(&rrule, local(&tz, anchor), &tz, window).unwrap();
-            prop_assert_eq!(&occ, &occ2);
+                // Determinism: same inputs, same outputs.
+                let occ2 = expand(&rrule, local(&tz, anchor), &tz, window).unwrap();
+                prop_assert_eq!(&occ, &occ2);
 
-            // All within window, strictly increasing instants, unique keys.
-            let mut seen = std::collections::BTreeSet::new();
-            for w in occ.windows(2) {
-                prop_assert!(w[0].at < w[1].at, "strictly increasing instants");
-            }
-            for o in &occ {
-                prop_assert!(o.at >= ws && o.at < we, "within window");
-                prop_assert!(seen.insert(o.key.clone()), "unique keys");
-            }
-            // COUNT bounds the in-window slice too.
-            if let Some(c) = count {
-                prop_assert!(occ.len() <= c as usize, "COUNT respected");
+                // All within window, strictly increasing instants, unique keys.
+                let mut seen = std::collections::BTreeSet::new();
+                for w in occ.windows(2) {
+                    prop_assert!(w[0].at < w[1].at, "strictly increasing instants");
+                }
+                for o in &occ {
+                    prop_assert!(o.at >= ws && o.at < we, "within window");
+                    prop_assert!(seen.insert(o.key.clone()), "unique keys");
+                }
+                // COUNT bounds the in-window slice too.
+                if let Some(c) = count {
+                    prop_assert!(occ.len() <= c as usize, "COUNT respected");
+                }
             }
         }
-    }
 }

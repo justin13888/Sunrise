@@ -766,7 +766,7 @@ pub struct Keychain {
     /// the deferral path has coverage here too.
     #[cfg(test)]
     test_derived_keys: bool,
-    /// Act on a `key_envelope` as a build before `DOC_SCHEMA_V` 37 does, which
+    /// Act on a `key_envelope` as a build before `DOC_SCHEMA_V` 38 does, which
     /// reads no `held_by`.
     #[cfg(test)]
     pub(crate) ignores_held_by: std::sync::atomic::AtomicBool,

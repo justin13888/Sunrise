@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use sunrise_domain::rrule::RRule;
 use sunrise_domain::{
     AttachmentDraft, BlockDraft, BlockException, BlockPatch, ContextDraft, ContextPatch,
-    Disposition, EditScope, Energy, InterruptionReason, NoteBody, PlaceDraft, PlacePatch,
-    PrefTarget, PrefValue, ReviewSnapshotDraft, RoutineDraft, RoutinePatch, SavedViewDraft,
-    SavedViewPatch, ScheduleConstraint, SessionLength, ShiftDraft, ShiftPatch, StreamDraft,
-    StreamPatch, SunriseTime, TaskDraft, TaskPatch, TaskState,
+    Disposition, EditScope, Energy, InterruptionReason, NoteBody, OccurrenceKey, PlaceDraft,
+    PlacePatch, PrefTarget, PrefValue, ReviewSnapshotDraft, RoutineDraft, RoutinePatch,
+    RoutineScope, SavedViewDraft, SavedViewPatch, ScheduleConstraint, SessionLength, ShiftDraft,
+    ShiftPatch, StreamDraft, StreamPatch, SunriseTime, TaskDraft, TaskPatch, TaskState,
 };
 use sunrise_id::EntityRef;
 
@@ -204,16 +204,11 @@ pub enum Command {
     /// Mutate a Routine, as far as `scope` reaches
     /// (`docs/02-domain/routines-and-recurrence.md` §Edit scope).
     ///
-    /// - [`EditScope::All`] edits the routine. An rrule or anchor change
-    ///   tombstones the untouched future occurrences the new rule no longer
+    /// - [`RoutineScope::All`] edits the routine. An rrule or anchor change
+    ///   takes back the untouched future occurrences the new rule no longer
     ///   has, and a template or constraint change propagates to every
     ///   untouched open occurrence.
-    /// - [`EditScope::ThisAndFuture`] splits the series at the key: the
-    ///   routine ends before it and a new routine, `split_from` the series
-    ///   root, continues it with the edit applied, in one group with the
-    ///   untouched occurrences it adopts or tombstones. The result names the
-    ///   new routine.
-    /// - [`EditScope::This`] writes the edit onto that occurrence's task
+    /// - [`RoutineScope::This`] writes the edit onto that occurrence's task
     ///   only, generating it first if it is not yet. Only the template, the
     ///   anchor's time and the constraint list may be set; the result names
     ///   the task.
@@ -222,20 +217,29 @@ pub enum Command {
         id: EntityRef,
         /// How far the edit reaches. `All` when absent.
         #[serde(default)]
-        scope: EditScope,
+        scope: RoutineScope,
         /// Patch.
         patch: RoutinePatch,
     },
-    /// Soft-delete a Routine (tombstone). Stops generation; existing tasks
-    /// remain.
+    /// Soft-delete a Routine (tombstone). Stops generation and takes back its
+    /// untouched future occurrences; the others remain.
     DeleteRoutine(EntityRef),
-    /// Skip a single occurrence of a Routine by its occurrence key
-    /// (`YYYY-MM-DDTHH:MM` in the routine's tz).
+    /// Skip a single occurrence of a Routine. Refused for a key that names
+    /// none of its occurrences.
     SkipRoutineOccurrence {
         /// Target routine.
         id: EntityRef,
-        /// Occurrence key to skip.
-        occurrence_key: String,
+        /// The occurrence, by a key the core supplied (`Query::Routines`).
+        occurrence_key: OccurrenceKey,
+    },
+    /// Undo [`Command::SkipRoutineOccurrence`]: the routine has the
+    /// occurrence again, and its task is generated when it is due or ahead.
+    /// Refused when the user did not skip it.
+    UnskipRoutineOccurrence {
+        /// Target routine.
+        id: EntityRef,
+        /// The occurrence, by the key it was skipped under.
+        occurrence_key: OccurrenceKey,
     },
     /// Create a time Block (`docs/02-domain/time-blocks.md`).
     ///

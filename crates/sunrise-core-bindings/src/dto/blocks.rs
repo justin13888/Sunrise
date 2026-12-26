@@ -348,7 +348,7 @@ pub struct BlockEdit {
     /// How far the edit reaches on a recurring block; the whole block when
     /// absent. One occurrence takes only the times and a title.
     #[uniffi(default = None)]
-    pub scope: Option<super::EditScopeIn>,
+    pub scope: Option<EditScopeIn>,
 }
 
 impl From<BlockEdit> for sunrise_domain::BlockPatch {
@@ -360,6 +360,34 @@ impl From<BlockEdit> for sunrise_domain::BlockPatch {
             title_track_task: e.title_track_task,
             // The legacy Inbox id moves the block to no stream.
             stream_id: e.stream_id.map(|s| sunrise_domain::home_stream(Some(s))),
+        }
+    }
+}
+
+/// How far a block edit reaches; see [`sunrise_domain::EditScope`]. Each
+/// occurrence is named by its key, `YYYY-MM-DDTHH:MM`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum EditScopeIn {
+    /// That occurrence's task only.
+    This {
+        /// The occurrence.
+        key: String,
+    },
+    /// The occurrence and every one after it: the series is split there.
+    ThisAndFuture {
+        /// The first occurrence the edit applies to.
+        key: String,
+    },
+    /// The whole series.
+    All,
+}
+
+impl From<EditScopeIn> for sunrise_domain::EditScope {
+    fn from(s: EditScopeIn) -> Self {
+        match s {
+            EditScopeIn::This { key } => Self::This { key },
+            EditScopeIn::ThisAndFuture { key } => Self::ThisAndFuture { key },
+            EditScopeIn::All => Self::All,
         }
     }
 }

@@ -356,7 +356,10 @@ pub const ENVELOPE_INNER: &[u8] = b"inner-op-canonical-cbor";
 /// The 35 → 36 re-freeze (#1416, the saved view of Unplanned) moved the same
 /// three regions and nothing else.
 ///
-/// The 36 → 37 re-freeze (#1550, `held_by` on a key envelope) moved the same
+/// The 36 → 37 re-freeze (#1465, routine deadlines and after-completion rules)
+/// moved the same three regions and nothing else.
+///
+/// The 37 → 38 re-freeze (#1550, `held_by` on a key envelope) moved the same
 /// three regions and nothing else.
 ///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 7,
@@ -376,10 +379,10 @@ pub mod signed_only_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040705821b0000018bcfe56800000600",
         "070108000958180000000000000000000000000000000000000000000000",
-        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b584083",
-        "61311881ee583d50165a6a14720e3c018dd235b2e2ef37823a61dc70d960",
-        "18c321a7a76207ec5c825945d4db9b60dcac873fcc320b987fe9bef7cc86",
-        "c3380b0c18250d48cafd8b4be14b791d",
+        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b58408e",
+        "fc054bdc80103d62b05d1356ad400faaf2bb2298a7bbcbd550ef18f473a9",
+        "59229810b1eb5c12c8aa638894b6acf7e776811de19ae6767610f722a830",
+        "efc2030c18260d482e18736886ae6e49",
     ));
 }
 
@@ -496,7 +499,10 @@ pub mod signed_only_envelope {
 /// The 35 → 36 re-freeze (#1416, the saved view of Unplanned) moved the same
 /// four regions; the ciphertext at `[94..117]` is again untouched.
 ///
-/// The 36 → 37 re-freeze (#1550, `held_by` on a key envelope) moved the same
+/// The 36 → 37 re-freeze (#1465, routine deadlines and after-completion rules)
+/// moved the same four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 37 → 38 re-freeze (#1550, `held_by` on a key envelope) moved the same
 /// four regions; the ciphertext at `[94..117]` is again untouched.
 ///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 9,
@@ -518,11 +524,11 @@ pub mod sealed_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040905821b0000018bcfe56801000601",
         "070108030958185555555555555555555555555555555555555555555555",
-        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb89edc6a",
-        "4c4ae06b0359458adcf1e1c4ad0b584099cdfb38aa019b19aabf9acc72bc",
-        "a643e9adc77a356b9c59270f51d9d6455c6e5a9e4b86c959837e176ae97b",
-        "45548b1d22f1c3da67174b6eab5e794e629d3c020c18250d48cafd8b4be1",
-        "4b791d",
+        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb8538831",
+        "bd963abd63d167885a03deccbb0b58406d6501c62225e88ded21e249d215",
+        "c15780a57d435d1a31dbd2b20acc6380d40d8d9861ae743362a5a2096791",
+        "e8d11c057fffc80184a07f2dc91c230bd92ffc090c18260d482e18736886",
+        "ae6e49",
     ));
 }
 

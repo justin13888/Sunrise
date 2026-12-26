@@ -416,19 +416,19 @@ the rotation is what bounds the keys it was *given*.
   and why no recipient writes under a bounded device's key, is below. Two
   senders escape that.
   - *One that has not heard of the revocation* sends the bounded device's key
-    like any other, at the live epoch too. Since `DOC_SCHEMA_V = 37` the
+    like any other, at the live epoch too. Since `DOC_SCHEMA_V = 38` the
     envelope's `held_by` names the devices known to hold the key, and the
     recipient records each beside the sender, so the key stops being writable
     there once the recipient hears. It names every recorded holder that has a
     certificate, not only the bounded ones, for exactly this case. A recipient
-    before 37 ignores `held_by`, and one that has not applied the holder's
+    before 38 ignores `held_by`, and one that has not applied the holder's
     certificate yet does not record it. Such a recipient writes under the key
     until the Stream has a newer epoch, which the rotation that comes with the
     revocation mints. A key planted beside an honest one gains the bounded
     device nothing in that time: it was a member at that epoch and holds the
     honest key too. One planted above that rotation stays in use until the next,
     as it did before #1550.
-  - *One on a build before 37* sends one key an epoch, the one it has held
+  - *One on a build before 38* sends one key an epoch, the one it has held
     longest, and names no holder. Where that is the bounded device's key at the
     live epoch or above it, any recipient writes under it until the next
     rotation.
@@ -449,7 +449,7 @@ the rotation is what bounds the keys it was *given*.
   rotation.
 
 **What a backfill sends.** A sender cannot tell which build will read what it
-seals, and one before 37 credits every key to its sender. So the choice is the
+seals, and one before 38 credits every key to its sender. So the choice is the
 same for every recipient, and rests on what no build writes under.
 
 - *Every key the sender would write under is sent*, all of those at one epoch.

@@ -7,7 +7,7 @@
 //! §Decision 4). So a key travels one of two ways:
 //!
 //! * **Only where it cannot be written under.** A build before `DOC_SCHEMA_V`
-//!   37 knows no provenance, and a sender cannot tell which build will read what
+//!   38 knows no provenance, and a sender cannot tell which build will read what
 //!   it seals. So no device is sent a read-bounded device's key at the epoch it
 //!   would write under ([`Keychain::keys_to_pass_on_tx`],
 //!   [`Keychain::pairing_stream_keys_tx`]), and the key bundle leaves out every

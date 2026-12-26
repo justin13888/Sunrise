@@ -6,7 +6,7 @@ use super::*;
 use crate::feature::{ROUTINE_SHIFT_POLICY_FEATURE, SHIFT_FEATURE};
 use std::collections::BTreeSet;
 use sunrise_domain::{
-    occurrence_task_id, AwaySummary, EditScope, RoutinePatch, Shift, ShiftDraft, ShiftPatch,
+    occurrence_task_id, AwaySummary, RoutinePatch, RoutineScope, Shift, ShiftDraft, ShiftPatch,
     ShiftPolicy,
 };
 
@@ -77,7 +77,7 @@ fn set_policy(e: &Engine, db: &mut Db, rid: EntityRef, policy: ShiftPolicy) {
         db,
         Command::UpdateRoutine {
             id: rid,
-            scope: EditScope::All,
+            scope: RoutineScope::All,
             patch: RoutinePatch {
                 shift_policy: Some(policy),
                 ..RoutinePatch::default()
@@ -264,7 +264,7 @@ fn a_shift_and_a_policy_wait_for_every_device_to_support_them() {
             &mut db,
             Command::UpdateRoutine {
                 id: rid,
-                scope: EditScope::All,
+                scope: RoutineScope::All,
                 patch: RoutinePatch {
                     shift_policy: Some(ShiftPolicy::Skip),
                     ..RoutinePatch::default()
@@ -303,7 +303,7 @@ fn a_routines_policy_is_set_and_read_back() {
             &mut db,
             Command::UpdateRoutine {
                 id: rid,
-                scope: EditScope::All,
+                scope: RoutineScope::All,
                 patch: RoutinePatch {
                     shift_policy: Some(ShiftPolicy::from_raw("follow_place")),
                     ..RoutinePatch::default()
@@ -557,7 +557,7 @@ fn a_skip_shift_keeps_the_streak() {
     let day0 = generated(&e, &db, rid, 0).unwrap().id;
     set_clock(&clock, (NOW + 2 * 3_600_000).cast_unsigned());
     e.apply(&mut db, Command::CompleteTask(day0)).unwrap();
-    assert_eq!(routine_of(&e, &db, rid).streak_counter, 1);
+    assert_eq!(routine_of(&e, &db, rid).streak.streak_counter, 1);
     // Away for days 1..=5, none of them done.
     start(
         &e,
@@ -566,6 +566,12 @@ fn a_skip_shift_keeps_the_streak() {
     );
     set_clock(&clock, (NOW + 6 * DAY_MS).cast_unsigned());
     let r = routine_of(&e, &db, rid);
-    assert_eq!(r.streak_counter, 1, "the trip excused every day it covered");
-    assert_eq!(r.forgivenesses_in_window, 0, "and spent no forgiveness");
+    assert_eq!(
+        r.streak.streak_counter, 1,
+        "the trip excused every day it covered"
+    );
+    assert_eq!(
+        r.streak.forgivenesses_in_window, 0,
+        "and spent no forgiveness"
+    );
 }

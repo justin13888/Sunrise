@@ -221,7 +221,7 @@ at an epoch are sent, because two devices can mint one epoch at once.
 Some of those keys came from a device that has since been cut off, and sending
 one makes the withdrawing device its sender. The recipient records every device
 named as if it had delivered the key itself, so it reads with such a key and
-never writes under one. A build before `DOC_SCHEMA_V` 37 ignores the names, so
+never writes under one. A build before `DOC_SCHEMA_V` 38 ignores the names, so
 the withdrawing device does not rely on them: such a key is sent only below a
 newer epoch, and that epoch is minted only where something was written under the
 key. [ADR-0041](./0041-peer-side-revocation-is-a-fold.md) §Decision 4 says which
