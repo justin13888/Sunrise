@@ -215,8 +215,9 @@ impl Core {
     /// when the relay sends it again ([`Engine::may_apply_later`]). Where this
     /// vault cannot say, it may.
     pub(crate) fn may_apply_later(&self, envelope: &[u8], e: &CoreError) -> bool {
+        // Anything else is this vault's own failure, and not the op's.
         let CoreError::Engine(e) = e else {
-            return false;
+            return true;
         };
         let db = self.db.lock();
         self.engine

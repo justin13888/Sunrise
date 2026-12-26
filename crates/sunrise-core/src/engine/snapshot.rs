@@ -829,7 +829,8 @@ impl Engine {
     /// Whether `envelope`, an op the receive path refused with `e` and so
     /// neither logged nor deferred, may apply when it is delivered again: its
     /// key, its author's cert, the identity that cert is of, or the time was
-    /// missing. One that is damaged never does.
+    /// missing, or this vault failed and not the op. Only one that is damaged
+    /// never does.
     ///
     /// # Errors
     /// Storage failures.
@@ -840,16 +841,18 @@ impl Engine {
         e: &EngineError,
     ) -> Result<bool, EngineError> {
         Ok(match e {
-            EngineError::RemoteOpWrongKey | EngineError::UnknownDevice => true,
             // An author with no cert here is one whose cert was refused, which
             // is also how a cert under an identity not heard of yet comes back.
+            // One whose stored cert does not read is this vault's damage.
             EngineError::RemoteOpInvalid(_) => match decode_envelope(envelope) {
                 Ok(env) => {
-                    self.is_ahead(&env) || Self::lookup_device_cert(db, &env.device_id)?.is_none()
+                    self.is_ahead(&env)
+                        || Self::lookup_device_cert(db, &env.device_id)?
+                            .is_none_or(|cert| DeviceCert::from_cbor(&cert).is_err())
                 }
                 Err(_) => false,
             },
-            _ => false,
+            _ => true,
         })
     }
 

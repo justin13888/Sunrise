@@ -1608,13 +1608,30 @@ async fn a_vault_meta_op_that_may_apply_later_leaves_the_stream_unread() {
     let cert = unsent(&admitted, META_STREAM).remove(0);
 
     // (what, the op, the refusal where the receive path is not to be asked)
+    let busy = || rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(5), None);
     let refusals = [
         ("no cert of its author", its_ops.last().unwrap(), None),
         ("a cert under a later identity", &cert, None),
         (
             "no key that opens it",
             &its_ops[0],
-            Some(EngineError::RemoteOpWrongKey),
+            Some(CoreError::Engine(EngineError::RemoteOpWrongKey)),
+        ),
+        (
+            "a failure of this vault's storage",
+            &its_ops[0],
+            Some(CoreError::Engine(EngineError::Sqlite(busy()))),
+        ),
+        (
+            "one the core reports",
+            &its_ops[0],
+            Some(CoreError::Sqlite(busy())),
+        ),
+        ("a closed vault", &its_ops[0], Some(CoreError::Closed)),
+        (
+            "a failure of another kind",
+            &its_ops[0],
+            Some(CoreError::Engine(EngineError::Keychain("locked".into()))),
         ),
     ];
     let refused = |op: &Vec<u8>| {
@@ -1627,7 +1644,7 @@ async fn a_vault_meta_op_that_may_apply_later_leaves_the_stream_unread() {
     assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
     for (what, op, e) in refusals {
         let e = match e {
-            Some(e) => CoreError::Engine(e),
+            Some(e) => e,
             None => refused(op).await,
         };
         recovery.op_refused(&core, &sunrise_domain::INBOX_STREAM_BYTES, op, &e);
