@@ -37,9 +37,10 @@ sunrise-id = { workspace = true }
 # tests run under `cargo test --workspace` against real SQLCipher.
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 # SQLite for `wasm32-unknown-unknown`. `ffi-sqlite-wasm-rs` swaps
-# `libsqlite3-sys` (and with it SQLCipher, whose `bundled-sqlcipher` feature is
-# a no-op on this target) for `sqlite-wasm-rs`: plaintext SQLite, which is the
-# web gap ADR-0055 accepts.
+# `libsqlite3-sys` for `sqlite-wasm-rs`, and the workspace's `bundled-sqlcipher`
+# turns on that crate's `sqlcipher` feature (since `rusqlite` 0.43), so the web
+# database is SQLCipher too. Its key is stored unprotected in the same OPFS, so
+# it is not safe at rest: the web gap ADR-0055 accepts, as amended.
 rusqlite = { workspace = true, features = ["ffi-sqlite-wasm-rs"] }
 # 0.6 is the line `rusqlite` 0.43 binds (`>=0.6.3, <0.7`); `WasmOsCallback` is
 # the clock, sleep and randomness the SAHPool VFS asks its host for.

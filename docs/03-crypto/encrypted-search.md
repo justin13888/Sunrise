@@ -8,7 +8,7 @@ Search runs **entirely on-device** against the decrypted vault. The server never
 
 ## Decision
 
-- **Index:** SQLite FTS5 inside the encrypted vault DB (which is itself encrypted by SQLCipher; see [`../04-storage/local-database.md`](../04-storage/local-database.md) for the chosen cipher and KDF). FTS5 inherits the vault's at-rest protection.
+- **Index:** SQLite FTS5 inside the encrypted vault DB (which is itself encrypted by SQLCipher; see [`../04-storage/local-database.md`](../04-storage/local-database.md) for the chosen cipher and KDF). FTS5 inherits the vault's at-rest protection, which on the web is none ([below](#web-client-constraints)).
 - **Sources indexed:** [`../08-features/search.md`](../08-features/search.md) §What is indexed is the list of record.
 - **Tokenizers:** two indexes, words (`unicode61 remove_diacritics 2`, with Porter stemming when the content language is English) and trigrams ([ADR-0052](../11-adr/0052-search-v2.md)).
 - **Refresh:** on every committed op affecting an indexed field, the FTS row is updated in the same SQL transaction that applies the op.
@@ -51,7 +51,7 @@ For a 10 000-task vault on the platform performance baselines defined in [`../10
 
 ## Web client constraints
 
-The web client uses `wa-sqlite` (WASM SQLite) with FTS5 against OPFS for persistence. Private-browsing sessions fall back to in-memory storage; the FTS index is rebuilt each session. This is disclosed in onboarding.
+The web client runs the same core and the same FTS5 index over `sqlite-wasm-rs`, built with SQLCipher and persisted in OPFS ([`../07-clients/web.md`](../07-clients/web.md) §SQLite in the browser). **The index is not safe at rest there**: the key to the database lies unprotected beside it ([ADR-0055's amendment](../11-adr/0055-web-wasm-core.md#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it)). Where the browser withholds OPFS, as some private windows do, the page falls back to a `localStorage` stub that has no index. No web screen searches yet.
 
 ## Attachments and search
 
