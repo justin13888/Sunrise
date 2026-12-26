@@ -481,8 +481,8 @@ it is the **content address** of bytes the server has not seen yet.
 | GET | `/api/v1/blobs/uploads/<upload_id>` | — | `{ held_chunks: […] }`, the indexes of the chunks an open upload holds |
 | GET | `/api/v1/blobs/<blob_id>/chunks/<i>` | — | one chunk's ciphertext, `application/octet-stream` |
 | GET | `/api/v1/blobs/<blob_id>` | — | the concatenated ciphertext, `application/octet-stream`; for `core-v0.2.0` clients only |
-| DELETE | `/api/v1/blobs/<blob_id>` | `{ stream_id, device_id, seq }` | `202 { collect_after_ms }`; a tombstone, collected later (below) |
-| POST | `/api/v1/blobs/<blob_id>/restore` | — | 204; the tombstone is lifted |
+| DELETE | `/api/v1/blobs/<blob_id>` | `{ stream_id, device_id, seq, removed_for_ms, period_over }` | `202 { period_ends_in_ms, held, collected }`; a tombstone, collected later (below) |
+| POST | `/api/v1/blobs/<blob_id>/restore` | — | `{ held, erased }`; the removal is called off |
 
 Every route is authenticated and device-bound like the rest of the REST API —
 `api/blobs/` takes a signed extractor on all of them — `Signed` for a JSON body, `SignedBinary` for the raw chunk `PUT`, `SignedParts` where there is no body — so the bearer, the binding and the body are verified before a handler sees the value. `init`
@@ -537,10 +537,13 @@ does not hold. An index past the last chunk is `404 BLOB_CHUNK_MISSING` and a
 blob that is gone is `404 BLOB_NOT_FOUND`, so a reader never told the chunk
 count knows the end from a loss.
 
-**The whole-blob `GET` is there for one released client.** `core-v0.2.0` reads
-attachments, snapshots and key bundles through it. It cannot resume, and its
-whole size is charged up front. No later client calls it, and it goes when that
-release is no longer supported.
+**The whole-blob `GET` stays for one released client.** `core-v0.2.0`, the
+oldest build the relay supports, reads attachments, snapshots and key bundles
+through it and knows no other route, so removing it would leave that release
+unable to open a file or join a stream. It is no way around the chunk route: it
+streams one chunk at a time, checks the account and the grant alike, and charges
+the whole size to the same budget before the first byte. It cannot resume. No
+later client calls it, and it goes when that release is no longer supported.
 
 **The client is `sunrise_sync::Transport`'s blob methods**, implemented by
 `SseTransport` and driven by `sunrise_core::sync_driver` out of the
@@ -560,31 +563,47 @@ refusal under a document's, through `sunrise_relay_client::bounded`
 ([ADR-0023](../11-adr/0023-sse-sync-transport.md) §Amendment 2026-11).
 
 **Deletion is a tombstone, not an unlink.**
-`DELETE /api/v1/blobs/<blob_id> { stream_id, device_id, seq }` answers
-`202 { collect_after_ms }`, or the fetch's `404` for a blob this account has not
-committed. The body names the op that detached the blob by its cleartext
-routing head: the stream it was published in, the publishing device, and its
-`seq`. These are the fields the relay already reads off every op. The ciphertext
-stays readable. The maintenance pass reclaims it once both conditions in
-[`../02-domain/attachments.md`](../02-domain/attachments.md) §Deletion hold:
+`DELETE /api/v1/blobs/<blob_id>` names the op that removed the blob by its
+cleartext routing head: the stream it was published in, the publishing device,
+and its `seq`. These are the fields the relay already reads off every op.
+`removed_for_ms` is how long ago the device knows that to have been, and
+`period_over` whether 30 days have passed by its own clock.
 
-- `[storage] gc_grace_days` (default 30) have passed since the tombstone.
-- Every active device of the account has acknowledged the op. A device
-  acknowledges by declaring, on `POST /sync/subscribe`, a cursor for that
-  stream and publishing device at or past `seq`.
+The first request marks the blob and starts the period, less `removed_for_ms`. A
+later one naming the same op keeps the earlier start, and one naming another op
+starts the period again: the blob was restored in between. The ciphertext stays
+readable. The answer is in durations, so that no clock is compared with another:
+how long the period still runs, whether the relay holds the blob, and whether it
+has collected it. A blob the relay does not hold is marked and answered the same
+way, because its uploader may be on the way.
 
-The relay cannot read the `device_op_cursor` op the domain doc describes, so the
-subscribe cursors stand in for it. They are the same statement ("I have applied
-this device's ops up to here"), made in cleartext. A device is active when it is
-unrevoked and has declared a cursor in the last 30 days. A signed subscribe
-records its cursors; an unsigned one has no device to record them against. The
-device that sent the `DELETE` is excused: it wrote the op. Tombstoning again
-keeps the first tombstone and its clock. Finalizing the same ciphertext again
-lifts the tombstone, because the attachment is back. So does
-`POST /api/v1/blobs/<blob_id>/restore`, which needs no upload: it answers `204`
-for any blob still committed, tombstoned or not, and the fetch's `404` for one
-already collected, on which a device that still holds the chunks uploads them
-again.
+A request made once the period is over **confirms** the removal, if `period_over`
+is true and no other device in use is outstanding. A device is in use while it is
+unrevoked and has declared a cursor in the last 60 days. It is outstanding until
+it has declared one since the period ended, and has declared that it applied the
+op. Cursors come with `POST /sync/subscribe`. A request no device signed has
+nobody to excuse and nobody to wait for by name, so it confirms 30 days later
+than a signed one.
+
+The maintenance pass collects a blob an hour after its removal was confirmed. It
+takes the blob first, in one statement, then deletes the bytes, and keeps the
+tombstone, which is how the relay can say later that it had the blob and let it
+go. A deletion that follows is marked and confirmed like the first before it is
+answered `collected`: a device may still have a copy, restored and deleted again,
+and keeps it until then.
+[`../02-domain/attachments.md`](../02-domain/attachments.md) §Deletion says why
+each step is there.
+
+`POST /api/v1/blobs/<blob_id>/restore` calls a removal off until the moment the
+pass takes the blob. It answers `200` for every blob: `held` when the relay has
+it, `erased` when it has let it go, and neither when it never arrived. A device
+that still holds the chunks uploads them again unless `held`. Finalizing the same
+ciphertext also calls the removal off, and answers a retryable `503` for the
+moment in which a pass is deleting the old copy.
+
+**An older relay** knows neither the two new fields nor this answer and refuses
+the request with a `400`. The client then keeps the file and asks again a day
+later, so a relay is updated before the apps.
 
 #### Blob errors
 
@@ -595,7 +614,7 @@ again.
 | 401 | `AUTH_TOKEN_INVALID` | Missing or unverifiable bearer. | After OIDC refresh. |
 | 409 | `BLOB_CHUNK_MISSING` | `finalize` names a chunk that was never uploaded. | After uploading it. |
 | 404 | `BLOB_CHUNK_MISSING` | A chunk read past the blob's last chunk. | No. |
-| 404 | `BLOB_NOT_FOUND` | No committed blob under that id **for this account**, on a fetch, a `DELETE` or a restore. | No. |
+| 404 | `BLOB_NOT_FOUND` | No committed blob under that id **for this account**, on a fetch. | No. |
 | 404 | `SYNC_OP_INVALID` | A chunk `PUT` or an upload status under a well-formed upload id that is not open **for this account**: `init` never handed it out, or it was finalized or swept. Nothing is stored. | No: the client drops the id and reserves a new one with `init`. |
 | 403 | `ACCOUNT_PENDING_DELETION` | `init`, a chunk `PUT` or `finalize` for an account whose deletion is confirmed. | No. |
 | 413 | `VALIDATION_PAYLOAD_TOO_LARGE` | Body over `max_body_bytes`. | No (shrink). |

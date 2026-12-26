@@ -411,8 +411,9 @@ data_dir = "/var/lib/sunrise"             # expands to <dir>/sunrise.db and <dir
                                           # at startup as srv.start.in_memory)
 busy_timeout_ms = 5000                    # default 5000; how long SQLite waits on another
                                           # process's lock before failing; 0 fails at once
-gc_grace_days = 30                        # default 30; a tombstoned blob is kept at least this
-                                          # long, and until every active device acknowledged it
+gc_grace_days = 30                        # default 30, and never less; a removed file is kept
+                                          # this long, and until every device in use that could
+                                          # be bringing it back has been heard from
 account_delete_grace_days = 30            # default 30; from a confirmed account deletion to
                                           # its erasure
 pending_upload_ttl_hours = 24             # default 24; an upload untouched this long is swept
@@ -519,7 +520,7 @@ The server exits 78 rather than starting, when:
 | A `[limits]` value is `0` (the error names the key) | Refuses everything that limit covers; `enabled = false` is how limits are turned off |
 | `trusted_proxies` is set | An unknown key: the relay counts proxies (`trusted_proxy_hops`) and takes no list of addresses, since a client inside a listed range could forge its own |
 | `busy_timeout_ms` above 2147483647 | SQLite holds the timeout in a 32-bit signed integer of milliseconds (about 24 days) |
-| `pending_upload_ttl_hours = 0` or `maintenance_interval_secs = 0` | The first would sweep uploads still in flight; the second would run the maintenance pass in a busy loop. The two grace periods may be `0`. |
+| `pending_upload_ttl_hours = 0` or `maintenance_interval_secs = 0` | The first would sweep uploads still in flight; the second would run the maintenance pass in a busy loop. `account_delete_grace_days` may be `0`, and a `gc_grace_days` under 30 counts as 30. |
 | `encrypt = true` without `key_file`, or `key_file` without `encrypt = true` | Either the database would not be encrypted while the operator believes it is, or there is no key to encrypt it with |
 | `key_file` is missing, not 64 hex digits, refused by the [secret-file rule](#secret-files), or inside `data_dir` | It opens the whole database; inside the data dir, every copy of the data dir would carry it |
 | `sunrise.db` is encrypted and `encrypt` is off, or `key_file` holds a different key | The relay cannot read it; the log names which (see "Encryption at rest") |

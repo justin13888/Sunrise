@@ -132,7 +132,7 @@ it is under the database key at rest:
 | `relay_frames.stream_id` | **raw 16-byte id** | as the subscriber named it |
 | `relay_frame_heads.device_id` | **raw 16-byte id** | read from the envelope's cleartext routing header |
 | `account_delete_tokens.token_h` | BLAKE3 | of a pending deletion phrase; the phrase itself is never stored |
-| `blob_tombstones` | **raw ids** | blob key, stream id, publishing device and `seq` of the detaching op, as `DELETE /blobs/{blob_id}` named them |
+| `blob_tombstones` | **raw ids** | blob key, stream id, publishing device and `seq` of the removing op, as `DELETE /blobs/{blob_id}` named them, and when it was marked, confirmed, taken by a pass and collected |
 | `committed_blobs` | **raw ids** | per account, each readable blob's key and its ciphertext size, which `sunrise_blob_storage_bytes` sums |
 | `device_cursors` | **raw ids** | per device, stream and originating device, the `seq` it declared applied on `POST /sync/subscribe`; a Stream read through a viewer grant declares none |
 | `viewer_grants` | **raw ids**, account ids, a hash | per grant, its random id, the owning account, the owner's `stream_id`, the BLAKE3 of the claim token (never the token), the recipient account once claimed, the expiry, and when it was made and claimed: the sharing graph at account granularity (ADR-0074) |
@@ -187,6 +187,7 @@ how far along it is in `PRAGMA user_version`. On open, `Store::open`:
 | 0009 `devices_revoked_by_key` | Adds `devices.revoked_by_key` and `devices.revoked_signed_at_ms`, who revoked a device and when they signed it (ADR-0056 §5). |
 | 0010 `viewer_grants` | Adds the relay viewer grants, cascading from both the owning and the recipient account (ADR-0074). Created empty. |
 | 0011 `last_backup` | Adds the row `admin backup` records its last success in. Created empty. |
+| 0012 `tombstone_states` | Adds `blob_tombstones.confirmed_at_ms`, `.collecting_at_ms` and `.collected_at_ms`. A tombstone already there is unconfirmed. |
 
 A shipped migration is never edited: migration 0001 executes the tenants'
 `SCHEMA` constants, so those are frozen with it, and a test builds a database
@@ -287,10 +288,11 @@ What `api/blobs/` does:
         a chunk whose digest differs from the client's claim → 400 BLOB_HASH_MISMATCH,
         a chunk that was never uploaded → 409 BLOB_CHUNK_MISSING;
      b. hash the concatenation and compare to content_hash → 400 on mismatch;
-     c. write the chunks under the content address, then the manifest LAST;
-     d. record the blob and its size in the committed-blob ledger, lift any
-        tombstone on that content address, and best-effort delete of the
-        upload's pending directory.
+     c. lift any tombstone on that content address, or answer 503 while a
+        maintenance pass is deleting an earlier copy;
+     d. write the chunks under the content address, then the manifest LAST;
+     e. record the blob and its size in the committed-blob ledger, and
+        best-effort delete of the upload's pending directory.
      → 200 { blob_id = "blb_" + first 16 bytes of content_hash hex,
              size_bytes, chunk_count }
 ```
@@ -351,7 +353,7 @@ All retention numbers are unified to **30 days** (or shorter):
 
 - Op envelopes: the relay keeps a frame for at most **30 days** from arrival, or less when the channel's count bound evicts it first. This is the current relay retention, set in code by `DEFAULT_MAX_AGE_MS` (`crates/sunrise-server/src/relay_log/append.rs#DEFAULT_MAX_AGE_MS`) and applied on every append; it does not wait on compaction, which is a client-side fold the relay takes no part in ([`../04-storage/compaction.md`](../04-storage/compaction.md) §Server side).
 - Op metadata rows: retained at least **30 days**, as above. The relay holds no snapshot: a client keeps its stream's latest snapshot record locally, and no transport carries one between devices yet ([#462](https://github.com/justin13888/Sunrise/issues/462)).
-- Blob GC grace: `[storage] gc_grace_days`, default 30. A tombstoned blob is reclaimed by the first maintenance pass after its grace period at which every active device has acknowledged the tombstone. This is independent of post-compaction retention.
+- Blob GC grace: `[storage] gc_grace_days`, default and minimum 30, counted from the deletion. The ciphertext goes at the first maintenance pass an hour after the removal was confirmed, which waits for every device in use ([`api.md`](./api.md) §Blobs). This is independent of post-compaction retention.
 - Abandoned uploads: `[storage] pending_upload_ttl_hours`, default 24, measured from the newest file in the upload.
 - Deleted accounts: `[storage] account_delete_grace_days`, default 30, from the confirmed deletion to the erasure.
 - Cursors: retained for the life of the device.
@@ -368,9 +370,10 @@ and `sunrise-server admin gc --now` runs it on demand. In order, it:
 
 1. Erases accounts whose deletion was confirmed more than
    `account_delete_grace_days` ago (see [`api.md`](./api.md) §Account deletion).
-2. Collects tombstoned blobs whose grace period has passed and whose quorum
-   holds. It removes the manifest first, so a reader stops seeing the blob
-   before any chunk goes.
+2. Collects the blobs whose removal was confirmed over an hour ago. It takes
+   each one first, so that a restore or an upload that arrives meanwhile is
+   answered rightly, and removes the manifest before the chunks, so a reader
+   stops seeing the blob before any chunk goes.
 3. Sweeps abandoned uploads.
 4. Under a blob root the operator configured, sweeps per-account directories
    whose account no longer exists and which have been untouched for the upload
@@ -395,7 +398,7 @@ under [Schema versions and pragmas](#schema-versions-and-pragmas-implemented).
 | Upload chunks | **As built:** `PUT` to the relay, 1..=1 MiB per chunk, at most 4096 chunks, 100 MB per blob. |
 | Finalize | Client posts `chunk_hashes` — one `BLAKE3(ciphertext_chunk)` per entry, lowercase hex, **64 characters** (32 bytes), plus a `content_hash` over the concatenation. The server re-reads every stored chunk and re-hashes it; a mismatch on any chunk or on the concatenation is `400 BLOB_HASH_MISMATCH`, and a chunk that never arrived is `409 BLOB_CHUNK_MISSING` (see [`api.md`](./api.md)). No ETag shortcut is taken — the check is always a real re-hash. There is no `plaintext_hash` server-side; that's a client-only concept. |
 | Download | **As built:** `GET /api/v1/blobs/<blob_id>/chunks/<i>` returns one chunk as `application/octet-stream` from the relay, so a client resumes at the chunk it lacks. `GET /api/v1/blobs/<blob_id>` still returns them all, for `core-v0.2.0`. Presigned GET URLs and their 24-hour expiry are the unbuilt managed shape. |
-| Delete | **As built:** `DELETE /api/v1/blobs/<blob_id>` writes a tombstone naming the op that detached the blob. The ciphertext stays readable until the maintenance pass collects it, after `gc_grace_days` and once every active device has acknowledged that op through its subscribe cursors. See [`api.md`](./api.md) §Blobs. |
+| Delete | **As built:** `DELETE /api/v1/blobs/<blob_id>` writes a tombstone naming the op that detached the blob. The ciphertext stays readable until the maintenance pass collects it, after `gc_grace_days`, a second request, and word from every device in use. See [`api.md`](./api.md) §Blobs. |
 
 Persisted blob payloads carry the uniform 5-byte magic prefix from [`../10-cross-cutting/protocol-versioning.md`](../10-cross-cutting/protocol-versioning.md) §3, but the server stores opaque bytes and does not introspect.
 

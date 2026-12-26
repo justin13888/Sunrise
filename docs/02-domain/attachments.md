@@ -386,64 +386,90 @@ thumbnail, and when it was evicted. Specifically:
 ## Deletion
 
 `Command::DetachFile` removes an attachment, and deleting its task removes it
-with the task. Either way the file is **erased 30 days later**, here and on the
-relay.
+with the task. Either way the file is **erased about 30 days later**, from the
+relay and from every device that is online.
 
-| When | On this device | On the relay |
+| When | On the relay | On each device |
 |---|---|---|
-| At once | A queued upload is withheld, and a running one stops at its next chunk | Nothing |
-| 30 days after this device first saw the removal | The sealed chunks, and every row about them, are deleted | `DELETE /api/v1/blobs/<blob_id>`, naming the op that removed it by its stream, device and `seq` |
-| After the relay's grace period, once every active device has acknowledged that op | | The ciphertext is reclaimed ([`../06-server/api.md`](../06-server/api.md) §Blobs) |
+| At once | `DELETE /api/v1/blobs/<blob_id>` marks the blob, naming the op that removed it, and the 30 days run | A queued upload is withheld, and a running one stops at its next chunk |
+| 30 days after the deletion | The same request, sent again, confirms the removal once every device in use has been heard from since the 30 days ended | The sealed chunks, and every row about them, are deleted once the relay answers that it still has the file, or has let it go |
+| An hour after that, at the next maintenance pass | The ciphertext is deleted | |
 
-(`crates/sunrise-core/src/blob_removal.rs`.) The thumbnail goes with the
-original.
+(`crates/sunrise-core/src/blob_removal.rs`; the relay's side is
+[`../06-server/api.md`](../06-server/api.md) §Blobs.) The thumbnail goes with the
+original. The relay's wait is the same 30 days and not a second 30.
+
+**The 30 days belong to the deletion.** They run from the op that won the
+`deleted` register. A file deleted, restored and deleted again has 30 new days,
+whether or not a device looked in between.
 
 **A file is removed when nothing live names its blob.** That is a query, not an
 event: two attachments of one blob keep it until both are gone, and it does not
 matter which device deleted what or in which order the ops arrived.
 
 **Taking it back.** Restoring the task, or redoing the attach, within the 30
-days finds the bytes where they were. After a restore the device also asks the
-relay to lift a tombstone another device may have placed (`POST
-/api/v1/blobs/<blob_id>/restore`). If the relay no longer has the file, a device
-that still holds the chunks uploads them again. If no copy is left, opening it
-says it was erased (`AttachError::Erased`) rather than offering to try again.
+days finds the bytes where they were. Every device that sees the restore asks
+the relay once to call the removal off (`POST
+/api/v1/blobs/<blob_id>/restore`), so it does not matter which device made it,
+or whether any had acted on the removal. If the relay no longer has the file, a
+device that still holds the chunks uploads them again. Only if no copy is left
+does opening it say that it was erased (`AttachError::Erased`).
 
-**A device that was away** starts its own 30 days when it learns of the removal,
-so it neither brings the file back nor loses it unseen.
+**Two clocks have to agree.** The relay counts by its own clock from the first
+request, and a device sends the second only once the 30 days are over by its
+clock as well. So one clock that is wrong or ahead erases nothing early.
+
+**A deletion made offline** reaches the relay late, so the request also says how
+long the file has been gone. A device vouches only for time it has witnessed: at
+most one day for each time it looked, less one day for a clock that may have
+jumped. A device in daily use loses two days that way.
 
 **Nothing is erased by a device that may be behind**, because the restore could
-be the next op to arrive. A device erases only while its session is live. The
-exception is a vault no other device has joined, which erases at launch and may
-never have a session.
-
-The relay's grace period, `[storage] gc_grace_days`, is counted from the
-`DELETE` and is 30 days by default. So ciphertext can stay on a relay for about
-60 days after the user removed the file.
+be the next op to arrive. A device erases only while its session is live, and
+checks again, in the transaction that erases, that the file is still removed.
+The exception is a vault no other device has joined and that has nothing on a
+relay to wait for: it erases at launch, after 31 days it has witnessed.
 
 ### What the relay waits for
 
-The relay collects a tombstoned blob when:
+The relay deletes a removed blob when all of these hold:
 
-1. All active devices have acknowledged the removing op, AND
-2. The grace period has elapsed.
+1. `[storage] gc_grace_days` have passed since the deletion. The default is 30,
+   and a lower value counts as 30.
+2. A device then asked again, saying that the 30 days are over by its clock too.
+3. Every other device in use has been heard from since the 30 days ended, and
+   has applied the op that removed the file.
+4. An hour has passed since then with no restore.
 
-Acknowledgement is **explicit** via a `device_op_cursor` op emitted by each device every 24 hours and on shutdown. The op carries `(device_id, max_op_seq_observed_per_stream)`. A blob is GC-eligible when:
+A device in use is one that is not revoked and was heard from in the last 60
+days. That is twice the 30 so that a device which went offline on the day of the
+deletion, and restored the file while it was away, is waited for. The relay
+reads this from the cursors each device declares in cleartext on `POST
+/sync/subscribe`: per stream and originating device, the highest `seq` it has
+applied. It never reads a `device_op_cursor` op, which is sealed. The device that
+sends the request is excused, because it speaks for itself.
 
-```
-all_active_devices.every(d => d.cursor[stream_id] >= tombstone_op.seq)
-  AND now - tombstone.created_at >= gc_grace_days
-```
+Only the **blobs** are deleted, never the metadata, which reveals nothing without
+the wrapped key.
 
-`active_device` = a device that has emitted a cursor op in the last 30 days. A device silent for > 30 days is considered abandoned and excluded from the quorum; re-pairing or re-syncing produces a fresh cursor that takes effect immediately.
+### When it takes longer than 30 days
 
-The server runs the GC; only the **blobs** are GC'd, never the metadata, since metadata reveals nothing without the wrapped key.
+Each of these keeps a file longer, because the alternative could lose one that
+somebody restored:
 
-**What the relay can read of this.** A `device_op_cursor` op is sealed, so the
-relay cannot read it. The quorum is computed from the cursors each device
-declares in cleartext on `POST /sync/subscribe` instead: per stream and
-originating device, the highest `seq` it has applied. That is the same
-statement. For the relay, a device is active when it is unrevoked and has
-declared a cursor within 30 days. The device that sent the `DELETE` is excused,
-because it wrote the tombstone op. The grace period is `[storage] gc_grace_days`,
-default 30.
+- **A device in use is away.** The relay keeps the file until that device is
+  back, is revoked, or has been silent for 60 days. Revoking a lost device ends
+  the wait at once.
+- **The relay cannot tell devices apart**, because it runs with
+  `require_device_sig` off. It then waits for 60 days in all.
+- **The deletion was made offline on a device that is seldom opened.** Time that
+  device did not witness is not counted.
+- **The file is from before the relay knew it by a name**, so nobody can be
+  asked. A device in a live session erases its own copy after 61 days it has
+  witnessed.
+- **The relay is older than this scheme.** It refuses the request, and it and the
+  devices keep everything. Update the relay before the apps.
+
+A device silent for more than 60 days that comes back with a restore uploads the
+file again if it, or any other device, still holds it. If none does, the file is
+reported as erased.

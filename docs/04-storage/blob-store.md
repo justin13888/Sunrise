@@ -163,15 +163,16 @@ are indexed as incomplete, count against the limit, and go with eviction and
 **Clear cache** like any other.
 
 A removed file is not the cache's: it is kept for 30 days whatever the limit,
-then erased here and on the relay
+then erased on the relay and here
 ([`../02-domain/attachments.md`](../02-domain/attachments.md) §Deletion).
 
 ## Server-side chunk GC
 
-A client asks for a blob's removal with `DELETE /blobs/{blob_id}`, which places a
-tombstone. The relay's maintenance pass reclaims the ciphertext once
-`[storage] gc_grace_days` (default 30) has passed and every active device has
-acknowledged the op the tombstone names. A blob with no tombstone is kept: the
+A client says that a blob is removed with `DELETE /blobs/{blob_id}`, and again
+once the 30 days are over. The relay's maintenance pass deletes the ciphertext an
+hour after the second, which counts only once every device in use has been heard
+from ([`../02-domain/attachments.md`](../02-domain/attachments.md) §What the relay
+waits for). A blob with no tombstone is kept: the
 relay cannot read which attachments exist. An upload never finalized is swept
 after an hour untouched
 ([`../06-server/api.md`](../06-server/api.md) §Blobs).
