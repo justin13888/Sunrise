@@ -197,10 +197,12 @@ impl Engine {
                 task.cancel_reason = None;
             }
             task.state = state;
-            if done {
-                task.completed_at = Some(ms_to_ts(now_ms.cast_signed()).into());
-            } else {
+            // The stamp belongs to the transition: a task already done keeps
+            // the one it has, so completing it again changes nothing.
+            if !done {
                 task.completed_at = None;
+            } else if prev_state != TaskState::Done {
+                task.completed_at = Some(ms_to_ts(now_ms.cast_signed()).into());
             }
         }
         // What an undo puts back beside the state, over what the move above
@@ -500,22 +502,31 @@ impl Engine {
         let now_ms = self.clock.now_ms();
         let mut writes = Vec::with_capacity(items.len());
         for item in items {
-            let conn = db.conn();
-            writes.push(match item.action {
-                BulkTaskAction::Complete => {
-                    let patch = TaskPatch {
-                        state: Some(TaskState::Done),
-                        ..Default::default()
-                    };
-                    self.plan_update(conn, item.id, patch, now_ms)?
-                }
-                BulkTaskAction::DeferTo(to) => self.plan_defer(conn, item.id, to, now_ms)?,
-                BulkTaskAction::Update(patch) => self.plan_update(conn, item.id, *patch, now_ms)?,
-                BulkTaskAction::Delete => Self::plan_tombstone(conn, item.id, true, now_ms)?,
-                BulkTaskAction::Restore => Self::plan_tombstone(conn, item.id, false, now_ms)?,
-            });
+            writes.push(self.plan_item(db.conn(), item, now_ms)?);
         }
         self.commit_task_writes(db, writes, now_ms)
+    }
+
+    /// The write one item of a bulk command makes, not yet logged.
+    pub(super) fn plan_item(
+        &self,
+        conn: &rusqlite::Connection,
+        item: BulkTaskItem,
+        now_ms: u64,
+    ) -> Result<TaskWrite, EngineError> {
+        match item.action {
+            BulkTaskAction::Complete => {
+                let patch = TaskPatch {
+                    state: Some(TaskState::Done),
+                    ..Default::default()
+                };
+                self.plan_update(conn, item.id, patch, now_ms)
+            }
+            BulkTaskAction::DeferTo(to) => self.plan_defer(conn, item.id, to, now_ms),
+            BulkTaskAction::Update(patch) => self.plan_update(conn, item.id, *patch, now_ms),
+            BulkTaskAction::Delete => Self::plan_tombstone(conn, item.id, true, now_ms),
+            BulkTaskAction::Restore => Self::plan_tombstone(conn, item.id, false, now_ms),
+        }
     }
 
     /// Append `writes`, already planned and validated, and the streak
@@ -551,18 +562,7 @@ impl Engine {
             .into_iter()
             .filter_map(|(rid, keys)| StreakWrite::new(rid, keys))
             .collect();
-        let done = in_tx(db, |tx| {
-            let mut members: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(writes.len());
-            for w in &writes {
-                members.extend(w.op_in(tx)?);
-            }
-            for streak in &streaks {
-                if let Some(op) = streak.op_in(tx)? {
-                    members.push((op, META_STREAM));
-                }
-            }
-            Ok(self.append_and_fold_group(tx, members, now_ms)?)
-        })?;
+        let (done, unchanged) = in_tx(db, |tx| self.append_writes(tx, &writes, &streaks, now_ms))?;
         let soft: Vec<ScheduleConstraint> =
             writes.iter().flat_map(|w| w.soft.iter().cloned()).collect();
         let mut warnings: Vec<sunrise_domain::OrderingWarning> = writes
@@ -578,7 +578,49 @@ impl Engine {
         });
         let first = first
             .ok_or_else(|| EngineError::Invalid("a bulk command needs at least one task".into()))?;
-        Ok(first.result(Appended::first_of(&done)))
+        Ok(first.result(done).with_unchanged(unchanged))
+    }
+
+    /// Append `writes`, and the streak advances they make, as one group, and
+    /// fold it. Returns the first op logged, and the tasks whose write changed
+    /// nothing ([`CommandResult::unchanged`]).
+    pub(super) fn append_writes(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        writes: &[TaskWrite],
+        streaks: &[StreakWrite],
+        now_ms: u64,
+    ) -> Result<(Appended, Vec<EntityRef>), EngineError> {
+        let mut members: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(writes.len());
+        // The task each leading member writes, in step with `members`.
+        let mut written = Vec::with_capacity(writes.len());
+        let mut unchanged = BTreeSet::new();
+        for w in writes {
+            if let Some(member) = w.op_in(tx)? {
+                members.push(member);
+                written.push(w.task.id);
+            } else {
+                unchanged.insert(w.task.id);
+            }
+        }
+        for streak in streaks {
+            if let Some(op) = streak.op_in(tx)? {
+                members.push((op, META_STREAM));
+            }
+        }
+        let done = self.append_and_fold_group(tx, members, now_ms)?;
+        // `done` stops at the last member that logged an op.
+        for (i, id) in written.into_iter().enumerate() {
+            if done.get(i).is_none_or(|d| *d == Appended::NOTHING) {
+                unchanged.insert(id);
+            }
+        }
+        let unchanged = writes
+            .iter()
+            .map(|w| w.task.id)
+            .filter(|id| unchanged.contains(id))
+            .collect();
+        Ok((Appended::first_of(&done), unchanged))
     }
 
     pub(super) fn promote_task(
@@ -614,6 +656,7 @@ impl Engine {
         let now_ms = self.clock.now_ms();
         let mut seen = BTreeSet::new();
         let mut writes = Vec::with_capacity(ids.len());
+        let mut unchanged = Vec::new();
         for id in ids {
             require_kind(*id, EntityKind::Task)?;
             if !seen.insert(*id) {
@@ -625,6 +668,7 @@ impl Engine {
                 .ok_or_else(|| EngineError::NotFound(format!("task {id}")))?;
             let at = triaged.then(|| ms_to_ts(now_ms.cast_signed()));
             if task.triaged_at.is_some() == triaged {
+                unchanged.push(*id);
                 continue;
             }
             task.triaged_at = at;
@@ -632,16 +676,9 @@ impl Engine {
             writes.push(TaskWrite::plain(task));
         }
         let first = ids[0];
-        let done = in_tx(db, |tx| {
-            let mut members: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(writes.len());
-            for w in &writes {
-                members.extend(w.op_in(tx)?);
-            }
-            Ok(self.append_and_fold_group(tx, members, now_ms)?)
-        })?;
-        let done = Appended::first_of(&done);
+        let (done, _) = in_tx(db, |tx| self.append_writes(tx, &writes, &[], now_ms))?;
         let state = read_task(db.conn(), first.bytes())?.map(|t| t.state);
-        Ok(CommandResult::new(first, state, done.op_id, done.seq))
+        Ok(CommandResult::new(first, state, done.op_id, done.seq).with_unchanged(unchanged))
     }
 }
 

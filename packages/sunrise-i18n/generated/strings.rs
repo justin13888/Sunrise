@@ -3495,6 +3495,8 @@ pub mod prefs {
 
 /// `undo` messages.
 pub mod undo {
+    use super::rt;
+
     /// usage: undo
     #[must_use]
     pub fn usage() -> String {
@@ -3542,6 +3544,41 @@ pub mod undo {
     pub fn nothing_to_redo() -> String {
         let mut out = String::new();
         out.push_str("nothing to redo");
+        out
+    }
+
+    /// nothing was left to undo of {action}
+    #[must_use]
+    pub fn not_undone(action: &str) -> String {
+        let mut out = String::new();
+        out.push_str("nothing was left to undo of ");
+        out.push_str(action);
+        out
+    }
+
+    /// nothing was left to redo of {action}
+    #[must_use]
+    pub fn not_redone(action: &str) -> String {
+        let mut out = String::new();
+        out.push_str("nothing was left to redo of ");
+        out.push_str(action);
+        out
+    }
+
+    /// {count, plural, one {# item was left as it is, because the vault has changed since} other {# items were left as they are, because the vault has changed since}}
+    #[must_use]
+    pub fn left_out(count: i64) -> String {
+        let mut out = String::new();
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" item was left as it is, because the vault has changed since");
+            }
+            _ => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" items were left as they are, because the vault has changed since");
+            }
+        }
         out
     }
 

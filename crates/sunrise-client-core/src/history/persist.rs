@@ -44,7 +44,7 @@ use sunrise_domain::{
 use sunrise_id::EntityRef;
 
 use super::UndoStacks;
-use crate::undo::UndoEntry;
+use crate::undo::{Held, UndoEntry};
 
 /// The version of the written form. A file of another version is not read.
 pub const PERSIST_VERSION: u32 = 1;
@@ -121,6 +121,10 @@ struct Step {
     label: String,
     forward: Vec<Cmd>,
     backward: Vec<Cmd>,
+    /// Absent in a step written before it was kept: the endings and
+    /// deletions of such a step are left as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    held: Vec<Held>,
 }
 
 impl Step {
@@ -129,6 +133,7 @@ impl Step {
             label: e.label.clone(),
             forward: e.forward.iter().map(Cmd::of).collect::<Option<_>>()?,
             backward: e.backward.iter().map(Cmd::of).collect::<Option<_>>()?,
+            held: e.held.clone(),
         })
     }
 
@@ -137,6 +142,7 @@ impl Step {
             label: self.label,
             forward: self.forward.into_iter().map(Cmd::into_command).collect(),
             backward: self.backward.into_iter().map(Cmd::into_command).collect(),
+            held: self.held,
         }
     }
 }

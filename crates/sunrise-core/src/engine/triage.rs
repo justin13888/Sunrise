@@ -116,41 +116,69 @@ impl Engine {
         };
         let mut writes = Vec::with_capacity(ids.len());
         for id in ids {
-            let conn = db.conn();
-            let task = read_task(conn, id.bytes())?
-                .ok_or_else(|| EngineError::NotFound(format!("task {id}")))?;
-            if task.deleted {
-                return Err(EngineError::Invalid(format!("{id} is deleted")));
-            }
-            writes.push(match action {
-                TriageAction::Defer { to } => {
-                    let to = match to {
-                        DeferTarget::At(t) => t.clone(),
-                        DeferTarget::NextFreeSlot => next_free_slot(&reader)?,
-                    };
-                    self.plan_defer(conn, *id, to, now_ms)?
-                }
-                TriageAction::AlreadyDone { completed_at } => {
-                    self.plan_already_done(conn, &task, completed_at, &reader, now_ms)?
-                }
-                TriageAction::Drop { .. } => {
-                    let patch = TaskPatch {
-                        state: Some(TaskState::Cancelled),
-                        ..Default::default()
-                    };
-                    let mut w = self.plan_update(conn, *id, patch, now_ms)?;
-                    w.task.cancel_reason.clone_from(&reason);
-                    w
-                }
-                TriageAction::Keep => {
-                    let mut t = task;
-                    t.late_acknowledged_at = Some(ms_to_ts(now_ms.cast_signed()));
-                    t.updated_at = ms_to_ts(now_ms.cast_signed());
-                    TaskWrite::plain(t)
-                }
-            });
+            let reason = reason.as_deref();
+            writes.push(self.plan_triage(db.conn(), *id, action, reason, &reader, now_ms)?);
         }
         self.commit_task_writes(db, writes, now_ms)
+    }
+
+    /// The write `action` makes of one task, not yet logged. `reason` is a
+    /// drop's, already checked.
+    fn plan_triage(
+        &self,
+        conn: &rusqlite::Connection,
+        id: EntityRef,
+        action: &TriageAction,
+        reason: Option<&str>,
+        reader: &LatenessReader,
+        now_ms: u64,
+    ) -> Result<TaskWrite, EngineError> {
+        let task = read_task(conn, id.bytes())?
+            .ok_or_else(|| EngineError::NotFound(format!("task {id}")))?;
+        if task.deleted {
+            return Err(EngineError::Invalid(format!("{id} is deleted")));
+        }
+        Ok(match action {
+            TriageAction::Defer { to } => {
+                let to = match to {
+                    DeferTarget::At(t) => t.clone(),
+                    DeferTarget::NextFreeSlot => next_free_slot(reader)?,
+                };
+                self.plan_defer(conn, id, to, now_ms)?
+            }
+            TriageAction::AlreadyDone { completed_at } => {
+                self.plan_already_done(conn, &task, completed_at, reader, now_ms)?
+            }
+            TriageAction::Drop { .. } => {
+                let patch = TaskPatch {
+                    state: Some(TaskState::Cancelled),
+                    ..Default::default()
+                };
+                let mut w = self.plan_update(conn, id, patch, now_ms)?;
+                w.task.cancel_reason = reason.map(str::to_owned);
+                w
+            }
+            TriageAction::Keep => {
+                let mut t = task;
+                t.late_acknowledged_at = Some(ms_to_ts(now_ms.cast_signed()));
+                t.updated_at = ms_to_ts(now_ms.cast_signed());
+                TaskWrite::plain(t)
+            }
+        })
+    }
+
+    /// The tasks of `ids` that `action` is refused for as the vault stands,
+    /// each checked as [`Self::triage`] checks it.
+    pub(super) fn refused_by_triage(
+        &self,
+        db: &Db,
+        ids: &[EntityRef],
+        action: &TriageAction,
+    ) -> Result<Vec<EntityRef>, EngineError> {
+        let now_ms = self.clock.now_ms();
+        let reader = self.lateness_reader(db, now_ms)?;
+        let plan = |id| self.plan_triage(db.conn(), id, action, None, &reader, now_ms);
+        super::replay::refused(ids.iter().map(|id| (*id, plan(*id))))
     }
 
     /// The write an Already done of `task` at `completed_at` makes: `done`,

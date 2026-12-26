@@ -171,6 +171,7 @@ fn redoing_a_create_rebinds_the_undo_to_the_entity_the_replay_minted() {
         label: "new task".into(),
         forward: vec![create.clone()],
         backward: vec![invert_create(&create, first).expect("invertible")],
+        held: Vec::new(),
     };
     assert_eq!(deletes(&entry.backward[0]), Some(first));
 
@@ -227,6 +228,7 @@ fn a_create_round_trip_converges() {
         label: "new task".into(),
         forward: vec![create],
         backward: vec![Command::DeleteTask(minted)],
+        held: Vec::new(),
     };
     let round_trip = entry.clone().flipped().flipped();
     assert!(matches!(round_trip.forward[..], [Command::CreateTask(_)]));
@@ -240,6 +242,7 @@ fn a_step_flipped_is_the_same_step_facing_the_other_way() {
         label: "completed 3 tasks".into(),
         forward: vec![Command::CompleteTask(tid(1))],
         backward: vec![Command::DeleteTask(tid(1))],
+        held: Vec::new(),
     };
     let flipped = entry.clone().flipped();
     assert_eq!(flipped.label, entry.label);

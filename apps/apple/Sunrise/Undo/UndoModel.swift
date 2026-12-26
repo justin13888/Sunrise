@@ -17,6 +17,10 @@ final class UndoModel {
     /// The last thing undone or redone, for a status line.
     private(set) var lastAction: String?
     private(set) var errorMessage: String?
+    /// What to tell somebody the last undo or redo did not do: why it failed,
+    /// or ``lastAction`` when it left something as it is. `nil` when it did
+    /// all it said, which the phone does not announce.
+    private(set) var shortfall: String?
 
     private let bridge: CoreBridge
 
@@ -43,33 +47,33 @@ final class UndoModel {
     }
 
     /// Undo the newest step: a planner commit through `plan_undo`, anything
-    /// else through the core's command stack. A planner undo that left
-    /// fields alone, because they were written again since, says how many it
-    /// restored ("Restored 4 of 5").
+    /// else through the core's command stack. One that no longer applied in
+    /// whole says so: how many fields a planner undo restored ("Restored 4 of
+    /// 5"), or how many items a command left as they are.
     func undo() async {
-        do {
-            lastAction = try await bridge.undo().map { undone in
-                let action = L10n.Undo.undid(action: undone.label)
-                guard undone.skipped > 0 else { return action }
-                let partial = L10n.Undo.restoredSome(
-                    restored: undone.restored,
-                    total: undone.restored + undone.skipped
-                )
-                return "\(action). \(partial)"
-            }
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
+        await replay { try await self.bridge.undo() } saying: { step in
+            step.wrote ? L10n.Undo.undid(action: step.label) : L10n.Undo.notUndone(action: step.label)
         }
-        await refresh()
     }
 
     func redo() async {
+        await replay { try await self.bridge.redo() } saying: { step in
+            step.wrote ? L10n.Undo.redid(action: step.label) : L10n.Undo.notRedone(action: step.label)
+        }
+    }
+
+    private func replay(
+        _ replay: () async throws -> UndoneStep?,
+        saying: (UndoneStep) -> String
+    ) async {
         do {
-            lastAction = try await bridge.redo().map { L10n.Undo.redid(action: $0) }
+            let step = try await replay()
+            lastAction = step.map { [saying($0), $0.left.summary].compactMap(\.self).joined(separator: ". ") }
+            shortfall = step?.left.summary == nil ? nil : lastAction
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+            shortfall = errorMessage
         }
         await refresh()
     }
@@ -84,17 +88,43 @@ final class UndoModel {
         }
     }
 
-    func dismissLastAction() { lastAction = nil }
+    func dismissLastAction() {
+        lastAction = nil
+        errorMessage = nil
+        shortfall = nil
+    }
 }
 
-/// What an undo did: the step's label and, for a planner commit, how many
-/// fields it put back and how many it left because they were written again
-/// since (`docs/08-features/planner.md` §Undo). A command step restores
-/// whatever its inverse writes, so it reports nothing skipped.
+/// What an undo or a redo did: the step's label, whether it wrote anything,
+/// and what it left as it is because the vault has changed since.
 struct UndoneStep: Equatable, Sendable {
+    enum Left: Equatable, Sendable {
+        /// Of a planner commit, how many fields it put back and how many it
+        /// left (`docs/08-features/planner.md` §Undo).
+        case fields(restored: Int, skipped: Int)
+        /// Of a command step, how many items it left, in whole or in part.
+        case items(Int)
+
+        /// The line that says so, or `nil` when nothing was left.
+        var summary: String? {
+            switch self {
+            case .fields(_, 0), .items(0): nil
+            case let .fields(restored, skipped):
+                L10n.Undo.restoredSome(restored: restored, total: restored + skipped)
+            case let .items(count): L10n.Undo.leftOut(count: count)
+            }
+        }
+    }
+
     let label: String
-    let restored: Int
-    let skipped: Int
+    let wrote: Bool
+    let left: Left
+}
+
+extension UndoneStep {
+    init(_ step: ReplayedStep) {
+        self.init(label: step.label, wrote: step.wrote, left: .items(Int(step.leftOut)))
+    }
 }
 
 /// The order of this device's undo steps, across the two places they live.
@@ -146,10 +176,19 @@ struct UndoJournal: Equatable, Sendable {
         return step
     }
 
-    /// The core's undo failed: the step is gone from both stacks, and the
+    /// The core's undo failed and kept its step, so this keeps it too, and the
     /// redo side never got it.
     mutating func undoFailed(_ step: Step) {
-        if step == .command { redoCount = max(0, redoCount - 1) }
+        if step == .command { redoSpent() }
+        undoSteps.append(step)
+        trim()
+    }
+
+    /// A step left the redo side and none took its place: other devices had
+    /// already changed everything it would write, so the core kept nothing to
+    /// replay the other way.
+    mutating func redoSpent() {
+        redoCount = max(0, redoCount - 1)
     }
 
     /// Whether a redo would replay a command step. False after a planner

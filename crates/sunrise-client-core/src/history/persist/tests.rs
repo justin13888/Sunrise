@@ -13,6 +13,7 @@ fn entry(label: &str, forward: Vec<Command>, backward: Vec<Command>) -> UndoEntr
         label: label.to_owned(),
         forward,
         backward,
+        held: Vec::new(),
     }
 }
 

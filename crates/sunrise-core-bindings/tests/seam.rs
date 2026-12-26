@@ -1198,10 +1198,9 @@ async fn undo_reopens_a_completed_task_and_redo_finishes_it_again() {
     );
     assert_eq!(state_of(&core, created.entity).await, TaskState::Done);
 
-    assert_eq!(
-        core.undo().await.expect("undo"),
-        Some("complete \u{201c}Renew passport\u{201d}".into())
-    );
+    let undone = core.undo().await.expect("undo").expect("a step");
+    assert_eq!(undone.label, "complete \u{201c}Renew passport\u{201d}");
+    assert_eq!((undone.wrote, undone.left_out), (true, 0));
     assert_eq!(
         state_of(&core, created.entity).await,
         TaskState::Todo,
