@@ -129,6 +129,71 @@ fn a_definition_that_cannot_be_followed_is_not_used() {
     }
 }
 
+/// A `BYDAY` ordinal is refused outside the five weeks a month can hold, down
+/// to the least an `i8` can: `-128` has no positive counterpart to compare.
+#[test]
+fn a_weekday_ordinal_outside_a_month_is_refused() {
+    for nth in [-5, -1, 1, 5] {
+        let read = weekday_value(&format!("{nth}SU"));
+        assert_eq!(read, Some((Some(nth), Weekday::Sunday)), "{nth}SU");
+    }
+    for nth in ["-129", "-128", "-127", "-6", "0", "6", "127", "128"] {
+        assert_eq!(weekday_value(&format!("{nth}SU")), None, "{nth}SU");
+        let rule = EU.replace("BYMONTH=3;BYDAY=-1SU", &format!("BYMONTH=3;BYDAY={nth}SU"));
+        let at = date(2026, 1, 1).at(0, 0, 0, 0);
+        assert!(
+            matches!(zones(&rule).resolve("Here", at), Reading::Unknown),
+            "{nth}SU"
+        );
+    }
+}
+
+/// Every other number a definition supplies, at the ends of what it can spell:
+/// none may overflow, whatever the answer is.
+#[test]
+fn a_definition_of_extreme_numbers_is_read_without_overflow() {
+    let swing = "\
+BEGIN:DAYLIGHT\nTZOFFSETFROM:-255959\nTZOFFSETTO:+255959\nDTSTART:00000101T000000\n\
+RRULE:FREQ=YEARLY;BYMONTH=1;BYDAY=-5SU\nEND:DAYLIGHT\n\
+BEGIN:STANDARD\nTZOFFSETFROM:+255959\nTZOFFSETTO:-255959\nDTSTART:00000701T000000\n\
+RDATE:99991231T235959\nRRULE:FREQ=YEARLY;UNTIL=99991231T235959\nEND:STANDARD\n";
+    let rules = [
+        "BYMONTH=-128",
+        "BYMONTH=127",
+        "BYMONTHDAY=127",
+        "BYMONTHDAY=-128",
+        "BYMONTH=1;BYMONTHDAY=127;BYDAY=SU",
+        "UNTIL=00000101",
+        "UNTIL=99991231T235959Z",
+        "INTERVAL=-9223372036854775808",
+        "COUNT=18446744073709551616",
+        "BYSETPOS=-2147483648",
+    ];
+    let ruled = rules.map(|rule| swing.replace("BYMONTH=1;BYDAY=-5SU", rule));
+    for body in ruled.iter().map(String::as_str).chain([swing]) {
+        for at in [
+            date(0, 1, 1).at(0, 0, 0, 0),
+            date(2026, 7, 1).at(0, 0, 0, 0),
+            date(9998, 1, 1).at(0, 0, 0, 0),
+            date(9999, 12, 31).at(23, 59, 59, 0),
+        ] {
+            zones(body).resolve("Here", at);
+            // The same definition, held against the zone it is named for.
+            let named = body.replacen("BEGIN", "X-LIC-LOCATION:Europe/Berlin\nBEGIN", 1);
+            zones(&named).resolve("Here", at);
+        }
+    }
+    // One past the widest offset `jiff` holds, and the most the digits spell.
+    for (value, seconds) in [
+        ("+255959", Some(93_599)),
+        ("-255959", Some(-93_599)),
+        ("+260000", None),
+        ("-995959", None),
+    ] {
+        assert_eq!(offset_value(value).map(Offset::seconds), seconds, "{value}");
+    }
+}
+
 /// A definition of `tzid` that keeps one offset.
 fn fixed(tzid: &str, offset: &str) -> Zones {
     let lines: Vec<String> = format!(

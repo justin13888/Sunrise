@@ -542,7 +542,8 @@ fn weekday_value(value: &str) -> Option<(Option<i8>, Weekday)> {
         nth => Some(
             nth.parse::<i8>()
                 .ok()
-                .filter(|n| (1..=5).contains(&n.abs()))?,
+                // Not by `n.abs()`: `-128` is an `i8` and `128` is not.
+                .filter(|n| matches!(n, -5..=-1 | 1..=5))?,
         ),
     };
     Some((nth, weekday))
