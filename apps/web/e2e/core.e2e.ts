@@ -14,6 +14,7 @@ import {
     missingBundle,
     ROOT_FILE,
     readRootFile,
+    readVaultFile,
     workerOutcome,
     writeRootFile,
     writeVaultFile,
@@ -83,6 +84,52 @@ test("opens a vault in OPFS, creates a task, and reads it back after a reload", 
             localStorage.getItem("sunrise-web-stub-tasks-v1"),
         ),
     ).toBeNull();
+});
+
+/**
+ * What the docs say of the web vault (ADR-0055's amendment), both halves: the
+ * database is encrypted, and the vault root stored beside it is all it takes
+ * to open it. This is not a claim that the vault is safe at rest. It is not:
+ * whoever can read the one file can read the other.
+ */
+test("encrypts the vault file, under the key it stores unprotected beside it", async ({
+    page,
+}) => {
+    await page.goto("/");
+    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    const title = `e2e secret ${Date.now()}`;
+    await coreCall(page, "createTask", title);
+
+    // `NO_CORE` ends the worker, which releases the pool.
+    await page.goto(NO_CORE);
+    const vault = await readVaultFile(page);
+    expect(vault.length).toBeGreaterThan(0);
+    // What every plaintext SQLite file starts with, and the task's own text.
+    expect(vault.subarray(0, 15).toString("latin1")).not.toBe(
+        "SQLite format 3",
+    );
+    // As a boolean, so a failure does not print the whole file.
+    expect(vault.includes(title), "the task's title is in the file").toBe(
+        false,
+    );
+
+    // The stored bytes are the key itself: other ones do not open the vault,
+    const root = await readRootFile(page);
+    expect(root).toHaveLength(ROOT_BYTES);
+    await writeRootFile(page, new Array<number>(ROOT_BYTES).fill(0x7e));
+    await page.goto("/");
+    expect(await workerOutcome(page)).toEqual({
+        kind: "failed",
+        reason: expect.stringContaining("not a database"),
+    });
+
+    // and putting them back is enough to read it again.
+    await page.goto(NO_CORE);
+    await writeRootFile(page, root ?? []);
+    await page.goto("/");
+    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    const inbox = JSON.parse(await coreCall(page, "inbox", null)) as Task[];
+    expect(inbox).toContainEqual(expect.objectContaining({ title }));
 });
 
 test("migrates an older vault and rebuilds its projection when it opens it", async ({

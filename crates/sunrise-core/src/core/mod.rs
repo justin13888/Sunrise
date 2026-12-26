@@ -534,16 +534,22 @@ impl Core {
             let mut db = self.db.lock();
             self.engine.apply(&mut db, cmd.clone())?
         };
+        self.applied(&cmd, &res);
+        Ok(res)
+    }
+
+    /// Tell everything that follows writes that `cmd` was applied as `res`.
+    fn applied(&self, cmd: &Command, res: &CommandResult) {
         // A deleted place is unknown from now on (`docs/02-domain/places.md`
         // §Deletion): what the OS last said about it is dropped.
-        if let Command::DeletePlace(id) = &cmd {
+        if let Command::DeletePlace(id) = cmd {
             if let Some(place) = sunrise_domain::PlaceId::from_ref(*id) {
                 self.forget_place_presence(place);
             }
         }
         // Best-effort change publish; receivers are bounded broadcast channels
         // and dropped subscribers are accepted.
-        for event in published::published(&cmd, &res) {
+        for event in published::published(cmd, res) {
             let _ = self.changes_tx.send(event);
         }
         // Wake the sync driver (if running) so the new outbox row drains
@@ -551,7 +557,6 @@ impl Core {
         if self.sync_shared.is_active() {
             self.sync_shared.poke_submit();
         }
-        Ok(res)
     }
 
     /// Apply a remote op envelope (the receive half of sync).
@@ -1745,6 +1750,7 @@ mod place;
 mod planner;
 mod published;
 mod repair;
+mod replay;
 mod search;
 mod share;
 mod share_records;

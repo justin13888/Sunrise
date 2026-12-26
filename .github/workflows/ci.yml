@@ -755,6 +755,34 @@ jobs:
           command: check
           arguments: --all-features
           rust-version: stable
+      # The two lockfiles outside the root workspace, which the step above never
+      # reads: `fuzz/Cargo.lock` kept a zstd with four advisories after the root
+      # one moved off it (#1522). Advisories only, because neither ships:
+      # `libfuzzer-sys`'s licence fails the root policy and is linked into
+      # nothing released. Both read the root `deny.toml`, so every `ignore` entry
+      # is in one place. An unmaintained crate that is only a transitive
+      # dependency passes without one; `[advisories]` there says why, and names
+      # the present cases. `!cancelled()` so one lockfile's advisory does not
+      # hide another's. `mise run rust-deny` runs the same three commands; keep
+      # the two together.
+      - name: Check fuzz/Cargo.lock for advisories
+        if: ${{ !cancelled() }}
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
+        with:
+          manifest-path: fuzz/Cargo.toml
+          command: check
+          arguments: --all-features --config deny.toml
+          command-arguments: advisories
+          rust-version: stable
+      - name: Check tools/uniffi-bindgen/Cargo.lock for advisories
+        if: ${{ !cancelled() }}
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
+        with:
+          manifest-path: tools/uniffi-bindgen/Cargo.toml
+          command: check
+          arguments: --all-features --config deny.toml
+          command-arguments: advisories
+          rust-version: stable
 
   # The web core (ADR-0055): `sunrise-core` built and linted for
   # `wasm32-unknown-unknown`. The `rust` job compiles for the host only, and
@@ -1961,9 +1989,9 @@ jobs:
     name: Helm chart
     runs-on: ubuntu-24.04
     # Three pinned downloads, then `helm lint`, about forty `helm template`
-    # runs and `kubeconform` over three renders. No cluster and no build, so
-    # it runs on a pull request as well: a chart that does not render is a
-    # gate failure, not a test result.
+    # runs and `kubeconform` over three renders, twice. No cluster and no
+    # build, so it runs on a pull request as well: a chart that does not render
+    # is a gate failure, not a test result.
     timeout-minutes: 10
     env:
       HELM_VERSION: v4.3.3
@@ -1996,13 +2024,22 @@ jobs:
           tar -xzf prometheus.tgz --strip-components 1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           install -m 0755 promtool "$bin/promtool"
           echo "$bin" >> "$GITHUB_PATH"
+      - name: Cache the schemas kubeconform downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/kubeconform
+          # The whole chart: render.py pins both schema sources to a commit,
+          # and the templates and values decide which schemas are asked for.
+          # No `restore-keys`: a cache is only saved under a new key, and it
+          # should then hold what this key's run asked for and nothing older.
+          key: ${{ runner.os }}-kubeconform-${{ env.KUBECONFORM_VERSION }}-${{ hashFiles('deploy/helm/sunrise-server/**') }}
       - name: Lint, render, validate and refuse
         # `helm lint --strict` and `kubeconform -strict` over every example;
         # the properties the chart promises, read from what it renders; and
         # every contradictory or missing value refused by values.schema.json
         # with a message naming it. The script's docstring lists them.
         timeout-minutes: 5
-        run: python3 deploy/helm/sunrise-server/tests/render.py
+        run: python3 deploy/helm/sunrise-server/tests/render.py --schema-cache ~/.cache/kubeconform
       - name: Check the alert rules and fire each one
         timeout-minutes: 2
         run: |

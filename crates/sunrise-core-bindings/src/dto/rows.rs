@@ -544,6 +544,8 @@ impl From<&CommandResult> for CommandOutcome {
             revoked_by_authority,
             authority_awaits_update,
             withdrawal,
+            // What the undo history leaves out of a step; no client reads it.
+            unchanged: _,
             // What the core publishes on its change stream, which the seam
             // relays from there rather than from the result.
             events: _,

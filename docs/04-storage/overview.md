@@ -38,7 +38,7 @@ $VAULT/
 The op envelope is encrypted (per [`../03-crypto/data-encryption-format.md`](../03-crypto/data-encryption-format.md)) for transport. The vault DB is *also* encrypted at rest because:
 
 - The materialized state (decrypted entities) is in the DB.
-- We don't want a stolen-disk image to reveal anything without the OS-keystore-protected wrapping key.
+- We don't want a stolen-disk image to reveal anything without the OS-keystore-protected wrapping key. The web vault does not have this: a browser has no OS keystore, and its key is stored unprotected beside the database.
 
 ## Vault paths per platform
 
@@ -48,7 +48,7 @@ The op envelope is encrypted (per [`../03-crypto/data-encryption-format.md`](../
 | iOS | The same paths under the app container's `Library/Application Support/` |
 | Linux, Windows *(no desktop app yet)* | Only the CLI, below |
 | Android *(not built, [ADR-0027](../11-adr/0027-v1-self-host-first.md))* | `Context.filesDir/sunrise/<account>/` (private) |
-| Web *([ADR-0055](../11-adr/0055-web-wasm-core.md))* | OPFS: `vault.db` in plaintext SQLite, with the vault root stored beside it; no sync and no attachments yet |
+| Web *([ADR-0055](../11-adr/0055-web-wasm-core.md))* | OPFS: `vault.db`, encrypted with SQLCipher, and the vault root that opens it, stored unprotected beside it, so whoever can read the one can read the other; no sync and no attachments yet |
 | CLI | `$SUNRISE_VAULT`, default `~/.sunrise/vault` (`~/.sunrise-dev/vault` for a debug build) |
 
 ## Multi-account
