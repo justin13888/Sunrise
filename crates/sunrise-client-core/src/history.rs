@@ -43,12 +43,14 @@ use sunrise_core::{
     BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Facet, Query,
     QueryResult, Submitted,
 };
-use sunrise_domain::{OccurrenceKey, Routine, Task, TaskPatch, TaskState};
+use sunrise_domain::{Routine, Task, TaskPatch};
 use sunrise_id::EntityRef;
 
+mod occurrence;
 pub mod persist;
 mod reconcile;
 
+use self::occurrence::{also_restoring, occurrence_of, skips_nothing, task_of};
 use self::reconcile::{
     entry_of, facets, hold_created, is_skip, pairs, replay, Part, Renewed, Replayed,
 };
@@ -340,88 +342,6 @@ pub async fn record(
         backward,
         held: Vec::new(),
     })
-}
-
-/// Whether `cmd` skips an occurrence that is not there to be taken: its task
-/// was deleted, or it came due and none was made. An un-skip gives such an
-/// occurrence back, since the user names it, so as an undo it would bring back
-/// what this step never took.
-async fn skips_nothing(core: &Core, cmd: &Command) -> bool {
-    if !matches!(cmd, Command::SkipRoutineOccurrence { .. }) {
-        return false;
-    }
-    let Some((routine, key, task)) = occurrence_of(core, cmd).await else {
-        return false;
-    };
-    if let Some(t) = task_of(core, task).await {
-        return t.deleted;
-    }
-    let due = routine
-        .occurrence_civil(&key)
-        .and_then(|c| routine.occurrence_instant(c, &core.reader_zone()));
-    due.is_some_and(|at| at <= crate::vocab::instant_at(core.now_ms()))
-}
-
-/// `entry`, the step of a skip or an un-skip, with the command that puts back
-/// what its inverse alone does not of `found`, the occurrence's task as the
-/// step found it:
-///
-/// - An un-skip gives back an occurrence the user had worked on and then
-///   deleted. A skip leaves such a one open, so the undo deletes it too.
-/// - A skip drops the open occurrence of a routine that repeats after
-///   completion, and an un-skip reopens it as not started. One that was in
-///   progress is that again.
-async fn also_restoring(
-    core: &Core,
-    mut entry: UndoEntry,
-    found: &Task,
-) -> Result<UndoEntry, NotUndoable> {
-    let Some(now) = task_of(core, found.id).await else {
-        return Ok(entry);
-    };
-    let to = |state: TaskState| Command::UpdateTask {
-        id: found.id,
-        patch: TaskPatch {
-            state: Some(state),
-            ..TaskPatch::default()
-        },
-    };
-    let (undo, redo) = if found.deleted && !now.deleted {
-        let taken = core.skip_takes(found.id).await;
-        if taken.map_err(|_| NotUndoable::Unsupported)? {
-            return Ok(entry);
-        }
-        (Command::DeleteTask(found.id), Command::Restore(found.id))
-    } else if found.state != TaskState::Todo && found.is_open() && !now.is_open() {
-        (to(found.state.clone()), to(TaskState::Todo))
-    } else {
-        return Ok(entry);
-    };
-    entry.backward.push(undo);
-    entry.forward.insert(0, redo);
-    Ok(entry)
-}
-
-async fn task_of(core: &Core, id: EntityRef) -> Option<Task> {
-    match core.query(Query::EntityById(id)).await {
-        Ok(QueryResult::Task(t)) => Some(*t),
-        _ => None,
-    }
-}
-
-/// The routine a skip or an un-skip is of, the key it names and the task of
-/// that occurrence.
-async fn occurrence_of(core: &Core, cmd: &Command) -> Option<(Routine, OccurrenceKey, EntityRef)> {
-    let (Command::SkipRoutineOccurrence { id, occurrence_key }
-    | Command::UnskipRoutineOccurrence { id, occurrence_key }) = cmd
-    else {
-        return None;
-    };
-    let Ok(QueryResult::Routine(r)) = core.query(Query::EntityById(*id)).await else {
-        return None;
-    };
-    let task = r.routine.occurrence_task_id(occurrence_key);
-    Some((r.routine, occurrence_key.clone(), task))
 }
 
 /// Build the step that undoes a create, from the id the core just minted.
