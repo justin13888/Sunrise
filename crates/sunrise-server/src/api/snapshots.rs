@@ -28,18 +28,24 @@
 //! # The latest is the last pinned
 //!
 //! The relay cannot order two records it cannot open, so a pin replaces the
-//! one before it, whoever wrote either. Only a stream's compactor publishes,
-//! so two writers race only while the election changes hands, and a reader
-//! that applies an older record loses nothing: applying a snapshot is a join.
+//! one before it, whoever wrote either. A publisher can: it reads the pin,
+//! decides whether its own record may replace it, and names it in `?replaces=`.
+//! Where another device pinned in between, the relay answers
+//! `409 SNAPSHOT_SUPERSEDED` and writes nothing, so a record is never deleted
+//! by a publisher that has not seen it (#1530).
+//!
+//! The condition is a query and not a body field, because a relay from before
+//! it refuses a body with a field it does not know. A client from before it
+//! sends none, and its pin replaces whatever is in place, as it always did.
 
 use crate::api::account_deletion::refuse_if_pending;
 use crate::api::blobs::{account, not_found, reader_account, GrantQuery};
-use crate::api::error::ApiError;
+use crate::api::error::{codes, ApiError};
 use crate::api::ids::{hex_pattern, parse_blob_id, parse_hex16};
 use crate::api::signed::{Signed, SignedParts};
 use crate::blob::Manifest;
 use crate::state::ServerState;
-use crate::store::PinnedSnapshot;
+use crate::store::{PinnedSnapshot, Replaces, SnapshotPinned};
 use kynos::di::inject::Inject;
 use kynos::extract::body::json::Json;
 use kynos::extract::params::path::Path;
@@ -86,6 +92,43 @@ pub struct StreamPath {
     pub stream_id: StreamIdHex,
 }
 
+/// The pin a publisher read: a `blb_` blob id, or `none`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(transparent)]
+pub struct ReplacesPin(pub String);
+
+impl kynos::schema::Schema for ReplacesPin {
+    fn schema(registry: &mut kynos::schema::registry::Registry) -> OpenApiSchema {
+        hex_pattern(registry, "^(none|blb_[0-9a-f]{32})$")
+    }
+}
+
+impl std::str::FromStr for ReplacesPin {
+    type Err = std::convert::Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self(s.to_owned()))
+    }
+}
+
+impl std::fmt::Display for ReplacesPin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Its schema is one string, so one query value carries it.
+impl kynos::schema::ParamValue for ReplacesPin {}
+
+/// The query `PUT /api/v1/snapshots/{stream_id}` takes.
+#[derive(Debug, Clone, Deserialize, kynos::Schema, kynos::QueryParams)]
+pub struct PinQuery {
+    /// The `blob_id` of the pin this one replaces, as the publisher last read
+    /// it, or `none` when it read none. Any other pin in place is
+    /// `409 SNAPSHOT_SUPERSEDED`. Absent, the pin replaces whatever is there.
+    pub replaces: Option<ReplacesPin>,
+}
+
 /// `PUT /api/v1/snapshots/{stream_id}` request body.
 #[derive(Debug, Clone, Serialize, Deserialize, kynos::Schema)]
 #[serde(deny_unknown_fields)]
@@ -126,12 +169,14 @@ impl StreamSnapshot {
 /// Make a committed blob its stream's latest snapshot record.
 ///
 /// The blob must be this account's, readable, and start with the snapshot
-/// record's magic prefix. The blob the previous pin named is deleted once
+/// record's magic prefix, and `replaces`, where given, must name the pin in
+/// place. The blob the previous pin named is deleted once
 /// nothing else names it: the relay keeps one record per stream.
 #[kynos::put("/api/v1/snapshots/{stream_id}", operation_id = "pinStreamSnapshot")]
 pub async fn pin(
     Inject(state): Inject<ServerState>,
     Path(path): Path<StreamPath>,
+    Query(query): Query<PinQuery>,
     Signed {
         caller,
         value: body,
@@ -139,6 +184,11 @@ pub async fn pin(
 ) -> Result<Json<StreamSnapshot>, ApiError> {
     let stream_id = parse_hex16(&path.stream_id.0, "stream_id")?;
     let blob = parse_blob_id(&body.blob_id)?;
+    let replaces = match query.replaces.as_ref().map(|r| r.0.as_str()) {
+        None => Replaces::Anything,
+        Some("none") => Replaces::Exactly(None),
+        Some(id) => Replaces::Exactly(Some(parse_blob_id(id)?)),
+    };
     refuse_if_pending(&state, &caller).await?;
     let account_key = account(&caller);
     // The same `404` as a fetch: no oracle for another account's ciphertext.
@@ -170,7 +220,19 @@ pub async fn pin(
         published_by: caller.device.as_ref().map(|d| d.device_id.clone()),
         published_at_ms: state.clock.now_ms(),
     };
-    let released = state.store.pin_snapshot(account_id, &pinned).await?;
+    let released = match state
+        .store
+        .pin_snapshot(account_id, &pinned, replaces)
+        .await?
+    {
+        SnapshotPinned::Pinned { released } => released,
+        SnapshotPinned::Superseded => {
+            return Err(ApiError::conflict(
+                codes::SNAPSHOT_SUPERSEDED,
+                "another snapshot record was pinned since this one was read",
+            ))
+        }
+    };
     tracing::info!(
         ev = "srv.snapshot.pinned",
         account_h = %crate::logging::account_h(account_id),
@@ -355,6 +417,52 @@ mod tests {
             .await
             .assert_status(StatusCode::OK);
         assert_eq!(client.metrics.get("sunrise_snapshot_pin_total"), 2);
+    }
+
+    /// A publisher that names the pin it read replaces only that one. A client
+    /// from before the condition names none, and still pins (the test above).
+    #[tokio::test]
+    async fn a_pin_that_names_what_it_replaces_replaces_only_that() {
+        let (client, _guard) = Client::with_blob_root();
+        let first = upload(&client, BEARER, &record(1)).await;
+        let second = upload(&client, BEARER, &record(2)).await;
+        let pin_over = async |blob_id: &str, replaces: &str| {
+            client
+                .send_as(
+                    Method::PUT,
+                    &format!("/api/v1/snapshots/{STREAM}?replaces={replaces}"),
+                    Some(BEARER),
+                    Some(&serde_json::json!({ "blob_id": blob_id })),
+                )
+                .await
+        };
+        let pinned = async || {
+            let res = latest(&client, BEARER).await;
+            res.json()["blob_id"].as_str().map(str::to_owned)
+        };
+
+        let absent = pin_over(&first, &second).await;
+        absent.assert_status(StatusCode::CONFLICT);
+        assert_eq!(absent.json()["code"], codes::SNAPSHOT_SUPERSEDED);
+        assert_eq!(pinned().await, None, "nothing was written");
+        pin_over(&first, "none").await.assert_status(StatusCode::OK);
+
+        for stale in ["none", second.as_str()] {
+            let res = pin_over(&second, stale).await;
+            res.assert_status(StatusCode::CONFLICT);
+            assert_eq!(pinned().await.as_ref(), Some(&first), "{stale}");
+        }
+        client
+            .send(Method::GET, &format!("/api/v1/blobs/{first}"), None)
+            .await
+            .assert_status(StatusCode::OK);
+        pin_over(&second, &first)
+            .await
+            .assert_status(StatusCode::OK);
+        assert_eq!(pinned().await, Some(second));
+        pin_over(&first, "blb_short")
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
     }
 
     /// Only a snapshot record is pinned, so a later pin can never delete an

@@ -138,8 +138,7 @@ final class TabShellUITests: SunriseUITestCase {
         activate(app.buttons["capture"], named: "Calendar's Capture button")
 
         let field = app.textFields["quick-capture.field"]
-        activate(field, named: "the capture sheet's field")
-        field.typeText("Book the ferry")
+        enter("Book the ferry", into: field, named: "the capture sheet's field")
 
         let add = app.buttons["quick-capture.add"]
         XCTAssertTrue(
@@ -236,8 +235,7 @@ final class TabShellUITests: SunriseUITestCase {
         activate(app.buttons["capture"], named: "Calendar's Capture button")
 
         let field = app.textFields["quick-capture.field"]
-        activate(field, named: "the capture sheet's field")
-        field.typeText("Book the ferry")
+        enter("Book the ferry", into: field, named: "the capture sheet's field")
 
         let add = app.buttons["quick-capture.add"]
         XCTAssertTrue(

@@ -39,5 +39,5 @@ pub use sse::SseTransport;
 pub use state::SyncState;
 pub use transport::{
     BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
-    RevokeOutcome, SnapshotPin, Transport, TransportError,
+    RevokeOutcome, SnapshotPin, SnapshotPinned, Transport, TransportError,
 };

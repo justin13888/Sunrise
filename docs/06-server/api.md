@@ -590,7 +590,7 @@ the three blob steps above and then pins it here.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| PUT | `/api/v1/snapshots/<stream_id>` | `{ blob_id }` | `200 { stream_id, blob_id, size_bytes, published_at_ms }` |
+| PUT | `/api/v1/snapshots/<stream_id>?replaces=` | `{ blob_id }` | `200 { stream_id, blob_id, size_bytes, published_at_ms }` |
 | GET | `/api/v1/snapshots/<stream_id>` | — | `200 { stream_id, blob_id, size_bytes, published_at_ms }`, or `404` |
 
 `stream_id` is 32 lowercase hex characters. Both routes are signed like the
@@ -599,7 +599,13 @@ the `blob` rate-limit group. Implemented in `api/snapshots.rs`, over
 `store/snapshots.rs` (relay migration 0006).
 
 - **One per stream, the last one pinned.** The relay cannot order two records
-  it cannot open, so a pin replaces the one before it. It then deletes the
+  it cannot open, so the publisher does: `replaces` is the `blob_id` of the pin
+  it last read, or `none` when it read none. Any other pin in place is
+  `409 SNAPSHOT_SUPERSEDED` and nothing is written; the publisher reads again.
+  Without `replaces`, which a client from before it does not send, the pin
+  replaces whatever is there. It is a query, signed with the path, because a
+  relay from before it refuses a body field it does not know and ignores a
+  query. After a replacement the relay deletes the
   blob the old pin named, unless another of the account's pins names it. Pins
   are not touched by op retention, and go only with the account. The
   maintenance pass never collects a pinned blob, even one with a tombstone.

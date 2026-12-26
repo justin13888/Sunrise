@@ -425,9 +425,7 @@ private struct BlockerPicker: View {
             .task(id: text) { await model.search(text) }
         }
         .accessibilityIdentifier("blockers.picker")
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 380)
-        #endif
+        .macSheetFrame(minWidth: 420, minHeight: 380)
     }
 }
 

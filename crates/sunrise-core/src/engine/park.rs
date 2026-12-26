@@ -304,7 +304,9 @@ impl Engine {
                             .unwrap_or_default(),
                         seq = header.as_ref().map_or(0, |h| h.seq),
                         cause = match e {
-                            EngineError::RemoteOpInvalid(_) => "remote_op_invalid",
+                            EngineError::RemoteOpInvalid(_) | EngineError::RemoteOpWrongKey => {
+                                "remote_op_invalid"
+                            }
                             EngineError::UnknownDevice => "unknown_device",
                             _ => "other",
                         },

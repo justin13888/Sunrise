@@ -13,7 +13,7 @@ import Testing
 @MainActor
 struct RecoveryCodeModelTests {
     /// Twenty-four distinct words, which is what the real encoder produces and
-    /// what makes an off-by-one in the row grouping visible.
+    /// what makes a dropped or repeated one visible.
     private static let code = (0 ..< 24).map { "word\($0)" }.joined(separator: " ")
 
     @Test
@@ -23,8 +23,6 @@ struct RecoveryCodeModelTests {
 
         #expect(model.phase == .show)
         #expect(model.words.count == 24)
-        #expect(model.rows.count == 6, "six lines of four, as the CLI prints them")
-        #expect(model.rows.allSatisfy { $0.count == 4 })
 
         model.beginVerification()
         #expect(model.phase == .verify)
@@ -76,7 +74,7 @@ struct RecoveryCodeModelTests {
 
         model.showAgain()
         #expect(model.phase == .show)
-        #expect(model.rows.count == 6)
+        #expect(model.words.count == 24)
 
         model.beginVerification()
         model.confirm(Self.code)

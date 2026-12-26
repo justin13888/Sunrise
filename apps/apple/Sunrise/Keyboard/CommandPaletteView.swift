@@ -18,7 +18,7 @@ struct CommandPaletteView: View {
             Divider()
             rows
         }
-        .frame(width: 460, height: 380)
+        .macSheetFrame(width: 460, height: 380)
         .task { focused = true }
     }
 
@@ -182,7 +182,7 @@ struct CheatSheetView: View {
             }
             .padding(16)
         }
-        .frame(width: 460, height: 560)
+        .macSheetFrame(width: 460, height: 560)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("cheatsheet")
     }

@@ -6,8 +6,10 @@
 //! baseline driver captures that in its own process; this is the same capture
 //! for the `HEAD` cores in the test process.
 
-use std::sync::{Mutex, OnceLock};
+use std::fmt::Write as _;
+use std::sync::{LazyLock, Mutex, OnceLock};
 
+use tokio::time::Instant;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::Layer;
@@ -23,7 +25,22 @@ pub struct LoggedEvent {
     pub cause: Option<String>,
     /// The human-readable message.
     pub message: String,
+    /// When it was logged, in milliseconds since the capture was installed,
+    /// and the fields that tell one stall from another. Empty for an event of
+    /// the baseline's, whose driver this checkout does not extend.
+    pub detail: String,
 }
+
+/// The `INFO` events kept beside every warning: a device caught up from a
+/// record, and a request the relay refused. A wait that times out prints them.
+const KEPT_INFO: [&str; 6] = [
+    "sync.snapshot.recovered",
+    "sync.snapshot.published",
+    "sync.snapshot.withheld",
+    "sync.session.opened",
+    "sync.session.closed",
+    "srv.ratelimit.rejected",
+];
 
 impl LoggedEvent {
     /// Whether this is the sync driver classing an inbound op as corruption.
@@ -46,11 +63,13 @@ impl LoggedEvent {
             ev: text("ev"),
             cause: text("cause"),
             message: text("message").unwrap_or_default(),
+            detail: String::new(),
         }
     }
 }
 
 static HEAD_EVENTS: Mutex<Vec<LoggedEvent>> = Mutex::new(Vec::new());
+static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
 static INSTALLED: OnceLock<bool> = OnceLock::new();
 
 #[derive(Default)]
@@ -58,6 +77,18 @@ struct Fields {
     ev: Option<String>,
     cause: Option<String>,
     message: String,
+    rest: String,
+}
+
+impl Fields {
+    fn keep(&mut self, name: &str, value: &str) {
+        if matches!(
+            name,
+            "stream_h" | "blob_h" | "reason" | "err_code" | "result" | "endpoint" | "delay_ms"
+        ) {
+            let _ = write!(self.rest, " {name}={value}");
+        }
+    }
 }
 
 impl Visit for Fields {
@@ -66,7 +97,7 @@ impl Visit for Fields {
             "ev" => self.ev = Some(value.to_owned()),
             "cause" => self.cause = Some(value.to_owned()),
             "message" => value.clone_into(&mut self.message),
-            _ => {}
+            name => self.keep(name, value),
         }
     }
 
@@ -76,7 +107,7 @@ impl Visit for Fields {
             "ev" => self.ev = Some(text),
             "cause" => self.cause = Some(text),
             "message" => self.message = text,
-            _ => {}
+            name => self.keep(name, &text),
         }
     }
 }
@@ -89,7 +120,10 @@ impl<S: tracing::Subscriber> Layer<S> for Capture {
         event.record(&mut fields);
         let level = *event.metadata().level();
         // The one debug event kept: the sync driver's loss evidence.
-        let kept = fields.ev.as_deref() == Some("sync.loss_evidence");
+        let kept = fields
+            .ev
+            .as_deref()
+            .is_some_and(|ev| ev == "sync.loss_evidence" || KEPT_INFO.contains(&ev));
         if level > tracing::Level::WARN && !kept {
             return;
         }
@@ -99,6 +133,7 @@ impl<S: tracing::Subscriber> Layer<S> for Capture {
                 ev: fields.ev,
                 cause: fields.cause,
                 message: fields.message,
+                detail: format!("+{}ms{}", STARTED.elapsed().as_millis(), fields.rest),
             });
         }
     }
@@ -112,6 +147,7 @@ impl<S: tracing::Subscriber> Layer<S> for Capture {
 /// pass vacuously.
 pub fn install_event_capture() -> bool {
     *INSTALLED.get_or_init(|| {
+        LazyLock::force(&STARTED);
         let filter = tracing_subscriber::filter::filter_fn(|meta| {
             meta.target().starts_with("sunrise") || *meta.level() <= tracing::Level::WARN
         });

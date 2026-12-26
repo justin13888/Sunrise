@@ -482,7 +482,7 @@ async fn the_sync_tick_compacts_at_most_once_a_day() {
     );
     assert!(matches!(
         core.apply_stream_snapshot(b"SR\x04\x00\x01junk"),
-        Err(CoreError::Engine(EngineError::Invalid(why))) if why == "snapshot: not canonical CBOR"
+        Err(CoreError::Engine(EngineError::SnapshotRefused { why, .. })) if why == "not canonical CBOR"
     ));
     assert_eq!(core.stream_snapshot([0x11; 16]).unwrap(), None);
     core.close().await.unwrap();

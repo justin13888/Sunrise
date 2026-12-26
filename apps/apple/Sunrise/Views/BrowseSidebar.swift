@@ -371,9 +371,8 @@ private struct DeleteStreamSheet: View {
                 }
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 250)
-        #else
+        .macSheetFrame(minWidth: 380, minHeight: 250)
+        #if !os(macOS)
         .presentationDetents([.medium])
         #endif
     }

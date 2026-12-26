@@ -248,6 +248,36 @@ class SunriseUITestCase: XCTestCase {
         #endif
     }
 
+    /// Type into an empty field, and fail unless the field then holds exactly
+    /// that text.
+    ///
+    /// `typeText` reports nothing when keystrokes go missing. A saved view was
+    /// once stored as "m" because the field held only the first letter of
+    /// "mornings" when Save was pressed, and the test failed later, on the
+    /// menu (#1535). Checked here, a lost keystroke is named where it was lost
+    /// and nothing is committed under a cut-off name. The text is never typed
+    /// again: a retry would hide an app that drops input.
+    ///
+    /// The wait is for the last keystroke to reach the accessibility tree.
+    func enter(
+        _ text: String,
+        into field: XCUIElement,
+        named name: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        activate(field, named: name, file: file, line: line)
+        field.typeText(text)
+        _ = waitUntil(timeout: 5) { field.value as? String == text }
+        XCTAssertEqual(
+            field.value as? String,
+            text,
+            "\(name) holds everything typed into it",
+            file: file,
+            line: line
+        )
+    }
+
     /// Get past first run.
     ///
     /// Every launch lands on `.firstRun`: the scratch directory is empty and
@@ -296,8 +326,7 @@ class SunriseUITestCase: XCTestCase {
         line: UInt = #line
     ) {
         let field = app.textFields["capture.field"]
-        activate(field, named: "the capture field", file: file, line: line)
-        field.typeText(text)
+        enter(text, into: field, named: "the capture field", file: file, line: line)
         // Add is disabled until the debounced preview lands, which is itself a
         // round trip through the core.
         let add = app.buttons["capture.add"]

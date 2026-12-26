@@ -86,6 +86,13 @@ allowed to move, the solver picks the one that minimizes, in order:
 4. total displacement, in seconds, summed over moved items;
 5. the ordered list of moved ids (a stable tie-break on `EntityRef` bytes).
 
+*Amended (2026-12,
+[#1541](https://github.com/justin13888/Sunrise/issues/1541)): between 1 and 2
+comes the number of items left where they are under the drop, overlapping it or
+closer to it than the gap. A block has no no-time lane to be unscheduled to, so
+one with no room stays where it is, and an arrangement where everything fits is
+preferred to that however many items it moves.*
+
 Fixed items are not in the objective at all, because they are not movable:
 external calendar events are always fixed, `fixed` blocks are fixed, and so is
 anything that has already ended or is in progress at `now`. A position that

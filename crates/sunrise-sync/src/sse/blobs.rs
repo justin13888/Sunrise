@@ -8,7 +8,7 @@
 
 use super::rest::{bind, settle, Settled, BLOB_FETCH, CHUNK_UPLOAD, DOCUMENT_CALL};
 use super::SseTransport;
-use crate::transport::{BlobCommit, SnapshotPin, TransportError};
+use crate::transport::{BlobCommit, SnapshotPin, SnapshotPinned, TransportError};
 use sunrise_relay_client::api::{self, types};
 
 impl SseTransport {
@@ -163,29 +163,39 @@ impl SseTransport {
         Err(self.refuse(&reply))
     }
 
+    /// `PUT /api/v1/snapshots/{stream_id}?replaces=`, the pin in place as the
+    /// caller last read it, `none` where it read none. The query is signed with
+    /// the path.
     pub(super) async fn pin_snapshot(
         &self,
         stream_id: &[u8; 16],
         blob_id: &[u8; 16],
-    ) -> Result<SnapshotPin, TransportError> {
+        replaces: Option<&[u8; 16]>,
+    ) -> Result<SnapshotPinned, TransportError> {
         let stream = hex::encode(stream_id);
         let body = types::PinSnapshotRequest {
             blob_id: format!("blb_{}", hex::encode(blob_id)),
         };
-        let binding = self.sign_json("PUT", &format!("/api/v1/snapshots/{stream}"), Some(&body))?;
+        let replaces =
+            replaces.map_or_else(|| "none".to_owned(), |r| format!("blb_{}", hex::encode(r)));
+        let path = format!("/api/v1/snapshots/{stream}?replaces={replaces}");
+        let binding = self.sign_json("PUT", &path, Some(&body))?;
         let exchange = self.exchange(DOCUMENT_CALL)?;
+        let params = bind!(api::PinStreamSnapshotParams::default(), binding).replaces(replaces);
         let result = exchange
             .client()
-            .pin_stream_snapshot(
-                stream,
-                bind!(api::PinStreamSnapshotParams::default(), binding),
-                &body,
-            )
+            .pin_stream_snapshot(stream, params, &body)
             .await;
-        match settle(&exchange, result)? {
-            Settled::Value(pin) => snapshot_pin_of(&pin),
-            Settled::Refused(reply) => Err(self.refuse(&reply)),
+        let reply = match settle(&exchange, result)? {
+            Settled::Value(_) => return Ok(SnapshotPinned::Pinned),
+            Settled::Refused(reply) => reply,
+        };
+        // `409 SNAPSHOT_SUPERSEDED`: another device pinned since this one read.
+        // Not a failure; the caller reads the pin again.
+        if reply.status.as_u16() == 409 {
+            return Ok(SnapshotPinned::Superseded);
         }
+        Err(self.refuse(&reply))
     }
 }
 

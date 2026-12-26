@@ -24,7 +24,7 @@ struct ConstraintSections: View {
     private var rulesSection: some View {
         Section {
             ForEach(model.rules(catalogue: catalogue)) { row in
-                DisclosureGroup(isExpanded: isOpen(row.index)) {
+                FoldingGroup(isExpanded: isOpen(row.index)) {
                     RuleControls(row: row) { model.setRule(at: row.index, to: $0) } remove: {
                         // Every later rule moves up one, so what is open is
                         // not what was opened.
