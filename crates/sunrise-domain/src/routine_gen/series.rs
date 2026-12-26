@@ -230,3 +230,32 @@ fn civil_utc(civil: DateTime) -> Option<Timestamp> {
 pub fn parse_occurrence_key(key: &str) -> Option<DateTime> {
     OccurrenceKey::from(key).civil()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ciborium::value::Value;
+    use sunrise_cbor::CborValue;
+    use sunrise_id::EntityKind;
+
+    /// A routine an older build split names its root in a field this build
+    /// does not have. Its occurrences keep the ids they had under that root,
+    /// and a value that names no entity leaves it its own root.
+    #[test]
+    fn a_split_routine_is_keyed_on_the_one_it_was_split_from() {
+        let mut r = crate::streak::tests::routine();
+        let first = EntityRef::new(EntityKind::Routine, [0xF1; 16]);
+        assert_eq!(r.series_root(), r.id);
+
+        let split_from = |v| [("split_from".to_owned(), CborValue(v))].into();
+        r.unknown = split_from(Value::serialized(&first).unwrap());
+        assert_eq!(r.series_root(), first);
+        let key: OccurrenceKey = "2026-03-05T09:00".into();
+        assert_eq!(r.occurrence_task_id(&key), occurrence_task_id(&first, &key));
+
+        for damaged in [Value::Null, Value::Text("first".into())] {
+            r.unknown = split_from(damaged);
+            assert_eq!(r.series_root(), r.id);
+        }
+    }
+}

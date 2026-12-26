@@ -16,6 +16,7 @@
 //!   was last done (ADR-0082);
 //! - `occurrences` says which occurrence the engine may still rewrite or take
 //!   back, and does;
+//! - `settle` takes back what a merged routine no longer has;
 //! - `view` is what a view shows of a routine and its occurrences;
 //! - `streak` is what a completion writes;
 //! - `rows` is how a routine is stored.
@@ -32,6 +33,7 @@ mod completion;
 mod generate;
 mod occurrences;
 mod rows;
+mod settle;
 mod streak;
 mod view;
 
@@ -43,8 +45,9 @@ pub(super) use rows::{
 pub(super) use streak::StreakWrite;
 
 use super::ids::{home_of, ms_to_ts, require_kind};
+use super::merge::UNTOUCHED;
 use super::task::read_task;
-use super::write::Appended;
+use super::write::{Appended, PatchBuilder};
 use super::{Engine, EngineError, META_STREAM};
 use crate::commands::CommandResult;
 use crate::feature::{
@@ -61,7 +64,10 @@ use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
 
 use generate::{build_routine_task, is_stopped};
-use occurrences::{generated_tombstone, is_untouched, planned_civil, presence, Presence};
+use occurrences::{
+    generated_tombstone, is_untouched, planned_after, planned_civil, presence, Presence,
+};
+use settle::{occurrence_of_task, Changed};
 
 /// The feature a routine op uses when it carries a routine time that is no
 /// instant (#506): a `floating` or `zoned` anchor, an `all_day` end.
@@ -150,9 +156,9 @@ impl Engine {
         let (op_id, seq) = (done.op_id, done.seq);
 
         // Materialize the near-horizon occurrences for the freshly-created
-        // routine (first run: `materialized_until` is 0, so the window opens at
-        // `starts_at` and any missed occurrences run the catchup policy).
-        self.materialize_one_routine(db, &routine, now_ms)?;
+        // routine: the window opens at `starts_at`, and what is before now runs
+        // the catch-up policy.
+        self.generate_ahead(db, &routine, now_ms, true)?;
 
         Ok(CommandResult::new(routine_id, None, op_id, seq))
     }
@@ -180,12 +186,11 @@ impl Engine {
 
     /// An edit of the whole series ([`RoutineScope::All`]): the routine itself.
     ///
-    /// A re-key (the rule, the anchor or the end changed) tombstones the
-    /// untouched future occurrences the new rule no longer has, and a
-    /// template or constraint change propagates to every untouched open
-    /// occurrence, past ones included (§Template propagation). Both are
-    /// written in the routine op's transaction: in a field-ops vault one
-    /// group, so no replica shows the new routine beside its old occurrences
+    /// It takes back the untouched occurrences the edited routine does not
+    /// have ([`Engine::surplus`]), and a template or constraint change
+    /// propagates to every unedited open occurrence, past ones included
+    /// (§Template propagation). Both are written in one group with the routine
+    /// op, so no replica shows the new routine beside its old occurrences
     /// (ADR-0065 §6).
     fn edit_series(
         &self,
@@ -201,7 +206,7 @@ impl Engine {
         let effect = patch.apply_to(&mut routine, now)?;
         if effect.new_series && routine.repeats_after_completion() {
             // A series that begins with this edit begins no earlier (ADR-0082).
-            self.anchor_no_earlier_than_today(&mut routine, now);
+            self.anchor_no_earlier_than_today(db.conn(), &mut routine, now)?;
         }
 
         self.require_routine_features(db, &routine)?;
@@ -214,17 +219,26 @@ impl Engine {
             effect.template,
             now,
         )?;
-        let stops = is_stopped(&routine) && !is_stopped(&was);
-        if routine.archived && stops {
-            let held: BTreeSet<EntityRef> = work.dropped.iter().map(|t| t.id).collect();
-            work.dropped.extend(
-                self.untouched_ahead(db.conn(), &routine, now)?
-                    .into_iter()
-                    .filter(|t| !held.contains(&t.id)),
-            );
-            let gone: BTreeSet<EntityRef> = work.dropped.iter().map(|t| t.id).collect();
-            work.rewritten.retain(|t| !gone.contains(&t.id));
-        }
+        let reader = self.device_zone();
+        let untouched = Self::open_occurrences(db.conn(), id, UNTOUCHED)?;
+        let mut gone = self.surplus(db.conn(), &routine, &untouched, Changed::at(now), now)?;
+        // What came due while the routine was paused was not missed, so a
+        // deadline does not make it late once the pause is over.
+        let paused = Changed::read(db.conn(), id, now)?.pause;
+        gone.extend(untouched.into_iter().filter(|t| {
+            t.hard_due_at.is_some()
+                && occurrence_of_task(t, &was, &reader).is_some_and(|o| {
+                    o.at > paused
+                        && o.at <= now
+                        && was.is_paused_at(&o, &reader)
+                        && !routine.is_paused_at(&o, &reader)
+                })
+        }));
+        gone.append(&mut work.dropped);
+        let mut seen = BTreeSet::new();
+        gone.retain(|t| seen.insert(t.id));
+        work.rewritten.retain(|t| !seen.contains(&t.id));
+        work.dropped = gone;
         let done = db.with_tx(|tx| -> rusqlite::Result<Appended> {
             let mut members = vec![(op.clone(), META_STREAM)];
             for t in &work.dropped {
@@ -243,22 +257,67 @@ impl Engine {
         } else {
             self.materialize_one_routine(db, &routine, now_ms)?;
         }
+        // The open occurrence was due and its series has ended: the calendar's
+        // own for today, already due, takes its place.
+        let was_due = |t: &Task| !planned_after(t, now, &reader);
+        if effect.new_series
+            && !routine.repeats_after_completion()
+            && work.dropped.iter().any(was_due)
+        {
+            self.give_today(db, &routine, now_ms)?;
+        }
 
         Ok(CommandResult::new(id, None, op_id, seq))
     }
 
-    /// Move `routine`'s anchor up to today, at its time of day, when it is
-    /// before it.
-    fn anchor_no_earlier_than_today(&self, routine: &mut Routine, now: jiff::Timestamp) {
+    /// Give the last occurrence of `routine` that came due today, unless this
+    /// replica holds it.
+    fn give_today(&self, db: &mut Db, routine: &Routine, now_ms: u64) -> Result<(), EngineError> {
         let reader = self.device_zone();
-        let today = now.to_zoned(routine.occurrence_zone(&reader)).date();
-        if let Some(anchor) = routine.anchor_civil().filter(|c| c.date() < today) {
-            let civil = today.to_datetime(anchor.time());
+        let now = ms_to_ts(now_ms.cast_signed());
+        let Ok(today) = now.to_zoned(reader.clone()).start_of_day() else {
+            return Ok(());
+        };
+        let shifts = super::shift::keyed_shifts(db.conn())?;
+        let window = (today.timestamp(), ms_to_ts(now_ms.cast_signed() + 1));
+        let due = routine
+            .occurrences_under_shifts(window, &reader, &shifts, &routine.shift_policy)
+            .map_err(|e| EngineError::Invalid(format!("routine expand: {e}")))?;
+        if let Some(last) = due.generate.last() {
+            let task = build_routine_task(routine, last, None, now_ms, &reader);
+            db.with_tx(|tx| self.generate(tx, task, now_ms))?;
+        }
+        Ok(())
+    }
+
+    /// Move `routine`'s anchor up to today, at its time of day, when it is
+    /// before it; to tomorrow when a touched occurrence of the calendar rule
+    /// it had is still open today, so the day has one.
+    fn anchor_no_earlier_than_today(
+        &self,
+        conn: &rusqlite::Connection,
+        routine: &mut Routine,
+        now: jiff::Timestamp,
+    ) -> Result<(), EngineError> {
+        let reader = self.device_zone();
+        let mut first = now.to_zoned(routine.occurrence_zone(&reader)).date();
+        for t in Self::open_occurrences(conn, routine.id, "1")? {
+            if planned_civil(&t).is_some_and(|c| c.date() == first)
+                && routine.places(&[t.id]).is_empty()
+                && !is_untouched(conn, t.id)?
+            {
+                first = first.tomorrow().unwrap_or(first);
+                break;
+            }
+        }
+        if let Some(anchor) = routine.anchor_civil().filter(|c| c.date() < first) {
+            let civil = first.to_datetime(anchor.time());
             routine.starts_at = match &routine.starts_at {
                 SunriseTime::Floating { .. } => SunriseTime::floating(civil),
                 _ => routine.occurrence_time(civil),
             };
         }
+        Ok(())
     }
 
     /// An edit of one occurrence ([`RoutineScope::This`]): written onto that
@@ -397,7 +456,9 @@ impl Engine {
         routine.deleted = true;
         routine.updated_at = ms_to_ts(now_ms.cast_signed());
         self.require_routine_features(db, &routine)?;
-        let dropped = self.untouched_ahead(db.conn(), &routine, routine.updated_at)?;
+        let now = routine.updated_at;
+        let untouched = Self::open_occurrences(db.conn(), id, UNTOUCHED)?;
+        let dropped = self.surplus(db.conn(), &routine, &untouched, Changed::at(now), now)?;
         let op = InnerOp::RoutineDelete(Box::new(routine));
         let done = db.with_tx(|tx| self.write_and_take_back(tx, op, &dropped, now_ms))?;
         Ok(CommandResult::new(id, None, done.op_id, done.seq))
@@ -481,8 +542,11 @@ impl Engine {
     /// too, since the user asked for it by name.
     ///
     /// Of a routine that repeats after completion the occurrence is reopened,
-    /// which takes the one after it back while that is untouched. An
-    /// occurrence whose task the user deleted stays deleted.
+    /// which takes the one after it back while that is untouched. A build
+    /// before this one skipped by deleting the task as a user would, and
+    /// nothing tells that from a deletion the user made, so a deleted task
+    /// comes back too: it is the occurrence the user named. One already due is
+    /// theirs from then on, and no device takes it back.
     ///
     /// # Errors
     /// [`EngineError::NotFound`] when the user did not skip `key`. A context
@@ -518,7 +582,16 @@ impl Engine {
         }
         self.require_routine_features(db, &routine)?;
         let op = InnerOp::RoutineUpdate(Box::new(routine.clone()));
-        let done = db.with_tx(|tx| self.append_and_fold(tx, &op, &META_STREAM, now_ms))?;
+        let deleted = read_task(db.conn(), task_id.bytes())?.is_some_and(|t| t.deleted)
+            && presence(db.conn(), task_id.bytes())? == Presence::Held;
+        let done = db.with_tx(|tx| {
+            let mut members = vec![(op.clone(), META_STREAM)];
+            if deleted {
+                members.extend(user_restore(tx, task_id)?);
+            }
+            let done = self.append_and_fold_group(tx, members, now_ms)?;
+            Ok(Appended::first_of(&done))
+        })?;
         self.materialize_one_routine(db, &routine, now_ms)?;
         // Generation makes what is ahead. One already due it would leave to
         // the catch-up policy, but this one was asked for.
@@ -526,8 +599,14 @@ impl Engine {
             .occurrence_civil(key)
             .and_then(|c| routine.occurrence_instant(c, &self.device_zone()))
             .is_some_and(|at| at <= routine.updated_at);
-        if due && !is_stopped(&routine) && presence(db.conn(), task_id.bytes())? != Presence::Held {
+        if due && !deleted && !is_stopped(&routine) {
             self.occurrence_of(db, &routine, key, now_ms)?;
+            db.with_tx(|tx| -> rusqlite::Result<()> {
+                if let Some((op, stream)) = user_restore(tx, task_id)? {
+                    self.append_and_fold(tx, &op, &stream, now_ms)?;
+                }
+                Ok(())
+            })?;
         }
         Ok(CommandResult::new(id, None, done.op_id, done.seq))
     }
@@ -553,6 +632,22 @@ impl Engine {
         let done = Appended::first_of(&done);
         Ok(CommandResult::new(id, None, done.op_id, done.seq))
     }
+}
+
+/// A user's write that occurrence `task` is not deleted, and the stream it
+/// goes to.
+fn user_restore(
+    tx: &Transaction<'_>,
+    task: EntityRef,
+) -> rusqlite::Result<Option<(InnerOp, [u8; 16])>> {
+    let Some(held) = read_task(tx, task.bytes()).map_err(super::merge::to_sql)? else {
+        return Ok(None);
+    };
+    let stream = super::ids::domain_bytes(held.stream_id);
+    Ok(PatchBuilder::new(task)
+        .set("deleted", ciborium::value::Value::Bool(false))
+        .build(tx)?
+        .map(|op| (op, stream)))
 }
 
 /// The refusal of a key that names none of `routine`'s occurrences.

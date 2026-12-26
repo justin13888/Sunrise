@@ -23,8 +23,10 @@ use crate::unlock::{IdentitySeed, Unlock};
 use crate::vault_lock::{VaultLock, VaultLockError};
 use parking_lot::Mutex;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use sunrise_id::EntityKind;
 use sunrise_storage::{Db, DbError, MigrationStamp};
 use sunrise_wire_protocol::{CursorEntry, SubscribeEntry};
 use thiserror::Error;
@@ -169,6 +171,8 @@ pub struct Core {
     /// (`Unlock::RecoveryCode`). Such a vault asks for the account's key
     /// bundle before its first replay (ADR-0070 §4).
     restored_from_code: bool,
+    /// A routine op arrived since routines were last generated from.
+    routines_moved: AtomicBool,
     /// The clock the engine reads, holding the zone a client last reported
     /// through [`Core::on_time_zone_changed`].
     reader_clock: Arc<crate::config::ReportedZoneClock>,
@@ -379,21 +383,22 @@ impl Core {
         // Every vault requires `core.field_ops`, from the open that creates
         // it (ADR-0083): one op, and nothing on any later open.
         engine.require_field_ops_at_open(&mut db)?;
-        // Generation timing (recurrence-engine.md): materialize routines on
-        // every app launch, using the injected clock so this stays deterministic.
+        // Generation timing (recurrence-engine.md): materialize routines at
+        // launch, using the injected clock so this stays deterministic. A
+        // vault with other devices may be about to learn that a routine
+        // changed, so one that generated here within the day leaves it to the
+        // sync driver and the timer: what it would add is days away.
         //
         // A vault that requires a feature this build lacks may lock the tasks
         // it would write (ADR-0045 §8). That is the read-only state working,
         // not a failed open: the vault opens, reads and syncs, and the routine
         // occurrences are left to a build that can write them.
-        match engine.apply(
-            &mut db,
-            Command::MaterializeRoutines {
-                now_ms: cfg.clock.now_ms(),
-            },
-        ) {
-            Ok(_) | Err(EngineError::FeatureMissing { .. }) => {}
-            Err(e) => return Err(e.into()),
+        let now_ms = cfg.clock.now_ms();
+        if !engine.generation_can_wait(&db, now_ms)? {
+            match engine.apply(&mut db, Command::MaterializeRoutines { now_ms }) {
+                Ok(_) | Err(EngineError::FeatureMissing { .. }) => {}
+                Err(e) => return Err(e.into()),
+            }
         }
         let initial_pending = sunrise_storage::Outbox::pending_count(&db).unwrap_or(0);
         let sync_shared = SyncShared::new(sync_tx.clone(), initial_pending);
@@ -423,6 +428,7 @@ impl Core {
             published_key_bundle: Mutex::new(None),
             published_identity_chain: Mutex::new(None),
             restored_from_code,
+            routines_moved: AtomicBool::new(false),
             reader_clock,
             place_presence: Mutex::new(sunrise_domain::Presence::new()),
             plans: Mutex::new(planner::PlanCache::default()),
@@ -592,6 +598,11 @@ impl Core {
             (events, pending)
         };
         for ev in &events {
+            if matches!(ev, DomainEvent::Created(e) | DomainEvent::Updated(e)
+                | DomainEvent::Deleted(e) if e.kind() == EntityKind::Routine)
+            {
+                self.routines_moved.store(true, Ordering::Relaxed);
+            }
             let _ = self.changes_tx.send(ev.clone());
         }
         // Applying a *remote* op can leave *local* outbox rows behind: a
@@ -609,6 +620,19 @@ impl Core {
             self.sync_shared.poke_submit();
         }
         Ok(events)
+    }
+
+    /// Generate from the routines as they are now merged: once a session has
+    /// caught up, and again whenever a routine op arrives after that.
+    ///
+    /// Best effort, as a tick of the timer is: a vault that may not write
+    /// tasks, or that failed to, generates at the next chance.
+    pub(crate) async fn generate_after_sync(&self, caught_up: bool) {
+        let moved = self.routines_moved.swap(false, Ordering::Relaxed);
+        if caught_up || moved {
+            let now_ms = self.cfg.clock.now_ms();
+            let _ = self.submit(Command::MaterializeRoutines { now_ms }).await;
+        }
     }
 
     /// The features this vault requires that this build does not have, each
@@ -925,7 +949,7 @@ impl Core {
     /// Start the periodic routine-materialization timer.
     ///
     /// Materializes routines every `interval` while the vault is open, on top
-    /// of the pass [`Core::open`] runs at launch; the caller picks the
+    /// of the passes at launch and after a sync; the caller picks the
     /// interval. Without the timer, a client left running never generates
     /// occurrences past the horizon it computed at open. See
     /// `docs/08-features/recurrence-engine.md` §Generation timing.

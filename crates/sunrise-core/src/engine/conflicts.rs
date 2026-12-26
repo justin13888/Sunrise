@@ -117,7 +117,10 @@ fn conflicts_in(
             .filter(|l| !l.legacy && l.member.value != k.winner.value)
             .map(|l| write_of(&l.member))
             .collect();
-        if losers.is_empty() {
+        // A person's delete outranks the engine's, so where the engine's won
+        // nobody disagreed: there is nothing to settle.
+        let engines = k.field == "deleted" && k.winner.origin == GENERATED;
+        if losers.is_empty() || engines {
             continue;
         }
         out.push(EntityConflict {
@@ -139,7 +142,7 @@ fn conflicts_in(
             "SELECT r.entity_id, e.kind, r.value, r.origin,
                     r.hlc_ms, r.hlc_logical, r.device, r.seq, r.stream
              FROM merge_registers r JOIN merge_entities e ON e.entity_id = r.entity_id
-             WHERE r.field = 'deleted' AND r.value = ?1
+             WHERE r.field = 'deleted' AND r.value = ?1 AND r.origin != 'generated'
                AND (?2 IS NULL OR r.entity_id = ?2)
                AND (SELECT COUNT(*) FROM entity_versions v
                     WHERE v.entity_id = r.entity_id AND v.is_head = 1) > 1

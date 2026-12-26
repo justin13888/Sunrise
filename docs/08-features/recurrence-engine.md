@@ -115,10 +115,18 @@ layer dedups it.
 
 ## Generation timing
 
-- On every app launch.
+- On every app launch, except where the vault has another device and every running
+  routine was generated from here within the last day: that device may have changed
+  a routine, so generation waits for the sync or the timer. Every horizon is much
+  longer than a day, so nothing due is missing meanwhile.
 - On a periodic core timer while the client runs. `Core::start_routine_timer` exists and is bound as `SunriseCore::start_routine_timer` (`crates/sunrise-core-bindings/src/lib.rs`). The caller picks the interval: the Apple app starts it every 15 minutes (`AppSurfaces.routineIntervalMs`), and no other client starts it.
 - On a Routine edit.
-- After bulk sync application (since new ops may have come from another device that already generated some occurrences).
+- After a sync session has caught up, and when a routine op arrives after that
+  (`Core::generate_after_sync`): what this device made from an older version of a
+  routine is settled then
+  ([`../02-domain/routines-and-recurrence.md`](../02-domain/routines-and-recurrence.md)
+  §After a merge). Any other run settles it too, so a client that does not sync
+  this way still ends in the same state.
 
 ## Tests
 
@@ -127,6 +135,8 @@ layer dedups it.
 - The engine's tests are in `crates/sunrise-core/src/engine/tests/`:
   `occurrences.rs` (what a change of the routine takes back and what it keeps),
   `series.rs` (edit scopes, template propagation, catch-up, the hard-constraint
-  flag), `routine_views.rs` (keys, skips, deadlines, shifts) and
-  `after_completion.rs`. The pure halves are in
+  flag), `routine_views.rs` (keys, skips, deadlines, shifts),
+  `after_completion.rs`, `routine_merge.rs` (what a merge leaves),
+  `routine_split.rs` (routines an older build split) and `routine_fleet.rs` (two or
+  three devices, offline at random, that must agree and lose nothing touched). The pure halves are in
   `crates/sunrise-domain/src/routine_gen/`.

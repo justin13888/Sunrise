@@ -83,6 +83,26 @@ created when the highest is resolved.
 - Deadline offsets ([#1465](https://github.com/justin13888/Sunrise/issues/1465))
   count from the planned date.
 
+**9. After a merge, the merged routine decides, not the device that got there
+first.** This holds for both kinds of rule.
+
+- **What a person did to an occurrence wins over the engine taking it back**,
+  whichever device did either and in whatever order the two arrive. A generated
+  tombstone holds only while the occurrence is untouched: no edit, completion,
+  attachment, block, focus session or dependency. That is decided where the task
+  is projected from the merged state, so every device shows the same without
+  writing anything more. A deletion by a person is still a deletion.
+- **The open occurrences ahead are exactly the ones the merged routine has, plus
+  the ones a person touched.** Every run of generation takes back the untouched
+  rest, on any device, archived and deleted routines included. What it takes back
+  and what it gives back are read off the same merged routine and never overlap,
+  so two devices do not undo each other.
+- **An occurrence is late only if the routine, as it stood when it came due, was
+  active and had that deadline.** What counts is the last synced change of the
+  routine, not when a device last generated, so a newly paired device agrees with
+  the others. A register keeps only its last write, so nothing is known of the time
+  before it, and nothing due then is called missed.
+
 ## Amendments
 
 Made when it was built ([#1465](https://github.com/justin13888/Sunrise/issues/1465)).
@@ -106,10 +126,14 @@ Made when it was built ([#1465](https://github.com/justin13888/Sunrise/issues/14
   ran out ended, or the day the routine was resumed.
 - **A new interval re-plans the open occurrence** from the last completion, while
   it is untouched, and no earlier than the day it was made.
-- **A change of kind** takes back the old series' untouched occurrences ahead, clears
-  the counted and skipped keys, and moves an anchor in the past to today, so the
-  new series does not begin with a backlog. Undo puts the rule and the anchor
-  back, not the keys.
+- **A change of kind leaves one open occurrence for the day.** It takes back the
+  old series' untouched occurrences ahead, clears the counted and skipped keys, and
+  moves an anchor in the past to today, so the new series does not begin with a
+  backlog. The calendar's own occurrence for today goes too, due or not, since `#1`
+  stands for it; when it was touched it stays, and the new series begins tomorrow.
+  Back to a calendar rule, the open `#n` goes, and if it was due, the calendar's
+  occurrence that came due today takes its place. Undo puts the rule and the anchor
+  back by the same rules, not the keys.
 - **The open occurrence never lapses**, and a context shift hides it as it does
   any other untouched occurrence (ADR-0073 §4).
 
@@ -120,12 +144,20 @@ Made when it was built ([#1465](https://github.com/justin13888/Sunrise/issues/14
 | **A separate `cadence` field beside `rrule`** | Both could be set after a merge, and code would have to rank them. |
 | **Keep civil-date keys** | Duplicates occurrences across devices, as above. |
 | **Derive the next date at read time and store no task** | The occurrence could not hold notes, a block, an attachment or a reminder until completed. |
+| **Have each device that finds a touched occurrence taken back write a restore** | It loses until some device writes, two may write at once, and a third that takes it back later starts again. |
+| **Take back only on the device that made the edit** | A device that had not heard goes on generating from the old rule, and nothing ever removes what it made. |
+| **Bound what was missed by a local marker alone** | It is nothing on a new device, which then calls every date since the routine was made missed. |
 | **Reschedule one task for ever** | Loses the history, the streak and the review's counts. |
 
 ## Consequences
 
 - Code that parses an occurrence key as a date must handle the new form. The key
   stays opaque to clients.
+- A build before this one shows a touched occurrence that was taken back as
+  deleted. Nothing of it is lost: the ops are the same, and it reads as open once
+  that device is updated.
+- Taking away the last thing that refers to an occurrence the routine no longer has
+  makes it untouched, so it is gone again.
 - Changing a routine from one kind to the other ends its series and starts a new
   one, because the keys are not comparable. The streak starts again.
 - Routines like "every Monday, or a week after I last did it, whichever is

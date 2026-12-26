@@ -34,7 +34,7 @@ const RESOLVING: [&str; 4] = ["state", "completed_at", "deleted", "archived"];
 
 /// When `task` was resolved for a reader in `reader`: done, dropped, deleted
 /// or archived. `None` while it is open.
-fn resolved_at(task: &Task, reader: &TimeZone) -> Option<Timestamp> {
+pub(super) fn resolved_at(task: &Task, reader: &TimeZone) -> Option<Timestamp> {
     match task.state {
         TaskState::Done => Some(
             task.completed_at

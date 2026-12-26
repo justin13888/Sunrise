@@ -141,6 +141,13 @@ it, a device that comes back online and materializes an occurrence after a
 peer completed it could reset that occurrence to `todo`. Its generated create
 is concurrent with the peer's completion, so it yields.
 
+**A generated delete yields to more than its own register** (amended by
+[ADR-0082](./0082-completion-relative-routines.md) §9). The routine engine takes an
+occurrence back by deleting it, and the user it races writes `title` or `state`, or
+an attachment, never `deleted`. So a generated `deleted = true` that wins its
+register is projected only while no user has written any version of the task and
+nothing refers to it. It is then no conflict: nobody deleted anything.
+
 Unknown fields carry no declared class and are folded as **quiet**. A newer
 build that declares one tracked keeps its own conflicts. The outcome is the
 same on every build, because quiet and tracked pick the same winner. They

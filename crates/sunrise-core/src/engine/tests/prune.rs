@@ -384,25 +384,10 @@ impl Devices {
     /// Deliver every op `from` holds that `to` neither holds nor has folded
     /// below a floor, in relay order.
     fn sync(&mut self, from: usize, to: usize) {
-        let me = self.engines[to].keychain.device_id();
-        for env in all_envs(&self.dbs[from]) {
-            let e = decode_envelope(&env).unwrap();
-            let db = &mut self.dbs[to];
-            let seq = i64::try_from(e.seq).unwrap();
-            let held: bool = db
-                .conn()
-                .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM ops WHERE stream_id = ?1 AND device_id = ?2
-                                    AND seq = ?3)
-                         OR EXISTS (SELECT 1 FROM compaction_floor WHERE stream_id = ?1
-                                    AND device_id = ?2 AND seq >= ?3)",
-                    params![&e.stream_id[..], &e.device_id[..], seq],
-                    |r| r.get(0),
-                )
+        for env in missing_envs(&self.dbs[from], &self.engines[to], &self.dbs[to]) {
+            self.engines[to]
+                .apply_remote_all(&mut self.dbs[to], &env)
                 .unwrap();
-            if e.device_id != me && !held {
-                self.engines[to].apply_remote_all(db, &env).unwrap();
-            }
         }
     }
 
@@ -442,6 +427,30 @@ impl Devices {
         self.engines[who].assert_rebuild_identity(&self.dbs[who]);
         report
     }
+}
+
+/// The ops `from` holds that `to` wants: not its own, not held, and not
+/// folded below a floor. In relay order.
+pub(super) fn missing_envs(from: &Db, to: &Engine, held: &Db) -> Vec<Vec<u8>> {
+    let me = to.keychain.device_id();
+    let mut envs = all_envs(from);
+    envs.retain(|env| {
+        let e = decode_envelope(env).unwrap();
+        let seq = i64::try_from(e.seq).unwrap();
+        let has: bool = held
+            .conn()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM ops WHERE stream_id = ?1 AND device_id = ?2
+                                AND seq = ?3)
+                     OR EXISTS (SELECT 1 FROM compaction_floor WHERE stream_id = ?1
+                                AND device_id = ?2 AND seq >= ?3)",
+                params![&e.stream_id[..], &e.device_id[..], seq],
+                |r| r.get(0),
+            )
+            .unwrap();
+        e.device_id != me && !has
+    });
+    envs
 }
 
 /// A replica that trusts every engine in `peers` and has applied nothing.

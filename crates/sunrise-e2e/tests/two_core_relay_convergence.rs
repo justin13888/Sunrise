@@ -23,12 +23,13 @@ use jiff::civil::time;
 use jiff::Timestamp;
 use sunrise_core::{Clock, Command, Core, Query, QueryResult, SystemClock};
 use sunrise_domain::{
-    ConstraintSeverity, Frequency, RRule, RoutineCatchupPolicy, RoutineDraft, ScheduleConstraint,
-    StreamDraft, TaskDraft, TaskPatch, TaskTemplate, TimeOfDayRange, Weekday, WeekdaySet,
+    ConstraintSeverity, Frequency, RRule, RoutineCatchupPolicy, RoutineDraft, RoutinePatch,
+    RoutineScope, ScheduleConstraint, StreamDraft, TaskDraft, TaskPatch, TaskTemplate,
+    TimeOfDayRange, Weekday, WeekdaySet,
 };
 use sunrise_e2e::{
-    canonical_tasks, open_paired_core, open_synced_core, spawn_relay, wait_live, wait_pending_zero,
-    wait_streams_converge, wait_tasks_converge,
+    canonical_tasks, open_core_offline, open_paired_core, open_synced_core, spawn_relay, wait_live,
+    wait_pending_zero, wait_streams_converge, wait_tasks_converge, ws_factory,
 };
 use sunrise_id::EntityRef;
 use sunrise_sync::SyncState;
@@ -224,6 +225,22 @@ impl Clock for FixedClock {
     }
 }
 
+/// What every occurrence of these tests' routines looks like.
+fn standup() -> TaskTemplate {
+    TaskTemplate {
+        title: "standup".into(),
+        stream_id: None,
+        contexts: vec![],
+        energy: None,
+        priority: None,
+        estimated_duration_s: None,
+        body: None,
+        target_offset: None,
+        hard_due_offset: None,
+        unknown: sunrise_domain::Unknowns::new(),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn routine_materialization_convergence() {
     let (addr, _relay) = spawn_relay().await;
@@ -241,18 +258,7 @@ async fn routine_materialization_convergence() {
     // three missed occurrences (t-2d, t-1d, now) all materialize.
     let starts_ms = now - 2 * 86_400_000;
     let draft = RoutineDraft {
-        template: TaskTemplate {
-            title: "standup".into(),
-            stream_id: None,
-            contexts: vec![],
-            energy: None,
-            priority: None,
-            estimated_duration_s: None,
-            body: None,
-            target_offset: None,
-            hard_due_offset: None,
-            unknown: sunrise_domain::Unknowns::new(),
-        },
+        template: standup(),
         rrule: RRule {
             freq: Frequency::Daily,
             interval: 1,
@@ -305,6 +311,74 @@ async fn routine_materialization_convergence() {
 
     // Materializing on B minted no routine of its own.
     assert_eq!(routine_count(&b).await, 1, "still exactly one routine on B");
+
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+/// A device that was away generates from the routine as it knew it, and the
+/// other changes the rule meanwhile. Once a sync has caught up, neither being
+/// asked to generate again, both hold what the changed rule has (#1465).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_settles_what_a_stale_device_generated() {
+    let (addr, _relay) = spawn_relay().await;
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let now: u64 = 1_700_000_000_000;
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock(now));
+
+    let a = open_synced_core(dir_a.path(), ROOT, addr, clock.clone()).await;
+    let b = open_paired_core(dir_b.path(), &a, addr, clock).await;
+    wait_live(&a, TIMEOUT).await;
+    wait_live(&b, TIMEOUT).await;
+    let rule = |text: &str| RRule::parse(text).unwrap();
+    let starts = Timestamp::from_millisecond(i64::try_from(now + 60_000).unwrap()).unwrap();
+    let routine = a
+        .submit(Command::CreateRoutine(RoutineDraft {
+            template: standup(),
+            rrule: rule("FREQ=DAILY"),
+            timezone: "UTC".into(),
+            starts_at: starts.into(),
+            ends_at: None,
+            scheduling_constraints: vec![],
+            catchup_policy: RoutineCatchupPolicy::Skip,
+        }))
+        .await
+        .expect("create routine")
+        .entity;
+    let daily = canonical_tasks(&a).await.len();
+    wait_tasks_converge(&a, &b, daily, TIMEOUT).await;
+    wait_routines(&b, 1, TIMEOUT).await;
+    wait_pending_zero(&a, TIMEOUT).await;
+    wait_pending_zero(&b, TIMEOUT).await;
+    a.shutdown().await;
+    b.shutdown().await;
+    drop((a, b));
+
+    let later: Arc<dyn Clock> = Arc::new(FixedClock(now + 2 * 86_400_000));
+    let b = open_core_offline(dir_b.path(), ROOT, addr, later.clone()).await;
+    let stale = canonical_tasks(&b).await.len();
+    assert!(stale > daily, "it went on from the rule it knew");
+    let a = open_core_offline(dir_a.path(), ROOT, addr, later).await;
+    a.submit(Command::UpdateRoutine {
+        id: routine,
+        scope: RoutineScope::All,
+        patch: RoutinePatch {
+            rrule: Some(rule("FREQ=WEEKLY")),
+            ..Default::default()
+        },
+    })
+    .await
+    .expect("change the rule");
+    let weekly = canonical_tasks(&a).await;
+    assert!(weekly.len() < daily, "the change took back what it dropped");
+
+    a.start_sync(ws_factory(addr)).expect("sync A");
+    b.start_sync(ws_factory(addr)).expect("sync B");
+    wait_live(&a, TIMEOUT).await;
+    wait_live(&b, TIMEOUT).await;
+    let merged = wait_tasks_converge(&a, &b, weekly.len(), TIMEOUT).await;
+    assert_eq!(merged, weekly);
 
     a.shutdown().await;
     b.shutdown().await;

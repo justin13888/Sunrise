@@ -90,11 +90,13 @@
 //! `create`, or any legacy op, since every legacy op wrote a whole row.
 //! `deleted` is a register of the tombstone class: a delete beats a
 //! concurrent restore, and an edit concurrent with a delete is kept inside the
-//! tombstoned entity and shows again on a restore (ADR-0044 §5, ADR-0065 §3). `created_at` is the legacy register where one wrote it, and
-//! the least create stamp's physical time otherwise; `updated_at` is the later
-//! of the legacy register and the newest `Patch`'s physical time (§10). A
-//! `Patch` may write neither, nor `id`, nor a field the registry declares
-//! derived or nested.
+//! tombstoned entity and shows again on a restore (ADR-0044 §5, ADR-0065 §3).
+//! The routine engine's own delete of an occurrence holds only while nobody has
+//! touched the task ([`touched`], ADR-0082 §9).
+//! `created_at` is the legacy register where one wrote it, and the least create
+//! stamp's physical time otherwise; `updated_at` is the later of the legacy
+//! register and the newest `Patch`'s physical time (§10). A `Patch` may write
+//! neither, nor `id`, nor a field the registry declares derived or nested.
 
 mod patch;
 mod project;
@@ -103,6 +105,7 @@ mod register;
 mod rows;
 mod snapshot;
 mod state;
+mod touched;
 mod versions;
 
 pub(super) use patch::{
@@ -142,6 +145,7 @@ pub(super) fn parents_of(
         .map(|h| crate::inner_op::OpRefWire(h.stream, h.device, h.seq))
         .collect())
 }
+pub(super) use touched::{refresh_named, UNEDITED, UNTOUCHED};
 pub(super) use versions::unmerged_heads;
 #[cfg(test)]
 pub(super) use versions::{heads, precedes};
@@ -182,7 +186,8 @@ pub(super) use versions::{heads, precedes};
 /// kept them in `extra`. `12` projects a routine without its streak,
 /// `skip_dates` and `split_from` (migration 0064, #1465): a value an older
 /// build wrote in one of them is an unknown field, in `extra`, where a build
-/// before it had a column.
+/// before it had a column; and it shows a routine occurrence the engine took
+/// back but a user touched ([`touched`]), which a build before it hid.
 pub(crate) const FOLD_V: u32 = 12;
 
 use super::ids::blob16;

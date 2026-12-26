@@ -141,16 +141,18 @@ fn an_unskip_gives_back_an_occurrence_that_is_past() {
     assert!(!d.task(&key).deleted);
 }
 
-/// An un-skip leaves an occurrence the user deleted deleted.
+/// An un-skip gives back an occurrence whose task the user had deleted too:
+/// they named it, and an older build's skip deleted the task the same way.
 #[test]
-fn an_unskip_does_not_revive_what_the_user_deleted() {
+fn an_unskip_gives_back_what_was_also_deleted() {
     let mut d = daily(RoutineCatchupPolicy::Skip, |_| {});
     let key = d.next();
     let id = d.view().occurrence_task_id(&key);
     d.try_apply(Command::DeleteTask(id)).unwrap();
     d.skip(&key).unwrap();
     d.unskip(&key).unwrap();
-    assert!(d.task(&key).deleted);
+    assert!(!d.task(&key).deleted);
+    d.e.assert_rebuild_identity(&d.db);
 }
 
 /// Each occurrence is due the offset after its own plan, in the plan's kind,

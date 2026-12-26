@@ -8,12 +8,14 @@
 //! touched is theirs, and is shown as it is.
 
 use super::super::ids::{blob16, ms_to_ts};
+use super::super::merge::UNTOUCHED;
 use super::super::shift::keyed_shifts;
 use super::super::task::read_task;
 use super::super::task::ref_of;
 use super::super::{Engine, EngineError};
-use super::occurrences::{hard_violated, planned_civil, UNTOUCHED};
+use super::occurrences::{hard_violated, planned_civil};
 use super::rows::{read_routine, read_routines};
+use super::settle::{occurrence_of_task, Changed};
 use crate::queries::QueryResult;
 use jiff::Timestamp;
 use rusqlite::params;
@@ -95,7 +97,8 @@ impl Engine {
     /// `now_ms`, for a reader in this device's zone. An occurrence is past
     /// once its plan plus the routine's grace window is before now; one the
     /// user edits, starts, completes or drops leaves the view by the same
-    /// predicate, and one with a hard deadline is never lapsed or merged.
+    /// predicate, and one with a hard deadline is never lapsed or merged,
+    /// unless it came due while the routine was paused.
     pub(in crate::engine) fn occurrence_view(
         &self,
         conn: &rusqlite::Connection,
@@ -166,6 +169,18 @@ impl Engine {
         } else {
             BTreeSet::new()
         };
+        // What came due while the routine was paused was not missed.
+        let paused = if routine.paused {
+            Some(Changed::read(conn, routine.id, now)?.pause)
+        } else {
+            None
+        };
+        let due_in_pause = |t: &Task| {
+            paused.is_some_and(|since| {
+                occurrence_of_task(t, routine, &reader)
+                    .is_some_and(|o| o.at > since && routine.is_paused_at(&o, &reader))
+            })
+        };
         let shifted = !shifts.is_empty() || routine.shift_policy == ShiftPolicy::ShiftTz;
         let mut past: Vec<(Timestamp, EntityRef)> = Vec::new();
         for id in ids {
@@ -185,7 +200,8 @@ impl Engine {
                     }
                 }
             }
-            if t.hard_due_at.is_some() || places.contains(&t.id) {
+            let late = t.hard_due_at.is_some() && !due_in_pause(&t);
+            if late || places.contains(&t.id) {
                 continue;
             }
             let Some(at) = t.planned_at.as_ref().and_then(|p| p.resolve_in(&reader)) else {

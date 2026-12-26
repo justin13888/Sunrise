@@ -14,7 +14,7 @@
 //! its own tombstone from one a user made, which it never undoes.
 
 use super::super::ids::{blob16, domain_bytes};
-use super::super::merge::to_sql;
+use super::super::merge::{to_sql, UNEDITED, UNTOUCHED};
 use super::super::task::read_task;
 use super::super::write::PatchBuilder;
 use super::super::{Engine, EngineError};
@@ -23,43 +23,8 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use rusqlite::{params, OptionalExtension, Transaction};
-use std::collections::BTreeSet;
 use sunrise_domain::{OccurrenceKey, Routine, ShiftedOccurrence, SunriseTime, Task};
 use sunrise_id::EntityRef;
-
-macro_rules! unedited {
-    () => {
-        "EXISTS (SELECT 1 FROM entity_versions v
-                     WHERE v.entity_id = tasks.id)
-               AND NOT EXISTS (SELECT 1 FROM entity_versions v
-                     WHERE v.entity_id = tasks.id AND v.origin != 'generated')"
-    };
-}
-
-/// The SQL predicate, over `tasks`, of an occurrence no user has edited:
-/// every version of it is the routine engine's own (`"origin": "generated"`),
-/// its generation and any propagation or re-plan since (#331). A task with no
-/// version row is not known to be unedited, so it is treated as edited.
-pub(in crate::engine) const UNEDITED: &str = unedited!();
-
-/// The SQL predicate, over `tasks`, of an untouched occurrence: [`UNEDITED`],
-/// and nothing refers to it. An attachment, a block, a focus session and a
-/// task it blocks all name the task from outside and write no version of it,
-/// so the versions alone would call it untouched and lose what they hold.
-pub(in crate::engine) const UNTOUCHED: &str = concat!(
-    unedited!(),
-    "
-               AND NOT EXISTS (SELECT 1 FROM attachments a
-                     WHERE a.parent_id = tasks.id AND a.deleted = 0)
-               AND NOT EXISTS (SELECT 1 FROM block_tasks b
-                     JOIN blocks ON blocks.id = b.block_id AND blocks.deleted = 0
-                     WHERE b.task_id = tasks.id)
-               AND NOT EXISTS (SELECT 1 FROM focus_sessions f
-                     WHERE f.task_id = tasks.id)
-               AND NOT EXISTS (SELECT 1 FROM task_blockers d
-                     JOIN tasks w ON w.id = d.task_id AND w.deleted = 0
-                     WHERE d.blocker_id = tasks.id)"
-);
 
 /// What this replica holds of an occurrence's task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,7 +74,8 @@ pub(in crate::engine) fn presence(
 /// What an edit of a routine does to the occurrences it already has.
 #[derive(Debug, Default)]
 pub(in crate::engine) struct Reworked {
-    /// The untouched future occurrences the edited routine no longer has.
+    /// The open occurrence of a routine that repeats after completion and now
+    /// ends before it.
     pub(in crate::engine) dropped: Vec<Task>,
     /// The occurrences the edit rewrites, as they will be.
     pub(in crate::engine) rewritten: Vec<Task>,
@@ -143,50 +109,13 @@ impl Engine {
         Ok(out)
     }
 
-    /// The untouched open occurrences of routine `rid` planned after `now`:
-    /// what the engine takes back when the routine stops.
-    pub(in crate::engine) fn untouched_future(
-        &self,
-        conn: &rusqlite::Connection,
-        rid: EntityRef,
-        now: Timestamp,
-    ) -> Result<Vec<Task>, EngineError> {
-        let reader = self.device_zone();
-        let mut out = Self::open_occurrences(conn, rid, UNTOUCHED)?;
-        out.retain(|t| planned_after(t, now, &reader));
-        Ok(out)
-    }
-
-    /// What the engine takes back of `routine` when it stops for good: its
-    /// untouched future occurrences, and, of one that repeats after
-    /// completion, the open one even when it is due.
-    pub(in crate::engine) fn untouched_ahead(
-        &self,
-        conn: &rusqlite::Connection,
-        routine: &Routine,
-        now: Timestamp,
-    ) -> Result<Vec<Task>, EngineError> {
-        let mut out = self.untouched_future(conn, routine.id, now)?;
-        if routine.repeats_after_completion() {
-            for t in Self::places_in(conn, routine)?.into_values() {
-                if !out.iter().any(|held| held.id == t.id) && is_untouched(conn, t.id)? {
-                    out.push(t);
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    /// What an edit that turned routine `was` into `routine` does to its
-    /// occurrences.
+    /// What an edit that turned routine `was` into `routine` writes onto the
+    /// occurrences it keeps. What it takes back is [`Engine::surplus`].
     ///
-    /// - A **rule** change (`rekeyed`: the rule, the anchor or the end) takes
-    ///   back each untouched future occurrence the routine no longer has,
-    ///   however far ahead it is.
-    /// - A rule or a **zone** change re-plans each untouched future
-    ///   occurrence that stays and is still where the routine planned it, and
-    ///   the open one of a routine that repeats after completion wherever it
-    ///   is.
+    /// - A rule or a **zone** change (`rekeyed`, or read off the two) re-plans
+    ///   each untouched future occurrence that is still where the routine
+    ///   planned it, and the open one of a routine that repeats after
+    ///   completion wherever it is.
     /// - A **template** change (`retemplated`) is written onto every unedited
     ///   open occurrence, past ones included (§Template propagation).
     pub(in crate::engine) fn rework_occurrences(
@@ -204,17 +133,8 @@ impl Engine {
             return Ok(out);
         }
         let reader = self.device_zone();
-        let movable: BTreeSet<EntityRef> = if replans {
-            self.untouched_future(conn, routine.id, now)?
-                .into_iter()
-                .map(|t| t.id)
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
         // A routine that repeats after completion has one open occurrence,
-        // re-planned from the day the one before it was resolved. The
-        // occurrences of a rule it had before are none of its own.
+        // re-planned from the day the one before it was resolved.
         let after_completion = routine.repeats_after_completion();
         let open = if replans && after_completion {
             self.replanned_place(conn, routine)?
@@ -231,17 +151,14 @@ impl Engine {
                     };
                     plan_at(&mut next, to);
                 }
-                _ if movable.contains(&t.id) => {
-                    let key = if after_completion {
-                        None
-                    } else {
-                        occurrence_key_of_task(routine, &t)
-                    };
-                    if rekeyed && !key.as_ref().is_some_and(|k| routine.has_occurrence(k)) {
-                        out.dropped.push(t);
-                        continue;
-                    }
-                    if let Some(civil) = key.and_then(|k| routine.occurrence_civil(&k)) {
+                _ if replans
+                    && !after_completion
+                    && planned_after(&t, now, &reader)
+                    && is_untouched(conn, t.id)? =>
+                {
+                    let civil = occurrence_key_of_task(routine, &t)
+                        .and_then(|k| routine.occurrence_civil(&k));
+                    if let Some(civil) = civil {
                         if next.planned_at == Some(was.occurrence_time(civil)) {
                             next.planned_at = Some(routine.occurrence_time(civil));
                         }
@@ -250,10 +167,10 @@ impl Engine {
                 _ => {}
             }
             if retemplated {
-                next = template_onto(next, routine);
+                next = template_onto(next, routine, now, &reader);
             }
             if next != t {
-                put_deadlines(&mut next, routine);
+                put_deadlines(&mut next, routine, now, &reader);
                 next.hard_constraint_violated = hard_violated(&next, &reader);
                 next.updated_at = now;
                 out.rewritten.push(next);
@@ -315,7 +232,7 @@ pub(in crate::engine) fn is_untouched(
 }
 
 /// Whether `task` is planned after `now` for a reader in `reader`.
-fn planned_after(task: &Task, now: Timestamp, reader: &TimeZone) -> bool {
+pub(super) fn planned_after(task: &Task, now: Timestamp, reader: &TimeZone) -> bool {
     task.planned_at
         .as_ref()
         .and_then(|p| p.resolve_in(reader))
@@ -356,17 +273,29 @@ fn plan_at(task: &mut Task, at: &ShiftedOccurrence) {
 }
 
 /// Give `task`, an occurrence of `routine` nobody has edited, the deadlines
-/// the routine's template gives it, counted from its plan.
-fn put_deadlines(task: &mut Task, routine: &Routine) {
-    if let (Some(civil), Some(planned)) = (planned_civil(task), task.planned_at.as_ref()) {
-        (task.target_at, task.hard_due_at) = routine.deadlines_of(civil, planned);
+/// the routine's template gives it, counted from its plan. One already due at
+/// `now` without a hard deadline gets none: it had none when it came due, so it
+/// is not late.
+pub(super) fn put_deadlines(task: &mut Task, routine: &Routine, now: Timestamp, reader: &TimeZone) {
+    let (Some(civil), Some(planned)) = (planned_civil(task), task.planned_at.as_ref()) else {
+        return;
+    };
+    let (target, hard_due) = routine.deadlines_of(civil, planned);
+    task.target_at = target;
+    if task.hard_due_at.is_some() || planned_after(task, now, reader) {
+        task.hard_due_at = hard_due;
     }
 }
 
 /// `task` with `routine`'s template fields and constraint list written onto
 /// it: what a propagation makes of an unedited occurrence, before its
-/// deadlines and its hard-constraint flag are worked out again.
-fn template_onto(mut task: Task, routine: &Routine) -> Task {
+/// hard-constraint flag is worked out again.
+pub(super) fn template_onto(
+    mut task: Task,
+    routine: &Routine,
+    now: Timestamp,
+    reader: &TimeZone,
+) -> Task {
     let t = &routine.template;
     task.title.clone_from(&t.title);
     task.body.clone_from(&t.body);
@@ -374,9 +303,13 @@ fn template_onto(mut task: Task, routine: &Routine) -> Task {
     task.contexts = t.contexts.iter().copied().collect();
     task.priority = t.priority;
     task.energy.clone_from(&t.energy);
-    task.estimated_duration_s = t.estimated_duration_s;
+    // A row holds whole minutes, so one that agrees to the minute agrees.
+    let minutes = |s: Option<u64>| s.map(|s| s / 60);
+    if minutes(task.estimated_duration_s) != minutes(t.estimated_duration_s) {
+        task.estimated_duration_s = t.estimated_duration_s;
+    }
     task.scheduling_constraints
         .clone_from(&routine.scheduling_constraints);
-    put_deadlines(&mut task, routine);
+    put_deadlines(&mut task, routine, now, reader);
     task
 }

@@ -297,8 +297,9 @@ fn note_own_gap(stream: &[u8; 16], reason: &'static str) {
     );
 }
 
-/// What catching gapped streams up from their snapshot records came to in
-/// one session (ADR-0068).
+/// What one session has done once and does not do again: catching gapped
+/// streams up from their snapshot records (ADR-0068), and what follows from
+/// having caught up.
 #[derive(Debug, Default)]
 pub(crate) struct GapRecovery {
     /// Streams a record was applied for this session. A second gap on one of
@@ -317,6 +318,8 @@ pub(crate) struct GapRecovery {
     /// (ADR-0069). Once per session: the relay pins one, and asking again
     /// inside the session cannot produce another.
     pub(crate) key_bundle_tried: bool,
+    /// Whether routines were generated from since this session caught up.
+    pub(crate) generated: bool,
 }
 
 /// Catch each stream in `gaps` up from its snapshot record, and re-subscribe

@@ -4,32 +4,65 @@
 //! The two halves are bounded differently. The future is expanded whole on
 //! every run, from now to the rule's horizon, so nothing that changes what a
 //! routine generates (its rule, its zone, a shift, a skip taken back) can
-//! leave a gap. The past is looked at once: `routines.materialized_until_ms`
-//! is the moment generation last ran, and only what came due after it is
-//! caught up, under the routine's policy.
+//! leave a gap. The past is looked at once: only what came due after both the
+//! routine's last change ([`Changed`]) and `routines.materialized_until_ms`,
+//! the moment generation last ran here, is caught up, under the routine's
+//! policy. The change is synced and the moment is not, so the change is the
+//! bound a device that has never generated goes by: what was due before it
+//! was due under a routine this one no longer says anything of, and is not
+//! called missed.
 
 use super::super::ids::{domain_bytes, ms_to_ts};
 use super::super::{Engine, EngineError};
 use super::occurrences::{hard_violated, presence, Presence};
 use super::rows::{read_routine, read_routines};
+use super::settle::{shifts_changed, Changed};
 use crate::commands::CommandResult;
 use crate::inner_op::InnerOp;
 use jiff::tz::TimeZone;
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
 use sunrise_domain::{
-    catchup_title, materialization_horizon_days, Routine, RoutineCatchupPolicy, ShiftedOccurrence,
-    Task, TaskState, Unknowns,
+    catchup_title, materialization_horizon_days, Routine, RoutineCatchupPolicy, ShiftPolicy,
+    ShiftedOccurrence, Task, TaskState, Unknowns,
 };
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
 
+/// How long after generation last ran here an open leaves it to what runs
+/// next. Every horizon is far longer, so nothing due is missing meanwhile.
+const FRESH_MS: u64 = 86_400_000;
+
 impl Engine {
+    /// Whether opening the vault may leave generation to the sync driver and
+    /// the timer: another device may have changed a routine since this one
+    /// last heard, and every routine that generates was generated from within
+    /// the day and has not changed since.
+    ///
+    /// Only what saves writing occurrences to take back again: generation
+    /// settles them whenever it runs (`Engine::settle_occurrences`).
+    pub(crate) fn generation_can_wait(&self, db: &Db, now_ms: u64) -> Result<bool, EngineError> {
+        let me = self.keychain.device_id();
+        let since = i64::try_from(now_ms.saturating_sub(FRESH_MS)).unwrap_or(i64::MAX);
+        Ok(db.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM devices d WHERE d.device_id != ?1
+                 AND NOT EXISTS (SELECT 1 FROM device_revocations r
+                     WHERE r.device_id = d.device_id))
+             AND NOT EXISTS (SELECT 1 FROM routines r
+                 WHERE r.deleted = 0 AND r.archived = 0
+                   AND (r.paused = 0 OR r.paused_until_ms IS NOT NULL)
+                   AND (r.materialized_until_ms < ?2 OR r.lww_hlc_ms > r.materialized_until_ms))",
+            params![&me[..], since],
+            |r| r.get(0),
+        )?)
+    }
+
     pub(in crate::engine) fn materialize_routines(
         &self,
         db: &mut Db,
         now_ms: u64,
     ) -> Result<CommandResult, EngineError> {
+        self.settle_occurrences(db, now_ms)?;
         for routine in read_routines(db.conn())? {
             self.materialize_one_routine(db, &routine, now_ms)?;
         }
@@ -60,6 +93,19 @@ impl Engine {
         routine: &Routine,
         now_ms: u64,
     ) -> Result<(), EngineError> {
+        self.generate_ahead(db, routine, now_ms, false)
+    }
+
+    /// [`Self::materialize_one_routine`], of a routine that `begins` now when
+    /// it does: the user has just made it, and what its anchor puts in the
+    /// past they asked for.
+    pub(in crate::engine) fn generate_ahead(
+        &self,
+        db: &mut Db,
+        routine: &Routine,
+        now_ms: u64,
+        begins: bool,
+    ) -> Result<(), EngineError> {
         let marker = read_materialized_until(db.conn(), routine.id.bytes())?;
         if is_stopped(routine) {
             return Ok(());
@@ -77,10 +123,18 @@ impl Engine {
             .anchor_civil()
             .and_then(|c| routine.occurrence_instant(c, &reader))
             .map_or(0, |t| u64::try_from(t.as_millisecond().max(0)).unwrap_or(0));
-        let from_ms = starts_ms.max(marker.min(now_ms));
-        let end_ms = now_ms.saturating_add(horizon_ms);
         let now = ms_to_ts(now_ms.cast_signed());
-        let since = ms_to_ts(i64::try_from(marker).unwrap_or(i64::MAX));
+        let mut since = Changed::read(db.conn(), routine.id, now)?.generation;
+        if routine.shift_policy != ShiftPolicy::Unchanged {
+            since = shifts_changed(db.conn())?.map_or(since, |at| at.max(since));
+        }
+        since = since.max(ms_to_ts(i64::try_from(marker).unwrap_or(i64::MAX)));
+        let from_ms = if begins {
+            starts_ms
+        } else {
+            starts_ms.max(u64::try_from(since.min(now).as_millisecond()).unwrap_or(0))
+        };
+        let end_ms = now_ms.saturating_add(horizon_ms);
         let mut occurrences = Vec::new();
         if from_ms < end_ms {
             let shifts = super::super::shift::keyed_shifts(db.conn())?;
@@ -99,6 +153,7 @@ impl Engine {
         }
         let mut jobs: Vec<(ShiftedOccurrence, Option<String>)> = Vec::new();
         let mut missed = Vec::new();
+        let has_deadline = routine.template.hard_due_offset.is_some();
         for o in occurrences {
             let id = routine.occurrence_task_id(&o.occurrence.key);
             let held = presence(db.conn(), id.bytes())?;
@@ -106,19 +161,21 @@ impl Engine {
                 if held != Presence::Held {
                     jobs.push((o, None));
                 }
-            } else if held == Presence::Absent && (marker == 0 || o.occurrence.at > since) {
-                missed.push(o);
+            } else if held != Presence::Absent {
+                // A catch-up already stands for the ones before it.
+                if routine.catchup_policy == RoutineCatchupPolicy::Merge {
+                    missed.clear();
+                }
+            } else if begins || o.occurrence.at > since {
+                // A hard deadline is missed, not lapsed: each occurrence that
+                // had one is generated, late, whatever the policy
+                // (§Deadlines).
+                if has_deadline && o.occurrence.at >= routine.created_at {
+                    jobs.push((o, None));
+                } else {
+                    missed.push(o);
+                }
             }
-        }
-        // A hard deadline is missed, not lapsed: each occurrence that had one
-        // since the routine was made is generated, late, whatever the policy
-        // (§Deadlines).
-        if routine.template.hard_due_offset.is_some() {
-            let (late, before): (Vec<_>, Vec<_>) = missed
-                .into_iter()
-                .partition(|o| o.occurrence.at >= routine.created_at);
-            jobs.extend(late.into_iter().map(|o| (o, None)));
-            missed = before;
         }
         match routine.catchup_policy {
             // An unknown policy reads as `skip`, its fallback: it must not

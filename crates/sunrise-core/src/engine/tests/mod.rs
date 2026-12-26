@@ -173,6 +173,15 @@ mod series;
 /// Which occurrences are live after an edit of the routine (#1465).
 mod occurrences;
 
+/// Occurrences across a merge: touched, taken back and missed (#1465).
+mod routine_merge;
+
+/// Devices offline at random over one routine: they agree, and lose nothing.
+mod routine_fleet;
+
+/// A routine an older build split off another: keyed on the first (#1465).
+mod routine_split;
+
 /// Routines that repeat after completion (ADR-0082).
 mod after_completion;
 

@@ -184,7 +184,9 @@ across devices because they are civil.
 - `Command::UnskipRoutineOccurrence { id, occurrence_key }` removes it, and
   gives the occurrence back, a past one too, since the user named it. Two devices
   skipping and unskipping concurrently resolve add-wins. Undo of a skip is an
-  un-skip, and the other way round.
+  un-skip, and the other way round. An un-skip gives the occurrence back whichever
+  build skipped it: `core-v0.2.0` skipped by deleting the task as a user would,
+  so a task the user deleted comes back too when its occurrence is un-skipped.
 - A skipped key generates no task. If the occurrence was already generated and
   is untouched (§Untouched occurrences), skipping it takes that task back in the
   same command; a touched one is left alone.
@@ -241,10 +243,19 @@ function of `FREQ` (`materialization_horizon_days` in
 
 The future is expanded whole on every run, from now to the horizon, so nothing
 that changes what a routine generates (its rule, its zone, a shift, an un-skip)
-can leave a gap. The past is looked at once: a marker, the moment generation
-last ran here, bounds catch-up and nothing else.
+can leave a gap. The past is looked at once, from the later of two moments:
 
-For each key from the marker to the horizon:
+- **the routine's last change**, read off its merged registers: the rule, the
+  anchor, the end, the zone, the pause, archiving, deletion, the shift policy, the
+  catch-up policy and the hard deadline, and any context shift. It is synced, so
+  every device agrees on it, a newly paired one included. What came due before it
+  was due under a routine nothing now describes, and is not called missed;
+- **the marker**, the moment generation last ran here, which is local.
+
+A routine just created is the exception: its own first run starts at the anchor.
+
+Each run first settles what is there (§After a merge). Then, for each key from that
+moment to the horizon:
 
 1. Skip it if it is in `skipped_keys`, or the routine is paused at that key
    (§Pausing), or the effective stream of the template is paused.
@@ -254,9 +265,9 @@ For each key from the marker to the horizon:
    made itself, taking back an occurrence nobody had touched, does not: a key
    still ahead that the routine has again is given back.
 3. If the key is already in the past, apply the catch-up policy at generation:
-   `skip` generates nothing; `merge` generates only the latest such key; `queue`
-   generates every one. A routine with a hard deadline generates every one that
-   came due since it was made, whatever the policy (§Deadlines).
+   `skip` generates nothing; `merge` generates only the latest such key, and only
+   when it is after every one that exists; `queue` generates every one. A routine
+   with a hard deadline generates every one, whatever the policy (§Deadlines).
 4. Otherwise create the Task from the template, with `routine_id` = the routine,
    `routine_occurrence` = the key's instant, `planned_at` = the key in the
    anchor's kind (`zoned` with the anchor's `tz`, or `floating`), `target_at`
@@ -280,7 +291,12 @@ registers and need the feature `routine.deadlines`, because a build that does
 not know them would generate occurrences without them.
 
 **An occurrence with a hard deadline is missed, not lapsed.** It stays in view,
-late, until it is done or dropped, whatever the catch-up policy.
+late, until it is done or dropped, whatever the catch-up policy. That needs the
+routine to have been active, with that deadline, when the occurrence came due:
+
+- a deadline added now is not given to an occurrence already due;
+- one that comes due while the routine is paused lapses as the policy says, and
+  resuming takes back the untouched ones.
 
 ### Untouched occurrences
 
@@ -296,6 +312,30 @@ ordinary task and keeps its `routine_id`.
 
 The engine may give back what it took back itself. It never undoes a tombstone a
 user made.
+
+### After a merge
+
+A device that was offline may have generated from the routine as it was, or changed
+it too. Two rules make the merged state right
+([ADR-0082](../11-adr/0082-completion-relative-routines.md) §9):
+
+- **A touched occurrence stands.** The engine's tombstone hides an occurrence only
+  while it is untouched, so an edit, a completion, an attachment, a block, a focus
+  session or a dependency made elsewhere at the same moment brings it back on every
+  device. It is decided when the task is projected
+  (`crates/sunrise-core/src/engine/merge/touched.rs`): nothing is written. A user's
+  own deletion stands.
+- **The untouched rest is the merged routine's.** Every run of generation goes over
+  every routine with open occurrences, archived and deleted ones included
+  (`crates/sunrise-core/src/engine/routine/settle.rs`), and takes back each
+  untouched one that the routine does not have: planned after the change that
+  dropped it, skipped, of a series that ended with a change of kind, made for a
+  time the routine was paused by a device that had not heard, or called late for a
+  time before the routine's last change. The ones it keeps ahead are planned in the
+  routine's zone and hold its template.
+
+What is taken back and what is given back never overlap, so devices settle after
+one exchange. A rule this build cannot read takes back nothing.
 
 ### Catch-up for occurrences already materialized
 
@@ -395,10 +435,11 @@ An edit of the routine reaches occurrences that already exist:
 - A zone change re-plans the untouched occurrences ahead at the same wall clock
   in the new zone.
 - Archiving or deleting the routine takes back its untouched future
-  occurrences; a pause does not (§Pausing). Resuming it generates them again, and does not treat what came due
-  meanwhile as missed.
+  occurrences; a pause does not (§Pausing). Resuming it generates them again, and
+  does not treat what came due meanwhile as missed.
 - These writes are made by the device that issued the edit, in the same
-  transaction as the edit.
+  transaction as the edit. What another device made meanwhile is settled by the
+  next generation (§After a merge).
 
 ## Streak
 
@@ -457,10 +498,11 @@ is absent or `k` is before `paused_until`, compared by the rule in
 [`time.md`](../10-cross-cutting/time.md) §1 and §6: in the anchor's civil frame
 for a `floating` value, by resolved instant for `instant` and `zoned` ones, and
 for an `all_day` value of `d`, against the start of planner day `d` (a key is
-paused when it resolves before `boundary(d)`). Paused keys are not generated and are not expected by the
-streak. Nothing writes `paused = false` when the pause ends: the comparison
-simply stops holding. Already-generated occurrences are not deleted by a
-pause.
+paused when it resolves before `boundary(d)`). Paused keys are not generated and
+are not expected by the streak. Nothing writes `paused = false` when the pause
+ends: the comparison simply stops holding. A pause takes back nothing already
+generated. An occurrence for a paused time that a device made after the pause,
+not having heard of it, is taken back while untouched (§After a merge).
 
 ### Context shifts
 
@@ -504,7 +546,9 @@ code is `crates/sunrise-core/src/engine/routine/completion.rs`.
   is resolved.
 - **Changing the kind of rule** ends the series and starts another, no earlier
   than today: its counted and skipped keys are dropped, since the keys of the two
-  kinds cannot be compared.
+  kinds cannot be compared. The day is left with one open occurrence, in either
+  direction and after an undo, unless the user touched the old one and the
+  calendar rule still has one ahead today.
 - A build that does not know the rule keeps the routine and generates nothing
   from it. Writing one needs the feature `routine.after_completion`.
 

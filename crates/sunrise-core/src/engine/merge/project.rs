@@ -14,7 +14,8 @@ use super::rows::{
     upsert_preferences_row, upsert_saved_view_row, upsert_shift_row,
 };
 use super::state::{dec, enc, hlc_of, Meta};
-use super::{refresh, to_sql, OpRef, Stamp};
+use super::touched::{refresh_named, stands};
+use super::{refresh, to_sql, OpRef, Stamp, GENERATED};
 use crate::engine::ids::{blob16, ms_to_ts};
 use crate::engine::lww::{read_row_lww, LwwStamp, RowLww};
 use crate::engine::stream::stream_fate;
@@ -85,6 +86,17 @@ fn load_stamp(r: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<Stamp> {
     })
 }
 
+/// Whether what deletes task `id` is the routine engine taking an occurrence
+/// back, and no user.
+pub(super) fn generated_tombstone(tx: &Transaction<'_>, id: &[u8; 16]) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM merge_registers
+             WHERE entity_id = ? AND field = 'deleted' AND value = ? AND origin = ?)",
+        params![&id[..], enc(&Value::Bool(true))?, GENERATED],
+        |r| r.get(0),
+    )
+}
+
 /// The merged entity as a CBOR map, or `None` while it is not created.
 #[allow(clippy::too_many_lines)]
 pub(super) fn project(
@@ -150,6 +162,16 @@ pub(super) fn project(
                     .collect(),
             ),
         );
+    }
+
+    // The engine's tombstone holds an occurrence down only while nobody has
+    // touched it (`super::touched`).
+    if kind == EntityKind::Task
+        && top.get("deleted") == Some(&Value::Bool(true))
+        && generated_tombstone(tx, id)?
+        && stands(tx, id)?
+    {
+        top.insert("deleted".into(), Value::Bool(false));
     }
 
     // OR-sets.
@@ -458,6 +480,7 @@ pub(super) fn write_projection(
             // every stream an entity passed through would depend on the
             // order its versions came in (ADR-0046 clarification C12).
             t.stream_id = effective(tx, t.stream_id)?;
+            let named = names_of(tx, NAMED_BY_TASK, id)?;
             if present {
                 update_task_row(tx, &t, head)?;
                 replace_task_contexts(tx, &t)?;
@@ -471,6 +494,8 @@ pub(super) fn write_projection(
             } else {
                 ftsr_upsert_task(tx, &t)?;
             }
+            // What a task waits on is referred to by it, while it is live.
+            refresh_named(tx, named.into_iter().chain(t.blocked_by))?;
         }
         EntityKind::Stream => {
             let s: Stream = decode!(Stream);
@@ -528,12 +553,18 @@ pub(super) fn write_projection(
         EntityKind::Block => {
             let mut b: Block = decode!(Block);
             b.stream_id = effective(tx, b.stream_id)?;
+            let named = names_of(tx, NAMED_BY_BLOCK, id)?;
             upsert_block_row(tx, &b, head)?;
             replace_block_tasks(tx, &b)?;
+            refresh_named(
+                tx,
+                named.into_iter().chain(names_of(tx, NAMED_BY_BLOCK, id)?),
+            )?;
         }
         EntityKind::Attachment => {
             let a: Attachment = decode!(Attachment);
             upsert_attachment_row(tx, &a, head)?;
+            refresh_named(tx, [a.parent])?;
         }
         EntityKind::Preferences => {
             let p: Preferences = decode!(Preferences);
@@ -573,6 +604,26 @@ pub(super) fn write_projection(
         }
     }
     Ok(true)
+}
+
+/// The tasks a task's row waits on, and the ones a block's row holds.
+const NAMED_BY_TASK: &str = "SELECT blocker_id FROM task_blockers WHERE task_id = ?";
+const NAMED_BY_BLOCK: &str = "SELECT task_id FROM block_tasks WHERE block_id = ?";
+
+/// The tasks that `sql`, one of the two above, reads for entity `id`.
+fn names_of(
+    tx: &Transaction<'_>,
+    sql: &str,
+    id: &[u8; 16],
+) -> rusqlite::Result<BTreeSet<EntityRef>> {
+    let mut stmt = tx.prepare(sql)?;
+    let rows = stmt.query_map(params![&id[..]], |r| {
+        Ok(EntityRef::new(
+            EntityKind::Task,
+            blob16(&r.get::<_, Vec<u8>>(0)?),
+        ))
+    })?;
+    rows.collect()
 }
 
 /// The stream an entity whose `stream_id` register holds `stream` is
