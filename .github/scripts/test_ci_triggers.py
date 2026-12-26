@@ -212,10 +212,6 @@ class Triggers(unittest.TestCase):
                 ran = runs(self.jobs, event, nightly=nightly)
                 self.assertEqual({"mutants", "mutants-gate"} & ran, {"mutants", "mutants-gate"} if want else set())
 
-    def test_the_ab_bench_runs_on_a_default_dispatch(self):
-        # `bench_ab_base` is an input of its own and needs no `nightly`.
-        self.assertIn("bench-ab", runs(self.jobs, "workflow_dispatch", BRANCH, False))
-
     def test_the_input_is_a_boolean_that_defaults_to_false(self):
         # An untyped input is a string, and the string `false` is true.
         declared = re.search(r"^      nightly:\n((?: {8,}.*\n)+)", self.text, re.M)

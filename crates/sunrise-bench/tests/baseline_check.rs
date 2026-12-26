@@ -1,11 +1,8 @@
 //! `baseline --check` fails, by exit status, when a bench it expects did not
 //! run, and names the directory it looked for (#366). Its verdict against the
-//! recorded baseline is held here too (#731): a metric over the tolerance
-//! fails naming its key, a baseline it cannot read or parse fails, and a
-//! metric with nothing recorded is skipped rather than failed. So is
-//! `--compare`'s, the same-runner A/B of a base and a head (#474): the head
-//! over the tolerance fails, a bench only the head has is skipped, a bench the
-//! head did not run fails, and with no tolerance nothing fails on a move.
+//! hard limits is held here too (#1499): a metric over its limit fails naming
+//! its key, one with no limit fails, a file it cannot read or parse fails, and
+//! a move from the recorded value fails nothing, whatever its size.
 //!
 //! Driven through the built binary rather than its functions, because the
 //! defect was in what the process reported and returned: the missing
@@ -27,10 +24,6 @@ const SAMPLE_2X: &str = r#"{"iters":[1.0,1.0],"times":[2000.0,6000.0]}"#;
 /// The p99 key `submit` writes, and its value under [`SAMPLE`].
 const SUBMIT_P99: &str = "submit_create_task_p99_us";
 const SUBMIT_P99_AT_SAMPLE: f64 = 3.0;
-
-/// The tolerance the verdict tests run at: a 2x sample is +100%, far over it,
-/// and an unchanged one is 0%, well inside it.
-const TOLERANCE_PCT: &str = "50";
 
 fn write_sample(root: &Path, dir: &str) {
     write_sample_with(root, dir, SAMPLE);
@@ -55,15 +48,10 @@ fn platform_key() -> String {
 }
 
 fn run_check(criterion: &Path, baseline: &Path) -> (bool, String) {
-    run_check_at(criterion, baseline, "1000000")
-}
-
-fn run_check_at(criterion: &Path, baseline: &Path, tolerance_pct: &str) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_baseline"))
         .arg("--check")
         .arg(criterion)
         .arg(baseline)
-        .arg(tolerance_pct)
         .output()
         .expect("run baseline");
     (
@@ -71,6 +59,31 @@ fn run_check_at(criterion: &Path, baseline: &Path, tolerance_pct: &str) -> (bool
         String::from_utf8_lossy(&out.stdout).into_owned(),
     )
 }
+
+/// Every key the binary's `BENCHES` table writes, restated. One added there and
+/// not here has no limit in these tests' files, and fails them.
+const KEYS: &[&str] = &[
+    "submit_create_task_p50_us",
+    SUBMIT_P99,
+    "query_today_10k_tasks_p99_ms",
+    "query_upcoming_30d_10k_tasks_p99_ms",
+    "fts_query_10k_p99_ms",
+    "sync_session_p99_ms",
+    "vault_open_prime_hlc_scan_10k_ops_p99_ms",
+    "vault_open_prime_hlc_indexed_10k_ops_p99_ms",
+    "vault_open_prime_hlc_scan_100k_ops_p99_ms",
+    "vault_open_prime_hlc_indexed_100k_ops_p99_ms",
+    "compaction_fold_10k_tasks_p99_ms",
+    "compaction_snapshot_10k_tasks_p99_ms",
+    "rebuild_refold_10k_tasks_p99_ms",
+    "plan_preview_ripple_p99_ms",
+    "plan_preview_cross_day_p99_ms",
+    "plan_preview_auto_place_p99_ms",
+    "plan_preview_occurrence_p99_ms",
+    "cold_start_today_10k_tasks_p50_ms",
+    "cold_start_today_10k_tasks_p99_ms",
+    "rss_steady_10k_tasks_p99_mib",
+];
 
 /// The directories the binary's `BENCHES` table reads, restated. A row added
 /// there and not here fails the complete-run test below, reported missing.
@@ -97,10 +110,36 @@ fn expected_dirs() -> Vec<&'static str> {
     ]
 }
 
-fn baseline_file(dir: &Path) -> std::path::PathBuf {
+/// A `baseline.json` whose limits are far over every sample here but for
+/// `submit`'s p99, which gets `submit_p99_limit` or, with `None`, no limit.
+/// It records `recorded` (a JSON object body) for this platform.
+fn baseline_with(dir: &Path, submit_p99_limit: Option<f64>, recorded: &str) -> std::path::PathBuf {
+    let limits: Vec<String> = KEYS
+        .iter()
+        .filter_map(|&key| {
+            let limit = if key == SUBMIT_P99 {
+                submit_p99_limit?
+            } else {
+                1e9
+            };
+            Some(format!(r#""{key}":{limit}"#))
+        })
+        .collect();
     let path = dir.join("baseline.json");
-    std::fs::write(&path, r#"{"platforms":{},"schema_version":1}"#).unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{"limits":{{{}}},"platforms":{{"{}":{{{recorded}}}}},"schema_version":1}}"#,
+            limits.join(","),
+            platform_key()
+        ),
+    )
+    .unwrap();
     path
+}
+
+fn baseline_file(dir: &Path) -> std::path::PathBuf {
+    baseline_with(dir, Some(1e9), "")
 }
 
 #[test]
@@ -166,69 +205,63 @@ fn complete_run(submit_sample: &str) -> tempfile::TempDir {
     criterion
 }
 
-/// A baseline recording `metrics` (a JSON object body) for this platform.
-fn recorded_baseline(dir: &Path, metrics: &str) -> std::path::PathBuf {
-    let path = dir.join("baseline.json");
-    let platform = platform_key();
-    std::fs::write(
-        &path,
-        format!(r#"{{"platforms":{{"{platform}":{{{metrics}}}}},"schema_version":1}}"#),
-    )
-    .unwrap();
-    path
-}
-
 #[test]
-fn a_metric_twice_its_recorded_value_fails_the_check_and_is_named() {
+fn a_metric_over_its_limit_fails_the_check_and_is_named() {
     let criterion = complete_run(SAMPLE_2X);
-    let baseline = recorded_baseline(
-        criterion.path(),
-        &format!(r#""{SUBMIT_P99}":{SUBMIT_P99_AT_SAMPLE}"#),
-    );
+    let limit = SUBMIT_P99_AT_SAMPLE * 1.5;
+    let baseline = baseline_with(criterion.path(), Some(limit), "");
 
-    let (ok, stdout) = run_check_at(criterion.path(), &baseline, TOLERANCE_PCT);
-    assert!(!ok, "--check passed a 2x regression:\n{stdout}");
+    let (ok, stdout) = run_check(criterion.path(), &baseline);
+    assert!(!ok, "--check passed a metric over its limit:\n{stdout}");
     assert!(
-        stdout.contains(&format!("::error::{SUBMIT_P99} regressed +100.0%")),
-        "the regressed key is not named:\n{stdout}"
+        stdout.contains(&format!(
+            "::error::{SUBMIT_P99} is 6.00, over its limit 4.50"
+        )),
+        "the metric is not named:\n{stdout}"
     );
+    assert_eq!(stdout.matches("::error::").count(), 1, "{stdout}");
 }
 
 #[test]
-fn a_metric_at_its_recorded_value_passes_the_check() {
+fn a_metric_at_its_limit_passes_the_check() {
     let criterion = complete_run(SAMPLE);
-    let baseline = recorded_baseline(
-        criterion.path(),
-        &format!(r#""{SUBMIT_P99}":{SUBMIT_P99_AT_SAMPLE}"#),
-    );
+    let baseline = baseline_with(criterion.path(), Some(SUBMIT_P99_AT_SAMPLE), "");
 
-    let (ok, stdout) = run_check_at(criterion.path(), &baseline, TOLERANCE_PCT);
-    assert!(ok, "--check failed an unchanged metric:\n{stdout}");
+    let (ok, stdout) = run_check(criterion.path(), &baseline);
+    assert!(ok, "--check failed a metric at its limit:\n{stdout}");
     assert!(
-        stdout.contains("1 metric(s) within"),
-        "the metric was not compared:\n{stdout}"
+        stdout.contains(&format!("{} metric(s) within their limits", KEYS.len())),
+        "a metric was not judged:\n{stdout}"
     );
-    assert!(!stdout.contains("::error::"), "{stdout}");
 }
 
 #[test]
-fn a_null_or_absent_recorded_metric_is_skipped_not_failed() {
-    // `submit`'s p99 is recorded as null and its p50 not at all, while the
-    // sample has doubled: neither has anything to compare against.
-    let criterion = complete_run(SAMPLE_2X);
-    let baseline = recorded_baseline(criterion.path(), &format!(r#""{SUBMIT_P99}":null"#));
+fn a_metric_with_no_limit_fails_the_check_and_is_named() {
+    let criterion = complete_run(SAMPLE);
+    let baseline = baseline_with(criterion.path(), None, "");
 
-    let (ok, stdout) = run_check_at(criterion.path(), &baseline, TOLERANCE_PCT);
-    assert!(ok, "--check failed with nothing recorded:\n{stdout}");
-    let platform = platform_key();
-    for key in [SUBMIT_P99, "submit_create_task_p50_us"] {
-        assert!(
-            stdout.contains(&format!("{key}: no baseline for {platform}")),
-            "{key} was not reported skipped:\n{stdout}"
-        );
-    }
-    assert!(stdout.contains("nothing comparable"), "{stdout}");
-    assert!(!stdout.contains("::error::"), "{stdout}");
+    let (ok, stdout) = run_check(criterion.path(), &baseline);
+    assert!(!ok, "--check passed a metric with no limit:\n{stdout}");
+    assert!(
+        stdout.contains(&format!("::error::{SUBMIT_P99} has no limit")),
+        "the metric is not named:\n{stdout}"
+    );
+}
+
+#[test]
+fn a_move_from_the_recorded_value_is_printed_and_not_judged() {
+    let criterion = complete_run(SAMPLE_2X);
+    let recorded =
+        format!(r#""{SUBMIT_P99}":{SUBMIT_P99_AT_SAMPLE},"rss_steady_10k_tasks_p99_mib":null"#);
+    let baseline = baseline_with(criterion.path(), Some(1e9), &recorded);
+
+    let (ok, stdout) = run_check(criterion.path(), &baseline);
+    assert!(ok, "--check judged a move:\n{stdout}");
+    assert!(stdout.contains("(recorded 3.00, +100.0%)"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("nothing recorded for {}", platform_key())),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -237,7 +270,7 @@ fn an_invalid_json_baseline_fails_the_check() {
     let baseline = criterion.path().join("baseline.json");
     std::fs::write(&baseline, r#"{"platforms":"#).unwrap();
 
-    let (ok, stdout) = run_check_at(criterion.path(), &baseline, TOLERANCE_PCT);
+    let (ok, stdout) = run_check(criterion.path(), &baseline);
     assert!(!ok, "--check passed an invalid baseline:\n{stdout}");
     assert!(stdout.contains("is not valid JSON"), "{stdout}");
 }
@@ -247,104 +280,7 @@ fn an_unreadable_baseline_fails_the_check() {
     let criterion = complete_run(SAMPLE);
     let baseline = criterion.path().join("no-such-baseline.json");
 
-    let (ok, stdout) = run_check_at(criterion.path(), &baseline, TOLERANCE_PCT);
+    let (ok, stdout) = run_check(criterion.path(), &baseline);
     assert!(!ok, "--check passed with no baseline to read:\n{stdout}");
     assert!(stdout.contains("cannot read"), "{stdout}");
-}
-
-fn run_compare(base: &Path, head: &Path, tolerance_pct: Option<&str>) -> (bool, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_baseline"));
-    cmd.arg("--compare").arg(base).arg(head);
-    if let Some(t) = tolerance_pct {
-        cmd.arg(t);
-    }
-    let out = cmd.output().expect("run baseline");
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-    )
-}
-
-#[test]
-fn compare_fails_a_head_twice_its_base_and_names_the_metric() {
-    let base = complete_run(SAMPLE);
-    let head = complete_run(SAMPLE_2X);
-
-    let (ok, stdout) = run_compare(base.path(), head.path(), Some(TOLERANCE_PCT));
-    assert!(!ok, "--compare passed a 2x regression:\n{stdout}");
-    assert!(
-        stdout.contains(&format!("::error::{SUBMIT_P99} regressed +100.0%")),
-        "the regressed key is not named:\n{stdout}"
-    );
-}
-
-#[test]
-fn compare_passes_an_unchanged_head() {
-    let base = complete_run(SAMPLE);
-    let head = complete_run(SAMPLE);
-
-    let (ok, stdout) = run_compare(base.path(), head.path(), Some(TOLERANCE_PCT));
-    assert!(ok, "--compare failed an unchanged head:\n{stdout}");
-    assert!(!stdout.contains("::error::"), "{stdout}");
-}
-
-#[test]
-fn compare_without_a_tolerance_reports_the_widest_move_and_passes() {
-    let base = complete_run(SAMPLE);
-    let head = complete_run(SAMPLE_2X);
-
-    for tolerance in [None, Some("")] {
-        let (ok, stdout) = run_compare(base.path(), head.path(), tolerance);
-        assert!(ok, "--compare judged with no tolerance:\n{stdout}");
-        // Both of `submit`'s percentiles doubled; the first in table order,
-        // its p50, is the one named.
-        assert!(
-            stdout.contains("widest move +100.0% (submit_create_task_p50_us)"),
-            "the widest move is not reported:\n{stdout}"
-        );
-        assert!(stdout.contains("reported, not judged"), "{stdout}");
-    }
-}
-
-#[test]
-fn compare_skips_a_bench_only_the_head_has() {
-    let base = tempfile::tempdir().unwrap();
-    for dir in expected_dirs()
-        .into_iter()
-        .filter(|d| *d != "rss/steady_10000")
-    {
-        write_sample(base.path(), dir);
-    }
-    let head = complete_run(SAMPLE);
-
-    let (ok, stdout) = run_compare(base.path(), head.path(), Some(TOLERANCE_PCT));
-    assert!(ok, "--compare failed on a bench the base lacks:\n{stdout}");
-    assert!(
-        stdout.contains("rss_steady_10k_tasks_p99_mib: not in the base — skipped"),
-        "{stdout}"
-    );
-}
-
-#[test]
-fn compare_fails_when_the_head_did_not_run_a_bench() {
-    let base = complete_run(SAMPLE);
-    let head = tempfile::tempdir().unwrap();
-    for dir in expected_dirs().into_iter().filter(|d| *d != "sync_session") {
-        write_sample(head.path(), dir);
-    }
-
-    // With no tolerance too: an incomplete head is never a pass.
-    let (ok, stdout) = run_compare(base.path(), head.path(), None);
-    assert!(!ok, "--compare passed an incomplete head:\n{stdout}");
-    assert!(stdout.contains("sync_session/new/sample.json"), "{stdout}");
-}
-
-#[test]
-fn compare_rejects_a_tolerance_that_is_not_a_percentage() {
-    let base = complete_run(SAMPLE);
-    let head = complete_run(SAMPLE);
-
-    let (ok, stdout) = run_compare(base.path(), head.path(), Some("ten"));
-    assert!(!ok, "--compare accepted `ten`:\n{stdout}");
-    assert!(stdout.contains("not a non-negative percentage"), "{stdout}");
 }

@@ -13,7 +13,8 @@
 //! word, a substring the trigram index answers, a two-character CJK term the
 //! title scan answers, a stream filter with a word, a negation and a state
 //! filter, a typed prefix and a mistyped word), the bytes the indexes occupy,
-//! and the process's peak resident set (Linux; `VmHWM`).
+//! and the process's peak resident set (Linux; `VmHWM`). A size whose p95 is
+//! over the budget fails the bench, once every size has been measured.
 //!
 //! The mistyped word is compared with every word in the vocabulary, and the
 //! seeded text is written from a short list of words. So the vocabulary is
@@ -33,8 +34,14 @@ use criterion::{criterion_group, criterion_main, Criterion};
 use sunrise_bench::{open_vault, seed_search_vault, BenchVault, FIXED_NOW_MS, RARE_WORD};
 use sunrise_core::Query;
 
+/// Whether this is a bench run, and not the smoke test, whose debug build has
+/// no budget to keep.
+fn benching() -> bool {
+    std::env::args().any(|a| a == "--bench")
+}
+
 fn sizes() -> Vec<usize> {
-    if !std::env::args().any(|a| a == "--bench") {
+    if !benching() {
         return vec![100];
     }
     std::env::var("SUNRISE_BENCH_FTS_TASKS").map_or_else(
@@ -179,6 +186,7 @@ fn bench_fts(c: &mut Criterion) {
     group
         .sample_size(50)
         .measurement_time(Duration::from_secs(5));
+    let mut over_budget = Vec::new();
     for n in sizes() {
         let mut vault = open_vault(3);
         vault
@@ -218,12 +226,19 @@ fn bench_fts(c: &mut Criterion) {
             queries.len() * 20,
             mib(bytes),
         );
+        if benching() && p95 > budget {
+            over_budget.push(format!("{n} tasks: p95 {p95:.2} ms of {budget} ms"));
+        }
 
         group.bench_function(format!("query_{n}"), |b| {
             b.iter(|| search(&vault, RARE_WORD, false));
         });
     }
     group.finish();
+    assert!(
+        over_budget.is_empty(),
+        "over the search budget: {over_budget:?}"
+    );
 }
 
 criterion_group!(benches, bench_fts);
