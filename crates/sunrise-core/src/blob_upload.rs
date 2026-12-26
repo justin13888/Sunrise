@@ -590,6 +590,8 @@ async fn send_blob<T: Transport + ?Sized>(
         // all of the file this holds at once, beside the one being sent.
         let mut hashes: Vec<[u8; 32]> = Vec::new();
         let mut patience = RATE_LIMIT_WAIT_TOTAL;
+        let mut done = u32::try_from(held.len()).unwrap_or(u32::MAX);
+        progress.at(done);
         for idx in 0..row.chunk_count {
             // Removed since the last chunk: whoever is sending it no longer
             // wants it sent. The row stays for an undo.
@@ -606,8 +608,9 @@ async fn send_blob<T: Transport + ?Sized>(
             if !held.contains(&idx) {
                 put_chunk_within_budget(transport, &upload_id, idx, &chunk, &mut patience).await?;
                 *moved = true;
+                done += 1;
+                progress.at(done);
             }
-            progress.at(idx + 1);
         }
         let commit = transport
             .blob_finalize(&upload_id, &row.ciphertext_hash, &hashes)

@@ -217,13 +217,16 @@ impl TransferSignals {
 
 /// A running transfer, visible to clients for as long as this is held.
 ///
-/// Clients are told when it starts and when it ends, and read how far it is
-/// themselves: an event per chunk would be hundreds for one file.
+/// It is listed from the first [`Self::at`], so one that resumes is never shown
+/// starting over. Clients are told then and when it ends, and read how far it
+/// is themselves: an event per chunk would be hundreds for one file.
 #[derive(Debug)]
 pub(crate) struct Transferring<'a> {
     core: &'a Core,
     blob_id: [u8; 16],
     id: Option<EntityRef>,
+    total_bytes: u64,
+    direction: TransferDirection,
 }
 
 impl<'a> Transferring<'a> {
@@ -236,26 +239,33 @@ impl<'a> Transferring<'a> {
         direction: TransferDirection,
     ) -> Self {
         core.transfers().moving.lock().insert(blob_id);
-        if let Some(id) = id {
-            core.transfers().active.lock().insert(
-                id,
-                AttachmentTransfer {
-                    attachment: id,
-                    direction,
-                    done_bytes: 0,
-                    total_bytes,
-                },
-            );
-            core.publish_change(DomainEvent::Updated(id));
+        Self {
+            core,
+            blob_id,
+            id,
+            total_bytes,
+            direction,
         }
-        Self { core, blob_id, id }
     }
 
     /// `chunks` of the blob's chunks are where they are going.
     pub(crate) fn at(&self, chunks: u32) {
         let Some(id) = self.id else { return };
-        if let Some(t) = self.core.transfers().active.lock().get_mut(&id) {
-            t.done_bytes = (u64::from(chunks) * CHUNK_PLAINTEXT_LEN as u64).min(t.total_bytes);
+        let now = AttachmentTransfer {
+            attachment: id,
+            direction: self.direction,
+            done_bytes: (u64::from(chunks) * CHUNK_PLAINTEXT_LEN as u64).min(self.total_bytes),
+            total_bytes: self.total_bytes,
+        };
+        if self
+            .core
+            .transfers()
+            .active
+            .lock()
+            .insert(id, now)
+            .is_none()
+        {
+            self.core.publish_change(DomainEvent::Updated(id));
         }
     }
 }
@@ -314,8 +324,8 @@ pub(crate) enum DownloadError {
 }
 
 /// Bring `store` to hold all of `blob`, asking the relay only for the chunks
-/// it does not hold, and report each chunk to `progress` as it is accounted
-/// for.
+/// it does not hold. `progress` is told how many it holds, first before
+/// anything is asked and then after each that arrives.
 ///
 /// Dropping the future loses at most the chunk in flight.
 pub(crate) async fn download<T: Transport + ?Sized>(
@@ -330,6 +340,9 @@ pub(crate) async fn download<T: Transport + ?Sized>(
     let open = |idx: u32, sealed: &[u8]| {
         open_chunk(&blob.blob_key, &blob.blob_id, idx, blob.chunk_count, sealed).ok()
     };
+    let held = store.held_chunks(&blob.blob_id)?;
+    let mut done = u32::try_from(held.len()).unwrap_or(u32::MAX);
+    progress(done);
     for idx in 0..blob.chunk_count {
         let last = idx + 1 == blob.chunk_count;
         // A stored chunk that no longer opens is damage on this disk, and is
@@ -361,8 +374,11 @@ pub(crate) async fn download<T: Transport + ?Sized>(
         }
         if let Some(sealed) = fetched {
             store.put_chunk(&blob.blob_id, idx, &sealed)?;
+            if !held.contains(&idx) {
+                done += 1;
+                progress(done);
+            }
         }
-        progress(idx + 1);
     }
     Ok(if blob.chunk_count == 0 {
         Downloaded::Rejected

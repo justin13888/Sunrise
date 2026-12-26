@@ -35,7 +35,7 @@ async fn a_download_asks_only_for_the_chunks_that_are_not_here() {
         download(&mut relay, &store, &blob, None, |n| seen.lock().push(n)).await,
         Err(DownloadError::Transport(TransportError::Unavailable(_)))
     ));
-    assert_eq!(*seen.lock(), [1, 2]);
+    assert_eq!(*seen.lock(), [0, 1, 2]);
 
     relay.refuse_get = None;
     relay.gets.clear();
@@ -45,7 +45,7 @@ async fn a_download_asks_only_for_the_chunks_that_are_not_here() {
         .unwrap();
     assert_eq!(got, Downloaded::Complete);
     assert_eq!(relay.gets, [2, 3]);
-    assert_eq!(*seen.lock(), [1, 2, 3, 4], "what was here counts as done");
+    assert_eq!(*seen.lock(), [2, 3, 4], "it goes on from what was here");
     assert_eq!(core.attachment_bytes(att.id).await.unwrap(), bytes);
 }
 
@@ -173,8 +173,10 @@ async fn a_running_transfer_can_be_watched() {
         blob.size_bytes,
         TransferDirection::Download,
     );
-    assert_eq!(changes.try_recv().unwrap(), DomainEvent::Updated(att.id));
+    assert!(core.transfers().is_moving(&blob.blob_id));
+    assert!(core.attachment_transfers().is_empty());
     progress.at(2);
+    assert_eq!(changes.try_recv().unwrap(), DomainEvent::Updated(att.id));
     assert_eq!(
         core.attachment_transfers(),
         [AttachmentTransfer {
