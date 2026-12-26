@@ -7,6 +7,13 @@ no-default-features = false
 
 [advisories]
 version = 2
+# `unmaintained` is left at cargo-deny's default, "workspace": a crate that is
+# only unmaintained is reported when a workspace crate depends on it directly,
+# and passes silently when it is only a transitive dependency. The present case
+# is `basic-toml` (RUSTSEC-2026-0374) in `tools/uniffi-bindgen/Cargo.lock`,
+# reached through `askama`, with no fixed release. It has no entry below because
+# nothing reports it; `unmaintained = "all"` would. Vulnerabilities are reported
+# at any depth.
 ignore = [
     # The `im` / `bitmaps` / `sized-chunks` / `atomic-polyfill` suppressions that
     # used to live here reached us only through `loro`. `sunrise-crdt` and the
