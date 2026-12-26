@@ -194,6 +194,8 @@ across devices because they are civil.
   so a skip after an un-skip does what the first one did. The device that gave it
   back does so when it hears of a later skip; an occurrence restored after its skip
   stays.
+- A paused or archived routine makes nothing, but an un-skip gives back the task a
+  skip took from it, since the routine had that one before it stopped.
 - A skipped occurrence is not a miss: the streak passes over it.
 
 iCal `EXDATE` values map to keys. What an older build left in `skip_dates` is

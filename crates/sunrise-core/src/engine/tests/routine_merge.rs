@@ -101,7 +101,7 @@ pub(super) fn archived(on: bool) -> RoutinePatch {
     }
 }
 
-fn paused(on: bool) -> RoutinePatch {
+pub(super) fn paused(on: bool) -> RoutinePatch {
     RoutinePatch {
         paused: Some(on),
         ..Default::default()

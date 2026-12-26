@@ -540,6 +540,16 @@ impl Engine {
         Ok(CommandResult::new(id, None, done.op_id, done.seq))
     }
 
+    /// Whether a skip of the open occurrence `task` of a calendar routine
+    /// takes it back.
+    #[allow(
+        clippy::unused_self,
+        reason = "`Core` reads it through the engine it holds, like every other read"
+    )]
+    pub(crate) fn skip_takes(&self, db: &Db, task: EntityRef) -> Result<bool, EngineError> {
+        Ok(is_skippable(db.conn(), task)?)
+    }
+
     /// Undo a skip of occurrence `key`: the routine has it again, a past one
     /// too, since the user asked for it by name.
     ///
@@ -548,7 +558,9 @@ impl Engine {
     /// before this one skipped by deleting the task as a user would, and
     /// nothing tells that from a deletion the user made, so a deleted task
     /// comes back too: it is the occurrence the user named. One already due is
-    /// theirs from then on: only a later skip takes it back.
+    /// theirs from then on: only a later skip takes it back. A routine that is
+    /// paused or archived makes no occurrence, but one the skip took is given
+    /// back.
     ///
     /// # Errors
     /// [`EngineError::NotFound`] when the user did not skip `key`. A context
@@ -601,15 +613,29 @@ impl Engine {
             .occurrence_civil(key)
             .and_then(|c| routine.occurrence_instant(c, &self.device_zone()))
             .is_some_and(|at| at <= routine.updated_at);
-        if due && !deleted && !is_stopped(&routine) {
-            self.occurrence_of(db, &routine, key, now_ms)?;
-            db.with_tx(|tx| -> rusqlite::Result<()> {
-                if let Some((op, stream)) = user_restore(tx, task_id)? {
-                    self.append_and_fold(tx, &op, &stream, now_ms)?;
-                }
-                Ok(())
-            })?;
+        let has = routine.repeats_after_completion() || routine.produces(key);
+        if deleted || !has {
+            return Ok(CommandResult::new(id, None, done.op_id, done.seq));
         }
+        let taken = presence(db.conn(), task_id.bytes())? == Presence::TakenBack;
+        let stopped = is_stopped(&routine);
+        let restore = if due && (taken || !stopped) {
+            if !stopped {
+                self.occurrence_of(db, &routine, key, now_ms)?;
+            }
+            user_restore
+        } else if taken && routine.paused && !routine.archived && !routine.deleted {
+            // Ahead, and there before the pause, which leaves such ones open.
+            generated_restore
+        } else {
+            return Ok(CommandResult::new(id, None, done.op_id, done.seq));
+        };
+        db.with_tx(|tx| -> rusqlite::Result<()> {
+            if let Some((op, stream)) = restore(tx, task_id)? {
+                self.append_and_fold(tx, &op, &stream, now_ms)?;
+            }
+            Ok(())
+        })?;
         Ok(CommandResult::new(id, None, done.op_id, done.seq))
     }
 
@@ -642,11 +668,28 @@ fn user_restore(
     tx: &Transaction<'_>,
     task: EntityRef,
 ) -> rusqlite::Result<Option<(InnerOp, [u8; 16])>> {
+    restore_by(tx, PatchBuilder::new(task), task)
+}
+
+/// [`user_restore`] as the engine's own write, which leaves the occurrence
+/// untouched.
+fn generated_restore(
+    tx: &Transaction<'_>,
+    task: EntityRef,
+) -> rusqlite::Result<Option<(InnerOp, [u8; 16])>> {
+    restore_by(tx, PatchBuilder::new(task).generated(), task)
+}
+
+fn restore_by(
+    tx: &Transaction<'_>,
+    patch: PatchBuilder,
+    task: EntityRef,
+) -> rusqlite::Result<Option<(InnerOp, [u8; 16])>> {
     let Some(held) = read_task(tx, task.bytes()).map_err(super::merge::to_sql)? else {
         return Ok(None);
     };
     let stream = super::ids::domain_bytes(held.stream_id);
-    Ok(PatchBuilder::new(task)
+    Ok(patch
         .set("deleted", ciborium::value::Value::Bool(false))
         .build(tx)?
         .map(|op| (op, stream)))

@@ -1127,8 +1127,9 @@ async fn session(
                 {
                     // What was caught up before the records applied says
                     // nothing about the replay they ask for: `Live` waits for
-                    // that one.
+                    // that one, and routines are generated from after it.
                     caught_up.clear();
+                    recovery.generated = false;
                 }
                 // A frame that told this vault of an op it does not hold is
                 // loss evidence that names the loss: re-subscribe now rather

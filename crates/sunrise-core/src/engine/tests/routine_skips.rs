@@ -4,8 +4,8 @@
 //! occurrence a person edited is never lost to either.
 
 use super::routine_merge::{
-    after_completion, assert_settled, at, daily_pair, edit, generate, key_of, live, rule, settle,
-    touch, HOUR_MS,
+    after_completion, archived, assert_settled, at, daily_pair, edit, generate, key_of, live,
+    paused, rule, settle, touch, HOUR_MS,
 };
 use super::*;
 use proptest::prelude::*;
@@ -79,6 +79,59 @@ fn a_skip_elsewhere_takes_back_what_an_unskip_gave() {
     skip(&p.eb, &mut p.dbb, rid, &key);
     settle(&mut p);
     assert!(!live(&p.ea, &p.dba, ids[1]) && !live(&p.eb, &p.dbb, ids[1]));
+    assert_settled(&mut p);
+}
+
+/// A routine that is paused or archived still has the occurrences it had, and
+/// one of those that is skipped comes back when the skip is undone.
+#[test]
+fn a_skip_of_a_stopped_routines_occurrence_is_undone() {
+    let until = RoutinePatch {
+        paused_until: Some(Some(SunriseTime::instant(ms_to_ts(NOW + 9 * DAY_MS)))),
+        ..paused(true)
+    };
+    for (stop, days) in [
+        (paused(true), 0),
+        (paused(true), 3),
+        (until.clone(), 0),
+        (until, 3),
+        (archived(true), 3),
+    ] {
+        let why = format!("{days} days on: {stop:?}");
+        let (mut p, rid, ids) = daily_pair(|_| {});
+        let key = key_of(&p.ea, &p.dba, rid, ids[1], 1);
+        at(&p, NOW + days * DAY_MS);
+        edit(&p.ea, &mut p.dba, rid, stop);
+        settle(&mut p);
+        assert!(live(&p.ea, &p.dba, ids[1]), "{why}");
+        for _ in 0..2 {
+            skip(&p.ea, &mut p.dba, rid, &key);
+            settle(&mut p);
+            assert!(!live(&p.ea, &p.dba, ids[1]), "{why}");
+            unskip(&p.ea, &mut p.dba, rid, &key);
+            assert!(live(&p.ea, &p.dba, ids[1]), "{why}");
+            settle(&mut p);
+            assert!(live(&p.ea, &p.dba, ids[1]), "{why}");
+            assert!(live(&p.eb, &p.dbb, ids[1]), "{why}");
+        }
+        assert_settled(&mut p);
+    }
+}
+
+/// An un-skip of a past occurrence the routine has no more, its rule having
+/// changed since, takes the skip away and makes nothing.
+#[test]
+fn an_unskip_under_another_rule_makes_nothing() {
+    let (mut p, rid, ids) = daily_pair(|_| {});
+    let key = key_of(&p.ea, &p.dba, rid, ids[1], 1);
+    at(&p, NOW + 3 * DAY_MS);
+    skip(&p.ea, &mut p.dba, rid, &key);
+    edit(&p.ea, &mut p.dba, rid, rule("FREQ=DAILY;INTERVAL=2"));
+    if routine_of(&p.ea, &p.dba, rid).routine.is_skipped(&key) {
+        unskip(&p.ea, &mut p.dba, rid, &key);
+    }
+    settle(&mut p);
+    assert!(!live(&p.ea, &p.dba, ids[1]));
     assert_settled(&mut p);
 }
 
