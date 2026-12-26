@@ -323,7 +323,8 @@ fn rows(cmd: &Command) -> Vec<EntityRef> {
         | Command::MarkTriaged { ids }
         | Command::ReturnToInbox { ids }
         | Command::MoveTasks { ids, .. } => ids.clone(),
-        Command::UpdateStream { id, .. }
+        Command::SetBlocker { id, .. }
+        | Command::UpdateStream { id, .. }
         | Command::UpdateContext { id, .. }
         | Command::UpdateRoutine { id, .. }
         | Command::UpdateSavedView { id, .. }

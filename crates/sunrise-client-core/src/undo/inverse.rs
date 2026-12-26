@@ -37,6 +37,17 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
             id: *id,
             patch: inverse_task_patch(task(state, *id)?, patch),
         }),
+        // The one edge, so an undo leaves what another device added.
+        Command::SetBlocker { id, blocker, waits } => {
+            if task(state, *id)?.blocked_by.contains(blocker) == *waits {
+                return Err(NotUndoable::Unsupported);
+            }
+            Ok(Command::SetBlocker {
+                id: *id,
+                blocker: *blocker,
+                waits: !waits,
+            })
+        }
         Command::PromoteToStream { id, .. } => {
             // No stream is spelled as the legacy Inbox reference.
             let prev = sunrise_domain::stream_key(task(state, *id)?.stream_id);

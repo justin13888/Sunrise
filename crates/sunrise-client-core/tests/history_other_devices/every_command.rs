@@ -272,6 +272,17 @@ fn cases() -> Vec<Case> {
             all,
             all,
         ),
+        case(
+            "wait on a task",
+            Task,
+            |id, blocker| Command::SetBlocker {
+                id,
+                blocker,
+                waits: true,
+            },
+            all,
+            all,
+        ),
         Case {
             before: Some(|a, b| Command::MarkTriaged { ids: vec![a, b] }),
             ..case(

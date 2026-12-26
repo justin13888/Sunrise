@@ -372,3 +372,38 @@ fn blocker_choices_leave_out_what_cannot_help_and_mark_a_cycle() {
     let free = choices(&e, &db, fence, "sand");
     assert_eq!((free[0].task, free[0].cycles), (far, false));
 }
+
+/// One edge is added or taken away over the set as it is stored, so the
+/// edges a caller never saw stay.
+#[test]
+fn one_blocker_is_set_and_the_others_stay() {
+    let mut db = db();
+    let e = engine();
+    let paint = new_task(&e, &mut db, "buy paint");
+    let brush = new_task(&e, &mut db, "find the brush");
+    let fence = new_task(&e, &mut db, "paint the fence");
+    let set = |db: &mut Db, blocker, waits| {
+        e.apply(
+            db,
+            Command::SetBlocker {
+                id: fence,
+                blocker,
+                waits,
+            },
+        )
+    };
+    set_blockers(&e, &mut db, fence, vec![paint]).unwrap();
+    set(&mut db, brush, true).unwrap();
+    assert_eq!(
+        read_task_t(&e, &db, fence).blocked_by,
+        BTreeSet::from([paint, brush])
+    );
+    assert!(set(&mut db, brush, true).unwrap().logged_nothing());
+
+    set(&mut db, paint, false).unwrap();
+    assert_eq!(
+        read_task_t(&e, &db, fence).blocked_by,
+        BTreeSet::from([brush])
+    );
+    assert!(set(&mut db, fence, true).is_err(), "not on itself");
+}

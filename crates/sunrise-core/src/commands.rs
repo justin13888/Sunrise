@@ -52,6 +52,21 @@ pub enum Command {
         /// Patch.
         patch: TaskPatch,
     },
+    /// Make a Task wait on `blocker`, or stop it waiting on it (#1477).
+    ///
+    /// One edge, read and written in the command, so an edge another device
+    /// added stays whatever the caller last saw; an [`Command::UpdateTask`]
+    /// that sets `blocked_by` replaces the whole set. Refused as that is for a
+    /// task waiting on itself or a cycle. An edge already as asked is a
+    /// success that logs nothing.
+    SetBlocker {
+        /// The task that waits.
+        id: EntityRef,
+        /// The task it waits on.
+        blocker: EntityRef,
+        /// Whether it waits.
+        waits: bool,
+    },
     /// Set Task state to `Done`.
     CompleteTask(EntityRef),
     /// Defer a Task: set `planned_at` to `to`, keeping the kind it was

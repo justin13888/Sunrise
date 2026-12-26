@@ -665,6 +665,9 @@ fn command_arms() -> Vec<BoxedStrategy<Command>> {
             .prop_map(|(id, at)| Command::EndShift { id, at })
             .boxed(),
         id().prop_map(Command::DeleteShift).boxed(),
+        (id(), id(), any::<bool>())
+            .prop_map(|(id, blocker, waits)| Command::SetBlocker { id, blocker, waits })
+            .boxed(),
     ]
 }
 
@@ -709,6 +712,7 @@ fn cmd_index(cmd: &Cmd) -> usize {
         Cmd::UpdateShift { .. } => 32,
         Cmd::EndShift { .. } => 33,
         Cmd::DeleteShift(_) => 34,
+        Cmd::SetBlocker { .. } => 35,
     }
 }
 
@@ -717,7 +721,7 @@ fn cmd_index(cmd: &Cmd) -> usize {
 #[test]
 fn every_persisted_command_has_a_strategy_that_draws_it() {
     let arms = command_arms();
-    assert_eq!(arms.len(), 35, "one arm per variant `cmd_index` names");
+    assert_eq!(arms.len(), 36, "one arm per variant `cmd_index` names");
     let mut runner = TestRunner::deterministic();
     for (index, arm) in arms.iter().enumerate() {
         let command = arm.new_tree(&mut runner).expect("draws").current();

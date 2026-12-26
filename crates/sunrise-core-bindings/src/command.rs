@@ -351,6 +351,16 @@ pub enum CoreCommand {
         /// The tasks.
         ids: Vec<EntityRef>,
     },
+    /// Make a task wait on another, or stop it, leaving every other task it
+    /// waits on alone. See [`sunrise_core::Command::SetBlocker`].
+    SetBlocker {
+        /// The task that waits.
+        id: EntityRef,
+        /// The task it waits on.
+        blocker: EntityRef,
+        /// Whether it waits.
+        waits: bool,
+    },
     /// Undo `MarkTriaged`. See [`sunrise_core::Command::ReturnToInbox`].
     ReturnToInbox {
         /// The tasks.
@@ -615,6 +625,7 @@ impl CoreCommand {
             },
             Self::MarkTriaged { ids } => Command::MarkTriaged { ids },
             Self::ReturnToInbox { ids } => Command::ReturnToInbox { ids },
+            Self::SetBlocker { id, blocker, waits } => Command::SetBlocker { id, blocker, waits },
             Self::Triage { ids, action } => Command::Triage {
                 ids,
                 action: action.into(),

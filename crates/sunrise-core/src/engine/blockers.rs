@@ -11,13 +11,40 @@
 use super::ids::require_kind;
 use super::task::{actionable_scan, read_task, resolved_dependencies};
 use super::{Engine, EngineError};
+use crate::commands::CommandResult;
 use crate::queries::{BlockerChoice, BlockerRow, QueryResult};
 use std::collections::BTreeSet;
-use sunrise_domain::blocker_is_open;
+use sunrise_domain::{blocker_is_open, TaskPatch};
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
 
 impl Engine {
+    /// `Command::SetBlocker`: one edge of `id`'s `blocked_by`, over the set
+    /// as it is stored now.
+    pub(super) fn set_blocker(
+        &self,
+        db: &mut Db,
+        id: EntityRef,
+        blocker: EntityRef,
+        waits: bool,
+    ) -> Result<CommandResult, EngineError> {
+        require_kind(id, EntityKind::Task)?;
+        require_kind(blocker, EntityKind::Task)?;
+        let mut held = read_task(db.conn(), id.bytes())?
+            .ok_or_else(|| EngineError::NotFound(format!("task {id}")))?
+            .blocked_by;
+        if waits {
+            held.insert(blocker);
+        } else {
+            held.remove(&blocker);
+        }
+        let patch = TaskPatch {
+            blocked_by: Some(held.into_iter().collect()),
+            ..TaskPatch::default()
+        };
+        self.update_task(db, id, patch)
+    }
+
     /// `Query::Blocked`: every open task with at least one open blocker.
     pub(super) fn query_blocked(db: &Db) -> Result<QueryResult, EngineError> {
         let ids = actionable_scan(db.conn(), None, u32::MAX, false)?

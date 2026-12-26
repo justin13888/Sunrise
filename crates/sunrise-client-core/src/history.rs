@@ -227,6 +227,7 @@ fn wanted(cmds: &[Command]) -> Wanted {
             Command::CompleteTask(id)
             | Command::DeferTaskTo { id, .. }
             | Command::UpdateTask { id, .. }
+            | Command::SetBlocker { id, .. }
             | Command::PromoteToStream { id, .. } => wanted.tasks.push(*id),
             Command::BulkTasks(items) => wanted.tasks.extend(items.iter().map(|i| i.id)),
             // The triage pair inverts by each task's `triaged_at`, so it

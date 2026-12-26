@@ -566,3 +566,22 @@ async fn triage_and_moves_leave_out_the_rows_they_did_not_change() {
     assert_eq!(v.read(changed).await.sort_order, key);
     assert_eq!(v.read(same).await.sort_order, None, "moved elsewhere since");
 }
+
+/// Undoing "wait on a task" takes back that one blocker, and leaves the one
+/// another device added meanwhile.
+#[tokio::test]
+async fn an_undone_blocker_leaves_the_one_added_elsewhere() {
+    let v = Vault::new().await;
+    let (fence, paint, brush) = (v.task("A").await, v.task("B").await, v.task("C").await);
+    let wait_on = |blocker| Command::SetBlocker {
+        id: fence,
+        blocker,
+        waits: true,
+    };
+    v.act(wait_on(paint), "wait").await;
+    v.elsewhere(wait_on(brush)).await;
+    v.undo("wait").await;
+    assert_eq!(v.read(fence).await.blocked_by, [brush].into());
+    v.redo("wait").await;
+    assert_eq!(v.read(fence).await.blocked_by, [paint, brush].into());
+}

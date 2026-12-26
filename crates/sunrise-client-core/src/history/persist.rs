@@ -156,6 +156,11 @@ enum Cmd {
         #[serde(with = "TaskPatchDef")]
         patch: TaskPatch,
     },
+    SetBlocker {
+        id: EntityRef,
+        blocker: EntityRef,
+        waits: bool,
+    },
     CompleteTask(EntityRef),
     /// Read, never written: a build before the instant-based defer was
     /// removed kept its steps this way, as `DeferTaskTo` an instant.
@@ -281,6 +286,7 @@ impl Cmd {
         Some(match cmd.clone() {
             Command::CreateTask(d) => Self::CreateTask(d),
             Command::UpdateTask { id, patch } => Self::UpdateTask { id, patch },
+            Command::SetBlocker { id, blocker, waits } => Self::SetBlocker { id, blocker, waits },
             Command::CompleteTask(id) => Self::CompleteTask(id),
             Command::DeferTaskTo { id, to } => Self::DeferTaskTo { id, to },
             Command::DeleteTask(id) => Self::DeleteTask(id),
@@ -338,6 +344,7 @@ impl Cmd {
         match self {
             Self::CreateTask(d) => Command::CreateTask(d),
             Self::UpdateTask { id, patch } => Command::UpdateTask { id, patch },
+            Self::SetBlocker { id, blocker, waits } => Command::SetBlocker { id, blocker, waits },
             Self::CompleteTask(id) => Command::CompleteTask(id),
             Self::DeferTask { id, to_ms } => Command::DeferTaskTo {
                 id,
