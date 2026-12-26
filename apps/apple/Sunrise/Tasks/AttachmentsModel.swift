@@ -22,6 +22,8 @@ struct AttachmentRow: Identifiable, Equatable {
     /// device can open them. Always `false` in a vault that does not sync,
     /// where there is nothing to wait for.
     var isAwaitingUpload = false
+    /// Why it has not, when the relay said.
+    var uploadHold: UploadHold?
 
     var id: EntityRef { item.id }
 
@@ -68,7 +70,7 @@ enum AttachmentTransfer: Equatable {
     /// A download is running. The row shows progress and a Cancel button.
     case running
     /// A download was started and abandoned — the document's `partial: true`.
-    /// Pressing Download again restarts it from byte 0.
+    /// Pressing Download again goes on from where it was.
     case interrupted
     /// Nothing has been asked for. The placeholder and its Download button.
     case absent
@@ -82,11 +84,10 @@ enum AttachmentPreview {
 
 /// One task's attachments: list, add, open, remove.
 ///
-/// Every byte-handling step is the core's — sealing, chunking, the content
-/// hash, reassembly. This model reads files the user picked (which the app can
-/// do and the Rust side cannot, because the security scope belongs to this
-/// process) and names their MIME type from `UTType`, which is the platform's
-/// job and not a table worth copying into Rust.
+/// Every byte-handling step is the core's — reading, sealing, chunking, the
+/// content hash, reassembly. This model holds the security scope of a file the
+/// user picked while the core reads it, and names its MIME type from `UTType`,
+/// which is the platform's job and not a table worth copying into Rust.
 @MainActor
 @Observable
 final class AttachmentsModel {
@@ -99,6 +100,13 @@ final class AttachmentsModel {
     /// them; a row without one draws its type's symbol.
     private(set) var thumbnails: [EntityRef: Data] = [:]
     private(set) var isBusy = false
+    /// The transfers running now, uploads and downloads, read from the core
+    /// while there are any.
+    private(set) var transfers: [EntityRef: AttachmentTransferItem] = [:]
+    /// The task reading ``transfers``, while there are any.
+    @ObservationIgnored private var watch: _Concurrency.Task<Void, Never>?
+    /// How often a running transfer's progress is read.
+    static let progressInterval: Duration = .milliseconds(250)
     /// Bumped by every ``preview(_:)`` and ``closePreview()``. A preview load
     /// that resumes from an await to find it moved was superseded: it
     /// releases what it took instead of overwriting the newer selection.
@@ -144,7 +152,8 @@ final class AttachmentsModel {
                     item: item,
                     isLocal: isLocal,
                     fetchState: state,
-                    isAwaitingUpload: syncs && isLocal && isQueued
+                    isAwaitingUpload: syncs && isLocal && isQueued,
+                    uploadHold: isQueued ? (try? await bridge.attachmentUploadHold(item)) : nil
                 ))
                 // A thumbnail is one chunk and never evicted, so once read it
                 // stays read for as long as the pane is open.
@@ -158,6 +167,37 @@ final class AttachmentsModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+        watchTransfers()
+    }
+
+    /// Read ``transfers`` until none is running. The change feed says when one
+    /// starts, which is a ``refresh()``, and when it ends, and nothing between.
+    private func watchTransfers() {
+        guard watch == nil else { return }
+        let bridge = self.bridge
+        watch = _Concurrency.Task { [weak self] in
+            while true {
+                let running = await bridge.attachmentTransfers()
+                guard let self else { return }
+                let here = Set(self.rows.map(\.id))
+                self.transfers = Dictionary(
+                    running.filter { here.contains($0.attachment) }.map { ($0.attachment, $0) },
+                    uniquingKeysWith: { _, last in last }
+                )
+                guard !self.transfers.isEmpty else {
+                    self.watch = nil
+                    return
+                }
+                try? await _Concurrency.Task.sleep(for: Self.progressInterval)
+            }
+        }
+    }
+
+    /// How far `row`'s running transfer is, from 0 to 1, or `nil` when it has
+    /// none or the core has not started it.
+    func progress(_ row: AttachmentRow) -> Double? {
+        guard let transfer = transfers[row.id], transfer.totalBytes > 0 else { return nil }
+        return min(1, Double(transfer.doneBytes) / Double(transfer.totalBytes))
     }
 
     func follow() async {
@@ -167,27 +207,20 @@ final class AttachmentsModel {
         }
     }
 
-    /// Attach a file the user picked or dropped.
-    ///
-    /// Reads the whole file into memory. That is a deliberate ceiling, not an
-    /// oversight: `MAX_ATTACHMENT_BYTES` is 100 MB and the core wants the
-    /// plaintext to hash it anyway, so streaming would buy nothing and cost a
-    /// second code path.
+    /// Attach a file the user picked or dropped, whole or not at all.
     func attach(contentsOf url: URL) async {
         isBusy = true
         defer { isBusy = false }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            let bytes = try Data(contentsOf: url)
             // Rendered while the security scope is held: QuickLook
             // Thumbnailing reads the file itself (ADR-0053 §1).
             let preview = await ThumbnailRenderer.preview(of: url)
             _ = try await bridge.attachFile(
+                at: url,
                 to: task,
-                filename: url.lastPathComponent,
                 mimeType: Self.mimeType(of: url),
-                bytes: bytes,
                 preview: preview
             )
             await refresh()
@@ -233,8 +266,8 @@ final class AttachmentsModel {
     ///
     /// The durable state still has the last word on the two cases this window
     /// cannot know: a request left standing by a previous launch is still
-    /// running, and `.partial` is the interrupted transfer the document says a
-    /// second press restarts from byte 0.
+    /// running, and `.partial` is the interrupted transfer a second press goes
+    /// on with.
     func transfer(_ row: AttachmentRow) -> AttachmentTransfer {
         if row.isLocal { return .here }
         if downloads[row.id] != nil { return .running }
@@ -277,10 +310,10 @@ final class AttachmentsModel {
             // The user pressed Cancel. Showing that back to them in an error
             // banner is the failure this variant exists to prevent, which is
             // why the seam keeps it apart from every other attachment error.
-            if case .AttachmentDownloadCancelled = error {
-                failure = nil
-            } else {
-                failure = error.localizedDescription
+            switch error {
+            case .AttachmentDownloadCancelled: failure = nil
+            case .AttachmentErased: failure = L10n.Attachments.erased
+            default: failure = error.localizedDescription
             }
         } catch {
             failure = error.localizedDescription
@@ -317,20 +350,16 @@ final class AttachmentsModel {
         let generation = previewGeneration
         var pinned = false
         do {
-            let bytes = try await bridge.attachmentBytes(row.id)
-            guard generation == previewGeneration else { return }
+            // Pinned before it is read: a large file takes a while to write
+            // out, and eviction must not take it meanwhile.
             pinned = (try? await bridge.pinAttachment(row.id)) != nil
+            let shown = try await load(row, generation: generation)
             guard generation == previewGeneration else {
+                if case let .file(_, url) = shown { PreviewFiles.remove(url) }
                 if pinned { await bridge.unpinAttachment(row.id) }
                 return
             }
-            switch row.previewKind {
-            case .image:
-                previewing = .image(id: row.id, data: bytes)
-            case .quickLook:
-                let url = try PreviewFiles.write(bytes, id: row.id, filename: row.item.filename)
-                previewing = .file(id: row.id, url: url)
-            }
+            previewing = shown
             errorMessage = nil
         } catch {
             if pinned { await bridge.unpinAttachment(row.id) }
@@ -338,6 +367,24 @@ final class AttachmentsModel {
             previewing = nil
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// What previewing `row` shows: an image's bytes, or a file QuickLook
+    /// reads.
+    private func load(_ row: AttachmentRow, generation: Int) async throws -> AttachmentPreviewing {
+        if case .image = row.previewKind {
+            return .image(id: row.id, data: try await bridge.attachmentBytes(row.id))
+        }
+        // A folder per load, so a load that was superseded deletes its own
+        // copy and not the one that replaced it.
+        let url = try PreviewFiles.place(id: "\(row.id)-\(generation)", filename: row.item.filename)
+        do {
+            try await bridge.saveAttachment(row.id, to: url)
+        } catch {
+            PreviewFiles.remove(url)
+            throw error
+        }
+        return .file(id: row.id, url: url)
     }
 
     /// End the current preview: delete its plaintext copy and release its pin.
@@ -359,20 +406,20 @@ final class AttachmentsModel {
     /// the next launch, since the app it went to may still be reading it.
     func exportToTemporary(_ row: AttachmentRow) async -> URL? {
         do {
-            let bytes = try await bridge.attachmentBytes(row.id)
-            return try PreviewFiles.write(bytes, id: "\(row.id)-open", filename: row.item.filename)
+            let url = try PreviewFiles.place(id: "\(row.id)-open", filename: row.item.filename)
+            try await bridge.saveAttachment(row.id, to: url)
+            return url
         } catch {
             errorMessage = error.localizedDescription
             return nil
         }
     }
 
-    /// Tombstone one attachment's metadata.
+    /// Remove one attachment.
     ///
-    /// The blob is not reclaimed here. `docs/02-domain/attachments.md`
-    /// §Deletion makes that the relay's job, behind a device-cursor quorum and
-    /// a grace period, and a client deleting local chunks would be removing
-    /// the only copy that had reached anywhere.
+    /// Its bytes stay for as long as the removal can be undone. The core
+    /// erases them 30 days later, here and on the relay
+    /// (`docs/02-domain/attachments.md` §Deletion).
     func detach(_ row: AttachmentRow) async {
         do {
             // A download of something being removed is work nobody wants

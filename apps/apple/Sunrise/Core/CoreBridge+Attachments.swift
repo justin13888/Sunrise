@@ -7,28 +7,31 @@ import Foundation
 extension CoreBridge {
     // MARK: - Attachments
 
-    /// Seal a file's bytes into the vault and record them against a task.
+    /// Attach the file at `file` to a task: the one call for a file, whatever
+    /// its size. The core reads it a chunk at a time, off this actor and the
+    /// main one, and leaves nothing behind when it fails.
     ///
-    /// The bytes go over whole rather than as a path: a file the user picked
-    /// arrives with a security scope this process holds and the Rust side
-    /// cannot, so reading it is the app's job. `mimeType` is the app's too —
-    /// `UTType` is what knows a `.heic` is `image/heic`.
+    /// The caller holds the file's security scope until this returns. The
+    /// scope is the process's, so the core can open the path while it is held.
+    /// `filename` is what the attachment is called, the file's own name when
+    /// `nil`. `mimeType` is the app's to say: `UTType` is what knows a `.heic`
+    /// is `image/heic`.
     ///
     /// `preview` carries what the platform could tell about the file: its
     /// pixel size and a JPEG or PNG thumbnail it rendered. The core seals the
     /// thumbnail as a blob of its own (ADR-0053 §1–§2).
     func attachFile(
+        at file: URL,
         to task: EntityRef,
-        filename: String,
+        filename: String? = nil,
         mimeType: String,
-        bytes: Data,
         preview: AttachPreviewIn
     ) async throws -> AttachmentItem {
-        try await core.attachFile(
+        try await core.attachFileAt(
             task: task,
+            path: file.path(percentEncoded: false),
             filename: filename,
             mimeType: mimeType,
-            bytes: bytes,
             preview: preview
         )
     }
@@ -41,7 +44,23 @@ extension CoreBridge {
         try await core.thumbnailBytes(id: id)
     }
 
-    /// One attachment's plaintext, reassembled and hash-checked by the core.
+    /// Write one attachment's plaintext to `file`, a chunk at a time. `file`
+    /// is in a directory this app may write to: the core writes beside it and
+    /// renames, so it is never half a file.
+    ///
+    /// Throws `BindingError.AttachmentNotHere` when this device holds the row
+    /// and not the chunks.
+    func saveAttachment(_ id: EntityRef, to file: URL) async throws {
+        _ = try await core.saveAttachment(id: id, path: file.path(percentEncoded: false))
+    }
+
+    /// Every attachment upload and download running now, and how far each is.
+    func attachmentTransfers() -> [AttachmentTransferItem] {
+        core.attachmentTransfers()
+    }
+
+    /// One attachment's plaintext in memory, reassembled and hash-checked by
+    /// the core: for an image to draw.
     ///
     /// Throws `BindingError.AttachmentNotHere` when this device holds the row
     /// and not the chunks — a state to render, not a failure to report.
@@ -57,6 +76,12 @@ extension CoreBridge {
     /// Whether `attachment` was attached here and has not reached the relay.
     func attachmentUploadPending(_ attachment: AttachmentItem) throws -> Bool {
         try core.attachmentUploadPending(attachment: attachment)
+    }
+
+    /// What the relay said about the last attempt to upload `attachment`, or
+    /// `nil` when it said nothing.
+    func attachmentUploadHold(_ attachment: AttachmentItem) throws -> UploadHold? {
+        try core.attachmentUploadHold(attachment: attachment)
     }
 
     /// Download one attachment's bytes on demand, whatever its size.

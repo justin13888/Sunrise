@@ -127,6 +127,8 @@ struct AttachmentsView: View {
     ) -> some View {
         switch transfer {
         case .here:
+            // An upload, which needs no button: removing the row stops it.
+            if model.progress(row) != nil { progress(of: row) }
             Button(L10n.Attachments.open, systemImage: "arrow.up.forward.app") {
                 Task {
                     if let url = await model.exportToTemporary(row) {
@@ -138,7 +140,7 @@ struct AttachmentsView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("open-attachment-in")
         case .running:
-            ProgressView().controlSize(.small)
+            progress(of: row)
             Button(L10n.Action.cancel, systemImage: "xmark.circle") {
                 model.cancelDownload(row)
             }
@@ -159,6 +161,19 @@ struct AttachmentsView: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
             .accessibilityIdentifier("download-attachment")
+        }
+    }
+
+    /// How far a row's transfer is: a bar once the core says, a spinner until
+    /// it has started.
+    @ViewBuilder
+    private func progress(of row: AttachmentRow) -> some View {
+        if let done = model.progress(row) {
+            ProgressView(value: done)
+                .frame(width: 72)
+                .accessibilityLabel(L10n.Attachments.progress(filename: row.item.filename))
+        } else {
+            ProgressView().controlSize(.small)
         }
     }
 
@@ -240,13 +255,27 @@ struct AttachmentsView: View {
     /// the whole remedy, and a user who cannot tell it from an ordinary
     /// un-downloaded row has no reason to press anything.
     private func subtitle(for row: AttachmentRow, _ transfer: AttachmentTransfer) -> String {
+        let percent = model.progress(row).map { String(Int($0 * 100)) }
         switch transfer {
         case .here:
             let facts = "\(row.sizeText) · \(row.item.mimeType)"
-            return row.isAwaitingUpload ? "\(facts) · \(L10n.Attachments.statusNotUploaded)" : facts
-        case .running: return "\(row.sizeText) · \(L10n.Attachments.statusDownloading)"
+            guard row.isAwaitingUpload else { return facts }
+            return "\(facts) · \(uploadStatus(row, percent))"
+        case .running:
+            let status = percent.map { L10n.Attachments.statusDownloadingPart(percent: $0) }
+            return "\(row.sizeText) · \(status ?? L10n.Attachments.statusDownloading)"
         case .interrupted: return "\(row.sizeText) · \(L10n.Attachments.statusInterrupted)"
         case .absent: return "\(row.sizeText) · \(L10n.Attachments.statusAbsent)"
+        }
+    }
+
+    /// What a file not yet on the relay is waiting for.
+    private func uploadStatus(_ row: AttachmentRow, _ percent: String?) -> String {
+        if let percent { return L10n.Attachments.statusUploadingPart(percent: percent) }
+        switch row.uploadHold {
+        case .relayLimit: return L10n.Attachments.statusUploadLimited
+        case .refused: return L10n.Attachments.statusUploadRefused
+        case nil: return L10n.Attachments.statusNotUploaded
         }
     }
 }
