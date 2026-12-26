@@ -4,7 +4,7 @@
 use super::lex::{param, split_property, unescape};
 use super::time::{offset_value, parse_bare_time};
 use super::windows::{self, ZONES};
-use super::ICalTime;
+use super::{count_work, ICalTime};
 use jiff::civil::{Date, DateTime, Weekday};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, Timestamp};
@@ -18,6 +18,15 @@ const MAX_LISTED_ONSETS: usize = 1_000;
 /// How many times one document may have a definition of its own compared with
 /// every known zone. A real file defines a handful of zones.
 const MAX_MATCHES: usize = 64;
+
+/// How many times one document may have a definition of its own compared with
+/// the zone it is named for. Past this, the name is kept and nothing is said:
+/// a real file has a few zones, and a few old years in each.
+const MAX_JUDGED: usize = 256;
+
+/// The longest `TZID` that is looked up, in bytes. No real name is near it, and
+/// one is looked up again for every date it is given to.
+const MAX_TZID: usize = 255;
 
 /// How many changes of a known zone's offset are looked at, from 1970 on:
 /// past every one a database lists, and into the rule that repeats after them.
@@ -87,15 +96,25 @@ impl Zones {
     /// history and future are in the database. Where the two are plainly
     /// different zones, the reading says so.
     pub(super) fn resolve(&mut self, tzid: &str, at: DateTime) -> Reading {
+        if tzid.len() > MAX_TZID {
+            return Reading::Unknown;
+        }
+        count_work(tzid.len());
         let defined = self.defined.get(tzid);
         let named = known_name(tzid).or_else(|| defined?.location.clone());
         if let Some(name) = named {
             let contradicted = defined.is_some_and(|definition| {
+                let key = (tzid.to_string(), at.year());
                 definition.reads_apart(&name, at)
-                    && *self
-                        .foreign
-                        .entry((tzid.to_string(), at.year()))
-                        .or_insert_with(|| definition.contradicts(&name, at.year()))
+                    && match self.foreign.get(&key) {
+                        Some(found) => *found,
+                        None if self.foreign.len() >= MAX_JUDGED => false,
+                        None => {
+                            let found = definition.contradicts(&name, at.year());
+                            self.foreign.insert(key, found);
+                            found
+                        }
+                    }
             });
             return if contradicted {
                 Reading::Contradicted(name)
@@ -214,6 +233,7 @@ impl Definition {
     /// in a file with nothing wrong in it. Such a definition is old or
     /// simplified, and its offsets are ones the zone did keep.
     fn contradicts(&self, name: &str, year: i16) -> bool {
+        count_work(MAX_CHANGES);
         let kept = offsets_kept(name);
         (1..=12)
             .filter_map(|month| Date::new(year, month, 1).ok())

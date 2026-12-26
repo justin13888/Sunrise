@@ -56,7 +56,7 @@ mod recurrence;
 
 pub use export::{block_to_event, block_to_events};
 
-use crate::ical::{ICalEvent, ICalNotice, ICalTime, NoticeCode};
+use crate::ical::{quoted, ICalEvent, ICalNotice, ICalTime, NoticeCode, Notices};
 use jiff::{civil, tz::TimeZone, Span};
 use recurrence::{drop_recurrence, exceptions_of, recurrence_of};
 use std::collections::BTreeMap;
@@ -149,19 +149,15 @@ pub fn event_to_block(
     overrides: &[&ICalEvent],
     stream_id: Option<EntityRef>,
 ) -> Result<MappedEvent, ICalNotice> {
-    let uid = || Some(ev.uid.clone());
-    let skip = |detail: String| ICalNotice {
-        code: NoticeCode::Skipped,
-        uid: uid(),
-        detail,
-    };
+    let skip = |detail: String| ICalNotice::new(NoticeCode::Skipped, &ev.uid, &detail);
 
     let Some(start) = ev.dtstart.as_ref() else {
         return Err(skip(
             "no DTSTART: an event with no start is not a Block".into(),
         ));
     };
-    let mut notices = Vec::new();
+    let mut notices = Notices::default();
+    notices.open_event();
     let end = resolve_end(start, ev, &mut notices).map_err(skip)?;
 
     let starts_at = to_sunrise(start);
@@ -207,12 +203,13 @@ pub fn event_to_block(
     } else {
         drop_recurrence(ev, overrides, &mut notices);
     }
+    notices.close_event(&ev.uid);
 
     Ok(MappedEvent {
         uid: ev.uid.clone(),
         draft,
         fields,
-        notices,
+        notices: notices.into_vec(),
     })
 }
 
@@ -266,36 +263,22 @@ fn same_time(a: &SunriseTime, b: &SunriseTime) -> bool {
             && a.resolve_in(&TimeZone::UTC) == b.resolve_in(&TimeZone::UTC))
 }
 
-/// An [`NoticeCode::UnmappedProperty`] notice about `ev`.
-fn unmapped(ev: &ICalEvent, detail: String) -> ICalNotice {
-    ICalNotice {
-        code: NoticeCode::UnmappedProperty,
-        uid: Some(ev.uid.clone()),
-        detail,
-    }
-}
-
 /// `text` cut to `max` characters, with a notice saying so when it was cut.
-fn bounded(
-    ev: &ICalEvent,
-    name: &str,
-    text: &str,
-    max: usize,
-    notices: &mut Vec<ICalNotice>,
-) -> String {
+fn bounded(ev: &ICalEvent, name: &str, text: &str, max: usize, notices: &mut Notices) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
-    notices.push(unmapped(
-        ev,
-        format!("{name} was cut to the {max} characters a Block holds"),
-    ));
+    notices.push(
+        NoticeCode::UnmappedProperty,
+        &ev.uid,
+        &format!("{name} was cut to the {max} characters a Block holds"),
+    );
     text.chars().take(max).collect()
 }
 
 /// The `LOCATION` of `ev` as a Block holds one: trimmed, `None` when empty,
 /// and cut to [`MAX_BLOCK_LOCATION_LEN`] characters.
-fn location_of(ev: &ICalEvent, notices: &mut Vec<ICalNotice>) -> Option<String> {
+fn location_of(ev: &ICalEvent, notices: &mut Notices) -> Option<String> {
     let text = ev
         .location
         .as_deref()
@@ -348,26 +331,27 @@ fn description_of(body: &NoteBody) -> Option<String> {
 fn resolve_end(
     start: &ICalTime,
     ev: &ICalEvent,
-    notices: &mut Vec<ICalNotice>,
+    notices: &mut Notices,
 ) -> Result<ICalTime, String> {
     if let Some(end) = ev.dtend.as_ref() {
         if ev.duration.is_some() {
             // RFC 5545 §3.6.1 forbids both. Preferring DTEND is the reading
             // every major client takes, and the duration is reported so the
             // choice is visible rather than assumed.
-            notices.push(ICalNotice {
-                code: NoticeCode::UnmappedProperty,
-                uid: Some(ev.uid.clone()),
-                detail: "DTEND and DURATION were both present; DURATION was ignored".into(),
-            });
+            notices.push(
+                NoticeCode::UnmappedProperty,
+                &ev.uid,
+                "DTEND and DURATION were both present; DURATION was ignored",
+            );
         }
         return Ok(end.clone());
     }
     if let Some(raw) = ev.duration.as_ref() {
         let span: Span = raw
             .parse()
-            .map_err(|e| format!("DURATION:{raw} did not parse ({e})"))?;
-        return add_span(start, span).map_err(|e| format!("DTSTART + DURATION:{raw} ({e})"));
+            .map_err(|e| format!("DURATION:{} did not parse ({e})", quoted(raw)))?;
+        return add_span(start, span)
+            .map_err(|e| format!("DTSTART + DURATION:{} ({e})", quoted(raw)));
     }
     match start {
         ICalTime::Date(d) => d

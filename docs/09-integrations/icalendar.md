@@ -111,7 +111,7 @@ reported rather than mapped at all (§What the subset REPORTS below).
 | `RRULE` | `Block::rrule` | The event's bounds become the series anchor. See §Recurrence. |
 | `EXDATE` | a cancelled `BlockException` | One per value, at its occurrence key. See §Recurrence. |
 | `RECURRENCE-ID` | a `BlockException` | The override of one occurrence. See §Recurrence. |
-| everything in §What the subset REPORTS | — | one `ICalNotice` each, shown by the caller. |
+| everything in §What the subset REPORTS | — | an `ICalNotice` for each kind in an event, shown by the caller. |
 
 ### Recurrence
 
@@ -136,13 +136,15 @@ blocks), so its anchor is `zoned` or `floating`:
   ([`../08-features/recurrence-engine.md`](../08-features/recurrence-engine.md):
   `RRule::first_unknown`, `BYWEEKNO`, `BYYEARDAY`, …) is reported, not guessed
   at, and the event imports as its first occurrence; its `EXDATE`s and
-  overrides are reported with it.
+  overrides are reported with it. So is a rule over 500 bytes, longer than one
+  that lists every day, weekday and month.
 - **`EXDATE`** values, every one of every line, are cancelled exceptions at
   their occurrence keys. A value is read as wall clock in the anchor's frame:
   a UTC or other-zone value is converted into the anchor's zone, and a whole
   date takes the anchor's time of day. A value that names no occurrence of
   the rule (or, beside a floating anchor, a UTC or zoned value, which names a
-  different occurrence for every reader) is reported and dropped.
+  different occurrence for every reader) is reported and dropped. So is one
+  more than 271 years after the start, as far as a daily rule is expanded.
 - **`RECURRENCE-ID` overrides**, the `VEVENT`s sharing the event's `UID`, are
   exceptions at the occurrence their `RECURRENCE-ID` names, holding what they
   change from the series: the start and end where they moved, and the title,
@@ -255,6 +257,14 @@ and the macOS app groups them by code:
 `VTODO`, `VJOURNAL`, `VFREEBUSY`, `VALARM`, `RDATE`, `ATTACH`, `ATTENDEE`,
 `ORGANIZER`, `CATEGORIES`, `GEO`, `URL`, and **any `X-` property**.
 
+**A notice says a thing once per event, and in few words** (`ical/bounds.rs`).
+Twenty `ATTENDEE`s, or a year of `EXDATE`s in one unknown zone, are one notice,
+and every zone that was not understood is named in each event that uses it. An
+event lists up to 50 different notices and then says how many more there were.
+Text a notice repeats from the file (a zone name, a value, a `UID`) is cut at
+120 bytes. Without these limits a file of a few hundred KB could fill gigabytes
+with notices.
+
 Two deliberate carve-outs:
 
 - **`RRULE`, `EXDATE` and `RECURRENCE-ID` are not on that list at the syntax
@@ -280,8 +290,8 @@ Two deliberate carve-outs:
     3. The IANA name at the end of a registry-prefixed id (`/mozilla.org/20050126_1/Europe/Berlin`), or in the `X-LIC-LOCATION` of the file's own definition.
     4. The file's own `VTIMEZONE`, wherever in the file it stands. When its clock agrees with a known zone's all through the year of the time and the year after, the time is read in that zone, so a recurring event keeps its wall-clock time across a clock change. The zone may be a neighbour that keeps the same time.
     5. Otherwise the time is the **moment** the `VTIMEZONE`'s rules give, and an `unknown_timezone` notice says the zone was lost.
-  - A `TZID` nothing above answers is read as UTC and reported as an `unknown_timezone` notice. So is one whose `VTIMEZONE` holds a rule other than one day every year, or for a day no year has, or more changes than any real zone: half a definition would give a confident wrong time.
-  - A name (steps 1 to 3) wins over a `VTIMEZONE` in the same file that says otherwise: the definition is a copy, usually of one year's rules. When the definition is plainly another zone, the time is still read in the named one and a `conflicting_timezone` notice says so. That is when the two read the time as different moments **and** the definition keeps, that year, a UTC offset the named zone has not kept since 1970.
+  - A `TZID` nothing above answers is read as UTC and reported as an `unknown_timezone` notice. So is a name over 255 bytes, and one whose `VTIMEZONE` holds a rule other than one day every year, or for a day no year has, or more changes than any real zone: half a definition would give a confident wrong time.
+  - A name (steps 1 to 3) wins over a `VTIMEZONE` in the same file that says otherwise: the definition is a copy, usually of one year's rules. When the definition is plainly another zone, the time is still read in the named one and a `conflicting_timezone` notice says so. That is when the two read the time as different moments **and** the definition keeps, that year, a UTC offset the named zone has not kept since 1970. A file is judged on this for its first 256 pairs of a zone and a year; past them the name is kept and nothing is said.
   - A definition whose offsets the named zone did keep raises no notice, though it may read a time an hour apart. Outlook and Google write today's rules as if they had always held, so an old meeting, or one in a country that has since dropped its clock change, would raise one in a file with nothing wrong in it.
   - Floating times (no TZID) are stored as `tz: floating` and treated as user-local on each device.
 

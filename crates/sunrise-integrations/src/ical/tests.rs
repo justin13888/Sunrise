@@ -150,6 +150,47 @@ fn an_unknown_tzid_falls_back_to_utc_and_says_so() {
     assert!(cal.notices[0].detail.contains("Mars/Olympus"));
 }
 
+/// Each zone that was not understood is named, once for each event it is in.
+#[test]
+fn an_event_names_each_unknown_zone_once() {
+    let event = |uid: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART;TZID=Mars/Olympus:20260301T090000\r\n\
+DTEND;TZID=Mars/Olympus:20260301T100000\r\nEXDATE;TZID=Pluto/Heart:20260302T090000\r\n\
+END:VEVENT\r\n"
+        )
+    };
+    let cal = parse(&wrap(&format!("{}{}", event("a"), event("b")))).unwrap();
+    let said: Vec<(&str, bool)> = cal
+        .notices
+        .iter()
+        .map(|n| {
+            (
+                n.uid.as_deref().unwrap(),
+                n.detail.contains("TZID=Mars/Olympus "),
+            )
+        })
+        .collect();
+    assert_eq!(said, [("a", true), ("a", false), ("b", true), ("b", false)]);
+    assert!(cal.notices[1].detail.contains("TZID=Pluto/Heart "));
+}
+
+/// The name is written once and the dates are many, so a notice per date,
+/// each with its own copy of the name, held 3,000 bytes for each one in the
+/// file (issue #1567).
+#[test]
+fn many_dates_in_one_unknown_zone_give_one_short_notice() {
+    let dates = vec!["20260301T090000"; 6_250].join(",");
+    let name = "é".repeat(50_000);
+    let cal = one(&format!("EXDATE;TZID={name}:{dates}\r\n"));
+    assert_eq!(cal.events[0].exdates.len(), 6_250);
+    let held: usize = cal.notices.iter().map(|n| n.detail.len()).sum();
+    assert!(held < 1_000, "{held} bytes in {}", cal.notices.len());
+    assert_eq!(cal.notices.len(), 1);
+    assert_eq!(cal.notices[0].code, NoticeCode::UnknownTimezone);
+    assert!(cal.notices[0].detail.contains("TZID=éé"));
+}
+
 /// Outlook and Exchange name zones as Windows does, which no IANA
 /// database holds; read as UTC, every such meeting landed hours off.
 #[test]
@@ -217,6 +258,8 @@ END:DAYLIGHT\r\nEND:VTIMEZONE\r\n";
     assert_eq!(undefined.notices[0].code, NoticeCode::UnknownTimezone);
     let refused = parse(&wrap(&format!("{zone}{event}"))).unwrap();
     assert_eq!(refused.notices, undefined.notices);
+    // True of both: the first file does define the zone.
+    assert!(!refused.notices[0].detail.contains("does not define"));
     assert_eq!(refused.events[0].dtstart, undefined.events[0].dtstart);
 }
 
@@ -242,7 +285,7 @@ END:VEVENT\r\n"
 }
 
 /// A file that names one zone and defines another is read in the one it names,
-/// and the contradiction is said for each time it reaches.
+/// and the contradiction is said.
 #[test]
 fn a_definition_that_contradicts_the_name_is_reported_and_the_name_kept() {
     let zone = "BEGIN:VTIMEZONE\r\nTZID:Eastern Standard Time\r\nBEGIN:STANDARD\r\n\

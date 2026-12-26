@@ -55,6 +55,7 @@ pub(super) fn split_property(line: &str) -> (&str, &str, &str) {
 /// One parameter's value, unquoted. `params` is the `;`-prefixed remainder
 /// from [`split_property`].
 pub(super) fn param<'a>(params: &'a str, want: &str) -> Option<&'a str> {
+    super::count_work(params.len());
     for part in params.split(';') {
         // `params` keeps its leading `;`, so the first split is empty, and a
         // malformed parameter with no `=` must be stepped over rather than

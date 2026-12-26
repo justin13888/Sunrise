@@ -3,39 +3,52 @@
 //! override an exception holding what it changes. See the parent module for
 //! the mapping rules.
 
-use super::{
-    bounded, location_of, note_from, refused_order, resolve_end, same_time, to_sunrise, unmapped,
+use super::{bounded, location_of, note_from, refused_order, resolve_end, same_time, to_sunrise};
+use crate::ical::{
+    bare_time_value, count_work, parse_bare_time, quoted, ICalEvent, ICalTime, NoticeCode, Notices,
 };
-use crate::ical::{bare_time_value, parse_bare_time, ICalEvent, ICalNotice, ICalTime, NoticeCode};
+use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use std::collections::BTreeMap;
+use jiff::{SignedDuration, Timestamp};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use sunrise_core::ImportedFields;
-use sunrise_domain::routine_gen::parse_occurrence_key;
+use sunrise_domain::routine_gen::{expand, parse_occurrence_key, MAX_PERIODS};
 use sunrise_domain::rrule::RRule;
 use sunrise_domain::{BlockDraft, BlockException, BlockSeries, SunriseTime, MAX_BLOCK_TITLE_LEN};
+
+/// The longest `RRULE` read, in bytes. One that lists every day, weekday and
+/// month is under 300, and each part of it is tried at each step of the walk.
+const MAX_RRULE_LEN: usize = 500;
+
+/// How far past a series' start an `EXDATE` or an override is looked for: 271
+/// years, which a daily rule is within [`MAX_PERIODS`] of.
+const MAX_SERIES_WALK: SignedDuration = SignedDuration::from_hours(99_000 * 24);
 
 /// The series `ev` states, when a Block can hold it; otherwise `None`, with
 /// why reported for a rule a Block cannot hold and for an orphan override.
 pub(super) fn recurrence_of(
     ev: &ICalEvent,
     draft: &BlockDraft,
-    notices: &mut Vec<ICalNotice>,
+    notices: &mut Notices,
 ) -> Option<BlockSeries> {
     match (&ev.rrule, &ev.recurrence_id) {
         (Some(raw), None) => series_of(raw, draft)
             .map_err(|why| {
-                notices.push(unmapped(
-                    ev,
-                    format!(
-                        "RRULE:{raw} was dropped: {why}; only the first occurrence was imported"
+                notices.push(
+                    NoticeCode::UnmappedProperty,
+                    &ev.uid,
+                    &format!(
+                        "RRULE:{} was dropped: {why}; only the first occurrence was imported",
+                        quoted(raw)
                     ),
-                ));
+                );
             })
             .ok(),
         (_, Some(rid)) => {
-            notices.push(unmapped(
-                ev,
-                format!(
+            notices.push(
+                NoticeCode::UnmappedProperty,
+                &ev.uid,
+                &format!(
                     "RECURRENCE-ID:{} has no recurring event of its UID in this file; imported \
                      as a single event{}",
                     bare_time_value(rid),
@@ -45,7 +58,7 @@ pub(super) fn recurrence_of(
                         ""
                     }
                 ),
-            ));
+            );
             None
         }
         (None, None) => None,
@@ -61,33 +74,36 @@ pub(super) fn exceptions_of(
     series: &BlockSeries,
     draft: &BlockDraft,
     fields: &ImportedFields,
-    notices: &mut Vec<ICalNotice>,
+    notices: &mut Notices,
 ) -> BTreeMap<String, BlockException> {
     let mut exceptions = BTreeMap::new();
+    let ids = overrides.iter().filter_map(|o| o.recurrence_id.as_ref());
+    let occurrences = Occurrences::named(ev.exdates.iter().chain(ids), series);
     for t in &ev.exdates {
-        if let Some(key) = occurrence_key(t, series) {
+        if let Some((key, _)) = occurrences.get(t, series) {
             exceptions.insert(key, BlockException::cancelled());
         } else {
-            notices.push(unmapped(
-                ev,
-                format!(
+            notices.push(
+                NoticeCode::UnmappedProperty,
+                &ev.uid,
+                &format!(
                     "EXDATE:{} names no occurrence of the rule and was dropped",
                     bare_time_value(t)
                 ),
-            ));
+            );
         }
     }
     for o in overrides {
-        match exception_of(o, series, draft, fields, notices) {
+        match exception_of(o, series, &occurrences, draft, fields, notices) {
             Ok(Some((key, x))) => {
                 exceptions.insert(key, x);
             }
             Ok(None) => {}
-            Err(why) => notices.push(ICalNotice {
-                code: NoticeCode::Skipped,
-                uid: Some(ev.uid.clone()),
-                detail: format!("an override was dropped: {why}"),
-            }),
+            Err(why) => notices.push(
+                NoticeCode::Skipped,
+                &ev.uid,
+                &format!("an override was dropped: {why}"),
+            ),
         }
     }
     exceptions
@@ -95,28 +111,25 @@ pub(super) fn exceptions_of(
 
 /// Report the `EXDATE`s and overrides of an event that does not recur in
 /// Sunrise, which have no series to land in.
-pub(super) fn drop_recurrence(
-    ev: &ICalEvent,
-    overrides: &[&ICalEvent],
-    notices: &mut Vec<ICalNotice>,
-) {
+pub(super) fn drop_recurrence(ev: &ICalEvent, overrides: &[&ICalEvent], notices: &mut Notices) {
     if !ev.exdates.is_empty() {
-        notices.push(unmapped(
-            ev,
-            "EXDATE was dropped: the event does not recur in Sunrise".into(),
-        ));
+        notices.push(
+            NoticeCode::UnmappedProperty,
+            &ev.uid,
+            "EXDATE was dropped: the event does not recur in Sunrise",
+        );
     }
     for o in overrides {
-        notices.push(ICalNotice {
-            code: NoticeCode::Skipped,
-            uid: Some(ev.uid.clone()),
-            detail: format!(
+        notices.push(
+            NoticeCode::Skipped,
+            &ev.uid,
+            &format!(
                 "the override of {} was dropped: the event does not recur in Sunrise",
                 o.recurrence_id
                     .as_ref()
                     .map_or_else(String::new, bare_time_value)
             ),
-        });
+        );
     }
 }
 
@@ -142,8 +155,12 @@ fn series_of(raw: &str, draft: &BlockDraft) -> Result<BlockSeries, String> {
 /// which the domain parser does not speak, and every other part by
 /// [`RRule::parse`]. A value outside the engine subset
 /// ([`RRule::first_unknown`]) is refused rather than kept: a rule this build
-/// cannot expand would draw no occurrence at all.
+/// cannot expand would draw no occurrence at all. So is one longer than
+/// [`MAX_RRULE_LEN`].
 fn parse_rrule(raw: &str) -> Result<RRule, String> {
+    if raw.len() > MAX_RRULE_LEN {
+        return Err("it is longer than any rule Sunrise expands".into());
+    }
     let mut until = None;
     let mut rest = Vec::new();
     for part in raw.trim().split(';').filter(|p| !p.is_empty()) {
@@ -266,18 +283,83 @@ fn wall_clock_anchor(
     }
 }
 
-/// The key of the occurrence of `series` that starts at `t` (an `EXDATE` or
-/// a `RECURRENCE-ID`), when the rule produces one there.
+/// The occurrences of a series that an event's `EXDATE`s and overrides name.
+///
+/// Found together, in one walk of the rule: each walk starts at the anchor, so
+/// one per name takes the number of names times the length of the series.
+struct Occurrences(HashMap<String, DateTime>);
+
+impl Occurrences {
+    /// Those of `times` that the rule of `series` produces, by key.
+    fn named<'a>(times: impl Iterator<Item = &'a ICalTime>, series: &BlockSeries) -> Self {
+        let keys: HashSet<String> = times.filter_map(|t| occurrence_key(t, series)).collect();
+        Self(Self::walk(&keys, series).unwrap_or_default())
+    }
+
+    fn walk(keys: &HashSet<String>, series: &BlockSeries) -> Option<HashMap<String, DateTime>> {
+        // Wall clock read as UTC, which has no clock change to move one. The
+        // rule's `UNTIL` is wall clock already ([`civil_until`]).
+        let at = |civil: DateTime| -> Option<Timestamp> { TimeZone::UTC.to_timestamp(civil).ok() };
+        let anchor = civil_of(&series.starts_at)?;
+        let named = || {
+            keys.iter()
+                .filter_map(|key| parse_occurrence_key(key))
+                .filter_map(at)
+        };
+        // A key is a whole minute, and the anchor's seconds are not in it.
+        let end = named().max()?.checked_add(SignedDuration::from_mins(1));
+        let furthest = at(anchor)?.checked_add(MAX_SERIES_WALK);
+        let window = (named().min()?, end.ok()?.min(furthest.ok()?));
+        count_work(MAX_PERIODS);
+        let found = expand(&series.rrule, anchor, &TimeZone::UTC, window).ok()?;
+        Some(
+            found
+                .into_iter()
+                .filter(|o| keys.contains(&o.key))
+                .map(|o| (o.key, o.civil))
+                .collect(),
+        )
+    }
+
+    /// The key and wall-clock start of the occurrence `t` names, if it names
+    /// one.
+    fn get(&self, t: &ICalTime, series: &BlockSeries) -> Option<(String, DateTime)> {
+        let key = occurrence_key(t, series)?;
+        let civil = *self.0.get(&key)?;
+        Some((key, civil))
+    }
+}
+
+/// The wall-clock value of a series' bound.
+const fn civil_of(t: &SunriseTime) -> Option<DateTime> {
+    match t {
+        SunriseTime::Zoned { civil, .. } | SunriseTime::Floating { civil } => Some(*civil),
+        _ => None,
+    }
+}
+
+/// The start and end the rule gives the occurrence of `series` at wall-clock
+/// `civil`.
+fn rule_bounds(series: &BlockSeries, civil: DateTime) -> Option<(SunriseTime, SunriseTime)> {
+    let length = civil_of(&series.starts_at)?
+        .until(civil_of(&series.ends_at)?)
+        .ok()?;
+    let of_kind = |civil| match &series.starts_at {
+        SunriseTime::Zoned { tz, .. } => SunriseTime::zoned(civil, tz.clone()),
+        _ => SunriseTime::floating(civil),
+    };
+    Some((of_kind(civil), of_kind(civil.checked_add(length).ok()?)))
+}
+
+/// The key an occurrence of `series` that starts at `t` (an `EXDATE` or a
+/// `RECURRENCE-ID`) has, whether or not the rule produces one there.
 ///
 /// `t` is read as wall clock in the anchor's frame: in its zone for a zoned
 /// anchor, as written for a floating one. A whole date takes the anchor's
 /// time of day. A UTC or zoned value beside a floating anchor names a
 /// different occurrence for each reader, so it names none.
 fn occurrence_key(t: &ICalTime, series: &BlockSeries) -> Option<String> {
-    let anchor_time = match &series.starts_at {
-        SunriseTime::Zoned { civil, .. } | SunriseTime::Floating { civil } => civil.time(),
-        _ => return None,
-    };
+    let anchor_time = civil_of(&series.starts_at)?.time();
     let civil = match (&series.starts_at, t) {
         (_, ICalTime::Date(d)) => d.to_datetime(anchor_time),
         (_, ICalTime::Floating(c)) => *c,
@@ -290,8 +372,7 @@ fn occurrence_key(t: &ICalTime, series: &BlockSeries) -> Option<String> {
         }
         _ => return None,
     };
-    let key = civil.strftime("%Y-%m-%dT%H:%M").to_string();
-    series.produces_key(&key).then_some(key)
+    Some(civil.strftime("%Y-%m-%dT%H:%M").to_string())
 }
 
 /// The exception a `RECURRENCE-ID` override `o` writes at its occurrence:
@@ -301,12 +382,13 @@ fn occurrence_key(t: &ICalTime, series: &BlockSeries) -> Option<String> {
 fn exception_of(
     o: &ICalEvent,
     series: &BlockSeries,
+    occurrences: &Occurrences,
     draft: &BlockDraft,
     fields: &ImportedFields,
-    notices: &mut Vec<ICalNotice>,
+    notices: &mut Notices,
 ) -> Result<Option<(String, BlockException)>, String> {
     let rid = o.recurrence_id.as_ref().ok_or("it has no RECURRENCE-ID")?;
-    let key = occurrence_key(rid, series).ok_or_else(|| {
+    let (key, civil) = occurrences.get(rid, series).ok_or_else(|| {
         format!(
             "RECURRENCE-ID:{} names no occurrence of the rule",
             bare_time_value(rid)
@@ -315,9 +397,8 @@ fn exception_of(
     if o.cancelled {
         return Ok(Some((key, BlockException::cancelled())));
     }
-    let (rule_start, rule_end) = series
-        .occurrence_bounds(&key)
-        .ok_or_else(|| format!("occurrence {key} has no bounds"))?;
+    let (rule_start, rule_end) =
+        rule_bounds(series, civil).ok_or_else(|| format!("occurrence {key} has no bounds"))?;
     let mut x = BlockException::default();
     if let Some(start) = &o.dtstart {
         let end = resolve_end(start, o, notices)?;
@@ -583,6 +664,13 @@ mod tests {
                     ..standup()
                 },
                 "BYWEEKNO",
+            ),
+            (
+                ICalEvent {
+                    rrule: Some(format!("FREQ=WEEKLY;BYDAY=MO{}", ",MO".repeat(200))),
+                    ..standup()
+                },
+                "longer than any rule",
             ),
             (
                 ICalEvent {

@@ -132,13 +132,12 @@ pub async fn import(
         // series.
         if let Err(CoreError::Engine(EngineError::FeatureUnsupportedByDevices { .. })) = &written {
             if mapped.fields.has_series() {
-                report.notices.push(ICalNotice {
-                    code: NoticeCode::UnmappedProperty,
-                    uid: Some(mapped.uid.clone()),
-                    detail: "RRULE was dropped: a paired device cannot show a recurring block \
-                             until it is updated; only the first occurrence was imported"
-                        .into(),
-                });
+                report.notices.push(ICalNotice::new(
+                    NoticeCode::UnmappedProperty,
+                    &mapped.uid,
+                    "RRULE was dropped: a paired device cannot show a recurring block until it \
+                     is updated; only the first occurrence was imported",
+                ));
                 written = submit(ImportedFields {
                     rrule: None,
                     exceptions: std::collections::BTreeMap::new(),
@@ -154,11 +153,11 @@ pub async fn import(
             // event's, reported like a mapper refusal, not the import's.
             Err(CoreError::Engine(EngineError::Validation(e))) => {
                 report.failed += 1;
-                report.notices.push(ICalNotice {
-                    code: NoticeCode::Skipped,
-                    uid: Some(mapped.uid),
-                    detail: format!("the vault refused this event: {e}"),
-                });
+                report.notices.push(ICalNotice::new(
+                    NoticeCode::Skipped,
+                    &mapped.uid,
+                    &format!("the vault refused this event: {e}"),
+                ));
                 continue;
             }
             Err(e) => return Err(IntegrationError::Core(e.to_string())),
