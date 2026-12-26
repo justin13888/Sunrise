@@ -129,6 +129,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             "Browse lists the Inbox"
         )
         acceptsUnplacedClip = true
+        routinesRowMisreads = UIDevice.current.userInterfaceIdiom == .pad ? 1 : 0
         try audit("Browse")
     }
 
@@ -224,16 +225,18 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// the caller cannot set its limit. CI run 49247268315 threw it on Browse
     /// after about 18 s of auditing; the passing run before it took 17 s on
     /// the same kind of runner. A run cut short has reported only part of
-    /// the screen, so what it found is dropped and the iPad counter it spent
-    /// is restored before the second run. A second timeout fails the test,
+    /// the screen, so what it found is dropped and the iPad counters it spent
+    /// are restored before the second run. A second timeout fails the test,
     /// as one did before.
     private func auditScreen() throws -> [String] {
         let titles = floatingTabTitles
+        let misreads = routinesRowMisreads
         do {
             return try runAuditor()
         } catch let error as NSError
             where error.domain == Self.auditErrorDomain && error.code == Self.auditTimedOut {
             floatingTabTitles = titles
+            routinesRowMisreads = misreads
             return try runAuditor()
         }
     }
@@ -258,6 +261,11 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// the Browse audit alone (``acceptsIssue(_:)`` says why).
     private var acceptsUnplacedClip = false
 
+    /// How many contrast findings ``acceptsIssue(_:)`` has still to accept
+    /// on Browse's Routines row: one, set by the Browse audit on an iPad
+    /// alone.
+    private var routinesRowMisreads = 0
+
     /// How many of the iPad floating tab bar's titles ``acceptsIssue(_:)``
     /// has still to accept in the running audit: one per titled tab on
     /// screen, read before the audit runs, and zero on a phone.
@@ -279,6 +287,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// one element, or on one kind of element the comment names, never a type
     /// across the board. Anything genuinely wrong is fixed in the view.
     private func acceptsIssue(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        if isRoutinesRowMisread(issue) { return true }
         guard let element = issue.element else {
             // Not a defect: the same lazily built list as the Streams and
             // Contexts case below, one step further. With the Unplanned row
@@ -342,6 +351,28 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         default:
             return false
         }
+    }
+
+    /// Not a defect: Browse's Routines row on an iPad, which the auditor
+    /// fails for contrast although nothing drawn in it does (#1545).
+    ///
+    /// Measured from the rendered pixels on a 13-inch iPad with iOS 26.0, in
+    /// light, main background against the solid core of the glyph: the title
+    /// is #000000 on #ffffff, 21:1, and the symbol #2563eb on #ffffff,
+    /// 5.17:1. The rows around it draw the same two colours and pass, and
+    /// this one still fails with its symbol drawn in black. The finding
+    /// follows the row to the top and the bottom of the section, and is gone
+    /// when the row is.
+    ///
+    /// The auditor names the row in some runs and no element in others, on
+    /// the same build, so the unnamed form is accepted too. The two share one
+    /// count: a second contrast finding on Browse fails the test, whatever
+    /// it names.
+    private func isRoutinesRowMisread(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        guard issue.auditType == .contrast, routinesRowMisreads > 0 else { return false }
+        if let element = issue.element, element.identifier != "sidebar.routines" { return false }
+        routinesRowMisreads -= 1
+        return true
     }
 
     private func scrollsUnderTheTabBar(_ element: XCUIElement) -> Bool {
