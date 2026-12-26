@@ -392,7 +392,7 @@ relay and from every device that is online.
 | When | On the relay | On each device |
 |---|---|---|
 | At once | `DELETE /api/v1/blobs/<blob_id>` marks the blob, naming the op that removed it, and the 30 days run | A queued upload is withheld, and a running one stops at its next chunk |
-| 30 days after the deletion | The same request, sent again, confirms the removal once every device in use has been heard from since the 30 days ended | The sealed chunks, and every row about them, are deleted once the relay answers that it still has the file, or has let it go |
+| 30 days after the deletion | The same request, sent again, confirms the removal once every device in use has said, since the 30 days ended, that it told of all it restored | The sealed chunks, and every row about them, are deleted once the relay answers that it still has the file, or has let it go |
 | An hour after that, at the next maintenance pass | The ciphertext is deleted | |
 
 (`crates/sunrise-core/src/blob_removal.rs`; the relay's side is
@@ -422,11 +422,15 @@ clock as well. So one clock that is wrong or ahead erases nothing early.
 **A deletion made offline** reaches the relay late, so the request also says how
 long the file has been gone. A device vouches only for time it has witnessed: at
 most one day for each time it looked, less one day for a clock that may have
-jumped. A device in daily use loses two days that way.
+jumped. A device in daily use loses two days that way. A clock that goes back
+takes off again what it can have added while it was ahead, so a clock that is
+wrong at every start and put right after each adds nothing.
 
 **Nothing is erased by a device that may be behind**, because the restore could
 be the next op to arrive. A device erases only while its session is live, and
-checks again, in the transaction that erases, that the file is still removed.
+checks again, in the transaction that erases, that the file is still removed. It
+asks for nothing while it knows of an op it has not applied: one held back for a
+key, one a newer version wrote, or one the relay could not supply.
 The exception is a vault no other device has joined and that has nothing on a
 relay to wait for: it erases at launch, after 31 days it has witnessed.
 
@@ -437,8 +441,8 @@ The relay deletes a removed blob when all of these hold:
 1. `[storage] gc_grace_days` have passed since the deletion. The default is 30,
    and a lower value counts as 30.
 2. A device then asked again, saying that the 30 days are over by its clock too.
-3. Every other device in use has been heard from since the 30 days ended, and
-   has applied the op that removed the file.
+3. Every other device in use has said, since the 30 days ended, that the relay
+   knows of everything it restored, and has applied the op that removed the file.
 4. An hour has passed since then with no restore.
 
 A device in use is one that is not revoked and was heard from in the last 60
@@ -448,6 +452,20 @@ reads this from the cursors each device declares in cleartext on `POST
 /sync/subscribe`: per stream and originating device, the highest `seq` it has
 applied. It never reads a `device_op_cursor` op, which is sealed. The device that
 sends the request is excused, because it speaks for itself.
+
+**Being connected is not enough.** A device that restored a file while it was
+away connects first and sends the restore afterwards, and the session can end in
+between. So what counts is a request of its own (`POST /api/v1/blobs/told`),
+which a device sends only when no op waits in its outbox and the relay has
+answered for every blob it brought back. It asks the relay for the time, then
+looks, then names that time, so a restore made in the meantime is not covered.
+A device that is cut off before that, at whatever point, or that is too old to
+know the request, has said nothing. That keeps files longer and can lose none.
+
+**A restore outlasts the deletion it undid.** The relay notes when a blob was
+restored, and no removal is counted from before that. A device that has not heard
+of the restore yet may still ask for the old deletion, whose 30 days are over;
+they start again, and are called off once it hears.
 
 Only the **blobs** are deleted, never the metadata, which reveals nothing without
 the wrapped key.
@@ -467,9 +485,35 @@ somebody restored:
 - **The file is from before the relay knew it by a name**, so nobody can be
   asked. A device in a live session erases its own copy after 61 days it has
   witnessed.
+- **A device still runs `core-v0.2.0`.** That version has no code that erases a
+  file. It keeps its own copy of every removed file until it is updated, and
+  while it is in use the relay keeps them too, because it never says that it told
+  of its restores. Update or revoke it.
+- **The relay's operator keeps copies.** A backup of the relay, or a versioned
+  bucket under an object store, still holds the ciphertext of an erased file
+  until that copy is rotated out. The relay cannot reach those copies. They stay
+  sealed: the key is on the devices.
 - **The relay is older than this scheme.** It refuses the request, and it and the
-  devices keep everything. Update the relay before the apps.
+  devices keep everything. Update the relay before the apps. The apps and
+  `sunrise sync status` say so where they show other sync problems.
 
 A device silent for more than 60 days that comes back with a restore uploads the
 file again if it, or any other device, still holds it. If none does, the file is
 reported as erased.
+
+### What people are told
+
+The attachments of a task and Settings › Storage say it in the Apple apps, and
+the CLI says it after `sunrise attachment remove` and after `sunrise drop` of a
+task with files: the file is erased for good 30 days after deletion, later while
+a device is away, and restoring brings it back until then.
+
+### What a pass costs
+
+Every frame that arrives and every edit wakes the driver, so a pass must cost
+nothing when there is nothing to do. The transaction that applies an op which
+can remove a file or bring one back also names its blobs in `blob_checks`, and a
+pass looks only at those. With none there and nothing due yet, it runs one
+statement, whatever the size of the vault. With work to do it holds the database
+for at most 64 blobs at a time
+(`crates/sunrise-core/src/blob_removal/look.rs`).
