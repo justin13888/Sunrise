@@ -216,7 +216,7 @@ stays at production strength.
   - Mark done → state persists across relaunch.
 - Platform-specific tooling: XCTest on macOS; Espresso and Playwright when Android and Web are scheduled. The CLI needs none — `crates/sunrise-cli/tests/cli.rs` runs the real binary against a real vault, which covers the same three critical paths without a UI harness at all.
 - The web client's worker is unit-tested without a browser: `apps/web/src/worker-core.ts` takes the OPFS directory, the reply channel and the message source as arguments, and `apps/web/src/worker-core.test.ts` covers a vault-root file of the wrong length being refused, a root minted on first run, replies in arrival order with no two calls overlapping, and a throw answered with `ok:false`. `apps/web/src/wasm.test.ts` covers the page side against a fake worker.
-- The seam between them runs in headless Chromium under Playwright: `mise run web-e2e` builds the wasm bundle (`web-wasm`), builds the app, serves it with `vite preview`, and runs `apps/web/e2e/core.e2e.ts`. The page starts the real `core.worker.ts`, which loads the real `sunrise-core-wasm` bundle and opens its vault in real OPFS. One spec checks the worker reports `ready`, creates a task, reads it back from the Inbox, reloads, and finds the same task and the same 32-byte vault root, with nothing in the `localStorage` stub. One puts a vault written at `STORAGE_V` 61 (`apps/web/e2e/fixtures/`), with its task in the op log alone, in place of the browser's, and checks the open migrates it and rebuilds its projection. The last writes a 5-byte vault-root file first and checks the worker refuses it with `loadOrCreateRoot`'s error, the page falls back to the stub and still renders, and the file is left as it was. The app has no capture UI and shows only Today, so the specs do not create the task through the UI: `apps/web/e2e/harness.ts` wraps `Worker` before the page's scripts run and sends the worker's own `CoreRequest`s to the worker the page started. Capture, completion and their rendering are not covered by a browser run. Without the bundle the specs skip and name the command that builds it. CI's `web-e2e` job runs them on every pull request, on every push to `master`, on schedule and on dispatch, beside `wasm-core`, which lints the same build: a filesystem call on the open path compiles for wasm32, passes every native test, and fails only in a browser (#1512).
+- The seam between them runs in headless Chromium under Playwright: `mise run web-e2e` builds the wasm bundle (`web-wasm`), builds the app, serves it with `vite preview`, and runs `apps/web/e2e/core.e2e.ts`. The page starts the real `core.worker.ts`, which loads the real `sunrise-core-wasm` bundle and opens its vault in real OPFS. One spec checks the worker reports `ready`, creates a task, reads it back from the Inbox, reloads, and finds the same task and the same 32-byte vault root, with nothing in the `localStorage` stub. One reads `vault.db` out of OPFS and fails if it is plaintext SQLite or holds a task's title, then checks that the vault opens with the root stored unprotected beside it and with no other: the file is encrypted, and is still not safe at rest ([ADR-0055](../11-adr/0055-web-wasm-core.md)). One puts a vault written at `STORAGE_V` 61 (`apps/web/e2e/fixtures/`), with its task in the op log alone, in place of the browser's, and checks the open migrates it and rebuilds its projection. The last writes a 5-byte vault-root file first and checks the worker refuses it with `loadOrCreateRoot`'s error, the page falls back to the stub and still renders, and the file is left as it was. The app has no capture UI and shows only Today, so the specs do not create the task through the UI: `apps/web/e2e/harness.ts` wraps `Worker` before the page's scripts run and sends the worker's own `CoreRequest`s to the worker the page started. Capture, completion and their rendering are not covered by a browser run. Without the bundle the specs skip and name the command that builds it. CI's `web-e2e` job runs them on every pull request, on every push to `master`, on schedule and on dispatch, beside `wasm-core`, which lints the same build: a filesystem call on the open path compiles for wasm32, passes every native test, and fails only in a browser (#1512).
 
 ### 5. Network / chaos tests
 
@@ -247,93 +247,35 @@ The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross
 
 - Per-platform benchmark suite (op apply rate, capture latency, search latency).
 - Run on representative hardware in CI (a Mac mini, an Android reference device, a Pixel emulator, a Linux runner).
-- Regression alerts.
+- A hard limit on each metric, which fails the nightly run.
 
 #### Perf-bench CI integration
 
-- Per-platform baselines live in `bench/baseline.json`, committed to the repo.
-- The suite runs on `schedule`, and on a `workflow_dispatch` with the `nightly`
-  input set, never on a pull request, and the comparison it prints against that
-  baseline is informational.
-- **As specified:** any benchmark regressing >5% blocks merge via a required check, and a nightly job opens a bot PR updating `bench/baseline.json`.
-- **As built:** the `bench-regression` job in `ci.yml` runs on `schedule` and
-  on a dispatch with `nightly` set — never on a pull request — and carries
-  `continue-on-error: true`. It reports; it does not gate. There is no PR
-  comment step and no baseline-updating bot PR.
-- **The tolerance it prints against is 60%, not 5%.** The comparison step is
-  `cargo run -q -p sunrise-bench --bin baseline -- --check target/criterion bench/baseline.json 60`,
-  so even the informational report only flags a move larger than the noise floor
-  below. 5% is the figure
-  [`performance-budgets.md`](./performance-budgets.md#regression-policy)
-  specifies, and it is what a dedicated-hardware gate would tighten to.
-- **Two platforms run.** The job has a leg on `ubuntu-latest` and one on the
-  pinned `macos-15` image, one per platform key in `bench/baseline.json`. §6's
-  representative-hardware list — a Mac mini, an Android reference device, a
-  Pixel emulator, a Linux runner — is specification; the two hosted runners are
-  the part that exists. The file is edited by hand, from the values `baseline`
-  prints, in a commit that says where they were taken: the `_provenance` field
-  in the file records it per platform.
-- **A missing bench fails the comparison.** `baseline --check` exits non-zero,
-  naming the directory, when a bench in its table did not run or a directory it
-  has no row for appeared, and a unit test holds the table to
-  `crates/sunrise-bench/benches/*.rs`. The job is still `continue-on-error`, so
-  that failure is a red leg in the nightly report, not a blocked merge.
-- The job's own comment records why it stays informational: measured on the
-  shared runner, the same binary against its own recorded baseline swings
-  +270% (`ws_handshake`, now `sync_session`) and −39% (`submit_create_task`)
-  from scheduling noise alone. A gate that red-lights on noise is ignored
-  within a week, and then it protects nothing. Promoting it needs dedicated
-  hardware and full-length measurement runs, or a same-runner A/B of the base
-  and the head, which cancels the runner from the comparison.
-- **The same-runner A/B** is the `Bench A/B (base vs head)` job in `ci.yml`
-  (#474). In one job on one `ubuntu-latest` runner it benches the base, moves
-  its Criterion output aside, benches the head, and runs
-  `baseline --compare BASE_DIR HEAD_DIR TOLERANCE_PCT`, which compares each
-  metric of the head with the base's rather than with `bench/baseline.json`.
-  The head must be complete, as `--check` requires; a bench only the head has
-  is reported and skipped. It runs after every merge to master, against the
-  head the last successful A/B run on master benched, and on a dispatch,
-  against the `bench_ab_base` input or the dispatched commit's parent. Not
-  against the commit master moved from: push runs overlap, so that commit's own
-  run may still be going, or may have failed or been cancelled, and the commits
-  it brought might then never pass a comparison. With
-  no successful run among the last 20, it falls back to the commit master
-  moved from and warns. It never runs on a pull request: two
-  full bench runs cost about twice a `bench-regression` leg, and master is
-  where the slow work runs (#1117).
-- **The A/B tolerance comes from an A/A run.** Running the base and the head
-  in one job cancels the runner's speed, but not its drift within the job. An
-  A/A run measures that drift: dispatch `ci.yml` with `bench_ab_base` set to
-  the dispatched commit, so both halves bench the same code, and the comparison
-  step prints every metric's move and a `widest move` line. The tolerance is
-  chosen above the widest move across the recorded A/A runs and set as
-  `BENCH_AB_TOLERANCE_PCT` in the job; the runs, their spread and the margin
-  are recorded here. **No A/A run is recorded yet**
-  ([#1250](https://github.com/justin13888/Sunrise/issues/1250)), so the
-  variable is empty, and with no tolerance `baseline --compare` reports every
-  move and fails on none. Until then the job fails only on its own terms: a
-  build that fails, or a head that did not run a bench in `baseline.rs`'s
-  table or ran one the table does not name.
-- **Cold start and memory are in the suite.** `cold_start` times `Core::open`
-  through the first `Query::Today` over 10k tasks, and `rss` records the
-  process's resident set with that vault open and answering reads, through a
-  custom Criterion measurement whose unit is bytes
-  ([`performance-budgets.md`](./performance-budgets.md#cold-start-app-launch--first-render-of-today)).
-  Both have rows in `baseline.rs` and keys in `bench/baseline.json`, `null`
-  until a runner records them (#1250).
-- **What does enforce a budget nightly** is the `Sync latency` job: the
-  end-to-end harness in `crates/sunrise-e2e/tests/sync_latency.rs`, run in
-  release, failing when the commit-to-apply p99 at an RTT the budget covers
-  reaches 500 ms
-  ([`performance-budgets.md`](./performance-budgets.md#sync-propagation-commit-on-one-device--applied-on-another)).
-  An absolute budget the measured tail sits far below is the kind of check a
-  shared runner can hold. The same job times captures beside searches and a
-  sync (`crates/sunrise-e2e/tests/search_capture_latency.rs`), failing above
-  50 ms at p95. A 40-op run of the first harness is an ordinary test
-  in the workspace suite, which CI runs on every push to `master`, nightly and
-  on dispatch; it asserts that every op is measured, not a
-  latency bound.
-- Tracked in [#33](https://github.com/justin13888/Sunrise/issues/33).
+- The `Bench limits` job in `ci.yml` (`bench-regression`) runs the Criterion
+  suite on `ubuntu-latest` and on the pinned `macos-15` image, on `schedule` and
+  on a `workflow_dispatch` with the `nightly` input set, never on a pull
+  request. Its last step is
+  `cargo run -q -p sunrise-bench --bin baseline -- --check target/criterion bench/baseline.json`,
+  which fails the job when a metric is over its hard limit.
+- The `Sync latency` job runs the release-build harnesses
+  `crates/sunrise-e2e/tests/sync_latency.rs` and `search_capture_latency.rs` on
+  the same triggers, and fails over the sync propagation and capture budgets. A
+  40-op run of the first is an ordinary test in the workspace suite; it asserts
+  that every op is measured, not a latency bound.
+- **A missing bench fails too.** `baseline --check` names the directory when a
+  bench in its table did not run or a directory it has no row for appeared, and
+  a unit test holds the table to `crates/sunrise-bench/benches/*.rs`.
+- **A new bench needs a limit.** It gets a row in `baseline.rs`, and a limit and
+  a recorded value per platform in `bench/baseline.json`; a unit test holds the
+  three to the same keys.
+- The limits, the runs they were chosen from and which budgets nothing measures
+  are in
+  [`performance-budgets.md`](./performance-budgets.md#regression-policy). The
+  hardware listed above, a Mac mini and the phones, is specification: the two
+  hosted runners are the part that exists.
+- `bench/baseline.json` is edited by hand, from the values `baseline` prints, in
+  a commit that says where they were taken. Its `_provenance` field records that
+  per platform.
 
 ### 7. Privacy / safety tests
 
@@ -432,7 +374,7 @@ for visual and interaction QA.
    [`../07-clients/mobile-ios.md`](../07-clients/mobile-ios.md#the-apple-tasks)
    lists every Apple task and what each does not do.
 
-5. **Benchmarks.** `bench/baseline.json` carries `linux-x86_64` numbers;
+5. **Benchmarks.** `bench/baseline.json` carries the CI runners' numbers;
    `bench-baseline` runs the criterion suite (`crates/sunrise-bench/benches`)
    and merges this platform's results back (§6):
 
@@ -1006,8 +948,7 @@ something any check here can catch.
 
 **≥ 90 % caught, in each of the five scored crates, is the release sign-off
 requirement, and the baseline is what climbs toward it.** The two are deliberately separate. A gate that failed from
-day one would be switched off within a week, and then it would protect nothing —
-the same failure mode this document records for the bench gate below. So the
+day one would be switched off within a week, and then it would protect nothing. So the
 floor ratchets: a run may hold or improve it and may not fall below it, and
 moving it up is an explicit `mise run mutants-baseline --expect-shards
 sunrise-sync=1` — the counts are required, see "Running it" below — in a commit
@@ -1030,9 +971,8 @@ gh workflow run ci.yml --ref <branch> -f nightly=true
 
 That runs every nightly job beside the post-merge ones, up to 47 more, and they
 hold the account's runners for hours. Without `-f nightly=true` a dispatched run
-does what a push to `master` does: the post-merge suites and `Bench A/B`, with
-no mutation testing, no full fuzz run, no `bench-regression` and no
-`Sync latency`. `.github/scripts/test_ci_triggers.py` holds each trigger to its
+does what a push to `master` does: the post-merge suites, with no mutation
+testing, no full fuzz run, no `Bench limits` and no `Sync latency`. `.github/scripts/test_ci_triggers.py` holds each trigger to its
 jobs.
 
 ### Running it
@@ -1078,7 +1018,9 @@ affect.
 - All CI green.
 - No P1 a11y regression.
 - No new unfamiliar crash (per crash reporting baseline).
-- Performance regression ≤5% on every benchmark.
+- The latest nightly run is within every hard performance limit
+  ([`performance-budgets.md`](./performance-budgets.md#regression-policy)). Nothing checks for a
+  smaller slowdown: the runners' own noise is larger than one of 5%.
 - Sync convergence test: green across the version pair (current vs N-1).
 
 ## Security testing

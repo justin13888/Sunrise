@@ -23,7 +23,7 @@ Per-platform UI consumes the core; nothing else does.
 | CLI | Linked directly into the `sunrise` binary | shipping |
 | iOS / iPadOS | `SunriseCore.xcframework` via UniFFI bindings — the same seam and the same `mise run apple-xcframework`, which builds the device and simulator slices beside the macOS one | **shipping** ([ADR-0028](../11-adr/0028-ios-is-a-v1-client.md)) |
 | Android | `.aar` via UniFFI bindings (JNI) — same seam | not built |
-| Web | `crates/sunrise-core-wasm`, a `wasm-bindgen` build loaded as an ES module (`mise run web-wasm`), running the core over plaintext SQLite in OPFS | built, **local only**: no relay and no sync ([ADR-0055](../11-adr/0055-web-wasm-core.md), superseding [ADR-0012](../11-adr/0012-web-wasm-deferred.md)) |
+| Web | `crates/sunrise-core-wasm`, a `wasm-bindgen` build loaded as an ES module (`mise run web-wasm`), running the core over SQLCipher in OPFS, with the key stored unprotected beside the database, so **not safe at rest** | built, **local only**: no relay and no sync ([ADR-0055](../11-adr/0055-web-wasm-core.md), superseding [ADR-0012](../11-adr/0012-web-wasm-deferred.md)) |
 
 UniFFI is used for every native binding because it generates idiomatic
 Swift/Kotlin async APIs from one annotated crate
