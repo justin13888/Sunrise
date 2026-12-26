@@ -9,8 +9,8 @@ status: accepted
 | Asset | Sensitivity | Where it lives |
 |---|---|---|
 | Plaintext task/note/stream content | High | User devices only |
-| User identity private key | Critical | User devices only (OS keystore) |
-| Per-device key | High | User devices only (OS keystore) |
+| User identity private key | Critical | User devices only (OS keystore; [not on the web](#a7-lost--stolen-device-with-weak-unlock)) |
+| Per-device key | High | User devices only (OS keystore; [not on the web](#a7-lost--stolen-device-with-weak-unlock)) |
 | Sync metadata (op count, timestamps) | Low–Medium | Server + devices |
 | Account email (login) | Low | Server, in plaintext (`accounts.email`) |
 | Push tokens (APNs/FCM) | Low | Server, in plaintext |
@@ -75,7 +75,7 @@ What this slice delivers is the **key hierarchy that makes any of it expressible
 **So: revocation is a read boundary everywhere, and a write boundary only at the relay.** It stops a device that pairing admitted from reading anything an informed replica writes after its cut. No *peer* stops it writing — the relay does, conditionally, and only for the relay this account uses — it does not undo the past, it does not bind the account's creator, and it does not survive that device re-certifying itself under a fresh id. "Revoke this device" is worth doing and is worth describing accurately in the UI: it cuts the device off from new content, and it does not eject it from the account.
 
 - Optional periodic re-auth (passphrase / biometric) before plaintext is decrypted on disk.
-- OS keystore (Keychain / Keystore / TPM) for at-rest protection of device keys; unlocked only with user presence on platforms that support it.
+- OS keystore (Keychain / Keystore / TPM) for at-rest protection of device keys; unlocked only with user presence on platforms that support it. The web client has none ([A7](#a7-lost--stolen-device-with-weak-unlock)).
 
 ### A4: Coerced user (rubber-hose / lawful order)
 

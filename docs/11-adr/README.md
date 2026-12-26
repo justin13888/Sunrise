@@ -25,7 +25,7 @@ ADRs are numbered sequentially (`0001`, `0002`, …) and never renumbered.
 | 0005 | [WebSocket as default sync transport](./0005-sync-transport.md) | superseded by 0023 |
 | 0006 | [TUI built with Ratatui](./0006-tui-framework.md) | superseded by 0019 |
 | 0007 | [Native-per-platform UI vs shared UI framework](./0007-mobile-strategy.md) | accepted (0019 defers every platform but macOS; the shared-core half is unchanged) |
-| 0008 | [Local FTS over server-side search](./0008-search-strategy.md) | accepted (amended by 0052) |
+| 0008 | [Local FTS over server-side search](./0008-search-strategy.md) | accepted (amended by 0052, 0055) |
 | 0009 | [Explicit protocol versioning spec](./0009-protocol-versioning-spec.md) | accepted (amended by 0015: the envelope container is versioned separately from the doc schema); amended by 0045: fingerprints, parking, `vault_requires` |
 | 0010 | [Layered structured logging](./0010-logging-strategy.md) | accepted (amended 2026-08: `tracing` carries the transport) |
 | 0011 | [Datetime library: jiff](./0011-datetime-jiff.md) | accepted |
