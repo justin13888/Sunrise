@@ -61,9 +61,11 @@ async function dispatch(core: WasmCore, req: CoreRequest): Promise<string> {
 /**
  * Read the vault root from `dir`, minting it on first run.
  *
- * Stored in plaintext beside the plaintext vault (ADR-0055 §4): on the web it
- * keys nothing at rest. A file of any other length is refused rather than
- * replaced, since a new root would not open the vault the old one made.
+ * Stored as is, wrapped by nothing, beside the SQLCipher database it is the
+ * key to: whoever can read this origin's storage can open the vault, so the
+ * encryption protects nothing at rest (ADR-0055's amendment). A file of any
+ * other length is refused rather than replaced, since a new root would not
+ * open the vault the old one made.
  */
 export async function loadOrCreateRoot(
     dir: RootDirectory,

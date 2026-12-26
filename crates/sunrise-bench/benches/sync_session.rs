@@ -9,8 +9,7 @@
 //!
 //! The comparison across the transport change is not apples to apples and the
 //! baseline should be re-taken rather than read against the old number: a
-//! WebSocket upgrade and an HTTP POST are different amounts of work, and the
-//! bench is informational (`bench/baseline.json`) rather than a merge gate.
+//! WebSocket upgrade and an HTTP POST are different amounts of work.
 //!
 //! A single multi-threaded Tokio runtime is built for the whole bench; each
 //! iteration is a fresh transport, so the measured cost is TCP connect plus
