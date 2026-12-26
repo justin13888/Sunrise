@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use sunrise_core::{Command, CommandResult, Core, CoreError, EngineError, Query, QueryResult};
-use sunrise_domain::{Task, TaskDraft, TaskPatch};
+use sunrise_domain::{PrefTarget, PrefValue, Task, TaskDraft, TaskPatch};
 use sunrise_id::EntityRef;
 
 use super::events::LoggedEvent;
@@ -35,6 +35,8 @@ pub(crate) trait Replica: Send {
     ) -> Result<EntityRef, String>;
     async fn set_title(&mut self, id: EntityRef, title: &str) -> Result<(), String>;
     async fn set_priority(&mut self, id: EntityRef, priority: Option<u8>) -> Result<(), String>;
+    /// Set one preference in the vault.
+    async fn set_preference(&mut self, key: &str, value: PrefValue) -> Result<(), String>;
     async fn delete(&mut self, id: EntityRef) -> Result<(), String>;
     async fn apply_remote(&mut self, envelope: &[u8]) -> Applied;
     async fn task(&mut self, id: EntityRef) -> Option<Task>;
@@ -101,6 +103,16 @@ impl Replica for HeadReplica {
         self.submit(Command::UpdateTask { id, patch })
             .await
             .map(drop)
+    }
+
+    async fn set_preference(&mut self, key: &str, value: PrefValue) -> Result<(), String> {
+        self.submit(Command::SetPreference {
+            key: key.to_owned(),
+            value,
+            target: PrefTarget::Vault,
+        })
+        .await
+        .map(drop)
     }
 
     async fn delete(&mut self, id: EntityRef) -> Result<(), String> {
@@ -205,6 +217,9 @@ impl Replica for Closed {
         Err("closed".into())
     }
     async fn set_priority(&mut self, _: EntityRef, _: Option<u8>) -> Result<(), String> {
+        Err("closed".into())
+    }
+    async fn set_preference(&mut self, _: &str, _: PrefValue) -> Result<(), String> {
         Err("closed".into())
     }
     async fn delete(&mut self, _: EntityRef) -> Result<(), String> {

@@ -17,7 +17,8 @@
 //!
 //! Beside the property, fixed scenarios each run in both modes: the ones that
 //! once broke an older baseline, two devices editing different fields of one
-//! task, and a snapshot and a compaction crossing the two builds.
+//! task, a snapshot and a compaction crossing the two builds, and a
+//! snoozed notification crossing a build that has none.
 //!
 //! A violation a known gap explains is an expected failure naming its issue;
 //! the table is `sunrise_e2e::cross_version::gaps::KNOWN_GAPS`. Each gap also
@@ -35,7 +36,7 @@ use sunrise_e2e::cross_version::events::install_event_capture;
 use sunrise_e2e::cross_version::future::{FutureWrite, STAMP_LEAD_MS};
 use sunrise_e2e::cross_version::gaps::expected_gaps;
 use sunrise_e2e::cross_version::{
-    run_with_stamp_lead, snapshot_crossing, Mode, Report, Side, Step,
+    run_with_stamp_lead, snapshot_crossing, snooze_crossing, Mode, Report, Side, Step,
 };
 
 /// One run at a time in this binary: the `HEAD` cores share one captured log,
@@ -296,6 +297,17 @@ fn assert_snapshots_cross(mode: &Mode) {
     }
 }
 
+/// Run the snooze leg: a preference the baseline does not know outlives its
+/// writes, its compaction and its upgrade.
+fn assert_a_snooze_crosses(mode: &Mode) {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(install_event_capture(), "another subscriber owns the log");
+    let baseline = runtime().block_on(snooze_crossing(mode));
+    assert_eq!(baseline.is_some(), matches!(mode, Mode::Baseline(_)));
+}
+
 fn assert_gaps_reproduce(mode: &Mode, baseline: Option<&str>) {
     for gap in expected_gaps(baseline) {
         let report = execute(mode, &(gap.reproduction)());
@@ -340,6 +352,12 @@ fn a_snapshot_and_a_compaction_cross_head_devices() {
     assert_snapshots_cross(&Mode::HeadOnly);
 }
 
+/// The control of the snooze leg.
+#[test]
+fn a_snoozed_notification_crosses_head_devices() {
+    assert_a_snooze_crosses(&Mode::HeadOnly);
+}
+
 /// Every regression runs clean between the baseline and `HEAD`: the vault
 /// requires `core.field_ops` on both sides, so concurrent edits to different
 /// fields both survive.
@@ -354,6 +372,13 @@ fn baseline_regressions_run_clean() {
 #[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
 fn a_snapshot_and_a_compaction_cross_the_two_builds() {
     assert_snapshots_cross(&baseline_mode());
+}
+
+/// A snoozed notification crosses a build that has no snoozes (ADR-0084 §3).
+#[test]
+#[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
+fn a_snoozed_notification_crosses_the_two_builds() {
+    assert_a_snooze_crosses(&baseline_mode());
 }
 
 /// A rename issued right after a newer op, on the side still owed it, wins on

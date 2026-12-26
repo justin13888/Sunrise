@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{json, Value};
-use sunrise_domain::Task;
+use sunrise_domain::{PrefValue, Task};
 use sunrise_id::EntityRef;
 
 use super::events::LoggedEvent;
@@ -176,6 +176,12 @@ impl Replica for BaselineReplica {
 
     async fn set_priority(&mut self, id: EntityRef, priority: Option<u8>) -> Result<(), String> {
         self.submit(&json!({ "op": "set_priority", "id": id.to_str(), "priority": priority }))
+            .map(drop)
+    }
+
+    async fn set_preference(&mut self, key: &str, value: PrefValue) -> Result<(), String> {
+        let value = serde_json::to_value(value).map_err(|e| e.to_string())?;
+        self.submit(&json!({ "op": "set_preference", "key": key, "value": value }))
             .map(drop)
     }
 
