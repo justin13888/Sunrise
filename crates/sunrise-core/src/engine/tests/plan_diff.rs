@@ -8,6 +8,9 @@ use crate::inner_op::InnerOp;
 use sunrise_domain::planner::{PlanIntent, PlanPosition, PlanRule, PlanSeverity, SlotTarget};
 use sunrise_domain::{BlockKind, BlockSource};
 
+mod clock_properties;
+mod crowded;
+
 const NOW_MS: u64 = 1_700_000_000_000;
 
 fn at(h: i8, m: i8) -> SunriseTime {
@@ -1399,5 +1402,318 @@ mod recurring {
             .violations
             .iter()
             .any(|v| v.item == id && v.rule == PlanRule::Invalid && v.introduced));
+    }
+}
+
+/// Drags on the nights a clock changes, committed (#1541): what is stored is
+/// what was previewed, and a series moves by the wall clock.
+mod clock_changes {
+    use super::super::block_recurrence::{recur, weekly};
+    use super::*;
+    use crate::engine::rebuild::check;
+    use jiff::civil::{date, Date};
+    use sunrise_domain::planner::{Edge, OccurrenceScope, PlanOccurrence};
+    use sunrise_domain::{ConstraintSeverity, TimeOfDayRange, WeekdaySet};
+
+    const NY: &str = "America/New_York";
+    const LORD_HOWE: &str = "Australia/Lord_Howe";
+    const NY_FALL: Date = date(2026, 11, 1);
+    const LH_FALL: Date = date(2026, 4, 5);
+
+    fn engine_in(zone: &'static str) -> Engine {
+        check::enable();
+        let keychain = Arc::new(Keychain::for_test(VaultRootKey::from_bytes([0xab; 32])));
+        Engine::from_clock(Arc::new(ZonedClock(NOW_MS, zone)), seeded_rng(), keychain)
+    }
+
+    fn on(d: Date, (h, m): (i8, i8)) -> SunriseTime {
+        SunriseTime::floating(d.at(h, m, 0, 0))
+    }
+
+    /// Rewrites block `id` through its full-state op, as a peer's write
+    /// arrives: nothing validates it.
+    fn rewrite(e: &Engine, db: &mut Db, id: EntityRef, f: impl FnOnce(&mut sunrise_domain::Block)) {
+        let mut block = read_block_row(db, id);
+        f(&mut block);
+        let stream = crate::engine::ids::domain_bytes(block.stream_id);
+        let op = InnerOp::BlockUpdate(Box::new(block));
+        db.with_tx(|tx| e.append_and_fold(tx, &op, &stream, NOW_MS).map(|_| ()))
+            .unwrap();
+    }
+
+    /// A block from `start` to `end` every day from the third day before `d`.
+    fn daily(
+        e: &Engine,
+        db: &mut Db,
+        d: Date,
+        (start, end): ((i8, i8), (i8, i8)),
+    ) -> (EntityRef, Date) {
+        let first = d.checked_sub(jiff::Span::new().days(3)).unwrap();
+        let id = weekly(e, db);
+        rewrite(e, db, id, |b| {
+            b.starts_at = on(first, start);
+            b.ends_at = on(first, end);
+        });
+        recur(e, db, id, "FREQ=DAILY");
+        (id, first)
+    }
+
+    fn occurrence(d: Date, (h, m): (i8, i8), scope: OccurrenceScope) -> PlanOccurrence {
+        PlanOccurrence {
+            key: format!("{d}T{h:02}:{m:02}"),
+            scope,
+        }
+    }
+
+    fn slot(db: &Db, id: EntityRef) -> (SunriseTime, SunriseTime) {
+        let b = read_block_row(db, id);
+        (b.starts_at, b.ends_at)
+    }
+
+    /// Previews `intent`, which must be committable, and commits it.
+    fn commit(e: &Engine, db: &mut Db, intent: &PlanIntent) -> sunrise_domain::planner::PlanDiff {
+        let diff = e.plan_preview(db, intent, NOW_MS).unwrap();
+        assert!(diff.committable, "{diff:#?}");
+        e.plan_apply(db, &diff, NOW_MS).unwrap();
+        diff
+    }
+
+    /// An hour moved to 01:00 is stored to 02:00, past the repeated hour, and
+    /// 75 minutes moved to 00:45 are too, not cut to 01:00. Dropping either
+    /// where it now is changes nothing.
+    #[test]
+    fn a_block_moved_across_the_repeated_hour_is_never_cut_short() {
+        for (zone, d, until, to) in [
+            (NY, NY_FALL, (10, 0), (1, 0)),
+            (NY, NY_FALL, (10, 15), (0, 45)),
+            (LORD_HOWE, LH_FALL, (10, 0), (1, 0)),
+            (LORD_HOWE, LH_FALL, (9, 30), (1, 30)),
+        ] {
+            let e = engine_in(zone);
+            let mut db = db();
+            let id = block_of_kind(&e, &mut db, on(d, (9, 0)), on(d, until), None, None);
+            let intent = PlanIntent::MoveBlock {
+                block: id,
+                occurrence: None,
+                to_start: on(d, to),
+            };
+            commit(&e, &mut db, &intent);
+            assert_eq!(slot(&db, id), (on(d, to), on(d, (2, 0))), "{zone} {to:?}");
+            assert!(e.plan_preview(&db, &intent, NOW_MS).unwrap().is_empty());
+        }
+    }
+
+    /// Every event of a daily series, dragged by the one on the night the
+    /// clock goes back, moves by what the wall clock shows, and keeps its
+    /// length: that night's extra hour, and the room its own end was given
+    /// past it, reach no other day.
+    #[test]
+    fn a_series_dragged_on_a_fall_back_night_moves_by_the_wall_clock() {
+        for (zone, d, to, ends) in [
+            (NY, NY_FALL, (0, 30), (1, 30)),
+            (NY, NY_FALL, (1, 30), (2, 30)),
+            (LORD_HOWE, LH_FALL, (1, 0), (2, 0)),
+            (LORD_HOWE, LH_FALL, (1, 45), (2, 45)),
+        ] {
+            for scope in [OccurrenceScope::All, OccurrenceScope::ThisAndFollowing] {
+                let case = format!("{zone} {to:?} {scope:?}");
+                let e = engine_in(zone);
+                let mut db = db();
+                let (id, first) = daily(&e, &mut db, d, ((9, 0), (10, 0)));
+                let intent = PlanIntent::MoveBlock {
+                    block: id,
+                    occurrence: Some(occurrence(d, (9, 0), scope)),
+                    to_start: on(d, to),
+                };
+                let diff = commit(&e, &mut db, &intent);
+                // That night's event is where the preview put it.
+                assert_eq!(
+                    diff.moves[0].after,
+                    PlanPosition::Slot {
+                        start: on(d, to),
+                        end: on(d, ends)
+                    },
+                    "{case}"
+                );
+                if scope == OccurrenceScope::All {
+                    assert_eq!(slot(&db, id), (on(first, to), on(first, ends)), "{case}");
+                } else {
+                    let next = sunrise_domain::split_block_id(&id, &format!("{d}T09:00"));
+                    assert_eq!(slot(&db, next), (on(d, to), on(d, ends)), "{case}");
+                    assert_eq!(slot(&db, id), (on(first, (9, 0)), on(first, (10, 0))));
+                }
+            }
+        }
+    }
+
+    /// Dragging one edge of every event moves that edge alone, by what the
+    /// wall clock shows.
+    #[test]
+    fn a_resize_of_a_series_on_a_fall_back_night_moves_one_edge() {
+        for (edge, to, want) in [
+            (Edge::End, (2, 30), ((0, 30), (2, 30))),
+            (Edge::Start, (0, 0), ((0, 0), (1, 0))),
+        ] {
+            let e = engine_in(NY);
+            let mut db = db();
+            let (id, first) = daily(&e, &mut db, NY_FALL, ((0, 30), (1, 0)));
+            let intent = PlanIntent::ResizeBlock {
+                block: id,
+                occurrence: Some(occurrence(NY_FALL, (0, 30), OccurrenceScope::All)),
+                edge,
+                to: on(NY_FALL, to),
+            };
+            commit(&e, &mut db, &intent);
+            assert_eq!(slot(&db, id), (on(first, want.0), on(first, want.1)));
+        }
+    }
+
+    /// Midnight in Mexico City on 2026-11-01 is the instant New York's clock
+    /// goes back. A New York block rippled in the last hour of that reader's
+    /// day keeps its length once committed: it is not put to end at midnight,
+    /// where it would be stored to 01:00 EDT, an hour before.
+    #[test]
+    fn a_ripple_at_the_end_of_another_zones_day_keeps_its_length() {
+        let e = engine_in("America/Mexico_City");
+        let day = date(2026, 10, 31);
+        let ny = |d: Date, h, m| SunriseTime::zoned(d.at(h, m, 0, 0), NY);
+        for (end, long, to, want) in [
+            // 90 minutes: a drop on 21:30-22:30 leaves 22:30-24:00 free.
+            ((1, 30), (10, 0), (21, 30), ((22, 0), (23, 30))),
+            // 60 minutes: a drop on 21:45-23:00 leaves 23:00-24:00 free.
+            ((1, 0), (10, 15), (21, 45), ((22, 45), (23, 45))),
+        ] {
+            let mut db = db();
+            let dragged = block_of_kind(&e, &mut db, on(day, (9, 0)), on(day, long), None, None);
+            let (from, until) = (ny(NY_FALL, 0, 0), ny(NY_FALL, end.0, end.1));
+            let rippled = block_of_kind(&e, &mut db, from, until, Some(BlockKind::Flexible), None);
+            let intent = PlanIntent::MoveBlock {
+                block: dragged,
+                occurrence: None,
+                to_start: on(day, to),
+            };
+            commit(&e, &mut db, &intent);
+            let (from, until) = want;
+            assert_eq!(
+                slot(&db, rippled),
+                (ny(day, from.0, from.1), ny(day, until.0, until.1))
+            );
+        }
+    }
+
+    /// A block's end dragged to an instant in the second pass is stored to
+    /// where the repeated hour finishes, for a block with no rule, for one
+    /// event of a series and for every event.
+    #[test]
+    fn an_end_dragged_into_the_second_pass_is_never_stored_short() {
+        for (zone, d, to) in [
+            (NY, NY_FALL, "2026-11-01T06:00:00Z"),
+            (NY, NY_FALL, "2026-11-01T06:45:00Z"),
+            (LORD_HOWE, LH_FALL, "2026-04-04T15:15:00Z"),
+        ] {
+            let e = engine_in(zone);
+            let to = SunriseTime::instant(to.parse().unwrap());
+            let resize = |block, occurrence| PlanIntent::ResizeBlock {
+                block,
+                occurrence,
+                edge: Edge::End,
+                to: to.clone(),
+            };
+            let bounds = ((0, 30), (1, 45));
+            let mut plain = db();
+            let id = block_of_kind(&e, &mut plain, on(d, bounds.0), on(d, bounds.1), None, None);
+            commit(&e, &mut plain, &resize(id, None));
+            assert_eq!(slot(&plain, id), (on(d, (0, 30)), on(d, (2, 0))));
+            for scope in [OccurrenceScope::This, OccurrenceScope::All] {
+                let mut db = db();
+                let (id, first) = daily(&e, &mut db, d, bounds);
+                let key = occurrence(d, (0, 30), scope);
+                let diff = commit(&e, &mut db, &resize(id, Some(key.clone())));
+                let after = PlanPosition::Slot {
+                    start: on(d, (0, 30)),
+                    end: on(d, (2, 0)),
+                };
+                assert_eq!(diff.moves[0].after, after, "{zone} {scope:?}");
+                if scope == OccurrenceScope::All {
+                    assert_eq!(slot(&db, id), (on(first, (0, 30)), on(first, (2, 0))));
+                } else {
+                    let x = &read_block_row(&db, id).exceptions[&key.key];
+                    assert_eq!(x.ends_at, Some(on(d, (2, 0))));
+                }
+            }
+        }
+    }
+
+    /// The preview flags `item` as a write the commit would refuse, and the
+    /// commit writes nothing.
+    #[track_caller]
+    fn assert_refused(e: &Engine, db: &mut Db, intent: &PlanIntent, item: EntityRef) {
+        let diff = e.plan_preview(db, intent, NOW_MS).unwrap();
+        assert!(diff.moves.iter().any(|m| m.item == item), "{diff:#?}");
+        assert!(!diff.committable, "{diff:#?}");
+        assert!(
+            diff.violations
+                .iter()
+                .any(|v| v.item == item && v.rule == PlanRule::Invalid && v.introduced),
+            "{diff:#?}"
+        );
+        let ops = op_count(db);
+        assert!(matches!(
+            e.plan_apply(db, &diff, NOW_MS),
+            Err(PlanError::NotCommittable)
+        ));
+        assert_eq!(op_count(db), ops);
+    }
+
+    /// A block a peer wrote with a title this build refuses, or with an end
+    /// before its start, cannot be written again as it is: a drag of it says
+    /// so before the drop.
+    #[test]
+    fn a_block_the_domain_refuses_is_flagged_in_the_preview() {
+        let e = engine_in(NY);
+        for break_it in [
+            (|b| b.title = Some("x".repeat(sunrise_domain::MAX_BLOCK_TITLE_LEN + 1)))
+                as fn(&mut sunrise_domain::Block),
+            |b| b.ends_at = b.starts_at.clone(),
+        ] {
+            let mut db = db();
+            let id = block(&e, &mut db, 9);
+            rewrite(&e, &mut db, id, break_it);
+            assert_refused(&e, &mut db, &move_to_eleven(id), id);
+        }
+    }
+
+    /// A routine's zoned occurrence is held to its `hard` window in its own
+    /// zone, which the solve reads in the reader's: a drop only the write
+    /// refuses is flagged too.
+    #[test]
+    fn a_task_the_write_refuses_is_flagged_in_the_preview() {
+        let e = engine_in(NY);
+        let mut db = db();
+        let tokyo = |h| SunriseTime::zoned(date(2026, 3, 4).at(h, 0, 0, 0), "Asia/Tokyo");
+        let id = planned_task(&e, &mut db, "stretch", tokyo(9), 30);
+        let mut task = task_of(&e, &db, id);
+        task.routine_id = Some(EntityRef::new(EntityKind::Routine, [7; 16]));
+        // 23:00 in Tokyo is 09:00 in New York.
+        task.scheduling_constraints = vec![ScheduleConstraint {
+            time_of_day: Some(TimeOfDayRange::new(
+                jiff::civil::time(8, 0, 0, 0),
+                jiff::civil::time(12, 0, 0, 0),
+            )),
+            days_of_week: WeekdaySet::default(),
+            date_range: None,
+            at_place: Vec::new(),
+            severity: ConstraintSeverity::Hard,
+            unknown: Unknowns::default(),
+        }];
+        let stream = crate::engine::ids::domain_bytes(task.stream_id);
+        let op = InnerOp::TaskUpdate(task);
+        db.with_tx(|tx| e.append_and_fold(tx, &op, &stream, NOW_MS).map(|_| ()))
+            .unwrap();
+        let intent = PlanIntent::MoveTask {
+            task: id,
+            to: SlotTarget::At(tokyo(23)),
+        };
+        assert_refused(&e, &mut db, &intent, id);
     }
 }

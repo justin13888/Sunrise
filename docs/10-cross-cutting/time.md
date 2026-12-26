@@ -230,6 +230,13 @@ civil days in the reader's zone, so across a DST change a day is 23 or 25
 hours, never 86,400 seconds. `DeferTaskTo` writes the result
 (`crates/sunrise-core/src/engine/task.rs#defer_task`).
 
+**An instant in the second pass of a fold has no civil value** that reads back
+as it. Where the planner works out a block's end, or a resize drags one there,
+it stores the wall clock at which the repeated hour finishes, and it places
+nothing else there
+([`planner.md`](../08-features/planner.md) §`PlanIntent`,
+[#1541](https://github.com/justin13888/Sunrise/issues/1541)).
+
 **Keys never depend on the rule.** An occurrence key, a skip key, a streak key
 and a day-schedule lookup are all **civil**, the intended wall-clock value, and
 never the resolved instant. So a spring-forward day's 02:30 occurrence has key

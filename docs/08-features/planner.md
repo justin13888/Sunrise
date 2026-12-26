@@ -162,7 +162,8 @@ pub enum PlanIntent {
     /// names the event dragged and how far the drag reaches, and `to_start`
     /// is that event's; it is `None` for a block with no rule.
     MoveBlock { block: EntityRef, occurrence: Option<PlanOccurrence>, to_start: SunriseTime },
-    /// Drag a block's top or bottom edge.
+    /// Drag a block's top or bottom edge. A `to` that is an `Instant` is
+    /// written in the kind the edge has.
     ResizeBlock { block: EntityRef, occurrence: Option<PlanOccurrence>, edge: Edge, to: SunriseTime },
     /// Move many tasks to a day (Upcoming drag, triage Defer, "Move to tomorrow").
     /// `place` = false keeps them date-only on that day; true slots them into
@@ -211,7 +212,23 @@ pub enum UnscheduleKeep {
 `SunriseTime` keeps its kind through the planner
 ([`../10-cross-cutting/time.md`](../10-cross-cutting/time.md)): a drop onto a
 zoned grid writes a `Zoned` time in the grid's zone, and a drop onto a day
-writes `AllDay`. The solver never flattens a kind to `Instant`.
+writes `AllDay`. The solver never flattens a kind to `Instant`. A resize sends
+the instant its edge was dragged to, which the planner writes in the kind that
+edge has: a wall clock could not say which pass of a repeated hour was meant.
+
+A moved block keeps its elapsed length, so its end is an instant the planner
+works out, and on a night the clock goes back a `Zoned` or `Floating` value may
+have no way to say it: the second pass of the repeated hour reads as the first
+(time.md §3). Such an end is stored as the wall clock at which the repeated
+hour finishes (`crates/sunrise-domain/src/planner/civil.rs#end_at`). The block
+is longer by at most the time repeated, never shorter and never empty, and the
+rules judge the end that is stored. A task stores no end, so its rules read the
+one its estimate gives, and only the slot drawn for it is rounded.
+
+A resized end follows the same rule: dragged into the second pass, it is stored
+where the repeated hour finishes, so the block is never shorter than it was
+dragged to. A start dragged there is stored as it reads, in the first pass,
+which makes the block longer and not shorter.
 
 ### `PlanDiff`
 
@@ -394,7 +411,10 @@ The name match serves this annotation and nothing else.
   constraint (`OutsideTimeOfDay`, `WrongDayOfWeek`, `OutsideDateRange`), which
   is structural ([`../02-domain/scheduling-constraints.md`](../02-domain/scheduling-constraints.md)
   §Hard and soft). It holds for the subject too: the drop is shown as refused,
-  and `plan_commit` refuses it. The solver never moves a rippled item to a
+  and `plan_commit` refuses it. `plan_preview` also tries every write of the
+  diff against the validation a commit runs, and flags one it would refuse for
+  a reason the solve does not read (a peer's block with an invalid title) as
+  `Invalid`. The solver never moves a rippled item to a
   Blocking position; it unschedules the item instead.
 - **Hard**: a hard deadline, a dependency, or an overlap with a fixed item.
   Commit is allowed for the subject, because the user's drop is deliberate. The
@@ -421,13 +441,25 @@ The name match serves this annotation and nothing else.
    bounded depth-first search assigns candidates and scores each complete
    assignment by the lexicographic objective in
    [ADR-0048](../11-adr/0048-interactive-planner.md) §Decision 4. Items pushed
-   into by a candidate join the conflict set, so a ripple chains.
+   into by a candidate join the conflict set, so a ripple chains. A slot that
+   starts or ends in the second pass of a repeated hour is never a candidate,
+   here or for `AutoPlace`: stored, it would read as another slot. That holds
+   for a slot that ends on the window's last instant too, which can be the
+   change itself in the item's own zone.
 5. **Stop** when the space is exhausted or `search_budget` (a count of
    evaluated assignments, **4096**) is spent. Keep the best assignment found;
    set `truncated` if the budget ran out.
-6. **Unschedule** what does not fit: an item with no candidate in its day that
+6. **Unschedule** what does not fit: a task with no candidate in its day that
    avoids a new Hard or Blocking violation moves to the day's no-time lane
-   (`PlanUnscheduled`), rather than into another day.
+   (`PlanUnscheduled`), rather than into another day. A block has no such lane,
+   and neither has a task whose own hard rules exclude it: one may instead
+   stay where it is, under the drop, and the overlap is reported. An
+   arrangement with no overlap is always preferred to that, however many items
+   it moves, and then the one that leaves the fewest items under the drop. An
+   item whose place a moved one has taken may not stay, so the only overlaps a
+   drop makes are between it and what it landed on. Only the few nearest slots
+   of each item are tried at first; where that leaves an item under the drop,
+   the rest of the budget goes to every slot of the day.
 7. **Report** every violation in the window after the diff, marking the ones the
    diff introduced.
 
@@ -493,8 +525,13 @@ else that moves ever has one.
   edit of one occurrence does, and leaves the series alone.
 - **All events.** The other occurrences of the series in the window move with
   the dragged one, so none is in its way. The commit moves the anchor's start
-  and end by as much as the dragged event's moved, in the anchor's own kind,
-  as the calendar's edit of every event does. An event an exception already
+  and end by the wall-clock distance the dragged event's start moved, read on
+  the anchor's clock and written in its own kind
+  (`crates/sunrise-domain/src/planner/civil.rs#shift_with`), and a drag of one
+  edge moves that edge alone. So a drag on a night the clock changes moves
+  every other night by what the grid showed, no series grows by one night's
+  repeated hour, and the preview ends the dragged event where the moved series
+  will. An event an exception already
   moved on its own would stay where its exception puts it, so a drag of every
   event from it is flagged as a Blocking `Invalid` violation.
 
