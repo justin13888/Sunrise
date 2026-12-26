@@ -1188,6 +1188,10 @@ enum L10n {
         static var accountRecords: String { L10n.tr("apple.sync.account_records") }
         /// a stream not received yet
         static var unnamedStream: String { L10n.tr("apple.sync.unnamed_stream") }
+        /// Deleted files stay on the relay
+        static var relayKeepsFiles: String { L10n.tr("apple.sync.relay_keeps_files") }
+        /// The relay runs an older version that cannot erase files. It keeps the encrypted files you delete until it is updated.
+        static var relayKeepsFilesDetail: String { L10n.tr("apple.sync.relay_keeps_files_detail") }
         /// The relay ended this device's session and will not reconnect it on its own. Sign in again or reopen Sunrise to retry.
         static var stoppedDetail: String { L10n.tr("apple.sync.stopped_detail") }
         /// {count, plural, one {# change waiting to send} other {# changes waiting to send}}
@@ -2385,6 +2389,8 @@ enum L10n {
         static func progress(filename: String) -> String {
             L10n.tr("apple.attachments.progress", filename)
         }
+        /// A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back.
+        static var erasedLater: String { L10n.tr("apple.attachments.erased_later") }
         /// {filename} is not on this device yet. Use Download.
         static func notLocal(filename: String) -> String {
             L10n.tr("apple.attachments.not_local", filename)
@@ -3115,6 +3121,8 @@ enum L10n {
         static var cellular: String { L10n.tr("apple.storage.cellular") }
         /// Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular.
         static var cellularHint: String { L10n.tr("apple.storage.cellular_hint") }
+        /// The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back.
+        static var erasedLater: String { L10n.tr("apple.storage.erased_later") }
         /// Clear cache
         static var clear: String { L10n.tr("apple.storage.clear") }
         /// Clear {size} of attachments?

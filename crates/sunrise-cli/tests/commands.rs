@@ -585,8 +585,19 @@ fn a_file_is_attached_and_removed() {
     ok(v, &["attachment", "get", &att, copy.to_str().unwrap()]);
     assert_eq!(std::fs::read(&copy).unwrap(), b"the lease");
     assert_eq!(ok(v, &["attachment", "get", &att]), "the lease");
-    ok(v, &["attachment", "remove", &att]);
+    // Removing it, and deleting a task that has one, says how long it is kept.
+    let told = |args: &[&str]| {
+        let out = run_in(v, args);
+        assert!(out.status.success());
+        String::from_utf8(out.stderr).unwrap().contains("30 days")
+    };
+    assert!(told(&["attachment", "remove", &att]));
     assert!(!ok(v, &["attachments", &task]).contains("lease.txt"));
+    let other = first_id(&ok(v, &["capture", "Sign the lease"]));
+    assert!(!told(&["drop", &other]));
+    ok(v, &["restore", &other]);
+    ok(v, &["attachment", "add", &other, file.to_str().unwrap()]);
+    assert!(told(&["drop", &other]));
 }
 
 fn json_of(vault: &Path, args: &[&str]) -> serde_json::Value {
@@ -1024,7 +1035,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["sync", "status"],
         "",
-        "{badge, pending, known_incomplete, needs_update}",
+        "{badge, pending, known_incomplete, needs_update, relay_keeps_files}",
         PLAIN,
     ),
 ];

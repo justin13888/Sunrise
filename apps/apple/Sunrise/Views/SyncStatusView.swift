@@ -29,7 +29,8 @@ struct SyncStatusView: View {
 }
 
 /// The banners an incomplete vault gets, on top of the badge: one for changes
-/// that will not arrive, one naming the streams an update of Sunrise brings.
+/// that will not arrive, one naming the streams an update of Sunrise brings,
+/// and one for a relay too old to erase the files of what was deleted.
 ///
 /// A badge alone is not enough for either: the user has to be told that edits
 /// exist which this device does not have, and a tooltip is not telling them.
@@ -48,6 +49,15 @@ struct SyncWarningBanner: View {
             banner(symbol: "arrow.down.circle", title: L10n.Sync.updateNeeded, detail: update)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("sync-update-banner")
+        }
+        if presentation.relayKeepsFiles {
+            banner(
+                symbol: "externaldrive.badge.exclamationmark",
+                title: L10n.Sync.relayKeepsFiles,
+                detail: L10n.Sync.relayKeepsFilesDetail
+            )
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("sync-relay-keeps-files-banner")
         }
     }
 

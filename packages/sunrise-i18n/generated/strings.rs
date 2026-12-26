@@ -4446,6 +4446,14 @@ pub mod attachments {
         out
     }
 
+    /// its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back
+    #[must_use]
+    pub fn erased_later() -> String {
+        let mut out = String::new();
+        out.push_str("its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back");
+        out
+    }
+
     /// attachments are still on their way: `sunrise sync --once` goes on with them
     #[must_use]
     pub fn transfers_unfinished() -> String {
@@ -4552,6 +4560,14 @@ pub mod sync {
     pub fn account_records() -> String {
         let mut out = String::new();
         out.push_str("your account's records");
+        out
+    }
+
+    /// sync: the relay is too old to erase deleted files, and keeps them until it is updated
+    #[must_use]
+    pub fn relay_keeps_files() -> String {
+        let mut out = String::new();
+        out.push_str("sync: the relay is too old to erase deleted files, and keeps them until it is updated");
         out
     }
 

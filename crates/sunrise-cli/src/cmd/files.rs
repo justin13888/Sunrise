@@ -236,6 +236,7 @@ async fn detach(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     ctx.submit(Command::DetachFile(id), strings::undo::delete(raw))
         .await?;
     println!("removed  {raw}");
+    eprintln!("{}", strings::attachments::erased_later());
     Ok(())
 }
 

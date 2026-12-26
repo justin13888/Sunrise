@@ -967,6 +967,10 @@ update_needed_detail = "A newer version of Sunrise made changes this one cannot 
 # stream this device has no name for yet.
 account_records = "your account's records"
 unnamed_stream = "a stream not received yet"
+# Banner: the sync server runs a version that cannot erase the files of deleted
+# tasks and attachments.
+relay_keeps_files = "Deleted files stay on the relay"
+relay_keeps_files_detail = "The relay runs an older version that cannot erase files. It keeps the encrypted files you delete until it is updated."
 stopped_detail = "The relay ended this device's session and will not reconnect it on its own. Sign in again or reopen Sunrise to retry."
 pending = "{count, plural, one {# change waiting to send} other {# changes waiting to send}}"
 # The badge's accessibility label: {label} is the badge, {detail} its detail.
@@ -1787,6 +1791,8 @@ status_upload_refused = "not uploaded: the sync server refused it"
 erased = "This file was erased before the attachment was restored."
 # The spoken name of a row's progress bar. {filename} is the file's name.
 progress = "Transfer of {filename}"
+# Under a task's attachments: when a file that is removed is gone for good.
+erased_later = "A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back."
 # "Download" names the row's button.
 not_local = "{filename} is not on this device yet. Use Download."
 
@@ -2206,6 +2212,8 @@ limit = "Limit"
 cellular = "Download attachments on cellular"
 # Under the cellular toggle.
 cellular_hint = "Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular."
+# At the end of the section: when a deleted file is gone for good.
+erased_later = "The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back."
 # The button that empties the cache, and the confirming button in its dialog.
 clear = "Clear cache"
 # The confirmation dialog's title. {size} is a size ("120 MB").
@@ -3676,6 +3684,8 @@ cancelled = "download cancelled; marked partial"
 # whole number from 0 to 100, and {filename} the file's name.
 downloading_part = "downloading {filename}: {percent}%"
 uploading_part = "uploading {filename}: {percent}%"
+# stderr, after a file or a task with files was deleted.
+erased_later = "its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back"
 # `sync --once` ran out of time with files still to send or fetch.
 transfers_unfinished = "attachments are still on their way: `sunrise sync --once` goes on with them"
 
@@ -3694,6 +3704,8 @@ not_live = "{badge} with {count, plural, one {# change waiting} other {# changes
 # one cannot read. {stream} is its name, its id, or the phrase below.
 needs_update = "sync: update Sunrise to receive changes to {stream}, which a newer version wrote"
 account_records = "your account's records"
+# The relay runs a version that cannot erase the files of what was deleted.
+relay_keeps_files = "sync: the relay is too old to erase deleted files, and keeps them until it is updated"
 # stderr, from `sync --watch`. {reason} says why the round failed; {seconds}
 # is when the next one runs.
 retrying = "sync: {reason}; retrying in {seconds, plural, one {#s} other {#s}}"

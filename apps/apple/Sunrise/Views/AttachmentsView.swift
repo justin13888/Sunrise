@@ -30,6 +30,11 @@ struct AttachmentsView: View {
                 .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 list
+                Text(L10n.Attachments.erasedLater)
+                    .font(.caption)
+                    .foregroundStyle(.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("attachments-erased-later")
             }
             preview
         }

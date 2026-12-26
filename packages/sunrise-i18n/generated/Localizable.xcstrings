@@ -1387,6 +1387,17 @@
         }
       }
     },
+    "apple.attachments.erased_later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back."
+          }
+        }
+      }
+    },
     "apple.attachments.not_local": {
       "extractionState": "manual",
       "localizations": {
@@ -13215,6 +13226,17 @@
         }
       }
     },
+    "apple.storage.erased_later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back."
+          }
+        }
+      }
+    },
     "apple.storage.limit": {
       "extractionState": "manual",
       "localizations": {
@@ -13607,6 +13629,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Update Sunrise to edit"
+          }
+        }
+      }
+    },
+    "apple.sync.relay_keeps_files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted files stay on the relay"
+          }
+        }
+      }
+    },
+    "apple.sync.relay_keeps_files_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay runs an older version that cannot erase files. It keeps the encrypted files you delete until it is updated."
           }
         }
       }

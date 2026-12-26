@@ -568,10 +568,20 @@ pub(super) async fn drop_tasks(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             })
         })
         .collect::<CmdResult<Vec<_>>>()?;
+    let mut has_files = false;
+    for item in &items {
+        has_files |= matches!(
+            ctx.core.query(Query::TaskAttachments(item.id)).await?,
+            QueryResult::Attachments(rows) if !rows.is_empty()
+        );
+    }
     ctx.submit(one_or_bulk(items), strings::undo::drop(&rest.join(", ")))
         .await?;
     for raw in rest {
         println!("dropped  {raw}");
+    }
+    if has_files {
+        eprintln!("{}", strings::attachments::erased_later());
     }
     Ok(())
 }

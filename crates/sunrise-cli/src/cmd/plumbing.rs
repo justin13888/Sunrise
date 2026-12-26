@@ -93,12 +93,17 @@ fn stream_label(stream: &sunrise_core::StreamNeedsUpdate) -> String {
 }
 
 /// One line per stream whose changes wait for an update of Sunrise
-/// (ADR-0083 §4).
+/// (ADR-0083 §4), and one where the relay itself is too old to erase a file.
 fn update_lines(status: &sunrise_core::SyncStatus) -> Vec<String> {
     status
         .needs_update
         .iter()
         .map(|s| strings::sync::needs_update(&stream_label(s)))
+        .chain(
+            status
+                .relay_keeps_files
+                .then(strings::sync::relay_keeps_files),
+        )
         .collect()
 }
 
@@ -139,6 +144,7 @@ async fn status(ctx: &super::Ctx<'_>) -> CmdResult {
             "pending": b.pending,
             "known_incomplete": b.known_incomplete,
             "needs_update": needs_update,
+            "relay_keeps_files": status.relay_keeps_files,
         }));
     } else {
         println!(
@@ -295,6 +301,7 @@ mod tests {
             replay_remaining: None,
             needs_update: Vec::new(),
             other_gaps: false,
+            relay_keeps_files: false,
         }
     }
 
@@ -348,6 +355,18 @@ mod tests {
                  sync: update Sunrise to receive changes to your account's records, which a newer version wrote\n\
                  sync: update Sunrise to receive changes to {unnamed}, which a newer version wrote"
             )
+        );
+    }
+
+    /// A relay too old to erase a file is said where sync problems are.
+    #[test]
+    fn a_relay_that_keeps_deleted_files_is_named() {
+        let mut last = status(SyncState::Live, 0);
+        assert!(update_lines(&last).is_empty());
+        last.relay_keeps_files = true;
+        assert_eq!(
+            update_lines(&last),
+            ["sync: the relay is too old to erase deleted files, and keeps them until it is updated"]
         );
     }
 
