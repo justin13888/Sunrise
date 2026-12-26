@@ -180,6 +180,23 @@ async fn what_names_a_redone_entity_still_finds_it() {
     }
 }
 
+/// Undoing a context's create takes its tag off the tasks that have it, and the
+/// redo puts it back.
+#[tokio::test]
+async fn a_redone_context_is_on_its_tasks_again() {
+    let v = Vault::new().await;
+    let tag = v.act(create(EntityKind::Context, NEW), "create").await;
+    let mut tagged = create(EntityKind::Task, "tagged");
+    if let Command::CreateTask(draft) = &mut tagged {
+        draft.contexts = vec![tag];
+    }
+    let task = v.elsewhere(tagged).await;
+    assert_eq!(v.undo("create").await, TAKEN);
+    assert!(v.read(task).await.contexts.is_empty());
+    assert_eq!(v.redo("create").await, TAKEN);
+    assert!(v.read(task).await.contexts.contains(&tag));
+}
+
 /// An edit another device made while the create was undone is there when the
 /// redo brings the entity back.
 #[tokio::test]

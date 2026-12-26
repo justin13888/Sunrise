@@ -44,7 +44,7 @@ use sunrise_core::{
     QueryResult, Submitted,
 };
 use sunrise_domain::{Context, Routine, Stream, Task, TaskPatch};
-use sunrise_id::EntityRef;
+use sunrise_id::{EntityKind, EntityRef};
 
 mod occurrence;
 pub mod persist;
@@ -453,8 +453,9 @@ impl UndoHistory {
     }
 
     /// Submit `cmd`, with the marks of what it writes before and after it.
-    /// Whatever else of the steps' it changed stays theirs: deleting a routine
-    /// takes back the occurrence an earlier step gave back.
+    /// The occurrences a routine's command rewrites stay the steps' that held
+    /// them: deleting a routine takes back the one an earlier step gave back.
+    /// Whatever else a command changes is its own, whichever command it is.
     async fn submit_marked(
         &self,
         core: &Core,
@@ -462,13 +463,15 @@ impl UndoHistory {
         written: &[(EntityRef, Facet)],
     ) -> Result<Submitted, CoreError> {
         let mut watched = self.lock().watched();
-        watched.retain(|facet| !written.contains(facet));
+        watched.retain(|facet| facet.0.kind() == EntityKind::Task && !written.contains(facet));
         let all: Vec<_> = written.iter().copied().chain(watched).collect();
         let mut done = core.submit_marked(cmd, &all).await?;
         let before = done.before.split_off(written.len());
         let after = done.after.split_off(written.len());
         let moved: Vec<_> = renewed(sunrise_core::moved_marks(before, after)).collect();
-        self.lock().renew(&moved);
+        if done.result.entity.kind() == EntityKind::Routine {
+            self.lock().renew(&moved);
+        }
         Ok(done)
     }
 
@@ -639,7 +642,6 @@ async fn keys_of(core: &Core, ids: &[EntityRef]) -> Result<Command, CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sunrise_id::EntityKind;
 
     fn entry(label: &str) -> UndoEntry {
         UndoEntry {
