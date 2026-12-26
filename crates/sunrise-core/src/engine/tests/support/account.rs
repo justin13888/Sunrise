@@ -82,11 +82,14 @@ pub(in crate::engine::tests) fn joiner(sponsor: &mut Node, seed: u8) -> Node {
         e: Engine::from_clock(clock, seeded_rng(), keychain),
         db: db_root(ROOT),
     };
-    for (stream, epoch) in sponsor.held() {
-        for key in sponsor.e.keychain.stream_keys_at(&stream, epoch) {
-            absorb(&mut n, &stream, epoch, &key);
+    let bounds = crate::engine::read_bounds_for_pairing(sponsor.db.conn()).unwrap();
+    for (stream, epochs) in sponsor.e.pairing_stream_keys(&mut sponsor.db).unwrap() {
+        for (epoch, key) in epochs {
+            absorb(&mut n, &stream, epoch, &StreamKey::from_bytes(key));
         }
     }
+    n.db.with_tx(|tx| crate::engine::adopt_sponsor_read_bounds(tx, &bounds, T0))
+        .unwrap();
     n.e.publish_device_cert(&mut n.db).unwrap();
     trust(&n.e, &mut n.db, &sponsor.e);
     n
@@ -138,13 +141,18 @@ pub(in crate::engine::tests) fn two(
 /// Deliver everything every device wrote to every other, until a round
 /// writes nothing new.
 pub(in crate::engine::tests) fn settle(nodes: &mut [Node]) {
+    settle_with(nodes, true);
+}
+
+/// [`settle`], refusing nothing where `strict` ([`deliver`]).
+pub(in crate::engine::tests) fn settle_with(nodes: &mut [Node], strict: bool) {
     for _ in 0..8 {
         let before: i64 = nodes.iter().map(|n| op_count(&n.db)).sum();
         for i in 0..nodes.len() {
             for j in 0..nodes.len() {
                 if i != j {
                     let (to, from) = two(nodes, i, j);
-                    deliver(&from.e, &from.db, &to.e, &mut to.db, true);
+                    deliver(&from.e, &from.db, &to.e, &mut to.db, strict);
                 }
             }
         }

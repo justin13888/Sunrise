@@ -347,7 +347,12 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 ///
 /// `36` adds `unplanned` to `ViewKind` (#1416), unknown to v35, which keeps
 /// such a view verbatim and evaluates it to no tasks: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 36;
+///
+/// `37` adds `held_by` to `KeyEnvelope` (#1550), absent when empty: the devices
+/// known to hold the key, which a recipient records so that it does not write
+/// under a key a revoked device planted. A v36 build ignores the field and
+/// stores the key as it always did: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 37;
 
 mod fingerprint;
 #[cfg(test)]

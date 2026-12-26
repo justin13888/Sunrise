@@ -18,7 +18,7 @@ use crate::config::SystemRng;
 use crypto::wrap_secret;
 use device::mint_device_keys;
 use parking_lot::Mutex as PLMutex;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use sunrise_crypto::aead::AEAD_NONCE_LEN;
 use sunrise_crypto::op_envelope::open_envelope;
 use sunrise_crypto::{decode_envelope, stream_key_id, AeadAlgId, DeviceCert, DeviceCertInner};

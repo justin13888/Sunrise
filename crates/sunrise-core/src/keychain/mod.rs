@@ -148,6 +148,7 @@ mod fixture;
 mod held_shares;
 mod legacy;
 mod pairing;
+mod provenance;
 mod rows;
 mod stream_keys;
 mod succession;
@@ -180,6 +181,7 @@ use device::{
 };
 pub use device::{check_nickname, fit_nickname, DEFAULT_DEVICE_NICKNAME};
 use legacy::{legacy_cert_labels, legacy_derived_stream_key, legacy_stream_set, LEGACY_EPOCH};
+pub(crate) use provenance::PairingStreamKeys;
 use rows::{
     insert_device_row, insert_identity_row, insert_local_identity_row, insert_stream_key_row,
     load_account_identity_row, load_identity_row, AccountIdentityRow, IdentityRow,
@@ -188,7 +190,10 @@ use rows::{
 /// The first epoch of any stream. Named because the vault-meta stream's
 /// genesis is the one epoch in this hierarchy that is derived rather than
 /// drawn — see [`Keychain::meta_genesis_key`].
-const GENESIS_EPOCH: u32 = 1;
+///
+/// No stream has an epoch below it. An envelope that names one is refused, and
+/// a key an older build stored at one is read with and nothing else.
+pub(crate) const GENESIS_EPOCH: u32 = 1;
 
 /// BLAKE3 `derive_key` context for the vault-meta stream's genesis key.
 ///
@@ -198,12 +203,14 @@ const META_GENESIS_CONTEXT: &str = "sunrise.meta_genesis_key.v1";
 
 /// The SQL predicate, over a `stream_keys` row aliased `k`, that the row is a
 /// key this device may **write** under: no device in `device_read_bounds`
-/// delivered it (issue #280, ADR-0041 §Decision 4).
+/// delivered it, or was named as holding it by the device that did (issues
+/// #280 and #1550, ADR-0041 §Decision 4), and its epoch is one a stream has
+/// ([`GENESIS_EPOCH`]).
 ///
 /// `device_read_bounds` is the engine's table and not this module's; the
 /// keychain reads it here, in one place, because the live epoch is the
 /// keychain's answer and the bound is part of the question.
-const WRITABLE_KEY: &str = "NOT EXISTS (
+const WRITABLE_KEY: &str = "k.epoch >= 1 AND NOT EXISTS (
     SELECT 1 FROM stream_key_senders s
     JOIN device_read_bounds b ON b.device_id = s.sender_device_id
     WHERE s.stream_id = k.stream_id AND s.epoch = k.epoch AND s.key_id = k.key_id)";

@@ -117,6 +117,24 @@ pub struct KeyEnvelopePayload {
     /// `enc(32) || ciphertext(32) || tag(16)`, RFC 9180 Base.
     #[serde(with = "serde_bytes")]
     pub hpke_ciphertext: Vec<u8>,
+    /// The devices the sender knows to hold this key, beside itself and the
+    /// recipient: the ones that delivered it, or were named by one that did.
+    ///
+    /// A key a revoked device planted would otherwise arrive as the sender's
+    /// own, and the recipient would write under it (#1550, ADR-0041
+    /// §Decision 4). The recipient records each as if it had sent the key. A
+    /// claim, not a proof: it can only make a recipient decline to write under
+    /// the key. A build before `DOC_SCHEMA_V` 37 writes none and ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_by: Vec<KeyHolder>,
+}
+
+/// A device known to hold a Stream key, named by a [`KeyEnvelopePayload`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyHolder {
+    /// The device.
+    #[serde(with = "serde_bytes")]
+    pub device_id: [u8; 16],
 }
 
 /// Why a device was revoked.
@@ -671,6 +689,10 @@ sunrise_id::describe_value_types! {
             recipient: Recipient;
             key_id: [u8; 8];
             hpke_ciphertext: Vec<u8>;
+            held_by: Vec<KeyHolder>;
+        }
+        KeyHolder {
+            device_id: [u8; 16];
         }
         DeviceRevokePayload {
             revoked_device_id: [u8; 16];
@@ -888,8 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn payload_records_write_their_described_names() {
-        use crate::inner_op::PatchPayload;
+    fn key_envelope_records_write_their_described_names() {
         assert_wire_names(
             "KeyEnvelopePayload",
             &KeyEnvelopePayload {
@@ -898,9 +919,24 @@ mod tests {
                 recipient: Recipient::Identity([3u8; 16]),
                 key_id: [4u8; 8],
                 hpke_ciphertext: vec![5u8; 80],
+                held_by: vec![KeyHolder {
+                    device_id: [6u8; 16],
+                }],
             },
             &[],
         );
+        assert_wire_names(
+            "KeyHolder",
+            &KeyHolder {
+                device_id: [6u8; 16],
+            },
+            &[],
+        );
+    }
+
+    #[test]
+    fn payload_records_write_their_described_names() {
+        use crate::inner_op::PatchPayload;
         assert_wire_names(
             "DeviceRevokePayload",
             &DeviceRevokePayload {
@@ -1074,6 +1110,7 @@ mod tests {
     fn every_described_payload_record_is_checked_on_the_wire() {
         let checked = [
             "KeyEnvelopePayload",
+            "KeyHolder",
             "DeviceRevokePayload",
             "DeviceRevokeByIdentityPayload",
             "DeviceRevokeWithdrawPayload",
@@ -1253,6 +1290,7 @@ mod tests {
             recipient: Recipient::Identity([3u8; 16]),
             key_id: [4u8; 8],
             hpke_ciphertext: vec![5u8; 80],
+            held_by: Vec::new(),
         };
         let mut buf = Vec::new();
         ciborium::ser::into_writer(&p, &mut buf).unwrap();
@@ -1401,8 +1439,12 @@ mod tests {
                 recipient in recipient(),
                 key_id in any::<[u8; 8]>(),
                 hpke_ciphertext in blob(),
+                holders in proptest::collection::vec(any::<[u8; 16]>(), 0..4),
             ) {
-                let p = KeyEnvelopePayload { stream_id, epoch, recipient, key_id, hpke_ciphertext };
+                let held_by = holders.into_iter().map(|device_id| KeyHolder { device_id }).collect();
+                let p = KeyEnvelopePayload {
+                    stream_id, epoch, recipient, key_id, hpke_ciphertext, held_by,
+                };
                 prop_assert_eq!(round_trip(&p), p);
             }
 

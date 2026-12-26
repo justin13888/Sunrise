@@ -207,19 +207,42 @@ itself a vault-meta op, so the device must open that op before it can open the
 key inside. The revocation rotated the vault-meta stream, so an envelope sealed
 under its current epoch carries the very key that opens it. A device admitted by
 pairing has no other route to that key, and it stayed locked out for good. So
-each envelope that carries a vault-meta key is sealed under the lowest
-vault-meta epoch the withdrawing device holds. That is the genesis, the one
-epoch every admitted device was handed. The withdrawal op and the other
+each envelope that carries a vault-meta key is sealed under the vault-meta
+genesis epoch, the one every admitted device was handed. It is epoch 1 and
+never a lower one: no Stream has one, and an envelope that names one is refused.
+Where the epoch holds several keys, it is the one this device stored first,
+since a vault is created holding the account's and any other came later from a
+device that chose it. The withdrawal op and the other
 envelopes stay under the current epoch, and wait in `deferred_ops` until the
 vault-meta keys arrive. All the keys held at an epoch are sent, because two
 devices can mint one epoch at once.
 
-This exposes one thing it did not before. Every device that was ever a member
-holds the genesis epoch, a revoked one included. Such a device can now read, of
-each of these envelopes, that a named device was sent vault-meta epoch `N` with
-key id `K`. The key itself is HPKE-sealed to the reinstated device's `D_D_pub`,
-so nobody else opens it, and no other op moves to an older epoch. The relay
-holds no Stream key, so it opens neither the op nor the key in it.
+**Each envelope names the other devices known to hold its key**, in `held_by`.
+Some of those keys came from a device that has since been cut off, and sending
+one makes the withdrawing device its sender. The recipient records every device
+named as if it had delivered the key itself, so it reads with such a key and
+never writes under one
+([ADR-0041](./0041-peer-side-revocation-is-a-fold.md) §Decision 4). The
+withdrawing device mints nothing to achieve this, so several devices sending at
+once start no round of rotations.
+
+This exposes one thing it did not before. Whoever holds the genesis key can now
+read, of each of these envelopes, that a named device was sent vault-meta epoch
+`N` with key id `K`, and which devices held that key. That is more than the
+members of the day:
+
+- every device that was ever a member, a revoked one included;
+- whoever holds a recovery code of the account, a retired one included. The code
+  opens `ID_D_priv`, from which the genesis key is derived, or a blob that
+  carries the key itself
+  ([ADR-0070](./0070-a-recovery-code-survives-a-rotation-that-carries-it.md));
+- whoever holds an old backup of a vault and can open it.
+
+None of them needs to be a device the relay still serves. They need the
+ciphertext, which the relay's operator, or anyone who copies its store, has. The
+key itself is HPKE-sealed to the reinstated device's `D_D_pub`, so nobody else
+opens it, and no other op moves to an older epoch. The relay holds no Stream
+key, so alone it opens neither the op nor the key in it.
 
 **Where two devices both revoked the device, the release is what sends the
 keys.** If both withdraw at once, each command still sees the other's claim, so

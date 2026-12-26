@@ -260,6 +260,10 @@ mod revocation_read_bound;
 /// release, and the command that emits one.
 mod revocation_withdraw;
 
+/// Keys a cut-off device plants, and every path that could carry one on to a
+/// device that would write under it.
+mod planted_keys;
+
 /// Share grants as ops: emitted to a Person, folded, re-sealed (#1318).
 mod share_grant;
 

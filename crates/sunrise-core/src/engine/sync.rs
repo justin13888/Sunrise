@@ -27,7 +27,7 @@ use crate::control_op::Recipient;
 use crate::events::DomainEvent;
 use crate::feature::READ_BOUND_FEATURE;
 use crate::inner_op::{decode_inner_op, encode_inner_op, InnerOp, InnerOpError, OpEffect};
-use crate::keychain::{EnvelopeRecipient, KeySource};
+use crate::keychain::{EnvelopeRecipient, KeySource, Keychain, GENESIS_EPOCH};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
 use sunrise_cbor::hlc::Hlc;
@@ -797,14 +797,17 @@ impl Engine {
                 // from the live one: an honest mint lands above every held key,
                 // including one a read-bounded device delivered, and measuring
                 // from the lower live epoch would refuse that honest epoch.
+                //
+                // Nor has any stream an epoch below the genesis. A key at one
+                // would sort under every epoch the account has (#1550).
                 let live = self.keychain.max_epoch_tx(tx, &p.stream_id)?.unwrap_or(0);
-                if p.epoch > live.saturating_add(MAX_EPOCH_LEAP) {
+                if p.epoch < GENESIS_EPOCH || p.epoch > live.saturating_add(MAX_EPOCH_LEAP) {
                     tracing::warn!(
                         ev = "core.key.epoch_refused",
                         stream_h = hex_short(&p.stream_id),
                         epoch = p.epoch,
                         live_epoch = live,
-                        "a key envelope names an epoch too far above this vault's own"
+                        "a key envelope names an epoch no stream has, or one too far above this vault's own"
                     );
                     return Ok(None);
                 }
@@ -942,6 +945,10 @@ impl Engine {
                     self.rng.as_ref(),
                     now_ms,
                 )?;
+                // Whoever else the sender says holds the key counts as having
+                // delivered it, so a key a cut-off device planted there is not
+                // written under here because an honest device passed it on.
+                Keychain::record_key_holders(tx, &p.stream_id, p.epoch, p.key_id, &p.held_by)?;
                 // Recorded *here*, and not where the recipient was matched.
                 // Everything between the two is a way for this envelope to be
                 // refused — an unopenable ciphertext, a `key_id` that does not

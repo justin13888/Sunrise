@@ -401,23 +401,51 @@ the rotation is what bounds the keys it was *given*.
 
 - *A replica that has not bounded the device.* It adopts the key as before.
   That is the propagation half of the read bound, and the two local guards are
-  what protect it from an unmodified build.
+  what protect it from an unmodified build. An epoch such a replica mints is
+  sealed to the device too, and stays live once everyone has heard, until the
+  next rotation ([#1558](https://github.com/justin13888/Sunrise/issues/1558)).
 - *The vault-meta window.* Take a replica that has bounded a device but has not
   yet applied the rotation's meta key. On that replica, meta ops are written
   under an epoch a revoked device holds: one the bounded device planted, or,
   when the bounded device was the sole sender of the meta rotation that cut an
   earlier device, the older writable epoch that earlier device was sealed. The rotation's envelopes follow the revocation in
   the same stream, so the window closes as the rotation is applied.
-- *A key re-sealed by a current device.* `backfill_key_envelopes` hands a
-  newly certified device every held epoch under the backfilling device's own
-  signature. The new device records that sender and nothing about the key's
-  origin, so if the bounded device's planted epoch is the highest on that
-  stream, the new device writes under it until the next rotation. Carrying
-  provenance across a re-seal needs a field in the `key_envelope` payload. That
-  is a wire change, and it is left open rather than taken here.
+- *A key re-sealed by a current device on an older build.*
+  `backfill_key_envelopes` seals every key held under the sending device's own
+  signature. Since `DOC_SCHEMA_V = 37` the envelope's `held_by` names the
+  devices known to hold the key, and the recipient records each beside the
+  sender, so the key is not writable there either
+  ([#1550](https://github.com/justin13888/Sunrise/issues/1550)). It names every
+  recorded holder and not only the bounded ones, so a device that passed a key
+  on before it heard of the revocation does no harm once the recipient hears.
+  A build before 37 writes no `held_by` and ignores one it is sent. Where such a
+  build sent the key, the recipient writes under it, at the live epoch or above
+  it, until the next rotation.
+- *A false `held_by`.* It is the sender's claim. It can make a recipient decline
+  a good key and mint one, which costs an epoch, and it can never make a key
+  writable.
 - *Keys absorbed before `STORAGE_V` 29.* No sender was recorded for them, and
   none can be reconstructed. Each stops being live at its stream's next
   rotation.
+
+**The other ways a key is passed on.**
+
+- *A pairing grant* has no field for a holder. The sponsor first mints an epoch
+  for any Stream whose highest one it would not write under. The grant then
+  carries one key per epoch, up to the live one: a writable key where there is
+  one. Below the live epoch a bounded device's key is carried to read with. On
+  the vault-meta stream, whose live epoch can fall back to a lower one, it is
+  left out. The keys left out reach the joiner in the sponsor's envelopes, with
+  their holders.
+- *The key bundle* leaves out every key a read-bounded device delivered, by
+  either route. A publisher that has not heard of the revocation includes it,
+  and so does a sponsor. That is the propagation half again, and it closes the
+  same way: the envelopes the new device is sent for its certificate name the
+  key's holders.
+- *The recovery blob* carries only vault-meta genesis keys, in the order they
+  were stored. A restored vault writes under the first.
+- *A rotation* seals only the key it just minted. *A snapshot* carries no key,
+  and is sealed under the live one.
 
 ### 5. A paired device adopts its sponsor's read bound
 
