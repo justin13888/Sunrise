@@ -144,7 +144,8 @@ blocks), so its anchor is `zoned` or `floating`:
   date takes the anchor's time of day. A value that names no occurrence of
   the rule (or, beside a floating anchor, a UTC or zoned value, which names a
   different occurrence for every reader) is reported and dropped. So is one
-  more than 271 years after the start, as far as a daily rule is expanded.
+  past the 100,000th day, week, month or year of the rule, as far as any rule
+  is expanded (273 years for a daily one).
 - **`RECURRENCE-ID` overrides**, the `VEVENT`s sharing the event's `UID`, are
   exceptions at the occurrence their `RECURRENCE-ID` names, holding what they
   change from the series: the start and end where they moved, and the title,
@@ -257,10 +258,19 @@ and the macOS app groups them by code:
 `VTODO`, `VJOURNAL`, `VFREEBUSY`, `VALARM`, `RDATE`, `ATTACH`, `ATTENDEE`,
 `ORGANIZER`, `CATEGORIES`, `GEO`, `URL`, and **any `X-` property**.
 
-**A notice says a thing once per event, and in few words** (`ical/bounds.rs`).
-Twenty `ATTENDEE`s, or a year of `EXDATE`s in one unknown zone, are one notice,
-and every zone that was not understood is named in each event that uses it. An
-event lists up to 50 different notices and then says how many more there were.
+**Which notices are kept, and what a count means** (`ical/bounds.rs`):
+
+- An event is everything the file says under one `UID`: a series and its
+  overrides are one event. A `VEVENT` with no `UID` is an event of its own.
+- An event says each thing once, however many of its values it is true of.
+  Twenty `ATTENDEE`s are one notice, and so is one unknown zone on a year of
+  `EXDATE`s and in sixty overrides.
+- An event lists its first 50 different notices of each kind, a kind being the
+  notice's `code`. When there are more, one last notice of that code says how
+  many different ones are not listed. So a loss is always listed or counted as
+  a loss, and no number of small problems hides it.
+- A notice about no event is always kept: each `VTODO` of the file is one.
+
 Text a notice repeats from the file (a zone name, a value, a `UID`) is cut at
 120 bytes. Without these limits a file of a few hundred KB could fill gigabytes
 with notices.
@@ -295,6 +305,7 @@ Two deliberate carve-outs:
   - A definition whose offsets the named zone did keep raises no notice, though it may read a time an hour apart. Outlook and Google write today's rules as if they had always held, so an old meeting, or one in a country that has since dropped its clock change, would raise one in a file with nothing wrong in it.
   - Floating times (no TZID) are stored as `tz: floating` and treated as user-local on each device.
 
+- **Rules that take long to follow:** an `EXDATE` or a `RECURRENCE-ID` is looked up by arithmetic, in the one day, week, month or year of the rule it falls in, however far that is from the start. Only a `COUNT` on a monthly or yearly rule, or on one with a `BYMONTH`, a `BYMONTHDAY` or a daily `BYDAY`, has to be counted from the start. A whole file has 500 million steps for this (`ical_map::MAX_RULE_STEPS`), about a second. Past them each `EXDATE` and override that was not looked up is reported and dropped, and its event still imports. Ten thousand series of ten years take under a tenth of that.
 - **Size:** a document over 32 MiB is refused, before it is parsed, by `ical::parse` (`ical::MAX_DOCUMENT_BYTES`). The CLI, reading a file or stdin, and the apps stop reading one byte past that.
 
 ## Subscribed `.ics` URLs — not implemented

@@ -4,7 +4,7 @@
 
 use super::lex::param;
 use super::zones::{Reading, Zones};
-use super::{quoted, ICalTime, NoticeCode, Notices};
+use super::{quoted, EventNotices, ICalTime, NoticeCode};
 use jiff::{
     civil,
     tz::{Offset, TimeZone},
@@ -183,16 +183,15 @@ pub(super) fn write_time(t: &ICalTime) -> (String, String) {
     }
 }
 
-/// One time value of property `name` in the event `uid`, or `None` with the
-/// reason reported. A `TZID` there is something to say about is reported too:
+/// One time value of property `name` in an event, or `None` with the reason
+/// reported. A `TZID` there is something to say about is reported too:
 /// of the zone, not of the property, so that an event says it once.
 pub(super) fn read_time(
     name: &str,
     params: &TimeParams<'_>,
     value: &str,
-    uid: &str,
     zones: &mut Zones,
-    notices: &mut Notices,
+    notices: &mut EventNotices,
 ) -> Option<ICalTime> {
     match parse_time(params, value, zones) {
         Ok((t, trouble)) => {
@@ -221,14 +220,13 @@ pub(super) fn read_time(
                         ),
                     ),
                 };
-                notices.push(code, uid, &detail);
+                notices.push(code, &detail);
             }
             Some(t)
         }
         Err(why) => {
             notices.push(
                 NoticeCode::BadValue,
-                uid,
                 &format!("{name}:{} did not parse ({why})", quoted(value)),
             );
             None

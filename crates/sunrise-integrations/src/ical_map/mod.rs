@@ -56,8 +56,9 @@ mod recurrence;
 
 pub use export::{block_to_event, block_to_events};
 
-use crate::ical::{quoted, ICalEvent, ICalNotice, ICalTime, NoticeCode, Notices};
+use crate::ical::{quoted, EventNotices, ICalEvent, ICalNotice, ICalTime, NoticeCode, Notices};
 use jiff::{civil, tz::TimeZone, Span};
+pub(crate) use recurrence::MAX_RULE_STEPS;
 use recurrence::{drop_recurrence, exceptions_of, recurrence_of};
 use std::collections::BTreeMap;
 use sunrise_core::ImportedFields;
@@ -149,23 +150,38 @@ pub fn event_to_block(
     overrides: &[&ICalEvent],
     stream_id: Option<EntityRef>,
 ) -> Result<MappedEvent, ICalNotice> {
-    let skip = |detail: String| ICalNotice::new(NoticeCode::Skipped, &ev.uid, &detail);
-
-    let Some(start) = ev.dtstart.as_ref() else {
-        return Err(skip(
-            "no DTSTART: an event with no start is not a Block".into(),
-        ));
-    };
+    let mut own = EventNotices::default();
+    let mut steps = MAX_RULE_STEPS;
+    let mut mapped = map_event(ev, overrides, stream_id, &mut steps, &mut own)
+        .map_err(|why| ICalNotice::new(NoticeCode::Skipped, &ev.uid, &why))?;
     let mut notices = Notices::default();
-    notices.open_event();
-    let end = resolve_end(start, ev, &mut notices).map_err(skip)?;
+    notices.of_event(&ev.uid, own);
+    mapped.notices = notices.into_vec();
+    Ok(mapped)
+}
+
+/// [`event_to_block`] for one event of a file with others: what the Block
+/// could not carry goes to `notices`, and following its rule takes from
+/// `steps`, which the whole file shares ([`MAX_RULE_STEPS`]). The error is why
+/// the event has no Block form.
+pub(crate) fn map_event(
+    ev: &ICalEvent,
+    overrides: &[&ICalEvent],
+    stream_id: Option<EntityRef>,
+    steps: &mut usize,
+    notices: &mut EventNotices,
+) -> Result<MappedEvent, String> {
+    let Some(start) = ev.dtstart.as_ref() else {
+        return Err("no DTSTART: an event with no start is not a Block".into());
+    };
+    let end = resolve_end(start, ev, notices)?;
 
     let starts_at = to_sunrise(start);
     let ends_at = to_sunrise(&end);
     if refused_order(&starts_at, &ends_at) {
-        return Err(skip(format!(
+        return Err(format!(
             "DTEND is not after DTSTART ({starts_at} .. {ends_at})"
-        )));
+        ));
     }
 
     // A Block with no bound Task needs a title of its own, and an untitled
@@ -189,27 +205,26 @@ pub fn event_to_block(
         tasks: Vec::new(),
     };
     let mut fields = ImportedFields {
-        location: location_of(ev, &mut notices),
+        location: location_of(ev, notices),
         notes: ev.description.as_deref().and_then(note_from),
         external_id: Some(ev.uid.clone()),
         ..ImportedFields::default()
     };
-    if let Some(series) = recurrence_of(ev, &draft, &mut notices) {
+    if let Some(series) = recurrence_of(ev, &draft, notices) {
         draft.starts_at = series.starts_at.clone();
         draft.ends_at = series.ends_at.clone();
-        let exceptions = exceptions_of(ev, overrides, &series, &draft, &fields, &mut notices);
+        let exceptions = exceptions_of(ev, overrides, &series, &draft, &fields, steps, notices);
         fields.rrule = Some(series.rrule);
         fields.exceptions = exceptions;
     } else {
-        drop_recurrence(ev, overrides, &mut notices);
+        drop_recurrence(ev, overrides, notices);
     }
-    notices.close_event(&ev.uid);
 
     Ok(MappedEvent {
         uid: ev.uid.clone(),
         draft,
         fields,
-        notices: notices.into_vec(),
+        notices: Vec::new(),
     })
 }
 
@@ -264,13 +279,12 @@ fn same_time(a: &SunriseTime, b: &SunriseTime) -> bool {
 }
 
 /// `text` cut to `max` characters, with a notice saying so when it was cut.
-fn bounded(ev: &ICalEvent, name: &str, text: &str, max: usize, notices: &mut Notices) -> String {
+fn bounded(name: &str, text: &str, max: usize, notices: &mut EventNotices) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
     notices.push(
         NoticeCode::UnmappedProperty,
-        &ev.uid,
         &format!("{name} was cut to the {max} characters a Block holds"),
     );
     text.chars().take(max).collect()
@@ -278,19 +292,13 @@ fn bounded(ev: &ICalEvent, name: &str, text: &str, max: usize, notices: &mut Not
 
 /// The `LOCATION` of `ev` as a Block holds one: trimmed, `None` when empty,
 /// and cut to [`MAX_BLOCK_LOCATION_LEN`] characters.
-fn location_of(ev: &ICalEvent, notices: &mut Notices) -> Option<String> {
+fn location_of(ev: &ICalEvent, notices: &mut EventNotices) -> Option<String> {
     let text = ev
         .location
         .as_deref()
         .map(str::trim)
         .filter(|l| !l.is_empty())?;
-    Some(bounded(
-        ev,
-        "LOCATION",
-        text,
-        MAX_BLOCK_LOCATION_LEN,
-        notices,
-    ))
+    Some(bounded("LOCATION", text, MAX_BLOCK_LOCATION_LEN, notices))
 }
 
 /// A `DESCRIPTION` as a note: one paragraph per blank-line-separated run,
@@ -331,7 +339,7 @@ fn description_of(body: &NoteBody) -> Option<String> {
 fn resolve_end(
     start: &ICalTime,
     ev: &ICalEvent,
-    notices: &mut Notices,
+    notices: &mut EventNotices,
 ) -> Result<ICalTime, String> {
     if let Some(end) = ev.dtend.as_ref() {
         if ev.duration.is_some() {
@@ -340,7 +348,6 @@ fn resolve_end(
             // choice is visible rather than assumed.
             notices.push(
                 NoticeCode::UnmappedProperty,
-                &ev.uid,
                 "DTEND and DURATION were both present; DURATION was ignored",
             );
         }

@@ -1,8 +1,15 @@
 //! What keeps an import's memory and work in proportion to its file: how much
-//! of the file's own text a notice repeats, and how many notices one event
-//! gives.
+//! of the file's own text a notice repeats, and which notices are kept.
+//!
+//! An event is everything the file says under one `UID`: a series and its
+//! overrides are one. It says each thing once, and lists the first
+//! [`MAX_LISTED`] different things of each kind ([`NoticeCode`]). The rest are
+//! counted: one more notice of that kind says how many different ones there
+//! were. A notice about no event is always kept.
 
 use super::{ICalNotice, NoticeCode};
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The most of a file's own text a notice repeats in one place, in bytes: a
 /// zone name, a value, a `UID`. Outlook's `UID`s, long for real ones, are 112.
@@ -11,9 +18,10 @@ const MAX_QUOTED: usize = 120;
 /// The most one notice says, in bytes, whatever another crate's error quotes.
 const MAX_DETAIL: usize = 1_000;
 
-/// How many different notices one event gives before the rest are counted
-/// instead. A real event has a handful of kinds of thing Sunrise cannot hold.
-const MAX_PER_EVENT: usize = 50;
+/// How many different notices of one kind an event lists before the rest are
+/// counted instead. A real event has a handful of things Sunrise cannot hold.
+/// Each kind has its own, so that no number of small problems hides a loss.
+const MAX_LISTED: usize = 50;
 
 /// `text` as a notice repeats it: cut short when it is long.
 pub(crate) fn quoted(text: &str) -> String {
@@ -45,61 +53,132 @@ impl ICalNotice {
     }
 }
 
-/// The notices of a file, or of one event being mapped.
-///
-/// Inside an event the same thing is said once, however many values it is true
-/// of, and only [`MAX_PER_EVENT`] things are: a short file can hold very many
-/// values that each have something wrong with them.
+/// What an event has said, and how many different things of each kind.
+#[derive(Default)]
+struct Said {
+    /// By hash: the text past the limit is not kept.
+    things: HashSet<(NoticeCode, u64)>,
+    different: Vec<(NoticeCode, usize)>,
+}
+
+/// What becomes of a thing an event says.
+#[derive(PartialEq, Eq)]
+enum Fate {
+    Repeated,
+    Listed,
+    Counted,
+}
+
+impl Said {
+    fn say(&mut self, code: NoticeCode, thing: u64) -> Fate {
+        if !self.things.insert((code, thing)) {
+            return Fate::Repeated;
+        }
+        let at = self.different.iter().position(|(c, _)| *c == code);
+        let at = at.unwrap_or_else(|| {
+            self.different.push((code, 0));
+            self.different.len() - 1
+        });
+        let different = &mut self.different[at].1;
+        *different += 1;
+        if *different <= MAX_LISTED {
+            Fate::Listed
+        } else {
+            Fate::Counted
+        }
+    }
+}
+
+/// The notices of one `VEVENT` being read, or of one event being mapped, until
+/// [`Notices::of_event`] says whose they are: a file may give the `UID` last.
+#[derive(Default)]
+pub(crate) struct EventNotices {
+    said: Said,
+    listed: Vec<(u64, ICalNotice)>,
+    counted: Vec<(NoticeCode, u64)>,
+}
+
+impl EventNotices {
+    /// Report `detail`.
+    pub(crate) fn push(&mut self, code: NoticeCode, detail: &str) {
+        let notice = ICalNotice::new(code, "", detail);
+        let mut hasher = DefaultHasher::new();
+        notice.detail.hash(&mut hasher);
+        let thing = hasher.finish();
+        match self.said.say(code, thing) {
+            Fate::Repeated => {}
+            Fate::Listed => self.listed.push((thing, notice)),
+            Fate::Counted => self.counted.push((code, thing)),
+        }
+    }
+}
+
+/// The notices of a file.
 #[derive(Default)]
 pub(crate) struct Notices {
     all: Vec<ICalNotice>,
-    /// Where the open event's notices start.
-    event: Option<usize>,
-    /// How many the open event has past the limit, and what the first was.
-    unlisted: Option<(NoticeCode, usize)>,
+    /// What each event that said anything has said, and its `UID` as a notice
+    /// repeats it.
+    events: Vec<(Option<String>, Said)>,
+    /// Where in `events` a `UID` is.
+    by_uid: HashMap<String, usize>,
 }
 
 impl Notices {
-    /// Start an event. Until it is closed, every notice is about it.
-    pub(crate) fn open_event(&mut self) {
-        self.event = Some(self.all.len());
-        self.unlisted = None;
+    /// Report `detail` about the file, or about something in it that has no
+    /// `UID`.
+    pub(crate) fn push(&mut self, code: NoticeCode, detail: &str) {
+        self.all.push(ICalNotice::new(code, "", detail));
     }
 
-    /// End the event `uid`, saying how many of its notices are not listed.
-    pub(crate) fn close_event(&mut self, uid: &str) {
-        self.event = None;
-        if let Some((code, more)) = self.unlisted.take() {
-            self.push(
-                code,
-                uid,
-                &format!("{more} more problems in this event are not listed"),
-            );
+    /// Report what was found in the event `uid`, beside what it has said
+    /// already. An event with no `UID` is no other event.
+    pub(crate) fn of_event(&mut self, uid: &str, own: EventNotices) {
+        if own.listed.is_empty() {
+            return;
+        }
+        let new = self.events.len();
+        let at = if uid.is_empty() {
+            new
+        } else {
+            *self.by_uid.entry(uid.to_owned()).or_insert(new)
+        };
+        if at == new {
+            let uid = (!uid.is_empty()).then(|| quoted(uid));
+            self.events.push((uid, Said::default()));
+        }
+        let (uid, said) = &mut self.events[at];
+        for (thing, mut notice) in own.listed {
+            if said.say(notice.code, thing) == Fate::Listed {
+                notice.uid.clone_from(uid);
+                self.all.push(notice);
+            }
+        }
+        // One this event only counted has a full list before it here too.
+        for (code, thing) in own.counted {
+            said.say(code, thing);
         }
     }
 
-    /// Report `detail`, about the event `uid` when it is not empty.
-    pub(crate) fn push(&mut self, code: NoticeCode, uid: &str, detail: &str) {
-        let notice = ICalNotice::new(code, uid, detail);
-        if let Some(from) = self.event {
-            let said = &self.all[from..];
-            if said
-                .iter()
-                .any(|n| n.code == code && n.detail == notice.detail)
-            {
-                return;
-            }
-            if said.len() >= MAX_PER_EVENT {
-                self.unlisted.get_or_insert((code, 0)).1 += 1;
-                return;
-            }
-        }
-        self.all.push(notice);
-    }
-
-    /// Everything reported, in the order it was.
+    /// Everything reported, in the order it was, and then how many each event
+    /// did not list.
     pub(crate) fn into_vec(self) -> Vec<ICalNotice> {
-        self.all
+        let mut all = self.all;
+        for (uid, said) in self.events {
+            for (code, different) in said.different {
+                if different > MAX_LISTED {
+                    all.push(ICalNotice {
+                        code,
+                        uid: uid.clone(),
+                        detail: format!(
+                            "{} more of this kind in this event, not listed",
+                            different - MAX_LISTED
+                        ),
+                    });
+                }
+            }
+        }
+        all
     }
 }
 
