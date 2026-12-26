@@ -137,8 +137,9 @@ final class DeviceListModel {
     struct Withdrawal: Equatable {
         let nickname: String
         let outcome: WithdrawalOutcomeKind
-        /// This device released the device's read bound, so it is sent keys
-        /// again.
+        /// The device's read bound is released on this replica, by this
+        /// withdrawal or before it, so it is sent keys. `false` beside
+        /// `reinstated` means the device is current and is sent nothing.
         let readBoundReleased: Bool
         /// Keys sealed to the device, the ones minted while it was revoked
         /// included.
