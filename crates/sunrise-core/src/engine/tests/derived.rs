@@ -366,6 +366,17 @@ fn a_concurrent_dependency_cycle_suppresses_the_newer_edge() {
     assert_eq!(of_t1.len(), 1);
     assert_eq!(of_t1[0].entity, t2);
 
+    // t2's blockers still change: only an added edge is checked (#1479).
+    let t3 = new_task(&p.ea, &mut p.dba, "t3");
+    for waits in [true, false] {
+        let edge = Command::SetBlocker {
+            id: t2,
+            blocker: t3,
+            waits,
+        };
+        p.ea.apply(&mut p.dba, edge).unwrap();
+    }
+
     // Dropping the kept edge ends the cycle, and the other edge applies.
     p.ea.apply(
         &mut p.dba,

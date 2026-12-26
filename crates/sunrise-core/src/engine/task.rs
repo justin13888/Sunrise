@@ -173,7 +173,7 @@ impl Engine {
         let touches_schedule = patch.planned_at.is_some() || patch.scheduling_constraints.is_some();
         let touches_times =
             patch.planned_at.is_some() || patch.target_at.is_some() || patch.hard_due_at.is_some();
-        let touches_blockers = patch.blocked_by.is_some();
+        let mut added_blockers = BTreeSet::new();
 
         if let Some(t) = patch.title {
             task.title = t.trim().to_string();
@@ -240,7 +240,8 @@ impl Engine {
             task.scheduling_constraints = list;
         }
         if let Some(bs) = patch.blocked_by {
-            task.blocked_by = bs.into_iter().collect();
+            let held = std::mem::replace(&mut task.blocked_by, bs.into_iter().collect());
+            added_blockers = task.blocked_by.difference(&held).copied().collect();
         }
         if let Some(a) = patch.assignee {
             task.assignee = a;
@@ -274,13 +275,14 @@ impl Engine {
         } else {
             Vec::new()
         };
-        if touches_blockers {
+        if !added_blockers.is_empty() {
             // Local cycle/self-block check over the dependency index, per
             // docs/02-domain/tasks.md §Validation. Deliberately local: a cycle
             // formed concurrently on two devices is broken at read time by
-            // the cycle rule (`resolved_dependencies`, #333), not here.
+            // the cycle rule (`resolved_dependencies`, #333), not here. So only
+            // an added edge is checked: one a merge brought is not refused now.
             let graph = read_dependency_graph(conn)?;
-            if graph.would_cycle(task.id, &task.blocked_by) {
+            if graph.would_cycle(task.id, &added_blockers) {
                 return Err(ValidationError::BlockedByCycle.into());
             }
         }
