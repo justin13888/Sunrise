@@ -41,20 +41,19 @@
 //!   keeps its history. A review that said "deferred three times" should not
 //!   change its mind because one of them was undone.
 //!
-//! # Redoing a create mints a fresh entity
+//! # Redoing a create restores the entity
 //!
-//! Undo of a create deletes the entity; redo replays the create, and the core
-//! mints a **new** id for it — there is no id-preserving create command, and
-//! inventing one would mean either a caller-supplied id on every create draft
-//! or a restore op the merge model does not have. So the step is re-bound
-//! instead: [`rebind_creates`] points the replayed step's inverse at the id
-//! the replay actually minted, so `create → undo → redo → undo` deletes the
-//! *second* entity rather than re-deleting the first and leaking the second.
+//! Undo of a create deletes the entity, and redo restores that same entity
+//! ([`redo_of_create`]) instead of submitting the create again, which would
+//! mint another id. The later steps on the redo stack, the tasks and blocks
+//! that name the entity, and every other device go on naming the one id, so
+//! what they say of it holds again.
 //!
-//! Nothing can be holding a reference to the first id by then. Recording any
-//! new write clears the redo stack, so the only path back to a redo is
-//! create → undo → redo with no write in between, and a reference to the
-//! created entity would itself have been a write.
+//! An attachment is the exception: a detached one cannot be restored, so its
+//! redo attaches the file again under a fresh id, and [`rebind_creates`]
+//! points the replayed step's inverse at the id the replay minted. No other
+//! step can name an attachment: attaching and detaching are all a step can
+//! do to one, and a detach is not undoable.
 //!
 //! [ADR-0014]: ../../../docs/11-adr/0014-entity-level-lww-merge.md
 
@@ -278,6 +277,28 @@ pub fn invert_create(cmd: &Command, created: EntityRef) -> Result<Command, NotUn
     }
 }
 
+/// What redoes `create`, whose undo is `delete`: the restore of the entity
+/// that `delete` deleted. `None` when `create` is not a create, or made
+/// something [`Command::Restore`] does not bring back (an attachment), and
+/// then the redo is `create` itself.
+#[must_use]
+pub fn redo_of_create(create: &Command, delete: &Command) -> Option<Command> {
+    if !is_create(create) {
+        return None;
+    }
+    match delete {
+        Command::DeleteTask(id)
+        | Command::DeleteStream { id, .. }
+        | Command::DeleteContext(id)
+        | Command::DeleteRoutine(id)
+        | Command::DeleteBlock { id, .. }
+        | Command::DeleteSavedView(id)
+        | Command::DeletePlace(id)
+        | Command::DeleteShift(id) => Some(Command::Restore(*id)),
+        _ => None,
+    }
+}
+
 /// Point the inverses of the creates in `applied` at the entities the core
 /// just minted for them.
 ///
@@ -285,10 +306,10 @@ pub fn invert_create(cmd: &Command, created: EntityRef) -> Result<Command, NotUn
 /// produces, which is the inverses in **reverse** order, so `applied[i]`'s
 /// inverse sits at `inverse[len - 1 - i]`.
 ///
-/// Needed because a replayed create is not the same entity as the original:
-/// redoing one mints a fresh id, and the delete that undoes it has to name the
-/// new one. Without this, `create → undo → redo → undo` would re-delete the
-/// already-tombstoned first entity and leave the second live for ever.
+/// Needed for the one create a redo submits again, an attachment's
+/// ([`redo_of_create`]): it mints a fresh id, and the detach that undoes it
+/// has to name the new one. Without this, attach, undo, redo, undo would
+/// detach the already detached first one and leave the second for ever.
 ///
 /// A no-op for a step with no creates in it, and for mismatched lengths —
 /// which cannot happen from [`invert`]'s output, and would be a worse failure

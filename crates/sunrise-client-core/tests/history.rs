@@ -14,7 +14,8 @@ use sunrise_core::{
 };
 use sunrise_crypto::keys::VaultRootKey;
 use sunrise_domain::{
-    PlaceDraft, PlacePatch, SunriseTime, Task, TaskDraft, TaskPatch, TaskState, TriageAction,
+    ContextDraft, ContextPatch, NoteBody, PlaceDraft, PlacePatch, StreamColor, StreamDraft,
+    StreamPatch, SunriseTime, Task, TaskDraft, TaskPatch, TaskState, TriageAction,
 };
 use sunrise_id::EntityRef;
 
@@ -109,10 +110,10 @@ async fn undo_reopens_a_completion_and_redo_finishes_it_again() {
     core.shutdown().await;
 }
 
-/// The second undo is the load-bearing half: a redone create is a different
-/// entity, and the undo that goes back on the stack must name it.
+/// Undo and redo of a create act on one entity throughout, so a second undo
+/// deletes it and nothing is left over.
 #[tokio::test]
-async fn a_redone_create_is_undone_by_the_id_the_redo_minted() {
+async fn a_redone_create_is_the_same_entity() {
     let dir = tempfile::tempdir().unwrap();
     let core = open(dir.path()).await;
     let history = UndoHistory::new();
@@ -122,30 +123,84 @@ async fn a_redone_create_is_undone_by_the_id_the_redo_minted() {
         .await
         .unwrap();
     assert_eq!(refused, None, "a create is reversible");
-    history.undo(&core).await.unwrap();
-    assert_eq!(
-        task_state(&core, made.entity).await,
-        None,
-        "undo deleted it"
-    );
-
-    history.redo(&core).await.unwrap();
+    for _ in 0..2 {
+        assert!(in_inbox(&core, made.entity).await);
+        history.undo(&core).await.unwrap();
+        assert_eq!(task_state(&core, made.entity).await, None);
+        history.redo(&core).await.unwrap();
+    }
     let QueryResult::StreamTasks(inbox) = core.query(Query::Inbox).await.unwrap() else {
         panic!("Inbox answers StreamTasks");
     };
-    let remade = inbox
-        .iter()
-        .find(|t| t.title == "Draft")
-        .expect("redo made it")
-        .id;
-    assert_ne!(remade, made.entity);
+    assert_eq!(inbox.len(), 1);
+    core.shutdown().await;
+}
 
-    history.undo(&core).await.unwrap();
-    assert_eq!(
-        task_state(&core, remade).await,
-        None,
-        "the second undo deleted the remake"
-    );
+/// All the vault holds of a stream or a context.
+async fn stream_or_context(core: &Core, id: EntityRef) -> String {
+    match core.query(Query::EntityById(id)).await.unwrap() {
+        QueryResult::Stream(s) => format!("{s:?}"),
+        QueryResult::Context(c) => format!("{c:?}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// An edit of a stream or a context is undone field for field in the vault,
+/// what no list row carries included, and leaves the field it did not write.
+#[tokio::test]
+async fn an_edit_of_a_stream_and_of_a_context_is_undone_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let history = UndoHistory::new();
+    let stream = core
+        .submit(Command::CreateStream(StreamDraft {
+            name: "Travel".into(),
+            description: Some(NoteBody(b"before".to_vec())),
+            icon: Some("suitcase".into()),
+            ..StreamDraft::default()
+        }))
+        .await
+        .unwrap()
+        .entity;
+    let context = core
+        .submit(Command::CreateContext(ContextDraft {
+            name: "home".into(),
+            description: Some("before".into()),
+        }))
+        .await
+        .unwrap()
+        .entity;
+    let edits = [
+        Command::UpdateStream {
+            id: stream,
+            patch: StreamPatch {
+                description: Some(None),
+                color: Some(StreamColor::Rose),
+                icon: Some(Some("tent".into())),
+                default_context: Some(Some(context)),
+                reminder_lead_s: Some(Some(900)),
+                ..StreamPatch::default()
+            },
+        },
+        Command::UpdateContext {
+            id: context,
+            patch: ContextPatch {
+                description: Some(Some("after".into())),
+                ..ContextPatch::default()
+            },
+        },
+    ];
+    for (id, edit) in [stream, context].into_iter().zip(edits) {
+        let before = stream_or_context(&core, id).await;
+        let (_, refused) = history.submit(&core, edit, "edit".into()).await.unwrap();
+        assert_eq!(refused, None);
+        let after = stream_or_context(&core, id).await;
+        assert_ne!(after, before);
+        history.undo(&core).await.unwrap();
+        assert_eq!(stream_or_context(&core, id).await, before);
+        history.redo(&core).await.unwrap();
+        assert_eq!(stream_or_context(&core, id).await, after);
+    }
     core.shutdown().await;
 }
 
@@ -230,10 +285,11 @@ async fn place_commands_are_undone_and_redone() {
     history.undo(&core).await.unwrap();
     assert_eq!(place(&core, id).await, None, "undo deleted it");
     history.redo(&core).await.unwrap();
-    let QueryResult::Places(live) = core.query(Query::Places).await.unwrap() else {
-        panic!("Places answers Places");
-    };
-    let id = live.first().expect("redo made it").id;
+    assert_eq!(
+        place(&core, id).await,
+        Some(("Office".into(), None)),
+        "redo brought it back"
+    );
 
     let (_, refused) = history
         .submit(

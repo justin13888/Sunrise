@@ -3,8 +3,8 @@
 //! [`crate::undo`] builds an inverse from rows it is handed; this module is
 //! the rest of what a client needs to offer undo: the two stacks and the rule
 //! that binds them, the rows read **from the vault** before a write lands, and
-//! the replay that re-binds a create to the entity it minted. It used to live
-//! in the `UniFFI` seam, where only the Apple clients could reach it.
+//! the replay that leaves what other devices have since taken over. It used to
+//! live in the `UniFFI` seam, where only the Apple clients could reach it.
 //!
 //! # Undo is a new write
 //!
@@ -17,8 +17,9 @@
 //! * **Undoing a create deletes what it made**, and that step is recorded
 //!   *after* the write rather than before it — the id to delete is the one the
 //!   core just minted, and it does not exist a moment earlier. Redoing it
-//!   creates a fresh entity with a fresh id, so the step is re-bound to that
-//!   id as it is replayed; see [`crate::undo::rebind_creates`].
+//!   restores that entity, with whatever another device has written to it
+//!   since, so the steps after it still name it. Only an attachment is made
+//!   again; see [`crate::undo::redo_of_create`].
 //! * **Undoing a delete restores the entity** (`Command::Restore`, ADR-0065
 //!   §3), a later write of `deleted = false`. A step that cannot be inverted
 //!   (a conflict resolution, a detached attachment) is refused with
@@ -51,7 +52,8 @@ mod reconcile;
 
 use self::occurrence::{also_restoring, occurrence_of, skips_nothing, task_of};
 use self::reconcile::{
-    entry_of, facets, hold_created, is_skip, pairs, replay, Part, Renewed, Replayed,
+    entry_of, facets, hold_created, is_skip, pairs, renewed, replay, Facets, Part, Renewed,
+    Replayed,
 };
 
 use crate::undo::{
@@ -152,6 +154,13 @@ impl UndoStacks {
                 }
             }
         }
+    }
+
+    /// What the steps hold.
+    fn watched(&self) -> Facets {
+        let steps = self.done.iter().chain(&self.undone);
+        let held = steps.flat_map(|step| &step.held);
+        held.map(|h| (h.id, h.facet)).collect()
     }
 
     /// The labels of the two tops.
@@ -406,7 +415,7 @@ impl UndoHistory {
         // values the write is about to overwrite, and a create's inverse names
         // the entity the write is about to mint.
         let (res, entry) = if is_create(&cmd) {
-            let res = core.submit(cmd.clone()).await?;
+            let res = self.submit_marked(core, cmd.clone(), &[]).await?.result;
             let mut recorded = record_create(label, cmd, res.entity);
             if let Ok(entry) = &mut recorded {
                 // Held as a redo's create is: facing the way it was written.
@@ -426,7 +435,7 @@ impl UndoHistory {
                     found = task_of(core, task).await;
                 }
             }
-            let done = core.submit_marked(cmd, &written).await?;
+            let done = self.submit_marked(core, cmd, &written).await?;
             if recorded.is_ok() && done.result.logged_nothing() {
                 return Ok((done.result, None));
             }
@@ -441,6 +450,26 @@ impl UndoHistory {
         };
         let not_undoable = entry.map(|entry| self.lock().push(entry)).err();
         Ok((res, not_undoable))
+    }
+
+    /// Submit `cmd`, with the marks of what it writes before and after it.
+    /// Whatever else of the steps' it changed stays theirs: deleting a routine
+    /// takes back the occurrence an earlier step gave back.
+    async fn submit_marked(
+        &self,
+        core: &Core,
+        cmd: Command,
+        written: &[(EntityRef, Facet)],
+    ) -> Result<Submitted, CoreError> {
+        let mut watched = self.lock().watched();
+        watched.retain(|facet| !written.contains(facet));
+        let all: Vec<_> = written.iter().copied().chain(watched).collect();
+        let mut done = core.submit_marked(cmd, &all).await?;
+        let before = done.before.split_off(written.len());
+        let after = done.after.split_off(written.len());
+        let moved: Vec<_> = renewed(sunrise_core::moved_marks(before, after)).collect();
+        self.lock().renew(&moved);
+        Ok(done)
     }
 
     /// Reverse the most recent recorded step, or `None` when there is nothing
@@ -463,7 +492,8 @@ impl UndoHistory {
             return Ok(None);
         };
         let label = entry.label.clone();
-        let replayed = replay(core, entry).await;
+        let watched = self.lock().watched();
+        let replayed = replay(core, entry, &watched).await;
         self.settle(
             label,
             replayed,
@@ -481,7 +511,8 @@ impl UndoHistory {
             return Ok(None);
         };
         let label = entry.label.clone();
-        let replayed = replay(core, entry).await;
+        let watched = self.lock().watched();
+        let replayed = replay(core, entry, &watched).await;
         self.settle(
             label,
             replayed,

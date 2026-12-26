@@ -12,8 +12,8 @@ use sunrise_domain::{
 };
 
 /// The name an entity has before a step, and the one the step gives it.
-const OLD: &str = "old";
-const NEW: &str = "new";
+pub(super) const OLD: &str = "old";
+pub(super) const NEW: &str = "new";
 
 /// What another device does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,7 @@ struct Case {
 }
 
 /// The create of an entity of `kind` called `name`.
-fn create(kind: EntityKind, name: &str) -> Command {
+pub(super) fn create(kind: EntityKind, name: &str) -> Command {
     let (mut create, _) = deletable()
         .into_iter()
         .find(|(_, delete)| kind == deleted_kind(*delete))
@@ -82,7 +82,7 @@ fn deleted_kind(delete: DeleteOf) -> EntityKind {
     }
 }
 
-fn delete(id: EntityRef) -> Command {
+pub(super) fn delete(id: EntityRef) -> Command {
     deletable()
         .into_iter()
         .map(|(_, delete)| delete)
@@ -91,7 +91,7 @@ fn delete(id: EntityRef) -> Command {
 }
 
 /// An edit of `id` that gives it the name `name`.
-fn rename(id: EntityRef) -> Command {
+pub(super) fn rename(id: EntityRef) -> Command {
     let name = Some(NEW.to_owned());
     match id.kind() {
         EntityKind::Task => Command::UpdateTask {
@@ -156,7 +156,7 @@ fn day() -> SunriseTime {
     SunriseTime::all_day(jiff::civil::date(2026, 1, 9))
 }
 
-fn scan(parent: EntityRef) -> Command {
+pub(super) fn scan(parent: EntityRef) -> Command {
     Command::AttachFile(AttachmentDraft {
         parent,
         filename: "scan.pdf".into(),
@@ -359,13 +359,13 @@ fn cases() -> Vec<Case> {
                 deletion,
             )
         });
-        // The redo makes another entity, whatever became of the first.
+        // Its redo restores the entity, as the undo of a delete does.
         cases.push(case(
             "create",
             on,
             move |_, _| create(on, NEW),
             deletion,
-            [TAKEN, TAKEN, named],
+            deletion,
         ));
     }
     cases
@@ -384,7 +384,7 @@ fn to_a_stream(id: EntityRef, _: EntityRef) -> Command {
 
 /// Everything another device's write must keep: whether the entity is
 /// deleted, and the ending of a task.
-async fn kept(v: &Vault, id: EntityRef) -> (bool, Option<Task>) {
+pub(super) async fn kept(v: &Vault, id: EntityRef) -> (bool, Option<Task>) {
     match v.core.query(Query::EntityById(id)).await.unwrap() {
         QueryResult::Task(t) => (t.deleted, Some(*t)),
         QueryResult::Stream(s) => (s.deleted, None),

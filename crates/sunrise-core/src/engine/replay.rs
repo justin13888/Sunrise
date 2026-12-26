@@ -9,7 +9,7 @@
 
 use super::{Engine, EngineError};
 use crate::commands::{BulkTaskItem, Command, CommandResult};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Statement};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use sunrise_id::EntityRef;
@@ -74,6 +74,9 @@ pub enum Replay {
         result: Box<CommandResult>,
         /// The expected facets after it, in the same order.
         marks: Vec<Marked>,
+        /// The watched facets it changed: each as it was before, and the mark
+        /// it carries now. A routine's deletion takes its occurrences back.
+        moved: Vec<(Marked, Mark)>,
     },
     /// Another write has replaced these facets since. Nothing was written.
     Superseded(Vec<(EntityRef, Facet)>),
@@ -151,16 +154,21 @@ impl Engine {
         db: &Db,
         facets: &[(EntityRef, Facet)],
     ) -> Result<Vec<Marked>, EngineError> {
+        let mut stamps = db.conn().prepare(
+            "SELECT hlc_ms, hlc_logical, seq, hex(device), hex(stream) FROM merge_registers
+             WHERE entity_id = ?1 AND field = ?2",
+        )?;
         facets
             .iter()
             .map(|&(id, facet)| {
-                let mark = mark_of(db.conn(), id, facet)?;
+                let mark = mark_of(&mut stamps, id, facet)?;
                 Ok(Marked { id, facet, mark })
             })
             .collect()
     }
 
-    /// Apply `cmd` if every facet of `expected` still carries its mark.
+    /// Apply `cmd` if every facet of `expected` still carries its mark, and
+    /// say which of `watched` it changed with it.
     ///
     /// # Errors
     /// A failure of class [`FailureClass::Failed`]. A refusal is an answer,
@@ -170,6 +178,7 @@ impl Engine {
         db: &mut Db,
         cmd: &Command,
         expected: &[Marked],
+        watched: &[(EntityRef, Facet)],
     ) -> Result<Replay, EngineError> {
         let facets: Vec<_> = expected.iter().map(|m| (m.id, m.facet)).collect();
         let superseded: Vec<_> = self
@@ -182,10 +191,12 @@ impl Engine {
         if !superseded.is_empty() {
             return Ok(Replay::Superseded(superseded));
         }
+        let before = self.marks(db, watched)?;
         match self.apply(db, cmd.clone()) {
             Ok(result) => Ok(Replay::Applied {
                 result: Box::new(result),
                 marks: self.marks(db, &facets)?,
+                moved: moved_marks(before, self.marks(db, watched)?),
             }),
             Err(e) => match e.class() {
                 FailureClass::Refused => Ok(Replay::Refused {
@@ -212,15 +223,21 @@ impl Engine {
     }
 }
 
-/// The stamp of each register of `facet`, as text.
-fn mark_of(conn: &Connection, id: EntityRef, facet: Facet) -> rusqlite::Result<Mark> {
+/// The facets of `before` that carry another mark in `after`, which lists the
+/// same ones in the same order: each as it was, and its new mark.
+pub fn moved_marks(before: Vec<Marked>, after: Vec<Marked>) -> Vec<(Marked, Mark)> {
+    let pairs = before.into_iter().zip(after);
+    pairs
+        .filter(|(was, now)| was.mark != now.mark)
+        .map(|(was, now)| (was, now.mark))
+        .collect()
+}
+
+/// The stamp of each register of `facet`, as text, read with `stamps`.
+fn mark_of(stamps: &mut Statement<'_>, id: EntityRef, facet: Facet) -> rusqlite::Result<Mark> {
     let mut mark = String::new();
     for register in facet.registers() {
-        let stamp = conn
-            .prepare(
-                "SELECT hlc_ms, hlc_logical, seq, hex(device), hex(stream) FROM merge_registers
-                 WHERE entity_id = ?1 AND field = ?2",
-            )?
+        let stamp = stamps
             .query_row(params![&id.bytes()[..], register], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,

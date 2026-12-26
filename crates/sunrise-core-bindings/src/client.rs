@@ -17,8 +17,9 @@
 //! * **Undoing a create deletes what it made**, and that step is recorded
 //!   *after* the write rather than before it — the id to delete is the one the
 //!   core just minted, and it does not exist a moment earlier. Redoing it
-//!   creates a fresh entity with a fresh id, so the step is re-bound to that
-//!   id as it is replayed; see [`sunrise_client_core::undo::rebind_creates`].
+//!   restores that entity, so the steps after it still name it; only an
+//!   attachment is made again, under a fresh id
+//!   ([`sunrise_client_core::undo::redo_of_create`]).
 //! * **Undoing a delete restores the entity** (`CoreCommand::Restore`,
 //!   ADR-0065 §3). [`UndoRefusal::Deleted`] is kept for the Swift code that
 //!   matches on it, and is no longer produced: a step that cannot be inverted
