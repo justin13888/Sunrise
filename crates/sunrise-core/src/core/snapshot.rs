@@ -39,8 +39,12 @@ pub(crate) enum PinRead {
 /// envelope and revocation, this vault has read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MetaRead {
-    /// The relay is still replaying it, or an op of it waits here unread.
+    /// The relay is still replaying it.
     Behind,
+    /// The relay has replayed it, and an op of it is not read: it waits here,
+    /// or was refused for something that may still come. No replay brings that
+    /// by itself, so one op that can never be read keeps this for good.
+    Unread,
     /// All the relay can replay of it, and the relay lacks some of what this
     /// vault never received. Only a pinned record can bring that.
     Gapped,
@@ -220,10 +224,10 @@ impl Core {
             identities: count("identity_transitions")?,
             waiting: count("deferred_ops")?,
             hour: self.now_ms() / 3_600_000,
-            meta: if meta_waiting == 0 {
+            meta: if meta_waiting == 0 || meta == MetaRead::Behind {
                 meta
             } else {
-                MetaRead::Behind
+                MetaRead::Unread
             },
         })
     }

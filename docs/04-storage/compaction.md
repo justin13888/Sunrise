@@ -386,7 +386,23 @@ key that opens it, its author's cert, the identity that cert is under, or the
 time it is stamped at. Such an op is neither logged nor deferred, and the relay
 sends it again with every replay. Until then an op that
 withdraws a revocation may still be to come, so the pin stays however often it
-is looked at. A gap on that stream that no record closes therefore keeps every
+is looked at.
+
+**A device can leave an op that never opens.** One sealed under a key nobody
+holds, written to the vault-meta stream before its author was revoked, keeps a
+refused pin in place for good: while the relay holds the op it is unread, and
+after that it is a gap no record closes. A device that also pinned a record with
+a frontier no other reaches stops that stream's snapshots. This is an accepted
+limit. The op cannot be left out of the count because its author is the refused
+record's writer: until it opens it may be that device's own cert, or its
+revocation of the device that revoked it
+([ADR-0041](../11-adr/0041-peer-side-revocation-is-a-fold.md) §1), and either can
+make the record readable. Replacing the record then would delete the relay's
+only copy of what it holds. What it costs is bounded: ops go on syncing, and
+only a device behind the relay's retention is kept waiting. It is logged at
+warn, as `sync.snapshot.blocked`.
+
+A gap on that stream that no record closes therefore keeps every
 such pin of the other streams in place. The session is `Degraded` for as long,
 and the record of any device that has the missing ops ends both.
 

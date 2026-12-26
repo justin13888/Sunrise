@@ -136,7 +136,7 @@ impl Doubt {
     /// longer brings nothing.
     fn settled(self, meta: MetaRead) -> bool {
         match meta {
-            MetaRead::Behind => false,
+            MetaRead::Behind | MetaRead::Unread => false,
             MetaRead::Gapped => self.read,
             MetaRead::Whole => true,
         }
@@ -212,13 +212,7 @@ async fn replace_pin<T: Transport + ?Sized>(
                                 doubt,
                             },
                         );
-                        tracing::info!(
-                            ev = "sync.snapshot.withheld",
-                            stream_h = hex_short(&stream),
-                            blob_h = hex_short(&pinned),
-                            reason,
-                            "the relay pins a snapshot record this device's cannot replace yet, so it stays"
-                        );
+                        note_withheld(&stream, &pinned, reason, doubt, readiness.meta);
                     };
                     match read {
                         PinRead::Applied | PinRead::Held => {
@@ -324,6 +318,35 @@ async fn weigh<T: Transport + ?Sized>(
     } else {
         Ok(Weighed::Moved)
     }
+}
+
+/// Say that a pin was kept. An unread op of the vault-meta stream can keep a
+/// refused one for good, and then only the user can end it, so that is a
+/// warning of its own.
+fn note_withheld(
+    stream: &[u8; 16],
+    pinned: &[u8; 16],
+    reason: &'static str,
+    doubt: Option<Doubt>,
+    meta: MetaRead,
+) {
+    if doubt.is_some() && meta == MetaRead::Unread {
+        tracing::warn!(
+            ev = "sync.snapshot.blocked",
+            stream_h = hex_short(stream),
+            blob_h = hex_short(pinned),
+            reason,
+            "a refused snapshot record stays pinned for as long as an op of the vault-meta stream is unread"
+        );
+        return;
+    }
+    tracing::info!(
+        ev = "sync.snapshot.withheld",
+        stream_h = hex_short(stream),
+        blob_h = hex_short(pinned),
+        reason,
+        "the relay pins a snapshot record this device's cannot replace yet, so it stays"
+    );
 }
 
 /// Say that a pin was refused, and is about to be replaced.
@@ -617,8 +640,10 @@ impl GapRecovery {
             || [&self.gapped, &self.deferred, &self.failed]
                 .iter()
                 .any(|open| open.contains(&META_STREAM));
-        if !replayed || self.meta_unread != [false; 2] {
+        if !replayed {
             MetaRead::Behind
+        } else if self.meta_unread != [false; 2] {
+            MetaRead::Unread
         } else if gapped {
             MetaRead::Gapped
         } else {

@@ -1,5 +1,7 @@
 //! A snapshot record is the blob its pin names (issue #604).
 
+mod repair;
+
 use super::*;
 use crate::core::{MetaRead, PinRead};
 use crate::engine::{SnapshotRefusal, META_STREAM};
@@ -1629,7 +1631,7 @@ async fn a_vault_meta_op_that_may_apply_later_leaves_the_stream_unread() {
         recovery.replay_ended(&shared, META_STREAM);
         assert_eq!(
             recovery.meta_read(&shared, true),
-            MetaRead::Behind,
+            MetaRead::Unread,
             "{what}: {e}"
         );
         recovery.replay_ended(&shared, META_STREAM);
@@ -1667,7 +1669,7 @@ async fn a_vault_meta_op_ahead_of_the_clock_leaves_the_stream_unread() {
     let shared = SyncShared::new(broadcast::channel(8).0, 0);
     let mut recovery = GapRecovery::default();
     recovery.op_refused(&core, &META_STREAM, &op, &e);
-    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Behind, "{e}");
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Unread, "{e}");
 }
 
 /// `core`'s ops of `stream` the relay does not have yet, oldest first.
