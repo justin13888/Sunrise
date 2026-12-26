@@ -696,7 +696,14 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     let starts = flag_value(args, "--starts");
     if starts.is_some() || floating != r.is_floating() {
         let civil = match starts {
-            Some(w) => Some(moved_start(ctx, &r.routine, &form.timezone, &w)?),
+            Some(w) => {
+                let zone = if floating {
+                    ctx.reader()
+                } else {
+                    sunrise_client_core::civil::reader_zone(&form.timezone)?
+                };
+                Some(moved_start(ctx, &r.routine, zone, &w)?)
+            }
             None => r.anchor_civil(),
         };
         patch.starts_at = civil.map(|civil| {
@@ -748,39 +755,27 @@ fn end(ctx: &Ctx<'_>, raw: &str) -> CmdResult<Option<SunriseTime>> {
     }
 }
 
-/// The wall clock `--starts` moves `routine` to, read in `timezone` when the
-/// routine is pinned, as `routines create` reads it. A day alone, or a span,
-/// keeps the time of day the routine has.
+/// The wall clock `--starts` moves `routine` to. A named time is the routine's
+/// own, in whatever zone it is pinned to, as `--ends` and `routines --json`
+/// have it. A day alone, or a span of days, keeps the time of day the routine
+/// has; a shorter span is counted from now, and read in `zone`.
 fn moved_start(
     ctx: &Ctx<'_>,
     routine: &Routine,
-    timezone: &str,
+    zone: jiff::tz::TimeZone,
     raw: &str,
 ) -> CmdResult<jiff::civil::DateTime> {
     let reader = ctx.reader();
     let was = routine.anchor_civil();
-    let zone = if routine.is_floating() {
-        reader.clone()
-    } else {
-        sunrise_client_core::civil::reader_zone(timezone)?
+    let days = raw.trim().ends_with(['d', 'w', 'D', 'W']);
+    let day = match sunrise_domain::capture::parse_when_time(raw, ctx.now(), &reader) {
+        Some(SunriseTime::AllDay { date }) => date,
+        Some(SunriseTime::Instant { at }) if days => at.to_zoned(reader).date(),
+        Some(SunriseTime::Instant { at }) => return Ok(at.to_zoned(zone).datetime()),
+        Some(SunriseTime::Floating { civil }) => return Ok(civil),
+        _ => return Err(strings::capture::unreadable_date(raw).into()),
     };
-    let (day, time) = match sunrise_domain::capture::parse_when_time(raw, ctx.now(), &reader) {
-        Some(SunriseTime::AllDay { date }) => (date, None),
-        Some(SunriseTime::Instant { at }) if raw.trim().ends_with(['d', 'w', 'D', 'W']) => {
-            (at.to_zoned(reader).date(), None)
-        }
-        Some(named) => {
-            let at = named
-                .resolve_in(&reader)
-                .ok_or_else(|| strings::capture::unreadable_date(raw))?;
-            let civil = at.to_zoned(zone).datetime();
-            (civil.date(), Some(civil.time()))
-        }
-        None => return Err(strings::capture::unreadable_date(raw).into()),
-    };
-    let time = time
-        .or_else(|| was.map(jiff::civil::DateTime::time))
-        .unwrap_or_default();
+    let time = was.map(jiff::civil::DateTime::time).unwrap_or_default();
     Ok(day.to_datetime(time))
 }
 

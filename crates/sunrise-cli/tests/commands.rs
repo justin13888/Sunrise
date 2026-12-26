@@ -445,7 +445,7 @@ fn a_routines_start_and_end_are_edited() {
         assert!(!edit(flags).status.success(), "{flags:?}");
     }
     assert_eq!(row()["ends_at"]["value"], "2031-04-01");
-    // Both at once, and pinned to a zone.
+    // Both at once; the zone of a floating routine leaves it floating.
     let zoned = [
         "--starts",
         "2031-05-01",
@@ -456,11 +456,40 @@ fn a_routines_start_and_end_are_edited() {
     ];
     assert!(edit(&zoned).status.success());
     assert_eq!(row()["starts_at"]["value"], "2031-05-01T08:15:00");
-
     assert!(edit(&["--ends", "-"]).status.success());
     assert!(row()["ends_at"].is_null());
     ok(v, &["undo"]);
     assert_eq!(row()["ends_at"]["value"], "2031-06-01");
+}
+
+/// A time `routines edit` names is the routine's own wall clock, whatever zone
+/// the reader is in, for its start as for its end.
+#[test]
+fn an_edited_start_is_in_the_routines_own_zone() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let starts_at = || -> serde_json::Value {
+        let rows: serde_json::Value =
+            serde_json::from_str(&ok(v, &["routines", "--json"])).unwrap();
+        rows[0]["starts_at"].clone()
+    };
+    #[rustfmt::skip]
+    ok(v, &[
+        "routines", "create", "Call", "--rule", "FREQ=DAILY", "--zone", "Asia/Tokyo",
+        "--starts", "2031-03-04 07:30",
+    ]);
+    assert_eq!(starts_at()["zone"], "Asia/Tokyo");
+    let both = ["--starts", "2031-05-02 09:00", "--ends", "2031-05-02 10:00"];
+    ok(v, &[&["routines", "edit", "Call"], &both[..]].concat());
+    assert_eq!(starts_at()["value"], "2031-05-02T09:00:00[Asia/Tokyo]");
+    assert_eq!(starts_at()["zone"], "Asia/Tokyo");
+
+    #[rustfmt::skip]
+    ok(v, &[
+        "routines", "edit", "Call", "--floating", "--starts", "2031-05-02 08:00",
+    ]);
+    assert_eq!(starts_at()["value"], "2031-05-02T08:00:00");
+    assert_eq!(starts_at()["kind"], "floating");
 }
 
 /// A typed rule this build cannot expand would be saved as a routine that
