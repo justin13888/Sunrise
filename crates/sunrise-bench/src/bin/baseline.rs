@@ -279,6 +279,12 @@ const BENCHES: &[Bench] = &[
         p99: "plan_preview_occurrence_p99_ms",
         unit: Unit::Ms,
     },
+    Bench {
+        dir: "plan_preview/crowded",
+        p50: None,
+        p99: "plan_preview_crowded_p99_ms",
+        unit: Unit::Ms,
+    },
     // Vault open through the first Today result, over 10k tasks
     // (`performance-budgets.md` §Cold start, which budgets a p50 too).
     Bench {
