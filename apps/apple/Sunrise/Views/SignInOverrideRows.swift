@@ -16,7 +16,7 @@ struct SignInOverrideRows: View {
             Label(problem, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
         }
-        DisclosureGroup(L10n.Account.advanced, isExpanded: $showsAdvanced) {
+        FoldingGroup(title: L10n.Account.advanced, isExpanded: $showsAdvanced) {
             TextField(
                 L10n.Account.oidcIssuer,
                 text: $settings.oidcIssuer,
