@@ -1178,12 +1178,15 @@ impl Core {
     /// admitted by pairing answers [`CoreError`] here rather than sponsoring,
     /// and that is the property, not a limitation to route around.
     ///
-    /// **This reads too.** Issuing a cert is the sponsor signing a statement
-    /// about a device that does not exist yet as far as the op log is
-    /// concerned; the `device_cert` op that makes it real is published by the
-    /// *joiner* at its own first open, through the ordinary path. So a sponsor
-    /// that issues a grant to a user who then abandons the pairing has emitted
-    /// nothing and has no orphan device row to clean up.
+    /// **This reads, with one exception.** Where a read-bounded device delivered
+    /// the highest epoch of a Stream, an epoch is minted above it first, so the
+    /// joiner is handed one it may write under (#1550). Issuing a cert is the
+    /// sponsor signing a statement about a device that does not exist yet as far
+    /// as the op log is concerned; the `device_cert` op that makes it real is
+    /// published by the *joiner* at its own first open, through the ordinary
+    /// path. So a sponsor that issues a grant to a user who then abandons the
+    /// pairing has emitted nothing about the joiner and has no orphan device row
+    /// to clean up.
     ///
     /// # Errors
     /// [`CoreError`] wrapping `KeychainError::IdentitySigningKeyAbsent` on a
@@ -1197,22 +1200,27 @@ impl Core {
         // The read bound travels with the keys, so the joiner starts with
         // this device's bound rather than none (#282). Read under the same
         // lock the keys are held under, from the table the engine owns.
-        let read_bounds = {
-            let db = self.db.lock();
-            crate::engine::read_bounds_for_pairing(db.conn())?
+        let (stream_keys, read_bounds) = {
+            let mut db = self.db.lock();
+            (
+                self.engine.pairing_stream_keys(&mut db)?,
+                crate::engine::read_bounds_for_pairing(db.conn())?,
+            )
         };
-        Ok(self
-            .engine
-            .keychain()
-            .issue_pairing_grant(request, read_bounds, self.now_ms())?)
+        Ok(self.engine.keychain().issue_pairing_grant(
+            request,
+            stream_keys,
+            read_bounds,
+            self.now_ms(),
+        )?)
     }
 
     /// Every Stream key this device holds: `stream_id -> epoch -> key`.
     ///
-    /// See [`crate::keychain::Keychain::held_stream_keys`]. It is what a
-    /// pairing grant carries and, separately, the only honest way to ask
-    /// whether a revocation bounded a device's reads — a revoked device cannot
-    /// sponsor a pairing, so the question cannot be put through the grant.
+    /// See [`crate::keychain::Keychain::held_stream_keys`]. It is the only
+    /// honest way to ask whether a revocation bounded a device's reads: a
+    /// revoked device cannot sponsor a pairing, so the question cannot be put
+    /// through the grant.
     #[must_use]
     pub fn held_stream_keys(
         &self,
@@ -1248,7 +1256,9 @@ impl Core {
         seed_d: [u8; 32],
     ) -> Result<sunrise_pairing::PairingPayload, CoreError> {
         self.ensure_open()?;
-        let db = self.db.lock();
+        let mut db = self.db.lock();
+        // Read again below, once every Stream has an epoch to hand over.
+        self.engine.pairing_stream_keys(&mut db)?;
         Ok(self.engine.keychain().pair_device_in_process(
             &db,
             nickname,

@@ -8,9 +8,11 @@
 
 use super::*;
 
+mod account;
 mod future_ops;
 mod replica_pair;
 
+pub(super) use account::*;
 pub(super) use future_ops::*;
 pub(super) use replica_pair::*;
 
