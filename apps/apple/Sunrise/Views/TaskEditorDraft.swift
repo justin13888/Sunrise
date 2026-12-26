@@ -60,6 +60,9 @@ struct TaskEditorDraft {
     /// edit synced from another device. What the user changed and has not
     /// saved stays as typed; everything else shows the task as it now is, so
     /// the next save does not write the old values back.
+    ///
+    /// What is stored as the form shows it is left as it is on screen, whatever
+    /// form it is stored in: a save never moves the text under the caret.
     @MainActor
     mutating func rebase(onto task: TaskItem) {
         fields = fields.rebased(onto: task)
@@ -124,6 +127,14 @@ struct TaskEditorFields {
                     = (new.hasTarget, new.target, new.targetHasTime)
             }
             if new.neverStale != old.neverStale { out.neverStale = new.neverStale }
+            return out
+        }
+
+        /// These stored values, with what `form` holds in place of each it
+        /// would be stored as. A title is the one that differs: it is trimmed.
+        func shown(as form: Values) -> Values {
+            var out = self
+            if form.title.trimmed == title { out.title = form.title }
             return out
         }
     }
@@ -216,7 +227,8 @@ struct TaskEditorFields {
     /// against the new task and write them back.
     func rebased(onto task: TaskItem) -> TaskEditorFields {
         var next = TaskEditorFields(task: task, zone: zone)
-        next.values = next.values.with(changesFrom: base, to: values)
+        next.base = next.base.shown(as: values)
+        next.values = next.base.with(changesFrom: base, to: values)
         return next
     }
 

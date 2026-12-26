@@ -105,6 +105,32 @@ struct OpenEditorTests {
         await vault.bridge.shutdown()
     }
 
+    /// What is stored is not always what was typed: a title is trimmed. A save
+    /// leaves the text as typed, and an undo of it is still taken.
+    @Test
+    func aSaveLeavesWhatWasTypedOnScreen() async throws {
+        let vault = try await TestVault()
+        let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
+        let hall = try await add("Book the hall", list)
+        let model = editor(hall, list)
+        model.draft.fields.title = "Book the hall for "
+        model.draft.fields.estimateMinutes = 90
+        model.draft.note.blocks[0].text = AttributedString("Ask about ")
+        let note = model.draft.note.blocks
+        model.edited()
+        await model.save()
+
+        #expect(try await stored(hall.id, vault.bridge).title == "Book the hall for")
+        #expect(model.draft.fields.title == "Book the hall for ")
+        #expect(model.draft.fields.estimateMinutes == 90)
+        #expect(model.draft.note.blocks == note)
+
+        _ = try await vault.bridge.undo()
+        await model.refresh()
+        #expect(model.draft.fields.title == "Book the hall")
+        await vault.bridge.shutdown()
+    }
+
     /// Text typed while a save is on its way is not taken for saved, and goes
     /// out in the same call.
     @Test
