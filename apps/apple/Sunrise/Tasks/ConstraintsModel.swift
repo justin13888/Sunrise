@@ -10,6 +10,14 @@ extension SchedulingRuleRow: Identifiable {
     public var id: UInt32 { index }
 }
 
+extension RequirementPlan {
+    /// Where `task` is planned, for a reader in this device's zone.
+    init?(of task: TaskItem) {
+        guard let at = task.scheduledAt else { return nil }
+        self.init(plannedAt: at, ofRoutine: task.routineId != nil, tz: TimeZone.current.identifier)
+    }
+}
+
 /// When and where a task may be done, as the task editor and the routine
 /// editor hold it: scheduling rules and required places over one constraint
 /// list (`docs/02-domain/scheduling-constraints.md`,
@@ -34,8 +42,10 @@ struct ConstraintsModel {
     /// What the core holds for this editor.
     private var state: PlaceRequirementState
 
-    init(constraints: [Constraint]) {
-        state = placeRequirementNew(constraints: constraints)
+    /// `plan` is where the task is planned, which a required rule must allow;
+    /// a routine has none.
+    init(constraints: [Constraint], plan: RequirementPlan? = nil) {
+        state = placeRequirementNew(constraints: constraints, plan: plan)
     }
 
     private var summary: PlaceRequirementSummary {
@@ -149,7 +159,7 @@ struct ConstraintsModel {
     /// picked before any place was added.
     mutating func markSaved() {
         guard edited != nil else { return }
-        state = placeRequirementNew(constraints: state.constraints)
+        state = placeRequirementNew(constraints: state.constraints, plan: state.plan)
     }
 
     /// The constraints changed under the editor: take them, unless the user
@@ -157,10 +167,13 @@ struct ConstraintsModel {
     /// edited stays and the next save writes it whole. A severity picked
     /// before any place was added changes no list, so it carries across: the
     /// next first place is still added at it.
-    mutating func rebase(onto constraints: [Constraint]) {
+    mutating func rebase(onto constraints: [Constraint], plan: RequirementPlan? = nil) {
+        // A plan is not the editor's to keep: a rule it refused may be one the
+        // new plan allows.
+        state.plan = plan
         guard !summary.changed else { return }
         let pending = state.pendingSeverity
-        state = placeRequirementNew(constraints: constraints)
+        state = placeRequirementNew(constraints: constraints, plan: plan)
         state.pendingSeverity = pending
     }
 }

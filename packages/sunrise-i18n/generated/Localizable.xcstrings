@@ -3928,6 +3928,17 @@
         }
       }
     },
+    "apple.constraints.problem_outside_plan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This task is planned outside this rule. Plan it again, or make the rule Preferred."
+          }
+        }
+      }
+    },
     "apple.constraints.problem_same_times": {
       "extractionState": "manual",
       "localizations": {

@@ -3,6 +3,7 @@
 use super::*;
 use crate::places::requirement::PlaceRequirement;
 use jiff::civil::date;
+use sunrise_domain::SunriseTime;
 use sunrise_id::{EntityKind, EntityRef};
 
 fn today() -> Date {
@@ -92,4 +93,26 @@ fn an_unknown_day_survives_a_toggle() {
     let next = toggle_day(&toggle_day(&days, &Weekday::Tu), &Weekday::Mo);
     assert!(next.contains(&someday) && next.contains(&Weekday::Tu));
     assert!(!next.contains(&Weekday::Mo));
+}
+
+/// A required rule the task's plan breaks is named and held back, and is
+/// written once it allows the plan, or is only preferred (#1478). On
+/// 2026-06-06, a Saturday.
+#[test]
+fn a_rule_the_plan_breaks_is_held_until_it_allows_it() {
+    let saturday = SunriseTime::all_day(date(2026, 6, 6));
+    let mut held = PlaceRequirement::new(Vec::new());
+    held.plan = PlannedFor::new(Some(&saturday), false, &jiff::tz::TimeZone::UTC);
+    held.constraints = add_rule(held.constraints, RuleKind::Weekdays, today());
+    assert_eq!(outside_plan(&held.constraints, held.plan.as_ref()), [0]);
+    assert!(held.edited().is_none());
+
+    let mut preferred = held.clone();
+    preferred.constraints[0].severity = ConstraintSeverity::Soft;
+    assert!(preferred.edited().is_some());
+
+    let days = &mut held.constraints[0].days_of_week;
+    *days = toggle_day(days, &Weekday::Sa);
+    assert!(outside_plan(&held.constraints, held.plan.as_ref()).is_empty());
+    assert!(held.edited().is_some());
 }

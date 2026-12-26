@@ -2040,6 +2040,8 @@ enum L10n {
         static var problemDatesReversed: String { L10n.tr("apple.constraints.problem_dates_reversed") }
         /// This rule cannot be saved as it is.
         static var problemInvalid: String { L10n.tr("apple.constraints.problem_invalid") }
+        /// This task is planned outside this rule. Plan it again, or make the rule Preferred.
+        static var problemOutsidePlan: String { L10n.tr("apple.constraints.problem_outside_plan") }
     }
 
     enum Blockers {

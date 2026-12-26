@@ -171,7 +171,9 @@ two of a kind are alternatives and two kinds both apply, by §Combination. A rul
 a newer build or another client wrote with several dimensions is shown in one
 line, and can be removed or have its severity changed. A rule that is not valid
 yet (no day picked, two equal times, an end before its start) stays on screen
-and nothing is written until it is.
+and nothing is written until it is. So does a `hard` rule that does not allow
+the time or day the task is planned at, which the core would refuse: the editor
+says so, and saves the rule once the plan or the rule changes.
 
 The CLI's `sunrise edit <id>` and `sunrise routines create|edit --rules` read the
 same rules as tokens:

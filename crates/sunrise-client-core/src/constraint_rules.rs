@@ -15,10 +15,10 @@
 //! ([`crate::places::requirement::PlaceRequirement::edited`]).
 
 use jiff::civil::{time, Date};
-use sunrise_domain::constraint::ConstraintError;
+use sunrise_domain::constraint::{list_violations, ConstraintError};
 use sunrise_domain::{
-    ConstraintSeverity, DateRange, ScheduleConstraint, TimeOfDayRange, Unknowns, Weekday,
-    WeekdaySet, MAX_CONSTRAINTS,
+    ConstraintSeverity, DateRange, PlannedFor, ScheduleConstraint, TimeOfDayRange, Unknowns,
+    Weekday, WeekdaySet, MAX_CONSTRAINTS,
 };
 
 use crate::places::requirement::is_place_only;
@@ -45,6 +45,8 @@ pub enum RuleProblem {
     DatesReversed,
     /// Anything else the core refuses, such as a place named twice.
     Invalid,
+    /// The task is planned where this `hard` rule does not allow it.
+    OutsidePlan,
 }
 
 /// The indices of the rules in `list`: every constraint that is not a place
@@ -162,6 +164,19 @@ pub fn rule_problem(rule: &ScheduleConstraint) -> Option<RuleProblem> {
         ConstraintError::DateRange => RuleProblem::DatesReversed,
         ConstraintError::TooMany | ConstraintError::AtPlace => RuleProblem::Invalid,
     })
+}
+
+/// The indices of the `hard` rules in `list` that `plan` breaks: what the core
+/// refuses to write for a task planned there, so the editor says which rule it
+/// is and keeps it until the plan or the rule moves. Empty with no plan.
+#[must_use]
+pub fn outside_plan(list: &[ScheduleConstraint], plan: Option<&PlannedFor>) -> Vec<usize> {
+    let Some(plan) = plan else {
+        return Vec::new();
+    };
+    let mut broken = list_violations(list, plan);
+    broken.retain(|i| list[*i].severity == ConstraintSeverity::Hard);
+    broken
 }
 
 #[cfg(test)]

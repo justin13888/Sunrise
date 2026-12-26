@@ -30,8 +30,8 @@ final class TaskEditorRulesUITests: SunriseUITestCase {
         let rule = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS[c] 'weekdays'")).firstMatch
         XCTAssertTrue(rule.appears(within: 10), "the rule says what it means")
-        // The task is planned for today, and a required rule that today breaks
-        // is refused, so on a weekend "weekdays" would not be saved.
+        // The task is planned for today, so on a weekend "weekdays" is held,
+        // not saved, until it allows today too.
         for day in ["Saturday", "Sunday"] {
             activate(reveal(app.buttons[day]), named: "\(day) in the rule")
         }

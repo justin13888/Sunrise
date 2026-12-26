@@ -116,7 +116,12 @@ struct TaskEditorView: View {
         .onAppear(perform: load)
         // The task changed under the editor (an undo, a synced edit): the
         // form follows it, keeping only what the user has typed and not saved.
-        .onChange(of: task) { old, new in draft?.rebase(from: old, onto: new) }
+        .onChange(of: task) { old, new in
+            let held = draft?.constraints.edited
+            draft?.rebase(from: old, onto: new)
+            // A rule the old plan broke and the new one allows is saved now.
+            if held == nil, draft?.constraints.edited != nil { revision += 1 }
+        }
         // The editor going away is a selection that moved on or a panel that
         // closed: what was typed is kept, not dropped.
         .onDisappear(perform: save)

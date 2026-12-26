@@ -13,10 +13,10 @@ use sunrise_client_core::places::editor::{self, PlaceFields, PlaceForm, PlaceWri
 use sunrise_client_core::places::requirement::{
     self, PlaceAddLimit, PlaceRequirement, RequiredPlace,
 };
-use sunrise_domain::{ConstraintSeverity, ScheduleConstraint, Weekday};
+use sunrise_domain::{ConstraintSeverity, PlannedFor, ScheduleConstraint, Weekday};
 use sunrise_id::EntityRef;
 
-use crate::dto::Constraint;
+use crate::dto::{Constraint, TimeValue};
 use crate::places::{ApproxPosition, PlaceDraftIn, PlaceEdit, PlaceItem};
 
 /// See [`sunrise_client_core::places::requirement::PlaceAddLimit`].
@@ -24,6 +24,19 @@ use crate::places::{ApproxPosition, PlaceDraftIn, PlaceEdit, PlaceItem};
 pub enum PlaceAddLimit {
     Places,
     Constraints,
+}
+
+/// Where a task is planned, for the rules that must allow it. See
+/// [`sunrise_domain::PlannedFor::new`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RequirementPlan {
+    /// The task's `planned_at`.
+    pub planned_at: TimeValue,
+    /// Whether the task is a routine's occurrence.
+    pub of_routine: bool,
+    /// The reader's zone. One the tzdb does not know checks nothing here; the
+    /// core still does.
+    pub tz: String,
 }
 
 /// A task's place requirement as the editor holds it. See
@@ -37,6 +50,9 @@ pub struct PlaceRequirementState {
     pub constraints: Vec<Constraint>,
     /// The severity a first place is added with.
     pub pending_severity: ConstraintSeverity,
+    /// Where the task is planned; absent for one with no plan and for a
+    /// routine.
+    pub plan: Option<RequirementPlan>,
 }
 
 impl From<PlaceRequirementState> for PlaceRequirement {
@@ -49,16 +65,21 @@ impl From<PlaceRequirementState> for PlaceRequirement {
                 .map(ScheduleConstraint::from)
                 .collect(),
             pending_severity: s.pending_severity,
+            plan: s.plan.and_then(|p| {
+                let reader = crate::editing::zone(&p.tz).ok()?;
+                PlannedFor::new(Some(&p.planned_at.into()), p.of_routine, &reader)
+            }),
         }
     }
 }
 
-impl From<&PlaceRequirement> for PlaceRequirementState {
-    fn from(r: &PlaceRequirement) -> Self {
+impl PlaceRequirementState {
+    fn new(r: &PlaceRequirement, plan: Option<RequirementPlan>) -> Self {
         Self {
             seed: r.seed.iter().map(Constraint::from).collect(),
             constraints: r.constraints.iter().map(Constraint::from).collect(),
             pending_severity: r.pending_severity.clone(),
+            plan,
         }
     }
 }
@@ -81,7 +102,7 @@ pub struct PlaceRequirementSummary {
     /// Whether there is room for another rule.
     pub can_add_rule: bool,
     /// The constraint list to write; absent when nothing changed, or while a
-    /// rule in it is not finished.
+    /// rule in it is not finished or does not allow the task's plan.
     pub edited: Option<Vec<Constraint>>,
 }
 
@@ -120,17 +141,21 @@ fn edit(
     state: PlaceRequirementState,
     f: impl FnOnce(&mut PlaceRequirement),
 ) -> PlaceRequirementState {
+    let plan = state.plan.clone();
     let mut r = PlaceRequirement::from(state);
     f(&mut r);
-    PlaceRequirementState::from(&r)
+    PlaceRequirementState::new(&r, plan)
 }
 
-/// The editor opened on a task holding `constraints`.
+/// The editor opened on a task holding `constraints` and planned at `plan`.
 #[uniffi::export]
 #[must_use]
-pub fn place_requirement_new(constraints: Vec<Constraint>) -> PlaceRequirementState {
+pub fn place_requirement_new(
+    constraints: Vec<Constraint>,
+    plan: Option<RequirementPlan>,
+) -> PlaceRequirementState {
     let r = PlaceRequirement::new(constraints.into_iter().map(Into::into).collect());
-    PlaceRequirementState::from(&r)
+    PlaceRequirementState::new(&r, plan)
 }
 
 /// What the editor shows for `state`.
@@ -225,6 +250,7 @@ pub enum RuleProblem {
     SameTimes,
     DatesReversed,
     Invalid,
+    OutsidePlan,
 }
 
 /// One rule of the list, as the editor shows it.
@@ -249,7 +275,9 @@ pub fn scheduling_rules(
     catalogue: Vec<PlaceItem>,
     unnamed: String,
 ) -> Vec<SchedulingRuleRow> {
-    let list = PlaceRequirement::from(state).constraints;
+    let held = PlaceRequirement::from(state);
+    let outside = constraint_rules::outside_plan(&held.constraints, held.plan.as_ref());
+    let list = held.constraints;
     let name = |id: EntityRef| {
         catalogue
             .iter()
@@ -261,7 +289,8 @@ pub fn scheduling_rules(
         .map(|i| SchedulingRuleRow {
             index: u32::try_from(i).unwrap_or(u32::MAX),
             phrase: sunrise_domain::phrase::constraint_phrase(&list[i], &name),
-            problem: constraint_rules::rule_problem(&list[i]),
+            problem: constraint_rules::rule_problem(&list[i])
+                .or_else(|| outside.contains(&i).then_some(RuleProblem::OutsidePlan)),
             rule: Constraint::from(&list[i]),
         })
         .collect()
@@ -528,7 +557,7 @@ mod tests {
     fn a_requirement_round_trips_and_edits_across_the_seam() {
         let gym = place(1, "Gym");
         let office = place(2, "Office");
-        let state = place_requirement_new(vec![]);
+        let state = place_requirement_new(vec![], None);
         assert!(place_requirement_summary(state.clone()).edited.is_none());
         let state = place_requirement_set_severity(state, ConstraintSeverity::Soft);
         let state = place_requirement_add(state, gym.id);

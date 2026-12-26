@@ -18,6 +18,7 @@ mod weekday_set;
 pub use weekday_set::WeekdaySet;
 
 use crate::rrule::Weekday;
+use crate::time::SunriseTime;
 use crate::unknown::{UnknownVariant, Unknowns};
 use crate::validation::ValidationError;
 use jiff::civil::{Date, Time};
@@ -413,6 +414,39 @@ pub enum PlannedFor {
     Moment(Zoned),
     /// A whole civil day in a zone.
     Day(Date, TimeZone),
+}
+
+impl PlannedFor {
+    /// What a task planned at `planned_at` is checked by, for a reader in
+    /// `reader`; `None` when it has no plan, or one this build cannot place on
+    /// the timeline, whose stand-in instant would invent a violation.
+    ///
+    /// Constraints are civil windows, so the plan is resolved first (a
+    /// zone-less one in the reader's zone) and converted to civil time in the
+    /// evaluation zone (`docs/10-cross-cutting/time.md` §5): a routine
+    /// occurrence (`of_routine`) planned `zoned`, whose routine is pinned, in
+    /// that zone, everything else in the reader's, and so is a zone this build
+    /// does not know. An all-day plan is its whole civil day, not the instant
+    /// that day begins (#1474).
+    #[must_use]
+    pub fn new(
+        planned_at: Option<&SunriseTime>,
+        of_routine: bool,
+        reader: &TimeZone,
+    ) -> Option<Self> {
+        let planned_at = planned_at?;
+        let zone = match planned_at {
+            SunriseTime::Zoned { tz, .. } if of_routine => TimeZone::get(tz).ok(),
+            _ => None,
+        }
+        .unwrap_or_else(|| reader.clone());
+        match planned_at {
+            SunriseTime::AllDay { date } => Some(Self::Day(*date, zone)),
+            at => at
+                .resolve_in(reader)
+                .map(|at| Self::Moment(at.to_zoned(zone))),
+        }
+    }
 }
 
 impl ScheduleConstraint {

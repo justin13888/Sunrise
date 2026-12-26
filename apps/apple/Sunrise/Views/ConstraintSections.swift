@@ -189,6 +189,7 @@ private struct RuleLabel: View {
         case .sameTimes: L10n.Constraints.problemSameTimes
         case .datesReversed: L10n.Constraints.problemDatesReversed
         case .invalid: L10n.Constraints.problemInvalid
+        case .outsidePlan: L10n.Constraints.problemOutsidePlan
         }
     }
 }

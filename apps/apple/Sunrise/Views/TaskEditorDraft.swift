@@ -12,7 +12,9 @@ struct TaskEditorDraft {
     @MainActor
     init(task: TaskItem) {
         fields = TaskEditorFields(task: task)
-        constraints = ConstraintsModel(constraints: task.schedulingConstraints)
+        constraints = ConstraintsModel(
+            constraints: task.schedulingConstraints, plan: RequirementPlan(of: task)
+        )
         note = NoteEditorModel(body: task.body)
     }
 
@@ -47,7 +49,7 @@ struct TaskEditorDraft {
     @MainActor
     mutating func rebase(from old: TaskItem, onto task: TaskItem) {
         fields = fields.rebased(onto: task)
-        constraints.rebase(onto: task.schedulingConstraints)
+        constraints.rebase(onto: task.schedulingConstraints, plan: RequirementPlan(of: task))
         if old.body != task.body, !note.isDirty {
             // `follow`, not `load`: the editor's own save returns here too,
             // and reloading it would drop the caret (#1410).

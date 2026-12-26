@@ -79,6 +79,27 @@ struct ConstraintsModelTests {
         #expect(model.edited == nil, "back to what the task held")
     }
 
+    /// A required rule the task's plan breaks says so and is held, rather than
+    /// refused by the core and gone from the screen; the plan moving to where
+    /// the rule allows it frees it. 2026-06-06 is a Saturday.
+    @Test
+    func aRuleThePlanBreaksIsHeldUntilThePlanMoves() {
+        func planned(_ day: CivilDate) -> RequirementPlan {
+            RequirementPlan(plannedAt: .allDay(date: day), ofRoutine: false, tz: "UTC")
+        }
+        var model = ConstraintsModel(constraints: [], plan: planned("2026-06-06"))
+        model.addRule(.weekdays)
+        #expect(model.rules(catalogue: []).map(\.problem) == [.outsidePlan])
+        #expect(model.edited == nil)
+
+        model.markSaved()
+        model.rebase(onto: [], plan: planned("2026-06-06"))
+        #expect(model.rules(catalogue: []).count == 1, "still on screen")
+        model.rebase(onto: [], plan: planned("2026-06-08"))
+        #expect(model.rules(catalogue: []).map(\.problem) == [nil])
+        #expect(model.edited?.count == 1)
+    }
+
     /// A date picker's day is the civil day it shows, there and back.
     @Test
     func aCivilDateSurvivesThePicker() {

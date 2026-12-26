@@ -20,8 +20,10 @@
 use std::collections::HashSet;
 
 use sunrise_domain::constraint::MAX_AT_PLACE;
-use sunrise_domain::{ConstraintSeverity, ScheduleConstraint, MAX_CONSTRAINTS};
+use sunrise_domain::{ConstraintSeverity, PlannedFor, ScheduleConstraint, MAX_CONSTRAINTS};
 use sunrise_id::EntityRef;
+
+use crate::constraint_rules::outside_plan;
 
 /// The most places one `at_place` may name: the core's `MAX_AT_PLACE`. A
 /// save naming more fails validation and loses the sheet's other edits, so
@@ -74,6 +76,9 @@ pub struct PlaceRequirement {
     /// The severity a new place-only constraint starts with, while there is
     /// none to read it from.
     pub pending_severity: ConstraintSeverity,
+    /// Where the task is planned, which a `hard` rule must allow; `None` for
+    /// one with no plan, and for a routine.
+    pub plan: Option<PlannedFor>,
 }
 
 /// Whether `constraint` names places and nothing else, so the editor may own
@@ -97,6 +102,7 @@ impl PlaceRequirement {
             seed: constraints.clone(),
             constraints,
             pending_severity: ConstraintSeverity::Hard,
+            plan: None,
         }
     }
 
@@ -258,12 +264,15 @@ impl PlaceRequirement {
     /// The whole constraint list to write, or `None` when nothing changed, so
     /// an edit that never touched it sends no `scheduling_constraints`, or
     /// when a rule in it is not finished
-    /// ([`crate::constraint_rules::rule_problem`]): the core refuses the whole
+    /// ([`crate::constraint_rules::rule_problem`]) or does not allow the task's
+    /// plan ([`crate::constraint_rules::outside_plan`]): the core refuses the whole
     /// list for one, and with it the editor's other changes.
     #[must_use]
     pub fn edited(&self) -> Option<&[ScheduleConstraint]> {
-        (self.is_changed() && sunrise_domain::validate_constraint_list(&self.constraints).is_ok())
-            .then_some(self.constraints.as_slice())
+        (self.is_changed()
+            && sunrise_domain::validate_constraint_list(&self.constraints).is_ok()
+            && outside_plan(&self.constraints, self.plan.as_ref()).is_empty())
+        .then_some(self.constraints.as_slice())
     }
 }
 

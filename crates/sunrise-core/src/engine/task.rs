@@ -738,19 +738,6 @@ impl TaskWrite {
     }
 }
 
-/// The zone a task's scheduling constraints are evaluated in
-/// (`docs/10-cross-cutting/time.md` §5): a routine occurrence planned `zoned`
-/// (its routine is pinned) in that zone, everything else in the reader's.
-/// A zone this build does not know is the reader's.
-fn constraint_zone(task: &Task, reader: &jiff::tz::TimeZone) -> jiff::tz::TimeZone {
-    match (&task.planned_at, task.routine_id) {
-        (Some(SunriseTime::Zoned { tz, .. }), Some(_)) => {
-            jiff::tz::TimeZone::get(tz).unwrap_or_else(|_| reader.clone())
-        }
-        _ => reader.clone(),
-    }
-}
-
 /// Whether `task` is open, unarchived and planned where it breaks a `hard`
 /// scheduling constraint for a reader in `reader`: what a zone change
 /// reports ([`Engine::hard_constraint_violations`]) and what the triage queue
@@ -768,13 +755,8 @@ pub(super) fn breaks_hard_constraint(task: &Task, reader: &jiff::tz::TimeZone) -
 /// `task`'s violated constraints at its plan, `(hard, soft)`, for a reader in
 /// `reader`.
 ///
-/// Constraints are civil windows, so the plan is resolved first (a zone-less
-/// one in the reader's zone) and converted to civil time in the evaluation
-/// zone ([`constraint_zone`]); no window bound is resolved (time.md §3). An
-/// all-day plan is checked as its whole civil day, not as the instant that day
-/// begins (#1474). A
-/// plan this build cannot place on the timeline is checked against nothing:
-/// its stand-in instant would invent a violation.
+/// The plan is read as [`PlannedFor::new`] reads it; one it cannot read is
+/// checked against nothing.
 pub(super) fn constraint_violations(
     task: &Task,
     reader: &jiff::tz::TimeZone,
@@ -782,16 +764,10 @@ pub(super) fn constraint_violations(
     if task.scheduling_constraints.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let zone = constraint_zone(task, reader);
-    let plan = match &task.planned_at {
-        Some(SunriseTime::AllDay { date }) => PlannedFor::Day(*date, zone),
-        Some(at) => match at.resolve_in(reader) {
-            Some(at) => PlannedFor::Moment(at.to_zoned(zone)),
-            None => return (Vec::new(), Vec::new()),
-        },
-        None => return (Vec::new(), Vec::new()),
-    };
-    violations_by_severity(&task.scheduling_constraints, &plan)
+    PlannedFor::new(task.planned_at.as_ref(), task.routine_id.is_some(), reader)
+        .map_or_else(Default::default, |plan| {
+            violations_by_severity(&task.scheduling_constraints, &plan)
+        })
 }
 
 // ---- table operations ----
