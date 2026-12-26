@@ -18,7 +18,7 @@ use super::groups::{event_of, Folded};
 use super::identity::{SiblingRank, MAX_ROSTER_ENTRIES};
 use super::lww::{remap_legacy_inbox, LwwStamp};
 use super::merge::{check_patch, to_sql, PatchProblem};
-use super::oplog::{record_envelope_recipient, remote_op_id, upsert_sync_cursor};
+use super::oplog::{record_envelope_recipient, remote_op_id, upsert_sync_cursor, BackfillScope};
 use super::park::{diagnostic_kind, newer_schema, schema_fp_mismatch, LearnedKeys};
 use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::hex_short;
@@ -27,7 +27,7 @@ use crate::control_op::Recipient;
 use crate::events::DomainEvent;
 use crate::feature::READ_BOUND_FEATURE;
 use crate::inner_op::{decode_inner_op, encode_inner_op, InnerOp, InnerOpError, OpEffect};
-use crate::keychain::{EnvelopeRecipient, KeySource};
+use crate::keychain::{EnvelopeRecipient, KeySource, GENESIS_EPOCH};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
 use sunrise_cbor::hlc::Hlc;
@@ -577,8 +577,12 @@ impl Engine {
                 //     state. They have no row and no LWW contest; routing one
                 //     into `materialize_remote` would file it under `tasks`,
                 //     because that function's kind table ends in a `_ =>` arm.
+                let awaited = self.withdrawn_and_bounded(tx)?;
                 match self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)? {
-                    Some(learned) => absorbed = learned,
+                    Some(learned) => {
+                        absorbed = learned;
+                        self.resend_to_released(tx, &awaited, now_ms);
+                    }
                     None if newer_schema(&env) => {
                         unread = true;
                         return Err(rusqlite::Error::InvalidQuery);
@@ -789,14 +793,17 @@ impl Engine {
                 // from the live one: an honest mint lands above every held key,
                 // including one a read-bounded device delivered, and measuring
                 // from the lower live epoch would refuse that honest epoch.
+                //
+                // Nor has any stream an epoch below the genesis. A key at one
+                // would sort under every epoch the account has (#1550).
                 let live = self.keychain.max_epoch_tx(tx, &p.stream_id)?.unwrap_or(0);
-                if p.epoch > live.saturating_add(MAX_EPOCH_LEAP) {
+                if p.epoch < GENESIS_EPOCH || p.epoch > live.saturating_add(MAX_EPOCH_LEAP) {
                     tracing::warn!(
                         ev = "core.key.epoch_refused",
                         stream_h = hex_short(&p.stream_id),
                         epoch = p.epoch,
                         live_epoch = live,
-                        "a key envelope names an epoch too far above this vault's own"
+                        "a key envelope names an epoch no stream has, or one too far above this vault's own"
                     );
                     return Ok(None);
                 }
@@ -933,6 +940,16 @@ impl Engine {
                     KeySource::Envelope { sender: *sender },
                     self.rng.as_ref(),
                     now_ms,
+                )?;
+                // Whoever else the sender says holds the key counts as having
+                // delivered it, so a key a cut-off device planted there is not
+                // written under here because an honest device passed it on.
+                self.keychain.record_key_holders(
+                    tx,
+                    &p.stream_id,
+                    p.epoch,
+                    p.key_id,
+                    &p.held_by,
                 )?;
                 // Recorded *here*, and not where the recipient was matched.
                 // Everything between the two is a way for this envelope to be
@@ -1275,6 +1292,7 @@ impl Engine {
                     &cert.body.device_id,
                     &cert.body.d_d_pub,
                     now_ms,
+                    BackfillScope::Missing,
                 ) {
                     tracing::warn!(
                         ev = "core.device.backfill_failed",

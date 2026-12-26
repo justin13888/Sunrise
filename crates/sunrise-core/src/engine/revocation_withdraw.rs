@@ -15,6 +15,7 @@
 //! the release, on the three conditions of ADR-0056 §4).
 
 use super::identity::IdentityHead;
+use super::oplog::BackfillScope;
 use super::revocation::{ledger_row, RevokeLedgerRow, WITHDRAW_KIND};
 use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::{hex_bytes, hex_short, to16};
@@ -370,7 +371,9 @@ impl Engine {
     /// - **Nothing of its own to withdraw** is not an error. The result says
     ///   [`WithdrawalOutcome::NotAuthor`] and nothing is emitted: the device
     ///   list's revoked rows include other devices' revocations, and the
-    ///   answer to "withdraw that" is who can.
+    ///   answer to "withdraw that" is who can. The exception is a device this
+    ///   one already withdrew its revocation of and that is back: its keys are
+    ///   sent again ([`Self::repeat_withdrawal`]).
     ///
     /// # What happens, in one transaction
     ///
@@ -390,10 +393,12 @@ impl Engine {
     ///    `relay_reinstatement_intents` row is queued instead, unless a live
     ///    claim of this device's own still stands; the sync driver drains it
     ///    and `Core::relay_reinstatement_pending` reports it.
-    /// 4. When the bound is released, every epoch this device holds is sealed
+    /// 4. When the bound is released, every key this device holds is sealed
     ///    to the device through [`Self::backfill_key_envelopes`] (§4). The
     ///    epochs minted while it was revoked stay minted; the device reads them
-    ///    because it was sent them now.
+    ///    because it was sent them now. While another claim keeps the bound,
+    ///    nothing is sent, and [`Self::resend_to_released`] sends the keys once
+    ///    a peer's op releases it.
     #[allow(
         clippy::too_many_lines,
         reason = "its steps run in order over shared locals inside one transaction"
@@ -432,14 +437,7 @@ impl Engine {
             && self.keychain.can_rotate_identity()
             && head.identity_id == self.keychain.identity_id();
         if !ordinary && !by_identity {
-            return Ok(
-                CommandResult::new(device_id, None, [0u8; 16], 0).with_withdrawal(Withdrawal {
-                    outcome: WithdrawalOutcome::NotAuthor,
-                    read_bound_released: false,
-                    keys_resent: 0,
-                    relay_intent_cancelled: false,
-                }),
-            );
+            return self.repeat_withdrawal(db, device_id, &head, now_ms);
         }
         // Read outside the transaction, so the refusal is a typed error; the
         // `&mut Db` keeps anything else from writing in between.
@@ -500,9 +498,6 @@ impl Engine {
                     self.require_in_tx(tx, feature, now_ms)?;
                 }
             }
-            let bounded_before = self.is_read_bounded(tx, &target)?;
-            let sent_before = envelopes_sent_to(tx, &target)?;
-
             let mut seq = 0;
             if ordinary {
                 let hlc = self.hlc.send();
@@ -559,44 +554,20 @@ impl Engine {
                 queue_relay_reinstatement(tx, &target, now_ms)?;
             }
 
-            let bounded_after = self.is_read_bounded(tx, &target)?;
-            let member: Option<CertColumns> = tx
-                .query_row(
-                    "SELECT identity_id, d_d_pub FROM devices WHERE device_id = ?",
-                    params![&target[..]],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            if !bounded_after {
-                if let Some(d_d_pub) = member
-                    .as_ref()
-                    .and_then(|(_, p)| p.as_deref())
-                    .and_then(|p| <[u8; 32]>::try_from(p).ok())
-                {
-                    self.backfill_key_envelopes(tx, &target, &d_d_pub, now_ms)?;
-                }
-            }
-            let keys_resent = envelopes_sent_to(tx, &target)?.saturating_sub(sent_before);
-
-            let outcome = if self.is_revoked(tx, &target)?
-                || live_revocation_names(tx, &head, &target, None)?
-            {
-                WithdrawalOutcome::StillClaimed
-            } else if member
-                .as_ref()
-                .and_then(|(id, _)| id.as_deref())
-                .and_then(to16)
-                != Some(head.identity_id)
-            {
-                WithdrawalOutcome::RepairRequired
+            // Not while a claim is live, even one this replica gates and never
+            // took the bound for (ADR-0056 §4 (b)).
+            let outcome = self.standing(tx, &head, &target)?;
+            let unclaimed = outcome != WithdrawalOutcome::StillClaimed;
+            let keys_resent = if unclaimed {
+                self.resend_every_key(tx, &target, now_ms)?
             } else {
-                WithdrawalOutcome::Reinstated
+                0
             };
             Ok((
                 seq,
                 Withdrawal {
                     outcome,
-                    read_bound_released: bounded_before && !bounded_after,
+                    read_bound_released: unclaimed && !self.is_read_bounded(tx, &target)?,
                     keys_resent,
                     relay_intent_cancelled,
                 },
@@ -610,6 +581,159 @@ impl Engine {
             "this device withdrew its own revocation of a device"
         );
         Ok(CommandResult::new(device_id, None, op_id, seq).with_withdrawal(withdrawal))
+    }
+
+    /// The command where this device has no live claim on `device_id`: send the
+    /// device its keys again if this device withdrew a claim of it before, and
+    /// otherwise answer [`WithdrawalOutcome::NotAuthor`].
+    ///
+    /// The repair for a device a withdrawal reinstated and left without its
+    /// keys, as every build did before #1550. No withdrawal is written, and
+    /// nothing is sent unless the device is a member, no revocation of it is
+    /// live and its read bound is released here: it is then a device this one
+    /// would seal its next epoch to anyway.
+    fn repeat_withdrawal(
+        &self,
+        db: &mut Db,
+        device_id: EntityRef,
+        head: &IdentityHead,
+        now_ms: u64,
+    ) -> Result<CommandResult, EngineError> {
+        let target = *device_id.bytes();
+        let withdrawal = db.with_tx(|tx| -> rusqlite::Result<Withdrawal> {
+            let again = self.has_withdrawn(tx, &target)?
+                && self.standing(tx, head, &target)? == WithdrawalOutcome::Reinstated
+                && !self.is_read_bounded(tx, &target)?;
+            Ok(Withdrawal {
+                outcome: if again {
+                    WithdrawalOutcome::Reinstated
+                } else {
+                    WithdrawalOutcome::NotAuthor
+                },
+                read_bound_released: again,
+                keys_resent: if again {
+                    self.resend_every_key(tx, &target, now_ms)?
+                } else {
+                    0
+                },
+                relay_intent_cancelled: false,
+            })
+        })?;
+        Ok(CommandResult::new(device_id, None, [0u8; 16], 0).with_withdrawal(withdrawal))
+    }
+
+    /// Where `target` stands once this device has withdrawn: claimed, retired
+    /// with an identity, or back.
+    fn standing(
+        &self,
+        tx: &Transaction<'_>,
+        head: &IdentityHead,
+        target: &[u8; 16],
+    ) -> rusqlite::Result<WithdrawalOutcome> {
+        if self.is_revoked(tx, target)? || live_revocation_names(tx, head, target, None)? {
+            return Ok(WithdrawalOutcome::StillClaimed);
+        }
+        let identity: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT identity_id FROM devices WHERE device_id = ?",
+                params![&target[..]],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(
+            if identity.as_deref().and_then(to16) == Some(head.identity_id) {
+                WithdrawalOutcome::Reinstated
+            } else {
+                WithdrawalOutcome::RepairRequired
+            },
+        )
+    }
+
+    /// Whether this device's own ledger rows on `target` hold a withdrawal.
+    fn has_withdrawn(&self, conn: &Connection, target: &[u8; 16]) -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM device_revoke_ops
+             WHERE sender = ? AND revoked_device_id = ? AND kind = ?)",
+            params![&self.keychain.device_id()[..], &target[..], WITHDRAW_KIND],
+            |r| r.get(0),
+        )
+    }
+
+    /// Seal every key this device holds to `target`, and return how many. None
+    /// where [`Self::backfill_key_envelopes`] refuses the device: it is
+    /// read-bounded here, or not a member.
+    fn resend_every_key(
+        &self,
+        tx: &Transaction<'_>,
+        target: &[u8; 16],
+        now_ms: u64,
+    ) -> rusqlite::Result<u32> {
+        let d_d_pub: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT d_d_pub FROM devices WHERE device_id = ?",
+                params![&target[..]],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        match d_d_pub.and_then(|p| <[u8; 32]>::try_from(p).ok()) {
+            Some(p) => self.backfill_key_envelopes(tx, target, &p, now_ms, BackfillScope::All),
+            None => Ok(0),
+        }
+    }
+
+    /// The devices this device withdrew a revocation of and still bounds: a
+    /// withdrawal that sent nothing, because another claim stood. Read before
+    /// a peer's op is applied, for [`Self::resend_to_released`].
+    pub(super) fn withdrawn_and_bounded(
+        &self,
+        conn: &Connection,
+    ) -> rusqlite::Result<Vec<[u8; 16]>> {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT b.device_id FROM device_read_bounds b
+             JOIN device_revoke_ops o ON o.revoked_device_id = b.device_id
+             WHERE o.sender = ? AND o.kind = ?",
+        )?;
+        let rows = stmt
+            .query_map(
+                params![&self.keychain.device_id()[..], WITHDRAW_KIND],
+                |r| r.get::<_, Vec<u8>>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.iter().filter_map(|id| to16(id)).collect())
+    }
+
+    /// Send every key to each of `awaited` that the op just applied released.
+    ///
+    /// Two devices that revoked one device and withdraw at once each see the
+    /// other's claim still standing, so neither command sends anything, and
+    /// the bound is released on each only by the other's withdrawal. Whoever
+    /// withdrew sends then. The release is the fold's, so §4's conditions
+    /// still decide: while anyone's claim on the device is live, the bound
+    /// stays and nothing is sent. A device that never withdrew sends nothing.
+    ///
+    /// A failure is logged and the peer's op stands, as for a certificate's
+    /// backfill; repeating the withdrawal here sends the keys again.
+    pub(super) fn resend_to_released(
+        &self,
+        tx: &Transaction<'_>,
+        awaited: &[[u8; 16]],
+        now_ms: u64,
+    ) {
+        for target in awaited {
+            // The backfill reads the bound itself and sends a device that is
+            // still bounded nothing.
+            if let Err(e) = self.resend_every_key(tx, target, now_ms) {
+                tracing::warn!(
+                    ev = "core.device.backfill_failed",
+                    reason = "storage",
+                    subject_h = hex_short(target),
+                    cause = %e,
+                    "could not seal held stream keys to a reinstated device"
+                );
+            }
+        }
     }
 
     /// The devices that could drop a withdrawal op of `feature` naming
@@ -762,18 +886,4 @@ fn advertises(conn: &Connection, device: &[u8; 16], id: &str) -> rusqlite::Resul
         )
         .optional()?;
     Ok(list.is_some_and(|l| l.split('\n').any(|f| f == id)))
-}
-
-/// A `devices` row's `identity_id` and `d_d_pub`, either of which an old row
-/// may lack.
-type CertColumns = (Option<Vec<u8>>, Option<Vec<u8>>);
-
-/// How many `(stream, epoch)` keys this replica has recorded sending `device`.
-fn envelopes_sent_to(conn: &Connection, device: &[u8; 16]) -> rusqlite::Result<u32> {
-    let n: i64 = conn.query_row(
-        "SELECT count(*) FROM key_envelope_recipients WHERE recipient = ?",
-        params![&device[..]],
-        |r| r.get(0),
-    )?;
-    Ok(u32::try_from(n).unwrap_or(u32::MAX))
 }
