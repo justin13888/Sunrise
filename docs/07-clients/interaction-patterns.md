@@ -373,6 +373,10 @@ what the hold can and cannot carry for it is in
   someone is typing is. Asking for capture again leaves the line that is there.
 - **Links that change a task run one at a time**, so two focus links start one
   session.
+- **What is held lasts only while the app runs.** Held links and capture texts
+  are kept in memory and never written to disk, where they would sit
+  unencrypted outside every vault. Quit Sunrise before unlocking and they are
+  gone, so the link has to be followed again.
 - **Links held while nothing was open survive a failed unlock.** Links and
   commands an open vault had not yet acted on are dropped when it closes or is
   switched, except a capture link's text that nobody has added or dismissed:
