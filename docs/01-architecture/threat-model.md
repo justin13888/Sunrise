@@ -119,6 +119,7 @@ What this slice delivers is the **key hierarchy that makes any of it expressible
 - Device key wrapped at rest by an OS-secret-store-protected wrapping key.
 - On platforms with secure enclave (iOS, modern Android, macOS), wrapping key is non-extractable.
 - If the user has set a Sunrise passphrase, plaintext requires both OS unlock *and* passphrase entry.
+- **None of these hold for the web client.** Its database is encrypted, but the key is stored unprotected in the same browser storage, so only the device's own disk encryption stands in the way ([ADR-0055](../11-adr/0055-web-wasm-core.md)).
 
 ## Out of scope
 
