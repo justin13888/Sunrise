@@ -232,7 +232,8 @@ pub struct Calendar {
     pub events: Vec<ICalEvent>,
     /// Everything the parse could not carry. An event says a thing once,
     /// however many of its values it is true of, and past fifty different
-    /// things of one kind says how many more there are.
+    /// things of one kind says how many more there are. The file has limits
+    /// of its own, whose counts name no event (`bounds.rs`).
     pub notices: Vec<ICalNotice>,
 }
 

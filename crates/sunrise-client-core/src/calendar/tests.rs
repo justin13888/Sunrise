@@ -448,6 +448,19 @@ fn a_block_moved_without_an_end_lengthens_no_series() {
     assert_eq!(patch.ends_at, Some(quarter(2, 15)));
 }
 
+/// A block that holds a rule for routines repeats on no day, so it is moved as
+/// the single block it shows as, keeping the time it lasts (#1584).
+#[test]
+fn a_block_with_a_rule_for_routines_is_moved_as_a_single_one() {
+    let tz = reader_zone("America/New_York").unwrap();
+    let on = |h| SunriseTime::floating(date(2026, 11, 1).at(h, 0, 0, 0));
+    let nine = on(9).to_instant(&tz).unwrap().as_millisecond();
+    let mut b = block_between(1, on(1), on(2));
+    b.rrule = Some(sunrise_domain::RRule::parse("FREQ=AFTER_COMPLETION;UNIT=day").unwrap());
+    let patch = moved_block_patch(&b, nine, None, &tz).unwrap();
+    assert_eq!(patch.ends_at, Some(on(11)));
+}
+
 /// A repeating block moved with no end named keeps its length as clock times,
 /// also where the kept end is in the hour the night skips: 09:00 to 10:00
 /// moved to 01:30 ends at 02:30, which that night shows as 03:30, and no event

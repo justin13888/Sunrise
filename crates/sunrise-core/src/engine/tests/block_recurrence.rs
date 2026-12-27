@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::feature::BLOCK_RECURRENCE_FEATURE;
+use sunrise_domain::planner::{PlanIntent, PlanPosition};
 use sunrise_domain::{split_block_id, Block, EditScope};
 
 /// Give block `id` the rule `rule`, as a build that writes series would:
@@ -975,4 +976,106 @@ fn upcoming_lists_a_recurring_block_on_each_day_it_occurs() {
             (on(11), Some("Planning".into()), Some(key(11))),
         ]
     );
+}
+
+/// A rule only a routine can follow (#1584).
+const AFTER_COMPLETION: &str = "FREQ=AFTER_COMPLETION;INTERVAL=1;UNIT=day";
+
+/// The one command that takes a block's rule refuses one that repeats after
+/// completion, and writes nothing.
+#[test]
+fn a_command_cannot_store_a_rule_that_repeats_after_completion_on_a_block() {
+    let e = engine();
+    let mut db = db();
+    let ops = op_count(&db);
+    let err = e
+        .apply(
+            &mut db,
+            import_series(
+                "ics",
+                "x",
+                block_draft(9, 1, Some("Probe")),
+                AFTER_COMPLETION,
+            ),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            EngineError::Validation(ValidationError::Field {
+                field: "block.rrule",
+                ..
+            })
+        ),
+        "{err:?}"
+    );
+    assert_eq!(op_count(&db), ops);
+    assert!(day(&e, &db, 4).is_empty());
+}
+
+/// Such a rule from another device is applied like any other write, and both
+/// devices show the block once, on its own day, as a single one: it is moved,
+/// bound and planned as one, keeps the rule it holds, and both devices agree.
+#[test]
+fn a_block_synced_with_a_rule_that_repeats_after_completion_shows_once_everywhere() {
+    let mut p = synced_pair(ROOT, true);
+    let id =
+        p.ea.apply(
+            &mut p.dba,
+            Command::CreateBlock(block_draft(9, 1, Some("Probe"))),
+        )
+        .unwrap()
+        .entity;
+    p.ea.require_features(&mut p.dba, &[BLOCK_RECURRENCE_FEATURE], false)
+        .unwrap();
+    set_clock(&p.ca, T0 + 1_000);
+    recur(&p.ea, &mut p.dba, id, AFTER_COMPLETION);
+    sync(&mut p);
+    for (e, db) in [(&p.ea, &p.dba), (&p.eb, &p.dbb)] {
+        assert_eq!(day(e, db, 4), vec![(id, Some("Probe".into()), None)]);
+        assert!(day(e, db, 5).is_empty());
+    }
+
+    set_clock(&p.cb, T0 + 2_000);
+    let task = new_task(&p.eb, &mut p.dbb, "Prepare");
+    p.eb.apply(
+        &mut p.dbb,
+        Command::BindTask {
+            block: id,
+            task,
+            occurrence: None,
+        },
+    )
+    .unwrap();
+    let patch = BlockPatch {
+        starts_at: Some(at(5, 9)),
+        ends_at: Some(at(5, 10)),
+        ..retitle("Moved")
+    };
+    p.eb.apply(&mut p.dbb, scoped_update(id, EditScope::All, patch))
+        .unwrap();
+    sync(&mut p);
+    for (e, db) in [(&p.ea, &p.dba), (&p.eb, &p.dbb)] {
+        assert!(day(e, db, 4).is_empty());
+        assert_eq!(day(e, db, 5), vec![(id, Some("Moved".into()), None)]);
+        e.assert_rebuild_identity(db);
+        // A drag names no occurrence, and moves the whole block.
+        let drag = PlanIntent::MoveBlock {
+            block: id,
+            occurrence: None,
+            to_start: at(5, 11),
+        };
+        let diff = e.plan_preview(db, &drag, T0 + 3_000).unwrap();
+        assert!(diff.committable, "{diff:?}");
+        let moved: Vec<_> = diff.moves.iter().map(|m| (m.item, &m.after)).collect();
+        let (start, end) = (at(5, 11), at(5, 12));
+        assert_eq!(moved, [(id, &PlanPosition::Slot { start, end })]);
+    }
+    let on = |db: &Db| read_block(db.conn(), id.bytes()).unwrap().unwrap();
+    assert_eq!(on(&p.dba), on(&p.dbb));
+    assert_eq!(
+        on(&p.dba).rrule,
+        Some(RRule::parse(AFTER_COMPLETION).unwrap())
+    );
+    assert_eq!(on(&p.dba).tasks, [task].into());
 }

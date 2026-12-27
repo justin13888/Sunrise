@@ -244,6 +244,14 @@ impl Engine {
             block.shift_bindings(&e.starts_at);
         }
         block.validate_invariants(&tz)?;
+        // A block that another device gave such a rule is kept and shown once
+        // ([`Block::recurs`]); no command here writes one.
+        if block.rrule.is_some() && !block.recurs() {
+            return Err(EngineError::Validation(ValidationError::Field {
+                field: "block.rrule",
+                constraint: "repeats_on_a_calendar",
+            }));
+        }
         // A series is sealed only once the vault requires `block.recurrence`
         // (ADR-0045 §7): a build without it would draw the anchor alone.
         if block.rrule.is_some() || !block.exceptions.is_empty() || block.split_from.is_some() {
