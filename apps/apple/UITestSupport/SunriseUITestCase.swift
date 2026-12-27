@@ -52,6 +52,7 @@ class SunriseUITestCase: XCTestCase {
     override func tearDown() async throws {
         app.terminate()
         if let scratch { try? FileManager.default.removeItem(at: scratch) }
+        if let launchMark { try? FileManager.default.removeItem(at: launchMark) }
         try await super.tearDown()
     }
 
@@ -74,11 +75,37 @@ class SunriseUITestCase: XCTestCase {
     /// full-screen terminal can leave the window behind it, where nothing is
     /// hittable. `activate()` asks for the front on the test's behalf. iOS
     /// launches into the foreground regardless.
-    private func launchInFront() {
-        app.launch()
+    ///
+    /// On iOS the launch is checked for having taken the test's arguments. In
+    /// CI run 51987057675 it had not: 0.7 s before the test launched the app,
+    /// `donotdisturbd` had asked for it in the background, to run its Focus
+    /// filter, and iOS gave the test that process, started with no arguments.
+    /// It opened the simulator's own vault rather than the scratch one, and a
+    /// sheet no test expects covered the tabs. The app marks a launch that has
+    /// its arguments (`UITestHarness.session`), so one without is ended and
+    /// made again.
+    private func launchInFront(file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
+        app.launch()
         app.activate()
+        #else
+        guard let launchMark else { return app.launch() }
+        for _ in 0..<3 {
+            try? FileManager.default.removeItem(at: launchMark)
+            app.launch()
+            let marked = waitUntil(timeout: 10) {
+                FileManager.default.fileExists(atPath: launchMark.path(percentEncoded: false))
+            }
+            if marked { return }
+            app.terminate()
+        }
+        XCTFail("the app never started with this test's launch arguments", file: file, line: line)
         #endif
+    }
+
+    /// The file the app leaves beside ``scratch`` when it starts with it.
+    private var launchMark: URL? {
+        scratch.map { $0.deletingLastPathComponent().appending(path: $0.lastPathComponent + ".launched") }
     }
 
     // MARK: - A seeded relay
