@@ -5,7 +5,12 @@
 //! overrides are one. It says each thing once, and lists the first
 //! [`MAX_LISTED`] different things of each kind ([`NoticeCode`]). The rest are
 //! counted: one more notice of that kind says how many different ones there
-//! were. A notice about no event is always kept.
+//! were.
+//!
+//! The file has limits of its own, so that many small events hold no more than
+//! one large one: of each kind it lists [`MAX_LISTED_IN_FILE`] different texts,
+//! and as many that repeat one of those about something else. The rest are
+//! counted for the file, by kind.
 
 use super::{ICalNotice, NoticeCode};
 use std::collections::{HashMap, HashSet};
@@ -22,6 +27,12 @@ const MAX_DETAIL: usize = 1_000;
 /// counted instead. A real event has a handful of things Sunrise cannot hold.
 /// Each kind has its own, so that no number of small problems hides a loss.
 const MAX_LISTED: usize = 50;
+
+/// How many different texts of one kind a file lists, and how many repeats of
+/// them. A large export says that attendees are not kept once for each
+/// meeting; the repeats have their own limit so that they do not hide the one
+/// rule that was dropped.
+const MAX_LISTED_IN_FILE: usize = 500;
 
 /// `text` as a notice repeats it: cut short when it is long.
 pub(crate) fn quoted(text: &str) -> String {
@@ -51,6 +62,13 @@ impl ICalNotice {
             detail: cut(detail, MAX_DETAIL),
         }
     }
+}
+
+/// What a notice says, as what tells it from another of its kind.
+fn hash_of(detail: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    detail.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// What an event has said, and how many different things of each kind.
@@ -102,9 +120,7 @@ impl EventNotices {
     /// Report `detail`.
     pub(crate) fn push(&mut self, code: NoticeCode, detail: &str) {
         let notice = ICalNotice::new(code, "", detail);
-        let mut hasher = DefaultHasher::new();
-        notice.detail.hash(&mut hasher);
-        let thing = hasher.finish();
+        let thing = hash_of(&notice.detail);
         match self.said.say(code, thing) {
             Fate::Repeated => {}
             Fate::Listed => self.listed.push((thing, notice)),
@@ -113,10 +129,74 @@ impl EventNotices {
     }
 }
 
+/// What a file has listed of one kind, and how many it did not.
+#[derive(Default)]
+struct Kind {
+    /// The different texts listed, by hash.
+    texts: HashSet<u64>,
+    repeats: usize,
+    unlisted: usize,
+}
+
+impl Kind {
+    /// Whether the file lists another notice of this kind, one that says
+    /// `thing`.
+    fn list(&mut self, thing: u64) -> bool {
+        if self.texts.contains(&thing) {
+            self.repeats += 1;
+            return self.repeats <= MAX_LISTED_IN_FILE;
+        }
+        self.texts.len() < MAX_LISTED_IN_FILE && self.texts.insert(thing)
+    }
+}
+
+/// The notices a file lists.
+#[derive(Default)]
+struct Listed {
+    all: Vec<ICalNotice>,
+    kinds: Vec<(NoticeCode, Kind)>,
+}
+
+impl Listed {
+    fn kind(&mut self, code: NoticeCode) -> &mut Kind {
+        let at = self.kinds.iter().position(|(c, _)| *c == code);
+        let at = at.unwrap_or_else(|| {
+            self.kinds.push((code, Kind::default()));
+            self.kinds.len() - 1
+        });
+        &mut self.kinds[at].1
+    }
+
+    /// List `notice`, which says `thing`, or count it where the file has no
+    /// more room.
+    fn push(&mut self, notice: ICalNotice, thing: u64) {
+        let kind = self.kind(notice.code);
+        if kind.list(thing) {
+            self.all.push(notice);
+        } else {
+            kind.unlisted += 1;
+        }
+    }
+
+    /// Say that the event `uid` did not list `more` of a kind. Once the file
+    /// has not listed one either, which may be this event's, there is one count
+    /// for all of them.
+    fn count(&mut self, code: NoticeCode, uid: Option<&str>, more: usize) {
+        let detail = format!("{more} more of this kind in this event, not listed");
+        let kind = self.kind(code);
+        if kind.unlisted == 0 && kind.list(hash_of(&detail)) {
+            let uid = uid.map(ToOwned::to_owned);
+            self.all.push(ICalNotice { code, uid, detail });
+        } else {
+            kind.unlisted += more;
+        }
+    }
+}
+
 /// The notices of a file.
 #[derive(Default)]
 pub(crate) struct Notices {
-    all: Vec<ICalNotice>,
+    listed: Listed,
     /// What each event that said anything has said, and its `UID` as a notice
     /// repeats it.
     events: Vec<(Option<String>, Said)>,
@@ -128,7 +208,9 @@ impl Notices {
     /// Report `detail` about the file, or about something in it that has no
     /// `UID`.
     pub(crate) fn push(&mut self, code: NoticeCode, detail: &str) {
-        self.all.push(ICalNotice::new(code, "", detail));
+        let notice = ICalNotice::new(code, "", detail);
+        let thing = hash_of(&notice.detail);
+        self.listed.push(notice, thing);
     }
 
     /// Report what was found in the event `uid`, beside what it has said
@@ -151,7 +233,7 @@ impl Notices {
         for (thing, mut notice) in own.listed {
             if said.say(notice.code, thing) == Fate::Listed {
                 notice.uid.clone_from(uid);
-                self.all.push(notice);
+                self.listed.push(notice, thing);
             }
         }
         // One this event only counted has a full list before it here too.
@@ -160,22 +242,29 @@ impl Notices {
         }
     }
 
-    /// Everything reported, in the order it was, and then how many each event
-    /// did not list.
+    /// Everything listed, in the order it was reported, then how many each
+    /// event did not list, and then how many the file did not. The counts and
+    /// the notices listed add up to all that was reported.
     pub(crate) fn into_vec(self) -> Vec<ICalNotice> {
-        let mut all = self.all;
+        let mut listed = self.listed;
         for (uid, said) in self.events {
             for (code, different) in said.different {
                 if different > MAX_LISTED {
-                    all.push(ICalNotice {
-                        code,
-                        uid: uid.clone(),
-                        detail: format!(
-                            "{} more of this kind in this event, not listed",
-                            different - MAX_LISTED
-                        ),
-                    });
+                    listed.count(code, uid.as_deref(), different - MAX_LISTED);
                 }
+            }
+        }
+        let Listed { mut all, kinds } = listed;
+        for (code, kind) in kinds {
+            if kind.unlisted > 0 {
+                all.push(ICalNotice {
+                    code,
+                    uid: None,
+                    detail: format!(
+                        "{} more of this kind in this file, not listed",
+                        kind.unlisted
+                    ),
+                });
             }
         }
         all
