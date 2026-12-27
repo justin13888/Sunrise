@@ -10,10 +10,15 @@
 //! may publish its certificate again, which has whoever receives it pass on what
 //! keys it holds. B may run `core-v0.2.0`, which passes on R's keys as its own.
 //!
+//! Now and then a device mints for the Streams it could not write to, as one does
+//! that has gone a week without a write.
+//!
 //! # What is asserted of whom
 //!
-//! No step is left out. Two things are not asserted, because they do not hold
-//! (ADR-0041 §Decision 4):
+//! No step is left out and no order of the ops is. Some things are not asserted,
+//! because they do not hold (ADR-0041 §Decision 4, and #1600). Each is marked
+//! `Narrowed` where it is left out, with the reason and the test in `limits` that
+//! shows it. Besides those:
 //!
 //! - **A device that has not heard of a revocation is not bounded by it.** Each
 //!   write is held to the revocations its writer knew.
@@ -51,6 +56,9 @@ enum Step {
     All { from: usize, to: usize },
     /// `who` writes a task.
     Write { who: usize },
+    /// `who` mints for the Streams it could not write to, long after their keys
+    /// arrived and with nobody heard from since.
+    Rest { who: usize },
     /// `who` publishes its certificate again, as a rename does, and it reaches
     /// `to`, which seals `who` what it may lack.
     Publish { who: usize, to: usize },
@@ -122,6 +130,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(from, to, op)| Step::One { from, to, op }),
         2 => (device(), device()).prop_map(|(from, to)| Step::All { from, to }),
         2 => device().prop_map(|who| Step::Write { who }),
+        1 => device().prop_map(|who| Step::Rest { who }),
         2 => (device(), device()).prop_map(|(who, to)| Step::Publish { who, to }),
         3 => (device(), any::<bool>(), at, any::<bool>(), names, any::<bool>())
             .prop_map(|(to, meta, at, ground, names, hidden)| {
@@ -137,7 +146,7 @@ struct Aware {
     task: EntityRef,
     /// What the task was sealed under, and what a write to the vault-meta
     /// stream would have been.
-    keys: [([u8; 16], u32, StreamKey); 2],
+    keys: Vec<([u8; 16], u32, StreamKey)>,
     /// The devices it knew to be cut off, B among them while it was.
     cut: Vec<usize>,
 }
@@ -145,12 +154,30 @@ struct Aware {
 struct Run {
     n: Vec<Node>,
     older_b: bool,
+    /// One author's ops after another's, whatever they were written in answer to.
+    reorders: bool,
     planted: BTreeSet<[u8; 8]>,
     /// The last vault-meta key R planted with each device.
     under: BTreeMap<usize, (u32, StreamKey)>,
     aware: Vec<Aware>,
     /// Each write of an honest device, and which.
     honest: Vec<(EntityRef, usize)>,
+    /// Who made each key, and the devices it knew to be cut off then.
+    made: BTreeMap<[u8; 8], (usize, Vec<usize>)>,
+    /// A key, and a device it was minted to be kept from, where the key reached
+    /// somebody that had not heard of that and has no way to tell.
+    early: BTreeSet<([u8; 8], usize)>,
+    /// The last row of `stream_keys` seen at each device.
+    seen: Vec<i64>,
+}
+
+/// Who revokes `target`.
+const fn revoker(target: usize) -> usize {
+    if target == Q {
+        C
+    } else {
+        A
+    }
 }
 
 impl Run {
@@ -165,6 +192,95 @@ impl Run {
         who == B && self.older_b
     }
 
+    fn knows_are_cut(&self, who: usize) -> Vec<usize> {
+        let cut = [B, R, Q].into_iter();
+        cut.filter(|&t| self.knows_is_cut(who, t)).collect()
+    }
+
+    /// Look at the keys that are new at `who`. Called after every op and every
+    /// command, because what a device knows as a key comes is what counts.
+    fn note_keys(&mut self, who: usize) {
+        let new: Vec<(i64, [u8; 8], bool)> = {
+            let sql = "SELECT rowid, key_id, source = 'local' FROM stream_keys WHERE rowid > ?";
+            let mut stmt = self.n[who].db.conn().prepare(sql).unwrap();
+            let rows = stmt.query_map([self.seen[who]], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+            rows.unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        for (row, key, local) in new {
+            self.seen[who] = self.seen[who].max(row);
+            if local {
+                let cut = self.knows_are_cut(who);
+                self.made.entry(key).or_insert((who, cut));
+                continue;
+            }
+            let Some((maker, cut)) = self.made.get(&key) else {
+                continue;
+            };
+            for &target in cut {
+                // Where the maker revoked the device itself, its log has a hole
+                // here, and only `core-v0.2.0` does not look.
+                let can_tell = *maker == revoker(target) && !self.is_older(who);
+                if !can_tell && !self.knows_is_cut(who, target) {
+                    self.early.insert((key, target));
+                }
+            }
+        }
+    }
+
+    /// `to` is sent `env`. A refused op is an adversary's or an early one, and
+    /// the last round delivers everything again.
+    fn give(&mut self, to: usize, env: &[u8]) {
+        let node = &mut self.n[to];
+        let _ = node.e.apply_remote_all(&mut node.db, env);
+        self.note_keys(to);
+    }
+
+    /// Give `to` those of `envs` it lacks.
+    fn give_all(&mut self, to: usize, envs: &[Vec<u8>]) {
+        let held: BTreeSet<Vec<u8>> = arrived(&self.n[to].db).into_iter().collect();
+        for env in envs.iter().filter(|env| !held.contains(*env)) {
+            self.give(to, env);
+        }
+    }
+
+    /// Deliver everything to everybody, until a round brings nothing new: in the
+    /// order it came to whoever passes it on, or one author after another.
+    fn settle(&mut self) {
+        for _ in 0..8 {
+            let count = |n: &[Node]| -> i64 { n.iter().map(|n| op_count(&n.db)).sum() };
+            let before = count(&self.n);
+            for to in 0..self.n.len() {
+                for from in 0..self.n.len() {
+                    if from != to {
+                        let from = &self.n[from];
+                        let envs = if self.reorders {
+                            own_ops(from)
+                        } else {
+                            arrived(&from.db)
+                        };
+                        self.give_all(to, &envs);
+                    }
+                }
+            }
+            if count(&self.n) == before {
+                return;
+            }
+        }
+        panic!("the account never settled");
+    }
+
+    /// `who` mints for the Streams it could not write to. Returns how many.
+    fn rest(&mut self, who: usize) -> usize {
+        const LATER: u64 = T0 + 30 * 86_400_000;
+        let Node { e, db } = &mut self.n[who];
+        let clock = Arc::clone(&e.clock);
+        e.clock = Arc::new(FakeClock(PLMutex::new(LATER)));
+        let minted = e.mint_for_resting_streams(db).unwrap();
+        e.clock = clock;
+        self.note_keys(who);
+        minted
+    }
+
     fn write(&mut self, who: usize, honest: bool) {
         // Read first, because this is the key the write below takes.
         let keys = STREAMS.map(|stream| {
@@ -172,6 +288,7 @@ impl Run {
             (stream, epoch, key)
         });
         let task = self.n[who].write("a task");
+        self.note_keys(who);
         if !honest {
             return;
         }
@@ -184,26 +301,39 @@ impl Run {
                 );
             }
         }
-        // Narrowed (1 of 4): what a device writes that knows it is cut off
-        // itself is not held to be closed to R. It may not mint, and stays on
-        // the vault-meta epoch the others share. ADR-0041 §Decision 4, "What is
-        // left open". Shown by
-        // `limits::a_revoked_device_writes_where_another_one_reads`.
-        if self.is_older(who) || self.knows_is_cut(who, who) {
+        if self.is_older(who) {
             return;
         }
-        let cut: Vec<usize> = [B, R, Q]
-            .into_iter()
-            .filter(|&target| self.knows_is_cut(who, target))
-            .collect();
+        let mut keys = keys.to_vec();
+        // Narrowed (1 of 4): what a device that knows it is cut off itself writes
+        // *to the vault-meta stream* is not held to be closed to the others it
+        // knows are. It may not mint, and stays there on the epoch the others
+        // share. On any other Stream it mints like everybody, and that is held.
+        // ADR-0041 §Decision 4, "What is left open". Shown by
+        // `limits::a_revoked_device_writes_where_another_one_reads`.
+        if self.knows_is_cut(who, who) {
+            keys.retain(|(stream, ..)| *stream != META_STREAM);
+        }
+        let mut cut = self.knows_are_cut(who);
+        cut.retain(|&target| target != who);
         self.aware.push(Aware { task, keys, cut });
     }
 
     /// Every write so far whose writer knew `target` was cut off is closed to
     /// it.
+    ///
+    /// Narrowed (4 of 4): but for a write under a key that reached somebody before
+    /// the revocation it was minted for did, where nothing told that device so. It
+    /// can seal the key to `target`. An honest relay does not bring that about, and
+    /// another one can (#1600). Shown by
+    /// `limits::a_relay_that_reorders_has_an_epoch_sealed_to_a_revoked_device` and,
+    /// for an older B, by
+    /// `limits::an_older_build_passes_an_epoch_on_without_its_revocation`.
+    /// Everything else is asserted of such a run too.
     fn assert_closed_to(&self, target: usize) {
+        let early = |key| self.early.contains(&(stream_key_id(key), target));
         for w in self.aware.iter().filter(|w| w.cut.contains(&target)) {
-            for (stream, epoch, key) in &w.keys {
+            for (stream, epoch, key) in w.keys.iter().filter(|(.., key)| !early(key)) {
                 assert!(
                     !self.n[target]
                         .e
@@ -213,7 +343,8 @@ impl Run {
                     "device {target} holds the key of a write made knowing it was cut, epoch {epoch}"
                 );
             }
-            assert!(!self.n[target].reads(w.task));
+            let mut of_task = w.keys.iter().filter(|k| k.0 == PRIVATE_DOMAIN_BYTES);
+            assert!(of_task.any(|(.., key)| early(key)) || !self.n[target].reads(w.task));
         }
     }
 
@@ -269,6 +400,8 @@ impl Run {
         let before = self.live(to, stream);
         let (r, target) = two(&mut self.n, R, to);
         send(r, target);
+        self.note_keys(R);
+        self.note_keys(to);
         let after = self.live(to, stream);
         if self.knows_is_cut(to, R) && !self.is_older(to) && before.0 == after.0 {
             assert_eq!(before.1, after.1, "R made device {to} mint");
@@ -371,38 +504,20 @@ impl Run {
             match s {
                 Step::One { from, to, op } => {
                     let log = arrived(&self.n[*from].db);
-                    let at = op.index(log.len());
-                    // Narrowed (4 of 4): a key comes after whatever its sender
-                    // had by then, which can be the revocation it was minted
-                    // for, and so it does in `settle_in_order`. An honest relay
-                    // keeps that order and another one need not (#1600). Shown by
-                    // `limits::a_relay_that_reorders_has_an_epoch_sealed_to_a_revoked_device`
-                    // and, for an older B,
-                    // `limits::an_older_build_passes_an_epoch_on_without_its_revocation`.
-                    //
-                    // Anything else comes in any order. A refused op is an
-                    // adversary's or an early one, and the last round delivers
-                    // everything again.
-                    let first = if self.n[*from].seals_a_key(&log[at]) {
-                        0
-                    } else {
-                        at
-                    };
-                    let to = &mut self.n[*to];
-                    for env in &log[first..=at] {
-                        let _ = to.e.apply_remote_all(&mut to.db, env);
-                    }
+                    self.give(*to, &log[op.index(log.len())]);
                 }
                 Step::All { from, to } if from != to => {
-                    let (to, from) = two(&mut self.n, *to, *from);
-                    pass_on_what_arrived(from, to);
+                    let envs = arrived(&self.n[*from].db);
+                    self.give_all(*to, &envs);
                 }
                 Step::Write { who } => self.write(*who, honest.contains(who)),
+                Step::Rest { who } => {
+                    self.rest(*who);
+                }
                 Step::Publish { who, to } if who != to => {
                     self.n[*who].publish_cert();
                     let cert = last_meta_op(&self.n[*who]);
-                    let to = &mut self.n[*to];
-                    let _ = to.e.apply_remote_all(&mut to.db, &cert);
+                    self.give(*to, &cert);
                 }
                 Step::All { .. } | Step::Publish { .. } => {}
                 Step::Plant {
@@ -541,6 +656,7 @@ struct Case {
     after: Vec<Step>,
     older_b: bool,
     q_first: bool,
+    reorders: bool,
 }
 
 fn check(case: &Case) -> Result<(), TestCaseError> {
@@ -553,35 +669,48 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
         after,
         older_b,
         q_first,
+        reorders,
     } = case;
     let mut run = Run {
         n: account(6),
         older_b: *older_b,
+        reorders: *reorders,
         planted: BTreeSet::new(),
         under: BTreeMap::new(),
         aware: Vec::new(),
         honest: Vec::new(),
+        made: BTreeMap::new(),
+        early: BTreeSet::new(),
+        seen: vec![0; 6],
     };
+    for who in 0..run.n.len() {
+        run.note_keys(who);
+    }
     let (b, r, q) = (run.n[B].id(), run.n[R].id(), run.n[Q].id());
     run.n[B].is_older_build(*older_b);
 
     run.n[A].revoke(b);
+    run.note_keys(A);
     run.play(b_out, &STAYED);
     let revoke = [(A, r), (C, q)];
     let (first, second) = if *q_first { (1, 0) } else { (0, 1) };
     run.n[revoke[first].0].revoke(revoke[first].1);
+    run.note_keys(revoke[first].0);
     run.play(r_out, &STAYED);
     run.n[revoke[second].0].revoke(revoke[second].1);
+    run.note_keys(revoke[second].0);
     run.play(q_out, &STAYED);
     run.assert_closed_to(B);
     prop_assert_eq!(run.n[A].withdraw(b).outcome, WithdrawalOutcome::Reinstated);
+    run.note_keys(A);
     run.play(b_back, &STAYED);
     run.play(after, &MEMBERS);
-    settle_in_order(&mut run.n);
+    run.settle();
     // ADR-0056 §4: an epoch a third device minted before it heard of the
     // withdrawal reaches B when the withdrawal is repeated.
     run.n[A].withdraw(b);
-    settle_in_order(&mut run.n);
+    run.note_keys(A);
+    run.settle();
 
     for who in MEMBERS {
         prop_assert!(CUT.iter().all(|&target| run.knows_is_cut(who, target)));
@@ -591,11 +720,11 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
     for who in STAYED {
         run.write(who, true);
     }
-    settle_in_order(&mut run.n);
+    run.settle();
     let apart = run.is_b_apart();
     let members = if apart { &MEMBERS[..3] } else { &MEMBERS[..] };
     run.write(B, !apart);
-    settle_in_order(&mut run.n);
+    run.settle();
     let settled = MEMBERS.map(|who| unheard::minted(&run.n[who]));
     for (before, settled) in before.iter().zip(&settled) {
         prop_assert!(*settled <= before + 2, "one mint for each Stream at most");
@@ -609,13 +738,13 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
     if apart {
         for who in STAYED {
             run.write(who, true);
-            settle_in_order(&mut run.n);
+            run.settle();
         }
     }
     let settled = MEMBERS.map(|who| unheard::minted(&run.n[who]));
     for &who in members {
         run.write(who, true);
-        settle_in_order(&mut run.n);
+        run.settle();
         for stream in STREAMS {
             let live = writes_under(&mut run.n[who], stream);
             for i in members {
@@ -625,6 +754,10 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
                 prop_assert!(!holds(&run.n[i], stream, &live));
             }
         }
+    }
+    // Every Stream has a key to write under now, so nothing is minted for one.
+    for &who in members {
+        prop_assert_eq!(run.rest(who), 0, "device {} mints unasked", who);
     }
     let last = MEMBERS.map(|who| unheard::minted(&run.n[who]));
     prop_assert_eq!(
@@ -659,42 +792,12 @@ fn arrived(db: &Db) -> Vec<Vec<u8>> {
     envs.collect::<rusqlite::Result<_>>().unwrap()
 }
 
-/// Give `to` everything `from` has that it lacks, in that order.
-fn pass_on_what_arrived(from: &Node, to: &mut Node) {
-    let held: BTreeSet<Vec<u8>> = arrived(&to.db).into_iter().collect();
-    for env in arrived(&from.db) {
-        if !held.contains(&env) {
-            let _ = to.e.apply_remote_all(&mut to.db, &env);
-        }
-    }
-}
-
-/// [`settle_with`], in the order a relay keeps between authors too.
-fn settle_in_order(nodes: &mut [Node]) {
-    let count = |nodes: &[Node]| -> i64 { nodes.iter().map(|n| op_count(&n.db)).sum() };
-    for _ in 0..8 {
-        let before = count(nodes);
-        for i in 0..nodes.len() {
-            for j in 0..nodes.len() {
-                if i != j {
-                    let (to, from) = two(nodes, i, j);
-                    pass_on_what_arrived(from, to);
-                }
-            }
-        }
-        if count(nodes) == before {
-            return;
-        }
-    }
-    panic!("the account never settled");
-}
-
-impl Node {
-    fn seals_a_key(&self, env: &[u8]) -> bool {
-        let inner = self.e.keychain.open_op(env).ok();
-        let inner = inner.and_then(|blob| decode_inner_op(&blob).ok());
-        matches!(inner, Some(InnerOp::KeyEnvelope(_)))
-    }
+/// Every op `n` wrote itself, by stream.
+fn own_ops(n: &Node) -> Vec<Vec<u8>> {
+    let sql = "SELECT envelope FROM ops WHERE device_id = ? ORDER BY stream_id, seq";
+    let mut stmt = n.db.conn().prepare(sql).unwrap();
+    let envs = stmt.query_map([&n.id()[..]], |r| r.get(0)).unwrap();
+    envs.collect::<rusqlite::Result<_>>().unwrap()
 }
 
 /// What each device reads at the end. `apart` says that B has lost touch.
@@ -799,6 +902,7 @@ proptest! {
         after in steps(),
         older_b in any::<bool>(),
         q_first in any::<bool>(),
+        reorders in any::<bool>(),
     ) {
         check(&Case {
             b_out,
@@ -808,6 +912,7 @@ proptest! {
             after,
             older_b,
             q_first,
+            reorders,
         })?;
     }
 }
