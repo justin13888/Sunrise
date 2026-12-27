@@ -118,6 +118,7 @@ export function PassphraseSettings({
                     <h4>{text.change()}</h4>
                     <ul>
                         <li>{text.aboutForgotten()}</li>
+                        <li>{text.aboutChange()}</li>
                         <li>{text.aboutBrowser()}</li>
                     </ul>
                     <NewPassphraseForm

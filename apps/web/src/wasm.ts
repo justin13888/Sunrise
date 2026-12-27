@@ -8,11 +8,11 @@
  * falls back to a `localStorage` stub with the same surface, so the shell
  * still renders.
  *
- * It never does that to a vault with a passphrase (ADR-0087). A stub in its
- * place would show an empty list as if the vault were gone, and take new
- * tasks into storage nothing protects. So a vault that is `locked` or
- * `unavailable` says so, and the stub is used only where the page has seen
- * for itself that no wrapped root exists.
+ * It never does that to a vault with a passphrase, or to one whose key is
+ * gone (ADR-0087). A stub in its place would show an empty list as if the
+ * vault were gone, and take new tasks into storage nothing protects. So a
+ * vault that is `locked` or `unavailable` says so, and the stub is used only
+ * where the page has looked for itself and found neither.
  *
  * Everything below `loadVault` is pure and is what `wasm.test.ts` drives: the
  * call each method makes, and how a reply becomes `Task`s. The calls are the
@@ -22,9 +22,9 @@
  */
 
 import {
+    lookForVault,
     type Protection,
     type RootDirectory,
-    wrappedRootPresence,
 } from "./vault-root";
 
 export type TaskState = "todo" | "in_progress" | "done" | "cancelled";
@@ -142,8 +142,16 @@ export type Vault =
     | LockedVault
     /** No vault, and none that could be hidden: tasks go to `localStorage`. */
     | { kind: "stub"; core: CoreApi }
-    /** There is, or may be, a protected vault, and it did not open. */
-    | { kind: "unavailable"; reason: string };
+    /**
+     * There is, or may be, a vault that a stub would hide, and it did not
+     * open. `keyless`: its key is gone. `refused`: the browser gives this
+     * page no storage. `failed`: anything else, which may pass.
+     */
+    | {
+          kind: "unavailable";
+          cause: "failed" | "keyless" | "refused";
+          reason: string;
+      };
 
 let cached: Promise<Vault> | null = null;
 
@@ -215,23 +223,26 @@ export function makeWorkerCore(call: CoreCall, now: () => number): CoreApi {
 
 /**
  * What to show when no worker can open the vault. The stub, but only once the
- * page has looked in OPFS and found no wrapped root. A browser that has OPFS
- * and will not say (a private window, a storage error) gets no stub either.
+ * page has looked in OPFS and found nothing it would hide. A browser that has
+ * OPFS and will not say (a private window, a storage error) gets no stub
+ * either.
  */
 async function withoutWorker(env: WorkerEnv, reason: string): Promise<Vault> {
     const storage = env.navigator?.storage as
         | { getDirectory?: () => Promise<RootDirectory> }
         | undefined;
-    const presence =
+    const look =
         typeof storage?.getDirectory === "function"
-            ? await wrappedRootPresence(async () => {
+            ? await lookForVault(async () => {
                   // Called on `storage`, which the browser insists on.
                   return (await storage.getDirectory?.()) as RootDirectory;
               })
-            : "absent";
-    if (presence !== "absent") {
+            : "none";
+    if (look !== "none") {
         console.warn(`the vault did not open: ${reason}`);
-        return { kind: "unavailable", reason };
+        const cause =
+            look === "keyless" || look === "refused" ? look : "failed";
+        return { kind: "unavailable", cause, reason };
     }
     console.warn(`web core unavailable, using the stub: ${reason}`);
     return { kind: "stub", core: makeStub() };

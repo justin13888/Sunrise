@@ -62,6 +62,11 @@ somebody trying the app out. What it costs is said before one is set:
 - The old, unprotected bytes of the key may still be recoverable from the disk.
   OPFS has no secure erase, and an SSD would not honour one. The root does not
   change, so those bytes would open what is added later too.
+- **Changing the passphrase does not change the root either.** A copy of the
+  profile from before the change, or the old wrapped bytes recovered from the
+  disk, still gives up the root to whoever knows the old passphrase, and that
+  root opens what is added later. The change form says so. A changed passphrase
+  helps against somebody who has it and gets at the profile only afterwards.
 - A passphrase the browser saves is in the profile it is meant to protect
   against.
 
@@ -80,14 +85,18 @@ closing the tab is what locks the vault.
 
 `locked`, a wrong passphrase, and a vault that will not open are states of their
 own, each with its own text. The page falls back to the `localStorage` stub only
-once it has looked in OPFS itself and found no wrapped root. That covers a
+once it has looked in OPFS itself and found neither a wrapped root nor a
+database without its key (§5). That covers a
 missing bundle, a worker that dies and a browser that cannot run the core at
 all. A stub there would look like an empty vault and would take new tasks into
 storage nothing protects.
 
 A browser that has OPFS and will not say what is in it, as some private windows
 do, gets the error and not the stub. The page cannot tell that apart from a
-storage fault that hides a real vault.
+storage fault that hides a real vault. It can tell where the refusal comes: a
+browser that will not hand over the storage at all is told about private windows
+and the site's storage setting, since reloading would not help. A failure after
+that is told to reload.
 
 ### 5. The files, and a tab that dies between two writes
 
@@ -118,6 +127,11 @@ The rules for what a dead tab leaves:
   raw root beside it, is an error. So is one from a newer build, whatever is
   beside it. A new root would open nothing and would hide that the old one is
   gone.
+- **No root is minted while a database exists.** A database with no root file has
+  lost its key, and the page says so in place of the stub. The worker and the
+  page look for `vault.db` in the pool VFS's slots, by the name each slot starts
+  with. The page also says so when the raw root is there and is not 32 bytes.
+  Only an origin with neither root nor database starts a new vault.
 
 **Two tabs** cannot do this at once. The core worker takes the `sunrise-vault`
 lock (ADR-0055 §4) before it first reads any of these files and holds it until it
@@ -146,6 +160,7 @@ key or root is in a log, an error or a URL.
 |---|---|---|
 | a copy of the browser profile, or the origin's storage, while the vault is closed | opens the vault | has to guess the passphrase |
 | that copy, and the raw root recovered from the disk | opens the vault | opens the vault |
+| a copy from before the passphrase was changed, and the old passphrase | opens the vault | opens the vault |
 | the use of the tab while the vault is open | reads it | reads it |
 | script on the origin, or a browser extension that can reach the page | reads it | reads it once it is unlocked, and can take the passphrase as it is typed |
 
@@ -154,7 +169,7 @@ key or root is in a log, an error or a URL.
 | Option | Why rejected |
 |---|---|
 | Derive the database key from the passphrase | A change of passphrase would rewrite the whole database, and there would be no root to give a paired device later. |
-| Mint a new root when a passphrase is set | It would make the old bytes on disk useless against later data, which wrapping does not. It means re-encrypting the database in OPFS with `sqlcipher_export` or `PRAGMA rekey`, and rewrapping every key the root wraps inside it, with no way back if the tab dies. The text says what is left instead. |
+| Mint a new root when a passphrase is set or changed | It would make the old bytes on disk, and older copies of the profile, useless against later data, which wrapping does not. It means re-encrypting the database in OPFS with `sqlcipher_export` or `PRAGMA rekey`, and rewrapping every key the root wraps inside it, with no way back if the tab dies. The text says what is left instead. |
 | Remember the key in IndexedDB as a non-extractable `CryptoKey` | §3. |
 | A required passphrase | §2. |
 | WebAuthn's PRF extension in place of a passphrase | It would be stronger, and needs an authenticator that supports it, which not every browser and device named in [`web.md`](../07-clients/web.md) has. It can wrap the same root later, as another file. |

@@ -17,8 +17,9 @@
  * - a whole wrapped file wins over a raw root, so a half-finished change
  *   never leaves the vault less protected than the user was last told;
  * - what a dead tab left is cleared only once the vault has opened;
- * - a root is minted only where none of the three files is there. A wrapped
- *   file that cannot be read is an error, never an empty vault.
+ * - a root is minted only where none of the three files is there, and no
+ *   database either. A wrapped file that cannot be read, or a database whose
+ *   key is gone, is an error, never an empty vault.
  */
 
 /** The vault root as it is, when there is no passphrase. */
@@ -28,6 +29,19 @@ export const WRAPPED_FILE = "sunrise-vault-root-wrapped";
 /** The next `WRAPPED_FILE`, while the passphrase is being changed. */
 export const NEXT_FILE = "sunrise-vault-root-wrapped.next";
 export const ROOT_BYTES = 32;
+
+/** The vault's directory inside the pool VFS. */
+export const VAULT_DIR = "/sunrise";
+/**
+ * Where OPFS holds the database: in the pool's directories (`POOL_DIRECTORY`
+ * in `sunrise-core-wasm`), in a slot under a random name. A slot is a header
+ * that starts with the SQLite file's name, then the file's bytes.
+ */
+export const DATABASE = {
+    pool: [".sunrise-sahpool", ".opaque"],
+    name: `${VAULT_DIR}/vault.db`,
+    header: 4096,
+};
 
 /**
  * What a passphrase does for this vault now. `incomplete` is a vault with a
@@ -57,12 +71,15 @@ export interface RootDirectory {
         name: string,
         options?: { create: boolean },
     ): Promise<RootFileHandle>;
+    getDirectoryHandle(name: string): Promise<RootDirectory>;
     removeEntry(name: string): Promise<void>;
+    /** Directories are among them, and have no `getFile`. */
+    values(): AsyncIterable<{ kind: string; getFile?(): Promise<Blob> }>;
 }
 
 /** The part of a `FileSystemFileHandle` this uses. */
 export interface RootFileHandle {
-    getFile(): Promise<{ arrayBuffer(): Promise<ArrayBuffer> }>;
+    getFile(): Promise<{ size: number; arrayBuffer(): Promise<ArrayBuffer> }>;
     createSyncAccessHandle(): Promise<{
         truncate(size: number): void;
         write(buffer: Uint8Array, options: { at: number }): number;
@@ -75,27 +92,85 @@ function isNotFound(e: unknown): boolean {
     return (e as { name?: unknown } | null)?.name === "NotFoundError";
 }
 
-/**
- * Whether a passphrase protects the vault behind `getDirectory`, read from
- * the page: `unknown` when the browser would not say. It takes no lock and
- * changes nothing.
- */
-export async function wrappedRootPresence(
-    getDirectory: () => Promise<Pick<RootDirectory, "getFileHandle">>,
-): Promise<"absent" | "present" | "unknown"> {
+/** The file's handle, or `null` when it does not exist. */
+async function find(
+    dir: RootDirectory,
+    name: string,
+): Promise<RootFileHandle | null> {
     try {
-        const dir = await getDirectory();
-        for (const name of [WRAPPED_FILE, NEXT_FILE]) {
-            try {
-                await dir.getFileHandle(name);
-                return "present";
-            } catch (e) {
-                if (!isNotFound(e)) {
-                    return "unknown";
-                }
+        return await dir.getFileHandle(name);
+    } catch (e) {
+        if (isNotFound(e)) {
+            return null;
+        }
+        throw e;
+    }
+}
+
+/**
+ * Whether the pool holds the vault's database. A slot starts with the name of
+ * the file it holds, NUL-terminated, or with nothing.
+ */
+async function hasDatabase(dir: RootDirectory): Promise<boolean> {
+    let pool = dir;
+    try {
+        for (const name of DATABASE.pool) {
+            pool = await pool.getDirectoryHandle(name);
+        }
+    } catch (e) {
+        if (isNotFound(e)) {
+            return false;
+        }
+        throw e;
+    }
+    for await (const slot of pool.values()) {
+        if (slot.getFile) {
+            const file = await slot.getFile();
+            const head = await file.slice(0, DATABASE.header).text();
+            if (head.split("\0")[0] === DATABASE.name) {
+                return true;
             }
         }
-        return "absent";
+    }
+    return false;
+}
+
+/**
+ * What the page finds when it looks for a vault itself:
+ *
+ * - `none`: nothing that a stub would hide;
+ * - `protected`: a vault with a passphrase;
+ * - `keyless`: a database, and no root that could open it;
+ * - `refused`: the browser gives this page no storage at all;
+ * - `unknown`: it does, and then failed to say what is in it.
+ */
+export type VaultLook =
+    | "none"
+    | "protected"
+    | "keyless"
+    | "refused"
+    | "unknown";
+
+/** Look for a vault in `getDirectory`. Takes no lock and changes nothing. */
+export async function lookForVault(
+    getDirectory: () => Promise<RootDirectory>,
+): Promise<VaultLook> {
+    let dir: RootDirectory;
+    try {
+        dir = await getDirectory();
+    } catch {
+        return "refused";
+    }
+    try {
+        for (const name of [WRAPPED_FILE, NEXT_FILE]) {
+            if (await find(dir, name)) {
+                return "protected";
+            }
+        }
+        const raw = await (await find(dir, ROOT_FILE))?.getFile();
+        return raw?.size !== ROOT_BYTES && (await hasDatabase(dir))
+            ? "keyless"
+            : "none";
     } catch {
         return "unknown";
     }
@@ -134,6 +209,11 @@ export class VaultRoot {
             throw new Error(
                 `${ROOT_FILE} is ${root.length} bytes, expected ${ROOT_BYTES}`,
             );
+        }
+        if (await hasDatabase(this.dir)) {
+            // A new root would not open it, and would hide that its own is
+            // gone.
+            throw new Error("the vault's key is missing");
         }
         const minted = crypto.getRandomValues(new Uint8Array(ROOT_BYTES));
         try {
@@ -305,16 +385,8 @@ export class VaultRoot {
     }
 
     private async read(name: string): Promise<Uint8Array | null> {
-        try {
-            const handle = await this.dir.getFileHandle(name);
-            const file = await handle.getFile();
-            return new Uint8Array(await file.arrayBuffer());
-        } catch (e) {
-            if (isNotFound(e)) {
-                return null;
-            }
-            throw e;
-        }
+        const file = await (await find(this.dir, name))?.getFile();
+        return file ? new Uint8Array(await file.arrayBuffer()) : null;
     }
 
     /** Write `bytes` as the whole file, and read them back. */

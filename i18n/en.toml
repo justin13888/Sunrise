@@ -123,11 +123,15 @@ wrong_passphrase = "That passphrase does not open this vault."
 # The passphrase was not refused, but the vault did not open. {reason} is
 # technical and in English.
 unlock_failed = "The vault did not open, and nothing in it was changed. {reason}"
-# Heading and body shown instead of the list when a vault that has, or may
-# have, a passphrase cannot be opened at all. Must keep that the tasks are not
-# known to be lost. {reason} is technical and in English.
+# Heading and body shown instead of the list when a vault that is there, or may
+# be, cannot be opened at all. One of the three bodies, for a failure that may
+# pass, a vault whose key is gone, and a browser that gives the page no storage
+# (as some private windows do). The first and last must not say that tasks are
+# lost. {reason} is technical and in English.
 unavailable_heading = "Sunrise cannot open your vault"
 unavailable = "Nothing in the vault was changed. Reload the page to try again."
+unavailable_keyless = "The key to the vault on this device is missing or damaged, and its tasks cannot be read without it. Nothing in the vault was changed. If you have a backup of this browser profile, restoring it may bring the key back. Clearing this site's data deletes the vault and lets you start a new one."
+unavailable_refused = "This browser does not let Sunrise store anything here, so it cannot look for a vault. If this is a private window, open Sunrise in an ordinary one. Otherwise allow this site to store data in the browser's settings, then reload the page."
 unavailable_reason = "Reason: {reason}"
 
 [web.passphrase]
@@ -141,6 +145,9 @@ state_set = "This vault opens only with its passphrase."
 about_forgotten = "If you forget the passphrase, the vault is lost. Nobody can reset it."
 # Before a first passphrase only: the key was stored as it was until now.
 about_old_key = "Until now the key to this vault was stored unprotected. Its old bytes may still be recoverable from this device's disk. The key itself does not change, so they would open what you add later too."
+# Before the passphrase is changed: what the change does not undo. Matters most
+# to somebody whose old passphrase is known to someone else.
+about_change = "The key itself does not change. Whoever knows the old passphrase and has a copy of this browser profile from before the change, or recovers it from this device's disk, can still open this vault, with what you add later too."
 about_browser = "If you let the browser save the passphrase, it is kept in this browser profile, where whoever has the profile may find it."
 about_session = "The passphrase protects a vault that is closed. While it is open in a tab, whoever uses that tab can read it. Close the tab to lock it."
 # Field labels. "New" is used for a first passphrase too.

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+    DATABASE,
+    lookForVault,
     NEXT_FILE,
     ROOT_BYTES,
     ROOT_FILE,
@@ -7,7 +9,6 @@ import {
     type RootDirectory,
     VaultRoot,
     WRAPPED_FILE,
-    wrappedRootPresence,
 } from "./vault-root";
 
 const ROOT = Uint8Array.from({ length: ROOT_BYTES }, (_, i) => i + 1);
@@ -57,6 +58,8 @@ class FakeOpfs implements RootDirectory {
     /** Fails the next matching change once, without killing the tab. */
     refuse: string | null = null;
     private left = Number.POSITIVE_INFINITY;
+    /** The names in the database pool's slots; `null` with no pool. */
+    pool: string[] | null = null;
     dead = false;
 
     constructor(files: Record<string, Uint8Array> = {}) {
@@ -104,6 +107,7 @@ class FakeOpfs implements RootDirectory {
         }
         return {
             getFile: async () => ({
+                size: this.files.get(name)?.length ?? 0,
                 arrayBuffer: async () => {
                     this.alive();
                     return this.files.get(name)?.slice().buffer as ArrayBuffer;
@@ -128,6 +132,30 @@ class FakeOpfs implements RootDirectory {
             }),
         };
     }
+
+    async getDirectoryHandle(name: string): Promise<RootDirectory> {
+        this.alive();
+        const slots = this.pool;
+        if (!slots || !DATABASE.pool.includes(name)) {
+            throw new NotFound(name);
+        }
+        return {
+            getFileHandle: () => Promise.reject(new NotFound(name)),
+            removeEntry: () => Promise.reject(new NotFound(name)),
+            getDirectoryHandle: (next) => this.getDirectoryHandle(next),
+            values: async function* () {
+                for (const slot of slots) {
+                    const file = new Blob([
+                        slot.padEnd(DATABASE.header, "\0"),
+                        "pages",
+                    ]);
+                    yield { kind: "file", getFile: async () => file };
+                }
+            },
+        };
+    }
+
+    async *values() {}
 
     async removeEntry(name: string) {
         this.alive();
@@ -189,6 +217,25 @@ describe("a vault with no passphrase", () => {
         expect(root).toHaveLength(ROOT_BYTES);
         expect(opfs.log).toEqual([`write ${ROOT_FILE}`]);
         expect((await open(opfs)).root).toEqual(root);
+    });
+
+    it("mints one beside a pool that holds no vault", async () => {
+        for (const slots of [[], ["", "/sunrise/other.db"]]) {
+            const opfs = new FakeOpfs();
+            opfs.pool = slots;
+            expect((await open(opfs)).root).toHaveLength(ROOT_BYTES);
+        }
+    });
+
+    it.each([
+        ["no root file", {}],
+        ["an empty root file", { [ROOT_FILE]: new Uint8Array(0) }],
+    ])("mints nothing for a database with %s", async (_, files) => {
+        const opfs = new FakeOpfs(files);
+        opfs.pool = ["", DATABASE.name];
+        await expect(open(opfs)).rejects.toThrow("the vault's key is missing");
+        expect(opfs.log).toEqual([]);
+        expect(names(opfs)).toEqual(Object.keys(files));
     });
 
     it("keeps no root it could not store", async () => {
@@ -511,25 +558,41 @@ describe("a tab that dies part-way", () => {
     });
 });
 
-describe("wrappedRootPresence", () => {
-    const look = (dir: FakeOpfs) => wrappedRootPresence(async () => dir);
+describe("lookForVault", () => {
+    const look = (dir: FakeOpfs) => lookForVault(async () => dir);
 
     it("sees either wrapped file, whole or not, and changes nothing", async () => {
-        expect(await look(new FakeOpfs())).toBe("absent");
-        expect(await look(new FakeOpfs({ [ROOT_FILE]: ROOT }))).toBe("absent");
+        expect(await look(new FakeOpfs())).toBe("none");
+        expect(await look(new FakeOpfs({ [ROOT_FILE]: ROOT }))).toBe("none");
         for (const name of [WRAPPED_FILE, NEXT_FILE]) {
             const opfs = new FakeOpfs({ [name]: new Uint8Array(0) });
-            expect(await look(opfs)).toBe("present");
+            expect(await look(opfs)).toBe("protected");
             expect(names(opfs)).toEqual([name]);
         }
     });
 
-    it("does not take an error for an answer", async () => {
+    it("sees a database that no root file opens", async () => {
+        const besides: [Record<string, Uint8Array>, string][] = [
+            [{}, "keyless"],
+            [{ [ROOT_FILE]: new Uint8Array(0) }, "keyless"],
+            [{ [ROOT_FILE]: new Uint8Array(ROOT_BYTES - 1) }, "keyless"],
+            [{ [ROOT_FILE]: ROOT }, "none"],
+            [{ [WRAPPED_FILE]: wrapped("right") }, "protected"],
+        ];
+        for (const [files, seen] of besides) {
+            const opfs = new FakeOpfs(files);
+            opfs.pool = [DATABASE.name];
+            expect(await look(opfs)).toBe(seen);
+            expect(opfs.log).toEqual([]);
+        }
+    });
+
+    it("tells a browser that refuses storage from one that failed", async () => {
         expect(
-            await wrappedRootPresence(() =>
+            await lookForVault(() =>
                 Promise.reject(new Error("SecurityError")),
             ),
-        ).toBe("unknown");
+        ).toBe("refused");
         const opfs = new FakeOpfs();
         vi.spyOn(opfs, "getFileHandle").mockRejectedValue(new Error("busy"));
         expect(await look(opfs)).toBe("unknown");

@@ -61,12 +61,15 @@ const catalog: Catalog = {
         "web.vault.unlock_failed": [{ kind: "text", value: "The vault did not open, and nothing in it was changed. " }, { kind: "arg", name: "reason" }],
         "web.vault.unavailable_heading": [{ kind: "text", value: "Sunrise cannot open your vault" }],
         "web.vault.unavailable": [{ kind: "text", value: "Nothing in the vault was changed. Reload the page to try again." }],
+        "web.vault.unavailable_keyless": [{ kind: "text", value: "The key to the vault on this device is missing or damaged, and its tasks cannot be read without it. Nothing in the vault was changed. If you have a backup of this browser profile, restoring it may bring the key back. Clearing this site's data deletes the vault and lets you start a new one." }],
+        "web.vault.unavailable_refused": [{ kind: "text", value: "This browser does not let Sunrise store anything here, so it cannot look for a vault. If this is a private window, open Sunrise in an ordinary one. Otherwise allow this site to store data in the browser's settings, then reload the page." }],
         "web.vault.unavailable_reason": [{ kind: "text", value: "Reason: " }, { kind: "arg", name: "reason" }],
         "web.passphrase.heading": [{ kind: "text", value: "Passphrase" }],
         "web.passphrase.state_none": [{ kind: "text", value: "This vault has no passphrase. Anyone who can use this browser profile can read it." }],
         "web.passphrase.state_set": [{ kind: "text", value: "This vault opens only with its passphrase." }],
         "web.passphrase.about_forgotten": [{ kind: "text", value: "If you forget the passphrase, the vault is lost. Nobody can reset it." }],
         "web.passphrase.about_old_key": [{ kind: "text", value: "Until now the key to this vault was stored unprotected. Its old bytes may still be recoverable from this device's disk. The key itself does not change, so they would open what you add later too." }],
+        "web.passphrase.about_change": [{ kind: "text", value: "The key itself does not change. Whoever knows the old passphrase and has a copy of this browser profile from before the change, or recovers it from this device's disk, can still open this vault, with what you add later too." }],
         "web.passphrase.about_browser": [{ kind: "text", value: "If you let the browser save the passphrase, it is kept in this browser profile, where whoever has the profile may find it." }],
         "web.passphrase.about_session": [{ kind: "text", value: "The passphrase protects a vault that is closed. While it is open in a tab, whoever uses that tab can read it. Close the tab to lock it." }],
         "web.passphrase.new_field": [{ kind: "text", value: "New passphrase" }],
@@ -210,6 +213,10 @@ export function createMessages(requested: readonly string[]) {
                 unavailableHeading: (): string => f("web.vault.unavailable_heading"),
                 /** Nothing in the vault was changed. Reload the page to try again. */
                 unavailable: (): string => f("web.vault.unavailable"),
+                /** The key to the vault on this device is missing or damaged, and its tasks cannot be read without it. Nothing in the vault was changed. If you have a backup of this browser profile, restoring it may bring the key back. Clearing this site's data deletes the vault and lets you start a new one. */
+                unavailableKeyless: (): string => f("web.vault.unavailable_keyless"),
+                /** This browser does not let Sunrise store anything here, so it cannot look for a vault. If this is a private window, open Sunrise in an ordinary one. Otherwise allow this site to store data in the browser's settings, then reload the page. */
+                unavailableRefused: (): string => f("web.vault.unavailable_refused"),
                 /** Reason: {reason} */
                 unavailableReason: (args: { readonly reason: string }): string =>
                     f("web.vault.unavailable_reason", args),
@@ -225,6 +232,8 @@ export function createMessages(requested: readonly string[]) {
                 aboutForgotten: (): string => f("web.passphrase.about_forgotten"),
                 /** Until now the key to this vault was stored unprotected. Its old bytes may still be recoverable from this device's disk. The key itself does not change, so they would open what you add later too. */
                 aboutOldKey: (): string => f("web.passphrase.about_old_key"),
+                /** The key itself does not change. Whoever knows the old passphrase and has a copy of this browser profile from before the change, or recovers it from this device's disk, can still open this vault, with what you add later too. */
+                aboutChange: (): string => f("web.passphrase.about_change"),
                 /** If you let the browser save the passphrase, it is kept in this browser profile, where whoever has the profile may find it. */
                 aboutBrowser: (): string => f("web.passphrase.about_browser"),
                 /** The passphrase protects a vault that is closed. While it is open in a tab, whoever uses that tab can read it. Close the tab to lock it. */

@@ -15,7 +15,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { JSHandle, Page } from "@playwright/test";
-import { ROOT_FILE } from "../src/vault-root";
+import { DATABASE, ROOT_FILE } from "../src/vault-root";
 import type { CoreCallName, CoreRequest, WorkerMessage } from "../src/wasm";
 
 export { ROOT_FILE };
@@ -162,19 +162,6 @@ export function writeRootFile(
 }
 
 /**
- * Where the vault is: the file the pool VFS names `/sunrise/vault.db`
- * (`VAULT_DIR` in `core.worker.ts`), in the pool's directory
- * (`POOL_DIRECTORY` in `sunrise-core-wasm`). The pool keeps each SQLite file
- * in a slot of its own under a random name: a 4096-byte header that starts
- * with the SQLite name, NUL-terminated, then the file's bytes.
- */
-const VAULT_SLOT = {
-    path: [".sunrise-sahpool", ".opaque"],
-    name: "/sunrise/vault.db",
-    header: 4096,
-};
-
-/**
  * The pool slot holding the vault. There must be a vault already, and the
  * page must not be running the core, whose worker holds every slot: go to
  * another document first.
@@ -182,7 +169,7 @@ const VAULT_SLOT = {
 function vaultSlot(page: Page): Promise<JSHandle<FileSystemFileHandle>> {
     return page.evaluateHandle(async (slot) => {
         let dir = await navigator.storage.getDirectory();
-        for (const part of slot.path) {
+        for (const part of slot.pool) {
             dir = await dir.getDirectoryHandle(part);
         }
         for await (const handle of dir.values()) {
@@ -195,7 +182,7 @@ function vaultSlot(page: Page): Promise<JSHandle<FileSystemFileHandle>> {
             }
         }
         throw new Error(`no ${slot.name} in the pool`);
-    }, VAULT_SLOT);
+    }, DATABASE);
 }
 
 /** The vault's SQLite file as OPFS stores it, on `vaultSlot`'s terms. */
@@ -209,7 +196,7 @@ export async function readVaultFile(page: Page): Promise<Buffer> {
             reader.onerror = () => reject(reader.error);
             reader.readAsDataURL(file.slice(header));
         });
-    }, VAULT_SLOT.header);
+    }, DATABASE.header);
     return Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
 }
 
@@ -227,7 +214,7 @@ export async function writeVaultFile(page: Page, bytes: Buffer): Promise<void> {
             await writable.write(file);
             await writable.close();
         },
-        [VAULT_SLOT.header, bytes.toString("base64")] as const,
+        [DATABASE.header, bytes.toString("base64")] as const,
     );
 }
 

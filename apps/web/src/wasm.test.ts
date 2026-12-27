@@ -156,18 +156,36 @@ class FakeWorker {
 describe("loadVault", () => {
     const store = new Map<string, string>();
 
+    /** The directory SQLite keeps its files in, with a vault in it. */
+    const pool = {
+        getDirectoryHandle: async () => pool,
+        values: async function* () {
+            const file = new Blob(["/sunrise/vault.db".padEnd(4096, "\0")]);
+            yield { kind: "file", getFile: async () => file };
+        },
+    };
+
     /** OPFS as the page sees it: which files it holds, or how it fails. */
-    function storageWith(files: string[] | Error) {
+    function storageWith(files: string[] | Error, busy = false) {
         return {
             getDirectory: async () => {
                 if (files instanceof Error) {
                     throw files;
                 }
+                const missing = async (name: string) => {
+                    throw new DOMException(name, "NotFoundError");
+                };
                 return {
+                    getDirectoryHandle: async (name: string) =>
+                        files.includes("database") ? pool : missing(name),
                     getFileHandle: async (name: string) => {
+                        if (busy) {
+                            throw new Error("busy");
+                        }
                         if (!files.includes(name)) {
                             throw new DOMException(name, "NotFoundError");
                         }
+                        return {};
                     },
                 };
             },
@@ -261,10 +279,10 @@ describe("loadVault", () => {
     });
 
     /**
-     * Whatever failed: a stub in place of a protected vault would show it as
-     * empty, and store what is captured next where nothing protects it.
+     * Whatever failed: a stub in place of a vault would show it as empty, and
+     * store what is captured next where nothing protects it.
      */
-    describe("where a wrapped root may exist", () => {
+    describe("where a vault may exist", () => {
         const failures: [string, (worker?: FakeWorker) => void][] = [
             [
                 "the worker fails",
@@ -273,22 +291,38 @@ describe("loadVault", () => {
             ],
             ["the worker errors", (worker) => worker?.crash("no bundle")],
         ];
-        const storages: [string, string[] | Error][] = [
-            ["a wrapped root", ["sunrise-vault-root-wrapped"]],
-            ["a half-made change", ["sunrise-vault-root-wrapped.next"]],
-            ["an OPFS that will not say", new Error("SecurityError")],
+        type Storage = ReturnType<typeof storageWith>;
+        const storages: [string, Storage, string][] = [
+            [
+                "a wrapped root",
+                storageWith(["sunrise-vault-root-wrapped"]),
+                "failed",
+            ],
+            [
+                "a half-made change",
+                storageWith(["sunrise-vault-root-wrapped.next"]),
+                "failed",
+            ],
+            ["a storage error", storageWith([], true), "failed"],
+            [
+                "a browser that refuses storage",
+                storageWith(new Error("SecurityError")),
+                "refused",
+            ],
+            ["a database and no key", storageWith(["database"]), "keyless"],
         ];
         for (const [what, fail] of failures) {
-            for (const [where, files] of storages) {
+            for (const [where, storage, cause] of storages) {
                 it(`never uses the stub when ${what} with ${where}`, async () => {
                     vi.stubGlobal("navigator", {
-                        storage: storageWith(files),
+                        storage,
                         locks: {},
                     });
                     const { vault, worker } = await start();
                     fail(worker);
                     expect(await vault).toEqual({
                         kind: "unavailable",
+                        cause,
                         reason: expect.stringContaining("no bundle"),
                     });
                     expect(worker?.terminated).toBe(true);

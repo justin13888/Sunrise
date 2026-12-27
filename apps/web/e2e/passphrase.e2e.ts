@@ -5,6 +5,7 @@
  */
 
 import { expect, type Page, test } from "@playwright/test";
+import { WRAPPED_FILE } from "../src/vault-root";
 import type { Task } from "../src/wasm";
 import {
     captureCoreWorker,
@@ -12,6 +13,7 @@ import {
     dumpStorage,
     missingBundle,
     NO_CORE,
+    ROOT_FILE,
     readRootFile,
     storedPlaces,
     workerOutcome,
@@ -45,14 +47,22 @@ async function freshVault(page: Page, title: string): Promise<Buffer> {
 
 /** Set `FIRST` the way a user does, from the notice above the list. */
 async function setPassphrase(page: Page): Promise<void> {
+    await fillNewPassphrase(page);
+    await expect(page.getByText("Passphrase set.")).toBeVisible();
+}
+
+async function fillNewPassphrase(page: Page): Promise<void> {
     await expect(
         page.getByText("does not protect the tasks it stores on this device"),
     ).toBeVisible();
     await page.getByRole("button", { name: "Set a passphrase" }).click();
+    // The button is gone, and must not take the focus with it.
+    await expect(
+        page.getByRole("heading", { name: "Settings", level: 1 }),
+    ).toBeFocused();
     await page.getByLabel("New passphrase", { exact: true }).fill(FIRST);
     await page.getByLabel("New passphrase again").fill(FIRST);
     await page.getByRole("button", { name: "Set passphrase" }).click();
-    await expect(page.getByText("Passphrase set.")).toBeVisible();
 }
 
 /** Load the app afresh and expect it to ask for the passphrase. */
@@ -147,6 +157,9 @@ test("changes the passphrase, then removes it", async ({ page }) => {
 
     const change = page.getByRole("button", { name: "Change passphrase" });
     const current = page.getByLabel("Current passphrase");
+    await expect(
+        page.getByText("The key itself does not change"),
+    ).toBeVisible();
     await current.first().fill("not this one at all");
     await page.getByLabel("New passphrase", { exact: true }).fill(SECOND);
     await page.getByLabel("New passphrase again").fill(SECOND);
@@ -190,6 +203,9 @@ test("never shows the stub in place of a protected vault", async ({ page }) => {
     const noStub = async () => {
         await expect(
             page.getByRole("heading", { name: "Sunrise cannot open" }),
+        ).toBeVisible();
+        await expect(
+            page.getByText("Reload the page to try again"),
         ).toBeVisible();
         await expect(page.getByRole("list")).toHaveCount(0);
         expect(
@@ -239,4 +255,79 @@ test("makes a second tab wait, and then asks it for the passphrase", async ({
     await unlock(second, FIRST);
     await expect(second.getByRole("list")).toBeVisible();
     expect(await inboxTitles(second)).toContain("e2e two tabs");
+});
+
+test("says so in both views while the unprotected key is still there", async ({
+    page,
+}) => {
+    await freshVault(page, "e2e incomplete");
+    // An open writer locks the raw root, so the browser refuses to delete it.
+    await page.evaluate(async (name) => {
+        const dir = await navigator.storage.getDirectory();
+        const handle = await dir.getFileHandle(name);
+        Object.assign(window, { held: await handle.createWritable() });
+    }, ROOT_FILE);
+    const warning = page.getByText("so the passphrase does not protect it yet");
+
+    await fillNewPassphrase(page);
+    // The state of the section, and what the button did.
+    await expect(warning).toHaveCount(2);
+    await expect(page.getByRole("alert")).toContainText("does not protect it");
+    await expect(page.getByText("Passphrase set.")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("list")).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText("does not protect it");
+
+    // The next unlock deletes it, and then neither view warns.
+    await locked(page);
+    await unlock(page, FIRST);
+    await expect(page.getByRole("list")).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(
+        page.getByText("opens only with its passphrase"),
+    ).toBeVisible();
+    await expect(warning).toHaveCount(0);
+});
+
+test("says that the key is missing, and starts no new vault", async ({
+    page,
+}) => {
+    await freshVault(page, "e2e lost key");
+    await setPassphrase(page);
+    await page.goto(NO_CORE);
+    await page.evaluate(async (name) => {
+        const dir = await navigator.storage.getDirectory();
+        await dir.removeEntry(name);
+    }, WRAPPED_FILE);
+
+    // Twice: the first look must not leave a key for the second to find.
+    for (let i = 0; i < 2; i++) {
+        await page.goto("/");
+        expect(await workerOutcome(page)).toEqual({
+            kind: "failed",
+            reason: expect.stringContaining("the vault's key is missing"),
+        });
+        await expect(page.getByRole("alert")).toContainText(
+            "The key to the vault on this device is missing or damaged",
+        );
+        await expect(page.getByRole("list")).toHaveCount(0);
+        await page.goto(NO_CORE);
+        expect(await readRootFile(page)).toBeNull();
+    }
+});
+
+test("says what helps where the browser refuses storage", async ({ page }) => {
+    await page.addInitScript(() => {
+        navigator.storage.getDirectory = () =>
+            Promise.reject(new DOMException("no storage", "SecurityError"));
+    });
+    // The worker has its own `navigator`; without the bundle it fails too.
+    await page.context().route(`**${NO_CORE}`, (route) => route.abort());
+    await page.goto("/");
+    await expect(page.getByRole("alert")).toContainText("private window");
+    await expect(page.getByRole("alert")).toContainText("allow");
+    await expect(page.getByText("Reload the page to try again")).toHaveCount(0);
+    await expect(page.getByRole("list")).toHaveCount(0);
 });

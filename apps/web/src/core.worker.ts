@@ -12,7 +12,7 @@
  * or `failed` with a reason, after which the page terminates this worker.
  */
 
-import { type RootCipher, VaultRoot } from "./vault-root";
+import { type RootCipher, VAULT_DIR, VaultRoot } from "./vault-root";
 import type { WorkerMessage, WorkerRequest } from "./wasm";
 import { startVault, type WasmCore } from "./worker-core";
 
@@ -30,9 +30,6 @@ const BUNDLE_URL = "/wasm/sunrise_core_wasm.js";
  * well as the database: neither is touched without it.
  */
 const LOCK_NAME = "sunrise-vault";
-
-/** The vault's path inside the SAHPool VFS. */
-const VAULT_DIR = "/sunrise";
 
 /** `<semver>+<platform>`, as `CoreConfig::app` wants it. */
 const APP = "0.1.0+web";

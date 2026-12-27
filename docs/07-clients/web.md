@@ -148,7 +148,9 @@ rules).
 - **What it does not protect:** a vault that is open in a tab, from whoever uses
   the tab or from script on the origin; the key's old, unprotected bytes, which
   may be recoverable from the disk and still open the vault, because setting a
-  passphrase does not change the key; and a passphrase the browser saved, which is
+  passphrase does not change the key; an older copy of the profile, from whoever
+  knows the passphrase it had, because changing the passphrase does not change
+  the key either; and a passphrase the browser saved, which is
   in the profile.
 - **A forgotten passphrase loses the vault.** There is no reset.
 - It is set, changed and removed in the settings view; changing and removing ask
@@ -157,7 +159,9 @@ rules).
   lock: closing the tab locks the vault, and opening it asks again.
 - **Locked, a wrong passphrase and a vault that will not open are states of their
   own.** The `localStorage` stub never stands in for a vault that has, or may
-  have, a passphrase, whatever failed.
+  have, a passphrase, whatever failed, nor for a database whose key is gone. That
+  one says that the key is missing, and no new key is made. A browser that gives
+  the page no storage, as some private windows do, is told what helps there.
 
 ### Performance budgets
 

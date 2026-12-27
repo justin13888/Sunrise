@@ -21,7 +21,11 @@ export function App() {
 
     useEffect(() => {
         loadVault().then(setVault, (e) =>
-            setVault({ kind: "unavailable", reason: String(e) }),
+            setVault({
+                kind: "unavailable",
+                cause: "failed",
+                reason: String(e),
+            }),
         );
     }, []);
 
@@ -66,7 +70,11 @@ export function App() {
             ) : (
                 <VaultView
                     vault={vault}
-                    onSetPassphrase={() => setSettingsOpen(true)}
+                    onSetPassphrase={() => {
+                        setSettingsOpen(true);
+                        // The button that had the focus is gone.
+                        heading.current?.focus();
+                    }}
                     onOpen={(opened) => {
                         setVault(opened);
                         // The field that had the focus is gone.
@@ -77,6 +85,12 @@ export function App() {
         </main>
     );
 }
+
+const unavailableText = {
+    failed: t.web.vault.unavailable,
+    keyless: t.web.vault.unavailableKeyless,
+    refused: t.web.vault.unavailableRefused,
+};
 
 function VaultView({
     vault,
@@ -97,7 +111,7 @@ function VaultView({
             return (
                 <section role="alert">
                     <h2>{text.unavailableHeading()}</h2>
-                    <p>{text.unavailable()}</p>
+                    <p>{unavailableText[vault.cause]()}</p>
                     <p style={{ opacity: 0.75 }}>
                         {text.unavailableReason({ reason: vault.reason })}
                     </p>
