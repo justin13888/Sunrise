@@ -27,6 +27,9 @@ use crate::api::ratelimit::store::LimiterStore;
 /// fit, `$5` what is charged and `$6` the limit, all in ticks. "Admitted" is
 /// spelled out at each use because a `SET` list cannot name a shared term,
 /// and every term reads the row as it was before this statement.
+///
+/// `first_refusal` is `NOT NULL` in the first migration and no longer read:
+/// which refusals are logged is each node's own to keep.
 const CHARGE: &str = "
 INSERT INTO rate_cells AS c (key, tat, idle_at_ms, refusing, first_refusal)
 VALUES ($1, $2::text::numeric + $5::text::numeric,
@@ -43,13 +46,10 @@ ON CONFLICT (key) DO UPDATE SET
         THEN CEIL((GREATEST(c.tat, $2::text::numeric) + $5::text::numeric)
                   / $6::text::numeric)::BIGINT
         ELSE c.idle_at_ms END,
-    first_refusal = NOT c.refusing AND
-        GREATEST(c.tat, $2::text::numeric) + $4::text::numeric - $2::text::numeric
-        > $3::text::numeric,
     refusing =
         GREATEST(c.tat, $2::text::numeric) + $4::text::numeric - $2::text::numeric
         > $3::text::numeric
-RETURNING tat::TEXT, refusing, first_refusal";
+RETURNING tat::TEXT, refusing";
 
 /// The Postgres [`LimiterStore`], on the same pool as the metadata.
 #[derive(Debug, Clone)]
@@ -96,7 +96,7 @@ impl Terms {
     }
 
     /// The outcome for a cell now at `tat`, whose request needed `need`.
-    fn outcome(&self, tat: u128, need: u128, allowed: bool, first_refusal: bool) -> Outcome {
+    fn outcome(&self, tat: u128, need: u128, allowed: bool) -> Outcome {
         if allowed {
             let ahead = tat.saturating_sub(self.now);
             let remaining = self.burst.saturating_sub(ahead) / self.interval;
@@ -104,19 +104,12 @@ impl Terms {
                 allowed: true,
                 retry_after_ms: 0,
                 remaining: u64::try_from(remaining).unwrap_or(u64::MAX),
-                first_refusal: false,
                 unenforced: None,
             }
         } else {
             let base = tat.max(self.now);
             let wait = (base + need).saturating_sub(self.now + self.burst);
-            Outcome {
-                allowed: false,
-                retry_after_ms: self.ms_ceil(wait),
-                remaining: 0,
-                first_refusal,
-                unenforced: None,
-            }
+            Outcome::refused(self.ms_ceil(wait))
         }
     }
 }
@@ -167,7 +160,7 @@ impl LimiterStore for PgLimiter {
         match row {
             Ok(r) => {
                 let refusing: bool = r.get(1);
-                t.outcome(ticks(r.get(0)), need, !refusing, r.get(2))
+                t.outcome(ticks(r.get(0)), need, !refusing)
             }
             Err(e) => failed_open(quota, &e),
         }
@@ -177,10 +170,7 @@ impl LimiterStore for PgLimiter {
         let t = Terms::new(quota, now_ms);
         let row = match self.store.client().await {
             Ok(c) => c
-                .query_opt(
-                    "SELECT tat::TEXT, refusing FROM rate_cells WHERE key = $1",
-                    &[&key],
-                )
+                .query_opt("SELECT tat::TEXT FROM rate_cells WHERE key = $1", &[&key])
                 .await
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
@@ -192,8 +182,7 @@ impl LimiterStore for PgLimiter {
                 let need = t.need(0);
                 let base = tat.max(t.now);
                 let allowed = base + need - t.now <= t.burst;
-                let refusing: bool = r.get(1);
-                t.outcome(base, need, allowed, !refusing)
+                t.outcome(base, need, allowed)
             }
             Err(e) => failed_open(quota, &e),
         }
