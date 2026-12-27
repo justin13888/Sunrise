@@ -93,7 +93,8 @@ pub enum Replay {
         /// As [`Submitted::rehomed`]. None of these is in `moved`.
         rehomed: Vec<(Marked, Mark)>,
     },
-    /// Another write has replaced these facets since. Nothing was written.
+    /// Another write has replaced these facets since, or disputes the home.
+    /// Nothing was written.
     Superseded(Vec<(EntityRef, Facet)>),
     /// The vault, as it stands, refuses the command. Nothing was written.
     Refused {
@@ -214,7 +215,9 @@ impl Engine {
     }
 
     /// Apply `cmd` if every facet of `expected` still carries its mark, and
-    /// say which of `watched` it changed with it.
+    /// say which of `watched` it changed with it. A home in conflict counts as
+    /// replaced: the write would settle the conflict, and drop where another
+    /// device moved the item before that was ever shown.
     ///
     /// # Errors
     /// A failure of class [`FailureClass::Failed`]. A refusal is an answer,
@@ -227,13 +230,15 @@ impl Engine {
         watched: &[(EntityRef, Facet)],
     ) -> Result<Replay, EngineError> {
         let facets: Vec<_> = expected.iter().map(|m| (m.id, m.facet)).collect();
-        let superseded: Vec<_> = self
-            .marks(db, &facets)?
-            .iter()
-            .zip(expected)
-            .filter(|(now, then)| now.mark != then.mark)
-            .map(|(now, _)| (now.id, now.facet))
-            .collect();
+        let mut disputes = db.conn().prepare(DISPUTES)?;
+        let mut superseded = Vec::new();
+        for (now, then) in self.marks(db, &facets)?.iter().zip(expected) {
+            let moved = now.facet == Facet::Home && home_in_conflict(&mut disputes, now.id)?;
+            if moved || now.mark != then.mark {
+                superseded.push((now.id, now.facet));
+            }
+        }
+        drop(disputes);
         if !superseded.is_empty() {
             return Ok(Replay::Superseded(superseded));
         }
@@ -288,6 +293,23 @@ pub fn moved_marks(before: Vec<Marked>, after: Vec<Marked>) -> Vec<(Marked, Mark
         .filter(|(was, now)| was.mark != now.mark)
         .map(|(was, now)| (was, now.mark))
         .collect()
+}
+
+/// The writes of a register that are in conflict with its winner.
+const DISPUTES: &str = "SELECT 1 FROM register_losers l
+     JOIN merge_registers w USING (entity_id, field)
+     WHERE entity_id = ?1 AND field = ?2 AND l.legacy = 0 AND l.value IS NOT w.value";
+
+/// Whether another device moved `id` elsewhere without having seen the write
+/// its home comes from, and nobody has settled which of the two stands: what
+/// `engine::conflicts` reports of the register. `disputes` is [`DISPUTES`].
+fn home_in_conflict(disputes: &mut Statement<'_>, id: EntityRef) -> rusqlite::Result<bool> {
+    for field in Facet::Home.registers() {
+        if disputes.exists(params![&id.bytes()[..], field])? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The stamp of each register of `facet`, as text, read with `stamps`.

@@ -4,6 +4,7 @@
 use super::*;
 use crate::engine::block::read_block;
 use crate::engine::routine::read_routine;
+use crate::engine::{Facet, Replay};
 use proptest::prelude::*;
 use sunrise_domain::{Disposition, StreamId, PRIVATE_DOMAIN_BYTES};
 
@@ -686,6 +687,50 @@ fn a_stream_restored_with_its_items_is_never_half_visible() {
             break;
         }
     }
+}
+
+/// An item B moved offline, before A deleted its stream, is moved as far as
+/// A's undo is concerned: B's home lost to the deletion's, and the conflict
+/// that keeps it is not written over. What B sent where the deletion did is
+/// in no conflict, and goes back.
+#[test]
+fn an_undo_leaves_an_item_whose_home_is_in_conflict() {
+    let mut p = pair_in();
+    let h = holding(&p.ea, &mut p.dba, "Old");
+    let agreed = task_in(&p.ea, &mut p.dba, "agreed", Some(h.stream));
+    let third = stream(&p.ea, &mut p.dba, "Third");
+    sync(&mut p);
+    set_clock(&p.cb, T0 + 1_000);
+    let theirs = [h.child, h.task, h.block, h.routine];
+    let moves = theirs.map(|item| (item, Some(third)));
+    for (item, to) in moves.into_iter().chain([(agreed, None)]) {
+        let op = Engine::refiled(p.dbb.conn(), item, to, ms_to_ts(NOW)).unwrap();
+        let domain = match item.kind() {
+            EntityKind::Task | EntityKind::Block => domain_bytes(to),
+            _ => META_STREAM,
+        };
+        p.dbb
+            .with_tx(|tx| p.eb.append_and_fold(tx, &op, &domain, T0 + 1_000))
+            .unwrap();
+    }
+    set_clock(&p.ca, T0 + 2_000);
+    let id = h.stream;
+    let items = Engine::stream_items(p.dba.conn(), id).unwrap();
+    delete(&p.ea, &mut p.dba, id, Disposition::Detach);
+    let homes: Vec<_> = items.iter().map(|i| (*i, Facet::Home)).collect();
+    let held = p.ea.marks(&p.dba, &homes).unwrap();
+    sync(&mut p);
+    assert_eq!(p.ea.marks(&p.dba, &homes).unwrap(), held, "B's moves lost");
+    let before = super::conflicts::conflicts_of(&p.ea, &p.dba, true);
+    let undo = Command::RestoreStream { id, items };
+    match p.ea.replay(&mut p.dba, &undo, &held, &[]).unwrap() {
+        Replay::Superseded(left) => {
+            let left: BTreeSet<_> = left.into_iter().collect();
+            assert_eq!(left, theirs.map(|id| (id, Facet::Home)).into());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(super::conflicts::conflicts_of(&p.ea, &p.dba, true), before);
 }
 
 /// An occurrence generated while the stream was gone was filed where the
