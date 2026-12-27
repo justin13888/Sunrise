@@ -41,6 +41,10 @@ pub enum EditorError {
     /// A block's end is not after its start.
     #[error("a block must end after it starts")]
     EndNotAfterStart,
+    /// The times picked cannot be stored, and what would be is what the block
+    /// already has: an end in the second pass of a repeated hour (#1601).
+    #[error("the time picked is in an hour that happens twice that night and cannot be kept, so the block would stay as it is")]
+    CannotKeepTimes,
     /// A time could not be read or written.
     #[error(transparent)]
     Time(#[from] CivilError),
@@ -273,7 +277,8 @@ pub fn block_form(block: &Block, reader: &TimeZone) -> BlockForm {
 ///
 /// # Errors
 /// [`EditorError::EndNotAfterStart`] when the form's end is not after its
-/// start, and [`EditorError::Time`] when a bound cannot be written.
+/// start, [`EditorError::CannotKeepTimes`] when the times picked would be stored
+/// as the ones it has, and [`EditorError::Time`] when a bound cannot be written.
 pub fn block_patch(
     block: &Block,
     form: &BlockForm,
@@ -293,11 +298,18 @@ pub fn block_patch(
     let ends_at = written(&block.ends_at, form.ends_at_ms, edit.moved[1])?
         .map(|end| stored_end(&end, form.ends_at_ms, reader))
         .transpose()?;
-    Ok(BlockPatch {
+    let patch = BlockPatch {
         starts_at: starts_at.filter(|t| *t != block.starts_at),
         ends_at: ends_at.filter(|t| *t != block.ends_at),
         ..title_patch(block, form)
-    })
+    };
+    if patch.starts_at.is_none()
+        && patch.ends_at.is_none()
+        && edit.shows_others(block, form, reader)
+    {
+        return Err(EditorError::CannotKeepTimes);
+    }
+    Ok(patch)
 }
 
 /// The patch the block editor's `form`, opened on the event `event` of a
@@ -311,7 +323,9 @@ pub fn block_patch(
 /// series from it, for *this and following events*.
 ///
 /// # Errors
-/// What [`block_patch`] raises.
+/// What [`block_patch`] raises, but for times that cannot be kept only where the
+/// title is not changed either: [`series_times`] told of them, and the title is
+/// saved.
 pub fn series_patch(
     event: &Block,
     anchor: &Block,
@@ -319,7 +333,15 @@ pub fn series_patch(
     reader: &TimeZone,
 ) -> Result<BlockPatch, EditorError> {
     let end = EndPick::At(instant(form.ends_at_ms)?);
-    series_edit(event, anchor, form, end, reader)
+    let patch = series_edit(event, anchor, form, end, reader)?;
+    let empty = patch.starts_at.is_none()
+        && patch.ends_at.is_none()
+        && patch.title.is_none()
+        && patch.title_track_task.is_none();
+    if empty && TimesEdit::of(event, form, reader)?.shows_others(event, form, reader) {
+        return Err(EditorError::CannotKeepTimes);
+    }
+    Ok(patch)
 }
 
 /// The patch of an edit of the event `event` that reaches the series anchored
@@ -396,8 +418,9 @@ pub struct SeriesTimes {
 ///
 /// They differ on a night the clock changes: a bound left alone in the hour it
 /// skips is shown later than every event has it, and an end picked in the
-/// second pass of a repeated hour has no clock time. `keeps_length` is a move
-/// of the whole event, whose length that night can be another. Nothing is told
+/// second pass of a repeated hour has no clock time, and can leave every event
+/// as it was (#1601). `keeps_length` is a move of the whole event, whose length
+/// that night can be another. Nothing is told
 /// of an event an exception moved, whose series keeps its distance from it, nor
 /// of an edit that will be refused.
 #[must_use]
@@ -417,19 +440,11 @@ pub fn series_times(
         EndPick::At(instant(form.ends_at_ms).ok()?)
     };
     let patch = series_edit(event, event, form, end, reader).ok()?;
-    if patch.starts_at.is_none() && patch.ends_at.is_none() {
+    if !TimesEdit::of(event, form, reader).ok()?.changes() {
         return None;
     }
     let gets = |new: Option<SunriseTime>, stored: &SunriseTime, shown: i64| {
-        let (civil, name) = match new.unwrap_or_else(|| stored.clone()) {
-            SunriseTime::Floating { civil } => (civil, None),
-            SunriseTime::Zoned { civil, tz } => (civil, Some(tz)),
-            _ => return None,
-        };
-        let clock = name.as_deref().and_then(|n| TimeZone::get(n).ok());
-        let clock = clock.unwrap_or_else(|| reader.clone());
-        let same = instant(shown).ok()?.to_zoned(clock).datetime() == civil;
-        Some((civil, name, same))
+        clock_time(&new.unwrap_or_else(|| stored.clone()), shown, reader)
     };
     let (starts_at, name, same_start) = gets(patch.starts_at, &event.starts_at, form.starts_at_ms)?;
     let (ends_at, _, same_end) = gets(patch.ends_at, &event.ends_at, form.ends_at_ms)?;
@@ -438,6 +453,24 @@ pub fn series_times(
         ends_at,
         timezone: name.filter(|n| reader.iana_name() != Some(n.as_str())),
     })
+}
+
+/// The clock time `value` stores, the zone it names, and whether it is the one
+/// the moment `shown` has there. `None` for a kind with no clock time.
+fn clock_time(
+    value: &SunriseTime,
+    shown: i64,
+    reader: &TimeZone,
+) -> Option<(DateTime, Option<String>, bool)> {
+    let (civil, name) = match value {
+        SunriseTime::Floating { civil } => (*civil, None),
+        SunriseTime::Zoned { civil, tz } => (*civil, Some(tz.clone())),
+        _ => return None,
+    };
+    let clock = name.as_deref().and_then(|n| TimeZone::get(n).ok());
+    let clock = clock.unwrap_or_else(|| reader.clone());
+    let same = instant(shown).ok()?.to_zoned(clock).datetime() == civil;
+    Some((civil, name, same))
 }
 
 /// Which of a block's times a form changes.
@@ -474,6 +507,17 @@ impl TimesEdit {
 
     fn changes(&self) -> bool {
         self.rewrite || self.moved.contains(&true)
+    }
+
+    /// Whether the form changed the times and shows other clock times than
+    /// `block` stores.
+    fn shows_others(&self, block: &Block, form: &BlockForm, reader: &TimeZone) -> bool {
+        let differs = |stored: &SunriseTime, shown: i64| {
+            clock_time(stored, shown, reader).is_some_and(|(_, _, same)| !same)
+        };
+        self.changes()
+            && (differs(&block.starts_at, form.starts_at_ms)
+                || differs(&block.ends_at, form.ends_at_ms))
     }
 
     /// A value of the kind and zone the times are written in, or `None` when
