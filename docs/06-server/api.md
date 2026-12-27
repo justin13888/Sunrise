@@ -478,11 +478,15 @@ it is the **content address** of bytes the server has not seen yet.
 | POST | `/api/v1/blobs/init` | `{ stream_id, chunk_count, size_bytes }` | `{ upload_id, chunk_urls: […] }` |
 | PUT | `/api/v1/blobs/<upload_id>/<i>` | raw ciphertext chunk | 204 |
 | POST | `/api/v1/blobs/finalize` | `{ upload_id, content_hash, chunk_hashes }` | `{ blob_id, size_bytes, chunk_count }` |
-| GET | `/api/v1/blobs/<blob_id>` | — | the concatenated ciphertext, `application/octet-stream` |
-| DELETE | `/api/v1/blobs/<blob_id>` | `{ stream_id, device_id, seq }` | `202 { collect_after_ms }`; a tombstone, collected later (below) |
+| GET | `/api/v1/blobs/uploads/<upload_id>` | — | `{ held_chunks: […] }`, the indexes of the chunks an open upload holds |
+| GET | `/api/v1/blobs/<blob_id>/chunks/<i>` | — | one chunk's ciphertext, `application/octet-stream` |
+| GET | `/api/v1/blobs/<blob_id>` | — | the concatenated ciphertext, `application/octet-stream`; for `core-v0.2.0` clients only |
+| DELETE | `/api/v1/blobs/<blob_id>` | `{ stream_id, device_id, seq, removed_for_ms, period_over }` | `202 { period_ends_in_ms, held, collected }`; a tombstone, collected later (below) |
+| POST | `/api/v1/blobs/<blob_id>/restore` | — | `{ held, erased }`; the removal is called off |
+| POST | `/api/v1/blobs/told` | `{ as_of_ms }`, or `null` in it | `{ now_ms }`; this device has told of every restore it made up to `as_of_ms` |
 
 Every route is authenticated and device-bound like the rest of the REST API —
-`api/blobs/` takes a signed extractor on all four — `Signed` for the two JSON bodies, `SignedBinary` for the raw chunk `PUT`, `SignedParts` for the `GET` — so the bearer, the binding and the body are verified before a handler sees the value. `init`
+`api/blobs/` takes a signed extractor on all of them — `Signed` for a JSON body, `SignedBinary` for the raw chunk `PUT`, `SignedParts` where there is no body — so the bearer, the binding and the body are verified before a handler sees the value. `init`
 answers `200`, a chunk `PUT` answers `204`, and `finalize` answers `200`.
 Alongside the hash checks, `init` and `finalize` enforce
 `1 <= chunk_count <= 4096`, `1 <= chunk_bytes <= 1 MiB`, and a
@@ -522,49 +526,101 @@ re-reads every pending chunk, checks each against the client's per-chunk BLAKE3
 and the concatenation against `content_hash`, writes the chunks under the
 content address, and writes the **manifest last**. A reader that finds no
 manifest sees no blob, so a crash mid-commit leaves an invisible partial rather
-than a short read.
+than a short read. It holds one chunk in memory at a time: the chunks are read
+once to check them and once more, checked again, to copy them.
 
-**The client is `sunrise_sync::Transport`'s four blob methods**, implemented by
+**Both directions resume.** An upload that was cut off asks
+`GET /blobs/uploads/<upload_id>` which chunks arrived and sends the rest. An
+upload that is no longer open is the chunk `PUT`'s `404 SYNC_OP_INVALID`: it was
+swept, or it was finalized and the answer was lost, which
+`POST /blobs/<blob_id>/restore` tells apart. A download asks for the chunks it
+does not hold. An index past the last chunk is `404 BLOB_CHUNK_MISSING` and a
+blob that is gone is `404 BLOB_NOT_FOUND`, so a reader never told the chunk
+count knows the end from a loss.
+
+**The whole-blob `GET` stays for one released client.** `core-v0.2.0`, the
+oldest build the relay supports, reads attachments, snapshots and key bundles
+through it and knows no other route, so removing it would leave that release
+unable to open a file or join a stream. It is no way around the chunk route: it
+streams one chunk at a time, checks the account and the grant alike, and charges
+the whole size to the same budget before the first byte. It cannot resume. No
+later client calls it, and it goes when that release is no longer supported.
+
+**The client is `sunrise_sync::Transport`'s blob methods**, implemented by
 `SseTransport` and driven by `sunrise_core::sync_driver` out of the
-`blob_uploads` queue; `crates/sunrise-core/src/blob_sync.rs` records where the
-upload is driven from, what a retry re-uses, and every bound on it. Before
-[#176](https://github.com/justin13888/Sunrise/issues/176) nothing in the
-workspace called any of the four, so an attachment was readable only on the
-device that made it.
+`blob_uploads` queue; `crates/sunrise-core/src/blob_upload.rs` records where the
+upload is driven from and what a retry re-uses, and `blob_sync.rs` every bound
+on a pass.
 
-All four go through the generated relay client
+All of them go through the generated relay client
 ([#774](https://github.com/justin13888/Sunrise/issues/774)):
 `SseTransport` calls `sunrise_relay_client::api::Client` with the bearer, the
 base URL and the device binding the sync session already holds
 (`crates/sunrise-sync/src/sse/blobs.rs`). The generated client has carried the
 chunk `PUT` and the blob `GET` since spargen 0.5 accepted the empty Schema
 Object kynos describes a raw binary body with. The transport's bounds still
-apply: a fetched attachment is read under its own cap and idle deadline and a
+apply: a fetched chunk is read under its own cap and idle deadline and a
 refusal under a document's, through `sunrise_relay_client::bounded`
 ([ADR-0023](../11-adr/0023-sse-sync-transport.md) §Amendment 2026-11).
 
 **Deletion is a tombstone, not an unlink.**
-`DELETE /api/v1/blobs/<blob_id> { stream_id, device_id, seq }` answers
-`202 { collect_after_ms }`, or the fetch's `404` for a blob this account has not
-committed. The body names the op that detached the blob by its cleartext
-routing head: the stream it was published in, the publishing device, and its
-`seq`. These are the fields the relay already reads off every op. The ciphertext
-stays readable. The maintenance pass reclaims it once both conditions in
-[`../02-domain/attachments.md`](../02-domain/attachments.md) §Deletion hold:
+`DELETE /api/v1/blobs/<blob_id>` names the op that removed the blob by its
+cleartext routing head: the stream it was published in, the publishing device,
+and its `seq`. These are the fields the relay already reads off every op.
+`removed_for_ms` is how long ago the device knows that to have been, and
+`period_over` whether 30 days have passed by its own clock.
 
-- `[storage] gc_grace_days` (default 30) have passed since the tombstone.
-- Every active device of the account has acknowledged the op. A device
-  acknowledges by declaring, on `POST /sync/subscribe`, a cursor for that
-  stream and publishing device at or past `seq`.
+The first request marks the blob and starts the period, less `removed_for_ms`. A
+later one naming the same op keeps the earlier start, and one naming another op
+starts the period again: the blob was restored in between. The ciphertext stays
+readable. The answer is in durations, so that no clock is compared with another:
+how long the period still runs, whether the relay holds the blob, and whether it
+has collected it. A blob the relay does not hold is marked and answered the same
+way, because its uploader may be on the way.
 
-The relay cannot read the `device_op_cursor` op the domain doc describes, so the
-subscribe cursors stand in for it. They are the same statement ("I have applied
-this device's ops up to here"), made in cleartext. A device is active when it is
-unrevoked and has declared a cursor in the last 30 days. A signed subscribe
-records its cursors; an unsigned one has no device to record them against. The
-device that sent the `DELETE` is excused: it wrote the op. Tombstoning again
-keeps the first tombstone and its clock. Finalizing the same ciphertext again
-lifts the tombstone, because the attachment is back.
+A request made once the period is over **confirms** the removal, if `period_over`
+is true and no other device in use is outstanding. A device is in use while it is
+unrevoked and has declared a cursor in the last 60 days. It is outstanding until
+it has said, as of a moment after the period ended, that it told of every restore
+it made, and has declared that it applied the op. Cursors come with `POST
+/sync/subscribe`, the other with `POST /blobs/told`. A request no device signed has
+nobody to excuse and nobody to wait for by name, so it confirms 30 days later
+than a signed one.
+
+The maintenance pass collects a blob an hour after its removal was confirmed. It
+takes the blob first, in one statement, then deletes the bytes, and keeps the
+tombstone, which is how the relay can say later that it had the blob and let it
+go. A deletion that follows is marked and confirmed like the first before it is
+answered `collected`: a device may still have a copy, restored and deleted again,
+and keeps it until then.
+[`../02-domain/attachments.md`](../02-domain/attachments.md) §Deletion says why
+each step is there.
+
+`POST /api/v1/blobs/<blob_id>/restore` calls a removal off until the moment the
+pass takes the blob. It answers `200` for every blob: `held` when the relay has
+it, `erased` when it has let it go, and neither when it never arrived. A device
+that still holds the chunks uploads them again unless `held`. Finalizing the same
+ciphertext also calls the removal off, and answers a retryable `503` for the
+moment in which a pass is deleting the old copy. The relay keeps the time of the
+last restore for as long as the period, and starts no later removal of that blob
+before it: a device that has not heard of the restore can ask again for the
+deletion it undid, and must not have it confirmed at once.
+
+`POST /api/v1/blobs/told` is how a device is heard from. A declared cursor would
+not do: a session can end after the relay has read it and before the device has
+sent the restore it made while it was away. The device sends the request twice.
+With `as_of_ms: null` it only asks for `now_ms`. It then checks that no op waits
+to be sent and that every blob it restored was answered for, and if so names that
+time in the second request. The relay records the smaller of that and its own
+time, and never moves it back. It accepts the request from a caller no device
+signed for, and records nothing.
+
+**An older relay** knows neither the two new fields nor this answer and refuses
+the request with a `400`, and `POST /blobs/told` with a `404`. The client then
+keeps the file and asks again later, and says in its sync status that the relay
+is too old, so a relay is updated before the apps. **An older client** never
+sends `POST /blobs/told`, so the relay keeps every removed file while one is in
+use.
 
 #### Blob errors
 
@@ -574,8 +630,9 @@ lifts the tombstone, because the attachment is back.
 | 400 | `BLOB_HASH_MISMATCH` | A chunk's ciphertext BLAKE3, or the concatenation's, disagrees with the supplied hash. | No (re-upload). |
 | 401 | `AUTH_TOKEN_INVALID` | Missing or unverifiable bearer. | After OIDC refresh. |
 | 409 | `BLOB_CHUNK_MISSING` | `finalize` names a chunk that was never uploaded. | After uploading it. |
-| 404 | `BLOB_NOT_FOUND` | No committed blob under that id **for this account**, on a fetch or a `DELETE`. | No. |
-| 404 | `SYNC_OP_INVALID` | A chunk `PUT` under a well-formed upload id that is not open **for this account**: `init` never handed it out, or it was finalized or swept. Nothing is stored. | No: the client drops the id and reserves a new one with `init`. |
+| 404 | `BLOB_CHUNK_MISSING` | A chunk read past the blob's last chunk. | No. |
+| 404 | `BLOB_NOT_FOUND` | No committed blob under that id **for this account**, on a fetch. | No. |
+| 404 | `SYNC_OP_INVALID` | A chunk `PUT` or an upload status under a well-formed upload id that is not open **for this account**: `init` never handed it out, or it was finalized or swept. Nothing is stored. | No: the client drops the id and reserves a new one with `init`. |
 | 403 | `ACCOUNT_PENDING_DELETION` | `init`, a chunk `PUT` or `finalize` for an account whose deletion is confirmed. | No. |
 | 413 | `VALIDATION_PAYLOAD_TOO_LARGE` | Body over `max_body_bytes`. | No (shrink). |
 
@@ -949,8 +1006,12 @@ until its row says so.
 | `POST /api/v1/blobs/init` | bearer+sig | 2 MiB | `blob`, `open_uploads` |
 | `POST /api/v1/blobs/finalize` | bearer+sig | 2 MiB | `blob` |
 | `PUT /api/v1/blobs/{upload_id}/{chunk_idx}` | bearer+sig | 1 MiB chunk | `blob`, `blob_up` |
+| `GET /api/v1/blobs/uploads/{upload_id}` | bearer+sig | — | `blob` |
+| `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}` | bearer+sig | — | `blob`, `blob_down` |
 | `GET /api/v1/blobs/{blob_id}` | bearer+sig | — | `blob`, `blob_down` |
 | `DELETE /api/v1/blobs/{blob_id}` | bearer+sig | 2 MiB | `blob` |
+| `POST /api/v1/blobs/{blob_id}/restore` | bearer+sig | — | `blob` |
+| `POST /api/v1/blobs/told` | bearer+sig | 2 MiB | `blob` |
 | `GET /api/v1/snapshots/{stream_id}` | bearer+sig | — | `blob` |
 | `PUT /api/v1/snapshots/{stream_id}` | bearer+sig | 2 MiB | `blob` |
 | `GET /api/v1/accounts/me/key_bundle` | bearer+sig | — | `blob` |
@@ -1002,7 +1063,7 @@ refills continuously.
 | `meta` | `GET /api/v1/meta` | none | 60 / min (`meta_per_min`) |
 | `bootstrap` | `POST /api/v1/accounts`, `POST /api/v1/devices` | bearer | 10 / min (`bootstrap_per_min`) |
 | `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate`, `PUT /api/v1/devices/me/nickname`, `POST /api/v1/devices/push-tokens`, `POST /api/v1/sync/grants`, `POST /api/v1/sync/grants/claim`, `GET /api/v1/sync/grants`, `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | 60 / min (`account_per_min`) |
-| `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 600 / min (`blob_per_min`) |
+| `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/uploads/{upload_id}`, `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `POST /api/v1/blobs/{blob_id}/restore`, `POST /api/v1/blobs/told`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 2,816 / min (`blob_per_min`): two devices spending both byte budgets below in 256 KiB chunks |
 | `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events` | bearer+sig (+session) | 12,000 / min (`sync_per_min`), a backstop: one device is held to `sync_requests_per_min` below |
 | `pairing` | `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort`, `POST /api/v1/pairing/resolve` | bearer | 600 / min (`pairing_per_min`) |
 
@@ -1050,7 +1111,7 @@ and its refusals are labelled `scope="account"`.
 | Sync requests | the five `sync` routes | one | 1,200 / min per device (`sync_requests_per_min`) |
 | Op uploads | `POST /api/v1/sync/ops` | ops in the batch | 50 / s per device, bursting to 500 (`ops_per_sec`; the 10 s window [`backpressure-and-quotas.md`](../05-sync/backpressure-and-quotas.md) proposed) |
 | Blob upload | `PUT /api/v1/blobs/{upload_id}/{chunk_idx}` | chunk bytes | 64 MiB / min per device (`blob_upload_bytes_per_min`) |
-| Blob download | `GET /api/v1/blobs/{blob_id}` | the blob's whole size, charged before the first byte | 256 MiB / min per device (`blob_download_bytes_per_min`) |
+| Blob download | `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}`, `GET /api/v1/blobs/{blob_id}` | the chunk's size; for a whole blob, all of it, charged before the first byte | 256 MiB / min per device (`blob_download_bytes_per_min`) |
 | Open uploads | `POST /api/v1/blobs/init` | one per upload, until `finalize` or an hour untouched | 16 at once per account (`open_uploads`) |
 | Session creation | `POST /api/v1/sync/session` | one | 10 per 5 min per device (`sessions_per_5min`) |
 | Event streams | `GET /api/v1/sync/events` | one, held until the stream ends | 4 at once per device (`streams`) |

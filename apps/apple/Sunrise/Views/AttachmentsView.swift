@@ -30,6 +30,11 @@ struct AttachmentsView: View {
                 .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 list
+                Text(L10n.Attachments.erasedLater)
+                    .font(.caption)
+                    .foregroundStyle(.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("attachments-erased-later")
             }
             preview
         }
@@ -87,7 +92,7 @@ struct AttachmentsView: View {
                 icon(for: row, transfer)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.item.filename)
-                    Text(subtitle(for: row, transfer))
+                    Text(model.subtitle(row))
                         .font(.caption)
                         .foregroundStyle(.muted)
                 }
@@ -127,6 +132,8 @@ struct AttachmentsView: View {
     ) -> some View {
         switch transfer {
         case .here:
+            // An upload, which needs no button: removing the row stops it.
+            if model.progress(row) != nil { progress(of: row) }
             Button(L10n.Attachments.open, systemImage: "arrow.up.forward.app") {
                 Task {
                     if let url = await model.exportToTemporary(row) {
@@ -138,7 +145,7 @@ struct AttachmentsView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("open-attachment-in")
         case .running:
-            ProgressView().controlSize(.small)
+            progress(of: row)
             Button(L10n.Action.cancel, systemImage: "xmark.circle") {
                 model.cancelDownload(row)
             }
@@ -159,6 +166,19 @@ struct AttachmentsView: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
             .accessibilityIdentifier("download-attachment")
+        }
+    }
+
+    /// How far a row's transfer is: a bar once the core says, a spinner until
+    /// it has started.
+    @ViewBuilder
+    private func progress(of row: AttachmentRow) -> some View {
+        if let done = model.progress(row) {
+            ProgressView(value: done)
+                .frame(width: 72)
+                .accessibilityLabel(L10n.Attachments.progress(filename: row.item.filename))
+        } else {
+            ProgressView().controlSize(.small)
         }
     }
 
@@ -229,24 +249,6 @@ struct AttachmentsView: View {
             if type?.conforms(to: .image) == true { return "photo" }
             if type?.conforms(to: .pdf) == true { return "doc.richtext" }
             return "doc"
-        }
-    }
-
-    /// The second line of the placeholder: the size, always, and then what the
-    /// row is waiting for.
-    ///
-    /// "Interrupted" is worth its own wording rather than folding into "not on
-    /// this device". It is the one state where pressing the button again is
-    /// the whole remedy, and a user who cannot tell it from an ordinary
-    /// un-downloaded row has no reason to press anything.
-    private func subtitle(for row: AttachmentRow, _ transfer: AttachmentTransfer) -> String {
-        switch transfer {
-        case .here:
-            let facts = "\(row.sizeText) · \(row.item.mimeType)"
-            return row.isAwaitingUpload ? "\(facts) · \(L10n.Attachments.statusNotUploaded)" : facts
-        case .running: return "\(row.sizeText) · \(L10n.Attachments.statusDownloading)"
-        case .interrupted: return "\(row.sizeText) · \(L10n.Attachments.statusInterrupted)"
-        case .absent: return "\(row.sizeText) · \(L10n.Attachments.statusAbsent)"
         }
     }
 }

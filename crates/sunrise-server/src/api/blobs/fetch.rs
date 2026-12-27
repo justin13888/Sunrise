@@ -1,8 +1,13 @@
-//! `GET /api/v1/blobs/{blob_id}`: the read, streamed one committed chunk at a
-//! time.
+//! The two reads: `GET /api/v1/blobs/{blob_id}/chunks/{chunk_idx}`, one chunk
+//! a request, and `GET /api/v1/blobs/{blob_id}`, the whole blob in one body.
+//!
+//! A read by chunk resumes from the chunk it stopped at and is charged for the
+//! bytes it got, which is what a client on a poor connection or a small
+//! download budget needs. The whole-blob read has neither, and is here because
+//! `core-v0.2.0` reads attachments, snapshots and key bundles through it.
 
-use super::{not_found, reader_account, BlobIdPath, GrantQuery};
-use crate::api::error::ApiError;
+use super::{not_found, reader_account, BlobId, BlobIdPath, GrantQuery};
+use crate::api::error::{codes, ApiError};
 use crate::api::ids::parse_blob_id;
 use crate::api::ratelimit::policy::Budget;
 use crate::api::ratelimit::Throttled;
@@ -14,8 +19,88 @@ use kynos::extract::params::path::Path;
 use kynos::extract::params::query::Query;
 use kynos::http::media::OctetStream;
 use kynos::response::stream::binary::BinaryStream;
+use serde::Deserialize;
 use std::sync::Arc;
 use sunrise_telemetry::{Attr, Count};
+
+/// `{blob_id}/chunks/{chunk_idx}` in a chunk read path.
+#[derive(Debug, Clone, Deserialize, kynos::PathParams, kynos::Schema)]
+pub struct BlobChunkPath {
+    /// The blob being read.
+    pub blob_id: BlobId,
+    /// Zero-based index within the blob.
+    pub chunk_idx: u32,
+}
+
+/// Read one committed chunk's ciphertext.
+///
+/// A blob this account has not committed is `404 BLOB_NOT_FOUND`, and an index
+/// past the last chunk of one it has is `404 BLOB_CHUNK_MISSING`: a reader that
+/// was never told the chunk count stops there, and cannot mistake a collected
+/// blob for the end of one.
+///
+/// The download budget is charged for this chunk alone, once it is read, so a
+/// refusal costs the client a wait and none of what it already holds.
+/// `?grant=` reads from the account that registered the viewer grant, as
+/// [`fetch`] says.
+#[kynos::get(
+    "/api/v1/blobs/{blob_id}/chunks/{chunk_idx}",
+    operation_id = "fetchBlobChunk"
+)]
+pub async fn fetch_chunk(
+    Inject(state): Inject<ServerState>,
+    Path(path): Path<BlobChunkPath>,
+    Query(query): Query<GrantQuery>,
+    SignedParts(caller): SignedParts,
+) -> Result<BinaryStream<ChunkStream, OctetStream>, Throttled> {
+    use futures_util::StreamExt as _;
+    let blob = parse_blob_id(&path.blob_id.0)?;
+    let owner = reader_account(&state, &caller, query.grant.as_ref(), None).await?;
+    let account = crate::account_ns::account_key(&owner);
+    let manifest = state
+        .blobs
+        .manifest(account, blob)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(not_found)?;
+    if path.chunk_idx >= manifest.chunk_count {
+        return Err(ApiError::not_found(
+            codes::BLOB_CHUNK_MISSING,
+            format!("the blob has {} chunks", manifest.chunk_count),
+        )
+        .into());
+    }
+    let bytes = {
+        let _read = sunrise_telemetry::span("blob.chunk_read", [Attr::count(Count::Chunks, 1)]);
+        state
+            .blobs
+            .get_committed(account, blob, path.chunk_idx)
+            .await
+            .map_err(ApiError::from)?
+            // Collected since the manifest was read.
+            .ok_or_else(not_found)?
+    };
+    state
+        .limiter
+        .charge(
+            &state,
+            "/api/v1/blobs/{blob_id}/chunks/{chunk_idx}",
+            Budget::BlobDownload,
+            &caller,
+            bytes.len() as u64,
+        )
+        .await?;
+    if path.chunk_idx == 0 {
+        state.metrics.incr("sunrise_blob_fetch_total");
+    }
+    state.metrics.add_with(
+        "sunrise_blob_bytes_total",
+        &[("direction", "download")],
+        bytes.len() as u64,
+    );
+    let body = futures_util::stream::once(std::future::ready(Ok(bytes::Bytes::from(bytes))));
+    Ok(BinaryStream::new(body.boxed()))
+}
 
 /// Stream a committed blob's ciphertext back.
 ///
@@ -93,7 +178,7 @@ pub async fn fetch(
     )))
 }
 
-/// The stream [`fetch`] returns: one chunk per poll, read on demand.
+/// The stream both reads return: one chunk per poll, read on demand.
 type ChunkStream = futures_util::stream::BoxStream<'static, Result<bytes::Bytes, std::io::Error>>;
 
 /// Read `chunk_count` chunks of `blob` from `blobs`, one at a time.

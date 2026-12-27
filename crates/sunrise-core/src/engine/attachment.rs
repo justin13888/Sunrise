@@ -89,17 +89,24 @@ impl Engine {
         }
         let id = att.id;
         let stream = domain_bytes(parent.stream_id);
-        let op = InnerOp::AttachmentCreate(Box::new(att));
-        let done = db.with_tx(|tx| self.append_and_fold(tx, &op, &stream, now_ms))?;
+        let op = InnerOp::AttachmentCreate(Box::new(att.clone()));
+        // One transaction for the op, its row and the upload of the bytes this
+        // vault sealed for it: an attachment whose upload was never queued
+        // would stay on this device for good.
+        let done = db.with_tx(|tx| {
+            let done = self.append_and_fold(tx, &op, &stream, now_ms)?;
+            crate::attach::commit_staged(tx, &att, now_ms.cast_signed())?;
+            Ok(done)
+        })?;
         let (op_id, seq) = (done.op_id, done.seq);
         Ok(CommandResult::new(id, None, op_id, seq))
     }
 
     /// Tombstone attachment metadata.
     ///
-    /// This is step 1 of `docs/02-domain/attachments.md` §Deletion and all of
-    /// it that belongs in the core: reclaiming the blob needs the device-cursor
-    /// quorum and the 30-day grace period, which are the relay's job.
+    /// This is step 1 of `docs/02-domain/attachments.md` §Deletion. The bytes
+    /// are kept for as long as it can be undone, and then
+    /// `crate::blob_removal` erases them.
     pub(super) fn detach_file(
         &self,
         db: &mut Db,

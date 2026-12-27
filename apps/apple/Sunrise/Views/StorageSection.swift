@@ -31,6 +31,7 @@ struct StorageSection: View {
             Button(L10n.Storage.clear, role: .destructive) { confirmingClear = true }
                 .disabled(model.evictableBytes == 0)
                 .accessibilityIdentifier("clear-attachment-cache")
+            SettingsCaption(hint: L10n.Storage.erasedLater)
             if let error = model.errorMessage {
                 Text(error).font(.caption).foregroundStyle(.red)
             }

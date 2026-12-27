@@ -48,6 +48,13 @@ impl BlobBackend for Unreachable {
     ) -> Result<Option<Vec<u8>>, BlobError> {
         Err(down())
     }
+    async fn pending_chunks(
+        &self,
+        _: AccountKey,
+        _: [u8; 16],
+    ) -> Result<Option<Vec<u32>>, BlobError> {
+        Err(down())
+    }
     async fn discard_upload(&self, _: AccountKey, _: [u8; 16]) -> Result<(), BlobError> {
         Err(down())
     }
@@ -126,6 +133,7 @@ const BLOB: [u8; 16] = [0xbb; 16];
 /// Run every check against a backend that starts empty.
 pub(crate) async fn run(backend: &dyn BlobBackend) {
     pending_uploads_are_per_upload_and_per_account(backend).await;
+    an_open_upload_lists_the_chunks_it_holds(backend).await;
     a_chunk_needs_an_open_upload(backend).await;
     an_interrupted_finalize_leaves_no_readable_blob(backend).await;
     a_committed_blob_reads_back_and_is_removed_manifest_first(backend).await;
@@ -198,6 +206,28 @@ async fn pending_uploads_are_per_upload_and_per_account(backend: &dyn BlobBacken
         "a discard touches no other upload"
     );
     backend.discard_upload(ALICE, OTHER_UPLOAD).await.unwrap();
+}
+
+/// What a resuming client asks: every chunk held, in order, and a refusal to
+/// say anything of an upload that is not open for this account.
+async fn an_open_upload_lists_the_chunks_it_holds(backend: &dyn BlobBackend) {
+    assert_eq!(backend.pending_chunks(ALICE, UPLOAD).await.unwrap(), None);
+    backend.open_upload(ALICE, UPLOAD, 0).await.unwrap();
+    assert_eq!(
+        backend.pending_chunks(ALICE, UPLOAD).await.unwrap(),
+        Some(Vec::new()),
+        "an upload with no chunk yet is open"
+    );
+    for idx in [11, 2, 0] {
+        backend.put_pending(ALICE, UPLOAD, idx, b"c").await.unwrap();
+    }
+    assert_eq!(
+        backend.pending_chunks(ALICE, UPLOAD).await.unwrap(),
+        Some(vec![0, 2, 11])
+    );
+    assert_eq!(backend.pending_chunks(BOB, UPLOAD).await.unwrap(), None);
+    backend.discard_upload(ALICE, UPLOAD).await.unwrap();
+    assert_eq!(backend.pending_chunks(ALICE, UPLOAD).await.unwrap(), None);
 }
 
 /// A chunk is never what creates its upload: one under an id never opened,

@@ -327,10 +327,8 @@ actor CoreBridge {
 
     /// Read an `.ics` document's `VEVENT`s into the vault as time blocks.
     ///
-    /// The document crosses as **text**, not a path, for the reason
-    /// ``attachFile(to:filename:mimeType:bytes:preview:)`` takes bytes: the file the
-    /// user picked carries a security scope this process holds and the Rust
-    /// side cannot, so reading it is the app's job.
+    /// The document crosses as **text**, not a path: it is small, and the app
+    /// has read it already.
     ///
     /// `stream` is where the Blocks are filed — `nil` is the Inbox. `source`
     /// is *not* a parameter, and that is the load-bearing part: the Block an

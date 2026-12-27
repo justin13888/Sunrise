@@ -123,6 +123,16 @@ pub enum BindingError {
         /// The attachment.
         id: String,
     },
+    /// The attachment was deleted, its bytes were erased when the time to take
+    /// that back was over, and it was restored after that.
+    ///
+    /// Its own variant because no retry helps, where a download that failed
+    /// invites one.
+    #[error("the bytes of attachment {id} were erased before it was restored")]
+    AttachmentErased {
+        /// The attachment.
+        id: String,
+    },
     /// The attachment byte path failed for any other reason.
     ///
     /// Carries the core's own wording, which is written to be shown: an
