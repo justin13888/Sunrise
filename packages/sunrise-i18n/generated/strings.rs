@@ -3668,6 +3668,14 @@ pub mod undo {
         out
     }
 
+    /// what the stream held was not put back: an older version recorded this step without it
+    #[must_use]
+    pub fn stream_alone() -> String {
+        let mut out = String::new();
+        out.push_str("what the stream held was not put back: an older version recorded this step without it");
+        out
+    }
+
     /// the undo history could not be read ({reason}); starting a new one
     #[must_use]
     pub fn discarded(reason: &str) -> String {

@@ -21,7 +21,9 @@
 //!   since, so the steps after it still name it. Only an attachment is made
 //!   again; see [`crate::undo::redo_of_create`].
 //! * **Undoing a delete restores the entity** (`Command::Restore`, ADR-0065
-//!   §3), a later write of `deleted = false`. A step that cannot be inverted
+//!   §3), a later write of `deleted = false`. A stream comes back with the
+//!   items its deletion moved out, but for those moved or deleted since
+//!   (`Command::RestoreStream`). A step that cannot be inverted
 //!   (a conflict resolution, a detached attachment) is refused with
 //!   [`NotUndoable::Unsupported`] rather than accepted with an undo that
 //!   would silently do nothing.
@@ -53,8 +55,8 @@ mod rows;
 
 use self::occurrence::{also_restoring, occurrence_of, skips_nothing, task_of};
 use self::reconcile::{
-    entry_of, facets, hold_created, is_skip, pairs, renewed, replay, Facets, Part, Renewed,
-    Replayed,
+    entry_of, facets, held_home, hold_created, homes, is_skip, pairs, putting_back, renewed,
+    replay, Facets, Part, Renewed, Replayed,
 };
 
 pub use self::rows::{snapshot_for, VaultRows};
@@ -93,6 +95,10 @@ pub struct ReplayedStep {
     /// deleted or restored since by another write, already as the step would
     /// leave them, or refused by the vault as it stands.
     pub left_out: usize,
+    /// Whether a stream was brought back and nothing put back in it, because
+    /// the step does not say what its deletion had moved out. Only a step an
+    /// earlier build wrote to an undo file is like that.
+    pub stream_alone: bool,
 }
 
 impl UndoStacks {
@@ -286,6 +292,7 @@ impl UndoHistory {
             // Read before write. The order is the whole correctness argument.
             let recorded = record(core, label, vec![cmd.clone()]).await;
             let mut written = facets(&cmd);
+            written.extend(homes(&cmd));
             let mut found = None;
             if is_skip(&cmd) {
                 if let Some((_, _, task)) = occurrence_of(core, &cmd).await {
@@ -319,17 +326,34 @@ impl UndoHistory {
         cmd: Command,
         written: &[(EntityRef, Facet)],
     ) -> Result<Submitted, CoreError> {
-        let mut watched = self.lock().watched();
-        watched.retain(|facet| facet.0.kind() == EntityKind::Task && !written.contains(facet));
-        let all: Vec<_> = written.iter().copied().chain(watched).collect();
+        let all = self.marks_for(&cmd, written);
         let mut done = core.submit_marked(cmd, &all).await?;
         let before = done.before.split_off(written.len());
         let after = done.after.split_off(written.len());
         let moved: Vec<_> = renewed(sunrise_core::moved_marks(before, after)).collect();
-        if done.result.entity.kind() == EntityKind::Routine {
-            self.lock().renew(&moved);
-        }
+        self.lock().renew(&moved);
         Ok(done)
+    }
+
+    /// The facets whose marks are read around `cmd`: those it has `written`,
+    /// then, for a routine's command alone, what the steps hold of the tasks.
+    fn marks_for(&self, cmd: &Command, written: &[(EntityRef, Facet)]) -> Vec<(EntityRef, Facet)> {
+        let of_a_routine = match cmd {
+            Command::CreateRoutine(_)
+            | Command::UpdateRoutine { .. }
+            | Command::DeleteRoutine(_)
+            | Command::SkipRoutineOccurrence { .. }
+            | Command::UnskipRoutineOccurrence { .. }
+            | Command::MaterializeRoutines { .. } => true,
+            Command::Restore(id) => id.kind() == EntityKind::Routine,
+            _ => false,
+        };
+        if !of_a_routine {
+            return written.to_vec();
+        }
+        let mut watched = self.lock().watched();
+        watched.retain(|facet| facet.0.kind() == EntityKind::Task && !written.contains(facet));
+        written.iter().copied().chain(watched).collect()
     }
 
     /// Reverse the most recent recorded step, or `None` when there is nothing
@@ -394,6 +418,7 @@ impl UndoHistory {
             label,
             wrote: replayed.applied.is_some(),
             left_out: replayed.left_out.len(),
+            stream_alone: replayed.stream_alone,
         };
         let mut stacks = self.lock();
         stacks.renew(&replayed.renewed);
@@ -437,7 +462,8 @@ impl UndoHistory {
 
 /// `entry`, recorded before its command was submitted, as the step of what
 /// `done` says the command changed: the rows it left alone, and an ending it
-/// did not write, are in neither its undo nor its redo.
+/// did not write, are in neither its undo nor its redo. The undo of a stream's
+/// deletion names what the deletion moved out.
 ///
 /// # Errors
 /// [`NotUndoable::Unsupported`] when the keys a move wrote cannot be read
@@ -469,8 +495,16 @@ async fn entry_of_changes(
             kept_endings.insert(after.id);
         }
     }
+    let items: Vec<_> = done.rehomed.iter().map(|(was, _)| was.id).collect();
+    held.extend(done.rehomed.iter().cloned().map(held_home));
     let kept = pairs(entry.backward, entry.forward)
         .into_iter()
+        .map(|mut pair| {
+            if let Some(back) = putting_back(&pair.reverse, items.iter().copied()) {
+                pair.replayed = back;
+            }
+            pair
+        })
         .filter_map(|pair| pair.without(&unchanged, Part::Row))
         .filter_map(|pair| pair.without(&kept_endings, Part::Ending))
         .collect();
@@ -499,6 +533,7 @@ async fn keys_of(core: &Core, ids: &[EntityRef]) -> Result<Command, CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sunrise_core::Mark;
 
     fn entry(label: &str) -> UndoEntry {
         UndoEntry {
@@ -603,6 +638,36 @@ mod tests {
                 redo: Some("step".into()),
             }
         );
+    }
+
+    /// Two lookups, before and after, are made for each facet named here, so a
+    /// command that is no routine's names only its own, however much the older
+    /// steps hold.
+    #[test]
+    fn only_a_routines_command_looks_up_what_older_steps_hold() {
+        let mut step = entry("delete a stream");
+        step.held = (0..200)
+            .map(|n| Held {
+                id: id(n),
+                facet: Facet::Home,
+                wrote: Mark::default(),
+                replaced: Mark::default(),
+            })
+            .collect();
+        let mut stacks = UndoStacks::default();
+        stacks.push(step);
+        let history = UndoHistory::from_stacks(stacks);
+        let routine = EntityRef::new(EntityKind::Routine, [1; 16]);
+        let looked_up = |cmd: Command| history.marks_for(&cmd, &facets(&cmd)).len();
+        assert_eq!(looked_up(Command::CompleteTask(id(1))), 1);
+        assert_eq!(looked_up(Command::Restore(id(1))), 1);
+        assert_eq!(looked_up(Command::DeleteRoutine(routine)), 201);
+        assert_eq!(looked_up(Command::Restore(routine)), 201);
+        let skip = Command::SkipRoutineOccurrence {
+            id: routine,
+            occurrence_key: "2026-01-01".into(),
+        };
+        assert_eq!(looked_up(skip), 200);
     }
 
     #[test]

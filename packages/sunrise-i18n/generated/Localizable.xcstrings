@@ -2515,7 +2515,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream, but leaves all of these where they moved. To keep everything in place, archive the stream instead."
+            "value": "Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream and puts these back in it, except any you have moved or deleted since. To keep everything in place, archive the stream instead."
           }
         }
       }

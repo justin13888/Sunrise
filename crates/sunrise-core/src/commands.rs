@@ -97,6 +97,23 @@ pub enum Command {
     /// with `NotFound` for an entity this replica does not hold, and `Invalid`
     /// for one that is not deleted or of another kind.
     Restore(EntityRef),
+    /// Bring back a deleted Stream, and put `items` back in it, in one commit
+    /// (ADR-0065 §6): what undo of a [`Self::DeleteStream`] submits. A Task,
+    /// a Block and a routine template go back into the stream, a child Stream
+    /// back under it. An occurrence that one of the routines generated while
+    /// the stream was gone, and nobody has edited, goes with its routine.
+    ///
+    /// Refused whole for a stream that is not deleted, and for an item that
+    /// is deleted, unknown, named twice or of a kind no stream holds. Where
+    /// the items are now is not looked at: an undo history asks only for the
+    /// ones still where the deletion put them ([`crate::Facet::Home`]).
+    RestoreStream {
+        /// The Stream.
+        id: EntityRef,
+        /// What goes back into it. None restores the stream alone, as
+        /// [`Self::Restore`] does.
+        items: Vec<EntityRef>,
+    },
     /// Settle one field's conflict (ADR-0065 §4): write `value` to `field`
     /// as a version that descends from every version this device has applied,
     /// which clears the field's unresolved set wherever it is applied.

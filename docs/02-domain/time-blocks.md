@@ -197,6 +197,15 @@ What is built is the pure half, in `crates/sunrise-domain/src/block/series.rs`:
 - The anchor and end must both be `zoned` in one zone, or both `floating`,
   with the end after the start (`BlockSeries::validate`). A series with a time
   of a kind this build does not know yields nothing (ADR-0045 §6).
+- A block repeats on a calendar. The rule that repeats after completion
+  (`FREQ=AFTER_COMPLETION`, ADR-0082) is a routine's, as a block has no
+  completion to count from: `BlockSeries::validate` and `ImportBlock` refuse
+  it, and an `.ics` event with it imports as its first occurrence with a
+  notice. A block that another device stored with one is never refused, since
+  that would leave the devices with different vaults. The rule is kept, and
+  every reader takes the block as one that does not recur (`Block::recurs`):
+  it shows once, at its own times, and is moved, edited, bound and exported as
+  a single block.
 - An exception applies by key. A cancelled occurrence is not yielded. An
   override of fields only keeps the rule's time. An override that moves the
   occurrence is yielded where it moved to, and a bound it leaves absent keeps

@@ -4,6 +4,8 @@
 //! between the undo and its redo, as a synced write does, and says what the
 //! replay takes back and what it leaves to the other device.
 
+#[path = "history_other_devices/deleted_streams.rs"]
+mod deleted_streams;
 #[path = "history_other_devices/every_command.rs"]
 mod every_command;
 #[path = "history_other_devices/redone_creates.rs"]

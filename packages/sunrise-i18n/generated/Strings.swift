@@ -1773,7 +1773,7 @@ enum L10n {
         static var deleteStreamInto: String { L10n.tr("apple.browse.delete_stream_into") }
         /// No stream
         static var deleteStreamIntoNone: String { L10n.tr("apple.browse.delete_stream_into_none") }
-        /// Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream, but leaves all of these where they moved. To keep everything in place, archive the stream instead.
+        /// Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream and puts these back in it, except any you have moved or deleted since. To keep everything in place, archive the stream instead.
         static var deleteStreamMessage: String { L10n.tr("apple.browse.delete_stream_message") }
         /// Delete @{name}?
         static func deleteContextTitle(name: String) -> String {

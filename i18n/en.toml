@@ -1373,8 +1373,8 @@ delete_stream_title = "Delete “{name}”?"
 delete_stream_into = "Move its tasks to"
 # The picker's first choice.
 delete_stream_into_none = "No stream"
-# Under it: what moves, and what an undo does not bring back.
-delete_stream_message = "Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream, but leaves all of these where they moved. To keep everything in place, archive the stream instead."
+# Under it: what moves, and what an undo puts back.
+delete_stream_message = "Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream and puts these back in it, except any you have moved or deleted since. To keep everything in place, archive the stream instead."
 # Confirmation dialog for deleting a context. The @ before {name} is the
 # capture syntax for a context and must stay attached to it.
 delete_context_title = "Delete @{name}?"
@@ -3697,6 +3697,10 @@ not_redone = "nothing was left to redo of {action}"
 # stdout, the line after any of the four: how many tasks or other things the
 # step no longer applied to, wholly or in part.
 left_out = "{count, plural, one {# item was left as it is, because the vault has changed since} other {# items were left as they are, because the vault has changed since}}"
+# stdout, a line of its own after `undid` or `redid`: a deleted stream was
+# brought back empty, because an older version of the app recorded the step
+# and did not write down what the deletion had moved out.
+stream_alone = "what the stream held was not put back: an older version recorded this step without it"
 # stderr, at open, when the saved history could not be read. {reason} says why.
 discarded = "the undo history could not be read ({reason}); starting a new one"
 # stderr, at exit. {error} says why the history was not written.

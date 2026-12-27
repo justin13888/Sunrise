@@ -122,7 +122,8 @@ struct Step {
     forward: Vec<Cmd>,
     backward: Vec<Cmd>,
     /// Absent in a step written before it was kept: the endings and
-    /// deletions of such a step are left as they are.
+    /// deletions of such a step are left as they are. One written before
+    /// homes were kept holds none, and its stream comes back alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     held: Vec<Held>,
 }
@@ -175,7 +176,14 @@ enum Cmd {
     },
     DeleteTask(EntityRef),
     BulkTasks(Vec<BulkItem>),
+    /// Of a stream, only in a step an earlier build recorded, which does not
+    /// say what the deletion moved out: it is brought back alone.
     Restore(EntityRef),
+    /// A stream brought back with what its deletion moved out of it.
+    RestoreStream {
+        id: EntityRef,
+        items: Vec<EntityRef>,
+    },
     PromoteToStream {
         id: EntityRef,
         stream: EntityRef,
@@ -303,6 +311,7 @@ impl Cmd {
                 Self::BulkTasks(items.into_iter().map(BulkItem::of).collect())
             }
             Command::Restore(id) => Self::Restore(id),
+            Command::RestoreStream { id, items } => Self::RestoreStream { id, items },
             Command::PromoteToStream { id, stream } => Self::PromoteToStream { id, stream },
             Command::CreateStream(d) => Self::CreateStream(d),
             Command::UpdateStream { id, patch } => Self::UpdateStream { id, patch },
@@ -373,6 +382,7 @@ impl Cmd {
                 Command::BulkTasks(items.into_iter().map(BulkItem::into_item).collect())
             }
             Self::Restore(id) => Command::Restore(id),
+            Self::RestoreStream { id, items } => Command::RestoreStream { id, items },
             Self::PromoteToStream { id, stream } => Command::PromoteToStream { id, stream },
             Self::CreateStream(d) => Command::CreateStream(d),
             Self::UpdateStream { id, patch } => Command::UpdateStream { id, patch },

@@ -9,6 +9,11 @@
 //! a hard constraint) is left out too, since trying again would not change
 //! the answer and would keep every older step out of reach.
 //!
+//! The undo of a stream's deletion puts back the items the deletion moved out,
+//! and is held to the same: an item goes back only while its home is the one
+//! the deletion gave it. A redo deletes the stream with what it holds by then,
+//! so the items are named anew each time it is deleted.
+//!
 //! What is left out leaves both sides of the step, so the redo after an undo
 //! does not take it back either, and it is counted ([`Replayed::left_out`]) so
 //! the user is told. A failure that is not a refusal keeps the step.
@@ -19,7 +24,7 @@ use sunrise_core::{
     BulkTaskAction, BulkTaskItem, Command, Core, CoreError, Facet, Mark, Marked, Replay,
 };
 use sunrise_domain::{TaskPatch, TriageAction};
-use sunrise_id::EntityRef;
+use sunrise_id::{EntityKind, EntityRef};
 
 use crate::undo::{rebind_creates, redo_of_create, Held, UndoEntry};
 
@@ -30,6 +35,8 @@ pub(super) enum Part {
     Row,
     /// Its state, completion time and drop reason.
     Ending,
+    /// Its place among the items a stream is brought back with.
+    Home,
 }
 
 /// One command of a step about to be replayed, and the command that reverses
@@ -125,6 +132,38 @@ pub(super) struct Replayed {
     pub(super) left_out: BTreeSet<EntityRef>,
     /// The facets it wrote back.
     pub(super) renewed: Vec<Renewed>,
+    /// Whether a stream came back without the items its deletion moved out,
+    /// because the step does not say which they were.
+    pub(super) stream_alone: bool,
+    /// The homes a replayed deletion of a stream gave to items the step did
+    /// not hold, until they are part of `applied`.
+    pub(super) emptied: Vec<Held>,
+}
+
+/// The home a stream's deletion gave an item, as the step's own: `was` is
+/// what it replaced, and `wrote` what it wrote.
+pub(super) fn held_home((was, wrote): (Marked, Mark)) -> Held {
+    Held {
+        id: was.id,
+        facet: was.facet,
+        wrote,
+        replaced: was.mark,
+    }
+}
+
+/// What takes back `delete`, a stream's deletion that moved `items` out.
+/// `None` when `delete` is another command.
+pub(super) fn putting_back(
+    delete: &Command,
+    items: impl Iterator<Item = EntityRef>,
+) -> Option<Command> {
+    match delete {
+        Command::DeleteStream { id, .. } => Some(Command::RestoreStream {
+            id: *id,
+            items: items.collect(),
+        }),
+        _ => None,
+    }
 }
 
 /// `moved` as the facets it hands on: what a command changed besides what it
@@ -150,7 +189,9 @@ type Marks = BTreeMap<(EntityRef, Facet), Mark>;
 /// `watched` is what the other steps hold. A facet of theirs that a command
 /// changes with it, as a routine's deletion takes its occurrences back and its
 /// restore gives them again, stays theirs ([`Renewed`]). One this step holds
-/// too is told apart by [`Held::replaced`] instead.
+/// too is told apart by [`Held::replaced`] instead. The homes this step holds
+/// are watched as well: a plain move is taken back whoever has moved the task
+/// since, so it is not asked for, and its mark still has to be known.
 pub(super) async fn replay(core: &Core, entry: UndoEntry, watched: &Facets) -> Replayed {
     let label = entry.label;
     let mut marks: Marks = entry
@@ -158,9 +199,10 @@ pub(super) async fn replay(core: &Core, entry: UndoEntry, watched: &Facets) -> R
         .iter()
         .map(|h| ((h.id, h.facet), h.wrote.clone()))
         .collect();
-    let others: Vec<_> = watched
+    let watched: Vec<_> = watched
         .iter()
         .filter(|facet| !marks.contains_key(facet))
+        .chain(marks.keys().filter(|(_, facet)| *facet == Facet::Home))
         .copied()
         .collect();
     let mut out = Replayed::default();
@@ -168,7 +210,7 @@ pub(super) async fn replay(core: &Core, entry: UndoEntry, watched: &Facets) -> R
     let mut minted = Vec::new();
     let mut rest = replayed_pairs(entry.backward, entry.forward).into_iter();
     while let Some(pair) = rest.next() {
-        match apply(core, pair.clone(), &others, &mut marks, &mut out).await {
+        match apply(core, pair.clone(), &watched, &mut marks, &mut out).await {
             Ok(Some((pair, entity))) => {
                 applied.push(pair);
                 minted.push(entity);
@@ -216,6 +258,7 @@ pub(super) async fn replay(core: &Core, entry: UndoEntry, watched: &Facets) -> R
             ..h
         });
     }
+    applied.held.append(&mut out.emptied);
     hold_created(core, &mut applied).await;
     out.applied = Some(applied);
     out
@@ -262,8 +305,9 @@ async fn apply(
     marks: &mut Marks,
     out: &mut Replayed,
 ) -> Result<Option<(Pair, EntityRef)>, CoreError> {
-    let left_out = &mut out.left_out;
     loop {
+        let named = pair.rows();
+        let left_out = &mut out.left_out;
         // What a skip or an un-skip wrote of its occurrence is read off what
         // the step holds: the command names no task.
         let of_occurrence = is_skip(&pair.replayed);
@@ -285,11 +329,30 @@ async fn apply(
                 result,
                 marks: now,
                 moved,
+                rehomed,
             } => {
-                out.renewed.extend(renewed(moved));
+                let (own, others): (Vec<_>, Vec<_>) = moved
+                    .into_iter()
+                    .partition(|(was, _)| marks.contains_key(&(was.id, was.facet)));
+                for moved in own {
+                    // Not when another write had replaced it: what the step
+                    // before this one wrote was no longer there to put back.
+                    follow(marks, moved);
+                }
+                out.renewed.extend(renewed(others));
+                if let Some(back) =
+                    putting_back(&pair.replayed, rehomed.iter().map(|(was, _)| was.id))
+                {
+                    pair.reverse = back;
+                }
+                for moved in rehomed {
+                    out.emptied.extend(follow(marks, moved).map(held_home));
+                }
+                out.stream_alone |= matches!(&pair.replayed, Command::Restore(id)
+                    if id.kind() == EntityKind::Stream);
                 marks.extend(now.into_iter().map(|m| ((m.id, m.facet), m.mark)));
                 if result.logged_nothing() {
-                    left_out.extend(pair.rows());
+                    left_out.extend(named);
                     return Ok(None);
                 }
                 let unchanged = result.unchanged.iter().copied().collect();
@@ -306,11 +369,17 @@ async fn apply(
                     let of = facets.iter().filter(|(_, f)| *f == facet);
                     of.map(|(id, _)| *id).collect()
                 };
-                pair.without(&of(Facet::Ending), Part::Ending)
-                    .and_then(|pair| pair.without(&of(Facet::Deletion), Part::Row))
+                let left = pair
+                    .without(&of(Facet::Ending), Part::Ending)
+                    .and_then(|pair| pair.without(&of(Facet::Home), Part::Home))
+                    .and_then(|pair| pair.without(&of(Facet::Deletion), Part::Row));
+                if left.is_none() {
+                    left_out.extend(named);
+                }
+                left
             }
             Replay::Refused { rows } if rows.is_empty() => {
-                left_out.extend(pair.rows());
+                left_out.extend(named);
                 None
             }
             Replay::Refused { rows } => {
@@ -325,6 +394,19 @@ async fn apply(
     }
 }
 
+/// Move the mark the step holds of what `moved` names on to the one it carries
+/// now. Gives `moved` back when the step holds none, or holds another than the
+/// one replaced.
+fn follow(marks: &mut Marks, moved: (Marked, Mark)) -> Option<(Marked, Mark)> {
+    match marks.get_mut(&(moved.0.id, moved.0.facet)) {
+        Some(held) if *held == moved.0.mark => {
+            *held = moved.1;
+            None
+        }
+        _ => Some(moved),
+    }
+}
+
 /// Whether `cmd` skips an occurrence or gives one back.
 pub(super) const fn is_skip(cmd: &Command) -> bool {
     matches!(
@@ -333,8 +415,10 @@ pub(super) const fn is_skip(cmd: &Command) -> bool {
     )
 }
 
-/// The endings and deletions `cmd` writes, but for the occurrence a skip or
-/// an un-skip is of ([`is_skip`]), whose task the routine names.
+/// The facets `cmd` writes only while they are the step's own: the endings and
+/// deletions, but for the occurrence a skip or an un-skip is of ([`is_skip`]),
+/// whose task the routine names, and the homes of the items a stream is
+/// brought back with.
 pub(super) fn facets(cmd: &Command) -> Vec<(EntityRef, Facet)> {
     let of = |item: &BulkTaskItem| {
         let facet = match &item.action {
@@ -350,6 +434,9 @@ pub(super) fn facets(cmd: &Command) -> Vec<(EntityRef, Facet)> {
         Command::Triage { ids, action } if ends(action) => {
             ids.iter().map(|id| (*id, Facet::Ending)).collect()
         }
+        Command::RestoreStream { id, items } => std::iter::once((*id, Facet::Deletion))
+            .chain(items.iter().map(|item| (*item, Facet::Home)))
+            .collect(),
         Command::Restore(id)
         | Command::DeleteTask(id)
         | Command::DeleteStream { id, .. }
@@ -360,6 +447,31 @@ pub(super) fn facets(cmd: &Command) -> Vec<(EntityRef, Facet)> {
         | Command::DeleteShift(id)
         | Command::DetachFile(id)
         | Command::DeleteBlock { id, .. } => vec![(*id, Facet::Deletion)],
+        _ => BulkTaskItem::of_command(cmd)
+            .as_ref()
+            .and_then(of)
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// The homes `cmd` writes by moving what it names. Another device's later move
+/// does not keep them from being written, unlike those of [`facets`]: a step
+/// holds them so that an older one, which gave the item the home it was moved
+/// from, still owns that home once the move is undone.
+pub(super) fn homes(cmd: &Command) -> Vec<(EntityRef, Facet)> {
+    let of = |item: &BulkTaskItem| match &item.action {
+        BulkTaskAction::Update(patch) if patch.stream_id.is_some() => Some((item.id, Facet::Home)),
+        _ => None,
+    };
+    match cmd {
+        Command::BulkTasks(items) => items.iter().filter_map(of).collect(),
+        Command::UpdateStream { id, patch } if patch.parent_id.is_some() => {
+            vec![(*id, Facet::Home)]
+        }
+        Command::UpdateRoutine { id, patch, .. } if patch.template.is_some() => {
+            vec![(*id, Facet::Home)]
+        }
         _ => BulkTaskItem::of_command(cmd)
             .as_ref()
             .and_then(of)
@@ -407,7 +519,9 @@ fn rows(cmd: &Command) -> Vec<EntityRef> {
 /// `cmd` without `part` of the rows `ids`, or `None` when nothing is left:
 /// the engine refuses a command over no task.
 fn without(cmd: Command, ids: &BTreeSet<EntityRef>, part: Part) -> Option<Command> {
-    if ids.is_empty() {
+    // Only a stream's restore names items by their home.
+    let by_home = part == Part::Home && !matches!(cmd, Command::RestoreStream { .. });
+    if ids.is_empty() || by_home {
         return Some(cmd);
     }
     let left = |mut named: Vec<EntityRef>| {
@@ -434,6 +548,10 @@ fn without(cmd: Command, ids: &BTreeSet<EntityRef>, part: Part) -> Option<Comman
             after,
             before,
         }),
+        Command::RestoreStream { id, mut items } if part != Part::Ending => {
+            items.retain(|item| !ids.contains(item));
+            (!whole || !ids.contains(&id)).then_some(Command::RestoreStream { id, items })
+        }
         cmd if whole => (!rows(&cmd).iter().any(|id| ids.contains(id))).then_some(cmd),
         cmd => match BulkTaskItem::of_command(&cmd) {
             Some(item) if ids.contains(&item.id) => {

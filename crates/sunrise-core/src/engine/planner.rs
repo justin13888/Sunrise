@@ -807,7 +807,7 @@ impl Engine {
                     let block = read_block(conn, id.bytes())?
                         .filter(|b| !b.deleted)
                         .ok_or_else(|| PlanError::Invalid(format!("no block {id}")))?;
-                    match (intent.occurrence(), block.rrule.is_some()) {
+                    match (intent.occurrence(), block.recurs()) {
                         (None, false) => Some(block.starts_at),
                         (Some(o), true) => {
                             let (s, e) = occurrence_at(&block, &o.key, &tz)?;
