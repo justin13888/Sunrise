@@ -21,7 +21,7 @@ use sunrise_core::{
 use sunrise_domain::{TaskPatch, TriageAction};
 use sunrise_id::EntityRef;
 
-use crate::undo::{rebind_creates, Held, UndoEntry};
+use crate::undo::{rebind_creates, redo_of_create, Held, UndoEntry};
 
 /// How much of a task leaves a step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +72,19 @@ pub(super) fn pairs(backward: Vec<Command>, forward: Vec<Command>) -> Vec<Pair> 
         .collect()
 }
 
+/// [`pairs`], for a replay: a create is replayed as the restore of the entity
+/// it made. Read off the step here, so one an earlier build wrote to disk with
+/// its create is redone the same way.
+fn replayed_pairs(backward: Vec<Command>, forward: Vec<Command>) -> Vec<Pair> {
+    let mut pairs = pairs(backward, forward);
+    for pair in &mut pairs {
+        if let Some(restore) = redo_of_create(&pair.replayed, &pair.reverse) {
+            pair.replayed = restore;
+        }
+    }
+    pairs
+}
+
 /// The step that replays `pairs` in order, or `None` for no pair.
 pub(super) fn entry_of(label: String, pairs: Vec<Pair>, held: Vec<Held>) -> Option<UndoEntry> {
     if pairs.is_empty() {
@@ -89,7 +102,8 @@ pub(super) fn entry_of(label: String, pairs: Vec<Pair>, held: Vec<Held>) -> Opti
 }
 
 /// A facet whose values a replay put back as they were at `from`, now stored
-/// by the write `to`. A step that wrote them at `from` still owns them.
+/// by the write `to`, or one a command changed from `from` to `to` besides
+/// what it names. A step that wrote them at `from` still owns them.
 #[derive(Debug)]
 pub(super) struct Renewed {
     pub(super) id: EntityRef,
@@ -113,24 +127,48 @@ pub(super) struct Replayed {
     pub(super) renewed: Vec<Renewed>,
 }
 
+/// `moved` as the facets it hands on: what a command changed besides what it
+/// names is no other step's loss.
+pub(super) fn renewed(moved: Vec<(Marked, Mark)>) -> impl Iterator<Item = Renewed> {
+    moved.into_iter().map(|(was, to)| Renewed {
+        id: was.id,
+        facet: was.facet,
+        from: was.mark,
+        to,
+    })
+}
+
+/// Facets, each once.
+pub(super) type Facets = BTreeSet<(EntityRef, Facet)>;
+
 /// The mark each facet a step wrote carries, as its commands are replayed.
 type Marks = BTreeMap<(EntityRef, Facet), Mark>;
 
 /// Submit `entry`'s `backward`, as far as other devices have left it
 /// something to do, stopping at the first failure.
-pub(super) async fn replay(core: &Core, entry: UndoEntry) -> Replayed {
+///
+/// `watched` is what the other steps hold. A facet of theirs that a command
+/// changes with it, as a routine's deletion takes its occurrences back and its
+/// restore gives them again, stays theirs ([`Renewed`]). One this step holds
+/// too is told apart by [`Held::replaced`] instead.
+pub(super) async fn replay(core: &Core, entry: UndoEntry, watched: &Facets) -> Replayed {
     let label = entry.label;
     let mut marks: Marks = entry
         .held
         .iter()
         .map(|h| ((h.id, h.facet), h.wrote.clone()))
         .collect();
+    let others: Vec<_> = watched
+        .iter()
+        .filter(|facet| !marks.contains_key(facet))
+        .copied()
+        .collect();
     let mut out = Replayed::default();
     let mut applied = Vec::new();
     let mut minted = Vec::new();
-    let mut rest = pairs(entry.backward, entry.forward).into_iter();
+    let mut rest = replayed_pairs(entry.backward, entry.forward).into_iter();
     while let Some(pair) = rest.next() {
-        match apply(core, pair.clone(), &mut marks, &mut out.left_out).await {
+        match apply(core, pair.clone(), &others, &mut marks, &mut out).await {
             Ok(Some((pair, entity))) => {
                 applied.push(pair);
                 minted.push(entity);
@@ -154,9 +192,9 @@ pub(super) async fn replay(core: &Core, entry: UndoEntry) -> Replayed {
     let Some(mut applied) = entry_of(label, applied, Vec::new()) else {
         return out;
     };
-    // Replaying a create makes a *different* entity. The way back out has
-    // to name that one, or the next undo would delete an already
-    // tombstoned id and leave this entity live for ever.
+    // Attaching a file again makes a *different* attachment. The way back out
+    // has to name that one, or the next undo would detach one already
+    // detached and leave this one for ever.
     rebind_creates(&applied.backward, &mut applied.forward, &minted);
     for h in entry.held {
         let wrote = marks[&(h.id, h.facet)].clone();
@@ -210,18 +248,21 @@ pub(super) async fn hold_created(core: &Core, entry: &mut UndoEntry) {
 
 /// Submit what is left of one command of a step, and return the pair it
 /// changed something as, with the entity it touched: `None` when there was
-/// nothing left to change. The rows left out are added to `left_out`.
+/// nothing left to change. The rows left out, and the facets of `watched` the
+/// command changed, are added to `out`.
 ///
 /// Each round of the loop drops at least one row or ending, or ends it.
 ///
-/// The entity matters for exactly one command shape: a create, whose entity
-/// is minted here and nowhere else.
+/// The entity matters for exactly one command shape: an attachment's create,
+/// whose entity is minted here and nowhere else.
 async fn apply(
     core: &Core,
     mut pair: Pair,
+    watched: &[(EntityRef, Facet)],
     marks: &mut Marks,
-    left_out: &mut BTreeSet<EntityRef>,
+    out: &mut Replayed,
 ) -> Result<Option<(Pair, EntityRef)>, CoreError> {
+    let left_out = &mut out.left_out;
     loop {
         // What a skip or an un-skip wrote of its occurrence is read off what
         // the step holds: the command names no task.
@@ -239,8 +280,13 @@ async fn apply(
                 mark: marks.get(&(id, facet)).cloned().unwrap_or_default(),
             })
             .collect();
-        let left = match core.replay(&pair.replayed, &expected).await? {
-            Replay::Applied { result, marks: now } => {
+        let left = match core.replay(&pair.replayed, &expected, watched).await? {
+            Replay::Applied {
+                result,
+                marks: now,
+                moved,
+            } => {
+                out.renewed.extend(renewed(moved));
                 marks.extend(now.into_iter().map(|m| ((m.id, m.facet), m.mark)));
                 if result.logged_nothing() {
                     left_out.extend(pair.rows());

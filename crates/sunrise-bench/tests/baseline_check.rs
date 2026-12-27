@@ -80,6 +80,7 @@ const KEYS: &[&str] = &[
     "plan_preview_cross_day_p99_ms",
     "plan_preview_auto_place_p99_ms",
     "plan_preview_occurrence_p99_ms",
+    "plan_preview_crowded_p99_ms",
     "cold_start_today_10k_tasks_p50_ms",
     "cold_start_today_10k_tasks_p99_ms",
     "rss_steady_10k_tasks_p99_mib",
@@ -105,6 +106,7 @@ fn expected_dirs() -> Vec<&'static str> {
         "plan_preview/cross_day",
         "plan_preview/auto_place",
         "plan_preview/occurrence",
+        "plan_preview/crowded",
         "cold_start/today_10000",
         "rss/steady_10000",
     ]

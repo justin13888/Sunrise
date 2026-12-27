@@ -12,7 +12,7 @@ use crate::engine::ids::ms_to_ts;
 use crate::engine::EngineError;
 use rusqlite::Transaction;
 use std::collections::BTreeMap;
-use sunrise_domain::planner::{Edge, OccurrenceScope};
+use sunrise_domain::planner::OccurrenceScope;
 use sunrise_domain::{Block, RRule, SunriseTime};
 use sunrise_id::{EntityKind, EntityRef};
 
@@ -49,7 +49,6 @@ pub(super) fn place_move(
     conn: &rusqlite::Connection,
     mut block: Block,
     occurrence: Option<&PlanOccurrence>,
-    edge: Option<Edge>,
     before: &PlanPosition,
     start: SunriseTime,
     end: SunriseTime,
@@ -61,7 +60,7 @@ pub(super) fn place_move(
         other => PlanError::Engine(other),
     };
     let Some(o) = occurrence.filter(|o| o.scope == OccurrenceScope::ThisAndFollowing) else {
-        place_block(&mut block, occurrence, edge, before, start, end, tz)?;
+        place_block(&mut block, occurrence, before, start, end, tz)?;
         return Ok(Placed::One(Box::new(block)));
     };
     let every = PlanOccurrence {
@@ -70,7 +69,7 @@ pub(super) fn place_move(
     };
     occurrence_at(&block, &o.key, tz)?;
     let Some(mut split) = split_series(conn, &block, &o.key, now, tz).map_err(invalid)? else {
-        place_block(&mut block, Some(&every), edge, before, start, end, tz)?;
+        place_block(&mut block, Some(&every), before, start, end, tz)?;
         return Ok(Placed::One(Box::new(block)));
     };
     if split.existing.as_ref().is_some_and(|b| !b.deleted) {
@@ -86,7 +85,6 @@ pub(super) fn place_move(
     place_block(
         &mut split.continuation,
         Some(&every),
-        edge,
         before,
         start,
         end,
