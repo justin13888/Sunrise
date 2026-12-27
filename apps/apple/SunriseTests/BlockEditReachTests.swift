@@ -236,16 +236,16 @@ struct BlockEditReachTests {
     @Test
     func theQuestionSaysWhatEveryEventWillHave() throws {
         let tz = "America/New_York"
-        let formatter = DateIntervalFormatter()
+        let formatter = DateFormatter()
         formatter.timeZone = .gmt
         formatter.dateStyle = .none
         formatter.timeStyle = .short
         let said = { (from: String, to: String) in
-            let date = { (civil: String) -> Date in
+            let clock = { (civil: String) -> String in
                 let ms = timeValueMs(value: .floating(civil: civil), tz: "UTC")
-                return Date(timeIntervalSince1970: Double(ms) / 1000)
+                return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
             }
-            return L10n.Calendar.reachTimes(times: formatter.string(from: date(from), to: date(to)))
+            return L10n.Calendar.reachTimes(times: "\(clock(from)) – \(clock(to))")
         }
         let row = { (starts: String, ends: String) in
             BlockGridRow(
@@ -266,6 +266,13 @@ struct BlockEditReachTests {
         #expect(spring.seriesTimes(after: resize, timeZone: tz) == told)
         let move = try CalendarPlanner.intent(for: spring, mode: .move, toMs: to, timeZone: tz)
         #expect(spring.seriesTimes(after: move, timeZone: tz) == nil)
+
+        // Over midnight, clock times still, and not the dates of one night.
+        let overnight = row("2026-03-07T23:00:00", "2026-03-08T02:30:00")
+        form = try blockEditorForm(block: overnight.block, tz: tz)
+        form.startsAtMs += 30 * 60_000
+        let night = said("2026-03-07T23:30:00", "2026-03-08T02:30:00")
+        #expect(overnight.seriesTimes(after: form, timeZone: tz) == night)
 
         let autumn = row("2026-11-01T01:00:00", "2026-11-01T02:00:00")
         let nine = timeValueMs(value: floating("2026-11-01T09:00:00"), tz: tz)

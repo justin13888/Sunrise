@@ -141,15 +141,17 @@ extension BlockGridRow {
               )
         else { return nil }
         // Clock times on no date, so they are written in a zone whose clock
-        // never changes.
-        let formatter = DateIntervalFormatter()
+        // never changes. Each on its own: a range over midnight is written with
+        // its dates, which name one night and not every event.
+        let formatter = DateFormatter()
         formatter.timeZone = .gmt
         formatter.dateStyle = .none
         formatter.timeStyle = .short
-        let date = { (value: TimeValue) in
-            Date(timeIntervalSince1970: Double(timeValueMs(value: value, tz: "UTC")) / 1000)
+        let clock = { (value: TimeValue) in
+            let ms = timeValueMs(value: value, tz: "UTC")
+            return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
         }
-        let range = formatter.string(from: date(told.startsAt), to: date(told.endsAt))
+        let range = "\(clock(told.startsAt)) – \(clock(told.endsAt))"
         let zone = told.timezone.flatMap(TimeZone.init(identifier:))?
             .localizedName(for: .generic, locale: .current)
         return L10n.Calendar.reachTimes(times: zone.map { "\(range) (\($0))" } ?? range)
