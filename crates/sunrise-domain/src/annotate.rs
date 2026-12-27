@@ -20,7 +20,13 @@
 //! | `^when` | set `planned_at` |
 //! | `target:when` | set `target_at`, the soft deadline |
 //! | `due:when` | set `hard_due_at`, the hard deadline |
-//! | `!-` `%-` `~-` `^-` `target:-` `due:-` `@-` | clear that facet |
+//! | `only:9am-12pm` `only:weekdays` `only:today..` `only:at:office` | a rule for when or where it may be done |
+//! | `prefer:…` | the same, for a rule it should keep and need not |
+//! | `only:-…` `prefer:-…` | take that rule away |
+//! | `blocked:tsk_…` | wait on that task |
+//! | `blocked:-tsk_…` | stop waiting on it |
+//! | `stale:never` | never ask about it for lying untouched |
+//! | `!-` `%-` `~-` `^-` `target:-` `due:-` `@-` `only:-` `prefer:-` `blocked:-` `stale:-` | clear that facet |
 //!
 //! Two deliberate differences from [`crate::capture`]:
 //!
@@ -40,13 +46,17 @@
 //! **live** rows only: an archived Stream or Context stays on the Tasks that
 //! carry it but must never be a target for new input.
 
+mod rules;
+
 use crate::capture::{parse_energy, parse_when_time, NamedRef};
 use crate::common::Energy;
-use crate::task::TaskPatch;
+use crate::constraint::{ConstraintSeverity, ScheduleConstraint};
+use crate::task::{Task, TaskPatch};
 use crate::time::SunriseTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
-use sunrise_id::EntityRef;
+use rules::RuleEdit;
+use sunrise_id::{EntityKind, EntityRef};
 
 /// A field the annotate line touches, and how.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +82,14 @@ pub enum EditError {
     BadDuration(String),
     /// `^x` / `target:x` / `due:x` was not a date.
     BadDate(String),
+    /// `at:name` matched no live Place (or matched several).
+    UnknownPlace(String),
+    /// `only:x` / `prefer:x` was no time of day, day, date range or place.
+    BadRule(String),
+    /// `blocked:x` was not a task id.
+    BadBlocker(String),
+    /// `stale:x` was neither `never` nor `-`.
+    BadStale(String),
     /// A bare word: an annotate line is not a title.
     NotAToken(String),
 }
@@ -87,6 +105,13 @@ impl EditError {
             Self::BadEnergy(s) => format!("energy \"{s}\" is not low/med/high"),
             Self::BadDuration(s) => format!("could not read the duration \"{s}\""),
             Self::BadDate(s) => format!("could not read the date \"{s}\""),
+            Self::UnknownPlace(s) => format!("no such place \"{s}\""),
+            Self::BadRule(s) => format!(
+                "could not read the rule \"{s}\"; use 9am-12pm, weekdays, mon,wed, \
+                 2026-08-01..2026-08-31 or at:<place>"
+            ),
+            Self::BadBlocker(s) => format!("\"{s}\" is not a task id"),
+            Self::BadStale(s) => format!("\"{s}\" is not stale:never or stale:-"),
             Self::NotAToken(s) => {
                 format!("\"{s}\" is not an edit token; an edit line is not a title")
             }
@@ -94,8 +119,56 @@ impl EditError {
     }
 }
 
+/// The **live** names an annotate line may use: an archived row must be left
+/// out by the caller, as it is for [`crate::capture::parse`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Names<'a> {
+    /// What `#name` is looked up in.
+    pub streams: &'a [NamedRef<'a>],
+    /// What `@name` is looked up in.
+    pub contexts: &'a [NamedRef<'a>],
+    /// What `at:name` is looked up in.
+    pub places: &'a [NamedRef<'a>],
+}
+
+/// The facets of a task that a patch replaces whole, as the task holds them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldSets {
+    /// Its contexts.
+    pub contexts: Vec<EntityRef>,
+    /// The tasks it waits on.
+    pub blocked_by: Vec<EntityRef>,
+    /// When and where it may be done.
+    pub constraints: Vec<ScheduleConstraint>,
+}
+
+impl From<&Task> for HeldSets {
+    fn from(t: &Task) -> Self {
+        Self {
+            contexts: t.contexts.iter().copied().collect(),
+            blocked_by: t.blocked_by.iter().copied().collect(),
+            constraints: t.scheduling_constraints.clone(),
+        }
+    }
+}
+
+/// `add` and `remove` applied to `held`, in its order.
+fn merged(held: &[EntityRef], add: &[EntityRef], remove: &[EntityRef]) -> Vec<EntityRef> {
+    let mut next: Vec<EntityRef> = held
+        .iter()
+        .copied()
+        .filter(|c| !remove.contains(c))
+        .collect();
+    for c in add {
+        if !next.contains(c) {
+            next.push(*c);
+        }
+    }
+    next
+}
+
 /// A parsed annotate line: the facets to change, resolved against the vault's
-/// live streams and contexts.
+/// live streams, contexts and places.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskEdit {
     stream: Option<EntityRef>,
@@ -108,6 +181,11 @@ pub struct TaskEdit {
     scheduled: Option<Set<SunriseTime>>,
     target: Option<Set<SunriseTime>>,
     due: Option<Set<SunriseTime>>,
+    rules: Vec<RuleEdit>,
+    add_blockers: Vec<EntityRef>,
+    remove_blockers: Vec<EntityRef>,
+    clear_blockers: bool,
+    never_stale: Option<bool>,
     /// Tokens that could not be applied.
     pub errors: Vec<EditError>,
 }
@@ -126,6 +204,37 @@ impl TaskEdit {
             && self.scheduled.is_none()
             && self.target.is_none()
             && self.due.is_none()
+            && self.rules.is_empty()
+            && self.add_blockers.is_empty()
+            && self.remove_blockers.is_empty()
+            && !self.clear_blockers
+            && self.never_stale.is_none()
+    }
+
+    /// The tasks this edit makes a task wait on, for the caller to check that
+    /// each exists before anything is written.
+    #[must_use]
+    pub fn blockers(&self) -> &[EntityRef] {
+        &self.add_blockers
+    }
+
+    /// The scheduling rules this edit makes of `held`, or `None` when it
+    /// changes none: what a routine takes from the same tokens.
+    #[must_use]
+    pub fn constraints_for(&self, held: &[ScheduleConstraint]) -> Option<Vec<ScheduleConstraint>> {
+        (!self.rules.is_empty()).then(|| rules::apply(held, &self.rules))
+    }
+
+    /// Whether the line holds scheduling rules and nothing else, which is all
+    /// a routine takes.
+    #[must_use]
+    pub fn is_only_rules(&self) -> bool {
+        !self.rules.is_empty()
+            && Self {
+                rules: Vec::new(),
+                ..self.clone()
+            }
+            .is_empty()
     }
 
     /// The Stream this edit moves tasks to, if any.
@@ -138,15 +247,16 @@ impl TaskEdit {
         self.stream
     }
 
-    /// The patch this edit means for a task whose contexts are `current`.
+    /// The patch this edit means for a task that holds `held`.
     ///
-    /// Per-task rather than shared because contexts are a *replace* field:
+    /// Per-task rather than shared because contexts, blockers and scheduling
+    /// rules are *replace* fields:
     /// "add `@home`" is only expressible as the union of `@home` with whatever
     /// that particular task already carries, so a bulk annotate over five
-    /// tasks is five different patches. Takes the context list rather than the
-    /// `Task` so a row the view no longer holds can still be patched.
+    /// tasks is five different patches. Takes the held sets rather than
+    /// the `Task` so a row the view no longer holds can still be patched.
     #[must_use]
-    pub fn patch_for(&self, current: &[EntityRef]) -> TaskPatch {
+    pub fn patch_for(&self, held: &HeldSets) -> TaskPatch {
         let mut patch = TaskPatch::default();
         if let Some(set) = self.priority {
             patch.priority = Some(match set {
@@ -187,29 +297,34 @@ impl TaskEdit {
         if self.clear_contexts {
             patch.contexts = Some(Vec::new());
         } else if !self.add_contexts.is_empty() || !self.remove_contexts.is_empty() {
-            let mut next: Vec<EntityRef> = current
-                .iter()
-                .copied()
-                .filter(|c| !self.remove_contexts.contains(c))
-                .collect();
-            for c in &self.add_contexts {
-                if !next.contains(c) {
-                    next.push(*c);
-                }
-            }
-            patch.contexts = Some(next);
+            patch.contexts = Some(merged(
+                &held.contexts,
+                &self.add_contexts,
+                &self.remove_contexts,
+            ));
         }
+        if self.clear_blockers {
+            patch.blocked_by = Some(merged(&[], &self.add_blockers, &[]));
+        } else if !self.add_blockers.is_empty() || !self.remove_blockers.is_empty() {
+            patch.blocked_by = Some(merged(
+                &held.blocked_by,
+                &self.add_blockers,
+                &self.remove_blockers,
+            ));
+        }
+        patch.scheduling_constraints = self.constraints_for(&held.constraints);
+        patch.never_stale = self.never_stale;
         patch
     }
 
     /// One-line description of what the edit will do, for the live preview.
     #[must_use]
-    pub fn preview(
-        &self,
-        streams: &[NamedRef<'_>],
-        contexts: &[NamedRef<'_>],
-        tz: &TimeZone,
-    ) -> String {
+    pub fn preview(&self, names: &Names<'_>, tz: &TimeZone) -> String {
+        let Names {
+            streams,
+            contexts,
+            places,
+        } = *names;
         let name = |id: EntityRef, rows: &[NamedRef<'_>]| {
             rows.iter()
                 .find(|c| c.id == id)
@@ -248,6 +363,25 @@ impl TaskEdit {
         push_set(&mut parts, self.due.clone(), "due", |t| {
             format!("due {}", stamp(&t, tz))
         });
+        parts.extend(
+            self.rules
+                .iter()
+                .map(|r| rule_words(r, &|p| name(p, places))),
+        );
+        if self.clear_blockers {
+            parts.push("clear blockers".into());
+        }
+        for b in &self.add_blockers {
+            parts.push(format!("waits on {}", b.to_str()));
+        }
+        for b in &self.remove_blockers {
+            parts.push(format!("no longer waits on {}", b.to_str()));
+        }
+        match self.never_stale {
+            Some(true) => parts.push("never stale".into()),
+            Some(false) => parts.push("may go stale".into()),
+            None => {}
+        }
         if parts.is_empty() {
             return "nothing to change".into();
         }
@@ -271,6 +405,26 @@ impl TaskEdit {
     }
 }
 
+/// One rule token's effect, in words.
+fn rule_words(edit: &RuleEdit, place: &dyn Fn(EntityRef) -> String) -> String {
+    let word = |severity: &ConstraintSeverity| match severity {
+        ConstraintSeverity::Hard => "only",
+        ConstraintSeverity::Soft | ConstraintSeverity::Unknown(_) => "prefer",
+    };
+    let phrase = |c: &ScheduleConstraint| {
+        format!(
+            "{} {}",
+            word(&c.severity),
+            crate::phrase::constraint_phrase(c, place)
+        )
+    };
+    match edit {
+        RuleEdit::Add(c) => phrase(c),
+        RuleEdit::Remove(c) => format!("not {}", phrase(c)),
+        RuleEdit::Clear(severity) => format!("clear every \"{}\" rule", word(severity)),
+    }
+}
+
 /// Render one `Set` into the preview list.
 fn push_set<T>(
     parts: &mut Vec<String>,
@@ -285,20 +439,14 @@ fn push_set<T>(
     }
 }
 
-/// Parse an annotate line against the vault's live streams and contexts.
-///
-/// `streams` and `contexts` are the **live** candidate sets — archived rows
-/// must be filtered out by the caller, exactly as they are for
-/// [`crate::capture::parse`]: an archived entity stays on the tasks that carry
-/// it, but must not be a target for new input.
+/// Parse an annotate line against the vault's live [`Names`].
 #[must_use]
-pub fn parse(
-    input: &str,
-    streams: &[NamedRef<'_>],
-    contexts: &[NamedRef<'_>],
-    now: Timestamp,
-    tz: &TimeZone,
-) -> TaskEdit {
+pub fn parse(input: &str, names: &Names<'_>, now: Timestamp, tz: &TimeZone) -> TaskEdit {
+    let Names {
+        streams,
+        contexts,
+        places,
+    } = *names;
     let mut edit = TaskEdit::default();
     // `^when` and `due:when` take a date that can span words ("next friday"),
     // so the tail of the line is offered to the date parser longest-first.
@@ -356,6 +504,19 @@ pub fn parse(
                 Some(v) => edit.scheduled = Some(v),
                 None => edit.errors.push(EditError::BadDate(body.into())),
             }
+        } else if let Some((severity, body)) = rules::strip(w) {
+            match rules::parse(severity, body, places, now, tz) {
+                Ok(rule) => edit.rules.push(rule),
+                Err(e) => edit.errors.push(e),
+            }
+        } else if let Some(body) = w.strip_prefix("blocked:").filter(|b| !b.is_empty()) {
+            parse_blocker_token(&mut edit, body);
+        } else if let Some(body) = w.strip_prefix("stale:").filter(|b| !b.is_empty()) {
+            match body {
+                "never" => edit.never_stale = Some(true),
+                "-" => edit.never_stale = Some(false),
+                _ => edit.errors.push(EditError::BadStale(body.into())),
+            }
         } else {
             edit.errors.push(EditError::NotAToken(w.into()));
         }
@@ -376,6 +537,20 @@ fn parse_context_token(edit: &mut TaskEdit, body: &str, contexts: &[NamedRef<'_>
             Some(id) => edit.add_contexts.push(id),
             None => edit.errors.push(EditError::UnknownContext(body.into())),
         },
+    }
+}
+
+/// `blocked:id`, `blocked:-id`, or `blocked:-` meaning "clear them all".
+fn parse_blocker_token(edit: &mut TaskEdit, body: &str) {
+    if body == "-" {
+        edit.clear_blockers = true;
+        return;
+    }
+    let (raw, removes) = body.strip_prefix('-').map_or((body, false), |r| (r, true));
+    match EntityRef::parse(raw, EntityKind::Task) {
+        Ok(id) if removes => edit.remove_blockers.push(id),
+        Ok(id) => edit.add_blockers.push(id),
+        Err(_) => edit.errors.push(EditError::BadBlocker(raw.into())),
     }
 }
 
@@ -515,245 +690,4 @@ const fn energy_word(e: &Energy) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use sunrise_id::EntityKind;
-
-    /// A fixed instant: 2026-01-01 00:00:00 UTC.
-    fn now() -> Timestamp {
-        "2026-01-01T00:00:00Z".parse().expect("valid timestamp")
-    }
-
-    fn sid(n: u8) -> EntityRef {
-        EntityRef::new(EntityKind::Stream, [n; 16])
-    }
-    fn cid(n: u8) -> EntityRef {
-        EntityRef::new(EntityKind::Context, [n; 16])
-    }
-
-    fn streams() -> Vec<NamedRef<'static>> {
-        vec![
-            NamedRef {
-                id: sid(1),
-                name: "Inbox",
-            },
-            NamedRef {
-                id: sid(2),
-                name: "Travel",
-            },
-        ]
-    }
-
-    fn contexts() -> Vec<NamedRef<'static>> {
-        vec![
-            NamedRef {
-                id: cid(1),
-                name: "home",
-            },
-            NamedRef {
-                id: cid(2),
-                name: "deep-work",
-            },
-        ]
-    }
-
-    fn edit(input: &str) -> TaskEdit {
-        parse(input, &streams(), &contexts(), now(), &TimeZone::UTC)
-    }
-
-    #[test]
-    fn every_facet_the_patch_carries_is_reachable() {
-        // Three different days, so routing one date word to another's field
-        // fails: `now()` is Thursday 2026-01-01.
-        let e = edit("!2 %high ~90m ^tomorrow target:saturday due:monday @home #travel");
-        assert!(e.errors.is_empty(), "{:?}", e.errors);
-        let p = e.patch_for(&[]);
-        assert_eq!(p.priority, Some(Some(2)));
-        assert_eq!(p.energy, Some(Some(Energy::High)));
-        assert_eq!(p.estimated_duration_s, Some(Some(90 * 60)));
-        let day = |d| Some(Some(SunriseTime::all_day(jiff::civil::date(2026, 1, d))));
-        assert_eq!(p.planned_at, day(2));
-        assert_eq!(p.target_at, day(3));
-        assert_eq!(p.hard_due_at, day(5));
-        assert_eq!(p.contexts, Some(vec![cid(1)]));
-        assert_eq!(e.stream(), Some(sid(2)));
-    }
-
-    /// A target alone is an edit, and a target that spans words consumes
-    /// them and only them.
-    #[test]
-    fn a_target_alone_is_an_edit_and_may_span_words() {
-        assert!(edit("").is_empty());
-        let e = edit("target:friday");
-        assert!(!e.is_empty());
-        assert!(e.errors.is_empty(), "{:?}", e.errors);
-        let e = edit("target:next friday @home");
-        assert!(e.errors.is_empty(), "{:?}", e.errors);
-        let p = e.patch_for(&[]);
-        assert_eq!(
-            p.target_at,
-            edit("target:next friday").patch_for(&[]).target_at
-        );
-        assert_ne!(p.target_at, edit("target:next").patch_for(&[]).target_at);
-        assert_eq!(p.contexts, Some(vec![cid(1)]));
-        assert!(e
-            .preview(&streams(), &contexts(), &TimeZone::UTC)
-            .contains("target"));
-        assert!(matches!(
-            edit("target:someday-ish").errors.as_slice(),
-            [EditError::BadDate(_)]
-        ));
-    }
-
-    #[test]
-    fn a_dash_clears_rather_than_leaving_alone() {
-        // `TaskPatch` distinguishes "leave alone" from "set to nothing"; with
-        // no `-` form the second is unreachable, so a priority set by accident
-        // could never be removed.
-        let e = edit("!- %- ~- ^- target:- due:-");
-        assert!(e.errors.is_empty(), "{:?}", e.errors);
-        let p = e.patch_for(&[]);
-        assert_eq!(p.priority, Some(None));
-        assert_eq!(p.energy, Some(None));
-        assert_eq!(p.estimated_duration_s, Some(None));
-        assert_eq!(p.planned_at, Some(None));
-        assert_eq!(p.hard_due_at, Some(None));
-        assert_eq!(p.target_at, Some(None));
-    }
-
-    #[test]
-    fn contexts_add_and_remove_against_what_the_task_already_carries() {
-        let e = edit("@deep-work @-home");
-        assert_eq!(e.patch_for(&[cid(1)]).contexts, Some(vec![cid(2)]));
-        // Adding one already present is idempotent, not a duplicate.
-        let e = edit("@home");
-        assert_eq!(e.patch_for(&[cid(1)]).contexts, Some(vec![cid(1)]));
-    }
-
-    #[test]
-    fn a_bare_at_dash_clears_every_context() {
-        let e = edit("@-");
-        assert_eq!(e.patch_for(&[cid(1)]).contexts, Some(vec![]));
-    }
-
-    #[test]
-    fn a_bare_word_is_refused_rather_than_becoming_a_title() {
-        // Capture absorbs unrecognised text into the title because a capture
-        // line *is* a title. An annotate line is not.
-        let e = edit("tomorow");
-        assert!(e.is_empty());
-        assert_eq!(e.errors, vec![EditError::NotAToken("tomorow".into())]);
-        assert!(e
-            .error_note()
-            .unwrap()
-            .contains("an edit line is not a title"));
-    }
-
-    #[test]
-    fn unresolvable_tokens_are_reported_one_by_one() {
-        let e = edit("#nope @nope !9 %sideways ~banana");
-        assert_eq!(e.errors.len(), 5, "{:?}", e.errors);
-        assert!(e.is_empty());
-    }
-
-    #[test]
-    fn a_multi_word_date_does_not_swallow_the_token_after_it() {
-        let c = edit("^tomorrow !1");
-        assert!(c.errors.is_empty(), "{:?}", c.errors);
-        assert_eq!(c.patch_for(&[]).priority, Some(Some(1)));
-        assert!(c.patch_for(&[]).planned_at.is_some());
-    }
-
-    #[test]
-    fn a_date_spanning_words_consumes_them_and_only_them() {
-        // Both date sigils take a second word here, so the cursor has to skip
-        // it: re-reading "friday" or "monday" as a token would report
-        // `NotAToken`, and stepping back would re-read the sigil itself.
-        let e = edit("^next friday !1 due:next monday @home");
-        assert!(e.errors.is_empty(), "{:?}", e.errors);
-        let p = e.patch_for(&[]);
-        assert_eq!(p.planned_at, edit("^next friday").patch_for(&[]).planned_at);
-        assert_eq!(
-            p.hard_due_at,
-            edit("due:next monday").patch_for(&[]).hard_due_at
-        );
-        assert_ne!(p.planned_at, edit("^next").patch_for(&[]).planned_at);
-        assert_eq!(p.priority, Some(Some(1)));
-        assert_eq!(p.contexts, Some(vec![cid(1)]));
-    }
-
-    #[test]
-    fn durations_read_the_forms_people_type() {
-        for (text, secs) in [
-            ("~30m", 30 * 60),
-            ("~2h", 2 * 3600),
-            ("~1h30m", 5400),
-            ("~90", 5400),
-        ] {
-            let e = edit(text);
-            assert_eq!(
-                e.patch_for(&[]).estimated_duration_s,
-                Some(Some(secs)),
-                "{text}"
-            );
-        }
-    }
-
-    /// The estimate a list shows is one `edit` accepts back: the CLI's task
-    /// detail prints [`crate::phrase::short_duration`], and a user who types
-    /// that text after `~` must get the same estimate, not a refusal.
-    #[test]
-    fn the_displayed_estimate_reads_back_as_the_same_seconds() {
-        for secs in [60, 30 * 60, 3600, 3900, 5400, 7200, 25 * 3600 + 59 * 60] {
-            let shown = crate::phrase::short_duration(secs);
-            let e = edit(&format!("~{shown}"));
-            assert!(e.errors.is_empty(), "{shown}: {:?}", e.errors);
-            assert_eq!(
-                e.patch_for(&[]).estimated_duration_s,
-                Some(Some(secs)),
-                "{shown}"
-            );
-            // The edit's own change summary names the estimate in the same
-            // form the list shows, so the two never disagree.
-            assert!(
-                e.preview(&streams(), &contexts(), &TimeZone::UTC)
-                    .contains(&format!("~{shown}")),
-                "{shown}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_row_the_caller_left_out_is_not_a_resolution_target() {
-        // Archived rows are filtered by the caller, exactly as they are for
-        // `capture::parse`; anything absent from the candidate list is
-        // reported rather than guessed at.
-        let ctxs = vec![contexts()[1]];
-        let e = parse("@home", &streams(), &ctxs, now(), &TimeZone::UTC);
-        assert_eq!(e.errors, vec![EditError::UnknownContext("home".into())]);
-    }
-
-    #[test]
-    fn a_prefix_resolves_exactly_as_it_does_in_capture() {
-        assert_eq!(edit("#trav").stream(), Some(sid(2)));
-        assert_eq!(edit("@deep").patch_for(&[]).contexts, Some(vec![cid(2)]));
-    }
-
-    #[test]
-    fn the_preview_says_what_will_change() {
-        let line =
-            edit("!1 %low @home #travel !-").preview(&streams(), &contexts(), &TimeZone::UTC);
-        // The last `!-` wins: an annotate line is applied left to right.
-        assert!(line.contains("clear priority"), "{line}");
-        assert!(line.contains("+@home"), "{line}");
-        assert!(line.contains("\u{2192} #Travel"), "{line}");
-    }
-
-    #[test]
-    fn an_empty_edit_previews_as_nothing_to_change() {
-        assert_eq!(
-            TaskEdit::default().preview(&streams(), &contexts(), &TimeZone::UTC),
-            "nothing to change"
-        );
-    }
-}
+mod tests;

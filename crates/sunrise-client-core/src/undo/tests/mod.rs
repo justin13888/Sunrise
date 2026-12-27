@@ -1,14 +1,16 @@
 //! The tests of [`super`]: the fixtures every file here shares, and one child
 //! per concern. [`edits`] holds the inverses read off rows before a write,
-//! [`patch_fields`] the task patch inverse field by field, [`routines`] a
-//! routine's edits and skips, [`streams_contexts`] the edits of those two, and
-//! [`creates`] the inverses read off the result after one.
+//! [`patch_fields`] the task patch inverse field by field, [`triage`] what undoes
+//! a triage action, [`routines`] a routine's edits and skips,
+//! [`streams_contexts`] the edits of those two, and [`creates`] the inverses
+//! read off the result after one.
 
 mod creates;
 mod edits;
 mod patch_fields;
 mod routines;
 mod streams_contexts;
+mod triage;
 
 use super::*;
 use std::collections::BTreeSet;
@@ -83,6 +85,7 @@ fn task(n: u8) -> Task {
         triaged_at: None,
         cancel_reason: None,
         late_acknowledged_at: None,
+        never_stale: false,
         archived: false,
         deleted: false,
         unknown: Unknowns::new(),

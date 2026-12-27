@@ -429,7 +429,8 @@ projects a Block's `kind`, `rrule`, `exceptions`, `split_from`, `location`,
 under the `occurrence_key` migration 0051 adds. `FOLD_V` 12 (#1465) stops
 projecting a routine's `skip_dates`, `split_from` and stored streak, whose
 columns migration 0064 drops, and keeps what an older build wrote in them in
-`extra`.
+`extra`. `FOLD_V` 13 (#1473) projects a Task's `never_stale` into the column
+migration 0067 adds.
 
 How it behaves on a large vault, decided for ADR-0065's fourth pull request:
 

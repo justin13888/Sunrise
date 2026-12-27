@@ -116,6 +116,7 @@ pub mod brief;
 pub mod calendar;
 pub mod civil;
 pub mod conflicts;
+pub mod constraint_rules;
 pub mod day_turn;
 pub mod editor;
 pub mod export;

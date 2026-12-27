@@ -71,6 +71,8 @@ macro_rules! for_each_entity {
                         // ADR-0047 §4: the drop reason and the triage Keep.
                         cancel_reason: Option<String> => Register(Quiet);
                         late_acknowledged_at: Option<Timestamp> => Register(Quiet);
+                        // #1473: read only while the task has no deadline.
+                        never_stale: bool => Register(Quiet);
                         archived: bool => Register(Quiet);
                         deleted: bool => Register(Tombstone);
                         ..unknown

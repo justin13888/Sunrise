@@ -26,7 +26,7 @@ enum TaskListReader {
 
     /// Read one of them.
     ///
-    /// `Query::Today` is asked with one reading of the *core's* clock, which is
+    /// `Query::TodayView` is asked with one reading of the *core's* clock, which is
     /// the rule every screen follows — so the automation surface and the
     /// window cannot disagree about what "today" is.
     static func rows(_ list: List, in bridge: CoreBridge) async throws -> [TaskEntity] {
@@ -35,11 +35,11 @@ enum TaskListReader {
             switch list {
             case .today:
                 let now = await bridge.nowMs()
-                result = try await bridge.query(.today(nowMs: now, contexts: []))
+                result = try await bridge.query(.todayView(nowMs: now, contexts: []))
             case .inbox:
                 result = try await bridge.query(.inbox)
             }
-            guard case let .tasks(rows) = result else { return [] }
+            guard let rows = result.taskRows else { return [] }
             return open(from: rows)
         } catch {
             throw IntentError.wrapping(error)

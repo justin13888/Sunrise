@@ -54,7 +54,16 @@ struct NoteBodyEditor: View {
 
     // MARK: - Toolbar
 
+    /// "Add block" is its icon alone where its words do not fit, as in the
+    /// inspector at its narrowest (#1547).
     private var toolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            toolbar(addBlock: .titleAndIcon)
+            toolbar(addBlock: .iconOnly)
+        }
+    }
+
+    private func toolbar(addBlock style: some LabelStyle) -> some View {
         HStack(spacing: 6) {
             ForEach(NoteMark.all, id: \.self) { mark in
                 Button(mark.label, systemImage: mark.symbol) {
@@ -76,7 +85,7 @@ struct NoteBodyEditor: View {
                     }
                 }
             } label: {
-                Label(L10n.Notes.addBlock, systemImage: "plus")
+                Label(L10n.Notes.addBlock, systemImage: "plus").labelStyle(style)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
