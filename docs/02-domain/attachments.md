@@ -513,6 +513,20 @@ A device silent for more than 60 days that comes back with a restore uploads the
 file again if it, or any other device, still holds it. If none does, the file is
 reported as erased.
 
+### Files in a stream shared with you
+
+A viewer's device keeps its own copy of the files in a shared stream. It erases
+its copy 30 days after the owner removed the file, as the viewer's replica of the
+stream has it, and it asks nobody
+(`crates/sunrise-core/src/core/shared_replica/erasure.rs`). Restored before that,
+the copy stays. Restored later, it is downloaded again if the owner's relay still
+has the file. A device erases nothing in a stream it may be behind on. A share
+that expired or was ended brings no more ops, so what had been removed by then is
+erased as well.
+
+This happens on the viewer's device when it is next online, so an owner cannot
+count on it: whoever could read a file could also have saved it elsewhere.
+
 ### What people are told
 
 The attachments of a task and Settings › Storage say it in the Apple apps, and

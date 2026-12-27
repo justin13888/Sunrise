@@ -20,6 +20,7 @@ pub(crate) async fn settle_removals<T: Transport + ?Sized>(
     if core.sync_state() != SyncState::Live {
         return Ok(());
     }
+    core.erase_removed_shared_files();
     match pass(core, transport).await {
         Ok(()) => Ok(()),
         Err(SettleError::Transport(TransportError::Unsupported)) => Err(()),
