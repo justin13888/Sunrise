@@ -10,7 +10,7 @@
 use sunrise_cli::i18n::strings;
 use sunrise_cli::when;
 use sunrise_client_core::calendar::{merge_blocks, moved_block_patch, new_block_draft};
-use sunrise_client_core::civil::{seed_ms, TimeKind};
+use sunrise_client_core::civil::TimeKind;
 use sunrise_core::{Command, Query, QueryResult};
 use sunrise_domain::{Block, EditScope};
 use sunrise_id::{EntityKind, EntityRef};
@@ -244,12 +244,9 @@ async fn move_block(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     let block = read_block(ctx, id).await?;
     let reader = ctx.reader();
     let start_ms = moment(ctx, &from)?;
-    let end_ms = if let Some(to) = flag_value(args, "--to") {
-        moment(ctx, &to)?
-    } else {
-        let len = seed_ms(&block.ends_at, &reader) - seed_ms(&block.starts_at, &reader);
-        start_ms.saturating_add(len)
-    };
+    let end_ms = flag_value(args, "--to")
+        .map(|to| moment(ctx, &to))
+        .transpose()?;
     let patch = moved_block_patch(&block, start_ms, end_ms, &reader)?;
     ctx.submit(
         Command::UpdateBlock {

@@ -357,7 +357,12 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// every field that is gone, and a v37 one keeps what it wrote in them as
 /// unknown fields: the root a split routine names is still what its
 /// occurrences are keyed on. The floor does not move.
-pub const DOC_SCHEMA_V: u16 = 37;
+///
+/// `38` adds `held_by` to `KeyEnvelope` (#1550), absent when empty: the devices
+/// known to hold the key, which a recipient records so that it does not write
+/// under a key a revoked device planted. A v37 build ignores the field and
+/// stores the key as it always did: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 38;
 
 mod fingerprint;
 #[cfg(test)]

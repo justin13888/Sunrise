@@ -127,6 +127,45 @@ fn a_budget_spent_before_any_answer_moves_nothing_onto_anything() {
     assert_eq!(overlaps(&diff), [(bid(0), bid(1)), (bid(1), bid(0))]);
 }
 
+/// Trying every slot of the day costs as much as the day has slots, so at a
+/// fine snap a try takes that much more of the budget (#1561): a budget the
+/// default snap does not use up is used up at five minutes and at one. The
+/// nearest slots alone cost the same at any snap.
+#[test]
+fn a_finer_snap_uses_up_the_budget_as_fast_as_it_adds_slots() {
+    let day = |snap_s, len| {
+        let mut i = short_day(len);
+        i.snap_s = snap_s;
+        i.blocks
+            .push(pblock(0, half_hour(-6), half_hour(-5), false));
+        for n in 1..=3 {
+            i.blocks.push(pblock(
+                n,
+                half_hour(i64::from(n) - 1),
+                half_hour(i64::from(n)),
+                false,
+            ));
+        }
+        i
+    };
+    let truncated = |mut i: PlanInputs, budget| {
+        i.search_budget = budget;
+        solve(&i, &drop_at(half_hour(0))).unwrap().truncated
+    };
+    let least = |snap_s, len| {
+        (1..SEARCH_BUDGET)
+            .find(|&b| !truncated(day(snap_s, len), b))
+            .unwrap()
+    };
+    // Three half hours of room for four blocks: every slot is looked at.
+    let full = least(DEFAULT_SNAP_S, 3);
+    assert!(least(300, 3) >= 3 * full);
+    assert!(least(60, 3) >= 15 * full);
+    // Room for all of them: the nearest slots do.
+    let room = least(DEFAULT_SNAP_S, 8);
+    assert_eq!((least(300, 8), least(60, 8)), (room, room));
+}
+
 /// A span in half hours from 08:00.
 type Span = (i64, i64);
 

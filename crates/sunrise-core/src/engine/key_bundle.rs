@@ -22,7 +22,7 @@ use sunrise_storage::Db;
 use super::{Engine, EngineError};
 use crate::bytes::hex_short;
 use crate::events::DomainEvent;
-use crate::keychain::{KeySource, KeychainError};
+use crate::keychain::{KeySource, KeychainError, GENESIS_EPOCH};
 
 /// The highest epoch a bundle may name. Rotation adds one per revocation, so
 /// no account comes near it; it stops a hostile bundle from absorbing an epoch
@@ -172,6 +172,14 @@ impl Engine {
                 "key bundle: an epoch is out of range".to_owned(),
             ));
         }
+        let carried = keys.len();
+        // A build before #1550 could store, and so publish, a key below the
+        // genesis epoch. It opens nothing of the account's; the rest of the
+        // bundle is still what restores it.
+        let keys: Vec<_> = keys
+            .into_iter()
+            .filter(|k| k.epoch >= GENESIS_EPOCH)
+            .collect();
         let publisher = verified.signer().body.device_id;
         let now_ms = self.clock.now_ms();
         let learned: Vec<([u8; 16], u32)> = db.with_tx(|tx| {
@@ -207,14 +215,14 @@ impl Engine {
         tracing::info!(
             ev = "core.key_bundle.applied",
             sender_h = hex_short(&publisher),
-            n_total = keys.len() as u64,
+            n_total = carried as u64,
             n_imported = learned.len() as u64,
             "the account's key bundle was opened under the identity key and its keys stored"
         );
         Ok((
             KeyBundleApplied {
                 absorbed: learned.len(),
-                carried: keys.len(),
+                carried,
             },
             events,
         ))

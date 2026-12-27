@@ -448,19 +448,24 @@ The name match serves this annotation and nothing else.
    for a slot that ends on the window's last instant too, which can be the
    change itself in the item's own zone.
 5. **Stop** when the space is exhausted or `search_budget` (a count of
-   evaluated assignments, **4096**) is spent. Keep the best assignment found;
-   set `truncated` if the budget ran out.
+   evaluated assignments, **4096**) is spent. Looking at more slots for one
+   item than its day has at the default snap counts as one more assignment for
+   each time as many again, so a fine snap does not buy a longer search. Keep
+   the best assignment found; set `truncated` if the budget ran out.
 6. **Unschedule** what does not fit: a task with no candidate in its day that
    avoids a new Hard or Blocking violation moves to the day's no-time lane
    (`PlanUnscheduled`), rather than into another day. A block has no such lane,
    and neither has a task whose own hard rules exclude it: one may instead
    stay where it is, under the drop, and the overlap is reported. An
-   arrangement with no overlap is always preferred to that, however many items
-   it moves, and then the one that leaves the fewest items under the drop. An
-   item whose place a moved one has taken may not stay, so the only overlaps a
-   drop makes are between it and what it landed on. Only the few nearest slots
-   of each item are tried at first; where that leaves an item under the drop,
-   the rest of the budget goes to every slot of the day.
+   arrangement that leaves nothing there is preferred, however many items it
+   moves; then the one that leaves the fewest items overlapping the drop; then
+   the one that leaves the fewest closer to it than the gap. That holds among
+   the arrangements the search reaches: one it would take more than
+   `search_budget` to find is missed, and `truncated` is set. An item whose
+   place a moved one has taken may not stay, so the only overlaps a drop makes
+   are between it and what it landed on. Only the few nearest slots of each
+   item are tried at first; where that leaves an item under the drop, the rest
+   of the budget goes to every slot of the day.
 7. **Report** every violation in the window after the diff, marking the ones the
    diff introduced.
 
@@ -525,14 +530,15 @@ else that moves ever has one.
   (its `starts_at` and `ends_at`, over whatever else it overrides), as an
   edit of one occurrence does, and leaves the series alone.
 - **All events.** The other occurrences of the series in the window move with
-  the dragged one, so none is in its way. The commit moves the anchor's start
-  and end by the wall-clock distance the dragged event's start moved, read on
-  the anchor's clock and written in its own kind
-  (`crates/sunrise-domain/src/planner/civil.rs#shift_with`), and a drag of one
-  edge moves that edge alone. So a drag on a night the clock changes moves
-  every other night by what the grid showed, no series grows by one night's
-  repeated hour, and the preview ends the dragged event where the moved series
-  will. An event an exception already
+  the dragged one, so none is in its way. The drag follows the one rule for an
+  edit of a series ([`time.md`](../10-cross-cutting/time.md) §3,
+  `crates/sunrise-domain/src/planner/series_edit.rs`): the preview puts the
+  dragged event where the moved series will, and the commit moves each of the
+  anchor's bounds as far on the clock, in its own kind. So a drag on a night the
+  clock changes moves every other night by what the grid showed, and no series
+  grows by one night's repeated hour. A drag of one edge moves that edge alone,
+  except where no clock time says what was picked, and the length changes by as
+  much as the drag changed the event's. An event an exception already
   moved on its own would stay where its exception puts it, so a drag of every
   event from it is flagged as a Blocking `Invalid` violation.
 
@@ -645,8 +651,9 @@ where a touch gesture replaces a pointer.
   never from a local palette, and each tint is paired with an icon so colour is
   not the only signal ([`../10-cross-cutting/accessibility.md`](../10-cross-cutting/accessibility.md)).
 - **A summary line** under the pointer names the consequence in words:
-  "Moves 3 · 1 unscheduled · misses hard deadline". It is also announced to
-  VoiceOver when it changes.
+  "Moves 3 · 1 unscheduled · misses hard deadline". When the diff is
+  `truncated` it ends "There may be a better way to fit everything in." It is
+  also announced to VoiceOver when it changes.
 - **Drop** commits the diff on screen. `PLAN_STALE` or `PLAN_UNKNOWN` triggers
   one immediate re-preview at the same position and a second commit only if
   the new diff has the same moves; otherwise the new diff is shown and the drop
@@ -674,9 +681,10 @@ dependencies). The bench `plan_preview` in `sunrise-bench` measures a
 single-block move dropped onto three tasks (the ripple chains through the
 day's own tasks), a cross-day move, an `AutoPlace` of 20 tasks, and a drag of
 one event of a daily recurring stand-in, over that fixture with five
-recurring stand-ins added. The nightly run fails over a limit on each; the
-limits and the measured figures are in `performance-budgets.md` §Planner
-preview.
+recurring stand-ins added; and a drop on a day with hardly any room at a
+five-minute snap, which spends the whole search budget. The nightly run fails
+over a limit on each; the limits and the measured figures are in
+`performance-budgets.md` §Planner preview.
 
 ## Tests
 

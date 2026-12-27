@@ -85,9 +85,14 @@ impl Keychain {
     /// with `crate::engine::read_bounds_for_pairing` because the table is the
     /// engine's; the grant carries it so the joiner starts with this device's
     /// bound rather than none (issue #282).
+    ///
+    /// `stream_keys` is what the caller read with
+    /// `Engine::pairing_stream_keys`: keys this device would itself write
+    /// under. The joiner is told nothing about where they came from.
     pub fn issue_pairing_grant(
         &self,
         request: &PairingRequest,
+        stream_keys: super::PairingStreamKeys,
         read_bounds: BTreeSet<[u8; 16]>,
         now_ms: u64,
     ) -> Result<PairingGrant, KeychainError> {
@@ -105,24 +110,22 @@ impl Keychain {
         Ok(PairingGrant {
             device_cert,
             vault_root: *self.vault_root.as_bytes(),
-            stream_keys: self.held_stream_keys(),
+            stream_keys,
             read_bounds,
         })
     }
 
     /// Every Stream key this device holds: `stream_id -> epoch -> key`.
     ///
-    /// What a [`PairingGrant`] carries, and separately readable because it is
-    /// also the honest answer to "did a revocation actually bound this device's
+    /// Not what a [`PairingGrant`] carries, which is only the keys this device
+    /// would write under (`Self::pairing_stream_keys_tx`). It is the honest
+    /// answer to "did a revocation actually bound this device's
     /// reads" — a question that has to be answerable on the **revoked** device,
     /// which since `#105` cannot sponsor a pairing and so cannot be asked
     /// through [`Self::issue_pairing_grant`]. Asking what a device holds beats
     /// asking whether it has had time to receive something.
     ///
-    /// One key per `(stream, epoch)`. Where two devices minted the same epoch
-    /// concurrently the other still reaches a joiner through the `key_envelope`
-    /// op that distributed it; carrying both would double the message already
-    /// most likely to hit the transport limit.
+    /// One key per `(stream, epoch)`, the one held longest.
     #[must_use]
     pub fn held_stream_keys(&self) -> BTreeMap<[u8; 16], BTreeMap<u32, [u8; 32]>> {
         let mut stream_keys: BTreeMap<[u8; 16], BTreeMap<u32, [u8; 32]>> = BTreeMap::new();
@@ -194,7 +197,8 @@ impl Keychain {
         let offer = self.export_pairing_offer(db)?;
         let joiner = sunrise_pairing::PairingJoiner::new(offer, nickname, platform, seed_s, seed_d);
         let read_bounds = crate::engine::read_bounds_for_pairing(db.conn())?;
-        let grant = self.issue_pairing_grant(joiner.request(), read_bounds, now_ms)?;
+        let stream_keys = self.pairing_stream_keys_tx(&db.conn().unchecked_transaction()?)?;
+        let grant = self.issue_pairing_grant(joiner.request(), stream_keys, read_bounds, now_ms)?;
         Ok(joiner.accept(grant)?)
     }
 

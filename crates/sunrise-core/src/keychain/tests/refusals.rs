@@ -386,15 +386,25 @@ fn a_sponsor_refuses_a_request_that_answers_another_accounts_offer() {
     );
 
     let err = ka
-        .issue_pairing_grant(joiner.request(), BTreeSet::new(), 1_700_000_000_000)
+        .issue_pairing_grant(
+            joiner.request(),
+            BTreeMap::new(),
+            BTreeSet::new(),
+            1_700_000_000_000,
+        )
         .unwrap_err();
     assert!(
         matches!(err, KeychainError::IdentityConflict),
         "got {err:?}"
     );
 
-    kb.issue_pairing_grant(joiner.request(), BTreeSet::new(), 1_700_000_000_000)
-        .expect("the account that made the offer grants it");
+    kb.issue_pairing_grant(
+        joiner.request(),
+        BTreeMap::new(),
+        BTreeSet::new(),
+        1_700_000_000_000,
+    )
+    .expect("the account that made the offer grants it");
 }
 
 /// A known vault whose stored signing secret is not the key its

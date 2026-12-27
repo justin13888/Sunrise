@@ -400,6 +400,7 @@ fn a_paired_device_cannot_issue_a_cert_for_a_fresh_device_id() {
                 nickname: "a fresh id".into(),
                 platform: "test".into(),
             },
+            BTreeMap::new(),
             BTreeSet::new(),
             1_700_000_002_000
         ),

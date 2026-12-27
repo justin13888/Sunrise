@@ -321,7 +321,7 @@ impl ReplacedVault {
         };
         let mut stmt = self.conn.prepare(
             "SELECT stream_id, epoch, key_id, wrapped, source, created_at_ms
-             FROM stream_keys ORDER BY stream_id, epoch, key_id",
+             FROM stream_keys ORDER BY rowid",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {

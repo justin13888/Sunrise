@@ -84,8 +84,8 @@ final class CalendarPlanner {
         toMs: Int64,
         timeZone: String,
         scope: OccurrenceScope = .this
-    ) -> PlanIntentItem {
-        let start = CalendarModel.sameKind(as: row.block.startsAt, ms: toMs, timeZone: timeZone)
+    ) throws -> PlanIntentItem {
+        let start = try movedStartValue(stored: row.block.startsAt, ms: toMs, tz: timeZone)
         let end = TimeValue.instant(at: toMs)
         switch (mode, row.occurrenceKey) {
         case (.move, nil):
@@ -105,7 +105,7 @@ final class CalendarPlanner {
         nudge: PlanNudge,
         snapMinutes: Int,
         timeZone: String
-    ) -> PlanIntentItem {
+    ) throws -> PlanIntentItem {
         let step = Int64(snapMinutes) * 60_000
         switch nudge.mode {
         case .move:
@@ -116,12 +116,18 @@ final class CalendarPlanner {
             // Civil days, so a nudge across a DST change keeps the clock time.
             let moved = calendar.date(byAdding: .day, value: nudge.days, to: date) ?? date
             let ms = Int64(moved.timeIntervalSince1970 * 1000) + Int64(nudge.steps) * step
-            return intent(for: row, mode: .move, toMs: ms, timeZone: timeZone)
+            return try intent(for: row, mode: .move, toMs: ms, timeZone: timeZone)
         case .resizeEnd:
             let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
             let ms = end + Int64(nudge.steps) * step
-            return intent(for: row, mode: .resizeEnd, toMs: ms, timeZone: timeZone)
+            return try intent(for: row, mode: .resizeEnd, toMs: ms, timeZone: timeZone)
         }
+    }
+
+    /// What `make` returns, or `nil` with its error shown.
+    private func made(_ make: () throws -> PlanIntentItem) -> PlanIntentItem? {
+        do { return try make() } catch { errorMessage = error.localizedDescription }
+        return nil
     }
 
     // MARK: - A drag
@@ -131,10 +137,9 @@ final class CalendarPlanner {
     /// the gesture overtook it. One event of a repeating block previews as
     /// *this event*: nobody has said yet how far the drag reaches.
     func previewDrag(_ row: BlockGridRow, mode: BlockDragMode, toMs: Int64, timeZone: String) async {
-        await preview(
-            Self.intent(for: row, mode: mode, toMs: toMs, timeZone: timeZone),
-            gesture: PlanGesture(row: row, mode: mode)
-        )
+        guard let intent = made({ try Self.intent(for: row, mode: mode, toMs: toMs, timeZone: timeZone) })
+        else { return }
+        await preview(intent, gesture: PlanGesture(row: row, mode: mode))
     }
 
     /// The drag of `row` ended with its held edge at `toMs`: commit the plan
@@ -147,10 +152,10 @@ final class CalendarPlanner {
         timeZone: String,
         scope: OccurrenceScope = .this
     ) async {
-        await drop(
-            Self.intent(for: row, mode: mode, toMs: toMs, timeZone: timeZone, scope: scope),
-            gesture: PlanGesture(row: row, mode: mode)
-        )
+        guard let intent = made({
+            try Self.intent(for: row, mode: mode, toMs: toMs, timeZone: timeZone, scope: scope)
+        }) else { return cancel() }
+        await drop(intent, gesture: PlanGesture(row: row, mode: mode))
     }
 
     /// Preview `intent` under the one-in-flight rule (``PlanPreviewPump``).
@@ -342,11 +347,11 @@ final class CalendarPlanner {
         default:
             var next = nudge.flatMap { $0.block == row.gridKey ? $0 : nil } ?? PlanNudge(block: row.gridKey)
             next.press(key)
+            guard let intent = made({
+                try Self.intent(for: row, nudge: next, snapMinutes: snapMinutes, timeZone: timeZone)
+            }) else { return true }
             nudge = next
-            await preview(
-                Self.intent(for: row, nudge: next, snapMinutes: snapMinutes, timeZone: timeZone),
-                gesture: PlanGesture(row: row, mode: next.mode)
-            )
+            await preview(intent, gesture: PlanGesture(row: row, mode: next.mode))
             return true
         }
     }
@@ -364,10 +369,8 @@ final class CalendarPlanner {
     /// grid draws keeps the kind of time it has; one with none, or with an
     /// all-day plan, takes a `Zoned` time in the grid's zone, as a drop onto
     /// a zoned grid does (`planner.md` §`PlanIntent`).
-    static func intent(moving task: TaskItem, toMs: Int64, timeZone: String) -> PlanIntentItem {
-        let current = task.scheduledAt ?? .zoned(civil: "", tz: timeZone)
-        let at = CalendarModel.sameKind(as: current, ms: toMs, timeZone: timeZone)
-        return .moveTaskTo(task: task.id, at: at)
+    static func intent(moving task: TaskItem, toMs: Int64, timeZone: String) throws -> PlanIntentItem {
+        try .moveTaskTo(task: task.id, at: movedStartValue(stored: task.scheduledAt, ms: toMs, tz: timeZone))
     }
 
     /// A task dragged over the grid reached a new snapped position: preview
@@ -376,11 +379,10 @@ final class CalendarPlanner {
     func previewTask(_ id: EntityRef, toMs: Int64, timeZone: String) async {
         guard !dropping, hovered?.task != id || hovered?.atMs != toMs else { return }
         hovered = (id, toMs)
-        guard let task = await heldTask(id) else { return }
-        await preview(
-            Self.intent(moving: task, toMs: toMs, timeZone: timeZone),
-            gesture: PlanGesture(task: task)
-        )
+        guard let task = await heldTask(id),
+              let intent = made({ try Self.intent(moving: task, toMs: toMs, timeZone: timeZone) })
+        else { return }
+        await preview(intent, gesture: PlanGesture(task: task))
     }
 
     /// Mark a task drop as begun, synchronously, before its payload is read:
@@ -401,14 +403,13 @@ final class CalendarPlanner {
     /// task, which ends the gesture and writes nothing.
     func dropTask(_ id: EntityRef?, atMs: Int64, timeZone: String) async {
         defer { dropping = false }
-        guard let id, let task = await heldTask(id) else {
+        guard let id, let task = await heldTask(id),
+              let intent = made({ try Self.intent(moving: task, toMs: atMs, timeZone: timeZone) })
+        else {
             cancel()
             return
         }
-        await drop(
-            Self.intent(moving: task, toMs: atMs, timeZone: timeZone),
-            gesture: PlanGesture(task: task)
-        )
+        await drop(intent, gesture: PlanGesture(task: task))
     }
 
     /// The task a drag carries, read once per gesture: its kind of time and
