@@ -147,7 +147,10 @@ mod envelopes;
 mod fixture;
 mod held_shares;
 mod legacy;
+#[cfg(test)]
+mod older_build;
 mod pairing;
+mod predicates;
 mod provenance;
 mod rows;
 mod stream_keys;
@@ -181,7 +184,9 @@ use device::{
 };
 pub use device::{check_nickname, fit_nickname, DEFAULT_DEVICE_NICKNAME};
 use legacy::{legacy_cert_labels, legacy_derived_stream_key, legacy_stream_set, LEGACY_EPOCH};
-pub(crate) use provenance::{is_damaged_row, KeyToSend, PairingStreamKeys, MAX_KEY_HOLDERS};
+pub(crate) use provenance::{
+    is_damaged_row, KeyToSend, KeysByStream, PairingStreamKeys, MAX_KEY_HOLDERS,
+};
 use rows::{
     insert_device_row, insert_identity_row, insert_local_identity_row, insert_stream_key_row,
     load_account_identity_row, load_identity_row, AccountIdentityRow, IdentityRow,
@@ -209,38 +214,6 @@ const META_GENESIS_CONTEXT: &str = "sunrise.meta_genesis_key.v1";
 /// most this long ([`Keychain::counted_epoch_tx`]). An honest epoch is one
 /// above another; a longer step is a device's that chose it.
 pub(crate) const MAX_EPOCH_LEAP: u32 = 64;
-
-/// The SQL predicate, over a `stream_key_holders` row aliased `h`, that this
-/// device believes the row: the holder delivered the key itself, or whoever
-/// names it is not cut off here.
-///
-/// Decided when it is read and not when the statement arrived, so two devices
-/// with the same statements and the same read bounds believe the same ones.
-const BELIEVED: &str = "(h.named_by = h.holder_device_id OR NOT EXISTS (
-    SELECT 1 FROM device_read_bounds n WHERE n.device_id = h.named_by))";
-
-/// The SQL predicate, over a `stream_keys` row aliased `k`, that no device in
-/// `device_read_bounds` is known to hold the key. ADR-0041 §Decision 4 is the
-/// rule: a device writes under no other.
-///
-/// `device_read_bounds` is the engine's table and not this module's; the
-/// keychain reads it here, in one place, because the live epoch is the
-/// keychain's answer and the bound is part of the question.
-const WRITABLE_KEY: &str = "k.epoch >= 1 AND NOT EXISTS (
-    SELECT 1 FROM stream_key_holders h
-    JOIN device_read_bounds b ON b.device_id = h.holder_device_id
-    WHERE h.stream_id = k.stream_id AND h.epoch = k.epoch AND h.key_id = k.key_id
-      AND (h.named_by = h.holder_device_id OR NOT EXISTS (
-          SELECT 1 FROM device_read_bounds n WHERE n.device_id = h.named_by)))";
-
-/// The SQL predicate, over a `stream_keys` row aliased `k`, that the key is the
-/// account's: this device minted it or was given it with its vault, or a device
-/// that is not cut off sent it or says another has it. The others are known
-/// only from devices that are cut off, and are read with and nothing else.
-const COUNTED_KEY: &str = "k.epoch >= 1 AND (k.source NOT IN ('envelope', 'bundle') OR EXISTS (
-    SELECT 1 FROM stream_key_holders c
-    WHERE c.stream_id = k.stream_id AND c.epoch = k.epoch AND c.key_id = k.key_id
-      AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = c.named_by)))";
 
 /// Where a Stream key came from.
 ///
@@ -793,10 +766,9 @@ pub struct Keychain {
     /// the deferral path has coverage here too.
     #[cfg(test)]
     test_derived_keys: bool,
-    /// Choose keys as `core-v0.2.0` does: it records only who delivered a key,
-    /// counts every key, and refuses an epoch too far above its highest.
+    /// Whether this keychain plays `core-v0.2.0`, and what it then remembers.
     #[cfg(test)]
-    pub(crate) older_build: std::sync::atomic::AtomicBool,
+    older_build: older_build::OlderBuild,
 }
 
 impl std::fmt::Debug for Keychain {
@@ -1357,7 +1329,7 @@ impl Keychain {
             #[cfg(test)]
             test_derived_keys: false,
             #[cfg(test)]
-            older_build: std::sync::atomic::AtomicBool::new(false),
+            older_build: older_build::OlderBuild::default(),
         }
     }
 
@@ -1750,7 +1722,7 @@ impl Keychain {
             vault_root,
             cache: Mutex::new(HashMap::new()),
             test_derived_keys,
-            older_build: std::sync::atomic::AtomicBool::new(false),
+            older_build: older_build::OlderBuild::default(),
         }
     }
 }

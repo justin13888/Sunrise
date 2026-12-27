@@ -1,6 +1,7 @@
 //! Minting, absorbing, and which held key is the one written under.
 
 use super::*;
+use crate::control_op::KeyHolder;
 
 #[test]
 fn minting_advances_the_epoch() {
@@ -221,6 +222,19 @@ fn a_later_delivery_by_a_current_device_does_not_clear_a_bounded_senders_key() {
     );
 }
 
+/// `sender` says in its envelope that it knows who holds `key`.
+fn vouch(
+    kc: &Keychain,
+    d: &mut Db,
+    (stream, epoch): (&[u8; 16], u32),
+    key: &StreamKey,
+    sender: [u8; 16],
+) {
+    let own = [KeyHolder { device_id: sender }];
+    d.with_tx(|tx| kc.record_key_holders(tx, stream, epoch, stream_key_id(key), &own, &sender))
+        .unwrap();
+}
+
 /// Two keys at the live epoch, the lower `key_id` delivered by a
 /// read-bounded device: the tie-break passes over it rather than
 /// choosing it for being lowest.
@@ -251,6 +265,7 @@ fn the_same_epoch_tie_break_passes_over_a_bounded_senders_key() {
             )
         })
         .unwrap();
+        vouch(&kc, &mut d, (&sid, 1), key, sender);
     }
     read_bound(&d, &cut);
     let (epoch, key) = d
@@ -344,6 +359,13 @@ fn bounding_a_rotations_sole_sender_mints_rather_than_falling_back_below_it() {
         )
     })
     .unwrap();
+    vouch(
+        &kc,
+        &mut d,
+        (&sid, 2),
+        &StreamKey::from_bytes([0x5c; 32]),
+        r,
+    );
     assert_eq!(epoch(&mut d), Some(2), "R's rotation, which Q never held");
 
     read_bound(&d, &r);

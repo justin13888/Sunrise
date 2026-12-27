@@ -18,6 +18,7 @@ use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 mod adversary;
 mod holders;
 mod older_build;
+mod passed_on;
 mod unheard;
 
 const FOUNDER: usize = 0;

@@ -20,6 +20,16 @@
 -- So what is believed does not depend on the order in which the statements and
 -- the revocations around them arrived.
 --
+-- `stream_key_origins` says who made a key, and so which keys these statements
+-- are complete for. A device since cut off can plant a key with a build that
+-- passes it on and names nobody (`core-v0.2.0`), and the key then arrives as that
+-- build's own. A row there says that `named_by` had it from `made_by`, or is it.
+-- `known_from_seq` is 0 where the envelope said so. Otherwise it is the `seq` of
+-- the vault-meta op that shows `named_by` made the key, and the row holds once
+-- everything that device wrote up to it is here (`sync_cursors`): the statements
+-- about whom it gave the key to come before it. While any device is cut off, a
+-- key with no such row is not written under.
+--
 -- The epochs in this table are also how far a Stream is known to have got,
 -- whether or not this device holds a key there (`Keychain::counted_epoch_tx`).
 --
@@ -33,6 +43,10 @@
 -- device's id and so is never bounded. This device itself is left out: that it
 -- holds the key is the `stream_keys` row.
 --
+-- `stream_key_origins` starts empty, because no older row says it. So in a vault
+-- that has cut a device off, the first write to a Stream whose live key came
+-- from another device mints an epoch, once.
+--
 -- The two older tables stay as they are and are neither read nor written.
 CREATE TABLE stream_key_holders (
     stream_id        BLOB    NOT NULL,
@@ -41,6 +55,16 @@ CREATE TABLE stream_key_holders (
     holder_device_id BLOB    NOT NULL,
     named_by         BLOB    NOT NULL,
     PRIMARY KEY (stream_id, epoch, key_id, holder_device_id, named_by)
+) WITHOUT ROWID;
+
+CREATE TABLE stream_key_origins (
+    stream_id      BLOB    NOT NULL,
+    epoch          INTEGER NOT NULL,
+    key_id         BLOB    NOT NULL,
+    made_by        BLOB    NOT NULL,
+    named_by       BLOB    NOT NULL,
+    known_from_seq INTEGER NOT NULL,
+    PRIMARY KEY (stream_id, epoch, key_id, made_by, named_by)
 ) WITHOUT ROWID;
 
 INSERT INTO stream_key_holders (stream_id, epoch, key_id, holder_device_id, named_by)

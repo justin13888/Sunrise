@@ -126,6 +126,7 @@ PROPAGATES: dict[str, str] = {
     "is_read_bounded": "device_read_bounds read",
     "record_key_recipient": "stream_key_holders provenance write",
     "record_key_holders": "stream_key_holders provenance write",
+    "record_envelope": "stream_key_origins provenance write",
     "cap_device_revoke_targets": "device_revoke_ops count; a capped target is Ok(true)",
     "refold_device_revocations": "register fold",
     "compact_device_revoke_ops": "device_revoke_ops delete",

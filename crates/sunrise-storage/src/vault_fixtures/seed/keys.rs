@@ -307,6 +307,18 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
+        // 0068: and that it made the key.
+        table: "stream_key_origins",
+        values: &[
+            ("stream_id", B(&STREAM_ALPHA)),
+            ("epoch", I(1)),
+            ("key_id", B(ALPHA_KEY_ID)),
+            ("made_by", B(&DEVICE_LAPTOP)),
+            ("named_by", B(&DEVICE_LAPTOP)),
+            ("known_from_seq", I(0)),
+        ],
+    },
+    SeedRow {
         table: "parked_ops",
         values: &[
             ("op_id", B(&PARKED_OP)),

@@ -327,10 +327,6 @@ impl Engine {
             // would receive a key minted by its own revocation. Ordering the
             // write first is the whole fix; nothing downstream needs the
             // register to be absent.
-            // The epoch this transaction's ops will be sealed under, read
-            // before anything is minted — the same value `seal_under` below
-            // resolves to, and the one a peer will see as `env.epoch`.
-            let at_epoch = self.keychain.control_key_tx(tx)?.map_or(0, |(e, _)| e);
             let bounded = self.bounded_devices(tx)?;
             self.apply_control_op(
                 tx,
@@ -338,7 +334,8 @@ impl Engine {
                 &self.keychain.device_id(),
                 hlc,
                 now_ms,
-                at_epoch,
+                // Only an identity's transition is ranked by its epoch.
+                0,
             )?;
 
             // **Did the fold believe it?** `apply_control_op` returns `Ok(())`
@@ -381,8 +378,9 @@ impl Engine {
             let seal_under = self.control_key(tx, now_ms)?;
             seq = self.next_seq_tx(tx, &META_STREAM)?;
 
-            // 1. The revocation itself, sealed under the old meta epoch like
-            //    every other op in this transaction.
+            // 1. The revocation itself, under the key whoever is sent the new
+            //    vault-meta epoch can open.
+            let revocation_key = self.revocation_key(tx, now_ms)?;
             self.ops_insert_at(
                 tx,
                 &op_id,
@@ -397,8 +395,8 @@ impl Engine {
                 None,
                 now_ms,
                 &[],
-                seal_under.0,
-                &seal_under.1,
+                revocation_key.0,
+                &revocation_key.1,
             )?;
             // The row is written by `apply_control_op` and by nothing else --
             // it ran above, before the first mint. A second writer here was a

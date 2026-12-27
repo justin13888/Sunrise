@@ -46,7 +46,8 @@ from the issue.
 ledger the register folds from) and `0028_device_read_bounds.sql` (the monotone
 read bound the register can no longer be). §Decision 4 took `STORAGE_V` to 29
 with `0029_stream_key_senders.sql` (who delivered each absorbed Stream key), and
-to 68 with `0068_stream_key_holders.sql` (who is said to hold each, and by whom).
+to 68 with `0068_stream_key_holders.sql` (who is said to hold each, and by whom,
+and whose word there is that this is all of them).
 §Decision 5 took it to 30 with `0030_read_bounds_from_sponsor.sql` (which read
 bounds a paired device adopted), and added one optional field to the pairing
 grant and the pairing payload. No new op and no primitive change:
@@ -344,12 +345,13 @@ else at the same moment, and seals the new epoch to everybody it still trusts.
 
 > **The rule.** A device writes to a Stream under the account's highest epoch,
 > and only while no device in its own `device_read_bounds` is known to hold a
-> key of the account's at that epoch. Otherwise its next write mints the epoch
-> above.
+> key of the account's at that epoch, and, where that table names any device,
+> while it was told who holds the key it writes under. Otherwise its next write
+> mints the epoch above.
 
 So whoever knows the most cuts rotates above whoever knew fewer, and the epoch
 left standing is one minted by a device that knew every cut the others know.
-Three definitions carry it.
+Four definitions carry it.
 
 **Who is known to hold a key.** Every `key_envelope` says so. It is addressed to
 a device, it was sent by one, and `held_by` lists others. A device that mints an
@@ -364,6 +366,28 @@ read-bounded here**, except that a key a device sent, and that opened, proves
 that device holds it. Statements are stored whoever makes them and believed when
 they are read, as §1 folds a revocation, so what is believed does not depend on
 arrival order.
+
+**When that list can be relied on.** `core-v0.2.0` lists nobody. A key a cut-off
+device planted with it, it passes on to a new device as its own, and the reader
+would write where the cut-off device reads. So an envelope also says who made
+the key, and `stream_key_origins` (migration 0068) stores who was said to have
+made it, and by whom. A sender says so only of a key it made, or one whose maker
+told it so itself: the maker is then first in `held_by`, and the sender, which is
+otherwise never listed, is on it too. Both have to be devices that are not
+read-bounded here. What a third device said of a key is used and not repeated,
+so nothing a device said before it was cut off comes back as another's word.
+
+`core-v0.2.0` says it without knowing it. It seals a key it *mints* to
+every member and then to the account identity, and a key it passes on to one
+device and never to the identity. So an identity copy that lists nobody says
+that its sender made the key. It holds once every vault-meta op that device wrote
+before the copy has arrived too, because those say whom the key was sealed to.
+
+A key whose maker nobody names is not refused, and it counts as the account's:
+an honest device may be writing under it. But no device that has cut another off
+writes under it. It mints above, which also moves `core-v0.2.0` off it.
+Beside a key it can write under at the same epoch, such a key is passed over and
+costs nothing.
 
 **Which keys are the account's.** The ones this device minted or was given with
 its vault, and the ones some device that is not read-bounded sent or spoke for.
@@ -393,13 +417,34 @@ it. That is within what `core-v0.2.0` accepts from a device it is level with.
 
 A device that has not heard writes under a planted key like any other, and no
 other member need hold it. On the vault-meta stream what it writes can be a
-revocation of its own, or the envelopes of an epoch it minted. Left there, those
+certificate, or the envelopes of another Stream's new epoch. Left there, those
 would stay closed to the account for good. So when a device applies a revocation,
-it looks for what it wrote itself under a key that has just become planted. For
-each such Stream it mints an epoch above the key and then seals the key to every
-member, naming its holders (`Engine::share_what_was_written_under`). They read
-with it, and nobody writes under it, a build that ignores `held_by` included,
-because it was sent an epoch above it first.
+it looks for what it wrote itself under a key the cut-off device holds or has
+said anything about, or one whose maker nobody names
+(`Keychain::touched_by_tx`). Where a member has not been sent such a key, as far
+as the devices still believed say, it mints an epoch above the key and seals the
+key to that member, naming its holders
+(`Engine::share_what_was_written_under`). They read with it, and nobody writes
+under it, a build that ignores `held_by` included, because it was sent an epoch
+above it first.
+
+Whether the key counts as the account's does not decide this. It counts as soon
+as any device that had not heard has passed it on, which one certificate
+published again is enough for. And the writer need not be the device the cut-off
+one sent it to.
+
+A key a member is known to have made is never shared this way, whatever it was
+passed through. Its maker sealed it to every device it meant to have it. One it
+left out may be one it had cut off, and the sharing device may not have heard of
+that yet: a device taken back is sent the account's keys before it can read all
+the revocations made while it was gone. Nor does a device look for such keys on
+hearing that it is itself cut off.
+
+It looks once more for each certificate it applies
+(`Engine::share_what_a_newcomer_wrote_under`). A device paired by one that had
+not heard seals its certificate under what the grant carried. The others can
+open nothing it sends until they have that key, so it cannot send it to them,
+and the certificate may arrive after the revocation did.
 
 On the vault-meta stream it does so for a key anybody's op is sealed under, the
 cut-off device's included. That device can seal the envelope that carries one
@@ -420,7 +465,10 @@ section above says, once for each Stream at most. So a Stream nobody writes to c
   once settle this way: each rotation was sealed to the device the other
   removed, and the first write by a device that knows both ends it.
 - *A cut-off device cannot cause a mint* on a device that knows it is cut. What
-  it sends is planted, and what it says is not believed.
+  it sends is planted, and what it says is not believed. Through a
+  `core-v0.2.0` device it can: that build passes a planted key on as its own,
+  and the reader mints above it once. The build does so only when a device's
+  certificate reaches it, and sends that device each epoch once.
 - *On a device that has not heard yet* it is still a member. It can name a
   device already cut off as a holder of the live key, alone and as often as it
   likes, and that device rotates each time it writes and seals each epoch to the
@@ -437,10 +485,17 @@ being minted no other device could open them. Under the one before, a device tha
 had been given a planted key and had not heard would send the new key where no
 other member could open it.
 
-What the engine writes there itself does not mint: a revocation, an envelope, a
-certificate, a claim (`Keychain::control_key_tx`). Every device writes one or
-more of those on applying the same revocation, and the revocation has to reach
-devices that do not have the rotation. Where the highest epoch is one a cut-off
+A revocation is sealed under the genesis too, and so is a `device_read_bound`
+(`Engine::revocation_key`). Whoever can open an epoch can then read why it was
+minted. A revocation used to go under the live epoch, whose key a cut-off device
+may have planted with its author alone. The others held the new epoch and could
+not read the revocation, so one more certificate from the revoked device had
+them seal that epoch to it.
+
+What else the engine writes there itself does not mint: the envelope of another
+Stream's key, a certificate, a withdrawal (`Keychain::control_key_tx`). Every
+device writes one or more of those on applying the same revocation, and they have
+to reach devices that do not have the rotation. Where the highest epoch is one a cut-off
 device holds, such an op is sealed under it and that device reads it. It learns
 what it could already learn from the envelopes sealed under the genesis
 (ADR-0056 §4), and never a Stream key.
@@ -457,7 +512,8 @@ So the choice is the same for every recipient.
   earlier may hold ([#1572](https://github.com/justin13888/Sunrise/issues/1572)).
 - *The account's keys at that epoch are sent, and every key below it.* The
   recipient writes under the highest it is sent.
-- *A planted key at that epoch or above it is kept back*, and on the vault-meta
+- *A planted key at that epoch or above it is kept back*, and so is one whose
+  maker nobody names while a device is cut off, and on the vault-meta
   stream one beside a key of the account's at any epoch, because an older build
   can fall back to a lower epoch there.
 - *Unless something was written under it.* Where the sender holds an op sealed
@@ -490,11 +546,19 @@ op.
   that epoch only those the publisher would write under. A planted key is left
   out. One that another device passed on to read with counts as that device's,
   and is always below the epoch it was sent with. A publisher that has not heard
-  of the revocation includes planted keys, and so does a sponsor. It closes the
-  same way as above: the envelopes the new device is sent for its certificate
-  name the keys' holders.
+  of the revocation includes planted keys, and so does a sponsor. Neither a grant
+  nor a bundle says who holds a key. So while the reader has a device cut off it
+  writes under none of them until an envelope says who made it. A newer
+  device sends those for the reader's certificate. A write before they arrive
+  mints one epoch for its Stream. The certificates of the others, which it
+  applies first, do not: for a Stream it knows only from its grant, and has
+  not written to, it passes nothing on, since the sponsor holds the same keys
+  and does.
 - *The recovery blob* carries only vault-meta genesis keys, in the order they
   were stored. A restored vault writes under the first.
+- *The file a restore replaced* gives the restored vault its keys with every
+  statement about them. A file from before migration 0068 is read as the
+  migration reads one.
 - *A rotation* seals only the key it just minted. *A snapshot* carries no key,
   and is written only under an epoch this device would write under.
 
@@ -515,11 +579,31 @@ an epoch more than 64 above its highest.
   does not read what is written under them until it is updated and paired again.
   Newer devices follow. An aware newer device mints that far only above such an
   epoch.
-- It passes on no planted key, so what it wrote under one stays closed to the
-  others. Nor do they learn of steps the cut-off device hid from them, and an
-  epoch it minted beyond those does not count for them. They read with it, and
-  it reads what they write, but the two do not share an epoch until it is
-  updated and paired again.
+- **On the vault-meta stream such a push closes every later key of every Stream
+  to it**, however near its epoch. An envelope that carries another Stream's key
+  is sealed under the live vault-meta epoch, which is the one it refused. The
+  cut-off device needs to push that one Stream, once, and loses the build its
+  access. It gains no reading by it.
+- It passes on the first key it stored at every epoch it holds, a planted one
+  too, and says nothing of whom it had it from. A newer device that has cut the
+  planter off does not write under such a key, by the rule above, and one that
+  has not heard shares what it wrote when it hears. Another `core-v0.2.0` device
+  takes the key for its sender's and writes under it, whatever it knows, until a
+  newer device writes above.
+- It does not share what *it* wrote under a planted key, so that stays closed to
+  every device it did not pass the key on to. Where that was an op on the
+  vault-meta stream, the others never have its whole log either. They then cannot
+  tell that a later epoch it mints is its own, and each such epoch costs one
+  above it.
+- A pairing grant it gives carries planted keys, on the vault-meta stream too. A
+  newer device it pairs writes no Stream under one, but its certificate can be
+  sealed under one. The devices that lack the key then learn of the new device
+  only if a newer device holds the key and passes it on. Otherwise it has to be
+  paired again by a newer one.
+- The others do not learn of steps the cut-off device told only it of, and an
+  epoch it minted beyond those does not count for them. Where they were sent
+  that epoch they read with it, and it reads what they write, but the two do not
+  share an epoch until it is updated and paired again.
 
 #### What is left open
 
@@ -527,6 +611,9 @@ an epoch more than 64 above its highest.
   the propagation half of the read bound, and it ends when the revocation
   arrives. What it wrote under a planted key in that time reaches the others
   then.
+- *A device that is itself revoked* and has not heard that it was taken back. It
+  may not mint, so what it writes to the vault-meta stream goes under the epoch
+  the others share, also where another device it knows is cut off reads that.
 - *Two honest devices whose read bounds never agree.* §5 and ADR-0078 say when
   that can last. If each has cut a device the other still trusts, each finds the
   other's epoch sealed to a device it has cut, and they mint in turn, one epoch
@@ -539,7 +626,9 @@ an epoch more than 64 above its highest.
   with mints there. That takes 2^26 envelopes to one Stream.
 - *Keys from before migration 0068.* `key_envelope_recipients` had no key id, so
   each device it named at an epoch is taken to hold every key there. Where that
-  is wrong it costs one rotation. A key absorbed before `STORAGE_V` 29 has no
+  is wrong it costs one rotation. Nobody named the maker of a key that arrived
+  before it either, so where a device is cut off the first write to each such
+  Stream mints, once. A key absorbed before `STORAGE_V` 29 has no
   recorded sender.
 
 ### 5. A paired device adopts its sponsor's read bound

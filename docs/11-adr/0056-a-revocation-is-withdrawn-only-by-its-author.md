@@ -242,7 +242,10 @@ members of the day:
 None of them needs to be a device the relay still serves. They need the
 ciphertext, which the relay's operator, or anyone who copies its store, has. The
 key itself is HPKE-sealed to the reinstated device's `D_D_pub`, so nobody else
-opens it, and no other op moves to an older epoch. The relay holds no Stream
+opens it. Since #1558 a revocation and a `device_read_bound` are under the
+genesis as well (ADR-0041 §Decision 4), so the same readers can tell who revoked
+whom, when, and the reason given. No other op moves to an older epoch. The relay
+holds no Stream
 key, so alone it opens neither the op nor the key in it.
 
 **Where two devices both revoked the device, the release is what sends the

@@ -223,6 +223,15 @@ pub(super) fn insert_replaced_key(
     for (holder, named_by) in &key.holders {
         insert_holder_row(tx, &key.stream_id, key.epoch, &key.key_id, holder, named_by)?;
     }
+    for (made_by, named_by, known_from) in &key.origins {
+        insert_origin_row(
+            tx,
+            (&key.stream_id, key.epoch, &key.key_id),
+            made_by,
+            named_by,
+            *known_from,
+        )?;
+    }
     Ok(())
 }
 
@@ -240,6 +249,27 @@ pub(super) fn insert_holder_row(
          (stream_id, epoch, key_id, holder_device_id, named_by)
          VALUES (?, ?, ?, ?, ?)",
         params![&stream_id[..], epoch, key_id, holder, named_by],
+    )?;
+    Ok(())
+}
+
+/// Store that `named_by` says `made_by` made the key. What it said of who holds
+/// the key is then complete once everything it wrote to the vault-meta stream up
+/// to `known_from` is here; 0 where the envelope that says so said that too.
+pub(super) fn insert_origin_row(
+    tx: &rusqlite::Transaction<'_>,
+    (stream_id, epoch, key_id): (&[u8; 16], u32, &[u8]),
+    made_by: &[u8],
+    named_by: &[u8],
+    known_from: u64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO stream_key_origins
+             (stream_id, epoch, key_id, made_by, named_by, known_from_seq)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET
+            known_from_seq = MIN(known_from_seq, excluded.known_from_seq)",
+        params![&stream_id[..], epoch, key_id, made_by, named_by, known_from],
     )?;
     Ok(())
 }

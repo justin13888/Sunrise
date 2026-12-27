@@ -6,8 +6,9 @@
 //! reaches any device in any order and any number of times, and R plants keys
 //! of its own choosing at epochs of its own choosing, says whatever it likes
 //! about who holds them and who holds the account's, and does so with devices
-//! that have heard of its revocation and with devices that have not. B may run
-//! `core-v0.2.0`.
+//! that have heard of its revocation and with devices that have not. Any device
+//! may publish its certificate again, which has whoever receives it pass on what
+//! keys it holds. B may run `core-v0.2.0`, which passes on R's keys as its own.
 //!
 //! # What is asserted of whom
 //!
@@ -17,13 +18,13 @@
 //! - **A device that has not heard of a revocation is not bounded by it.** Each
 //!   write is held to the revocations its writer knew.
 //! - **An older B** keeps the older rule, so its writes are held to this only
-//!   once a newer device has written above what it had. And R can push a device
-//!   that has not heard further ahead than an older B follows, or push an older
-//!   B by steps it does not tell the others of. Where that happened
-//!   ([`Run::is_b_apart`]) nothing is asserted of what B reads.
+//!   once a newer device has written above what it had. And it can end apart from
+//!   the others for good. Only where the run saw why ([`Run::is_b_apart`]) is
+//!   nothing asserted of what B reads.
 
 use super::unheard::holds;
 use super::*;
+use crate::engine::planted::{written_under, Author};
 use crate::WithdrawalOutcome;
 use proptest::prelude::*;
 use std::collections::BTreeMap;
@@ -50,6 +51,9 @@ enum Step {
     All { from: usize, to: usize },
     /// `who` writes a task.
     Write { who: usize },
+    /// `who` publishes its certificate again, as a rename does, and it reaches
+    /// `to`, which seals `who` what it may lack.
+    Publish { who: usize, to: usize },
     /// R plants a key with `to`.
     Plant {
         to: usize,
@@ -72,14 +76,16 @@ enum Step {
     },
 }
 
-/// Whom R says holds its key too. It delivers the key itself, so its own name
-/// is on it whatever it says.
+/// Whom R says holds its key too. It is known to hold the key itself, whatever
+/// it says.
 #[derive(Debug, Clone, Copy)]
 enum Names {
     Nobody,
-    /// Every device of the account but R.
+    /// Every device of the account, itself first: that says it made the key.
     TheOthers,
-    /// As many ids nobody has as an envelope may name, then the others.
+    /// The same, but it says that the founder made the key.
+    TheOthersByTheFounder,
+    /// As many ids nobody has as an envelope may name, then every device.
     AFlood,
 }
 
@@ -108,6 +114,7 @@ fn step() -> impl Strategy<Value = Step> {
     let names = prop_oneof![
         Just(Names::Nobody),
         Just(Names::TheOthers),
+        Just(Names::TheOthersByTheFounder),
         Just(Names::AFlood),
     ];
     prop_oneof![
@@ -115,6 +122,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(from, to, op)| Step::One { from, to, op }),
         2 => (device(), device()).prop_map(|(from, to)| Step::All { from, to }),
         2 => device().prop_map(|who| Step::Write { who }),
+        2 => (device(), device()).prop_map(|(who, to)| Step::Publish { who, to }),
         3 => (device(), any::<bool>(), at, any::<bool>(), names, any::<bool>())
             .prop_map(|(to, meta, at, ground, names, hidden)| {
                 Step::Plant { to, meta, at, ground, names, hidden }
@@ -176,7 +184,9 @@ impl Run {
                 );
             }
         }
-        if self.is_older(who) {
+        // A device that knows it is cut off itself may not mint, and stays on
+        // the vault-meta epoch the others share (`Engine::ensure_stream_epoch`).
+        if self.is_older(who) || self.knows_is_cut(who, who) {
             return;
         }
         let cut: Vec<usize> = [B, R, Q]
@@ -204,15 +214,30 @@ impl Run {
         }
     }
 
-    /// Whether an older B and the others are at epochs further apart than one
-    /// step: it refuses theirs, or they do not count its own.
+    /// Whether an older B and the others have parted for good, which takes one of
+    /// two things this run saw happen (ADR-0041 §Beside `core-v0.2.0`):
+    ///
+    /// - B refused a key of the account's for its epoch. On the vault-meta stream
+    ///   that closes every later key to it, of either Stream, because the
+    ///   envelopes that carry them are sealed under the one it refused.
+    /// - B writes under a key the others do not count or do not hold: R led it
+    ///   there by steps it did not tell them of.
     fn is_b_apart(&mut self) -> bool {
-        self.older_b
-            && STREAMS.into_iter().any(|stream| {
-                let own = writes_under(&mut self.n[B], stream).0;
-                let theirs = writes_under(&mut self.n[FOUNDER], stream);
-                own.abs_diff(theirs.0) > MAX_EPOCH_LEAP || !holds(&self.n[B], stream, &theirs)
-            })
+        if !self.older_b {
+            return false;
+        }
+        let refused = self.n[B].e.keychain.refused_keys();
+        if refused.iter().any(|id| !self.planted.contains(id)) {
+            return true;
+        }
+        STREAMS.into_iter().any(|stream| {
+            let own = writes_under(&mut self.n[B], stream);
+            let reach = {
+                let n = &mut self.n[FOUNDER];
+                n.db.with_tx(|tx| Keychain::reach_tx(tx, &stream)).unwrap()
+            };
+            own.0 > reach || !holds(&self.n[FOUNDER], stream, &own)
+        })
     }
 
     fn highest(&mut self, who: usize, stream: [u8; 16]) -> u32 {
@@ -298,9 +323,12 @@ impl Run {
         let mut held_by = match names {
             Names::AFlood => holders::made_up(64),
             Names::Nobody | Names::TheOthers => Vec::new(),
+            Names::TheOthersByTheFounder => vec![KeyHolder {
+                device_id: self.n[FOUNDER].id(),
+            }],
         };
         if !matches!(names, Names::Nobody) {
-            held_by.extend([FOUNDER, A, C, B, Q].iter().map(|&i| KeyHolder {
+            held_by.extend([R, FOUNDER, A, C, B, Q].iter().map(|&i| KeyHolder {
                 device_id: self.n[i].id(),
             }));
         }
@@ -350,8 +378,14 @@ impl Run {
                     let (to, from) = two(&mut self.n, *to, *from);
                     deliver(&from.e, &from.db, &to.e, &mut to.db, false);
                 }
-                Step::All { .. } => {}
                 Step::Write { who } => self.write(*who, honest.contains(who)),
+                Step::Publish { who, to } if who != to => {
+                    self.n[*who].publish_cert();
+                    let cert = last_meta_op(&self.n[*who]);
+                    let to = &mut self.n[*to];
+                    let _ = to.e.apply_remote_all(&mut to.db, &cert);
+                }
+                Step::All { .. } | Step::Publish { .. } => {}
                 Step::Plant {
                     to,
                     meta,
@@ -396,8 +430,205 @@ fn claim(
     let _ = to.e.apply_remote_all(&mut to.db, &env);
 }
 
+/// **Whoever can open an epoch can read the revocation it was minted for.** C
+/// writes to the vault-meta stream under a key only it and R have, and revokes
+/// Q. The others held the new epoch, not the revocation, and Q's certificate had
+/// one of them seal the epoch to Q.
+#[test]
+fn a_revocation_is_read_by_everybody_who_is_sent_its_epoch() -> Result<(), TestCaseError> {
+    check(&Case {
+        b_out: vec![Step::Plant {
+            to: C,
+            meta: true,
+            at: At::Above(1),
+            ground: false,
+            names: Names::TheOthers,
+            hidden: false,
+        }],
+        r_out: vec![Step::Publish {
+            who: Q,
+            to: FOUNDER,
+        }],
+        q_out: vec![Step::Write { who: C }],
+        ..Case::default()
+    })
+}
+
 fn steps() -> impl Strategy<Value = Vec<Step>> {
     proptest::collection::vec(step(), 0..16)
+}
+
+/// What happens between the revocations, the withdrawal and the end.
+#[derive(Debug, Default)]
+struct Case {
+    b_out: Vec<Step>,
+    r_out: Vec<Step>,
+    q_out: Vec<Step>,
+    b_back: Vec<Step>,
+    after: Vec<Step>,
+    older_b: bool,
+    q_first: bool,
+}
+
+fn check(case: &Case) -> Result<(), TestCaseError> {
+    begin_case();
+    let Case {
+        b_out,
+        r_out,
+        q_out,
+        b_back,
+        after,
+        older_b,
+        q_first,
+    } = case;
+    let mut run = Run {
+        n: account(6),
+        older_b: *older_b,
+        planted: BTreeSet::new(),
+        under: BTreeMap::new(),
+        aware: Vec::new(),
+        honest: Vec::new(),
+    };
+    let (b, r, q) = (run.n[B].id(), run.n[R].id(), run.n[Q].id());
+    run.n[B].is_older_build(*older_b);
+
+    run.n[A].revoke(b);
+    run.play(b_out, &STAYED);
+    let revoke = [(A, r), (C, q)];
+    let (first, second) = if *q_first { (1, 0) } else { (0, 1) };
+    run.n[revoke[first].0].revoke(revoke[first].1);
+    run.play(r_out, &STAYED);
+    run.n[revoke[second].0].revoke(revoke[second].1);
+    run.play(q_out, &STAYED);
+    run.assert_closed_to(B);
+    prop_assert_eq!(run.n[A].withdraw(b).outcome, WithdrawalOutcome::Reinstated);
+    run.play(b_back, &STAYED);
+    run.play(after, &MEMBERS);
+    settle_with(&mut run.n, false);
+    // ADR-0056 §4: an epoch a third device minted before it heard of the
+    // withdrawal reaches B when the withdrawal is repeated.
+    run.n[A].withdraw(b);
+    settle_with(&mut run.n, false);
+
+    for who in MEMBERS {
+        prop_assert!(CUT.iter().all(|&target| run.knows_is_cut(who, target)));
+    }
+    // Everybody writes at once, then once more in turn.
+    let before = MEMBERS.map(|who| unheard::minted(&run.n[who]));
+    for who in STAYED {
+        run.write(who, true);
+    }
+    settle_with(&mut run.n, false);
+    let apart = run.is_b_apart();
+    let members = if apart { &MEMBERS[..3] } else { &MEMBERS[..] };
+    run.write(B, !apart);
+    settle_with(&mut run.n, false);
+    let settled = MEMBERS.map(|who| unheard::minted(&run.n[who]));
+    for (before, settled) in before.iter().zip(&settled) {
+        prop_assert!(*settled <= before + 2, "one mint for each Stream at most");
+    }
+    // An older B that wrote to the vault-meta stream under R's key has a log
+    // the others cannot follow. The epoch it has just minted may then not be
+    // one they write under, and costs one more.
+    if apart {
+        run.write(FOUNDER, true);
+        settle_with(&mut run.n, false);
+    }
+    let settled = MEMBERS.map(|who| unheard::minted(&run.n[who]));
+    for &who in members {
+        run.write(who, true);
+        settle_with(&mut run.n, false);
+        for stream in STREAMS {
+            let live = writes_under(&mut run.n[who], stream);
+            for i in members {
+                prop_assert!(holds(&run.n[*i], stream, &live));
+            }
+            for i in CUT {
+                prop_assert!(!holds(&run.n[i], stream, &live));
+            }
+        }
+    }
+    let last = MEMBERS.map(|who| unheard::minted(&run.n[who]));
+    prop_assert_eq!(
+        &last[..members.len()],
+        &settled[..members.len()],
+        "the account still rotates"
+    );
+    for stream in STREAMS {
+        let live = writes_under(&mut run.n[FOUNDER], stream);
+        for &who in members {
+            prop_assert_eq!(&writes_under(&mut run.n[who], stream), &live);
+        }
+    }
+
+    check_what_is_read(&mut run, apart)
+}
+
+/// What each device reads at the end. `apart` says that B has lost touch.
+fn check_what_is_read(run: &mut Run, apart: bool) -> Result<(), TestCaseError> {
+    for target in CUT {
+        run.assert_closed_to(target);
+    }
+    // Whatever its writer knew, and whosever key it took.
+    for &(task, by) in &run.honest {
+        for who in STAYED {
+            prop_assert!(
+                run.is_older(by) || run.n[who].reads(task),
+                "device {who} lacks what {by} wrote"
+            );
+        }
+    }
+    if !apart {
+        for (task, _) in &run.honest {
+            prop_assert!(
+                !run.n[A].reads(*task) || run.n[B].reads(*task),
+                "B lacks a task A reads"
+            );
+        }
+        // Every key, but for R's own that only a cut-off device wrote under.
+        let Node { e, db } = &mut run.n[A];
+        let planted = &run.planted;
+        let keys = db
+            .with_tx(|tx| {
+                let mut keys = Vec::new();
+                for k in e.keychain.account_stream_keys_tx(tx).unwrap() {
+                    let at = [(k.epoch, k.key.clone())];
+                    if !planted.contains(&stream_key_id(&k.key))
+                        || !written_under(tx, &k.stream_id, &at, Author::NotCutOff)?.is_empty()
+                    {
+                        keys.push(k);
+                    }
+                }
+                Ok(keys)
+            })
+            .unwrap();
+        for k in keys {
+            let held = run.n[B].e.keychain.stream_keys_at(&k.stream_id, k.epoch);
+            prop_assert!(held.contains(&k.key), "B lacks a key A holds");
+        }
+    }
+    run.assert_holders_are_devices();
+    Ok(())
+}
+
+/// **A device taken back passes on no key its writer kept from another.** R
+/// planted keys with A, which wrote, and A's keys then reached B, which had not
+/// heard of everything A had. B sealed one of them to R.
+#[test]
+fn a_device_taken_back_keeps_a_members_key_from_whom_it_was_kept() -> Result<(), TestCaseError> {
+    let plant = |meta, at, hidden| Step::Plant {
+        to: A,
+        meta,
+        at,
+        ground: false,
+        names: Names::Nobody,
+        hidden,
+    };
+    check(&Case {
+        b_out: vec![plant(true, At::Live, false), plant(false, At::Zero, true)],
+        q_out: vec![Step::Write { who: A }],
+        ..Case::default()
+    })
 }
 
 proptest! {
@@ -429,107 +660,14 @@ proptest! {
         older_b in any::<bool>(),
         q_first in any::<bool>(),
     ) {
-        begin_case();
-        let mut run = Run {
-            n: account(6),
+        check(&Case {
+            b_out,
+            r_out,
+            q_out,
+            b_back,
+            after,
             older_b,
-            planted: BTreeSet::new(),
-            under: BTreeMap::new(),
-            aware: Vec::new(),
-            honest: Vec::new(),
-        };
-        let (b, r, q) = (run.n[B].id(), run.n[R].id(), run.n[Q].id());
-        run.n[B].is_older_build(older_b);
-
-        run.n[A].revoke(b);
-        run.play(&b_out, &STAYED);
-        let revoke = [(A, r), (C, q)];
-        let (first, second) = if q_first { (1, 0) } else { (0, 1) };
-        run.n[revoke[first].0].revoke(revoke[first].1);
-        run.play(&r_out, &STAYED);
-        run.n[revoke[second].0].revoke(revoke[second].1);
-        run.play(&q_out, &STAYED);
-        run.assert_closed_to(B);
-        prop_assert_eq!(run.n[A].withdraw(b).outcome, WithdrawalOutcome::Reinstated);
-        run.play(&b_back, &STAYED);
-        run.play(&after, &MEMBERS);
-        settle_with(&mut run.n, false);
-        // ADR-0056 §4: an epoch a third device minted before it heard of the
-        // withdrawal reaches B when the withdrawal is repeated.
-        run.n[A].withdraw(b);
-        settle_with(&mut run.n, false);
-
-        for who in MEMBERS {
-            prop_assert!(CUT.iter().all(|&target| run.knows_is_cut(who, target)));
-        }
-        // Everybody writes at once, then once more in turn.
-        let before = MEMBERS.map(|who| unheard::minted(&run.n[who]));
-        for who in STAYED {
-            run.write(who, true);
-        }
-        settle_with(&mut run.n, false);
-        let apart = run.is_b_apart();
-        let members = if apart { &MEMBERS[..3] } else { &MEMBERS[..] };
-        run.write(B, !apart);
-        settle_with(&mut run.n, false);
-        let settled = MEMBERS.map(|who| unheard::minted(&run.n[who]));
-        for (before, settled) in before.iter().zip(settled) {
-            prop_assert!(settled <= before + 2, "one mint for each Stream at most");
-        }
-        for &who in members {
-            run.write(who, true);
-            settle_with(&mut run.n, false);
-            for stream in STREAMS {
-                let live = writes_under(&mut run.n[who], stream);
-                for i in members {
-                    prop_assert!(holds(&run.n[*i], stream, &live));
-                }
-                for i in CUT {
-                    prop_assert!(!holds(&run.n[i], stream, &live));
-                }
-            }
-        }
-        let last = MEMBERS.map(|who| unheard::minted(&run.n[who]));
-        prop_assert_eq!(
-            &last[..members.len()],
-            &settled[..members.len()],
-            "the account still rotates"
-        );
-        for stream in STREAMS {
-            let live = writes_under(&mut run.n[FOUNDER], stream);
-            for &who in members {
-                prop_assert_eq!(&writes_under(&mut run.n[who], stream), &live);
-            }
-        }
-
-        for target in CUT {
-            run.assert_closed_to(target);
-        }
-        // Whatever its writer knew, and whosever key it took.
-        for &(task, by) in &run.honest {
-            for who in STAYED {
-                prop_assert!(
-                    run.is_older(by) || run.n[who].reads(task),
-                    "device {who} lacks what {by} wrote"
-                );
-            }
-        }
-        if !apart {
-            for (task, _) in &run.honest {
-                prop_assert!(
-                    !run.n[A].reads(*task) || run.n[B].reads(*task),
-                    "B lacks a task A reads"
-                );
-            }
-            let Node { e, db } = &mut run.n[A];
-            let keys = db
-                .with_tx(|tx| Ok(e.keychain.account_stream_keys_tx(tx).unwrap()))
-                .unwrap();
-            for k in keys {
-                let held = run.n[B].e.keychain.stream_keys_at(&k.stream_id, k.epoch);
-                prop_assert!(held.contains(&k.key));
-            }
-        }
-        run.assert_holders_are_devices();
+            q_first,
+        })?;
     }
 }

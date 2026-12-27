@@ -11,10 +11,13 @@ use zeroize::Zeroize;
 
 #[cfg(test)]
 use super::legacy::{legacy_derived_stream_key, LEGACY_EPOCH};
+use super::predicates::{
+    COUNTED_KEY, GRANTED, HELD_BY_A_CUT_OFF_DEVICE, KNOWN_ORIGIN, WRITABLE_KEY,
+};
 use super::rows::{insert_replaced_key, insert_stream_key_row};
 use super::{
-    keychain_row_error, to16, KeySource, Keychain, KeychainError, RotationSet, COUNTED_KEY,
-    GENESIS_EPOCH, MAX_EPOCH_LEAP, META_GENESIS_CONTEXT, WRITABLE_KEY,
+    keychain_row_error, to16, KeySource, Keychain, KeychainError, RotationSet, GENESIS_EPOCH,
+    MAX_EPOCH_LEAP, META_GENESIS_CONTEXT,
 };
 
 impl Keychain {
@@ -206,6 +209,10 @@ impl Keychain {
     /// know. A key only a cut-off device sent decides nothing here: it does
     /// not supersede an epoch and does not cost one.
     ///
+    /// While any device is cut off, one of the keys there must also be one whose
+    /// holders this device was told of (`KNOWN_ORIGIN`). `core-v0.2.0` passes
+    /// on what a cut-off device planted there as its own.
+    ///
     /// The bound is read here, at the moment of choosing, and not when the
     /// key arrived, so a revocation applied after the envelope still takes
     /// effect. It is `device_read_bounds`, the engine's per-replica ratchet,
@@ -228,12 +235,36 @@ impl Keychain {
         };
         #[cfg(test)]
         if self.is_older_build() {
-            let writable = Self::any_key_tx(tx, stream_id, epoch, WRITABLE_KEY)?;
+            let writable = super::older_build::WRITABLE;
+            let writable = Self::any_key_tx(tx, stream_id, epoch, writable)?;
             return Ok(writable.then_some(epoch));
         }
-        let held_by_a_cut_off_device = format!("{COUNTED_KEY} AND NOT ({WRITABLE_KEY})");
-        let held = Self::any_key_tx(tx, stream_id, epoch, &held_by_a_cut_off_device)?;
-        Ok((!held).then_some(epoch))
+        let ours = |filter| format!("{COUNTED_KEY} AND {filter}");
+        let held = Self::any_key_tx(tx, stream_id, epoch, &ours(HELD_BY_A_CUT_OFF_DEVICE))?;
+        let live = !held && Self::any_key_tx(tx, stream_id, epoch, &ours(WRITABLE_KEY))?;
+        Ok(live.then_some(epoch))
+    }
+
+    /// Whether this device could not write to `stream_id` without a mint, and
+    /// only because nobody has said who holds the key it was granted there.
+    ///
+    /// That is a device just paired. Whoever gave the grant holds the same keys
+    /// and passes them on where they are missing. If this one did, and minted
+    /// for it, each pairing would cost every Stream an epoch.
+    pub(crate) fn is_only_granted_tx(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        stream_id: &[u8; 16],
+    ) -> rusqlite::Result<bool> {
+        if self.current_epoch_tx(tx, stream_id)?.is_some() {
+            return Ok(false);
+        }
+        let Some(epoch) = self.counted_epoch_tx(tx, stream_id)? else {
+            return Ok(false);
+        };
+        let ours = |filter| format!("{COUNTED_KEY} AND {filter}");
+        let held = Self::any_key_tx(tx, stream_id, epoch, &ours(HELD_BY_A_CUT_OFF_DEVICE))?;
+        Ok(!held && Self::any_key_tx(tx, stream_id, epoch, &ours(GRANTED))?)
     }
 
     /// The highest epoch of `stream_id` that counts: where this device holds a
@@ -277,51 +308,51 @@ impl Keychain {
             self.max_epoch_tx(tx, stream_id)?;
             return Ok(None);
         };
-        let reached = Self::reached_epoch_tx(tx, stream_id, top)?;
-        if reached == top {
+        let reach = Self::reach_tx(tx, stream_id)?;
+        if top <= reach {
             return Ok(Some(top));
         }
-        highest(&format!("k.epoch <= {reached}"))
+        highest(&format!("k.epoch <= {reach}"))
     }
 
-    /// The highest epoch of `stream_id`, `top` at most, that steps of at most
-    /// [`MAX_EPOCH_LEAP`] lead to ([`Self::counted_epoch_tx`]).
-    pub(super) fn reached_epoch_tx(
+    /// The highest epoch of `stream_id` that steps of at most [`MAX_EPOCH_LEAP`]
+    /// lead to ([`Self::counted_epoch_tx`]). Any epoch named at or below it is
+    /// one they lead to as well.
+    ///
+    /// One query however many steps there are, since a cut-off device chooses how
+    /// many. A caller that asks about every epoch of a Stream asks this once.
+    pub(crate) fn reach_tx(
         tx: &rusqlite::Transaction<'_>,
         stream_id: &[u8; 16],
-        top: u32,
     ) -> rusqlite::Result<u32> {
         let given = format!(
             "SELECT MAX(k.epoch) FROM stream_keys k WHERE k.stream_id = ?
              AND {COUNTED_KEY} AND k.source != 'envelope'"
         );
-        let mut reached = Self::epoch_query(tx, &given, stream_id)?.unwrap_or(0);
-        while reached < top {
-            let up_to = top.min(reached.saturating_add(MAX_EPOCH_LEAP));
-            let next: Option<u32> = tx.query_row(
-                "SELECT MAX(e) FROM (
-                     SELECT MAX(epoch) AS e FROM stream_keys
-                      WHERE stream_id = ?1 AND epoch > ?2 AND epoch <= ?3
-                     UNION ALL
-                     SELECT MAX(epoch) FROM stream_key_holders
-                      WHERE stream_id = ?1 AND epoch > ?2 AND epoch <= ?3)",
-                params![&stream_id[..], reached, up_to],
-                |r| r.get(0),
-            )?;
-            match next {
-                Some(epoch) => reached = epoch,
-                None => break,
+        let mut reach = Self::epoch_query(tx, &given, stream_id)?.unwrap_or(0);
+        let mut stmt = tx.prepare(
+            "SELECT epoch FROM stream_keys WHERE stream_id = ?1 AND epoch > ?2
+             UNION
+             SELECT epoch FROM stream_key_holders WHERE stream_id = ?1 AND epoch > ?2
+             ORDER BY epoch",
+        )?;
+        let mut named = stmt.query(params![&stream_id[..], reach])?;
+        while let Some(row) = named.next()? {
+            match u32::try_from(row.get::<_, i64>(0)?) {
+                Ok(epoch) if epoch - reach <= MAX_EPOCH_LEAP => reach = epoch,
+                _ => break,
             }
         }
-        Ok(reached)
+        Ok(reach)
     }
 
     /// The vault-meta key an op of the engine's own is sealed under: a
-    /// `key_envelope`, a revocation, a certificate, a claim.
+    /// `key_envelope` of another Stream, a certificate, a withdrawal. A
+    /// revocation goes under the genesis (`Engine::revocation_key`).
     ///
     /// Such an op never mints. Several devices write one on applying the same
-    /// revocation, and the revocation itself has to reach the device it cuts
-    /// and every device that has not received the rotation. So where the live
+    /// revocation, and it has to reach every device that has not received the
+    /// rotation. So where the live
     /// epoch is one a cut-off device holds, this is that epoch, which the
     /// others hold too, and that device reads the op. What a person writes to
     /// the vault-meta stream goes through `Engine::ensure_stream_epoch` and
@@ -344,6 +375,15 @@ impl Keychain {
             None => self.max_epoch_tx(tx, stream_id)?,
             counted => counted,
         };
+        // One whose holders nobody named may be one no other member holds: it is
+        // passed over for the highest that is not. Failing that too, as on a
+        // device that has just paired, it is what there is.
+        let sql = format!(
+            "SELECT MAX(k.epoch) FROM stream_keys k WHERE k.stream_id = ?
+             AND {COUNTED_KEY} AND {KNOWN_ORIGIN} AND k.epoch <= {}",
+            epoch.unwrap_or(0)
+        );
+        let epoch = Self::epoch_query(tx, &sql, stream_id)?.or(epoch);
         epoch.map_or(Ok(None), |epoch| self.key_at_tx(tx, stream_id, epoch))
     }
 
@@ -382,44 +422,7 @@ impl Keychain {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_older_build(&self) -> bool {
-        self.older_build.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// Whether `core-v0.2.0` would refuse an envelope for `epoch`, as too far
-    /// above the highest it holds.
-    #[cfg(test)]
-    pub(crate) fn refuses_leap(
-        &self,
-        tx: &rusqlite::Transaction<'_>,
-        stream_id: &[u8; 16],
-        epoch: u32,
-    ) -> rusqlite::Result<bool> {
-        let highest = self.max_epoch_tx(tx, stream_id)?.unwrap_or(0);
-        Ok(self.is_older_build() && epoch > highest.saturating_add(MAX_EPOCH_LEAP))
-    }
-
-    /// The live epoch as `core-v0.2.0` chooses it: the highest held, and on the
-    /// vault-meta stream the highest writable one where there is one.
-    #[cfg(test)]
-    fn older_live_epoch_tx(
-        &self,
-        tx: &rusqlite::Transaction<'_>,
-        stream_id: &[u8; 16],
-    ) -> rusqlite::Result<Option<u32>> {
-        if *stream_id == crate::engine::META_STREAM {
-            let sql = format!(
-                "SELECT MAX(k.epoch) FROM stream_keys k WHERE k.stream_id = ? AND {WRITABLE_KEY}"
-            );
-            if let Some(found) = Self::epoch_query(tx, &sql, stream_id)? {
-                return Ok(Some(found));
-            }
-        }
-        self.max_epoch_tx(tx, stream_id)
-    }
-
-    fn epoch_query(
+    pub(super) fn epoch_query(
         tx: &rusqlite::Transaction<'_>,
         sql: &str,
         stream_id: &[u8; 16],
@@ -481,7 +484,7 @@ impl Keychain {
         stream_id: &[u8; 16],
         epoch: u32,
     ) -> rusqlite::Result<Option<(u32, StreamKey)>> {
-        let Some(wrapped) = Self::preferred_wrap_tx(tx, stream_id, epoch)? else {
+        let Some(wrapped) = self.preferred_wrap_tx(tx, stream_id, epoch)? else {
             return Ok(None);
         };
         // An unopenable *live* key is an error, not an absence.

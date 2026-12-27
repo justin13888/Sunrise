@@ -36,6 +36,9 @@ pub(super) enum EnvelopeRecipients {
     DevicesOnly,
     /// The identity in force on this keychain, and no device.
     IdentityOnly,
+    /// The identity, and each current device that none believed here says was
+    /// sent the key ([`Keychain::was_sent_tx`]).
+    Lacking,
 }
 
 /// The `(stream_id, epoch)` pairs a backfill minted.
@@ -304,6 +307,25 @@ impl Engine {
         }
     }
 
+    /// The vault-meta `(epoch, key)` a revocation is sealed under, and a claim
+    /// that a device's reads are bounded: the genesis, which the envelopes of
+    /// the vault-meta epoch it causes travel under too.
+    ///
+    /// Whoever can open that epoch must be able to read why it was minted. A
+    /// device that cannot goes on trusting the revoked device, and one more
+    /// certificate from it has the epoch sealed to it. The live key need not be
+    /// one the others hold: a cut-off device may have planted it here alone.
+    pub(super) fn revocation_key(
+        &self,
+        tx: &Transaction<'_>,
+        now_ms: u64,
+    ) -> rusqlite::Result<(u32, StreamKey)> {
+        let genesis = self.keychain.meta_genesis_tx(tx)?;
+        #[cfg(test)]
+        let genesis = genesis.filter(|_| !self.keychain.is_older_build());
+        genesis.map_or_else(|| self.control_key(tx, now_ms), Ok)
+    }
+
     /// Emit one `key_envelope` op per recipient for `(stream_id, epoch)`.
     ///
     /// Recipients are every **unrevoked** device other than this one — which
@@ -393,85 +415,17 @@ impl Engine {
         } else {
             None
         };
+        #[cfg(test)]
+        let genesis = genesis.filter(|_| !self.keychain.is_older_build());
         let seal_under = genesis.as_ref().or(seal_under);
-        let head = self.current_identity(tx)?;
         let mut recipients: Vec<(Recipient, [u8; 32])> = Vec::new();
         if to != EnvelopeRecipients::IdentityOnly {
-            let mut stmt = tx.prepare(
-                // The anti-join against `device_read_bounds` is the read half
-                // of revocation. A device the bound names gets no envelope for
-                // any epoch minted afterwards, and since `ID_D_priv` stopped
-                // travelling in a `PairingPayload` there is no second copy for
-                // it to open instead.
-                //
-                // The presence of the row is the whole test -- there is no
-                // `cut_ms` comparison, and [`Self::is_revoked`] explains at
-                // length why a correct one is indistinguishable from this and
-                // an incorrect one silently collapses to a wall clock after a
-                // restart.
-                //
-                // This is also what the revoking transaction relies on for the
-                // device it is revoking: `revoke_device` applies the op --
-                // which folds the register and takes the bound -- before it
-                // mints anything, so by the time any seal in that transaction
-                // reaches this query the row is already here.
-                //
-                // What no test here closes: the bound is per-replica, so a
-                // device that has not yet applied the `device_revoke` op has no
-                // row to read and will seal this epoch to the revoked device.
-                // Revocation propagates like every other op.
-                //
-                // The `identity_id` clause is the other half, and it does what
-                // the anti-join structurally cannot. A revoked device that
-                // mints a fresh id has no revocation row to be excluded by, so
-                // the anti-join lets the new name through forever. What it does
-                // not have is a cert under the identity *in force*: the
-                // rotation that accompanies the revocation moves the head, and
-                // the revoked device cannot follow, because the successor's
-                // `ID_S_priv` travelled as HPKE shares sealed to the surviving
-                // devices' `D_D_pub` and it is not one of them.
-                //
-                // This clause bounds every *subsequent* epoch, which is the
-                // failure ADR-0032's alternative 3 could not close: a one-shot
-                // check at admission time leaves the device on the recipient
-                // list for everything minted afterwards.
-                //
-                // The anti-join is against `device_read_bounds` and **not**
-                // against the register. Since ADR-0041 the register is derived
-                // and can take a row back out — a revocation stops being
-                // believed when the ledger shows its author was revoked first
-                // — and a recipient gate that a later op can release is not a
-                // gate. `device_read_bounds` keeps every row for an id with a
-                // cert here (`migrations/0028_device_read_bounds.sql`; #315
-                // releases only certless ids), so a device this replica once
-                // excluded stays excluded from every epoch it mints
-                // afterwards, whatever the device list says about it.
-                "SELECT d.device_id, d.d_d_pub FROM devices d
-                 WHERE d.d_d_pub IS NOT NULL
-                   AND d.identity_id = ?1
-                   AND NOT EXISTS (
-                       SELECT 1 FROM device_read_bounds b
-                       WHERE b.device_id = d.device_id
-                   )",
-            )?;
-            let rows = stmt
-                .query_map(params![&head.identity_id[..]], |r| {
-                    Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for (id, pubkey) in rows {
-                let Some(id) = to16(&id) else {
-                    continue;
-                };
-                if id == self.keychain.device_id() {
-                    continue;
+            for (id, public) in self.members(tx)? {
+                if to != EnvelopeRecipients::Lacking
+                    || !Keychain::was_sent_tx(tx, stream_id, epoch, key_id, &id)?
+                {
+                    recipients.push((Recipient::Device(id), public));
                 }
-                if pubkey.len() != 32 {
-                    continue;
-                }
-                let mut pk = [0u8; 32];
-                pk.copy_from_slice(&pubkey);
-                recipients.push((Recipient::Device(id), pk));
             }
         }
         if to != EnvelopeRecipients::DevicesOnly {
@@ -516,6 +470,10 @@ impl Engine {
             let mut held_by = sealed_to.clone();
             held_by.retain(|h| recipient != Recipient::Device(h.device_id));
             held_by.truncate(MAX_KEY_HOLDERS);
+            #[cfg(test)]
+            if self.keychain.is_older_build() {
+                held_by.clear();
+            }
             let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
                 stream_id: *stream_id,
                 epoch,
@@ -532,6 +490,83 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// The devices an epoch is sealed to, with their public keys: this one
+    /// aside, every one certified by the identity in force that this replica has
+    /// not read-bounded.
+    pub(super) fn members(
+        &self,
+        tx: &Transaction<'_>,
+    ) -> rusqlite::Result<Vec<([u8; 16], [u8; 32])>> {
+        let head = self.current_identity(tx)?;
+        let mut stmt = tx.prepare(
+            // The anti-join against `device_read_bounds` is the read half
+            // of revocation. A device the bound names gets no envelope for
+            // any epoch minted afterwards, and since `ID_D_priv` stopped
+            // travelling in a `PairingPayload` there is no second copy for
+            // it to open instead.
+            //
+            // The presence of the row is the whole test -- there is no
+            // `cut_ms` comparison, and [`Self::is_revoked`] explains at
+            // length why a correct one is indistinguishable from this and
+            // an incorrect one silently collapses to a wall clock after a
+            // restart.
+            //
+            // This is also what the revoking transaction relies on for the
+            // device it is revoking: `revoke_device` applies the op --
+            // which folds the register and takes the bound -- before it
+            // mints anything, so by the time any seal in that transaction
+            // reaches this query the row is already here.
+            //
+            // What no test here closes: the bound is per-replica, so a
+            // device that has not yet applied the `device_revoke` op has no
+            // row to read and will seal this epoch to the revoked device.
+            // Revocation propagates like every other op.
+            //
+            // The `identity_id` clause is the other half, and it does what
+            // the anti-join structurally cannot. A revoked device that
+            // mints a fresh id has no revocation row to be excluded by, so
+            // the anti-join lets the new name through forever. What it does
+            // not have is a cert under the identity *in force*: the
+            // rotation that accompanies the revocation moves the head, and
+            // the revoked device cannot follow, because the successor's
+            // `ID_S_priv` travelled as HPKE shares sealed to the surviving
+            // devices' `D_D_pub` and it is not one of them.
+            //
+            // This clause bounds every *subsequent* epoch, which is the
+            // failure ADR-0032's alternative 3 could not close: a one-shot
+            // check at admission time leaves the device on the recipient
+            // list for everything minted afterwards.
+            //
+            // The anti-join is against `device_read_bounds` and **not**
+            // against the register. Since ADR-0041 the register is derived
+            // and can take a row back out — a revocation stops being
+            // believed when the ledger shows its author was revoked first
+            // — and a recipient gate that a later op can release is not a
+            // gate. `device_read_bounds` keeps every row for an id with a
+            // cert here (`migrations/0028_device_read_bounds.sql`; #315
+            // releases only certless ids), so a device this replica once
+            // excluded stays excluded from every epoch it mints
+            // afterwards, whatever the device list says about it.
+            "SELECT d.device_id, d.d_d_pub FROM devices d
+             WHERE d.d_d_pub IS NOT NULL
+               AND d.identity_id = ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM device_read_bounds b
+                   WHERE b.device_id = d.device_id
+               )",
+        )?;
+        let rows = stmt
+            .query_map(params![&head.identity_id[..]], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, public)| Some((to16(&id)?, public.try_into().ok()?)))
+            .filter(|(id, _)| *id != self.keychain.device_id())
+            .collect())
     }
 
     /// Emit the `key_envelope` ops that give `device_id` the keys this device
@@ -655,8 +690,14 @@ impl Engine {
         if member.as_deref().and_then(to16) != Some(head.identity_id) {
             return Ok(0);
         }
+        #[cfg(test)]
+        if self.keychain.is_older_build() {
+            return self.backfill_as_core_v0_2_0(tx, device_id, device_pub, now_ms);
+        }
         let genesis = self.keychain.meta_genesis_tx(tx)?;
         let (keys, minted) = self.keys_to_pass_on(tx, now_ms)?;
+        // Read once: nothing below mints, and it walks the vault-meta epochs.
+        let mut control = None;
         let mut sent = 0;
         for KeyToSend {
             stream_id,
@@ -674,6 +715,13 @@ impl Engine {
                 continue;
             }
             let seal_under = genesis.as_ref().filter(|_| stream_id == META_STREAM);
+            let seal_under = match seal_under {
+                Some(genesis) => genesis,
+                None => match &mut control {
+                    Some(read) => read,
+                    unread => unread.insert(self.control_key(tx, now_ms)?),
+                },
+            };
             let Ok(hpke_ciphertext) = self.keychain.seal_key_envelope(
                 device_pub,
                 &stream_id,
@@ -694,7 +742,7 @@ impl Engine {
                 hpke_ciphertext,
                 held_by,
             });
-            self.emit_control_op(tx, &inner, now_ms, seal_under)?;
+            self.emit_control_op(tx, &inner, now_ms, Some(seal_under))?;
             let me = self.keychain.device_id();
             self.keychain
                 .record_key_recipient(tx, &stream_id, epoch, key_id, device_id, &me)?;
@@ -719,6 +767,11 @@ impl Engine {
     ///   epoch. An op that arrives here after the backfill is not covered; the
     ///   next backfill, or the withdrawal repeated, is.
     ///
+    /// A Stream it knows only from the grant it was paired with
+    /// ([`Keychain::is_only_granted_tx`]) is left to whoever gave it, unless this
+    /// device wrote there itself. On the vault-meta stream that is its
+    /// certificate, which the other one has ([`Self::share_what_a_newcomer_wrote_under`]).
+    ///
     /// Several devices can apply one certificate and mint here at once. Each
     /// mints what its next write to the Stream would, and a mint starts no
     /// backfill, so there is no second round.
@@ -731,9 +784,21 @@ impl Engine {
         if self.is_revoked(tx, &self.keychain.device_id())? {
             return Ok((self.keychain.keys_to_pass_on_tx(tx)?.send, Minted::new()));
         }
-        let mut minted = self.mint_missing_epochs(tx, now_ms)?;
+        let mut granted = BTreeSet::new();
+        for stream_id in Self::streams_with_keys(tx)? {
+            if self.keychain.is_only_granted_tx(tx, &stream_id)?
+                && (stream_id == META_STREAM || !self.wrote_to(tx, &stream_id)?)
+            {
+                granted.insert(stream_id);
+            }
+        }
+        let mut minted = self.mint_missing_epochs(tx, &granted, now_ms)?;
         let mut written = Vec::new();
-        for (stream_id, keys) in self.keychain.keys_to_pass_on_tx(tx)?.held_back {
+        let held_back = self.keychain.keys_to_pass_on_tx(tx)?.held_back;
+        for (stream_id, keys) in held_back {
+            if granted.contains(&stream_id) {
+                continue;
+            }
             let used = written_under(tx, &stream_id, &keys, Author::NotCutOff)?;
             let Some(top) = used.iter().map(|(epoch, _)| *epoch).max() else {
                 continue;
@@ -748,21 +813,46 @@ impl Engine {
             }));
         }
         let mut send = self.keychain.keys_to_pass_on_tx(tx)?.send;
+        send.retain(|key| !granted.contains(&key.stream_id));
         written.retain(|key| !send.contains(key));
         send.append(&mut written);
         send.sort_by_key(|k| (k.stream_id, k.epoch));
         Ok((send, minted))
     }
 
-    /// Mint an epoch for each Stream held here that has none this device could
-    /// write under, as its next write there would. Returns the
-    /// `(stream_id, epoch)` pairs it minted.
+    /// Whether this device ever wrote to `stream_id`.
+    fn wrote_to(&self, tx: &Transaction<'_>, stream_id: &[u8; 16]) -> rusqlite::Result<bool> {
+        tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM ops WHERE stream_id = ? AND device_id = ?)",
+            params![&stream_id[..], &self.keychain.device_id()[..]],
+            |r| r.get(0),
+        )
+    }
+
+    /// The Streams this device holds any key of.
+    fn streams_with_keys(tx: &Transaction<'_>) -> rusqlite::Result<Vec<[u8; 16]>> {
+        let mut streams: Vec<[u8; 16]> = Keychain::held_epochs_tx(tx)?
+            .into_iter()
+            .map(|(stream_id, _)| stream_id)
+            .collect();
+        streams.dedup();
+        Ok(streams)
+    }
+
+    /// Mint an epoch for each Stream held here, but for those in `leave`, that
+    /// has none this device could write under, as its next write there would.
+    /// Returns the `(stream_id, epoch)` pairs it minted.
     ///
     /// A Stream whose live key is damaged gets none: a mint would be an
     /// unannounced rotation ([`Keychain::current_stream_key_tx`]). Nor does any
     /// where the vault-meta key its envelopes would be sealed under is the
     /// damaged one.
-    fn mint_missing_epochs(&self, tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Result<Minted> {
+    fn mint_missing_epochs(
+        &self,
+        tx: &Transaction<'_>,
+        leave: &BTreeSet<[u8; 16]>,
+        now_ms: u64,
+    ) -> rusqlite::Result<Minted> {
         let intact = |found: rusqlite::Result<bool>| match found {
             Err(e) if is_damaged_row(&e) => Ok(None),
             found => found.map(Some),
@@ -771,12 +861,10 @@ impl Engine {
         if intact(self.keychain.control_key_tx(tx).map(|k| k.is_some()))?.is_none() {
             return Ok(minted);
         }
-        let mut streams: Vec<[u8; 16]> = Keychain::held_epochs_tx(tx)?
-            .into_iter()
-            .map(|(stream_id, _)| stream_id)
-            .collect();
-        streams.dedup();
-        for stream_id in streams {
+        for stream_id in Self::streams_with_keys(tx)? {
+            if leave.contains(&stream_id) {
+                continue;
+            }
             let live = self.keychain.current_stream_key_tx(tx, &stream_id);
             if intact(live.map(|k| k.is_some()))? == Some(false) {
                 let (epoch, _) = self.ensure_stream_epoch(tx, &stream_id, now_ms)?;
@@ -804,7 +892,7 @@ impl Engine {
     ) -> Result<PairingStreamKeys, sunrise_storage::DbError> {
         let now_ms = self.clock.now_ms();
         db.with_tx(|tx| {
-            self.mint_missing_epochs(tx, now_ms)?;
+            self.mint_missing_epochs(tx, &BTreeSet::new(), now_ms)?;
             self.keychain.pairing_stream_keys_tx(tx)
         })
     }
@@ -1101,9 +1189,9 @@ pub(super) fn ops_run_end(
 ///
 /// A local emit that fails never reaches this. Three statements before it can
 /// fail — the seal at
-/// `crates/sunrise-core/src/engine/oplog.rs:128#ops_insert_at`, the
+/// `crates/sunrise-core/src/engine/oplog.rs:131#ops_insert_at`, the
 /// `OpLog::insert` error arm at
-/// `crates/sunrise-core/src/engine/oplog.rs:129#ops_insert_at`, and the
+/// `crates/sunrise-core/src/engine/oplog.rs:132#ops_insert_at`, and the
 /// `Outbox::enqueue` at
 /// `crates/sunrise-core/src/engine/oplog.rs:152#ops_insert_at` — and
 /// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:813#a_failed_local_emit_leaves_the_cursor_where_it_was`
@@ -1212,9 +1300,9 @@ pub(super) fn ops_run_end(
 /// asks for it there —
 /// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor` is where the
 /// start is computed;
-/// `crates/sunrise-core/src/engine/oplog.rs:984#ops_run_end` is parameterised
+/// `crates/sunrise-core/src/engine/oplog.rs:1072#ops_run_end` is parameterised
 /// on `start` at
-/// `crates/sunrise-core/src/engine/oplog.rs:988#ops_run_end` and hard-codes
+/// `crates/sunrise-core/src/engine/oplog.rs:1076#ops_run_end` and hard-codes
 /// nothing. So an op delivered with a gap below it is in the log and outside
 /// the prefix: with the log holding `{2}` the `ELSE ?3 - 1` arm writes 0, and with
 /// it holding `{1, 3}` the run ends at 1. Refused or applied makes no

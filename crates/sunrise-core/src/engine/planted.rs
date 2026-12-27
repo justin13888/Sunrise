@@ -1,19 +1,22 @@
 //! What this account wrote under a planted key (ADR-0041 §Decision 4).
 //!
-//! A key only a cut-off device sent is *planted*: read with and never written
-//! under. A device that has not heard of the revocation does write under it, and
-//! no other member need hold it. What was written then would stay closed to them,
-//! and on the vault-meta stream that can be a revocation. So once a device
-//! learns that a key it wrote under was planted, it seals the key to every
-//! member, after an epoch above it that keeps any of them from writing under it.
+//! A cut-off device chooses the keys it sends, and whom it sends them to. A
+//! device that has not heard of the revocation writes under one like any other,
+//! and no other member need hold it. What was written then would stay closed to
+//! them, and on the vault-meta stream that can be a certificate. So once a device
+//! hears, it seals each key it wrote under that the cut-off device had a hand in
+//! to the members nobody else is known to have sent it to, after an epoch above
+//! it that keeps any of them from writing under it.
 
 use std::collections::BTreeSet;
 
 use rusqlite::{params, Transaction};
-use sunrise_crypto::{decode_envelope, open_envelope_unverified, StreamKey};
+use sunrise_crypto::{decode_envelope, open_envelope_unverified, stream_key_id, StreamKey};
 
+use super::oplog::EnvelopeRecipients;
 use super::revocation::read_bounds_for_pairing;
 use super::{Engine, META_STREAM};
+use crate::keychain::{Keychain, KeysByStream};
 
 impl Engine {
     /// The devices whose reads this replica bounds: read before an op is
@@ -30,10 +33,16 @@ impl Engine {
         read_bounds_for_pairing(tx)
     }
 
-    /// Seal to every member each key this device wrote under that a device sent
-    /// it which was not in `bounded` and is bounded now, and each vault-meta one
-    /// anybody did. Each Stream that has such a key gets an epoch above first,
+    /// Seal each key this device wrote under that a device not in `bounded` and
+    /// bounded now has touched ([`Keychain::touched_by_tx`]), and each such
+    /// vault-meta one anybody wrote under, to the members no device believed here
+    /// says have it. Each Stream that has such a key gets an epoch above first,
     /// unless it has one.
+    ///
+    /// Whether the key counts as the account's by now does not matter. One
+    /// certificate published again has a device that has not heard pass a planted
+    /// key on, and its word then counts (issue #1558). A key a member made is one
+    /// it sealed to everybody it meant to, so it goes to nobody.
     ///
     /// Run once for each device that is cut off, by whoever wrote under its keys,
     /// so it costs a Stream at most one epoch for each of the two.
@@ -45,7 +54,39 @@ impl Engine {
         bounded: &BTreeSet<[u8; 16]>,
         now_ms: u64,
     ) {
-        if let Err(e) = self.try_share_what_was_written_under(tx, bounded, now_ms) {
+        let shared = read_bounds_for_pairing(tx).and_then(|mut cut| {
+            // Its own cut says nothing of any key.
+            let me = self.keychain.device_id();
+            cut.retain(|device| !bounded.contains(device) && *device != me);
+            let touched = self.touched_by(tx, &cut, true)?;
+            self.share_what_members_lack(tx, touched, Author::Anybody, now_ms)
+        });
+        Self::log_a_failed_share(shared);
+    }
+
+    /// [`Self::share_what_was_written_under`] for every device cut off here,
+    /// where this device has just applied a certificate.
+    ///
+    /// A device paired by one that had not heard writes its certificate under
+    /// what the grant carried, which may be planted. The certificate can reach
+    /// this device after the revocation did, and the others take nothing its
+    /// author sends until they can open it, the key included. Somebody who can
+    /// has to pass that key on.
+    ///
+    /// Only an op of a device that is not cut off counts, so that one that is
+    /// cannot have an epoch minted. It costs none where every member has the key.
+    /// The new device itself leaves this to whoever gave it the grant.
+    pub(super) fn share_what_a_newcomer_wrote_under(&self, tx: &Transaction<'_>, now_ms: u64) {
+        let shared = read_bounds_for_pairing(tx).and_then(|cut| {
+            let mut touched = self.touched_by(tx, &cut, false)?;
+            touched.retain(|stream, _| *stream == META_STREAM);
+            self.share_what_members_lack(tx, touched, Author::NotCutOff, now_ms)
+        });
+        Self::log_a_failed_share(shared);
+    }
+
+    fn log_a_failed_share(shared: rusqlite::Result<()>) {
+        if let Err(e) = shared {
             tracing::warn!(
                 ev = "core.key.planted_share_failed",
                 cause = %e,
@@ -55,41 +96,68 @@ impl Engine {
         }
     }
 
-    fn try_share_what_was_written_under(
+    /// [`Keychain::touched_by_tx`], and nothing where this device shares nothing.
+    fn touched_by(
         &self,
         tx: &Transaction<'_>,
-        bounded: &BTreeSet<[u8; 16]>,
-        now_ms: u64,
-    ) -> rusqlite::Result<()> {
+        cut: &BTreeSet<[u8; 16]>,
+        granted: bool,
+    ) -> rusqlite::Result<KeysByStream> {
         #[cfg(test)]
         if self.keychain.is_older_build() {
-            return Ok(());
+            return Ok(KeysByStream::new());
         }
-        let mut cut = read_bounds_for_pairing(tx)?;
-        cut.retain(|device| !bounded.contains(device));
-        let me = self.keychain.device_id();
         // A revoked device holds no pen ([`Self::rotate_stream_key`]).
-        if cut.is_empty() || self.is_revoked(tx, &me)? {
+        if cut.is_empty() || self.is_revoked(tx, &self.keychain.device_id())? {
+            return Ok(KeysByStream::new());
+        }
+        self.keychain.touched_by_tx(tx, cut, granted)
+    }
+
+    /// Seal each of `touched` that was written under to the members that lack it,
+    /// `on_meta` saying whose ops count on the vault-meta stream.
+    fn share_what_members_lack(
+        &self,
+        tx: &Transaction<'_>,
+        touched: KeysByStream,
+        on_meta: Author,
+        now_ms: u64,
+    ) -> rusqlite::Result<()> {
+        if touched.is_empty() {
             return Ok(());
         }
-        for (stream_id, keys) in self.keychain.planted_by_tx(tx, &cut)? {
-            // On the vault-meta stream an op of anybody's counts. The cut-off
+        let members = self.members(tx)?;
+        for (stream_id, keys) in touched {
+            let mut lacked = Vec::new();
+            for (epoch, key) in keys {
+                let key_id = stream_key_id(&key);
+                let mut lacks = false;
+                for (id, _) in &members {
+                    lacks = lacks || !Keychain::was_sent_tx(tx, &stream_id, epoch, key_id, id)?;
+                }
+                if lacks {
+                    lacked.push((epoch, key));
+                }
+            }
+            // On the vault-meta stream an op of others counts too. The cut-off
             // device may have sent this one further keys under that one, and an
             // epoch this device minted above those counts for the others only
             // once they can read of the steps between.
             let by = if stream_id == META_STREAM {
-                Author::Anybody
+                on_meta
             } else {
-                Author::Device(me)
+                Author::Device(self.keychain.device_id())
             };
-            let used = written_under(tx, &stream_id, &keys, by)?;
+            let used = written_under(tx, &stream_id, &lacked, by)?;
             let Some(top) = used.iter().map(|(epoch, _)| *epoch).max() else {
                 continue;
             };
             self.mint_above(tx, &stream_id, top, now_ms)?;
+            let seal_under = self.control_key(tx, now_ms)?;
             for (epoch, key) in &used {
-                let seal_under = self.control_key(tx, now_ms)?;
-                self.emit_key_envelopes(tx, &stream_id, *epoch, key, now_ms, Some(&seal_under))?;
+                let (seal_under, to) = (Some(&seal_under), EnvelopeRecipients::Lacking);
+                self.emit_key_envelopes_to(tx, &stream_id, *epoch, key, now_ms, seal_under, to)?;
+                self.reseal_shares(tx, &stream_id, *epoch, key, now_ms, seal_under)?;
             }
         }
         Ok(())

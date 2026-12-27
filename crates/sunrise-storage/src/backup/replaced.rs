@@ -146,6 +146,10 @@ pub struct ReplacedKey {
     pub created_at_ms: i64,
     /// Every device said to hold it, with the device that said so.
     pub holders: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Who made it, who said so, and the `seq` from which that device's word on
+    /// its holders is complete, as `stream_key_origins` has them. None in an
+    /// older file.
+    pub origins: Vec<(Vec<u8>, Vec<u8>, u64)>,
 }
 
 /// A replaced vault file, read-only.
@@ -329,6 +333,14 @@ impl ReplacedVault {
         } else {
             None
         };
+        let mut origins_of = if self.has_table("stream_key_origins")? {
+            Some(self.conn.prepare(
+                "SELECT made_by, named_by, known_from_seq FROM stream_key_origins
+                 WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3",
+            )?)
+        } else {
+            None
+        };
         let mut stmt = self.conn.prepare(
             "SELECT stream_id, epoch, key_id, wrapped, source, created_at_ms
              FROM stream_keys ORDER BY rowid",
@@ -350,6 +362,14 @@ impl ReplacedVault {
                     .collect::<rusqlite::Result<_>>()?,
                 None => Vec::new(),
             };
+            let origins = match &mut origins_of {
+                Some(stmt) => stmt
+                    .query_map(rusqlite::params![&stream_id[..], epoch, key_id], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?,
+                None => Vec::new(),
+            };
             each(ReplacedKey {
                 stream_id,
                 epoch,
@@ -358,6 +378,7 @@ impl ReplacedVault {
                 source: row.get(4)?,
                 created_at_ms: row.get(5)?,
                 holders,
+                origins,
             });
         }
         Ok(())

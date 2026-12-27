@@ -246,6 +246,7 @@ fn age(path: &std::path::Path) {
     db.conn()
         .execute_batch(
             "DROP TABLE stream_key_holders;
+             DROP TABLE stream_key_origins;
              DROP TABLE search_terms;
              DROP TABLE pin_repairs;
              DELETE FROM schema_history WHERE storage_v >= 63;

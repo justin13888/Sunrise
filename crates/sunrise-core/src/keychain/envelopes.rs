@@ -10,7 +10,8 @@ use sunrise_crypto::{
     key_envelope_info, verify_envelope, AeadAlgId, ChainLinks, OpEnvelopeError, StreamKey,
 };
 
-use super::{EnvelopeRecipient, Keychain, KeychainError, RngAdapter, COUNTED_KEY, WRITABLE_KEY};
+use super::predicates::{COUNTED_KEY, WRITABLE_KEY};
+use super::{EnvelopeRecipient, Keychain, KeychainError, RngAdapter};
 use crate::bytes::to16;
 
 impl Keychain {

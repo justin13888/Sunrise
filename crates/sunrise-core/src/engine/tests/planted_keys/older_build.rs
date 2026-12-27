@@ -77,6 +77,10 @@ fn write_in_both(n: &mut [Node], planted: &Planted) -> Written {
                 let source = KeySource::Envelope { sender: r };
                 e.keychain
                     .absorb_stream_key(tx, stream, *epoch, key, source, rng, T0)?;
+                // A modified client says that it can be relied on.
+                let (id, own) = (stream_key_id(key), [KeyHolder { device_id: r }]);
+                e.keychain
+                    .record_key_holders(tx, stream, *epoch, id, &own, &r)?;
             }
             e.emit_control_op(tx, &op, T0, None)
         })

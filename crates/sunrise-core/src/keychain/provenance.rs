@@ -20,15 +20,23 @@
 //! * **With its holders.** A `key_envelope` names the devices known to hold
 //!   the key ([`Keychain::key_holders_tx`]). That covers what the first cannot:
 //!   a sender that has not heard of the revocation.
+//!
+//! A sender may itself not know who holds a key: `core-v0.2.0` names nobody. So
+//! an envelope also says who made the key, where its sender had that from whoever
+//! did, and a key of which nobody says so is not written under while any device
+//! is cut off ([`Keychain::record_envelope`], `KNOWN_ORIGIN`).
 
 use rusqlite::{params, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_crypto::{stream_key_id, unwrap_stream_key, StreamKey, STREAM_KEY_ID_LEN};
 
-use super::rows::insert_holder_row;
-use super::{Keychain, BELIEVED, COUNTED_KEY, GENESIS_EPOCH, WRITABLE_KEY};
-use crate::bytes::{hex_short, to16};
-use crate::control_op::KeyHolder;
+use super::predicates::{
+    ACCOUNTED_FOR, BELIEVED, COUNTED_KEY, GRANTED, KNOWN_ORIGIN, MADE_BY_A_MEMBER, WRITABLE_KEY,
+};
+use super::rows::{insert_holder_row, insert_origin_row};
+use super::{Keychain, GENESIS_EPOCH};
+use crate::bytes::{hex_bytes, hex_short, to16};
+use crate::control_op::{KeyEnvelopePayload, KeyHolder, Recipient};
 use crate::engine::META_STREAM;
 
 /// The most holders one `key_envelope` names, and the most a recipient records
@@ -85,6 +93,9 @@ impl Keychain {
     ///   stops being writable, so no epoch is out of its reach.
     /// * **Above it, and a planted key at it, nothing.**
     ///
+    /// A key whose holders nobody named may be planted, so while a device is cut
+    /// off it goes as one ([`KNOWN_ORIGIN`]).
+    ///
     /// The keys those two leave out are in [`KeysToPassOn::held_back`], where
     /// they are within reach ([`Self::counted_epoch_tx`]).
     ///
@@ -102,6 +113,7 @@ impl Keychain {
         for at in Self::held_epochs_tx(tx)?.chunk_by(|a, b| a.0 == b.0) {
             let stream_id = at[0].0;
             let live = self.current_epoch_tx(tx, &stream_id)?;
+            let reach = Self::reach_tx(tx, &stream_id)?;
             let damaged = match live {
                 Some(live) => self.preferred_key_tx(tx, &stream_id, live)?.is_none(),
                 None => false,
@@ -117,8 +129,11 @@ impl Keychain {
                     continue;
                 }
             }
-            for &(_, epoch) in at {
-                let ours = Self::account_key_ids_tx(tx, &stream_id, epoch)?;
+            // Nobody that keeps this rule could have written further on, and an
+            // epoch above it would be out of reach too.
+            for &(_, epoch) in at.iter().take_while(|(_, epoch)| *epoch <= reach) {
+                let sound = format!("{COUNTED_KEY} AND {KNOWN_ORIGIN}");
+                let ours = Self::key_ids_tx(tx, &stream_id, epoch, &sound)?;
                 let (ours, planted): (Vec<_>, Vec<_>) = self
                     .stream_keys_at(&stream_id, epoch)
                     .into_iter()
@@ -137,11 +152,6 @@ impl Keychain {
                 } else {
                     hold.extend(ours.into_iter().chain(planted));
                 }
-                // Nobody that keeps this rule could have written further on, and
-                // an epoch above it would be out of reach too.
-                if Self::reached_epoch_tx(tx, &stream_id, epoch)? < epoch {
-                    continue;
-                }
                 if !hold.is_empty() {
                     let keys = hold.into_iter().map(|key| (epoch, key));
                     out.held_back.entry(stream_id).or_default().extend(keys);
@@ -156,54 +166,72 @@ impl Keychain {
         Ok(out)
     }
 
-    /// The keys held that are not the account's and that a device in `cut` sent,
-    /// where they are within reach ([`Self::counted_epoch_tx`]).
-    pub(crate) fn planted_by_tx(
+    /// The keys that another member may lack now that the devices in `cut` are
+    /// cut off, where they are within reach ([`Self::counted_epoch_tx`]).
+    ///
+    /// Those a device in `cut` holds or has said something about, and those the
+    /// account counts though nobody says who made them ([`KNOWN_ORIGIN`]). It may
+    /// have planted the key, and what it said of who else has it is not believed
+    /// any more. Whether the key counts as the account's says nothing of that:
+    /// this device, or another that had not heard, only had to pass it on once.
+    ///
+    /// None that a member made ([`MADE_BY_A_MEMBER`]): a device it left out may
+    /// be one this device has not heard is cut off. Without `granted`, none this
+    /// device had from a grant either, which whoever gave it answers for.
+    pub(crate) fn touched_by_tx(
         &self,
         tx: &Transaction<'_>,
         cut: &BTreeSet<[u8; 16]>,
+        granted: bool,
     ) -> rusqlite::Result<KeysByStream> {
-        let mut out = KeysByStream::new();
+        let cut: Vec<String> = cut
+            .iter()
+            .map(|id| format!("x'{}'", hex_bytes(id)))
+            .collect();
+        let cut = cut.join(", ");
+        let left_out = if granted { "0" } else { GRANTED };
         let mut stmt = tx.prepare(&format!(
-            "SELECT k.stream_id, k.epoch, k.key_id, h.named_by
-             FROM stream_keys k JOIN stream_key_holders h
-               ON h.stream_id = k.stream_id AND h.epoch = k.epoch AND h.key_id = k.key_id
-             WHERE h.named_by = h.holder_device_id AND k.epoch >= 1 AND NOT ({COUNTED_KEY})
+            "SELECT k.stream_id, k.epoch, k.key_id FROM stream_keys k
+             WHERE k.epoch >= 1 AND NOT {MADE_BY_A_MEMBER} AND NOT {left_out}
+               AND (({COUNTED_KEY}) AND NOT {KNOWN_ORIGIN} OR EXISTS (
+                 SELECT 1 FROM stream_key_holders h
+                 WHERE h.stream_id = k.stream_id AND h.epoch = k.epoch AND h.key_id = k.key_id
+                   AND (h.holder_device_id IN ({cut}) OR h.named_by IN ({cut}))))
              ORDER BY k.stream_id, k.epoch, k.key_id"
         ))?;
         let mut rows = stmt.query([])?;
+        let mut out = KeysByStream::new();
+        let mut reach = None;
         while let Some(row) = rows.next()? {
-            let sender = to16(&row.get::<_, Vec<u8>>(3)?);
-            let stream_id = to16(&row.get::<_, Vec<u8>>(0)?);
-            let (Some(sender), Some(stream_id)) = (sender, stream_id) else {
+            let Some(stream_id) = to16(&row.get::<_, Vec<u8>>(0)?) else {
                 continue;
             };
             let (epoch, key_id): (u32, Vec<u8>) = (row.get(1)?, row.get(2)?);
-            if !cut.contains(&sender) || Self::reached_epoch_tx(tx, &stream_id, epoch)? < epoch {
+            let reach = match reach {
+                Some((of, reach)) if of == stream_id => reach,
+                _ => reach.insert((stream_id, Self::reach_tx(tx, &stream_id)?)).1,
+            };
+            if epoch > reach {
                 continue;
             }
             let at = self.stream_keys_at(&stream_id, epoch);
             let found = at.into_iter().find(|k| stream_key_id(k)[..] == key_id[..]);
             let keys = out.entry(stream_id).or_default();
-            keys.extend(
-                found
-                    .filter(|key| !keys.contains(&(epoch, key.clone())))
-                    .map(|key| (epoch, key)),
-            );
+            keys.extend(found.map(|key| (epoch, key)));
         }
         Ok(out)
     }
 
-    /// The ids of the account's own keys at `(stream_id, epoch)`
-    /// ([`COUNTED_KEY`]).
-    fn account_key_ids_tx(
+    /// The ids of the keys at `(stream_id, epoch)` that satisfy `predicate`.
+    fn key_ids_tx(
         tx: &Transaction<'_>,
         stream_id: &[u8; 16],
         epoch: u32,
+        predicate: &str,
     ) -> rusqlite::Result<Vec<[u8; STREAM_KEY_ID_LEN]>> {
         let mut stmt = tx.prepare(&format!(
             "SELECT k.key_id FROM stream_keys k
-             WHERE k.stream_id = ? AND k.epoch = ? AND {COUNTED_KEY}"
+             WHERE k.stream_id = ? AND k.epoch = ? AND {predicate}"
         ))?;
         let rows = stmt.query_map(params![&stream_id[..], epoch], |r| r.get::<_, Vec<u8>>(0))?;
         let ids = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -241,8 +269,11 @@ impl Keychain {
     }
 
     /// The devices believed to hold the key, for the envelope that sends it to
-    /// `recipient`. This device and the recipient are left out, since the
-    /// envelope names both already.
+    /// `recipient`, which is left out since the envelope names it already.
+    ///
+    /// The key's maker is first and this device next, where whoever made it said
+    /// so to this device itself ([`Self::key_maker_tx`]). This device is not on
+    /// the list otherwise, and that is how the recipient tells.
     ///
     /// Devices whose reads this replica bounds come first, then the others with a
     /// certificate here. So the cap can only drop one that is still trusted, and
@@ -262,6 +293,12 @@ impl Keychain {
         if self.is_older_build() {
             return Ok(Vec::new());
         }
+        let me = self.device_id;
+        // A maker the envelope is addressed to knows it.
+        let maker = self
+            .key_maker_tx(tx, stream_id, epoch, key_id)?
+            .filter(|maker| Some(maker) != recipient);
+        let said = maker.map_or([None, None], |maker| [Some(maker), Some(me)]);
         let mut stmt = tx.prepare(&format!(
             "SELECT DISTINCT h.holder_device_id FROM stream_key_holders h
              WHERE h.stream_id = ? AND h.epoch = ? AND h.key_id = ? AND {BELIEVED}
@@ -276,13 +313,47 @@ impl Keychain {
                 r.get::<_, Vec<u8>>(0)
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(ids
-            .iter()
-            .filter_map(|id| to16(id))
-            .filter(|id| *id != self.device_id && Some(id) != recipient)
-            .take(MAX_KEY_HOLDERS)
+        let others = ids.iter().filter_map(|id| to16(id));
+        let mut listed: Vec<[u8; 16]> = said.into_iter().flatten().collect();
+        listed.dedup();
+        for id in others.filter(|id| *id != me && Some(id) != recipient) {
+            if !listed.contains(&id) {
+                listed.push(id);
+            }
+        }
+        listed.truncate(MAX_KEY_HOLDERS);
+        Ok(listed
+            .into_iter()
             .map(|device_id| KeyHolder { device_id })
             .collect())
+    }
+
+    /// Who made the key, where this device did or whoever did told it so. What
+    /// anybody else says of it is not passed on: a device cut off later could
+    /// have said it, and it would then be believed as this device's word.
+    fn key_maker_tx(
+        &self,
+        tx: &Transaction<'_>,
+        stream_id: &[u8; 16],
+        epoch: u32,
+        key_id: [u8; STREAM_KEY_ID_LEN],
+    ) -> rusqlite::Result<Option<[u8; 16]>> {
+        let local = "k.source = 'local'";
+        if Self::key_ids_tx(tx, stream_id, epoch, local)?.contains(&key_id) {
+            return Ok(Some(self.device_id));
+        }
+        if !Self::key_ids_tx(tx, stream_id, epoch, ACCOUNTED_FOR)?.contains(&key_id) {
+            return Ok(None);
+        }
+        let mut stmt = tx.prepare(
+            "SELECT o.made_by FROM stream_key_origins o
+             WHERE o.stream_id = ? AND o.epoch = ? AND o.key_id = ? AND o.made_by = o.named_by
+               AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = o.made_by)
+             ORDER BY o.made_by LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![&stream_id[..], epoch, &key_id[..]])?;
+        let maker: Option<Vec<u8>> = rows.next()?.map(|r| r.get(0)).transpose()?;
+        Ok(maker.and_then(|id| to16(&id)))
     }
 
     /// Record that `named_by` sealed the key to `recipient`, in an envelope this
@@ -315,7 +386,7 @@ impl Keychain {
             return Ok(());
         }
         if *named_by == self.device_id
-            && !Self::account_key_ids_tx(tx, stream_id, epoch)?.contains(&key_id)
+            && !Self::key_ids_tx(tx, stream_id, epoch, COUNTED_KEY)?.contains(&key_id)
         {
             return Ok(());
         }
@@ -337,6 +408,9 @@ impl Keychain {
     /// [`MAX_KEY_HOLDERS`] lookups however long its list is. No honest sender
     /// writes a longer one.
     ///
+    /// A list with its sender on it has whoever made the key first
+    /// ([`Self::key_holders_tx`]). That is believed as the rest is.
+    ///
     /// # Errors
     /// SQLite failure.
     pub(crate) fn record_key_holders(
@@ -353,6 +427,12 @@ impl Keychain {
             return Ok(());
         }
         let named = holders.iter().take(MAX_KEY_HOLDERS);
+        if let Some(maker) = named.clone().next() {
+            if named.clone().any(|h| h.device_id == *named_by) {
+                let key = (stream_id, epoch, &key_id[..]);
+                insert_origin_row(tx, key, &maker.device_id, named_by, 0)?;
+            }
+        }
         for holder in named.filter(|h| h.device_id != self.device_id && h.device_id != *named_by) {
             let known: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM devices WHERE device_id = ?1)
@@ -367,6 +447,34 @@ impl Keychain {
         Ok(())
     }
 
+    /// Record what an envelope of `sender` says of who holds its key and who made
+    /// it, whomever it is addressed to. `seq` is the op's own.
+    ///
+    /// Every build seals a key it mints to the account identity, after sealing it
+    /// to every device, and `core-v0.2.0` seals no other key there. So a copy for
+    /// the identity that lists nobody says that the sender made the key, and the
+    /// envelopes before it say whom it gave it to: that is known once those are
+    /// here.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn record_envelope(
+        &self,
+        tx: &Transaction<'_>,
+        p: &KeyEnvelopePayload,
+        sender: &[u8; 16],
+        seq: u64,
+    ) -> rusqlite::Result<()> {
+        if p.epoch < GENESIS_EPOCH || *sender == self.device_id {
+            return Ok(());
+        }
+        if p.held_by.is_empty() && matches!(p.recipient, Recipient::Identity(_)) {
+            let key = (&p.stream_id, p.epoch, &p.key_id[..]);
+            return insert_origin_row(tx, key, sender, sender, seq);
+        }
+        self.record_key_holders(tx, &p.stream_id, p.epoch, p.key_id, &p.held_by, sender)
+    }
+
     /// The wrapped key this device prefers at `(stream_id, epoch)`.
     ///
     /// A writable key first, then one of the account's, then the lowest
@@ -379,7 +487,9 @@ impl Keychain {
     /// nobody, and neither can its id, which its author picked by trying. Rows
     /// keep the order they were stored in, and every path that copies them
     /// (the cache, the recovery blob, a restore) preserves it.
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
     pub(super) fn preferred_wrap_tx(
+        &self,
         tx: &Transaction<'_>,
         stream_id: &[u8; 16],
         epoch: u32,
@@ -390,6 +500,13 @@ impl Keychain {
             format!(
                 "CASE WHEN {WRITABLE_KEY} THEN 0 WHEN {COUNTED_KEY} THEN 1 ELSE 2 END, k.key_id"
             )
+        };
+        #[cfg(test)]
+        let order = if self.is_older_build() {
+            let writable = super::older_build::WRITABLE;
+            format!("CASE WHEN {writable} THEN 0 ELSE 1 END, k.key_id")
+        } else {
+            order
         };
         let mut stmt = tx.prepare(&format!(
             "SELECT k.wrapped FROM stream_keys k
@@ -427,7 +544,8 @@ impl Keychain {
         stream_id: &[u8; 16],
         epoch: u32,
     ) -> rusqlite::Result<Option<StreamKey>> {
-        Ok(Self::preferred_wrap_tx(tx, stream_id, epoch)?
+        Ok(self
+            .preferred_wrap_tx(tx, stream_id, epoch)?
             .and_then(|w| unwrap_stream_key(&self.vault_root, &w, stream_id, epoch).ok()))
     }
 

@@ -582,6 +582,14 @@ impl Engine {
                 match self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)? {
                     Some(learned) => {
                         absorbed = learned;
+                        if let InnerOp::KeyEnvelope(p) = &inner {
+                            // Whoever else the sender says holds the key does,
+                            // while the sender is believed. A key sealed to a
+                            // device this one has cut off, or planted by one and
+                            // passed on, is then not written under here.
+                            self.keychain
+                                .record_envelope(tx, p, &env.device_id, env.seq)?;
+                        }
                         self.resend_to_released(tx, &awaited, now_ms);
                         self.share_what_was_written_under(tx, &bounded, now_ms);
                     }
@@ -793,7 +801,12 @@ impl Engine {
                     return Ok(None);
                 }
                 #[cfg(test)]
-                if self.keychain.refuses_leap(tx, &p.stream_id, p.epoch)? {
+                if self.keychain.refuses_leap(
+                    tx,
+                    (&p.stream_id, p.epoch),
+                    p.key_id,
+                    p.recipient == Recipient::Device(self.keychain.device_id()),
+                )? {
                     return Ok(None);
                 }
                 let recipient = match p.recipient {
@@ -880,18 +893,6 @@ impl Engine {
                     KeySource::Envelope { sender: *sender },
                     self.rng.as_ref(),
                     now_ms,
-                )?;
-                // Whoever else the sender says holds the key does, while the
-                // sender is believed. A key sealed to a device this one has cut
-                // off, or planted by one and passed on, is then not written
-                // under here.
-                self.keychain.record_key_holders(
-                    tx,
-                    &p.stream_id,
-                    p.epoch,
-                    p.key_id,
-                    &p.held_by,
-                    sender,
                 )?;
                 // A rotation by a device without `ID_S_priv` reached no share
                 // recipient; a device that holds it re-seals the epoch to the
@@ -1228,6 +1229,7 @@ impl Engine {
                         "could not seal held stream keys to a newly certified device"
                     );
                 }
+                self.share_what_a_newcomer_wrote_under(tx, now_ms);
                 Ok(Some(Vec::new()))
             }
             InnerOp::IdentityTransition(p) => {

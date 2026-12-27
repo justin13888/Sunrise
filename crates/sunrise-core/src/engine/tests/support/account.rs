@@ -16,11 +16,10 @@ impl Node {
         self.e.keychain.device_id()
     }
 
-    /// Whether this device acts on a `key_envelope` as `core-v0.2.0` does, which
-    /// knows no `held_by`.
+    /// Whether this device treats Stream keys as `core-v0.2.0` does, which knows
+    /// no `held_by`.
     pub(in crate::engine::tests) fn is_older_build(&self, older: bool) {
-        let ordering = std::sync::atomic::Ordering::Relaxed;
-        self.e.keychain.older_build.store(older, ordering);
+        self.e.keychain.play_older_build(self.db.conn(), older);
     }
 
     /// Every `(stream, epoch)` this device holds a key for.
@@ -46,6 +45,15 @@ impl Node {
             .unwrap()
             .withdrawal
             .unwrap()
+    }
+
+    /// Publish this device's certificate again, as a rename does.
+    pub(in crate::engine::tests) fn publish_cert(&mut self) {
+        let e = &self.e;
+        let cert = InnerOp::DeviceCertPublish(e.keychain.cert_blob());
+        self.db
+            .with_tx(|tx| e.emit_control_op(tx, &cert, T0, None))
+            .unwrap();
     }
 
     pub(in crate::engine::tests) fn write(&mut self, title: &str) -> EntityRef {

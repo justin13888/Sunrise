@@ -29,7 +29,7 @@ pub(super) fn holds(n: &Node, stream: [u8; 16], (epoch, key): &(u32, StreamKey))
 /// Every device in `honest` writes in turn. Each task is read by all of them
 /// and by nobody in `cut`, on the private domain and on the vault-meta stream.
 /// They end on one epoch, and one more round of writes mints nothing.
-fn assert_settled(n: &mut [Node], honest: &[usize], cut: &[usize]) {
+pub(super) fn assert_settled(n: &mut [Node], honest: &[usize], cut: &[usize]) {
     for round in 0..2 {
         let before: Vec<i64> = honest.iter().map(|&i| minted(&n[i])).collect();
         for &who in honest {
