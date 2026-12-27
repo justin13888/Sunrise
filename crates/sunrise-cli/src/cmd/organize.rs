@@ -17,7 +17,7 @@ use sunrise_id::{EntityKind, EntityRef};
 
 use super::{
     flag_value, positionals, resolve_context, resolve_home, resolve_stream, Archived, CmdResult,
-    Ctx,
+    Ctx, LiveNames,
 };
 
 /// `streams [move|create|edit|archive|unarchive|delete …]`.
@@ -520,7 +520,7 @@ pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
 
 /// `routines create <title>... --rule <RRULE> [--stream S] [--zone Z]
 /// [--starts <when>] [--catchup skip|merge|queue] [--priority N]
-/// [--target D[@HH:MM]] [--due D[@HH:MM]]`.
+/// [--target D[@HH:MM]] [--due D[@HH:MM]] [--rules <rules>]`.
 ///
 /// `--rule "3 days after completion"` makes one that repeats after it was
 /// last done rather than on the calendar (ADR-0082). `--target` and `--due`
@@ -542,6 +542,7 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         "--priority",
         "--target",
         "--due",
+        "--rules",
     ];
     let title = positionals(args, FLAGS, &[]).join(" ");
     let (Some(rule_text), false) = (flag_value(args, "--rule"), title.trim().is_empty()) else {
@@ -598,7 +599,10 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         timezone,
         starts_at,
         ends_at: None,
-        scheduling_constraints: Vec::new(),
+        scheduling_constraints: match flag_value(args, "--rules") {
+            Some(line) => rules(ctx, &line, &[]).await?,
+            None => Vec::new(),
+        },
         catchup_policy: flag_value(args, "--catchup")
             .as_deref()
             .map(catchup)
@@ -627,7 +631,7 @@ fn offset_flag(
 /// `routines edit <id|title>... [--title T] [--rule R] [--zone Z] [--floating]
 /// [--starts <when>] [--ends <when>|-] [--stream S] [--priority N|-]
 /// [--catchup p] [--target D[@HH:MM]|-] [--due D[@HH:MM]|-]
-/// [--scope this|all --at K]`.
+/// [--rules <rules>] [--scope this|all --at K]`.
 ///
 /// `--zone` moves the routine to another zone keeping its wall-clock time
 /// (ADR-0066 §1); `--floating` unpins it, so it follows the traveller at the
@@ -658,6 +662,7 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         "--due",
         "--scope",
         "--at",
+        "--rules",
     ];
     let target = positionals(args, FLAGS, &["--floating"]).join(" ");
     let scope = edit_scope(
@@ -714,14 +719,18 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
             }
         });
     }
-    // What the routine editor writes, and the anchor `--starts` moves and
-    // `--floating` unpins; nothing else is set here.
+    if let Some(line) = flag_value(args, "--rules") {
+        patch.scheduling_constraints = Some(rules(ctx, &line, &r.scheduling_constraints).await?);
+    }
+    // What the routine editor writes, the anchor `--starts` moves and
+    // `--floating` unpins, and the rules; nothing else is set here.
     if patch.template.is_none()
         && patch.rrule.is_none()
         && patch.timezone.is_none()
         && patch.catchup_policy.is_none()
         && patch.ends_at.is_none()
         && patch.starts_at.is_none()
+        && patch.scheduling_constraints.is_none()
     {
         return Err(strings::routines::edit_usage().into());
     }
@@ -737,6 +746,30 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         .await?;
     println!("{}  {}", res.entity.to_str(), strings::general::updated());
     Ok(())
+}
+
+/// `held` with the scheduling rules `--rules` names changed: the `only:` and
+/// `prefer:` tokens `sunrise edit` takes, and nothing else.
+async fn rules(
+    ctx: &Ctx<'_>,
+    line: &str,
+    held: &[sunrise_domain::ScheduleConstraint],
+) -> CmdResult<Vec<sunrise_domain::ScheduleConstraint>> {
+    let live = LiveNames::read(ctx).await?;
+    let (streams, contexts, places) = live.named();
+    let names = sunrise_domain::Names {
+        streams: &streams,
+        contexts: &contexts,
+        places: &places,
+    };
+    let edit = sunrise_domain::parse_annotate(line, &names, ctx.now(), &ctx.reader());
+    if let Some(e) = edit.errors.first() {
+        return Err(e.describe().into());
+    }
+    match edit.constraints_for(held) {
+        Some(next) if edit.is_only_rules() => Ok(next),
+        _ => Err(strings::routines::rules_only().into()),
+    }
 }
 
 /// The end `--ends` names, `-` for none: a day, which the routine may still

@@ -259,9 +259,27 @@ fn cases() -> Vec<Case> {
             [PART, TAKEN, TAKEN],
         ),
         case(
+            "triage: never stale",
+            Task,
+            |a, b| over(a, b, TriageAction::NeverStale),
+            all,
+            [PART, TAKEN, TAKEN],
+        ),
+        case(
             "mark triaged",
             Task,
             |a, b| Command::MarkTriaged { ids: vec![a, b] },
+            all,
+            all,
+        ),
+        case(
+            "wait on a task",
+            Task,
+            |id, blocker| Command::SetBlocker {
+                id,
+                blocker,
+                waits: true,
+            },
             all,
             all,
         ),

@@ -1,9 +1,9 @@
-//! `triage` — the triage queue and its four actions (ADR-0047 §3–§4, #335).
+//! `triage` — the triage queue and its five actions (ADR-0047 §3–§4, #335).
 //!
 //! `sunrise triage` (or `triage list`) prints the queue the core derives
 //! (`Query::Triage`): a task whose plan breaks a `hard` scheduling constraint
 //! first, flagged `hard_violation`, then hard-late, soft-late and stale,
-//! oldest first. `triage defer|done|drop|keep <id>...` applies one action to the
+//! oldest first. `triage defer|done|drop|keep|never <id>...` applies one action to the
 //! named tasks as one `Command::Triage`: every task is checked before any is
 //! written, and one that cannot take the action refuses them all. A bare
 //! `triage <id>...` still takes tasks out of the Inbox (`MarkTriaged`,
@@ -25,8 +25,9 @@ pub(super) async fn triage(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             "list" if tail.is_empty() => list(ctx).await,
             "defer" => defer(ctx, tail).await,
             "done" => done(ctx, tail).await,
-            "drop" => drop_(ctx, tail).await,
+            "drop" => drop_(ctx, tail, DropVerb::Triage).await,
             "keep" => keep(ctx, tail).await,
+            "never" => never(ctx, tail).await,
             // `triage <id>...`: the Inbox triage it always was.
             _ if split_task_ids(rest).1.is_empty() => super::tasks::triage(ctx, rest, true).await,
             _ => Err(strings::triage::usage().into()),
@@ -185,13 +186,28 @@ async fn done(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     Ok(())
 }
 
-/// `triage drop <id>... [--reason <text>]`.
-async fn drop_(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
-    let (ids, tail) = ids(rest)?;
+/// Which command a drop was typed as: only the usage it answers with differs.
+#[derive(Clone, Copy)]
+pub(super) enum DropVerb {
+    /// `sunrise drop`.
+    Drop,
+    /// `sunrise triage drop`.
+    Triage,
+}
+
+/// `drop <id>... [--reason <text>]`, and the same under `triage`: cancel the
+/// tasks, saying why. They stay on record, unlike `sunrise delete`'s (#1493).
+pub(super) async fn drop_(ctx: &Ctx<'_>, rest: &[String], verb: DropVerb) -> CmdResult {
+    let usage = match verb {
+        DropVerb::Drop => strings::drop::usage,
+        DropVerb::Triage => strings::triage::usage,
+    };
+    let (ids, tail) = split_task_ids(rest);
     let reason = match tail {
+        _ if ids.is_empty() => return Err(usage().into()),
         [] => None,
         [flag, words @ ..] if flag == "--reason" && !words.is_empty() => Some(words.join(" ")),
-        _ => return Err(strings::triage::usage().into()),
+        _ => return Err(usage().into()),
     };
     submit(
         ctx,
@@ -221,6 +237,26 @@ async fn keep(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     .await?;
     for id in ids {
         println!("{}", strings::triage::kept(&id.to_str()));
+    }
+    Ok(())
+}
+
+/// `triage never <id>...`: never ask about them for lying untouched again.
+/// The core refuses one with a target or a deadline, which would win over it.
+async fn never(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
+    let (ids, tail) = ids(rest)?;
+    if !tail.is_empty() {
+        return Err(strings::triage::usage().into());
+    }
+    submit(
+        ctx,
+        ids.clone(),
+        TriageAction::NeverStale,
+        strings::undo::triage_never,
+    )
+    .await?;
+    for id in ids {
+        println!("{}", strings::triage::never(&id.to_str()));
     }
     Ok(())
 }

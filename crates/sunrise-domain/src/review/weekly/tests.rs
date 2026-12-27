@@ -54,6 +54,7 @@ pub(in crate::review) fn task(id: u8, stream: EntityRef, title: &str, created_ms
         triaged_at: None,
         cancel_reason: None,
         late_acknowledged_at: None,
+        never_stale: false,
         archived: false,
         deleted: false,
         unknown: Unknowns::new(),

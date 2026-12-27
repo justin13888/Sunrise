@@ -37,6 +37,7 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
             id: *id,
             patch: inverse_task_patch(task(state, *id)?, patch),
         }),
+        Command::SetBlocker { id, blocker, waits } => invert_blocker(state, *id, *blocker, *waits),
         Command::PromoteToStream { id, .. } => {
             // No stream is spelled as the legacy Inbox reference.
             let prev = sunrise_domain::stream_key(task(state, *id)?.stream_id);
@@ -122,6 +123,23 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
     }
 }
 
+/// The one edge, so an undo leaves what another device added.
+fn invert_blocker<S: EntityLookup + ?Sized>(
+    state: &S,
+    id: EntityRef,
+    blocker: EntityRef,
+    waits: bool,
+) -> Result<Command, NotUndoable> {
+    if task(state, id)?.blocked_by.contains(&blocker) == waits {
+        return Err(NotUndoable::Unsupported);
+    }
+    Ok(Command::SetBlocker {
+        id,
+        blocker,
+        waits: !waits,
+    })
+}
+
 /// The inverse of a move: the keys it is about to replace, read off the rows
 /// before it, as one bulk command when it moves more than one task. An
 /// unplaced task goes back to unplaced.
@@ -150,7 +168,7 @@ fn invert_move<S: EntityLookup + ?Sized>(
 /// as the task held it before. A Defer puts the plan back (the deferral
 /// count stays: it is a counter, and a counter only grows); an Already done
 /// or a Drop puts the state back, with the completion or reason it held; a
-/// Keep puts the acknowledgement back.
+/// Keep puts the acknowledgement back, and a Never stale the flag.
 fn invert_triage_action<S: EntityLookup + ?Sized>(
     state: &S,
     ids: &[EntityRef],
@@ -168,6 +186,10 @@ fn invert_triage_action<S: EntityLookup + ?Sized>(
             TriageAction::AlreadyDone { .. } | TriageAction::Drop { .. } => state_of(t),
             TriageAction::Keep => TaskPatch {
                 late_acknowledged_at: Some(t.late_acknowledged_at),
+                ..TaskPatch::default()
+            },
+            TriageAction::NeverStale => TaskPatch {
+                never_stale: Some(t.never_stale),
                 ..TaskPatch::default()
             },
         };
@@ -451,6 +473,7 @@ fn inverse_task_patch(t: &Task, patch: &TaskPatch) -> TaskPatch {
         estimated_duration_s: patch.estimated_duration_s.map(|_| t.estimated_duration_s),
         planned_at: patch.planned_at.as_ref().map(|_| t.planned_at.clone()),
         late_acknowledged_at: patch.late_acknowledged_at.map(|_| t.late_acknowledged_at),
+        never_stale: patch.never_stale.map(|_| t.never_stale),
         target_at: patch.target_at.as_ref().map(|_| t.target_at.clone()),
         hard_due_at: patch.hard_due_at.as_ref().map(|_| t.hard_due_at.clone()),
         scheduling_constraints: patch

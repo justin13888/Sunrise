@@ -3,13 +3,14 @@ import Foundation
 /// The daily snapshot the menu bar shows.
 ///
 /// Counts, not lists: the menu bar is a glance, and its job is to say whether
-/// opening the app is worth it. The numbers come from the same `Query::Today`
+/// opening the app is worth it. The numbers come from the same `Query::TodayView`
 /// and `Query::Inbox` the main window uses, so a disagreement between the two
 /// is impossible rather than merely unlikely.
 struct DailySnapshot: Equatable {
-    var scheduled = 0
-    var due = 0
-    var overdue = 0
+    var planned = 0
+    var carriedOver = 0
+    var dueToday = 0
+    var late = 0
     var inbox = 0
     var doneToday = 0
 
@@ -21,9 +22,9 @@ struct DailySnapshot: Equatable {
         outstanding == 0 ? "" : "\(outstanding)"
     }
 
-    /// Today's open tasks, whatever their section.
+    /// Today's open tasks, whatever their group.
     var outstanding: Int {
-        scheduled + due + overdue
+        planned + carriedOver + dueToday + late
     }
 
     var isEmpty: Bool {
@@ -34,7 +35,7 @@ struct DailySnapshot: Equatable {
 /// The one derivation of Today's counts, shared by every glance surface.
 ///
 /// The menu bar and the widgets both count from here, so the two cannot
-/// disagree about what is left, what is overdue, or what is in the Inbox —
+/// disagree about what is left, what is late, or what is in the Inbox —
 /// not because two copies are kept in step, but because there is one.
 extension DailySnapshot {
     /// Whether a task is still to do. Done and cancelled rows are not.
@@ -42,36 +43,21 @@ extension DailySnapshot {
         task.state != .done && task.state != .cancelled
     }
 
-    /// Today's open tasks in the order the core returned them, each with its
-    /// section.
-    ///
-    /// The section is the domain's decision — the overdue boundary is
-    /// `due_at < start_of_today_local`, not `due_at < now`, and a surface
-    /// counting it itself would disagree with the list behind it every
-    /// evening.
-    static func openToday(
-        _ today: [TaskItem],
-        nowMs: UInt64,
-        timeZone: String
-    ) -> [(task: TaskItem, section: TodaySection)] {
-        today.filter(isOpen).map { task in
-            (task, todaySection(
-                scheduledAt: task.scheduledAt,
-                dueAt: task.dueAt,
-                nowMs: nowMs,
-                tz: timeZone
-            ))
-        }
+    /// Today's open rows in the order the core returned them, each in the
+    /// group the core put it in: a surface grouping them itself would disagree
+    /// with the list behind it.
+    static func openToday(_ today: [TodayRowItem]) -> [TodayRowItem] {
+        today.filter { isOpen($0.task) }
     }
 
-    /// Add `open` — what ``openToday(_:nowMs:timeZone:)`` returned — to the
-    /// section counts.
-    mutating func count(today open: [(task: TaskItem, section: TodaySection)]) {
-        for (_, section) in open {
-            switch section {
-            case .scheduled: scheduled += 1
-            case .due: due += 1
-            case .overdue: overdue += 1
+    /// Add `open` — what ``openToday(_:)`` returned — to the group counts.
+    mutating func count(today open: [TodayRowItem]) {
+        for row in open {
+            switch row.group {
+            case .planned: planned += 1
+            case .carriedOver: carriedOver += 1
+            case .dueToday: dueToday += 1
+            case .late: late += 1
             }
         }
     }
@@ -123,12 +109,12 @@ final class MenuBarModel {
         let timeZone = TimeZone.current.identifier
         do {
             var built = DailySnapshot()
-            if case let .tasks(rows) = try await bridge.query(
-                .today(nowMs: now, contexts: [])
+            if case let .todayView(rows) = try await bridge.query(
+                .todayView(nowMs: now, contexts: [])
             ) {
-                built.count(today: DailySnapshot.openToday(rows, nowMs: now, timeZone: timeZone))
+                built.count(today: DailySnapshot.openToday(rows))
             }
-            // Completions come from `MorningSummary`, not from `Query::Today`.
+            // Completions come from `MorningSummary`, not from `Query::TodayView`.
             // Today is a *plan*: it lists what is still to happen, so a task
             // completed this morning drops straight out of it and counting
             // done rows there always answers zero. The morning report is the

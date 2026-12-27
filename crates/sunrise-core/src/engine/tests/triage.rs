@@ -811,3 +811,46 @@ proptest::proptest! {
         proptest::prop_assert_eq!(op_count(&db), ops + i64::try_from(good).unwrap());
     }
 }
+
+/// Never stale takes a dateless task out of the queue for good, whatever its
+/// age, and is refused for one with a date, the whole selection with it. A
+/// date given later puts the task back under it.
+#[test]
+fn never_stale_exempts_a_dateless_task_and_a_date_overrides_it() {
+    let (e, clock) = clocked();
+    let mut db = db();
+    let boat = add(&e, &mut db, "a boat, someday", None, None);
+    let taxes = add(&e, &mut db, "taxes", None, Some(at(NOW + 1_000)));
+    set_clock(&clock, (NOW + 60 * DAY_MS) as u64);
+    assert_eq!(queue(&e, &db).len(), 2);
+
+    let before = op_count(&db);
+    assert!(matches!(
+        triage(&e, &mut db, &[boat, taxes], TriageAction::NeverStale),
+        Err(EngineError::Invalid(_))
+    ));
+    assert_eq!(op_count(&db), before, "nothing of the batch is written");
+
+    triage(&e, &mut db, &[boat], TriageAction::NeverStale).unwrap();
+    assert!(read_task_t(&e, &db, boat).never_stale);
+    set_clock(&clock, (NOW + 600 * DAY_MS) as u64);
+    assert_eq!(
+        titles(&queue(&e, &db)),
+        [("taxes".to_owned(), Lateness::LateHard)]
+    );
+
+    e.apply(
+        &mut db,
+        Command::UpdateTask {
+            id: boat,
+            patch: TaskPatch {
+                target_at: Some(Some(at(NOW + 601 * DAY_MS))),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    set_clock(&clock, (NOW + 602 * DAY_MS) as u64);
+    assert!(titles(&queue(&e, &db)).contains(&("a boat, someday".to_owned(), Lateness::LateSoft)));
+    e.assert_rebuild_identity(&db);
+}
