@@ -1124,6 +1124,26 @@ const JSON_OBJECTS: &[JsonObject] = &[
         "{date, start_ms, end_ms, blocks, planned, due, targets}",
         PLAIN,
     ),
+    (
+        &["plan"],
+        "",
+        "{date, placed: [{id, title, why, places, starts_at, ends_at}], unplaced: [{id, title, \
+             reason, waits_on}], undated, applied}",
+        PLAIN,
+    ),
+    (
+        &["plan"],
+        "/unplaced/0",
+        "{id, title, reason, waits_on}",
+        PLAIN,
+    ),
+    (&["plan"], "/undated/0", TASK, PLAIN),
+    (
+        &["plan", "--skip", FIRST, SECOND],
+        "/placed/0",
+        "{id, title, why, places, starts_at, ends_at}",
+        PLAIN,
+    ),
     (&["upcoming"], "/days/1/blocks/0", BLOCK, PLAIN),
     (&["upcoming"], "/days/1/planned/0", TASK, PLAIN),
     (

@@ -1969,6 +1969,8 @@ enum L10n {
         static var deferTomorrow: String { L10n.tr("apple.tasks.defer_tomorrow") }
         /// Defer a week
         static var deferWeek: String { L10n.tr("apple.tasks.defer_week") }
+        /// Spread Over 7 Days…
+        static var spreadEllipsis: String { L10n.tr("apple.tasks.spread_ellipsis") }
         /// Schedule…
         static var scheduleEllipsis: String { L10n.tr("apple.tasks.schedule_ellipsis") }
         /// Move to stream…
@@ -2302,6 +2304,81 @@ enum L10n {
         static var moveMessage: String { L10n.tr("apple.brief.move_message") }
     }
 
+    enum PlanDay {
+        /// Plan My Day
+        static var title: String { L10n.tr("apple.plan_day.title") }
+        /// Spread Over 7 Days
+        static var spreadTitle: String { L10n.tr("apple.plan_day.spread_title") }
+        /// Apply
+        static var apply: String { L10n.tr("apple.plan_day.apply") }
+        /// Nothing to plan
+        static var emptyTitle: String { L10n.tr("apple.plan_day.empty_title") }
+        /// Tasks planned for today with no time, carried over, or due today are planned here.
+        static var emptyMessage: String { L10n.tr("apple.plan_day.empty_message") }
+        /// Did not fit
+        static var didNotFit: String { L10n.tr("apple.plan_day.did_not_fit") }
+        /// No free time long enough
+        static var noRoom: String { L10n.tr("apple.plan_day.no_room") }
+        /// No free time before its deadline
+        static var pastDeadline: String { L10n.tr("apple.plan_day.past_deadline") }
+        /// Its limits allow none of the free time
+        static var constraint: String { L10n.tr("apple.plan_day.constraint") }
+        /// Already planned for later
+        static var plannedLater: String { L10n.tr("apple.plan_day.planned_later") }
+        /// Not reached: the plan was too large
+        static var notSearched: String { L10n.tr("apple.plan_day.not_searched") }
+        /// Waits on “{title}”, which has no time ahead
+        static func waitsOn(title: String) -> String {
+            L10n.tr("apple.plan_day.waits_on", title)
+        }
+        /// Waits on a task that has no time ahead
+        static var waits: String { L10n.tr("apple.plan_day.waits") }
+        /// Against one of its preferences
+        static var breaksALimit: String { L10n.tr("apple.plan_day.breaks_a_limit") }
+        /// This plan was too large to search in full.
+        static var truncated: String { L10n.tr("apple.plan_day.truncated") }
+        /// Something changed since this was planned. Here is the new plan.
+        static var changed: String { L10n.tr("apple.plan_day.changed") }
+        /// A task cannot have the time chosen for it.
+        static var refused: String { L10n.tr("apple.plan_day.refused") }
+        /// Change
+        static var edit: String { L10n.tr("apple.plan_day.edit") }
+        /// Change “{title}”
+        static func editTask(title: String) -> String {
+            L10n.tr("apple.plan_day.edit_task", title)
+        }
+        /// Set a Time…
+        static var setTime: String { L10n.tr("apple.plan_day.set_time") }
+        /// Choose the Time for Me
+        static var clearTime: String { L10n.tr("apple.plan_day.clear_time") }
+        /// Leave Out
+        static var leaveOut: String { L10n.tr("apple.plan_day.leave_out") }
+        /// Set a Time
+        static var setTimeTitle: String { L10n.tr("apple.plan_day.set_time_title") }
+        /// Set
+        static var setTimeConfirm: String { L10n.tr("apple.plan_day.set_time_confirm") }
+        /// No Date
+        static var undated: String { L10n.tr("apple.plan_day.undated") }
+        /// Tasks with no date. None is planned unless you add it.
+        static var undatedHelp: String { L10n.tr("apple.plan_day.undated_help") }
+        /// No undated tasks
+        static var undatedEmpty: String { L10n.tr("apple.plan_day.undated_empty") }
+        /// Add to the plan
+        static var add: String { L10n.tr("apple.plan_day.add") }
+        /// Add “{title}” to the plan
+        static func addTask(title: String) -> String {
+            L10n.tr("apple.plan_day.add_task", title)
+        }
+        /// {count, plural, one {plan the day (# task)} other {plan the day (# tasks)}}
+        static func undo(count: Int) -> String {
+            L10n.tr("apple.plan_day.undo", count)
+        }
+        /// {count, plural, one {spread # task} other {spread # tasks}}
+        static func undoSpread(count: Int) -> String {
+            L10n.tr("apple.plan_day.undo_spread", count)
+        }
+    }
+
     enum Triage {
         /// Triage
         static var title: String { L10n.tr("apple.triage.title") }
@@ -2339,9 +2416,9 @@ enum L10n {
         static var deferToDate: String { L10n.tr("apple.triage.defer_to_date") }
         /// Move to a day you choose.
         static var deferToDateHelp: String { L10n.tr("apple.triage.defer_to_date_help") }
-        /// Next Free Day
+        /// Next Free Slot
         static var deferAction: String { L10n.tr("apple.triage.defer_action") }
-        /// Move to the next free day.
+        /// Move to the next free time in the coming days, before its deadline.
         static var deferHelp: String { L10n.tr("apple.triage.defer_help") }
         /// Already done…
         static var alreadyDone: String { L10n.tr("apple.triage.already_done") }
@@ -2844,6 +2921,8 @@ enum L10n {
             static var morningSummary: String { L10n.tr("apple.keyboard.command.morning_summary") }
             /// End of Day
             static var endOfDay: String { L10n.tr("apple.keyboard.command.end_of_day") }
+            /// Plan My Day
+            static var planMyDay: String { L10n.tr("apple.keyboard.command.plan_my_day") }
             /// Import Calendar…
             static var importCalendar: String { L10n.tr("apple.keyboard.command.import_calendar") }
         }

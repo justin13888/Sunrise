@@ -20,6 +20,7 @@ mod files;
 mod import;
 mod order;
 mod organize;
+mod plan;
 mod plumbing;
 mod reminders;
 mod reports;
@@ -146,6 +147,7 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdRe
         "capture" => tasks::capture(ctx, rest).await,
         "import" => import::import(ctx, rest).await,
         "today" => tasks::today(ctx).await,
+        "plan" => plan::plan(ctx, rest).await,
         "upcoming" => upcoming::upcoming(ctx, rest).await,
         "inbox" => {
             tasks::list(ctx, ctx.core.query(Query::Inbox).await?);
