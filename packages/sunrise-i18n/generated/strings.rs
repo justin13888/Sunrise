@@ -4579,13 +4579,13 @@ pub mod sync {
         out
     }
 
-    /// sync: one of your devices has two different histories of {stream}; both sets of edits are kept
+    /// sync: one of your devices has two different histories of {stream}; a few changes may be on some of your devices only
     #[must_use]
     pub fn forked(stream: &str) -> String {
         let mut out = String::new();
         out.push_str("sync: one of your devices has two different histories of ");
         out.push_str(stream);
-        out.push_str("; both sets of edits are kept");
+        out.push_str("; a few changes may be on some of your devices only");
         out
     }
 
