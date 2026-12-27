@@ -1073,10 +1073,10 @@ def report_unlexable(unlexable: int) -> None:
     four hundred would mean the gate had stopped reading most of what it
     was pointed at, and nothing would have said so.
 
-    On this repository the tally is 87, and it is **not** all fences
+    On this repository the tally is 84, and it is **not** all fences
     plus one oddity in `mise.toml`, which is what this docstring claimed
     (at 45) from the commit that introduced the sentence until the
-    composition was re-derived rather than asserted. Eighteen of the 87
+    composition was re-derived rather than asserted. Fifteen of the 84
     are not in `mise.toml` at all:
 
     * **64** TOML triple-quote fences in `mise.toml` — 30 `\"\"\"` and 34
@@ -1102,12 +1102,10 @@ def report_unlexable(unlexable: int) -> None:
       allowlist split are each one `awk` program whose single-quoted
       body spans lines inside a `$( )`, counted at its opening and
       closing line.
-    * **6** in `.github/workflows/ci.yml` of that same shape, twice: the
-      `fuzz-plan` and `fuzz-pr-plan` jobs each read the target list with a
-      `$(cargo metadata … |` (`:2689`, `:2837`) piped into a `jq`
-      program whose single-quoted body spans three lines, counted at its
-      opening and closing line (`:2690` and `:2692`, `:2838` and
-      `:2840`).
+    * **3** in `.github/workflows/ci.yml` of that same shape: the
+      `fuzz-plan` job reads the target list with a `$(cargo metadata … |`
+      piped into a `jq` program whose single-quoted body spans three
+      lines, counted there and at its opening and closing line.
     * **3** more in `.github/workflows/ci.yml` at `:1042`, `:1721` and
       `:1747`, and **2** in `.github/workflows/release.yml` at `:121`
       and `:1057`. All five are `- name:` prose whose English apostrophe
@@ -1120,7 +1118,7 @@ def report_unlexable(unlexable: int) -> None:
     executable line from prose that happens to lex. Prose that does
     *not* lex lands here and is skipped, which is the safe direction and
     is why the number has to be broken down rather than summarised: a
-    reader told all 87 are TOML fences never learns the gate is skipping
+    reader told all 84 are TOML fences never learns the gate is skipping
     English apostrophes in two workflows, and would read a fence count
     that had quietly become a prose count as no change at all.
 

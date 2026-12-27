@@ -5,6 +5,14 @@
 **Amended by:** [ADR-0077](./0077-the-toolchain-floats-on-stable.md) — `fuzz-pr`
 uses the floating nightly, so §Consequences' "pinned nightly" no longer ages.
 
+**Amended (2026-12-26, #1553):** §4 is left as it was decided, but `fuzz-pr` no
+longer runs on a pull request or from that list of paths. It runs after the
+merge, on a push to `master`, and also nightly and on a dispatch
+([#1117](https://github.com/justin13888/Sunrise/issues/1117)).
+`.github/scripts/fuzz-pr-plan.py` picks its targets by the crates each harness
+names, with the exceptions written there. The rule is in
+[`../10-cross-cutting/testing.md` §CI shape](../10-cross-cutting/testing.md#ci-shape).
+
 **Built by** [#365](https://github.com/justin13888/Sunrise/issues/365).
 
 **Depends on** the threat model of record,
