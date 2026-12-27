@@ -1122,8 +1122,8 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["reminders", "plan"],
         "",
-        "{enabled, zone_unknown, planned: [{identifier, fire_at_ms, kind, entity, title, \
-             body}], unscheduled: [{entity, kind, reason}], wind_down, catalog: [notification], \
+        "{enabled, zone_unknown, device_removed, planned: [{identifier, fire_at_ms, kind, \
+             entity, title, body}], unscheduled: [{entity, kind, reason}], wind_down, catalog: [notification], \
              alerts: [notification]}",
         PLAIN,
     ),

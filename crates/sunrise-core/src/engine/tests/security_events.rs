@@ -138,6 +138,8 @@ fn security_events_are_what_happened_after_this_device_joined() {
         Some((K::DeviceRevoked, false))
     );
     assert_eq!(on_a.last().unwrap().at_ms, T0 + 240_000);
+    let removed = |e: &Engine, db: &Db| e.this_device_removed(db).unwrap();
+    assert_eq!((removed(&b, &bdb), removed(&a, &adb)), (true, false));
 }
 
 #[test]

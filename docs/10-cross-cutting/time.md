@@ -432,7 +432,7 @@ time of the read, so a `floating` 09:00 reminder moves to 09:00 in the new
 zone and a `zoned` one keeps its instant, and returns with them the candidates
 it could not schedule (§2). A notification's identifier is what it is about,
 never its fire time ([#520](https://github.com/justin13888/Sunrise/issues/520),
-[ADR-0084](../11-adr/0084-every-device-reminds.md) §4), so a moved reminder
+[ADR-0085](../11-adr/0085-every-device-reminds.md) §4), so a moved reminder
 replaces its request.
 
 ## 8. Test matrix

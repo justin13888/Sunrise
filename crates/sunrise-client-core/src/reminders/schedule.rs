@@ -12,13 +12,13 @@ use sunrise_domain::{
 };
 use sunrise_id::EntityRef;
 
-use super::alerts::{raise_alerts, AlertInputs, SyncHealth};
+use super::alerts::{raise_alerts, removal_alert, AlertInputs, SyncHealth};
 use super::plan::{extended, place_all, snoozed, stale, Placement};
 use super::policy::{notification_policy, NotificationPolicy};
 use super::sources::{candidates, Candidate, RunningSession, Sources};
 use super::{
     reconcile, Changes, ClockStyle, DeliveredNotification, NotificationLedger, PendingNotification,
-    PlannedNotification, ALERT_PREFIX, MAX_SCHEDULED,
+    PlannedNotification, ALERT_PREFIX, MAX_SCHEDULED, PREFIX,
 };
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -76,6 +76,9 @@ pub struct Schedule {
     /// Whether the reader's zone is a stand-in, so a floating reminder may
     /// be at the wrong wall clock.
     pub zone_unknown: bool,
+    /// Whether the account removed this device, so nothing is planned and
+    /// nothing may name a task here.
+    pub device_removed: bool,
 }
 
 /// Everything a plan reads from the vault, once.
@@ -169,9 +172,10 @@ pub(super) async fn read_inputs(
 /// moves to its wall clock in the new zone under the same identifier, and an
 /// unchanged plan reconciles to nothing.
 ///
-/// Two ways it ends with nothing planned are not failures: the OS refused
-/// permission, and this device's switch is off. Each withdraws whatever is
-/// held. Security alerts are posted with the switch off too.
+/// Three ways it ends with nothing planned are not failures: the OS refused
+/// permission, this device's switch is off, and the account removed this
+/// device. Each withdraws whatever is held. Security alerts are posted with
+/// the switch off too; a removed device posts its removal and nothing else.
 ///
 /// The soonest [`MAX_SCHEDULED`] are planned, less the alerts the OS is still
 /// holding, so nothing far off ever takes the place of something near.
@@ -179,7 +183,50 @@ pub(super) async fn read_inputs(
 /// # Errors
 ///
 /// A failed read of the vault.
-pub async fn schedule(core: &Core, req: ScheduleRequest) -> Result<Schedule, CoreError> {
+pub async fn schedule(core: &Core, mut req: ScheduleRequest) -> Result<Schedule, CoreError> {
+    let removal = removal_alert(core.device_id(), crate::vocab::instant_at(req.now_ms));
+    if core.this_device_removed()? {
+        return quieted(core, req, removal).await;
+    }
+    // Reinstated, if it was ever removed: that alert is no longer true, and a
+    // second removal is news again.
+    req.ledger.posted.remove(&removal.identifier);
+    let says_so = req
+        .delivered
+        .iter()
+        .any(|d| d.identifier == removal.identifier);
+    let mut s = plan_every_kind(core, req).await?;
+    if says_so {
+        s.changes.clear.push(removal.identifier);
+    }
+    Ok(s)
+}
+
+/// The schedule of a device the account removed: nothing, everything held or
+/// shown taken down, and `removal` posted once.
+async fn quieted(
+    core: &Core,
+    req: ScheduleRequest,
+    removal: PlannedNotification,
+) -> Result<Schedule, CoreError> {
+    let mut ledger = req.ledger;
+    ledger.quieted(req.now_ms);
+    let changes = all_but(&removal.identifier, &req.pending, &req.delivered);
+    let says_so = req.authorized && ledger.posted.insert(removal.identifier.clone());
+    Ok(Schedule {
+        planned: Vec::new(),
+        changes,
+        alerts: says_so.then_some(removal).into_iter().collect(),
+        ledger,
+        policy: read_policy(core).await?,
+        unscheduled: Vec::new(),
+        zone_unknown: core.zone_unknown(),
+        device_removed: true,
+    })
+}
+
+/// [`schedule`] on a device that is the account's.
+async fn plan_every_kind(core: &Core, req: ScheduleRequest) -> Result<Schedule, CoreError> {
     let policy = read_policy(core).await?;
     let mut ledger = req.ledger;
     let now = crate::vocab::instant_at(req.now_ms);
@@ -231,8 +278,7 @@ pub async fn schedule(core: &Core, req: ScheduleRequest) -> Result<Schedule, Cor
         }
         ledger = after;
     } else {
-        ledger.nudge_planned = None;
-        ledger.held = BTreeMap::new();
+        ledger.quieted(req.now_ms);
     }
 
     let wants_shared =
@@ -272,6 +318,7 @@ pub async fn schedule(core: &Core, req: ScheduleRequest) -> Result<Schedule, Cor
         .filter(|a| a.fire_at_ms > now.as_millisecond())
         .count();
     planned.truncate(MAX_SCHEDULED.saturating_sub(waiting));
+    ledger.hand_over(&planned, now);
 
     let mut changes = reconcile(&planned, &req.pending);
     changes.clear = clear;
@@ -283,7 +330,33 @@ pub async fn schedule(core: &Core, req: ScheduleRequest) -> Result<Schedule, Cor
         policy,
         unscheduled,
         zone_unknown: core.zone_unknown(),
+        device_removed: false,
     })
+}
+
+/// Take down everything of this app's the OS holds or shows, posted alerts
+/// included, but the one named `kept`.
+fn all_but(
+    kept: &str,
+    pending: &[PendingNotification],
+    delivered: &[DeliveredNotification],
+) -> Changes {
+    let goes = |id: &&String| id.starts_with(PREFIX) && *id != kept;
+    Changes {
+        cancel: pending
+            .iter()
+            .map(|p| &p.identifier)
+            .filter(goes)
+            .cloned()
+            .collect(),
+        clear: delivered
+            .iter()
+            .map(|d| &d.identifier)
+            .filter(goes)
+            .cloned()
+            .collect(),
+        ..Changes::default()
+    }
 }
 
 /// What the OS Focus filter `scope` leaves audible: everything about no

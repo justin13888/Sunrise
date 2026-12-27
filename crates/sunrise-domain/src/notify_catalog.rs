@@ -407,15 +407,29 @@ pub struct FocusWindow {
     pub end: Option<Timestamp>,
 }
 
+impl FocusWindow {
+    /// When it lets go of what it holds: [`FOCUS_RELEASE_S`] after its planned
+    /// end. One that names no end lets go [`QUIET_HOURS_QUEUE_CAP_S`] after it
+    /// began, the longest any notification waits, so one left running for days
+    /// holds nothing after that.
+    #[must_use]
+    pub fn release(&self) -> Timestamp {
+        let (from, after) = match self.end {
+            Some(end) => (end, FOCUS_RELEASE_S),
+            None => (self.start, QUIET_HOURS_QUEUE_CAP_S),
+        };
+        from.saturating_add(SignedDuration::from_secs(after))
+            .unwrap_or(Timestamp::MAX)
+    }
+}
+
 /// What `sessions` do to a notification of `kind` due at `at`, under the
-/// quiet-hours `policy`: `Some(at)` untouched, `Some(later)` held until 30 s
-/// after the session it falls in ends, `None` dropped.
+/// quiet-hours `policy`: `Some(at)` untouched, `Some(later)` held until the
+/// session it falls in lets go ([`FocusWindow::release`]), `None` dropped.
 ///
 /// A held notification follows the quiet-hours rule (§Focus suppression):
 /// dropped under `drop`, and dropped when the wait from `at` would pass
-/// [`QUIET_HOURS_QUEUE_CAP_S`]. An open-ended session has no end to wait
-/// for, so what falls in it is dropped, as a queued notification still
-/// inside quiet hours at its cap is.
+/// [`QUIET_HOURS_QUEUE_CAP_S`].
 #[must_use]
 pub fn focus_hold(
     at: Timestamp,
@@ -426,14 +440,10 @@ pub fn focus_hold(
     if kind.passes_focus() {
         return Some(at);
     }
-    let release = |end: Timestamp| end + SignedDuration::from_secs(FOCUS_RELEASE_S);
-    let Some(session) = sessions
-        .iter()
-        .find(|s| at >= s.start && s.end.is_none_or(|end| at < release(end)))
-    else {
+    let Some(session) = sessions.iter().find(|s| at >= s.start && at < s.release()) else {
         return Some(at);
     };
-    let until = release(session.end?);
+    let until = session.release();
     let wait = until.as_second() - at.as_second();
     (policy == QuietHoursPolicy::Queue && wait <= QUIET_HOURS_QUEUE_CAP_S).then_some(until)
 }

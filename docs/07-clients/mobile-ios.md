@@ -505,9 +505,10 @@ Each run (`SessionModel.backgroundSync`, `apps/apple/Sunrise/Sync/`):
    returns whether that happened, how many changes the vault published
    meanwhile, and the driver's state. The driver keeps running afterwards; a
    suspended process simply stops scheduling it.
-4. **Re-plans local notifications and republishes the widget snapshot** from
-   the vault it just synced, binding the app's surfaces to it first on a cold
-   launch.
+4. **Re-plans local notifications and republishes the widget snapshot**,
+   binding the app's surfaces to the vault first on a cold launch. It does so as
+   soon as the vault is open, so a run with no relay, no sign-in or no network
+   still tops up the schedule, and again once a sync has ended, however it ended.
 5. **Files the push token** if the relay does not hold it
    ([Push handling](#push-handling)).
 
@@ -517,8 +518,8 @@ Each run (`SessionModel.backgroundSync`, `apps/apple/Sunrise/Sync/`):
 in, and cancels the run behind that answer. The cancel reaches Rust through
 the `SyncCancel` handle `CoreBridge.syncOnce` passes in, because UniFFI's
 async glue does not forward a Swift task's cancellation; `sync_once` returns
-as soon as it sees it, and nothing after the sync (the re-plan, the token
-upload) runs. Nothing is half applied: the
+as soon as it sees it. What had landed is still re-planned, and the token upload
+does not run. Nothing is half applied: the
 wait holds no transaction, and the driver commits each inbound op whole while
 the database lock is held, never across an await. The next run resumes from
 the cursors the committed ops advanced.

@@ -358,6 +358,9 @@ pub struct NotificationSchedule {
     /// The reader's zone is a stand-in: report the OS zone
     /// ([`SunriseCore::on_time_zone_changed`]) and schedule again.
     pub zone_unknown: bool,
+    /// The account removed this device: nothing is planned, and the client
+    /// posts nothing of its own that names a task.
+    pub device_removed: bool,
 }
 
 /// See [`sunrise_client_core::reminders::PressOutcome`].
@@ -368,7 +371,12 @@ pub enum NotificationPressOutcome {
     Done,
     /// The notification no longer stands: do nothing.
     Stale,
-    /// Snooze this task as the lists do.
+    /// Complete this task as the lists do, so that it can be undone.
+    CompleteTask {
+        /// The task.
+        task: EntityRef,
+    },
+    /// Snooze this task as the lists do, so that it can be undone.
     SnoozeTask {
         /// The task.
         task: EntityRef,
@@ -435,6 +443,7 @@ impl SunriseCore {
             ledger_json: s.ledger.to_json(),
             unscheduled: s.unscheduled.iter().map(Into::into).collect(),
             zone_unknown: s.zone_unknown,
+            device_removed: s.device_removed,
         })
     }
 
@@ -457,6 +466,9 @@ impl SunriseCore {
         Ok(match plan::press(&self.inner, now_ms, &press).await? {
             plan::PressOutcome::Done => NotificationPressOutcome::Done,
             plan::PressOutcome::Stale => NotificationPressOutcome::Stale,
+            plan::PressOutcome::CompleteTask(task) => {
+                NotificationPressOutcome::CompleteTask { task }
+            }
             plan::PressOutcome::SnoozeTask(task, span) => {
                 NotificationPressOutcome::SnoozeTask { task, span }
             }

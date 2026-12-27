@@ -250,6 +250,7 @@ async fn print_plan(ctx: &Ctx<'_>) -> CmdResult {
         sunrise_cli::json::print(&serde_json::json!({
             "enabled": s.policy.enabled,
             "zone_unknown": s.zone_unknown,
+            "device_removed": s.device_removed,
             "planned": s.planned.iter().filter_map(reminder_json).collect::<Vec<_>>(),
             "unscheduled": s.unscheduled.iter().map(unscheduled_json).collect::<Vec<_>>(),
             "wind_down": wind_down_json(ctx, &s.planned).await?,
@@ -264,6 +265,9 @@ async fn print_plan(ctx: &Ctx<'_>) -> CmdResult {
             "{}",
             strings::general::note(&strings::reminders::disabled())
         );
+    }
+    if s.device_removed {
+        eprintln!("{}", strings::general::note(&strings::reminders::removed()));
     }
     if s.zone_unknown {
         eprintln!("{}", strings::general::note(&strings::tz::unknown_note()));

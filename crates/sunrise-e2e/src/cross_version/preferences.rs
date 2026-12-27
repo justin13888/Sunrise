@@ -1,6 +1,6 @@
 //! A snoozed notification crossing two builds: the newer one writes it as a
 //! preference the older one has never heard of, which has to keep it through
-//! its own preference writes, its compaction and its upgrade (ADR-0084 §3).
+//! its own preference writes, its compaction and its upgrade (ADR-0085 §3).
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -62,8 +62,8 @@ fn a_reminder_held_by_a_focus_session_goes_out_when_it_ends() {
     assert!(c.plan(&mut ledger).is_empty());
 }
 
-/// An open-ended session names no end, so nothing is with the OS while it
-/// runs; what it held goes out when it ends.
+/// An open-ended session lets go of what it holds when it ends, and four hours
+/// after it began at the latest: that one is with the OS from the start.
 #[test]
 fn an_open_ended_session_releases_what_it_held() {
     let mut c = Case::bare();
@@ -73,22 +73,76 @@ fn an_open_ended_session_releases_what_it_held() {
     ];
     c.sessions = vec![session(FocusKind::Work, "2026-03-02T10:00Z", None)];
     let mut ledger = NotificationLedger::new();
-    assert!(c.plan(&mut ledger).is_empty());
+    let fires =
+        |plan: &[PlannedNotification]| -> Vec<i64> { plan.iter().map(|n| n.fire_at_ms).collect() };
+    let cap = ms("2026-03-02T14:00Z");
+    assert_eq!(fires(&c.plan(&mut ledger)), [cap, cap]);
     let mut c = c.at("2026-03-02T11:00Z");
     c.sessions.clear();
-    let plan = c.plan(&mut ledger);
-    let out: Vec<_> = plan.iter().map(|n| n.fire_at_ms).collect();
-    assert_eq!(out, [ms("2026-03-02T11:00:30Z"), ms("2026-03-02T12:00Z")]);
+    assert_eq!(
+        fires(&c.plan(&mut ledger)),
+        [ms("2026-03-02T11:00:30Z"), ms("2026-03-02T12:00Z")]
+    );
+}
 
-    // Past the cap it is dropped, as one still quiet at the cap is.
+/// The end came while the phone slept: what was held rang at the cap, and the
+/// next plan does not ring it again.
+#[test]
+fn an_open_ended_session_that_ends_unseen_costs_no_reminder() {
+    let mut c = Case::bare();
+    c.reminders = vec![
+        task_at(1, "2026-03-02T10:20Z"),
+        task_at(2, "2026-03-03T09:00Z"),
+    ];
+    c.sessions = vec![session(FocusKind::Work, "2026-03-02T10:00Z", None)];
     let mut ledger = NotificationLedger::new();
-    let mut late = Case::bare();
-    late.reminders = vec![task_at(1, "2026-03-02T10:20Z")];
-    late.sessions = vec![session(FocusKind::Work, "2026-03-02T10:00Z", None)];
-    late.plan(&mut ledger);
-    let mut late = late.at("2026-03-02T15:00Z");
-    late.sessions.clear();
-    assert!(late.plan(&mut ledger).is_empty());
+    let held = c.plan(&mut ledger);
+    let fires: Vec<_> = held.iter().map(|n| n.fire_at_ms).collect();
+    assert_eq!(
+        fires,
+        [ms("2026-03-02T14:00Z"), ms("2026-03-03T09:00Z")],
+        "the next day's is not this session's to hold"
+    );
+    let mut c = c.at("2026-03-02T15:00Z");
+    c.sessions.clear();
+    assert_eq!(c.plan(&mut ledger), held[1..]);
+}
+
+/// Left running for days, or synced long after it began, a session holds
+/// nothing past its cap.
+#[test]
+fn a_session_left_running_holds_nothing_past_its_cap() {
+    let mut c = Case::bare().at("2026-03-04T10:00Z");
+    c.reminders = vec![
+        task_at(1, "2026-03-04T10:20Z"),
+        task_at(2, "2026-03-04T18:00Z"),
+    ];
+    c.sessions = vec![session(FocusKind::Work, "2026-03-02T10:00Z", None)];
+    let fires: Vec<_> = c.fresh().iter().map(|n| n.fire_at_ms).collect();
+    assert_eq!(fires, [ms("2026-03-04T10:20Z"), ms("2026-03-04T18:00Z")]);
+}
+
+/// A session another device started reaches this one after a reminder rang
+/// here: it is not rung a second time when the session ends.
+#[test]
+fn a_session_synced_late_does_not_ring_again_what_rang() {
+    let mut c = Case::bare();
+    c.reminders = vec![
+        task_at(1, "2026-03-02T10:20Z"),
+        task_at(2, "2026-03-02T10:24Z"),
+    ];
+    let mut ledger = NotificationLedger::new();
+    assert_eq!(c.plan(&mut ledger).len(), 2);
+    let mut c = c.at("2026-03-02T10:22Z");
+    c.sessions = vec![session(FocusKind::Work, "2026-03-02T10:00Z", None)];
+    for _ in 0..2 {
+        let held = c.plan(&mut ledger);
+        let ids: Vec<_> = held.iter().filter_map(|n| n.entity).collect();
+        assert_eq!(ids, [task(2)], "and only what is still to ring is held");
+    }
+    // One this device never had a request for has not rung here.
+    c.reminders.push(task_at(3, "2026-03-02T10:21Z"));
+    assert_eq!(c.plan(&mut ledger).len(), 2);
 }
 
 /// A reminder that rang before the session began is not released by its end.

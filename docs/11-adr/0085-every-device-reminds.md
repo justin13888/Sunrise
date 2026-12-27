@@ -1,4 +1,4 @@
-# 0084 — Every device reminds, and a snooze is synced
+# 0085 — Every device reminds, and a snooze is synced
 
 **Status:** accepted
 
@@ -47,10 +47,32 @@ word shown, so a renamed task replaces its request.
 reminders and waiting alerts count, and nothing far off displaces something
 near.
 
+**6. A device removed from the account is quieted as a sign-out is.** It may be
+lost, and its reminders are task titles on a lock screen. Once it knows it was
+removed it takes down every notification it holds or shows, schedules none, and
+posts one alert that says it was removed and that reminders have stopped there.
+That alert names no task. Whether it is removed is read from the vault's
+revocation register on every re-plan, so a device reinstated later
+([ADR-0056](./0056-a-revocation-is-withdrawn-only-by-its-author.md)) plans again by itself, and
+a second removal is announced again.
+
+**7. A running session with no planned end holds a reminder for four hours at
+most**, counted from its start: the cap quiet hours already have. What it holds
+is with the OS for that moment from the beginning, so a phone that sleeps
+through the session's end still rings. Nothing due after the cap is held.
+
+**8. Whoever opens a vault re-plans before letting go of it.** A window, a
+notification's button, a background run, an App Intent and a Focus filter all
+go through one place that reads the OS permission again and re-plans, whatever
+became of the work in between.
+
 ## Alternatives considered
 
 | Alternative | Why not |
 |---|---|
+| **A removed device keeps reminding, since its vault is still open** | Whoever holds a lost phone would go on being shown its tasks. |
+| **A removed device goes quiet on the relay's refusal** | The relay refuses it with the answer it gives an unknown device or a bad signature, so a fault there would silence a device nobody removed. |
+| **A session with no end drops what falls in it** | One left running costs every reminder after it. |
 | **The device used last reminds** | Needs a heartbeat to the relay, and is wrong for someone who has just picked up the other device. |
 | **An op per notification shown, so only the first device rings** | Two offline devices both ring anyway, and every reminder writes to the log. |
 | **A snooze field on the task** | Four of the kinds that can be snoozed are about no task, and it would need a migration. |
@@ -62,6 +84,9 @@ near.
   the switch off on three.
 - A device that is offline keeps showing a reminder answered elsewhere until it
   syncs.
+- A device that was offline when it was removed goes on reminding until the
+  removal reaches it. The relay refuses its next session before any op is sent,
+  so one that never syncs again is not quieted by this.
 - An older build does not read a snooze. It rings at the old time, and does not
   lose the entry.
 

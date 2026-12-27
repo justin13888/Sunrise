@@ -227,6 +227,12 @@ impl Engine {
             .collect())
     }
 
+    /// Whether this device is in the revocation register, as this replica
+    /// has it.
+    pub(crate) fn this_device_removed(&self, db: &Db) -> Result<bool, EngineError> {
+        Ok(self.is_revoked(db.conn(), &self.keychain.device_id())?)
+    }
+
     /// The security events this replica holds from after this device's own
     /// certificate was made (§Security events): another device joining, a
     /// device revoked, a rotation that retired the recovery code. Ordered

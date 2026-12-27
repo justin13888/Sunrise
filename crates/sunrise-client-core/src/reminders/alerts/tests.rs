@@ -165,7 +165,10 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
     c.events = vec![revoked, retired];
     let posted = c.raise(&mut ledger);
     assert_eq!(posted.len(), 2);
-    assert_eq!(posted[0].body, "This device was removed from your account.");
+    assert_eq!(
+        posted[0].body,
+        "This device was removed from your account. Reminders have stopped here."
+    );
     assert_eq!(posted[1].kind, NotificationKind::RecoveryCode);
     assert_eq!(
         posted[1].identifier,

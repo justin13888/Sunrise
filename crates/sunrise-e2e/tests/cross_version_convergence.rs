@@ -423,7 +423,7 @@ fn a_snapshot_and_a_compaction_cross_the_two_builds() {
     assert_snapshots_cross(&baseline_mode());
 }
 
-/// A snoozed notification crosses a build that has no snoozes (ADR-0084 §3).
+/// A snoozed notification crosses a build that has no snoozes (ADR-0085 §3).
 #[test]
 #[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
 fn a_snoozed_notification_crosses_the_two_builds() {

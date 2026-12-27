@@ -362,15 +362,15 @@ async fn a_snooze_pressed_twice_moves_the_notification_once() {
     let s = later(&core, next).await;
     assert_eq!(about_tasks(&s)[0].fire_at_ms, at(next) + 60 * 60_000);
 
-    // Mark Done on the one on screen now completes the task, and after that no
-    // button does anything.
+    // Mark Done on the one on screen now is the client's to run, so that it can
+    // be undone, and after that no button does anything.
     let rings = s.planned.iter().find(|n| n.entity == Some(id)).unwrap();
     let done = Action::MarkDone;
-    assert_eq!(pressed(&core, next, rings, done).await, PressOutcome::Done);
-    let QueryResult::Task(t) = core.query(Query::EntityById(id)).await.unwrap() else {
-        panic!("the task is there");
-    };
-    assert_eq!(t.state.effective(), sunrise_domain::TaskState::Done);
+    assert_eq!(
+        pressed(&core, next, rings, done).await,
+        PressOutcome::CompleteTask(id)
+    );
+    core.submit(Command::CompleteTask(id)).await.unwrap();
     assert_eq!(pressed(&core, next, rings, done).await, PressOutcome::Stale);
     core.shutdown().await;
 }

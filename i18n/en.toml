@@ -321,6 +321,18 @@ lead_minutes = "{minutes, plural, one {# minute before} other {# minutes before}
 lead_caption = "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this."
 # Label beside the number of reminders the system is holding right now.
 scheduled_now = "Scheduled now"
+# Label beside the number of reminders that could not be scheduled, over the
+# captions that say why.
+unplaced = "Could not be scheduled"
+# One caption per reason, under that label. {count} is how many reminders it is
+# true of; {reason} is a sentence fragment from the core.
+unplaced_reason = "{count, plural, one {# reminder} other {# reminders}}: {reason}"
+# In place of nothing being said, when the device's time zone could not be read.
+# Must keep that reminders may ring at the wrong time.
+zone_unknown = "The time zone of this {device} is not known, so reminders may ring at the wrong time. Check it in system settings."
+# When this device was removed from the account. Must keep that no reminders are
+# scheduled here.
+device_removed = "This {device} was removed from your account, so no reminders are scheduled here."
 # Under that caption when the settings could not be read from or
 # written to the vault. {reason} is the error. Must keep that the values shown
 # may not be the ones in effect.
@@ -3474,6 +3486,7 @@ unknown_kind = "unknown notification kind `{kind}`; `sunrise reminders kinds` li
 # {kind} is a security notification's name.
 always_on = "`{kind}` is a security notification and cannot be turned off"
 disabled = "reminders are switched off on this device (notifications.enabled), so nothing is planned"
+removed = "this device was removed from the account, so nothing is planned"
 # A reminder the planner could not place. {entity} is its id; {reason} why.
 unscheduled = "{entity} has a reminder that cannot be placed: {reason}"
 

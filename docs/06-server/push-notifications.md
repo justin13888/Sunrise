@@ -231,6 +231,6 @@ Documented as a tradeoff for self-hosters.
 
 Every device schedules every reminder with its own OS, and one answered on one
 device goes from the others when they sync
-([ADR-0084](../11-adr/0084-every-device-reminds.md)).
+([ADR-0085](../11-adr/0085-every-device-reminds.md)).
 
 Local notifications carry plaintext (because they're rendered on the device that has the keys). The server is not involved.

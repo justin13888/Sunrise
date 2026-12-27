@@ -3181,6 +3181,14 @@ pub mod reminders {
         out
     }
 
+    /// this device was removed from the account, so nothing is planned
+    #[must_use]
+    pub fn removed() -> String {
+        let mut out = String::new();
+        out.push_str("this device was removed from the account, so nothing is planned");
+        out
+    }
+
     /// {entity} has a reminder that cannot be placed: {reason}
     #[must_use]
     pub fn unscheduled(entity: &str, reason: &str) -> String {

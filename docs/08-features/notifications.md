@@ -131,7 +131,7 @@ What exists today, read from the tree:
   The seam exports it as `SunriseCore::schedule_notifications`, and
   `sunrise reminders plan` prints it.
 - **An identifier says what a notification is about, never when it fires**
-  ([ADR-0084](../11-adr/0084-every-device-reminds.md) §4). It is
+  ([ADR-0085](../11-adr/0085-every-device-reminds.md) §4). It is
   `sunrise.notify.<kind>`, then the entity, then a date or occurrence key. A
   revision stored with the request covers the instant and every word, so a
   moved or renamed task replaces its request and an unchanged plan touches the
@@ -147,16 +147,24 @@ What exists today, read from the tree:
 - **The Apple clients** share `ReminderScheduler`
   (`apps/apple/Sunrise/Notifications/ReminderScheduler.swift`). It re-plans on
   every change batch, on a clock or calendar-day change, on a zone change, when
-  a notification setting changes, and at the end of every iOS background run
-  ([`mobile-ios.md`](../07-clients/mobile-ios.md#background-sync)). How soon a
-  background run comes is the OS's choice, and on iOS an event from a peer waits
-  for one. Each calendar trigger carries its zone, so it keeps its instant after
-  a zone change.
+  a notification setting changes, and whenever something other than a window has
+  had the vault: a notification's button, an iOS background run
+  ([`mobile-ios.md`](../07-clients/mobile-ios.md#background-sync)), an App Intent
+  and a Focus filter. Each re-plan asks the OS for its permission first. How soon
+  a background run comes is the OS's choice, and on iOS an event from a peer
+  waits for one. Each calendar trigger names its instant in UTC, so it fires then
+  after a zone change and in the hour a clock change repeats.
 - **Notifications leave with the vault.** They carry task titles, so closing,
   locking or switching a vault withdraws every one, waiting or on screen.
   Signing out does the same and keeps the device quiet until the next sign-in,
   or until its switch is turned on again: the vault is still open and usable
   after a sign-out. A session that lapses by itself is not a sign-out.
+- **A device removed from the account goes quiet**
+  ([ADR-0085](../11-adr/0085-every-device-reminds.md) §6). Once the removal has
+  reached it, everything it holds or shows is taken down, nothing is scheduled,
+  and one alert says it was removed and that reminders have stopped there. It
+  plans again if it is reinstated. A device that was offline when it was removed
+  goes on until the removal reaches it.
 - **Wind-down's Time Sensitive entitlement** is on the Mac's Release build and
   both iOS builds. The App ID capability and the provisioning profiles that
   grant it to a signed build are not in place yet
@@ -294,16 +302,18 @@ During an in-app focus session ([`focus-mode.md`](./focus-mode.md)), only that
 session's own end and break notifications (#9) and security events fire. Every
 other kind is queued under the quiet-hours rule until 30 s after the session's
 planned end: dropped under `drop`, and dropped when that wait passes the 4-hour
-cap. An open-ended session has no end to wait for, so what falls in it is
-dropped, as a notification still inside quiet hours at its cap is. A held
-reminder says "Held for focus" where quiet hours would say "Held for quiet
+cap. An open-ended session counts as one that ends four hours after it began, so
+what falls due in those hours is with the OS for their end, and nothing due later
+is held however long the session is left running. Ending it lets go of the rest
+at once. A reminder that rang before a session reached this device by sync is not
+rung again. A held reminder says "Held for focus" where quiet hours would say "Held for quiet
 hours". Ending the session early releases what it held on the next re-plan.
 
 ## Every device reminds
 
 Every device the account is on sends every kind, and each has one switch of its
 own, `notifications.enabled`
-([ADR-0084](../11-adr/0084-every-device-reminds.md)). The device-local kinds
+([ADR-0085](../11-adr/0085-every-device-reminds.md)). The device-local kinds
 (#12, #18 and #16's token-rejected case) are about the device they fire on.
 
 Completing, skipping, moving or snoozing on one device clears the reminder on
@@ -335,7 +345,8 @@ same result. **Defer…** and **Move Open Tasks to Tomorrow** are deferrals: eac
 writes `planned_at` and `+1` on `deferred_count` per task, the same ops as
 `Command::Triage` with `Defer` ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)
 §4). An action the OS cannot show as a button remains reachable from the view
-the notification opens.
+the notification opens. **Mark Done**, **Skip** and a task's snooze can be undone
+like the same act in a list.
 
 ## Settings → Notifications
 
@@ -343,8 +354,10 @@ Lists every kind this platform sends, in catalog order with its toggle (security
 events shown as always on), its timing where it has one, and this device's
 delivery state (permission, time-sensitive allowed). A kind nothing sends yet
 has no row: #16 gets its switch when it is built. Also: this device's own
-switch, global lead times and quiet hours. On desktop, each row's action shows
-its shortcut hint where one exists ([`keyboard.md`](./keyboard.md)).
+switch, global lead times and quiet hours. Under how many are scheduled it says
+what is not: how many reminders could not be placed and why, that the device's
+time zone is not known, or that the device was removed from the account. On
+desktop, each row's action shows its shortcut hint where one exists ([`keyboard.md`](./keyboard.md)).
 
 ## Preference keys
 

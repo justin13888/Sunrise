@@ -79,6 +79,19 @@ impl Core {
         Ok(self.engine.security_events(&db)?)
     }
 
+    /// Whether this replica believes this device was removed from the
+    /// account. False again once the removal is withdrawn and that has
+    /// synced here, so it is read on every plan and never remembered.
+    ///
+    /// # Errors
+    ///
+    /// [`CoreError::Closed`] after close, or the failed read.
+    pub fn this_device_removed(&self) -> Result<bool, CoreError> {
+        self.ensure_open()?;
+        let db = self.db.lock();
+        Ok(self.engine.this_device_removed(&db)?)
+    }
+
     /// When the oldest op the relay has not acknowledged was queued, epoch
     /// ms, or `None` when nothing waits (#12).
     ///

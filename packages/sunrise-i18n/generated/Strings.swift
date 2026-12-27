@@ -281,6 +281,20 @@ enum L10n {
             static var leadCaption: String { L10n.tr("apple.account.notifications.lead_caption") }
             /// Scheduled now
             static var scheduledNow: String { L10n.tr("apple.account.notifications.scheduled_now") }
+            /// Could not be scheduled
+            static var unplaced: String { L10n.tr("apple.account.notifications.unplaced") }
+            /// {count, plural, one {# reminder} other {# reminders}}: {reason}
+            static func unplacedReason(count: Int, reason: String) -> String {
+                L10n.tr("apple.account.notifications.unplaced_reason", count, reason)
+            }
+            /// The time zone of this {device} is not known, so reminders may ring at the wrong time. Check it in system settings.
+            static func zoneUnknown(device: String) -> String {
+                L10n.tr("apple.account.notifications.zone_unknown", device)
+            }
+            /// This {device} was removed from your account, so no reminders are scheduled here.
+            static func deviceRemoved(device: String) -> String {
+                L10n.tr("apple.account.notifications.device_removed", device)
+            }
             /// These settings could not be read or saved, so the ones shown may not be in effect: {reason}
             static func notStored(reason: String) -> String {
                 L10n.tr("apple.account.notifications.not_stored", reason)

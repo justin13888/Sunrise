@@ -234,12 +234,16 @@ fn a_focus_session_holds_everything_but_its_end_and_security() {
         Some(ts("2026-03-02T15:00:30Z")),
         "exactly the cap still queues"
     );
-    // An open-ended session has no end to wait for.
+    // An open-ended session holds what falls in its first four hours, and no
+    // later than their end.
     let open = [session("2026-03-02T14:00Z", None)];
-    assert_eq!(
-        focus_hold(during, K::TaskReminder, &open, QuietHoursPolicy::Queue),
-        None
-    );
+    let held = |t: &str| focus_hold(ts(t), K::TaskReminder, &open, QuietHoursPolicy::Queue);
+    let cap = Some(ts("2026-03-02T18:00Z"));
+    assert_eq!(held("2026-03-02T14:00Z"), cap, "the first instant is held");
+    assert_eq!(held("2026-03-02T17:59:59Z"), cap);
+    for later in ["2026-03-02T18:00Z", "2026-03-03T14:30Z"] {
+        assert_eq!(held(later), Some(ts(later)));
+    }
     assert_eq!(
         focus_hold(during, K::RecoveryCode, &open, QuietHoursPolicy::Queue),
         Some(during)

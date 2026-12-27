@@ -149,7 +149,7 @@ impl Case {
                 end: extended(s, &self.snoozes),
             })
             .collect();
-        place_all(
+        let planned = place_all(
             all,
             &Placement {
                 now: self.now,
@@ -160,7 +160,9 @@ impl Case {
                 sessions: &windows,
             },
             ledger,
-        )
+        );
+        ledger.hand_over(&planned, self.now);
+        planned
     }
 
     fn fresh(&self) -> Vec<PlannedNotification> {

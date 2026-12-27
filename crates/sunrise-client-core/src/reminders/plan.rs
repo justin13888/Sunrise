@@ -7,10 +7,12 @@
 //! A notification due during a focus session waits for its end, and one due
 //! in quiet hours for theirs. Both are still to fire after they are due, so a
 //! re-plan in between keeps every notification whose *placed* instant is
-//! ahead, whatever its due one. A session that ends early, or that had no
-//! planned end, releases what it held 30 s later; [`NotificationLedger`]
-//! remembers what that is, because nothing else tells a held reminder from
-//! one that has already rung.
+//! ahead, whatever its due one. A session with no planned end holds nothing
+//! past its cap ([`FocusWindow::release`]), so what it holds is with the OS
+//! too, and rings if the device sleeps through its end. A session that ends
+//! early releases what it held 30 s later; [`NotificationLedger`] remembers
+//! what that is and what has rung here, because nothing else tells a held
+//! reminder from one that has already rung.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,10 +96,15 @@ fn through_focus(
     c: &Candidate,
     p: &Placement<'_>,
     before: &BTreeMap<String, HeldForFocus>,
+    rung: &BTreeSet<String>,
     after: &mut BTreeMap<String, HeldForFocus>,
 ) -> Option<Timestamp> {
     if c.kind.passes_focus() {
         return Some(c.due);
+    }
+    // A session that reached this device late cannot hold what rang before.
+    if rung.contains(&c.identifier) {
+        return None;
     }
     let rule = p.quiet.map_or(QuietHoursPolicy::Queue, |q| q.policy);
     let mut remember = |fires_at: Option<Timestamp>, released: bool| {
@@ -159,12 +166,13 @@ pub(super) fn place_all(
     ledger: &mut NotificationLedger,
 ) -> Vec<PlannedNotification> {
     let before = std::mem::take(&mut ledger.held);
+    let rung = ledger.rung(&candidates, p.now);
     let mut after = BTreeMap::new();
     let mut out: Vec<PlannedNotification> = candidates
         .into_iter()
         .filter(|(c, _)| c.due <= p.horizon)
         .filter_map(|(c, is_snoozed)| {
-            let focus = through_focus(&c, p, &before, &mut after)?;
+            let focus = through_focus(&c, p, &before, &rung, &mut after)?;
             // A snooze is a time the user picked, like a sleep time inside
             // the quiet window.
             let at = if is_snoozed || !c.kind.held_by_quiet_hours() {

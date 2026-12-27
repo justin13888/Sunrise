@@ -50,6 +50,9 @@ pub enum PressOutcome {
     Done,
     /// Nothing: the notification no longer stands.
     Stale,
+    /// The caller completes this task itself, as its lists do, through the
+    /// history that can undo it.
+    CompleteTask(EntityRef),
     /// The caller moves the task's plan by this span itself, as its lists do.
     SnoozeTask(EntityRef, SnoozeSpan),
     /// The caller skips this occurrence itself, as its routines screen does,
@@ -106,7 +109,11 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
             .max(inputs.now)
             .checked_add(SignedDuration::from_mins(5))
             .ok(),
-        Action::MarkDone => return complete(core, &as_stored).await,
+        Action::MarkDone => {
+            return Ok(as_stored
+                .entity
+                .map_or(PressOutcome::Stale, PressOutcome::CompleteTask))
+        }
         Action::Skip => return skip(core, &as_stored).await,
         Action::StartFocus => return focus(core, &inputs, &as_stored).await,
         Action::StartBreak | Action::EndSession => {
@@ -170,15 +177,6 @@ async fn snooze(
         }
     }
     Ok(())
-}
-
-/// Complete the task the notification is about.
-async fn complete(core: &Core, c: &Candidate) -> Result<PressOutcome, CoreError> {
-    let Some(id) = c.entity else {
-        return Ok(PressOutcome::Stale);
-    };
-    core.submit(Command::CompleteTask(id)).await?;
-    Ok(PressOutcome::Done)
 }
 
 async fn task(core: &Core, id: EntityRef) -> Result<Option<sunrise_domain::Task>, CoreError> {

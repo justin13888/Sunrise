@@ -117,7 +117,7 @@ fn security_alert(event: &SecurityEvent, now: Timestamp) -> Candidate {
         SecurityEventKind::DeviceRevoked if event.this_device => (
             NotificationKind::DeviceRevoked,
             "Device removed",
-            "This device was removed from your account.".to_owned(),
+            "This device was removed from your account. Reminders have stopped here.".to_owned(),
         ),
         SecurityEventKind::DeviceRevoked => (
             NotificationKind::DeviceRevoked,
@@ -268,6 +268,22 @@ pub fn raise_alerts(
         .unwrap_or_else(|| u64::try_from(now.as_millisecond()).unwrap_or(0));
     ledger.shared_seen_ms = Some(newest.map_or(floor, |n| n.max(floor)));
     out
+}
+
+/// The alert that `device`, which this is, was removed from the account, the
+/// last thing posted here until it is reinstated
+/// (`docs/11-adr/0085-every-device-reminds.md` §6). It names no task.
+pub(super) fn removal_alert(device: [u8; 16], now: Timestamp) -> PlannedNotification {
+    let event = SecurityEvent {
+        kind: SecurityEventKind::DeviceRevoked,
+        subject: device,
+        at_ms: u64::try_from(now.as_millisecond()).unwrap_or(0),
+        nickname: None,
+        this_device: true,
+    };
+    let alert = security_alert(&event, now);
+    let body = alert.body.clone();
+    PlannedNotification::of(alert, &body, now)
 }
 
 #[cfg(test)]
