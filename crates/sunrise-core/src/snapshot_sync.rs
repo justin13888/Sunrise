@@ -40,7 +40,8 @@ use std::collections::{HashMap, HashSet};
 use sunrise_error::ErrorCode;
 use sunrise_sync::{SnapshotPin, SyncState, Transport, TransportError};
 
-use crate::blob_transfer::read_record;
+use crate::blob_transfer::{read_record, RATE_LIMIT_WAIT_TOTAL};
+use crate::blob_upload::put_chunk_within_budget;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError, MetaRead};
 use crate::engine::{EngineError, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM};
@@ -75,6 +76,11 @@ pub(crate) fn blob_id_of(record: &[u8]) -> [u8; 16] {
 ///
 /// Shared with the key bundle's publish (ADR-0069), which travels the same
 /// way.
+///
+/// Attachments spend the same byte budget at the relay, in chunks sent beside
+/// the session, so a refusal for its rate limit is waited out here as it is
+/// there. None of them is sent meanwhile: the session polls those transfers
+/// only while it does nothing else, so the budget this waits for is its own.
 pub(crate) async fn upload<T: Transport + ?Sized>(
     transport: &mut T,
     stream: &[u8; 16],
@@ -85,9 +91,10 @@ pub(crate) async fn upload<T: Transport + ?Sized>(
     let upload = transport
         .blob_init(stream, count, bytes.len() as u64)
         .await?;
+    let mut patience = RATE_LIMIT_WAIT_TOTAL;
     for (idx, chunk) in chunks.iter().enumerate() {
         let idx = u32::try_from(idx).unwrap_or(u32::MAX);
-        transport.blob_put_chunk(&upload, idx, chunk).await?;
+        put_chunk_within_budget(transport, &upload, idx, chunk, &mut patience).await?;
     }
     let hashes: Vec<[u8; 32]> = chunks
         .iter()

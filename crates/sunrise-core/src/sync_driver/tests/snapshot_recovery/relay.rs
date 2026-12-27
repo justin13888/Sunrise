@@ -32,6 +32,8 @@ pub(super) struct EvictingRelay {
     /// is whole.
     pub(super) fails_after: Option<u32>,
     pub(super) refuses: bool,
+    /// Refuse the next chunk sent, for a rate limit that is over this much later.
+    pub(super) limited: Option<Duration>,
 }
 
 impl EvictingRelay {
@@ -176,7 +178,15 @@ impl Transport for EvictingTransport {
         bytes: &[u8],
     ) -> Result<(), TransportError> {
         let upload: usize = upload.parse().unwrap();
-        self.0.lock().uploads[upload].extend_from_slice(bytes);
+        let mut relay = self.0.lock();
+        if let Some(wait) = relay.limited.take() {
+            return Err(TransportError::Server {
+                code: ErrorCode::RateLimited.as_str(),
+                message: "the device's upload budget is spent".into(),
+                retry_after: Some(wait),
+            });
+        }
+        relay.uploads[upload].extend_from_slice(bytes);
         Ok(())
     }
 

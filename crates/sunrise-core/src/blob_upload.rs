@@ -502,7 +502,7 @@ fn refuses_a_file(code: ErrorCode) -> bool {
 }
 
 /// Send one chunk, waiting out the relay's rate limit while `patience` lasts.
-async fn put_chunk_within_budget<T: Transport + ?Sized>(
+pub(crate) async fn put_chunk_within_budget<T: Transport + ?Sized>(
     transport: &mut T,
     upload_id: &str,
     idx: u32,
