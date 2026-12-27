@@ -363,3 +363,35 @@ struct BlockLayoutTests {
         #expect(!block.isTask)
     }
 }
+
+/// The line under a drag, which VoiceOver is told whenever it changes
+/// (`PlanSummaryLine`, and Upcoming's own three).
+struct PlanSummaryTests {
+    private func diff(committable: Bool = true, truncated: Bool) -> PlanDiffItem {
+        PlanDiffItem(
+            id: "diff",
+            moves: [],
+            unscheduled: [
+                PlanUnscheduledItem(
+                    item: "tsk_1", before: .unplanned, day: "2026-03-04", reason: .noRoomInDay
+                )
+            ],
+            violations: [],
+            committable: committable,
+            truncated: truncated
+        )
+    }
+
+    /// A search that ran out of budget may have missed an arrangement, and
+    /// the line says so; one that finished says nothing of it (#1560).
+    @Test
+    func aSearchThatStoppedEarlySaysThereMayBeABetterWay() {
+        #expect(PlanGhosts.summary(of: diff(truncated: false)) == "Moves 0 · 1 unscheduled")
+        #expect(
+            PlanGhosts.summary(of: diff(truncated: true))
+                == "Moves 0 · 1 unscheduled. There may be a better way to fit everything in."
+        )
+        let refused = diff(committable: false, truncated: true)
+        #expect(PlanGhosts.summary(of: refused) == L10n.Calendar.planRefused)
+    }
+}
