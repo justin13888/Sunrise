@@ -204,3 +204,71 @@ async fn a_repair_stops_answering_a_build_that_drops_the_other_side() {
     let forked: Vec<_> = status.forked.iter().map(|s| s.stream_id).collect();
     assert_eq!(forked, [INBOX]);
 }
+
+/// `it` ticks each day for `days` days. Returns how many records it uploaded.
+async fn uploads_over(account: &Account, it: &mut Publisher<'_>, days: u32) -> usize {
+    it.asked();
+    let mut uploads = 0;
+    for _ in 0..days {
+        account.pass(DAY);
+        it.tick(MetaRead::Whole).await;
+        uploads += it.asked().2;
+    }
+    uploads
+}
+
+/// #1588: a fork this vault learned of while it caught up from a record, and
+/// that nothing it holds shows. The record it pins next has its side, so the
+/// repair is done with that and does not start over each day.
+#[tokio::test]
+async fn a_fork_learned_while_catching_up_is_added_once() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(holder, &write(&twin, "The other").await).await;
+    read(compactor, &write(forked, "One side").await).await;
+    write(compactor, "Lacking").await;
+    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
+    let mut transport = EvictingTransport(Arc::clone(&relay));
+    assert_eq!(
+        crate::snapshot_sync::recover(holder, &mut transport, INBOX, &mut TriedPins::new()).await,
+        crate::snapshot_sync::Recovery::Applied
+    );
+    // The other side goes on, so its place in the next record is past the one
+    // here and says nothing of the difference.
+    read(compactor, &write(forked, "One more").await).await;
+    relay.lock().pinned = Some(record_of(compactor, INBOX));
+    let mut it = publisher(holder, &relay);
+    assert_eq!(uploads_over(&account, &mut it, 16).await, 1);
+    let all = ["Lacking", "One more", "One side", "The other"];
+    assert_eq!(titles(holder).await, all);
+    compactor.join_fork(&it.pinned().unwrap()).unwrap();
+    assert_eq!(titles(compactor).await, all);
+}
+
+/// #1588: the relay pinned the record that adds this side of a fork, and the
+/// answer was lost. The pin is then this vault's own, which shows no fork. One
+/// more record is pinned for it, and not one a day.
+#[tokio::test]
+async fn a_fork_whose_pin_was_not_answered_is_added_once_more() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(compactor, &write(forked, "One side").await).await;
+    read(holder, &write(&twin, "The other").await).await;
+    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
+    let mut it = publisher(holder, &relay);
+    account.pass(8 * DAY);
+    relay.lock().fails_after = Some(7);
+    it.tick(MetaRead::Whole).await;
+    {
+        let mut relay = relay.lock();
+        assert_eq!(relay.fails_after.take(), Some(0), "all but the pin");
+        relay.pinned = relay.uploads.last().cloned();
+    }
+    assert_eq!(uploads_over(&account, &mut it, 12).await, 1);
+}

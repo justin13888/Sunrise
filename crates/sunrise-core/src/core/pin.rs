@@ -242,7 +242,8 @@ impl Core {
     }
 
     /// Remember that this device pinned a record of `stream`, with its side of
-    /// `forks` and of every other fork it knows of. `repairs` is whether it did
+    /// `forks` and of every other fork it knows of, those it learned of from a
+    /// record it read earlier too. `repairs` is whether it did
     /// so for a pin that is not its own to keep.
     pub(crate) fn note_fork_added(
         &self,
@@ -252,8 +253,10 @@ impl Core {
     ) {
         let known = Engine::known_forks(&self.db.lock(), &stream).unwrap_or_default();
         self.remember_pin(&stream, |it| {
-            it.forked.extend(known.iter());
-            it.added.extend(forks.union(&known));
+            it.forked.extend(forks.union(&known));
+            // The record has this vault's side of every fork there is, one a
+            // join told of included (#1588).
+            it.added.extend(it.forked.iter());
             it.adds += u32::from(repairs && !it.forked.is_empty());
         });
     }
