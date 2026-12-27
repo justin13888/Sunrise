@@ -345,7 +345,8 @@ document's intent, not yet implemented).
   Spotlight today, but through App Intents (above), which surfaces **actions**,
   not task titles. The two are different features and only the second exists.
 - **specified — Continuity Camera** for attaching a scan from an iPhone. **Not
-  implemented** — attachments come from the file importer or a drop.
+  implemented** — attachments come from the file importer, a drop or a paste
+  ([`../02-domain/attachments.md`](../02-domain/attachments.md#ways-in)).
 - **built — Print / PDF export.** ⌘P and File → Export as PDF…, a
   parity-matrix **SHOULD**. The screen is
   turned into a `PrintDocument` — a title, a stamp and a list of sections of

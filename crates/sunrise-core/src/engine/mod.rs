@@ -681,6 +681,7 @@ impl Engine {
                 now_ms,
             } => self.query_export(db, dataset, format, weeks, now_ms),
             Query::TaskAttachments(task) => Self::query_task_attachments(db, task),
+            Query::AttachmentCounts => Self::query_attachment_counts(db),
             Query::MorningSummary { now_ms } => self.query_morning_summary(db, now_ms),
             Query::EndOfDayPlan { now_ms } => self.query_end_of_day_plan(db, now_ms),
             Query::Upcoming {

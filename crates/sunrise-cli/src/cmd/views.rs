@@ -290,9 +290,6 @@ async fn apply(ctx: &Ctx<'_>, view: &SavedView) -> CmdResult {
         Some(View::Review) => super::reports::review(ctx, &[]).await,
         Some(View::Morning) => super::reports::brief(ctx, &["morning".to_owned()]).await,
         Some(View::Evening) => super::reports::brief(ctx, &["evening".to_owned()]).await,
-        _ => {
-            super::tasks::list(ctx, QueryResult::Tasks(result.tasks));
-            Ok(())
-        }
+        _ => super::tasks::list(ctx, QueryResult::Tasks(result.tasks)).await,
     }
 }

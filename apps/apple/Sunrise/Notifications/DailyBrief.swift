@@ -30,7 +30,7 @@ final class MorningSummaryModel {
     private(set) var nowMs: UInt64 = 0
     private(set) var timeZone: String = TimeZone.current.identifier
     private(set) var errorMessage: String?
-    /// Tasks whose `hard` place requirement is known not to be met here.
+    /// What the rows show that is not in their tasks, read with every refresh.
     private(set) var marks = RowMarks()
 
     /// For the editor sheet a row opens, as ``TaskListModel`` exposes it.
@@ -186,7 +186,7 @@ final class EndOfDayPlanModel {
     private(set) var nowMs: UInt64 = 0
     private(set) var timeZone: String = TimeZone.current.identifier
     private(set) var errorMessage: String?
-    /// Tasks whose `hard` place requirement is known not to be met here.
+    /// What the rows show that is not in their tasks, read with every refresh.
     private(set) var marks = RowMarks()
 
     let bridge: CoreBridge
@@ -328,8 +328,6 @@ extension SnoozeSpan {
 
 /// What the two briefs share.
 enum DailyBrief {
-    /// The tasks whose `hard` place requirement is known not to be met here.
-    ///
     /// A brief row's facets. One construction, so the view and the models'
     /// ``MorningSummaryModel/facets(for:)`` cannot build a row differently.
     static func facets(

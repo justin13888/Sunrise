@@ -8,17 +8,24 @@ use sunrise_domain::{NoteBody, Task, TaskPatch};
 use sunrise_id::EntityRef;
 
 use super::{
-    context_names, has, place_names, positionals, read_task, split_task_ids, stream_names, task_id,
-    unresolved_note, Archived, CmdResult, Ctx, LiveNames,
+    context_names, files, has, place_names, positionals, read_task, split_task_ids, stream_names,
+    task_id, unresolved_note, Archived, CmdResult, Ctx, LiveNames,
 };
 
-/// Print a task list, one `[x] id  title` row each.
-pub(super) fn list(ctx: &Ctx<'_>, r: QueryResult) {
+/// Print a task list, one `[x] id  title` row each, and how many files a task
+/// has when it has any.
+pub(super) async fn list(ctx: &Ctx<'_>, r: QueryResult) -> CmdResult {
     let (QueryResult::Tasks(tasks) | QueryResult::StreamTasks(tasks)) = r else {
-        return;
+        return Ok(());
     };
+    print_list(ctx, &tasks, Some(&files::counts(ctx).await?));
+    Ok(())
+}
+
+/// [`list`], given the counts: `None` for tasks that are not this vault's.
+pub(super) fn print_list(ctx: &Ctx<'_>, tasks: &[Task], counts: sunrise_cli::json::Files<'_>) {
     if ctx.json {
-        sunrise_cli::json::print(&sunrise_cli::json::tasks(&tasks, &ctx.reader()));
+        sunrise_cli::json::print(&sunrise_cli::json::tasks(tasks, &ctx.reader(), counts));
         return;
     }
     for t in tasks {
@@ -27,7 +34,8 @@ pub(super) fn list(ctx: &Ctx<'_>, r: QueryResult) {
         } else {
             " "
         };
-        println!("[{mark}] {}  {}", t.id.to_str(), t.title);
+        let files = counts.map_or_else(String::new, |c| files::mark(c, t.id));
+        println!("[{mark}] {}  {}{files}", t.id.to_str(), t.title);
     }
 }
 
@@ -84,10 +92,11 @@ pub(super) async fn today(ctx: &Ctx<'_>) -> CmdResult {
         return Err(strings::general::unexpected_result().into());
     };
     let reader = ctx.reader();
+    let counts = files::counts(ctx).await?;
     if ctx.json {
         sunrise_cli::json::print(&serde_json::Value::Array(
             rows.iter()
-                .map(|r| sunrise_cli::json::today_row(r, &reader))
+                .map(|r| sunrise_cli::json::today_row(r, &reader, Some(&counts)))
                 .collect(),
         ));
         return Ok(());
@@ -118,7 +127,8 @@ pub(super) async fn today(ctx: &Ctx<'_>) -> CmdResult {
         } else {
             format!("  ({note})")
         };
-        println!("[ ] {}  {}{note}", r.task.id.to_str(), r.task.title);
+        let files = files::mark(&counts, r.task.id);
+        println!("[ ] {}  {}{note}{files}", r.task.id.to_str(), r.task.title);
     }
     Ok(())
 }
@@ -146,11 +156,12 @@ pub(super) async fn show(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let t = read_task(ctx.core, task_id(raw)?).await?;
     let reader = ctx.reader();
     let lateness = lateness_of(ctx, t.id).await?;
+    let counts = files::counts(ctx).await?;
     let QueryResult::Blockers(blockers) = ctx.core.query(Query::Blockers(t.id)).await? else {
         return Err(strings::general::unexpected_result().into());
     };
     if ctx.json {
-        let mut v = sunrise_cli::json::task(&t, &reader);
+        let mut v = sunrise_cli::json::task(&t, &reader, Some(&counts));
         if let serde_json::Value::Object(map) = &mut v {
             map.insert("lateness".into(), sunrise_cli::json::lateness(&lateness));
             map.insert(
@@ -217,6 +228,7 @@ pub(super) async fn show(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         ))
     );
     println!("deferred   {}", t.deferred_count);
+    println!("attached   {}", counts.get(&t.id).copied().unwrap_or(0));
     if t.never_stale {
         println!("stale      {}", strings::show::never_stale());
     }
@@ -727,6 +739,7 @@ pub(super) async fn next(ctx: &Ctx<'_>, start: bool) -> CmdResult {
     let QueryResult::FocusPlan(rows) = core.query(q).await? else {
         return Err(strings::general::unexpected_result().into());
     };
+    let counts = files::counts(ctx).await?;
     if ctx.json && !start {
         let reader = ctx.reader();
         sunrise_cli::json::print(
@@ -734,7 +747,7 @@ pub(super) async fn next(ctx: &Ctx<'_>, start: bool) -> CmdResult {
                 .iter()
                 .map(|r| {
                     serde_json::json!({
-                        "task": sunrise_cli::json::task(&r.task, &reader),
+                        "task": sunrise_cli::json::task(&r.task, &reader, Some(&counts)),
                         "unblocks": r.unblocks,
                     })
                 })
@@ -749,10 +762,11 @@ pub(super) async fn next(ctx: &Ctx<'_>, start: bool) -> CmdResult {
     for (i, r) in rows.iter().enumerate() {
         let marker = if i == 0 && start { "▶" } else { " " };
         println!(
-            "{marker} {}  {:<40} unblocks {}",
+            "{marker} {}  {:<40} unblocks {}{}",
             r.task.id.to_str(),
             r.task.title,
-            r.unblocks
+            r.unblocks,
+            files::mark(&counts, r.task.id)
         );
     }
     if start {
