@@ -539,3 +539,56 @@ async fn a_pinned_record_the_engine_refuses_leaves_the_gap_degraded() {
     }
     assert_never_live(&mut status_rx);
 }
+
+/// Make the live key of the account's own domain one that arrived long ago from
+/// another device, in a vault that has cut a third one off: what a vault from
+/// before migration 0068 holds. Returns its epoch.
+fn rests(core: &Core) -> i64 {
+    let db = core.db();
+    let conn = db.conn();
+    let domain = &sunrise_domain::PRIVATE_DOMAIN_BYTES[..];
+    let live = "epoch = (SELECT MAX(epoch) FROM stream_keys WHERE stream_id = ?1)";
+    let sql = format!(
+        "UPDATE stream_keys SET source = 'envelope', created_at_ms = 0
+         WHERE stream_id = ?1 AND {live}"
+    );
+    assert_eq!(conn.execute(&sql, [domain]).unwrap(), 1);
+    let sql = format!(
+        "INSERT INTO stream_key_holders (stream_id, epoch, key_id, holder_device_id, named_by)
+         SELECT stream_id, epoch, key_id, zeroblob(15) || x'01', zeroblob(15) || x'01'
+         FROM stream_keys WHERE stream_id = ?1 AND {live}"
+    );
+    conn.execute(&sql, [domain]).unwrap();
+    let sql = "INSERT OR IGNORE INTO device_read_bounds (device_id, first_bound_at_ms)
+               VALUES (zeroblob(15) || x'02', 1)";
+    conn.execute(sql, []).unwrap();
+    highest(conn)
+}
+
+fn highest(conn: &rusqlite::Connection) -> i64 {
+    let sql = "SELECT MAX(epoch) FROM stream_keys WHERE stream_id = ?";
+    let domain = &sunrise_domain::PRIVATE_DOMAIN_BYTES[..];
+    conn.query_row(sql, [domain], |r| r.get(0)).unwrap()
+}
+
+/// **A Stream nobody writes to gets an epoch before the session is `Live`, and on
+/// a later tick**, once each, so that the bundle and the records it publishes
+/// carry the Stream (ADR-0041 §Decision 4). The relay has it by then.
+#[tokio::test(start_paused = true)]
+async fn a_session_mints_for_a_stream_that_rests_before_it_is_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_arc_with_resync(dir.path(), Duration::from_millis(100)).await;
+    let was = rests(&core);
+    let mut status = core.sync_status();
+    let (factory, _server, _batches) = harness(vec![]);
+    core.start_sync(factory).unwrap();
+    let states = collect_until_live(&mut status).await;
+    assert_eq!(states.last(), Some(&SyncState::Live));
+    assert_eq!(highest(core.db().conn()), was + 1);
+    assert_eq!(core.sync_pending().unwrap(), 0, "the relay has it");
+
+    assert_eq!(rests(&core), was + 1);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(highest(core.db().conn()), was + 2, "once in many ticks");
+    core.shutdown().await;
+}

@@ -86,6 +86,7 @@ mod preferences;
 mod query;
 mod rebuild;
 mod replay;
+mod resting;
 mod restored;
 mod review;
 mod revocation;

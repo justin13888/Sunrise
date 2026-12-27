@@ -55,6 +55,12 @@ impl Keychain {
         self.older_build.on.load(Ordering::Relaxed)
     }
 
+    /// What it bundles: every key it would write under, at any epoch.
+    pub(super) fn older_bundle_sql(&self) -> Option<String> {
+        let sql = format!("SELECT stream_id, epoch, key_id, 1 FROM stream_keys k WHERE {WRITABLE}");
+        self.is_older_build().then_some(sql)
+    }
+
     /// Whether it would refuse an envelope to this device for `epoch`, as too far
     /// above the highest it holds. Remembered, because it never asks again.
     pub(crate) fn refuses_leap(

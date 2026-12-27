@@ -16,6 +16,7 @@
 //!   recorded as delivered by the publisher, so the read bound applies to it
 //!   exactly as to an envelope from that device.
 
+use rusqlite::Transaction;
 use sunrise_crypto::{decode_key_bundle, BundledKey, KeyBundleError, ManifestEntry};
 use sunrise_storage::Db;
 
@@ -71,6 +72,17 @@ fn refusal(e: &KeyBundleError) -> &'static str {
 }
 
 impl Engine {
+    /// Whether this device signs under the identity in force and is not revoked
+    /// or read-bounded here.
+    pub(super) fn may_publish_keys(&self, tx: &Transaction<'_>) -> rusqlite::Result<bool> {
+        let me = self.keychain.device_id();
+        Ok(
+            self.current_identity(tx)?.identity_id == self.keychain.identity_id()
+                && !self.is_revoked(tx, &me)?
+                && !self.is_read_bounded(tx, &me)?,
+        )
+    }
+
     /// The key bundle this replica would publish, or `None` when it must not
     /// publish one: it no longer signs under the identity in force, or this
     /// replica holds it as revoked or read-bounded.
@@ -81,13 +93,8 @@ impl Engine {
         &self,
         db: &mut Db,
     ) -> Result<Option<KeyBundlePlan>, EngineError> {
-        let me = self.keychain.device_id();
         let keys = db.with_tx(|tx| {
-            let head = self.current_identity(tx)?;
-            if head.identity_id != self.keychain.identity_id()
-                || self.is_revoked(tx, &me)?
-                || self.is_read_bounded(tx, &me)?
-            {
+            if !self.may_publish_keys(tx)? {
                 return Ok(None);
             }
             self.keychain

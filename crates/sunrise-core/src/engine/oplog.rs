@@ -839,7 +839,7 @@ impl Engine {
     }
 
     /// The Streams this device holds any key of.
-    fn streams_with_keys(tx: &Transaction<'_>) -> rusqlite::Result<Vec<[u8; 16]>> {
+    pub(super) fn streams_with_keys(tx: &Transaction<'_>) -> rusqlite::Result<Vec<[u8; 16]>> {
         let mut streams: Vec<[u8; 16]> = Keychain::held_epochs_tx(tx)?
             .into_iter()
             .map(|(stream_id, _)| stream_id)
@@ -856,7 +856,7 @@ impl Engine {
     /// unannounced rotation ([`Keychain::current_stream_key_tx`]). Nor does any
     /// where the vault-meta key its envelopes would be sealed under is the
     /// damaged one.
-    fn mint_missing_epochs(
+    pub(super) fn mint_missing_epochs(
         &self,
         tx: &Transaction<'_>,
         leave: &BTreeSet<[u8; 16]>,

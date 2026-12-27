@@ -44,8 +44,8 @@
 -- holds the key is the `stream_keys` row.
 --
 -- `stream_key_origins` starts empty, because no older row says it. So in a vault
--- that has cut a device off, the first write to a Stream whose live key came
--- from another device mints an epoch, once.
+-- that has cut a device off, a Stream whose live key came from another device
+-- gets an epoch, once: from the first write to it, or after a week without one.
 --
 -- The two older tables stay as they are and are neither read nor written.
 CREATE TABLE stream_key_holders (

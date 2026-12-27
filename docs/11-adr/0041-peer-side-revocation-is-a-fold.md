@@ -530,10 +530,21 @@ So the choice is the same for every recipient.
   logged ([#1573](https://github.com/justin13888/Sunrise/issues/1573)). Its older
   epochs were superseded. The vault-meta stream is sent without that key.
 
-A recipient therefore misses one thing: ops under a key that was kept back, where
-they reached the sender after it sent the rest. Repeating the withdrawal sends
-that key. A newly certified device is sent it when it publishes a certificate
-again, or by another device that applies its certificate later.
+A recipient therefore misses two things:
+
+- *Ops under a key that was kept back, where they reached the sender after it sent
+  the rest.* Repeating the withdrawal sends that key. A newly certified device is
+  sent it when it publishes a certificate again, or by another device that
+  applies its certificate later.
+- *What a cut-off device itself wrote under a key that was kept back*: one at the
+  live epoch or above it, or one beside a key of the account's on the vault-meta
+  stream. The sender can read that and the recipient cannot, so the two show
+  different things. A key only cut-off devices wrote under is not sent for it,
+  because that would let such a device have an epoch minted, and its key passed
+  on, by writing one op. For a Stream it lasts until an epoch above the key is
+  minted for another reason: a key below the live epoch is sent with the rest at
+  the next certificate or withdrawal. One beside a key of the account's on the
+  vault-meta stream stays back for good.
 
 `held_by` is recorded only for a device with a certificate here or a read bound.
 An id nobody has cannot be revoked, and recording it would let a member grow the
@@ -567,6 +578,43 @@ op.
   migration reads one.
 - *A rotation* seals only the key it just minted. *A snapshot* carries no key,
   and is written only under an epoch this device would write under.
+
+#### A Stream nobody writes to
+
+A Stream whose live key this device may not write under gets an epoch from the
+next write. Until then the key is in no key bundle this device publishes, and no
+snapshot of the Stream is written here. The relay drops an op after thirty days,
+so a Stream nobody writes to again would be lost to a recovery from the code. Two
+devices that each lack a key the other bundles also wait for each other
+(ADR-0069), and then no later key reaches the bundle either. This is every vault
+that had cut a device off before migration 0068, which knows no maker for a key
+that arrived before it. It is also a Stream made by a device that had not heard of
+a revocation.
+
+So a session that has read everything mints for such a Stream before it publishes
+(`Engine::mint_for_resting_streams`):
+
+- *Once its live key has been here for a week.* The envelope that says who made a
+  key can be a moment behind the key itself, as after every pairing. An epoch
+  minted here is new too, so no Stream gets more than one a week from a device,
+  whatever the reason.
+- *Not while a device that made the key itself, and said so, is still heard from.*
+  That one mints when it hears of the revocation. If it never does, because the
+  two read bounds do not agree, each device finds the other's next epoch sealed
+  to a device it has cut off, and they would mint in turn for ever. After a week
+  of silence there is nobody to take turns with.
+- *Not for a Stream known only from a device that is cut off*, which could
+  otherwise have epochs minted by sending keys.
+
+The two devices left after an upgrade then mint once each at most for a Stream,
+and once between them where one syncs before the other. Where one still runs
+`core-v0.2.0` the other does it for both, since that release bundles and
+snapshots under whatever it holds and mints for nothing but a write.
+
+The bundle could instead have carried the old keys as they are. A reader writes
+under the highest key it is handed, and `core-v0.2.0` does so whatever it knows.
+Any of those keys may be one a cut-off device planted there and an older build
+passed on, so that would have had a restored vault write where that device reads.
 
 #### Beside `core-v0.2.0`
 
@@ -640,7 +688,9 @@ an epoch more than 64 above its highest.
   that can last. If each has cut a device the other still trusts, each finds the
   other's epoch sealed to a device it has cut, and they mint in turn, one epoch
   each time the writer changes. It is the price of not writing where a cut-off
-  device reads. Revoking the two devices again from one current device ends it.
+  device reads. Where nobody writes they do not take turns, and only the
+  bundle and the snapshots of the device that made the live key carry it.
+  Revoking the two devices again from one current device ends it.
 - *A device whose certificate has not arrived.* A `held_by` that names it is not
   recorded. The envelope addressed to it is, so this lasts until that arrives.
 - *Exhausting the epochs.* A cut-off device can raise what counts as reached by
@@ -649,8 +699,9 @@ an epoch more than 64 above its highest.
 - *Keys from before migration 0068.* `key_envelope_recipients` had no key id, so
   each device it named at an epoch is taken to hold every key there. Where that
   is wrong it costs one rotation. Nobody named the maker of a key that arrived
-  before it either, so where a device is cut off the first write to each such
-  Stream mints, once. A key absorbed before `STORAGE_V` 29 has no
+  before it either, so where a device is cut off each such Stream gets one epoch,
+  from the first write to it or after a week without one. A key
+  absorbed before `STORAGE_V` 29 has no
   recorded sender.
 
 ### 5. A paired device adopts its sponsor's read bound

@@ -310,6 +310,47 @@ impl Keychain {
         Ok(makers > 0 && heard == 0)
     }
 
+    /// Whether every key of the account's at `stream_id`'s counted epoch has been
+    /// here since `since_ms`: `None` where not, or where no epoch counts.
+    ///
+    /// The answer is the other devices known to have made one of them, as they
+    /// themselves say. `core-v0.2.0` is not among them, since it names no maker.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn resting_tx(
+        &self,
+        tx: &Transaction<'_>,
+        stream_id: &[u8; 16],
+        since_ms: u64,
+    ) -> rusqlite::Result<Option<Vec<[u8; 16]>>> {
+        let Some(epoch) = self.counted_epoch_tx(tx, stream_id)? else {
+            return Ok(None);
+        };
+        let at = format!("k.stream_id = ?1 AND k.epoch = ?2 AND {COUNTED_KEY}");
+        let sql = format!("SELECT MAX(k.created_at_ms) FROM stream_keys k WHERE {at}");
+        let newest: Option<i64> =
+            tx.query_row(&sql, params![&stream_id[..], epoch], |r| r.get(0))?;
+        let newest = newest.map_or(0, |ms| u64::try_from(ms).unwrap_or(0));
+        if newest > since_ms {
+            return Ok(None);
+        }
+        let mut stmt = tx.prepare(&format!(
+            "SELECT DISTINCT o.made_by FROM stream_keys k
+             JOIN stream_key_origins o ON o.stream_id = k.stream_id
+              AND o.epoch = k.epoch AND o.key_id = k.key_id
+             WHERE {at} AND o.known_from_seq = 0 AND o.made_by != ?3
+               AND NOT EXISTS (SELECT 1 FROM device_read_bounds n
+                               WHERE n.device_id IN (o.named_by, o.made_by))"
+        ))?;
+        let me = self.device_id;
+        let makers = stmt.query_map(params![&stream_id[..], epoch, &me[..]], |r| {
+            r.get::<_, Vec<u8>>(0)
+        })?;
+        let makers = makers.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some(makers.iter().filter_map(|id| to16(id)).collect()))
+    }
+
     /// The devices believed to hold the key, for the envelope that sends it to
     /// `recipient`, which is left out since the envelope names it already.
     ///

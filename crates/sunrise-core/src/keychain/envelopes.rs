@@ -105,6 +105,8 @@ impl Keychain {
                 "SELECT k.stream_id, k.epoch, k.key_id, {WRITABLE_KEY}
                  FROM stream_keys k WHERE {COUNTED_KEY}"
             );
+            #[cfg(test)]
+            let sql = self.older_bundle_sql().unwrap_or(sql);
             let mut stmt = tx.prepare(&sql)?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
