@@ -362,7 +362,10 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// known to hold the key, which a recipient records so that it does not write
 /// under a key a revoked device planted. A v37 build ignores the field and
 /// stores the key as it always did: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 38;
+///
+/// `39` adds `Task.never_stale` (#1473), omitted when false. A v38 build keeps
+/// it as an unknown field and still calls the task stale: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 39;
 
 mod fingerprint;
 #[cfg(test)]
@@ -774,7 +777,10 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// starts with every attachment's blobs, `blob_cache.complete`,
 /// `blob_uploads.last_error` and two indexes over `attachments`. All local to
 /// the device; no row is rewritten and no projection moves. Not wire.
-pub const STORAGE_V: u16 = 66;
+///
+/// `67` is migration `0067_task_never_stale.sql` (#1473): `tasks.never_stale`,
+/// 0 for every existing row. The rebuild `FOLD_V` 13 forces fills it.
+pub const STORAGE_V: u16 = 67;
 
 #[cfg(test)]
 mod tests;

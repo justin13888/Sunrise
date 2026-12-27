@@ -14,7 +14,7 @@
 use jiff::{tz::TimeZone, Timestamp};
 use libfuzzer_sys::fuzz_target;
 use sunrise_domain::capture::NamedRef;
-use sunrise_domain::parse_annotate;
+use sunrise_domain::{parse_annotate, HeldSets, Names};
 use sunrise_id::{EntityKind, EntityRef};
 
 /// 2024-03-10T06:25:00Z, 01:25 in New York, 35 minutes before its clocks spring
@@ -38,19 +38,31 @@ fuzz_target!(|data: &[u8]| {
         id: EntityRef::new(EntityKind::Context, [2; 16]),
         name: "errands",
     }];
+    let places = [NamedRef {
+        id: EntityRef::new(EntityKind::Place, [3; 16]),
+        name: "office",
+    }];
+    let names = Names {
+        streams: &streams,
+        contexts: &contexts,
+        places: &places,
+    };
     let blank = line.split_whitespace().next().is_none();
     for zone in ZONES {
         let Ok(tz) = TimeZone::get(zone) else {
             continue;
         };
-        let edit = parse_annotate(line, &streams, &contexts, now, &tz);
+        let edit = parse_annotate(line, &names, now, &tz);
         assert_eq!(
             edit.is_empty() && edit.errors.is_empty(),
             blank,
             "a line was neither applied nor reported, or a blank one did something, in {zone}"
         );
-        let _ = edit.preview(&streams, &contexts, &tz);
-        let _ = edit.patch_for(&[contexts[0].id]);
+        let _ = edit.preview(&names, &tz);
+        let _ = edit.patch_for(&HeldSets {
+            contexts: vec![contexts[0].id],
+            ..HeldSets::default()
+        });
         let _ = edit.error_note();
     }
 });

@@ -16,8 +16,8 @@ import WidgetKit
 /// snapshot would draw something different.
 ///
 /// **What is on Today is the core's decision, not this file's.** The rows are
-/// `Query::Today` in the order it returns them, each one's section is
-/// `today_section`, and the counts are the menu bar's, from the same
+/// `Query::TodayView` in the order it returns them, each one's section is the
+/// group it came in, and the counts are the menu bar's, from the same
 /// ``DailySnapshot`` derivation. The only thing decided here is the
 /// projection: which fields, and how many rows.
 @MainActor
@@ -29,7 +29,7 @@ final class WidgetPublisher {
     /// How often the snapshot is re-read with nothing having changed.
     ///
     /// A snapshot can go stale without a single write: at midnight a task due
-    /// today becomes overdue, and one scheduled for tomorrow arrives. Fifteen
+    /// today becomes late, and one scheduled for tomorrow arrives. Fifteen
     /// minutes is the cadence `docs/07-clients/mobile-ios.md` gives the
     /// background refresh, and a re-read that finds nothing new costs one
     /// query and no redraw.
@@ -63,31 +63,29 @@ final class WidgetPublisher {
 
     /// Project Today into what the widgets draw.
     ///
-    /// Pure: `today_section`, the one seam function it calls, reads nothing
-    /// but its arguments, and neither does `DeepLink.url`.
+    /// Pure: `DeepLink.url` reads nothing but its arguments.
     ///
     /// The rows and counts come from the menu bar's own derivation
-    /// (``DailySnapshot/openToday(_:nowMs:timeZone:)`` and its `count`
+    /// (``DailySnapshot/openToday(_:)`` and its `count`
     /// methods), not a copy of it, so the two surfaces cannot disagree.
     static func snapshot(
-        today: [TaskItem],
+        today: [TodayRowItem],
         streams: [(stream: StreamListRow, tasks: [TaskItem])] = [],
-        nowMs: UInt64,
-        timeZone: String
+        nowMs: UInt64
     ) -> WidgetSnapshot {
-        let open = DailySnapshot.openToday(today, nowMs: nowMs, timeZone: timeZone)
+        let open = DailySnapshot.openToday(today)
         var counts = DailySnapshot()
         counts.count(today: open)
         return WidgetSnapshot(
             writtenAtMs: Int64(clamping: nowMs),
             outstanding: counts.outstanding,
-            overdue: counts.overdue,
-            rows: open.prefix(WidgetSnapshot.rowLimit).map { task, section in
+            late: counts.late,
+            rows: open.prefix(WidgetSnapshot.rowLimit).map { row in
                 WidgetSnapshot.Row(
-                    id: task.id,
-                    title: task.title,
-                    section: WidgetSnapshot.Section(section),
-                    link: DeepLink.task(task.id, .open).url
+                    id: row.task.id,
+                    title: row.task.title,
+                    section: WidgetSnapshot.Section(row.group),
+                    link: DeepLink.task(row.task.id, .open).url
                 )
             },
             streams: streams.prefix(WidgetSnapshot.streamLimit).map {
@@ -121,7 +119,7 @@ final class WidgetPublisher {
     func publish() async {
         let now = await bridge.nowMs()
         do {
-            guard case let .tasks(today) = try await bridge.query(.today(nowMs: now, contexts: [])),
+            guard case let .todayView(today) = try await bridge.query(.todayView(nowMs: now, contexts: [])),
                   let streams = try await streamTasks() else {
                 errorMessage = L10n.App.widgetQueryMismatch
                 return
@@ -129,8 +127,7 @@ final class WidgetPublisher {
             let next = Self.snapshot(
                 today: today,
                 streams: streams,
-                nowMs: now,
-                timeZone: TimeZone.current.identifier
+                nowMs: now
             )
             errorMessage = nil
             // Checked after the reads, which are the suspension points: a
@@ -313,11 +310,12 @@ final class WidgetFeed {
 }
 
 extension WidgetSnapshot.Section {
-    init(_ section: TodaySection) {
-        switch section {
-        case .overdue: self = .overdue
-        case .due: self = .due
-        case .scheduled: self = .scheduled
+    init(_ group: TodayGroupItem) {
+        switch group {
+        case .planned: self = .planned
+        case .carriedOver: self = .carriedOver
+        case .dueToday: self = .dueToday
+        case .late: self = .late
         }
     }
 }

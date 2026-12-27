@@ -489,7 +489,7 @@ const fn writes_ending(patch: &TaskPatch) -> bool {
 const fn ends(action: &TriageAction) -> bool {
     match action {
         TriageAction::AlreadyDone { .. } | TriageAction::Drop { .. } => true,
-        TriageAction::Defer { .. } | TriageAction::Keep => false,
+        TriageAction::Defer { .. } | TriageAction::Keep | TriageAction::NeverStale => false,
     }
 }
 
@@ -501,7 +501,8 @@ fn rows(cmd: &Command) -> Vec<EntityRef> {
         | Command::MarkTriaged { ids }
         | Command::ReturnToInbox { ids }
         | Command::MoveTasks { ids, .. } => ids.clone(),
-        Command::UpdateStream { id, .. }
+        Command::SetBlocker { id, .. }
+        | Command::UpdateStream { id, .. }
         | Command::UpdateContext { id, .. }
         | Command::UpdateRoutine { id, .. }
         | Command::UpdateSavedView { id, .. }
@@ -615,6 +616,7 @@ const fn writes_nothing(patch: &TaskPatch) -> bool {
             archived: None,
             sort_order: None,
             late_acknowledged_at: None,
+            never_stale: None,
             completed_at: None,
             cancel_reason: None,
         }
