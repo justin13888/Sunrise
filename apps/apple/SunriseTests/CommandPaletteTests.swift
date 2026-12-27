@@ -101,6 +101,37 @@ struct CommandPaletteTests {
         #expect(model.highlighted == model.results.count - 1)
     }
 
+    /// Every move is followed, one that comes before the last was drawn too:
+    /// a held arrow key must not leave the highlight out of sight.
+    @Test
+    func theListFollowsEveryMoveOfTheHighlight() async throws {
+        let model = CommandPaletteModel()
+        model.present(hasSelection: true)
+        let ids = model.results.map(\.id)
+        var shown: [PaletteEntry.ID] = []
+        let following = Task { await model.followHighlight(from: 0) { shown.append($0) } }
+        defer { following.cancel() }
+        func settle() async { for _ in 0..<20 { await Task.yield() } }
+        await settle()
+        #expect(shown.isEmpty, "nothing has moved")
+
+        model.moveHighlight(.down)
+        await Task.yield()
+        model.moveHighlight(.down)
+        await settle()
+        #expect(shown.last == ids[2])
+
+        // Two in one go are one scroll, to where the second ended.
+        model.moveHighlight(.down)
+        model.moveHighlight(.down)
+        await settle()
+        #expect(shown.last == ids[4])
+
+        model.query = "in"
+        await settle()
+        #expect(shown.last == model.results.first?.id, "typing goes back to the top")
+    }
+
     /// Typing re-ranks, so the highlight has to go back to the top or Return
     /// runs whatever happened to be at the old index.
     @Test

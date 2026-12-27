@@ -69,6 +69,7 @@ struct CommandPaletteView: View {
             )
         } else {
             ScrollViewReader { proxy in
+                let start = model.highlighted
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(results.enumerated()), id: \.element.id) { index, entry in
@@ -78,12 +79,13 @@ struct CommandPaletteView: View {
                     }
                     .padding(6)
                 }
-                .onChange(of: model.highlighted) { _, index in
-                    guard results.indices.contains(index) else { return }
-                    // `fast`: the user moved the highlight and is watching it.
-                    // `nil` under Reduce Motion, so the list jumps instead.
-                    withAnimation(Motion.fast(reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(results[index].id, anchor: .center)
+                .task(id: reduceMotion) {
+                    await model.followHighlight(from: start) { row in
+                        // `fast`: the user moved the highlight and is watching it.
+                        // `nil` under Reduce Motion, so the list jumps instead.
+                        withAnimation(Motion.fast(reduceMotion: reduceMotion)) {
+                            proxy.scrollTo(row, anchor: .center)
+                        }
                     }
                 }
             }

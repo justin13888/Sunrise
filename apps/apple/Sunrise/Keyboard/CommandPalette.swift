@@ -217,4 +217,24 @@ final class CommandPaletteModel {
         case .down: highlighted = min(results.count - 1, highlighted + 1)
         }
     }
+
+    /// Scroll to the highlighted row each time the highlight moves, until
+    /// cancelled. `start` is the highlight the list was drawn with.
+    ///
+    /// Not a view's `onChange`: SwiftUI runs one of those only once in a frame
+    /// and drops what changes later in it, so a held arrow key could leave the
+    /// highlight out of sight.
+    func followHighlight(from start: Int, scroll: (PaletteEntry.ID) -> Void) async {
+        let (changes, change) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        var last = start
+        change.yield()
+        for await _ in changes {
+            // Watched again before it is read, so that no move falls between.
+            let now = withObservationTracking { highlighted } onChange: { change.yield() }
+            guard now != last else { continue }
+            last = now
+            let rows = results
+            if rows.indices.contains(now) { scroll(rows[now].id) }
+        }
+    }
 }
