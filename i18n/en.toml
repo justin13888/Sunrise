@@ -1907,7 +1907,7 @@ erased = "This file was erased before the attachment was restored."
 # The spoken name of a row's progress bar. {filename} is the file's name.
 progress = "Transfer of {filename}"
 # Under a task's attachments: when a file that is removed is gone for good.
-erased_later = "A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back."
+erased_later = "A removed file is erased for good 30 days after you delete it or its task. Until it is erased, restoring brings the file back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for."
 # "Download" names the row's button.
 not_local = "{filename} is not on this device yet. Use Download."
 
@@ -2415,7 +2415,7 @@ cellular = "Download attachments on cellular"
 # Under the cellular toggle.
 cellular_hint = "Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular."
 # At the end of the section: when a deleted file is gone for good.
-erased_later = "The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back."
+erased_later = "The files of a deleted task or attachment are erased for good 30 days after deletion. Until they are erased, restoring brings them back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for."
 # The button that empties the cache, and the confirming button in its dialog.
 clear = "Clear cache"
 # The confirmation dialog's title. {size} is a size ("120 MB").
@@ -3945,7 +3945,7 @@ cancelled = "download cancelled; marked partial"
 downloading_part = "downloading {filename}: {percent}%"
 uploading_part = "uploading {filename}: {percent}%"
 # stderr, after a file or a task with files was deleted.
-erased_later = "its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back"
+erased_later = "its files are erased for good 30 days after deletion, or later while one of your devices is away, though a device not heard from for 60 days is no longer waited for; until they are erased `sunrise restore` brings them back"
 # `sync --once` ran out of time with files still to send or fetch.
 transfers_unfinished = "attachments are still on their way: `sunrise sync --once` goes on with them"
 

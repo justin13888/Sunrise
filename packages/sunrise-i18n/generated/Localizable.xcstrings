@@ -1404,7 +1404,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back."
+            "value": "A removed file is erased for good 30 days after you delete it or its task. Until it is erased, restoring brings the file back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for."
           }
         }
       }
@@ -14321,7 +14321,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back."
+            "value": "The files of a deleted task or attachment are erased for good 30 days after deletion. Until they are erased, restoring brings them back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for."
           }
         }
       }

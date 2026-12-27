@@ -1,22 +1,31 @@
-//! Which refusal of a run is logged, for the limits no bucket keeps.
+//! Which refusal of a run is logged, for every limit.
 //!
-//! A bucket's cell remembers whether it is already refusing. A stream slot, an
-//! open upload and a pairing window have no cell, so the runs they are in are
-//! kept here.
+//! Each relay node keeps its own, beside the shared rate cells: what it bounds
+//! is that node's log.
 
 use super::store::MAX_KEYS;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 
 /// The least time between two lines about one key. A limit that frees a place
-/// every few milliseconds, as the full table of pairing sessions does, would
-/// otherwise start a new run with each.
+/// every few milliseconds, as a bucket of a thousand a minute and the full table
+/// of pairing sessions both do, would otherwise start a new run with each.
 pub const QUIET_MS: u64 = 60_000;
+
+/// How long a table found full of quiet keys is not searched again for ones
+/// that have ended, so that a refusal stays cheap when the table is full.
+const SEARCH_EVERY_MS: u64 = 1_000;
 
 /// When each key that was refused may next be logged.
 #[derive(Debug, Default)]
 pub struct Runs {
-    quiet_until_ms: Mutex<HashMap<String, u64>>,
+    table: Mutex<Table>,
+}
+
+#[derive(Debug, Default)]
+struct Table {
+    quiet_until_ms: HashMap<String, u64>,
+    search_at_ms: u64,
 }
 
 impl Runs {
@@ -28,12 +37,18 @@ impl Runs {
     /// that filled it is what this protects the log from, and
     /// `sunrise_ratelimit_rejected_total` still counts every refusal.
     pub fn begins(&self, key: String, retry_after_ms: u64, now_ms: u64) -> bool {
-        let mut quiet = self.quiet_until_ms.lock();
+        let mut table = self.table.lock();
+        let Table {
+            quiet_until_ms: quiet,
+            search_at_ms,
+        } = &mut *table;
         match quiet.get(&key) {
             Some(&until) if now_ms < until => return false,
             Some(_) => {}
             None if quiet.len() < MAX_KEYS => {}
+            None if now_ms < *search_at_ms => return false,
             None => {
+                *search_at_ms = now_ms.saturating_add(SEARCH_EVERY_MS);
                 quiet.retain(|_, until| now_ms < *until);
                 if quiet.len() >= MAX_KEYS {
                     return false;
@@ -78,8 +93,8 @@ mod tests {
             assert!(runs.begins(i.to_string(), 0, T0));
         }
         assert!(!runs.begins("one more".to_owned(), 0, T0));
-        assert_eq!(runs.quiet_until_ms.lock().len(), MAX_KEYS);
+        assert_eq!(runs.table.lock().quiet_until_ms.len(), MAX_KEYS);
         assert!(runs.begins("one more".to_owned(), 0, T0 + QUIET_MS));
-        assert_eq!(runs.quiet_until_ms.lock().len(), 1);
+        assert_eq!(runs.table.lock().quiet_until_ms.len(), 1);
     }
 }

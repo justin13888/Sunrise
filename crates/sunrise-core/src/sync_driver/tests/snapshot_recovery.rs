@@ -569,7 +569,14 @@ impl<'a> Publisher<'a> {
     /// Returns whether the vault learned anything.
     async fn tick(&mut self, meta: MetaRead) -> bool {
         let mut transport = EvictingTransport(Arc::clone(&self.relay));
-        crate::snapshot_sync::publish(self.core, &mut transport, &mut self.withheld, meta).await
+        crate::snapshot_sync::publish(
+            self.core,
+            &mut transport,
+            &mut self.withheld,
+            meta,
+            &mut crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL.clone(),
+        )
+        .await
     }
 
     fn pinned(&self) -> Option<Vec<u8>> {

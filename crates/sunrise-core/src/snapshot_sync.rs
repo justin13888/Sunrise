@@ -36,11 +36,12 @@ mod pins;
 pub(crate) use self::pins::{publish, Withheld};
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use sunrise_error::ErrorCode;
 use sunrise_sync::{SnapshotPin, SyncState, Transport, TransportError};
 
-use crate::blob_transfer::{read_record, RATE_LIMIT_WAIT_TOTAL};
+use crate::blob_transfer::read_record;
 use crate::blob_upload::put_chunk_within_budget;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError, MetaRead};
@@ -81,20 +82,22 @@ pub(crate) fn blob_id_of(record: &[u8]) -> [u8; 16] {
 /// the session, so a refusal for its rate limit is waited out here as it is
 /// there. None of them is sent meanwhile: the session polls those transfers
 /// only while it does nothing else, so the budget this waits for is its own.
+/// Nothing else of the session runs either, so `patience` is what the whole
+/// publish pass may still wait, and not this record alone (#1594).
 pub(crate) async fn upload<T: Transport + ?Sized>(
     transport: &mut T,
     stream: &[u8; 16],
     bytes: &[u8],
+    patience: &mut Duration,
 ) -> Result<[u8; 16], TransportError> {
     let chunks: Vec<&[u8]> = bytes.chunks(CHUNK_BYTES).collect();
     let count = u32::try_from(chunks.len()).unwrap_or(u32::MAX);
     let upload = transport
         .blob_init(stream, count, bytes.len() as u64)
         .await?;
-    let mut patience = RATE_LIMIT_WAIT_TOTAL;
     for (idx, chunk) in chunks.iter().enumerate() {
         let idx = u32::try_from(idx).unwrap_or(u32::MAX);
-        put_chunk_within_budget(transport, &upload, idx, chunk, &mut patience).await?;
+        put_chunk_within_budget(transport, &upload, idx, chunk, patience).await?;
     }
     let hashes: Vec<[u8; 32]> = chunks
         .iter()
