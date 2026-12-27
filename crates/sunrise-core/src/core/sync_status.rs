@@ -46,6 +46,7 @@ impl Core {
             replay_remaining,
             needs_update,
             other_gaps,
+            relay_keeps_files: self.sync_shared.relay_keeps_files(),
             forked,
             relay_behind,
             missing_ops: chain.wanted,

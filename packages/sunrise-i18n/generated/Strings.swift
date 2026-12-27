@@ -1188,6 +1188,10 @@ enum L10n {
         static var accountRecords: String { L10n.tr("apple.sync.account_records") }
         /// a stream not received yet
         static var unnamedStream: String { L10n.tr("apple.sync.unnamed_stream") }
+        /// Deleted files stay on the relay
+        static var relayKeepsFiles: String { L10n.tr("apple.sync.relay_keeps_files") }
+        /// The relay runs an older version that cannot erase files. It keeps the encrypted files you delete until it is updated.
+        static var relayKeepsFilesDetail: String { L10n.tr("apple.sync.relay_keeps_files_detail") }
         /// The relay ended this device's session and will not reconnect it on its own. Sign in again or reopen Sunrise to retry.
         static var stoppedDetail: String { L10n.tr("apple.sync.stopped_detail") }
         /// {count, plural, one {# change waiting to send} other {# changes waiting to send}}
@@ -2503,12 +2507,32 @@ enum L10n {
         }
         /// downloading…
         static var statusDownloading: String { L10n.tr("apple.attachments.status_downloading") }
+        /// downloading, {percent}%
+        static func statusDownloadingPart(percent: String) -> String {
+            L10n.tr("apple.attachments.status_downloading_part", percent)
+        }
+        /// uploading, {percent}%
+        static func statusUploadingPart(percent: String) -> String {
+            L10n.tr("apple.attachments.status_uploading_part", percent)
+        }
         /// download interrupted
         static var statusInterrupted: String { L10n.tr("apple.attachments.status_interrupted") }
         /// not on this device
         static var statusAbsent: String { L10n.tr("apple.attachments.status_absent") }
         /// not uploaded yet
         static var statusNotUploaded: String { L10n.tr("apple.attachments.status_not_uploaded") }
+        /// not uploaded yet: the sync server is limiting uploads
+        static var statusUploadLimited: String { L10n.tr("apple.attachments.status_upload_limited") }
+        /// not uploaded: the sync server refused it
+        static var statusUploadRefused: String { L10n.tr("apple.attachments.status_upload_refused") }
+        /// This file was erased before the attachment was restored.
+        static var erased: String { L10n.tr("apple.attachments.erased") }
+        /// Transfer of {filename}
+        static func progress(filename: String) -> String {
+            L10n.tr("apple.attachments.progress", filename)
+        }
+        /// A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back.
+        static var erasedLater: String { L10n.tr("apple.attachments.erased_later") }
         /// {filename} is not on this device yet. Use Download.
         static func notLocal(filename: String) -> String {
             L10n.tr("apple.attachments.not_local", filename)
@@ -3239,6 +3263,8 @@ enum L10n {
         static var cellular: String { L10n.tr("apple.storage.cellular") }
         /// Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular.
         static var cellularHint: String { L10n.tr("apple.storage.cellular_hint") }
+        /// The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back.
+        static var erasedLater: String { L10n.tr("apple.storage.erased_later") }
         /// Clear cache
         static var clear: String { L10n.tr("apple.storage.clear") }
         /// Clear {size} of attachments?

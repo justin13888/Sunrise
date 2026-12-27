@@ -41,6 +41,9 @@ struct SharedState {
     /// The streams the relay lost ops of, in this process
     /// ([`SyncStatus::relay_behind`]).
     relay_behind: BTreeMap<[u8; 16], RelayRepair>,
+    /// Whether the relay is too old to erase a file. Outlives a session: the
+    /// next one asks again, and says only what changed.
+    relay_keeps_files: bool,
 }
 
 /// A session's catch-up, counted in ops (#459).
@@ -93,6 +96,7 @@ impl SyncShared {
                 other_gaps: false,
                 unnamed_gap: false,
                 relay_behind: BTreeMap::new(),
+                relay_keeps_files: false,
             }),
             sync_tx,
             submit: Notify::new(),
@@ -113,6 +117,7 @@ impl SyncShared {
             replay_remaining: Self::remaining_of(s),
             needs_update: s.needs_update.clone(),
             other_gaps: s.other_gaps,
+            relay_keeps_files: s.relay_keeps_files,
             // In the vault, which this has no hold of: `Query::SyncStatus` reads
             // it there.
             forked: Vec::new(),
@@ -226,6 +231,24 @@ impl SyncShared {
     pub(crate) fn gap_fields(&self) -> (Vec<StreamNeedsUpdate>, bool) {
         let s = self.inner.lock();
         (s.needs_update.clone(), s.other_gaps)
+    }
+
+    /// Whether the relay is too old to erase a file, served to
+    /// `Core::query(SyncStatus)` beside [`Self::status_fields`].
+    pub(crate) fn relay_keeps_files(&self) -> bool {
+        self.inner.lock().relay_keeps_files
+    }
+
+    /// The relay did, or did not, know what it was told about removed files.
+    pub(crate) fn set_relay_keeps_files(&self, keeps: bool) {
+        let mut s = self.inner.lock();
+        if s.relay_keeps_files == keeps {
+            return;
+        }
+        s.relay_keeps_files = keeps;
+        let snap = Self::status_of(&s);
+        drop(s);
+        let _ = self.sync_tx.send(snap);
     }
 
     /// Whether the account's own `stream` waits only for an update.

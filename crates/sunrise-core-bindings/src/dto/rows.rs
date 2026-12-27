@@ -253,6 +253,9 @@ pub struct SyncSnapshot {
     /// Whether the session also misses changes no update brings.
     #[uniffi(default = false)]
     pub other_gaps: bool,
+    /// Whether the relay is too old to erase the files of deleted tasks.
+    #[uniffi(default = false)]
+    pub relay_keeps_files: bool,
     /// What the vault knows is missing, forked or skipped, the most serious
     /// first (ADR-0086).
     #[uniffi(default = [])]
@@ -302,6 +305,7 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
             replay_remaining: _,
             needs_update,
             other_gaps,
+            relay_keeps_files,
             // Read by `sync_health::findings` below.
             forked: _,
             relay_behind: _,
@@ -315,6 +319,7 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
             last_sync_ms: *last_sync_ms,
             needs_update: needs_update.iter().map(Into::into).collect(),
             other_gaps: *other_gaps,
+            relay_keeps_files: *relay_keeps_files,
             findings: sunrise_client_core::sync_health::findings(s)
                 .into_iter()
                 .map(Into::into)

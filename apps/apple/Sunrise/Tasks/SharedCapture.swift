@@ -176,10 +176,8 @@ enum SharedCapture {
             try store.update(capture)
         }
         while let image = capture.images.first {
-            let bytes: Data
-            do {
-                bytes = try store.imageData(image, of: capture)
-            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            let file = store.folder(for: capture.id).appending(path: image.file)
+            guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else {
                 // Listed and not there: nothing a later pass could attach, so
                 // it is dropped rather than retried on every open forever.
                 capture.images.removeFirst()
@@ -189,13 +187,12 @@ enum SharedCapture {
             let name = attachmentName(image.name)
             // The same thumbnail an attachment picked in the app carries
             // (ADR-0053 §1), drawn from the file the extension saved.
-            let file = store.folder(for: capture.id).appending(path: image.file)
             let preview = await ThumbnailRenderer.preview(of: file)
             _ = try await bridge.attachFile(
+                at: file,
                 to: task,
                 filename: name,
                 mimeType: mimeType(of: name),
-                bytes: bytes,
                 preview: preview
             )
             capture.images.removeFirst()

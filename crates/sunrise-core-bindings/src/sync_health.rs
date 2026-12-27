@@ -110,6 +110,7 @@ mod tests {
             replay_remaining: None,
             needs_update: Vec::new(),
             other_gaps: true,
+            relay_keeps_files: false,
             forked: vec![ForkedStream {
                 stream_id: [4; 16],
                 name: Some("Garden".into()),

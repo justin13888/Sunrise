@@ -151,6 +151,11 @@ pub struct Core {
     /// The network class the client last reported and the blobs open
     /// previews hold, which the attachment cache and the fetch drain read.
     cache: crate::blob_cache::CacheSignals,
+    /// How far the running attachment transfers are, and the wakes of what
+    /// runs them.
+    transfers: crate::blob_transfer::TransferSignals,
+    /// What the passes over removed files remember.
+    removals: crate::blob_removal::Live,
     /// What [`Core::compact_op_log`] may fold (ADR-0059). Set by
     /// [`Core::set_compaction_policy`]; the design of record's numbers until
     /// then.
@@ -428,6 +433,8 @@ impl Core {
             search_upkeep: Mutex::new(None),
             blob_fetch: Arc::new(crate::blob_fetch::BlobFetchSignals::new()),
             cache: crate::blob_cache::CacheSignals::default(),
+            transfers: crate::blob_transfer::TransferSignals::default(),
+            removals: crate::blob_removal::Live::default(),
             compaction_policy: Mutex::new(crate::engine::CompactionPolicy::default()),
             last_compaction_ms: Mutex::new(None),
             published_snapshots: Mutex::new(std::collections::HashMap::new()),
@@ -445,11 +452,11 @@ impl Core {
         // ADR-0053 §5: eviction runs at launch. A cache over its limit is not
         // a reason to refuse to open the vault, so a failure here is logged
         // and the open goes on.
-        if let Err(e) = core.enforce_attachment_cache() {
+        if let Err(e) = core.tidy_attachments() {
             tracing::warn!(
                 ev = "core.attachment.cache_enforce_failed",
                 cause = %e,
-                "the attachment cache could not be brought under its limit at launch"
+                "the attachments' local copies could not be tidied at launch"
             );
         }
         core.record_open_in_card(created);
@@ -777,12 +784,6 @@ impl Core {
         self.sync_shared.last_refusal()
     }
 
-    /// The driver's live state: what a `Subscribe` built from this core
-    /// records it named, read where a frame for one of those Streams lands.
-    pub(crate) fn sync_live(&self) -> &SyncShared {
-        &self.sync_shared
-    }
-
     /// Mark the core closed; subsequent submit/query calls fail with
     /// [`CoreError::Closed`]. Signals the sync driver (if running) to stop and
     /// joins it, then drops the vault lock when this `Core` drops.
@@ -877,12 +878,6 @@ impl Core {
         let handle = tokio::spawn(sync_driver::run(weak, shared, factory, rng));
         *guard = Some(handle);
         Ok(())
-    }
-
-    /// The cancellation flags and outcome broadcast behind
-    /// [`Core::fetch_attachment`].
-    pub(crate) fn blob_fetch_signals(&self) -> &crate::blob_fetch::BlobFetchSignals {
-        &self.blob_fetch
     }
 
     /// Whether [`Core::start_sync`] has run, and therefore whether anything in
@@ -1090,12 +1085,6 @@ impl Core {
     /// unrepeatable.
     pub(crate) fn rng(&self) -> &dyn crate::config::Rng {
         self.cfg.rng.as_ref()
-    }
-
-    /// The reported network and the open previews behind the attachment
-    /// cache ([`crate::blob_cache`]).
-    pub(crate) fn cache_signals(&self) -> &crate::blob_cache::CacheSignals {
-        &self.cache
     }
 
     /// One preference, resolved as [`Query::Preferences`] resolves it, or
@@ -1717,6 +1706,7 @@ fn format_iso8601(ms: u64) -> String {
 mod generation;
 mod identity_chain;
 mod key_bundle;
+mod live;
 mod notify;
 mod pin;
 pub(crate) use pin::{MetaRead, NoSeal, PinReadiness};

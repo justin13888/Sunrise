@@ -59,6 +59,10 @@ pub struct SyncStatus {
     /// [`Self::needs_update`], which no update fills.
     #[serde(default)]
     pub other_gaps: bool,
+    /// Whether the relay is too old to erase a file, so that it keeps every
+    /// one that was deleted until it is updated.
+    #[serde(default)]
+    pub relay_keeps_files: bool,
     /// Streams in which a device of the account wrote two histories, as the
     /// snapshot the relay pinned (ADR-0084 §3), or an op or a digest that arrived
     /// here (ADR-0043 §3, §6), has shown. Each holds the edits
@@ -149,8 +153,8 @@ pub enum AttachmentFetchState {
     /// state the Cancel button belongs to.
     Requested,
     /// The document's `partial: true`: a transfer was started and abandoned,
-    /// by a cancel or by a relay that could not serve it. Re-asking restarts
-    /// from byte 0.
+    /// by a cancel or by a relay that could not serve it. Re-asking goes on
+    /// from the chunks that arrived.
     Partial,
 }
 
@@ -171,9 +175,8 @@ pub enum AttachmentFetchOutcome {
 /// One finished attachment fetch, broadcast inside the crate to the
 /// [`crate::Core::fetch_attachment`] call waiting on it.
 ///
-/// Only *finished* ones. There is no progress event, because there is no
-/// progress to report: the relay's `GET /blobs/{id}` is one response body, and
-/// a client that drew a percentage from anything would be drawing a guess.
+/// Only *finished* ones. How far a running one is, a client reads from
+/// [`crate::Core::attachment_transfers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AttachmentFetch {
     /// The attachment whose bytes were asked for.

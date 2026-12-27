@@ -422,6 +422,7 @@ mod tests {
             replay_remaining: None,
             needs_update: Vec::new(),
             other_gaps: false,
+            relay_keeps_files: false,
             forked: Vec::new(),
             relay_behind: Vec::new(),
             missing_ops: 0,

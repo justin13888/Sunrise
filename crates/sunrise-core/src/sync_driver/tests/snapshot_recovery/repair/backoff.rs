@@ -102,3 +102,21 @@ async fn a_relay_that_does_not_answer_is_asked_less_and_less() {
     it.tick(MetaRead::Whole).await;
     assert_eq!(it.asked().2, 1);
 }
+
+/// #1490: attachments are uploaded beside the session, out of the byte budget
+/// the relay gives this device for records too. A chunk refused for that is sent
+/// again once the relay takes it, and is no failure to wait minutes, and then
+/// up to a day, for.
+#[tokio::test(start_paused = true)]
+async fn a_repair_a_running_transfer_leaves_no_budget_for_goes_on_at_once() {
+    let account = Account::of(2).await;
+    let holder = &account.devices[1];
+    write(holder, "Lacking").await;
+    let relay = relay_lacking(&account).await;
+    account.pass(8 * DAY);
+    relay.lock().limited = Some(Duration::from_secs(1));
+    let mut it = publisher(holder, &relay);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(relay.lock().limited, None, "the relay refused a chunk");
+    assert_covers(it.pinned().as_ref(), &[&record_of(holder, INBOX)]);
+}
