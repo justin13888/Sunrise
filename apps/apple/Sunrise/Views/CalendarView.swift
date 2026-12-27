@@ -430,11 +430,11 @@ private struct DayColumn: View {
             guard planner.plan != nil else { return false }
             // A nudge of one event asks how far it reaches before it commits;
             // a changed plan waiting on Return already carries its answer.
-            if planner.plansOccurrence, !planner.awaitingDecision {
-                let times = planner.planIntent.flatMap {
-                    placed.row.seriesTimes(after: $0, timeZone: model.timeZone)
+            if let asked = planner.occurrencePlan, !planner.awaitingDecision {
+                let times = placed.row.seriesTimes(after: asked.intent, timeZone: model.timeZone)
+                askPlanned(times: times) { scope in
+                    Task { await planner.drop(asked.intent.reaching(scope), gesture: asked.gesture) }
                 }
-                askPlanned(times: times) { scope in Task { await planner.commitPlan(reaching: scope) } }
                 return true
             }
         default:
