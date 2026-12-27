@@ -128,32 +128,38 @@ struct RowWalkTests {
         await vault.bridge.shutdown()
     }
 
-    /// A held key, or a busy machine, moves the cursor several times between
-    /// two frames. The list ends on the row the last move reached, and not on
-    /// one before it (#1592).
-    @Test(arguments: Container.here)
-    func movesWithinOneFrameEndOnTheLastRow(_ container: Container) async throws {
+    /// Sends the cursor to the other end of the list each time it moves,
+    /// within the frame it moved in. SwiftUI drops a view's `onChange` after a
+    /// few runs in one frame, this one's too, so the last move is one that no
+    /// `onChange` is told of.
+    private struct Restless: View {
+        let selection: ListSelection
+        let rows: Rows
+
+        var body: some View {
+            rows.onChange(of: selection.cursor) { _, cursor in
+                if let cursor { selection.moveToEdge(cursor == selection.ids.first ? .last : .first) }
+            }
+        }
+    }
+
+    /// The list ends on the row the last move reached, and not on one before
+    /// it, however many moves come between two frames (#1592).
+    @Test(arguments: [SelectionEdge.last, .first])
+    func movesWithinOneFrameEndOnTheLastRow(_ start: SelectionEdge) async throws {
         let vault = try await TestVault()
         let model = try await fill(vault)
-        await model.show(container.kind)
+        await model.show(.noStream)
         let (selection, sight) = (ListSelection(), RowSight())
-        let wide = container != .agenda
-        let stage = Stage(width: wide ? 700 : 390, height: 420) {
-            Rows(model: model, selection: selection, sight: sight)
-                .environment(\.horizontalSizeClass, wide ? .regular : .compact)
+        let stage = Stage(width: 700, height: 420) {
+            Restless(selection: selection, rows: Rows(model: model, selection: selection, sight: sight))
         }
         #expect(await Stage.eventually { selection.ids.count > 9 })
 
-        var unread: [String] = []
-        for direction in [SelectionMove.down, .up, .down, .up] {
-            for _ in selection.ids.dropLast() {
-                selection.move(direction)
-                try await Task.sleep(for: .milliseconds(1))
-            }
-            let cursor = try #require(selection.cursor)
-            if await !Stage.eventually({ sight.canSee(cursor) }) { unread.append("\(direction)") }
-        }
-        #expect(unread.isEmpty, "\(unread)")
+        selection.moveToEdge(start)
+        try await Task.sleep(for: .seconds(1)) // the row may be in sight before the list has moved
+        let cursor = try #require(selection.cursor)
+        #expect(await Stage.eventually { sight.canSee(cursor) }, "\(cursor == selection.ids.first)")
 
         stage.close()
         await vault.bridge.shutdown()
