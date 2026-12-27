@@ -96,6 +96,10 @@ pub struct ChainIntegrity {
     /// Ops this replica knows it should hold and does not: rows of
     /// `chain_expected` and `chain_claims`.
     pub wanted: u64,
+    /// Places where a device went on far above the last `seq` it knew of, since
+    /// a restore could not read what it replaced (ADR-0079). It never signed the
+    /// ones between, so nothing is missing there.
+    pub skipped: u64,
 }
 
 /// The [`op_hash`] of stored envelope bytes. Bytes this build cannot decode
@@ -1051,7 +1055,35 @@ impl Engine {
     /// # Errors
     /// Storage failures.
     pub fn chain_integrity(&self, db: &Db) -> Result<ChainIntegrity, EngineError> {
-        Ok(integrity(db.conn())?)
+        Ok(ChainIntegrity {
+            skipped: super::leap::count(db)?,
+            ..integrity(db.conn())?
+        })
+    }
+
+    /// [`ChainIntegrity::wanted`] alone, which a driver reads after each frame.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn chain_wanted(db: &Db) -> Result<u64, EngineError> {
+        Ok(integrity(db.conn())?.wanted)
+    }
+
+    /// The streams [`ChainIntegrity::wanted`] counts an op of, but for one with
+    /// an op that waits here for a key: what is missing may be that one.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn streams_with_holes(db: &Db) -> Result<Vec<[u8; 16]>, EngineError> {
+        let mut stmt = db.conn().prepare(
+            "SELECT stream_id FROM (SELECT stream_id FROM chain_expected
+                                    UNION SELECT stream_id FROM chain_claims)
+             WHERE stream_id NOT IN (SELECT stream_id FROM deferred_ops)",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+        Ok(rows
+            .filter_map(|r| r.map(|v| crate::bytes::to16(&v)).transpose())
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Write this replica's digest of `stream_id` inside `tx`. Returns the
@@ -1115,7 +1147,7 @@ fn log_digest_published(stream_id: &[u8; 16], seq: u64) {
 /// The op-log `inner_kind` of a `StreamDigest`.
 const DIGEST_KIND: &str = "stream.digest";
 
-/// Counts for [`ChainIntegrity`].
+/// The counts of [`ChainIntegrity`], but for `skipped`, which costs a query per stream.
 pub(super) fn integrity(conn: &rusqlite::Connection) -> rusqlite::Result<ChainIntegrity> {
     conn.query_row(
         "SELECT (SELECT COUNT(*) FROM fork_evidence),
@@ -1130,6 +1162,7 @@ pub(super) fn integrity(conn: &rusqlite::Connection) -> rusqlite::Result<ChainIn
                 forks: n(0)?,
                 divergences: n(1)?,
                 wanted: n(2)?,
+                skipped: 0,
             })
         },
     )

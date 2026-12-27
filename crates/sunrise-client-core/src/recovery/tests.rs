@@ -71,6 +71,9 @@ fn status(applied: u64, remaining: Option<u64>) -> SyncStatus {
         needs_update: Vec::new(),
         other_gaps: false,
         forked: Vec::new(),
+        relay_behind: Vec::new(),
+        missing_ops: 0,
+        skipped: 0,
     }
 }
 

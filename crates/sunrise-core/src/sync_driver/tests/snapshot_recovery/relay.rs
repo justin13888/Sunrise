@@ -32,6 +32,11 @@ pub(super) struct EvictingRelay {
     /// is whole.
     pub(super) fails_after: Option<u32>,
     pub(super) refuses: bool,
+    /// How far its log reaches: `None` where it is too old to be asked, and an
+    /// error where it does not answer.
+    pub(super) heads: Option<Result<sunrise_sync::RelayHeads, ()>>,
+    /// The envelopes it was sent.
+    pub(super) sent: Vec<Vec<u8>>,
 }
 
 impl EvictingRelay {
@@ -110,6 +115,7 @@ impl Transport for EvictingTransport {
                 };
                 let ack = frame(MsgKind::Ack, &ack.encode().unwrap());
                 relay.inbound.push_back(ack);
+                relay.sent.extend(batch.ops);
             }
             _ => {}
         }
@@ -127,6 +133,17 @@ impl Transport for EvictingTransport {
 
     async fn close(&mut self) -> Result<(), TransportError> {
         Ok(())
+    }
+
+    async fn relay_heads(
+        &mut self,
+        _: &[[u8; 16]],
+    ) -> Result<sunrise_sync::RelayHeads, TransportError> {
+        match self.0.lock().heads.clone() {
+            None => Err(TransportError::Unsupported),
+            Some(Err(())) => Err(TransportError::Unavailable("down".into())),
+            Some(Ok(heads)) => Ok(heads),
+        }
     }
 
     async fn snapshot_latest(

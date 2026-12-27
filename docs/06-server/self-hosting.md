@@ -1147,8 +1147,13 @@ plaintext.
 5. Start the relay, and run `sunrise-server admin doctor`.
 
 Clients whose cursors the backup covers resume from them with no gap. What
-the relay accepted after the backup was taken is not in it: the interval
-between backups is the relay history you accept losing.
+the relay accepted after the backup was taken is not in it. The changes among it
+come back as each device connects: a device compares what the relay holds with
+what it has seen, and sends again what is lost
+([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md)). That
+needs a version of Sunrise that does this on the device, and a device that still
+has them. Device revocations and attachment bytes from that interval do not come
+back this way, so look at the device list after a restore.
 
 ## Upgrade
 

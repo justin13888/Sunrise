@@ -31,8 +31,11 @@
 //! writer, its frontier against this replica's own chain. This module checks
 //! only that the bytes are the ones the relay pinned.
 
+mod holes;
 mod pins;
+pub(crate) mod rollback;
 
+pub(crate) use self::holes::fill_holes;
 pub(crate) use self::pins::{publish, Withheld};
 
 use std::collections::{HashMap, HashSet};
@@ -364,6 +367,10 @@ pub(crate) struct GapRecovery {
     pub(crate) generated: bool,
     /// The records this session did not publish over a pinned one.
     pub(crate) withheld: Withheld,
+    /// What the relay had lost when the session began (ADR-0086).
+    pub(crate) rollback: rollback::Rollback,
+    /// When each stream's pin was last read for a hole no gap was reported for.
+    holes: holes::HoleLooks,
 }
 
 impl GapRecovery {
@@ -371,10 +378,7 @@ impl GapRecovery {
     /// being whether the relay has finished replaying it. A gap the relay
     /// named no stream for may be on this one.
     pub(crate) fn meta_read(&self, shared: &SyncShared, replayed: bool) -> MetaRead {
-        let gapped = shared.has_unnamed_gap()
-            || [&self.gapped, &self.deferred, &self.failed]
-                .iter()
-                .any(|open| open.contains(&META_STREAM));
+        let gapped = shared.has_unnamed_gap() || self.is_open(&META_STREAM);
         if !replayed {
             MetaRead::Behind
         } else if self.meta_unread != [false; 2] {
@@ -384,6 +388,13 @@ impl GapRecovery {
         } else {
             MetaRead::Whole
         }
+    }
+
+    /// Whether a gap the relay reported on `stream` is open.
+    fn is_open(&self, stream: &[u8; 16]) -> bool {
+        [&self.gapped, &self.deferred, &self.failed]
+            .iter()
+            .any(|open| open.contains(stream))
     }
 
     /// The receive path refused `envelope`, an op of `stream`, with `e`.

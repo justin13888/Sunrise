@@ -34,7 +34,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
 /// One outbox op ready to send: `(op_id, sealed envelope bytes)`.
-type OutboxOp = ([u8; 16], Vec<u8>);
+pub(crate) type OutboxOp = ([u8; 16], Vec<u8>);
 
 /// Outbox ops grouped under one stream: `(stream_id, ops)`.
 type OutboxGroup = ([u8; 16], Vec<OutboxOp>);
@@ -1427,7 +1427,6 @@ impl Core {
     }
 
     pub(crate) fn sync_subscribe_entries(&self) -> Result<Vec<SubscribeEntry>, CoreError> {
-        use rusqlite::params;
         let db = self.db.lock();
         let conn = db.conn();
         let mut streams: std::collections::BTreeSet<[u8; 16]> = std::collections::BTreeSet::new();
@@ -1453,23 +1452,13 @@ impl Core {
         }
         let mut entries = Vec::with_capacity(streams.len());
         for stream_id in streams {
-            let mut stmt = conn.prepare(
-                "SELECT device_id, last_applied_seq FROM sync_cursors WHERE stream_id = ?",
-            )?;
-            let rows = stmt.query_map(params![&stream_id[..]], |r| {
-                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
-            })?;
-            let mut cursors = Vec::new();
-            for row in rows {
-                let (dev, seq) = row?;
-                let Some(device_id) = to16(&dev) else {
-                    continue;
-                };
-                cursors.push(CursorEntry {
+            let cursors = Engine::subscribe_cursors(&db, &stream_id)?
+                .into_iter()
+                .map(|(device_id, last_applied_seq)| CursorEntry {
                     device_id,
-                    last_applied_seq: u64::try_from(seq).unwrap_or(0),
-                });
-            }
+                    last_applied_seq,
+                })
+                .collect();
             entries.push(SubscribeEntry {
                 grant: None,
                 cursors,
@@ -1547,7 +1536,7 @@ impl Core {
     /// change, which leaves the timer as the backstop it already is.
     pub(crate) fn sync_chain_wanted(&self) -> u64 {
         let db = self.db.lock();
-        self.engine.chain_integrity(&db).map_or(0, |c| c.wanted)
+        crate::engine::Engine::chain_wanted(&db).unwrap_or(0)
     }
 
     /// Publish every stream digest that is due, and wake the outbox drain if
@@ -1734,6 +1723,7 @@ pub(crate) use pin::{MetaRead, NoSeal, PinReadiness};
 mod place;
 mod planner;
 mod published;
+mod relay_lag;
 mod repair;
 mod replay;
 mod search;

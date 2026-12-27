@@ -423,6 +423,9 @@ mod tests {
             needs_update: Vec::new(),
             other_gaps: false,
             forked: Vec::new(),
+            relay_behind: Vec::new(),
+            missing_ops: 0,
+            skipped: 0,
         };
         assert_eq!(status_badge(&status).kind, SyncBadgeKind::Synced);
         status.needs_update.push(sunrise_core::StreamNeedsUpdate {

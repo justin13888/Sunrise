@@ -3,6 +3,7 @@
 mod backoff;
 mod forks;
 mod refused;
+mod rollback;
 mod storm;
 
 use super::*;

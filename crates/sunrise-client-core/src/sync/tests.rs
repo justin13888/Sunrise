@@ -11,6 +11,9 @@ fn status(state: SyncState, outbox_pending: u32) -> SyncStatus {
         needs_update: Vec::new(),
         other_gaps: false,
         forked: Vec::new(),
+        relay_behind: Vec::new(),
+        missing_ops: 0,
+        skipped: 0,
     }
 }
 
@@ -158,6 +161,12 @@ impl Transport for Echo {
     ) -> Result<ReinstateOutcome, TransportError> {
         Err(echoed("reinstate_device"))
     }
+    async fn relay_heads(
+        &mut self,
+        _streams: &[[u8; 16]],
+    ) -> Result<sunrise_sync::RelayHeads, TransportError> {
+        Err(echoed("relay_heads"))
+    }
     async fn blob_init(
         &mut self,
         _stream_id: &[u8; 16],
@@ -285,6 +294,7 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
         ("close", t.close().await),
         ("revoke_device", t.revoke_device(id).await.map(drop)),
         ("reinstate_device", t.reinstate_device(id).await.map(drop)),
+        ("relay_heads", t.relay_heads(&[id]).await.map(drop)),
         ("blob_init", t.blob_init(&id, 1, 1).await.map(drop)),
         ("blob_put_chunk", t.blob_put_chunk("u", 0, &[1]).await),
         (

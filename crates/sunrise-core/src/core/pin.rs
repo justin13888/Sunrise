@@ -261,6 +261,25 @@ impl Core {
         });
     }
 
+    /// What the record pinned for `stream` as `blob_id` claims, where this vault
+    /// has read it: in this process, or because it wrote or applied that one.
+    pub(super) fn claim_of(
+        &self,
+        db: &mut sunrise_storage::Db,
+        stream: [u8; 16],
+        blob_id: [u8; 16],
+    ) -> Result<Option<PinClaim>, CoreError> {
+        let read = self.pin_looks.lock().claims.get(&stream).cloned();
+        if let Some((_, claim)) = read.filter(|(id, _)| *id == blob_id) {
+            return Ok(Some(claim));
+        }
+        let held = self.engine.stream_snapshot(db, &stream)?;
+        match held.filter(|r| blob_id_of(r) == blob_id) {
+            Some(record) => Ok(Some(self.engine.pin_claim(db, &stream, &record)?)),
+            None => Ok(None),
+        }
+    }
+
     /// Whether the pinned record of `stream` is one a device of this account
     /// applies, and brings it every op this vault has held for
     /// [`crate::engine::CompactionPolicy::repair_after_ms`]. `None` where this
@@ -285,16 +304,8 @@ impl Core {
     ) -> Result<Option<bool>, CoreError> {
         let policy = *self.compaction_policy.lock();
         let mut db = self.db.lock();
-        let read = self.pin_looks.lock().claims.get(&stream).cloned();
-        let claim = if let Some((_, claim)) = read.filter(|(id, _)| *id == blob_id) {
-            claim
-        } else {
-            // The one this vault wrote or applied itself.
-            let held = self.engine.stream_snapshot(&db, &stream)?;
-            match held.filter(|r| blob_id_of(r) == blob_id) {
-                Some(record) => self.engine.pin_claim(&mut db, &stream, &record)?,
-                None => return Ok(None),
-            }
+        let Some(claim) = self.claim_of(&mut db, stream, blob_id)? else {
+            return Ok(None);
         };
         if !self.engine.claim_stands(&db, &claim)? {
             return Ok(Some(false));

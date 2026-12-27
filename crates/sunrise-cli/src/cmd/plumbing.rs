@@ -309,6 +309,9 @@ mod tests {
             needs_update: Vec::new(),
             other_gaps: false,
             forked: Vec::new(),
+            relay_behind: Vec::new(),
+            missing_ops: 0,
+            skipped: 0,
         }
     }
 

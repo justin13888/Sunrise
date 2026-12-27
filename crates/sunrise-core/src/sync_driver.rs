@@ -105,8 +105,9 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use crate::config::Rng;
-use crate::core::Core;
-use crate::snapshot_sync::{recover_gaps, GapRecovery};
+use crate::core::{Core, OutboxOp};
+use crate::snapshot_sync::rollback::Rollback;
+use crate::snapshot_sync::{fill_holes, recover_gaps, GapRecovery};
 use frames::{
     build_hello, decode_hello_ack, encode_hello, encode_subscribe_session, subscribe_to_new_streams,
 };
@@ -852,6 +853,14 @@ async fn session(
     };
     let mut subscribed: HashSet<[u8; 16]> = entries.iter().map(|e| e.stream_id).collect();
     shared.reset_replay();
+    let mut recovery = GapRecovery::default();
+    // Before anything is sent: an op sent now would stand above what a relay
+    // put back from a backup lost, and hide it (ADR-0086).
+    recovery.rollback = match Rollback::compare(core, shared, transport.as_mut(), &subscribed).await
+    {
+        Ok(rollback) => rollback,
+        Err(e) => return SessionEnd::from_transport_error(e),
+    };
     if let Err(end) = shared_streams::subscribe_now(core, transport.as_mut(), &subscribed).await {
         return end;
     }
@@ -870,7 +879,6 @@ async fn session(
     // Streams the relay reported a cursor gap on, and what catching each up
     // from its snapshot record came to this session (ADR-0068).
     let mut gaps: Vec<[u8; 16]> = Vec::new();
-    let mut recovery = GapRecovery::default();
 
     // Initial outbox drain (fresh session: everything unacked is (re)sent —
     // idempotent apply on the peer tolerates replays).
@@ -1044,14 +1052,8 @@ async fn session(
                     core.sync_publish_due_digests();
                     // The compactor's daily record rides the same tick as the
                     // compaction that wrote it (ADR-0068).
-                    let meta = meta_read(shared, &caught_up, &recovery);
-                    if crate::snapshot_sync::publish(
-                        core,
-                        transport.as_mut(),
-                        &mut recovery.withheld,
-                        meta,
-                    )
-                    .await
+                    if see_to_pins(core, shared, transport.as_mut(), &caught_up, &mut recovery)
+                        .await
                     {
                         replay_again(shared, &mut caught_up, &mut recovery);
                     }
@@ -1474,10 +1476,11 @@ fn build_outbox_frames(
     if grew {
         out.push(Outgoing::Frame(encode_subscribe_session(core, subscribed)?));
     }
-    for (stream_id, ops) in groups {
-        if ops.is_empty() {
-            continue;
-        }
+    let batches = groups.into_iter().flat_map(|(stream_id, ops)| {
+        let batches = in_batches(ops);
+        batches.into_iter().map(move |ops| (stream_id, ops))
+    });
+    for (stream_id, ops) in batches {
         *batch_counter += 1;
         let batch_id = *batch_counter;
         let op_ids: Vec<[u8; 16]> = ops.iter().map(|(id, _)| *id).collect();
@@ -1515,6 +1518,29 @@ fn build_outbox_frames(
     Ok(())
 }
 
+/// The most envelope bytes in one `OpBatch`. The relay takes a request body of 2
+/// MiB, in which they are base64, and a queue can be longer than that where a
+/// device was offline for long or a relay lost what it had (ADR-0086).
+const BATCH_BYTES: usize = 1024 * 1024;
+
+/// `ops`, in order, cut so that no batch is over [`BATCH_BYTES`] unless it is of
+/// one op.
+fn in_batches(ops: Vec<OutboxOp>) -> Vec<Vec<OutboxOp>> {
+    let mut batches: Vec<Vec<OutboxOp>> = Vec::new();
+    let mut size = 0;
+    for op in ops {
+        size += op.1.len();
+        match batches.last_mut() {
+            Some(batch) if size <= BATCH_BYTES => batch.push(op),
+            _ => {
+                size = op.1.len();
+                batches.push(vec![op]);
+            }
+        }
+    }
+    batches
+}
+
 /// How much of the vault-meta stream this session has read: whether a cert, key
 /// or revocation of it is still to come.
 fn meta_read(
@@ -1523,6 +1549,27 @@ fn meta_read(
     recovery: &GapRecovery,
 ) -> crate::core::MetaRead {
     recovery.meta_read(shared, caught_up.contains(&crate::engine::META_STREAM))
+}
+
+/// Publish the snapshot records that are due, put back what the relay lost, and
+/// read the pins that may fill a hole here. Returns whether reading one brought
+/// this vault anything, so the session has to re-subscribe.
+async fn see_to_pins<T: Transport + ?Sized>(
+    core: &Core,
+    shared: &SyncShared,
+    transport: &mut T,
+    caught_up: &HashSet<[u8; 16]>,
+    recovery: &mut GapRecovery,
+) -> bool {
+    let meta = meta_read(shared, caught_up, recovery);
+    let withheld = &mut recovery.withheld;
+    let published = crate::snapshot_sync::publish(core, transport, withheld, meta).await;
+    let repaired = recovery
+        .rollback
+        .repair(core, shared, transport, withheld, meta)
+        .await;
+    let filled = fill_holes(core, transport, recovery, |s| caught_up.contains(s)).await;
+    published | repaired | filled
 }
 
 /// A snapshot record applied outside a gap raised this vault's cursors, and the
@@ -1602,8 +1649,7 @@ async fn maybe_live<T: Transport + ?Sized>(
             }
         }
         core.sync_compact_if_due();
-        let meta = meta_read(shared, caught_up, recovery);
-        if crate::snapshot_sync::publish(core, transport, &mut recovery.withheld, meta).await {
+        if see_to_pins(core, shared, transport, caught_up, recovery).await {
             // An encode that fails leaves the session `CatchingUp`, and the
             // resync tick asks again.
             if let Ok(frame) = encode_subscribe_all(core, subscribed) {

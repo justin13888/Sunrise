@@ -102,6 +102,7 @@ ADRs are numbered sequentially (`0001`, `0002`, …) and never renumbered.
 | 0082 | [A routine can repeat after it was last done, as another kind of rule in the same register](./0082-completion-relative-routines.md) | accepted (amends `routines-and-recurrence.md`; depends on 0044, 0045 and 0065; built by #1465) |
 | 0083 | [Every build writes one format from `core-v0.2.0` on, and data from a newer build waits or is named, never dropped](./0083-one-write-format.md) | accepted (amends 0065 §7 and its D9, D11, D13, D19 and D21, 0045 §4, 0057 §6, 0042 §2, 0059 §4 and 0074 §6; built by #1466) |
 | 0084 | [Any device repairs a pinned snapshot record that lacks what it holds](./0084-any-device-repairs-an-incomplete-snapshot-pin.md) | accepted (amends 0068 §2: a device other than the compactor publishes where the pin is overdue; built by #1538) |
+| 0086 | [A device gives a relay back what it lost](./0086-a-device-gives-a-relay-back-what-it-lost.md) | accepted (amends 0079: the gap a restore leaves is shown and not fetched around; depends on 0043, 0068 and 0084; built by #1467) |
 
 ## When to write a new ADR
 
