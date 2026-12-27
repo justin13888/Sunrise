@@ -114,9 +114,31 @@ async fn a_repair_a_running_transfer_leaves_no_budget_for_goes_on_at_once() {
     write(holder, "Lacking").await;
     let relay = relay_lacking(&account).await;
     account.pass(8 * DAY);
-    relay.lock().limited = Some(Duration::from_secs(1));
+    relay.lock().limited = vec![Duration::from_secs(1)];
     let mut it = publisher(holder, &relay);
     it.tick(MetaRead::Whole).await;
-    assert_eq!(relay.lock().limited, None, "the relay refused a chunk");
+    assert!(relay.lock().limited.is_empty(), "the relay refused a chunk");
     assert_covers(it.pinned().as_ref(), &[&record_of(holder, INBOX)]);
+}
+
+/// #1594: the session sends and reads nothing while it publishes, so what it
+/// waits for the relay's rate limit is a minute for the pass and not for each
+/// record in it.
+#[tokio::test(start_paused = true)]
+async fn the_records_of_one_pass_share_a_minute_of_waiting() {
+    let account = Account::of(2).await;
+    let compactor = &account.devices[0];
+    write(compactor, "Its own").await;
+    acknowledged(compactor);
+    for stream in [INBOX, META_STREAM] {
+        record_of(compactor, stream);
+    }
+    assert_eq!(compactor.snapshots_to_publish().unwrap().len(), 2);
+    let relay = relay_pinning(None);
+    relay.lock().limited = vec![Duration::from_secs(40); 9];
+    let mut it = publisher(compactor, &relay);
+    let began = tokio::time::Instant::now();
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(relay.lock().uploads.len(), 2, "both were tried");
+    assert_eq!(began.elapsed().as_secs(), 40);
 }

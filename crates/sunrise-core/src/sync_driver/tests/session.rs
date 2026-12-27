@@ -592,3 +592,101 @@ async fn a_session_mints_for_a_stream_that_rests_before_it_is_live() {
     assert_eq!(highest(core.db().conn()), was + 2, "once in many ticks");
     core.shutdown().await;
 }
+
+/// A relay that answers each chunk of a key bundle `429` while it is `busy`.
+struct BusyWithBundles {
+    busy: bool,
+    chunk: Vec<u8>,
+    pinned: Option<[u8; 32]>,
+}
+
+#[async_trait]
+impl Transport for BusyWithBundles {
+    async fn send_frame(&mut self, _: Vec<u8>) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        Ok(None)
+    }
+
+    async fn close(&mut self) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    async fn key_bundle_latest(
+        &mut self,
+    ) -> Result<Option<sunrise_sync::KeyBundlePin>, TransportError> {
+        Ok(None)
+    }
+
+    async fn blob_init(&mut self, _: &[u8; 16], _: u32, _: u64) -> Result<String, TransportError> {
+        Ok("upload".into())
+    }
+
+    async fn blob_put_chunk(
+        &mut self,
+        _: &str,
+        _: u32,
+        bytes: &[u8],
+    ) -> Result<(), TransportError> {
+        if self.busy {
+            return Err(TransportError::Server {
+                code: ErrorCode::RateLimited.as_str(),
+                message: "slow down".into(),
+                retry_after: Some(Duration::from_secs(7)),
+            });
+        }
+        self.chunk = bytes.to_vec();
+        Ok(())
+    }
+
+    async fn blob_finalize(
+        &mut self,
+        _: &str,
+        _: &[u8; 32],
+        _: &[[u8; 32]],
+    ) -> Result<sunrise_sync::BlobCommit, TransportError> {
+        Ok(sunrise_sync::BlobCommit {
+            blob_id: crate::snapshot_sync::blob_id_of(&self.chunk),
+            size_bytes: self.chunk.len() as u64,
+            chunk_count: 1,
+        })
+    }
+
+    async fn key_bundle_pin(
+        &mut self,
+        _: &[u8; 16],
+        manifest: &[u8; 32],
+        _: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::KeyBundlePinned, TransportError> {
+        self.pinned = Some(*manifest);
+        Ok(sunrise_sync::KeyBundlePinned::Pinned)
+    }
+}
+
+/// **A relay that is out of budget for the bundle holds up neither the pass nor
+/// the epoch.** The pass ends within the minute it may wait. The next one mints
+/// nothing more, and pins what the first could not.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limited_bundle_is_pinned_later_and_costs_no_second_epoch() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_arc(dir.path()).await;
+    let was = rests(&core);
+    let mut relay = BusyWithBundles {
+        busy: true,
+        chunk: Vec::new(),
+        pinned: None,
+    };
+    for busy in [true, true, false] {
+        relay.busy = busy;
+        core.mint_for_resting_streams();
+        assert_eq!(highest(core.db().conn()), was + 1);
+        let plan = core.key_bundle_plan().unwrap().unwrap();
+        let began = tokio::time::Instant::now();
+        let mut patience = crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL;
+        crate::key_bundle_sync::publish(&core, &mut relay, &mut patience).await;
+        assert!(began.elapsed() <= crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL);
+        assert_eq!(relay.pinned, (!busy).then_some(plan.digest));
+    }
+}
