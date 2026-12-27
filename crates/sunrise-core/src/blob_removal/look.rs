@@ -15,12 +15,13 @@
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sunrise_domain::Attachment;
+use sunrise_storage::Db;
 use sunrise_sync::RemovingOp;
 
 use super::{
-    keep_latest, live_blob, named_blob, read_op, relay_name, removed_blob, removed_sql, stamp_sql,
-    Decided, Return, Stamp, AT_ONCE, HOUR_MS, LOOK_EVERY_MS, LOST_EVERY_MS, MAX_WITNESSED_MS,
-    NAMED_FROM, REFUSED_RETURN_EVERY_MS,
+    forked_sql, keep_latest, live_blob, named_blob, read_op, relay_name, removed_blob, removed_sql,
+    stamp_sql, Decided, Return, Stamp, AT_ONCE, HOUR_MS, LOOK_EVERY_MS, LOST_EVERY_MS,
+    MAX_WITNESSED_MS, NAMED_FROM, REFUSED_RETURN_EVERY_MS,
 };
 use crate::blob_cache::BlobRef;
 use crate::bytes::to16;
@@ -42,6 +43,9 @@ pub(crate) struct Live {
     held_back: std::sync::atomic::AtomicBool,
     /// Nothing need be said between these two.
     told: Mutex<Option<(i64, i64)>>,
+    /// The copies of files in Streams shared with this account need no look
+    /// between these two.
+    shares: Mutex<Option<(i64, i64)>>,
 }
 
 fn within(span: &Mutex<Option<(i64, i64)>>, now_ms: i64) -> bool {
@@ -53,6 +57,15 @@ impl Live {
     /// The relay knows of all this device restored, as of now.
     pub(super) fn has_told(&self, now_ms: i64) {
         *self.told.lock() = Some((now_ms, now_ms.saturating_add(TELL_EVERY_MS)));
+    }
+
+    /// Whether the shares' copies are due a look now, which this counts as.
+    pub(crate) fn shares_due(&self, now_ms: i64) -> bool {
+        let due = !within(&self.shares, now_ms);
+        if due {
+            *self.shares.lock() = Some((now_ms, now_ms.saturating_add(LOOK_EVERY_MS)));
+        }
+        due
     }
 
     /// The relay does not know what it was told.
@@ -108,81 +121,22 @@ impl Core {
     /// Storage failures.
     pub(super) fn look_at_changed_blobs(&self) -> Result<bool, CoreError> {
         let now_ms = self.wall_ms();
-        let mut db = self.db();
-        let noted = {
-            let mut stmt = db
-                .conn()
-                .prepare("SELECT blob_id FROM blob_checks ORDER BY blob_id LIMIT ?1")?;
-            let rows = stmt
-                .query_map([i64::try_from(AT_ONCE).unwrap_or(i64::MAX)], |r| {
-                    r.get::<_, Vec<u8>>(0)
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        if noted.is_empty() {
-            return Ok(false);
+        let looked = look_at_noted(&mut self.db(), now_ms)?;
+        if looked > 0 {
+            // What is found is due before anything the last pass foresaw.
+            *self.removals().quiet.lock() = None;
         }
-        // What is found is due before anything the last pass foresaw.
-        *self.removals().quiet.lock() = None;
-        let mut seen = Vec::with_capacity(noted.len());
-        for blob_id in noted.iter().filter_map(|raw| to16(raw)) {
-            seen.push((blob_id, look_at(db.conn(), &blob_id)?));
-        }
-        db.with_tx(|tx| {
-            for (blob_id, seen) in &seen {
-                match seen {
-                    Seen::Removed(on_record) => {
-                        if let Some((blob, by)) = on_record {
-                            note_removal(tx, blob, by.as_ref(), now_ms)?;
-                        }
-                        // The relay is asked for what is live only. Another
-                        // restore is another op, and noted like the first.
-                        tx.prepare("DELETE FROM blob_returns WHERE blob_id = ?1")?
-                            .execute(params![&blob_id[..]])?;
-                    }
-                    Seen::Returned(by) => note_return(tx, blob_id, by.as_ref(), false, None)?,
-                    Seen::Unchanged => {}
-                }
-            }
-            for raw in &noted {
-                tx.prepare("DELETE FROM blob_checks WHERE blob_id = ?1")?
-                    .execute(params![raw])?;
-            }
-            Ok(())
-        })?;
-        Ok(noted.len() == AT_ONCE)
+        Ok(looked == AT_ONCE)
     }
 
     /// Add what passed since the last look to the time a few removed blobs are
     /// known to have been so, at most [`MAX_WITNESSED_MS`] each. `true` when
     /// there may be more.
     ///
-    /// A clock that has gone back was ahead at the last look, and what that
-    /// look added was not all real. As much comes off as such a look can have
-    /// added, so a clock that is wrong at every launch and put right after each
-    /// adds nothing, however often.
-    ///
     /// # Errors
     /// Storage failures.
     pub(super) fn witness_removals(&self) -> Result<bool, CoreError> {
-        let n = self.db().conn().execute(
-            &format!(
-                "UPDATE blob_removals
-                 SET kept_ms = CASE WHEN {} THEN
-                         MAX(kept_ms + MAX(MIN(?1 - looked_at_ms, ?2), -?2), 0)
-                         ELSE kept_ms END,
-                     looked_at_ms = ?1
-                 WHERE blob_id IN (
-                     SELECT blob_id FROM blob_removals
-                     WHERE lost_at_ms IS NULL AND NOT (collected AND erased_at_ms IS NOT NULL)
-                       AND NOT (?1 - looked_at_ms BETWEEN 0 AND ?3)
-                     LIMIT {AT_ONCE})",
-                removed_sql("blob_id")
-            ),
-            params![self.wall_ms(), MAX_WITNESSED_MS, LOOK_EVERY_MS - 1],
-        )?;
-        Ok(n == AT_ONCE)
+        Ok(witness(self.db().conn(), self.wall_ms())?)
     }
 
     /// The next few live blobs to ask the relay for: brought back by an op it
@@ -247,19 +201,22 @@ impl Core {
     pub(super) fn note_settled(&self, asked: bool) -> Result<(), CoreError> {
         let now_ms = self.wall_ms();
         let next: Option<i64> = self.db().conn().query_row(
-            "SELECT MIN(due) FROM (
+            &format!(
+                "SELECT MIN(due) FROM (
                  SELECT looked_at_ms + ?1 AS due FROM blob_removals
                   WHERE lost_at_ms IS NULL AND NOT (collected AND erased_at_ms IS NOT NULL)
                  UNION ALL
-                 SELECT COALESCE(asked_at_ms + ask_after_ms, 0) FROM blob_removals
+                 SELECT COALESCE(asked_at_ms + ask_after_ms, 0) FROM blob_removals r
                   WHERE ?2 AND lost_at_ms IS NULL AND relay_id IS NOT NULL AND seq IS NOT NULL
-                    AND NOT (collected AND erased_at_ms IS NOT NULL)
+                    AND NOT (collected AND erased_at_ms IS NOT NULL) AND NOT {}
                  UNION ALL
                  SELECT COALESCE(asked_at_ms + ?3, 0) FROM blob_returns WHERE NOT settled
                  UNION ALL
                  SELECT b.asked_at_ms + ?4 FROM blob_returns b
                    JOIN blob_removals r ON r.blob_id = b.blob_id
                   WHERE b.settled AND r.lost_at_ms IS NOT NULL)",
+                forked_sql("r")
+            ),
             params![LOOK_EVERY_MS, asked, REFUSED_RETURN_EVERY_MS, LOST_EVERY_MS],
             |r| r.get(0),
         )?;
@@ -304,6 +261,79 @@ impl Core {
         let gap = other_gaps || needs_update.iter().any(|n| n.granter_identity_id.is_none());
         Ok(waiting || gap || self.sync_chain_wanted() > 0)
     }
+}
+
+/// Conclude what became of the first [`AT_ONCE`] blobs that ops noted in the
+/// vault `db`, and return how many there were.
+pub(super) fn look_at_noted(db: &mut Db, now_ms: i64) -> Result<usize, CoreError> {
+    let noted = {
+        let mut stmt = db
+            .conn()
+            .prepare("SELECT blob_id FROM blob_checks ORDER BY blob_id LIMIT ?1")?;
+        let rows = stmt
+            .query_map([i64::try_from(AT_ONCE).unwrap_or(i64::MAX)], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    if noted.is_empty() {
+        return Ok(0);
+    }
+    let mut seen = Vec::with_capacity(noted.len());
+    for blob_id in noted.iter().filter_map(|raw| to16(raw)) {
+        seen.push((blob_id, look_at(db.conn(), &blob_id)?));
+    }
+    db.with_tx(|tx| {
+        for (blob_id, seen) in &seen {
+            match seen {
+                Seen::Removed(on_record) => {
+                    if let Some((blob, by)) = on_record {
+                        note_removal(tx, blob, by.as_ref(), now_ms)?;
+                    }
+                    // The relay is asked for what is live only. Another
+                    // restore is another op, and noted like the first.
+                    tx.prepare("DELETE FROM blob_returns WHERE blob_id = ?1")?
+                        .execute(params![&blob_id[..]])?;
+                }
+                Seen::Returned(by) => note_return(tx, blob_id, by.as_ref(), false, None)?,
+                Seen::Unchanged => {}
+            }
+        }
+        for raw in &noted {
+            tx.prepare("DELETE FROM blob_checks WHERE blob_id = ?1")?
+                .execute(params![raw])?;
+        }
+        Ok(())
+    })?;
+    Ok(noted.len())
+}
+
+/// Add what passed since the last look, at most [`MAX_WITNESSED_MS`], to the
+/// witnessed time of a few removed blobs. `true` when there may be more.
+///
+/// A clock that has gone back was ahead at the last look, and what that look
+/// added was not all real. As much comes off as such a look can have added, so a
+/// clock that is wrong at every launch and put right after each adds nothing,
+/// however often.
+pub(super) fn witness(conn: &Connection, now_ms: i64) -> rusqlite::Result<bool> {
+    let n = conn.execute(
+        &format!(
+            "UPDATE blob_removals
+             SET kept_ms = CASE WHEN {} THEN
+                     MAX(kept_ms + MAX(MIN(?1 - looked_at_ms, ?2), -?2), 0)
+                     ELSE kept_ms END,
+                 looked_at_ms = ?1
+             WHERE blob_id IN (
+                 SELECT blob_id FROM blob_removals
+                 WHERE lost_at_ms IS NULL AND NOT (collected AND erased_at_ms IS NOT NULL)
+                   AND NOT (?1 - looked_at_ms BETWEEN 0 AND ?3)
+                 LIMIT {AT_ONCE})",
+            removed_sql("blob_id")
+        ),
+        params![now_ms, MAX_WITNESSED_MS, LOOK_EVERY_MS - 1],
+    )?;
+    Ok(n == AT_ONCE)
 }
 
 fn any_noted(conn: &Connection) -> rusqlite::Result<bool> {
