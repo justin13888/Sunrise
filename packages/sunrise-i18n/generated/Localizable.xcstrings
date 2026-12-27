@@ -4022,7 +4022,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting For"
+            "value": "Waiting on"
           }
         }
       }
@@ -4044,7 +4044,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scheduling Rules"
+            "value": "When and Where"
           }
         }
       }
@@ -4066,7 +4066,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Due"
+            "value": "Deadline"
           }
         }
       }

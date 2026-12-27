@@ -1048,18 +1048,19 @@ cycle = "These tasks wait for each other, so one of the links is ignored: {tasks
 cycle_unknown = "a task not received yet"
 
 [apple.conflicts.field]
-# The fields of a task, as the heading of a conflict.
+# The fields of a task, as the heading of a conflict. Each is named as the
+# task editor names it.
 title = "Title"
 body = "Notes"
 stream = "Stream"
 state = "Status"
 planned = "Planned"
 target = "Target"
-due = "Due"
-constraints = "Scheduling Rules"
+due = "Deadline"
+constraints = "When and Where"
 assignee = "Assigned To"
 deleted = "Deletion"
-blocked_by = "Waiting For"
+blocked_by = "Waiting on"
 
 [apple.conflicts.state]
 # A task's state as a value.

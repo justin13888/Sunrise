@@ -14,7 +14,7 @@ use sunrise_domain::TaskState;
 use sunrise_id::EntityRef;
 
 use crate::command::CoreCommand;
-use crate::dto::{hex16, TimeValue};
+use crate::dto::{hex16, Constraint, TimeValue};
 
 /// One write to a conflicted field: the winner, or a loser.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -164,6 +164,12 @@ pub enum ConflictValueItem {
         /// The entity.
         id: EntityRef,
     },
+    /// The rules about when and where it may be done, worded by
+    /// [`crate::place_editing::constraint_phrase`]. Never empty.
+    Rules {
+        /// The whole list.
+        rules: Vec<Constraint>,
+    },
     /// A value this build cannot draw.
     Other,
 }
@@ -191,6 +197,9 @@ impl From<ConflictValue> for ConflictValueItem {
             ConflictValue::State(state) => Self::State { state },
             ConflictValue::Deleted(deleted) => Self::Deleted { deleted },
             ConflictValue::Entity(id) => Self::Entity { id },
+            ConflictValue::Rules(rules) => Self::Rules {
+                rules: rules.iter().map(Constraint::from).collect(),
+            },
             ConflictValue::Other => Self::Other,
         }
     }

@@ -1318,15 +1318,15 @@ enum L10n {
             static var planned: String { L10n.tr("apple.conflicts.field.planned") }
             /// Target
             static var target: String { L10n.tr("apple.conflicts.field.target") }
-            /// Due
+            /// Deadline
             static var due: String { L10n.tr("apple.conflicts.field.due") }
-            /// Scheduling Rules
+            /// When and Where
             static var constraints: String { L10n.tr("apple.conflicts.field.constraints") }
             /// Assigned To
             static var assignee: String { L10n.tr("apple.conflicts.field.assignee") }
             /// Deletion
             static var deleted: String { L10n.tr("apple.conflicts.field.deleted") }
-            /// Waiting For
+            /// Waiting on
             static var blockedBy: String { L10n.tr("apple.conflicts.field.blocked_by") }
         }
 

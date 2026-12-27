@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use sunrise_cbor::CborValue;
 use sunrise_core::conflicts::{ConflictClass, EntityConflict};
 use sunrise_core::Command;
-use sunrise_domain::{NoteBody, SunriseTime, TaskState};
+use sunrise_domain::{NoteBody, ScheduleConstraint, SunriseTime, TaskState};
 use sunrise_id::EntityRef;
 
 /// A written value, as something to draw.
@@ -28,6 +28,9 @@ pub enum ConflictValue {
     Deleted(bool),
     /// Another entity, such as the stream a task is in.
     Entity(EntityRef),
+    /// The rules about when and where it may be done. Never empty: no rules is
+    /// [`ConflictValue::Unset`].
+    Rules(Vec<ScheduleConstraint>),
     /// A value this build has no way to draw: it can be kept, and is said to be
     /// another value.
     Other,
@@ -61,6 +64,13 @@ pub fn shown(field: &str, value: Option<&CborValue>) -> ConflictValue {
         "stream_id" | "assignee" | "blocked_by" | "parent_id" => {
             read(value).map(ConflictValue::Entity)
         }
+        "scheduling_constraints" => read::<Vec<ScheduleConstraint>>(value).map(|rules| {
+            if rules.is_empty() {
+                ConflictValue::Unset
+            } else {
+                ConflictValue::Rules(rules)
+            }
+        }),
         _ => None,
     };
     read.unwrap_or(ConflictValue::Other)
@@ -199,6 +209,57 @@ mod tests {
         assert_eq!(shown("due_at", None), ConflictValue::Unset);
         assert_eq!(
             shown("due_at", Some(&CborValue::NULL)),
+            ConflictValue::Unset
+        );
+    }
+
+    /// A new field of a task that two devices can be found to disagree on has to
+    /// be drawn, or both choices read as another value.
+    #[test]
+    fn every_task_field_that_is_reported_can_be_drawn() {
+        use sunrise_id::registry::Conflict;
+        let at = cbor(&SunriseTime::AllDay {
+            date: jiff::civil::date(2026, 7, 4),
+        });
+        let rules = crate::constraint_rules::add_rule(
+            Vec::new(),
+            crate::constraint_rules::RuleKind::TimeOfDay,
+            jiff::civil::date(2026, 7, 4),
+        );
+        let mut found = 0;
+        for field in EntityKind::Task.spec().records[0].fields {
+            if !matches!(
+                field.conflict,
+                Conflict::Tracked | Conflict::State | Conflict::Tombstone
+            ) {
+                continue;
+            }
+            found += 1;
+            let value = match field.name {
+                "title" | "body" => cbor(&"words"),
+                "stream_id" => cbor(&EntityRef::new(EntityKind::Stream, [9; 16])),
+                "assignee" => cbor(&EntityRef::new(EntityKind::Task, [9; 16])),
+                "state" => cbor(&TaskState::Done),
+                "scheduled_at" | "target_at" | "due_at" => at.clone(),
+                "scheduling_constraints" => cbor(&rules),
+                "deleted" => cbor(&true),
+                other => panic!("`{other}` can be in conflict and has no value to draw"),
+            };
+            assert_ne!(
+                shown(field.name, Some(&value)),
+                ConflictValue::Other,
+                "{}",
+                field.name
+            );
+        }
+        assert!(found > 0);
+        assert_eq!(
+            shown("scheduling_constraints", Some(&cbor(&rules))),
+            ConflictValue::Rules(rules)
+        );
+        let none: [ScheduleConstraint; 0] = [];
+        assert_eq!(
+            shown("scheduling_constraints", Some(&cbor(&none))),
             ConflictValue::Unset
         );
     }

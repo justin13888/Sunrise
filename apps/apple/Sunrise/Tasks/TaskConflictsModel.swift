@@ -77,7 +77,9 @@ final class TaskConflictsModel {
                     titles[id] = item
                 }
             }
-            groups = Self.groups(tasks, titles: titles, names: names, timeZone: .current)
+            // A place this cannot name reads as a deleted one, as in the editor.
+            let places = (try? await bridge.places()) ?? []
+            groups = Self.groups(tasks, titles: titles, names: names, places: places, timeZone: .current)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -112,6 +114,7 @@ extension TaskConflictsModel {
         _ found: [ConflictItem],
         titles: [EntityRef: TaskItem],
         names: NameBook,
+        places: [PlaceItem] = [],
         timeZone: TimeZone
     ) -> [Group] {
         var order: [EntityRef] = []
@@ -123,7 +126,7 @@ extension TaskConflictsModel {
                 Choice(
                     id: choice.id,
                     field: label,
-                    text: text(choice.value, names: names, timeZone: timeZone),
+                    text: text(choice.value, names: names, places: places, timeZone: timeZone),
                     isShown: choice.isShown,
                     keep: choice.keep
                 )
@@ -167,12 +170,18 @@ extension TaskConflictsModel {
         case "assignee": L10n.Conflicts.Field.assignee
         case "deleted": L10n.Conflicts.Field.deleted
         case "blocked_by": L10n.Conflicts.Field.blockedBy
+        case "never_stale": L10n.TaskEditor.neverStale
         default: field
         }
     }
     // swiftlint:enable cyclomatic_complexity
 
-    nonisolated static func text(_ value: ConflictValueItem, names: NameBook, timeZone: TimeZone) -> String {
+    nonisolated static func text(
+        _ value: ConflictValueItem,
+        names: NameBook,
+        places: [PlaceItem] = [],
+        timeZone: TimeZone
+    ) -> String {
         switch value {
         case .unset: L10n.Conflicts.valueUnset
         case let .text(text): text.isEmpty ? L10n.Conflicts.valueUnset : text
@@ -182,8 +191,15 @@ extension TaskConflictsModel {
             deleted ? L10n.Conflicts.valueDeleted : L10n.Conflicts.valueNotDeleted
         case let .entity(id) where id.hasPrefix("str_"):
             names.stream(id) ?? L10n.Conflicts.valueUnnamedStream
+        case let .rules(rules): rules.map { text($0, places: places) }.joined(separator: "; ")
         case .entity, .other: L10n.Conflicts.valueOther
         }
+    }
+
+    /// A rule and how strongly it is meant, which may be all that two lists differ by.
+    private nonisolated static func text(_ rule: Constraint, places: [PlaceItem]) -> String {
+        let phrase = constraintPhrase(rule: rule, catalogue: places, unnamed: L10n.TaskEditor.placeDeleted)
+        return "\(phrase) (\(rule.severity.label))"
     }
 
     private nonisolated static func text(_ state: TaskState) -> String {

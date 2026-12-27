@@ -78,6 +78,42 @@ struct TaskConflictsModelTests {
         #expect(instant.contains("12:00"), "an instant has a time of day: \(instant)")
     }
 
+    /// Two lists of rules can differ by a place or by nothing but how strongly
+    /// one is meant, so each is spelled out.
+    @Test
+    func rulesAreSpelledOutWithTheirPlacesAndStrength() {
+        func rule(_ severity: ConstraintSeverity, places: [EntityRef] = []) -> Constraint {
+            let model = {
+                var model = ConstraintsModel(constraints: [])
+                model.addRule(.timeOfDay)
+                return model
+            }()
+            var rule = model.constraints[0]
+            rule.severity = severity
+            rule.atPlace = places
+            return rule
+        }
+        func text(_ rules: [Constraint]) -> String {
+            TaskConflictsModel.text(.rules(rules: rules), names: NameBook(), timeZone: utc)
+        }
+
+        #expect(text([rule(.hard)]) == "09:00–12:00 (Required)")
+        let gone = "plc_0000076XBEE9MQ6S9ED5Q64VVR"
+        #expect(text([rule(.soft), rule(.hard, places: [gone])])
+            == "09:00–12:00 (Preferred); 09:00–12:00, at Deleted place (Required)")
+    }
+
+    /// A field is called what the editor beside the conflict calls it.
+    @Test
+    func fieldsAreNamedAsTheEditorNamesThem() {
+        let label = TaskConflictsModel.label(forField:)
+        #expect(label("target_at") == L10n.TaskEditor.hasTarget)
+        #expect(label("due_at") == L10n.TaskEditor.hasDeadline)
+        #expect(label("blocked_by") == L10n.Blockers.section)
+        #expect(label("never_stale") == L10n.TaskEditor.neverStale)
+        #expect(label("scheduling_constraints") == "When and Where")
+    }
+
     @Test
     func aDeletionAndALoopSayMoreThanTheirValues() throws {
         let edited = item("deleted", [.deleted(deleted: true), .deleted(deleted: false)], edited: true)
