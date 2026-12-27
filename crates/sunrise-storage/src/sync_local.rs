@@ -29,6 +29,9 @@ pub struct OutboxEntry {
     pub stream_id: [u8; 16],
     /// When the op was enqueued (ms since epoch).
     pub enqueued_at_ms: u64,
+    /// The op's place in its device's chain of the stream. The clock can stand
+    /// still or go back between two ops, so the enqueue order is not this one.
+    pub seq: u64,
 }
 
 /// Append-only outbox accessor.
@@ -76,15 +79,17 @@ impl Outbox {
     /// List all unacked entries in enqueue order (oldest first).
     pub fn list_unacked(db: &Db) -> Result<Vec<OutboxEntry>, SyncLocalError> {
         let mut stmt = db.conn().prepare(
-            "SELECT op_id, stream_id, enqueued_at_ms FROM outbox
-             WHERE acked_at_ms IS NULL
-             ORDER BY enqueued_at_ms ASC, op_id ASC",
+            "SELECT b.op_id, b.stream_id, b.enqueued_at_ms, o.seq
+               FROM outbox b JOIN ops o ON o.op_id = b.op_id
+             WHERE b.acked_at_ms IS NULL
+             ORDER BY b.enqueued_at_ms ASC, o.seq ASC, b.op_id ASC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(OutboxEntry {
                 op_id: blob16(&row.get::<_, Vec<u8>>(0)?),
                 stream_id: blob16(&row.get::<_, Vec<u8>>(1)?),
                 enqueued_at_ms: row.get::<_, u64>(2)?,
+                seq: row.get::<_, u64>(3)?,
             })
         })?;
         let mut out = Vec::new();

@@ -60,6 +60,8 @@ still wait, whatever the head says next time. An op that arrives twice is stored
 twice and applied once ([ADR-0033](./0033-relay-batch-dedup-is-whole-batch.md)).
 
 The outbox is sent in batches of at most 1 MiB, since this can be months of ops.
+The ops of a stream go in the order of their numbers, whatever the clock said when
+each was written, so a session that is cut off leaves none above one it did not send.
 
 ### 3. A snapshot record carries the rest
 

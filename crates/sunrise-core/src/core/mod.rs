@@ -1457,8 +1457,9 @@ impl Core {
         Ok(entries)
     }
 
-    /// Load unacked outbox rows (skipping in-flight op ids), grouped by stream
-    /// in enqueue order, each op paired with its sealed envelope bytes.
+    /// Load unacked outbox rows (skipping in-flight op ids), grouped by stream:
+    /// the streams in enqueue order, the ops of each in `seq` order, each paired
+    /// with its sealed envelope bytes.
     pub(crate) fn sync_outbox_grouped(
         &self,
         skip: &HashSet<[u8; 16]>,
@@ -1467,7 +1468,7 @@ impl Core {
         let unacked = sunrise_storage::Outbox::list_unacked(&db)?;
         // Preserve first-seen stream order for stable batch grouping.
         let mut order: Vec<[u8; 16]> = Vec::new();
-        let mut groups: std::collections::HashMap<[u8; 16], Vec<OutboxOp>> =
+        let mut groups: std::collections::HashMap<[u8; 16], Vec<(u64, OutboxOp)>> =
             std::collections::HashMap::new();
         for entry in unacked {
             if skip.contains(&entry.op_id) {
@@ -1482,13 +1483,18 @@ impl Core {
                     order.push(entry.stream_id);
                     Vec::new()
                 })
-                .push((entry.op_id, env));
+                .push((entry.seq, (entry.op_id, env)));
         }
         Ok(order
             .into_iter()
             .map(|s| {
-                let ops = groups.remove(&s).unwrap_or_default();
-                (s, ops)
+                // By `seq`, whatever the clock said when each was written: a
+                // relay says how far it reaches by its highest, so an op that
+                // got there before one below it would hide that one for good
+                // (ADR-0086).
+                let mut ops = groups.remove(&s).unwrap_or_default();
+                ops.sort_by_key(|(seq, _)| *seq);
+                (s, ops.into_iter().map(|(_, op)| op).collect())
             })
             .collect())
     }

@@ -52,13 +52,18 @@ async fn wait_behind(core: &Core, want: &[RelayBehind]) {
     panic!("never {want:?}: {:?}", status(core).await.relay_behind);
 }
 
-/// What this device wrote is sent again, once, and the relay is whole then.
+/// What this device wrote is sent again, once, and the relay is whole then. It
+/// goes in the order it was written in, though all of it is of one millisecond:
+/// a relay that got the last alone would seem to have the rest.
 #[tokio::test(start_paused = true)]
 async fn acknowledged_ops_the_relay_lost_are_sent_again() {
     let account = Account::of(1).await;
     let core = &account.devices[0];
     write(core, "One").await;
-    let lost = [write(core, "Two").await, write(core, "Three").await].concat();
+    let mut lost = Vec::new();
+    for title in ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight"] {
+        lost.extend(write(core, title).await);
+    }
     let relay = relay_without(core, core, lost.len() as u64);
     connect(core, &relay);
     wait_behind(core, &inbox_is(RelayRepair::Restored)).await;
