@@ -238,11 +238,11 @@ fn told_times_name_a_zone_that_is_not_the_readers() {
 
 /// An end picked in the second pass of a repeated hour that no clock time says,
 /// on an event that already ends when the hour does, would change nothing. It is
-/// told to a series and refused, never saved in silence (#1601). Each zone but
-/// New York repeats the hour beside midnight.
+/// told to a series and refused, never saved in silence (#1601). The first four
+/// zones repeat the hour beside midnight, London and New York a later one.
 #[test]
 fn an_end_that_cannot_be_kept_is_not_dropped_in_silence() {
-    // The event as stored, and 15 minutes into the second pass.
+    // The event as stored, and the end picked in the second pass.
     let cases = [
         (
             "America/Havana",
@@ -267,6 +267,12 @@ fn an_end_that_cannot_be_kept_is_not_dropped_in_silence() {
             "2026-10-29T23:15",
             "2026-10-30T00:00",
             "2026-10-29T21:15Z",
+        ),
+        (
+            "Europe/London",
+            "2026-10-25T01:40",
+            "2026-10-25T02:00",
+            "2026-10-25T01:40Z",
         ),
         (
             NY,
