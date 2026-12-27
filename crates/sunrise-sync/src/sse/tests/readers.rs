@@ -98,3 +98,32 @@ fn a_status_with_no_typed_code_still_maps_to_the_right_family() {
         "SYNC_OP_INVALID"
     );
 }
+
+/// A gateway in front of the relay answers for it while it cannot be reached,
+/// in a page of its own: that says nothing about the request, so it is a fault
+/// that passes, and never the relay refusing what was asked (#1579). Only a
+/// status about the request itself is that.
+#[test]
+fn a_gateways_own_error_is_transient_and_no_refusal() {
+    let t = SseTransport::connect("http://127.0.0.1:1");
+    let page = b"<html><body><h1>Bad Gateway</h1></body></html>";
+    for status in [408, 425, 429, 500, 501, 502, 503, 504, 520, 599] {
+        for body in [&page[..], b"", br#"{"code":"SOMETHING_NEWER"}"#] {
+            let code = code_of(&t.refuse(&reply(status, body, None)));
+            let code = sunrise_error::ErrorCode::from_wire_str(code).expect("a known code");
+            assert!(code.retryable(), "{status}: {code:?}");
+        }
+    }
+    assert_eq!(
+        code_of(&t.refuse(&reply(429, page, None))),
+        "RATE_LIMITED",
+        "a gateway limits too"
+    );
+    for status in [400, 404, 405, 409, 413, 422] {
+        assert_eq!(
+            code_of(&t.refuse(&reply(status, page, None))),
+            "SYNC_OP_INVALID",
+            "{status}"
+        );
+    }
+}

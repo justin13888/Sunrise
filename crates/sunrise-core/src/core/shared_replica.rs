@@ -28,6 +28,7 @@
 //! share is removed ([`Core::drop_held_share`]).
 
 mod blobs;
+mod erasure;
 mod snapshot;
 
 use super::shared_read::OpenedOp;

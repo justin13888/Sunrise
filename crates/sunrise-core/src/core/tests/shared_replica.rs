@@ -5,6 +5,8 @@ use super::*;
 use crate::core::{SharedPending, SharedRead};
 use sunrise_domain::{StreamDraft, TaskDraft};
 
+mod erasure;
+
 const T: u64 = 1_700_000_000_000;
 
 async fn account(dir: &std::path::Path) -> Core {
