@@ -14,6 +14,30 @@ struct DayLabel: Equatable {
     }
 }
 
+/// What a row needs that is not in its own task: the core's answers, read once
+/// for a list, so a row costs no read of its own.
+struct RowMarks: Equatable {
+    /// A `hard` place requirement known unmet where the user is
+    /// (`TaskPlaceStatusItem.notActionableHere`).
+    var notActionableHere: Set<EntityRef> = []
+    /// How many files each task has; a task with none is not in it
+    /// (`CoreQuery.attachmentCounts`).
+    var attachments: [EntityRef: UInt32] = [:]
+
+    /// Read them all. Advisory: a read that fails marks no row rather than
+    /// failing the screen.
+    static func read(from bridge: CoreBridge) async -> RowMarks {
+        var marks = RowMarks()
+        marks.notActionableHere = Set(((try? await bridge.placeRequirements()) ?? [])
+            .filter(\.notActionableHere)
+            .map(\.task))
+        if case let .attachmentCounts(counts)? = try? await bridge.query(.attachmentCounts) {
+            marks.attachments = counts
+        }
+        return marks
+    }
+}
+
 /// Everything one task row shows.
 ///
 /// Built entirely out of the exported vocabulary — `relativeDay`,
@@ -45,13 +69,15 @@ struct TaskFacets: Equatable {
     /// (`TaskPlaceStatusItem.notActionableHere`). Said on the row; it never
     /// blocks a write, and an unknown evaluation never sets it.
     let notActionableHere: Bool
+    /// How many files it has, removed ones not counted.
+    let attachments: UInt32
 
     init(
         task: TaskItem,
         nowMs: UInt64,
         timeZone: String,
         names: NameBook,
-        notActionableHere: Bool = false
+        marks: RowMarks = RowMarks()
     ) {
         id = task.id
         title = task.title
@@ -73,7 +99,8 @@ struct TaskFacets: Equatable {
         constraints = summary.isEmpty ? nil : summary
         isBlocked = !task.blockedBy.isEmpty
         deferrals = task.deferredCount
-        self.notActionableHere = notActionableHere
+        notActionableHere = marks.notActionableHere.contains(task.id)
+        attachments = marks.attachments[task.id] ?? 0
     }
 }
 

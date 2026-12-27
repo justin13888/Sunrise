@@ -107,6 +107,22 @@ struct TaskRowAccessibilityTests {
         )
     }
 
+    /// The paperclip is said with how many files there are, after the waiting
+    /// mark and before the chips; a task with none says nothing of it.
+    @Test
+    func aRowSaysHowManyFilesItHas() {
+        let task = Fixture.task()
+        let row = { (files: [EntityRef: UInt32]) in
+            TaskFacets(
+                task: task, nowMs: Fixture.now, timeZone: Fixture.zone, names: names,
+                marks: RowMarks(attachments: files)
+            )
+        }
+        #expect(TaskRowView.spokenValue(row([task.id: 2]), isTicked: false) == "2 attachments, #travel")
+        #expect(TaskRowView.spokenValue(row([task.id: 1]), isTicked: false) == "1 attachment, #travel")
+        #expect(TaskRowView.spokenValue(row(["other": 1]), isTicked: false) == "#travel")
+    }
+
     /// The value is the chips the row draws, so the two cannot drift.
     @Test
     func theValueEndsWithTheDrawnChips() {

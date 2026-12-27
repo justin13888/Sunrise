@@ -46,9 +46,9 @@ final class TaskListModel {
     /// typed here that says another day or another stream is saved there, and
     /// would otherwise just vanish. Gone at the next action or list.
     private(set) var captureNote: String?
-    /// Open tasks whose `hard` place requirement evaluates `Violated` now,
-    /// read with every refresh. A status, never a filter: the rows stay.
-    private(set) var notActionableHere: Set<EntityRef> = []
+    /// What the rows show that is not in their tasks, read with every refresh.
+    /// A status, never a filter: the rows stay.
+    private(set) var marks = RowMarks()
 
     /// The device's zone, resolved once per refresh so two rows in one list
     /// cannot disagree about what "today" is.
@@ -116,9 +116,7 @@ final class TaskListModel {
         timeZone = currentZone()
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
-        // Advisory: a read that fails shows no row as not actionable rather
-        // than failing the list. The briefs read it through the same helper.
-        notActionableHere = await DailyBrief.notActionableHere(bridge: bridge)
+        marks = await RowMarks.read(from: bridge)
         guard kind.isWorthQuerying else {
             tasks = []
             groups = []
@@ -261,7 +259,7 @@ final class TaskListModel {
             nowMs: nowMs,
             timeZone: timeZone,
             names: names,
-            notActionableHere: notActionableHere.contains(task.id)
+            marks: marks
         )
     }
 

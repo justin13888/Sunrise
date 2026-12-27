@@ -92,6 +92,15 @@ struct TaskRowView: View {
                             .help(L10n.TaskRow.waiting)
                             .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
+                    if facets.attachments > 0 {
+                        let label = L10n.TaskRow.attachments(count: Int(facets.attachments))
+                        Image(systemName: "paperclip")
+                            .foregroundStyle(.muted)
+                            .help(label)
+                            .accessibilityLabel(label)
+                            .accessibilityHidden(TaskRowText.speaksTheRow)
+                            .accessibilityIdentifier("task-row-attachments")
+                    }
                 }
                 facetLine
                     .accessibilityHidden(TaskRowText.speaksTheRow)
@@ -164,6 +173,7 @@ struct TaskRowView: View {
             case .completed: L10n.TaskRow.completed
             case let .priority(priority): L10n.TaskRow.priority(priority: Int(priority))
             case .waiting: L10n.TaskRow.waiting
+            case let .attachments(count): L10n.TaskRow.attachments(count: Int(count))
             case let .chip(chip): Self.chip(chip).text
             }
         }
@@ -205,7 +215,8 @@ struct TaskRowView: View {
             estimate: facets.estimate,
             energy: facets.energy,
             constraints: facets.constraints,
-            deferrals: facets.deferrals
+            deferrals: facets.deferrals,
+            attachments: facets.attachments
         )
     }
 }
