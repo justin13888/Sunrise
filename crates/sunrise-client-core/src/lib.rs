@@ -150,7 +150,7 @@ pub mod views;
 pub mod vocab;
 
 pub use undo::{
-    invert, invert_create, is_create, rebind_creates, EntityLookup, NotUndoable, UndoEntry,
-    MAX_DEPTH,
+    invert, invert_create, is_create, rebind_creates, redo_of_create, EntityLookup, NotUndoable,
+    UndoEntry, MAX_DEPTH,
 };
 pub use views::{SavedView, View};

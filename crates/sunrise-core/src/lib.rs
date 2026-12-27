@@ -124,14 +124,15 @@ pub use core::{
     SharedApplied, SharedPending, SharedRead, SharedStreamReader, TaskPlaceStatus, PLAN_CACHE_SIZE,
 };
 pub use engine::{
-    BootstrapError, BootstrapPreferences, ChainIntegrity, CompactionPolicy, CompactionReport,
-    EndedShare, Engine, EngineError, Facet, FailureClass, KeyBundleApplied, Mark, Marked,
-    PlanCommitId, PlanError, PlanField, PlanUndoSkip, RebuildReport, Replay, SearchReindex,
+    moved_marks, BootstrapError, BootstrapPreferences, ChainIntegrity, CompactionPolicy,
+    CompactionReport, EndedShare, Engine, EngineError, Facet, FailureClass, KeyBundleApplied, Mark,
+    Marked, PlanCommitId, PlanError, PlanField, PlanUndoSkip, RebuildReport, Replay, SearchReindex,
     ShareEnd, SnapshotApplied, SnapshotRefusal, StreamShare, Submitted, BOOTSTRAP_FILE,
     PLAN_UNDO_HISTORY, SNAPSHOT_FORMAT_V,
 };
 pub use events::{
-    AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, StreamNeedsUpdate, SyncStatus,
+    AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, ForkedStream, StreamNeedsUpdate,
+    SyncStatus,
 };
 pub use feature::{
     FeatureScope, MissingFeature, FIELD_OPS_FEATURE, PLACE_FEATURE,

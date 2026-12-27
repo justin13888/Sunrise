@@ -109,6 +109,9 @@ impl SyncShared {
             replay_remaining: Self::remaining_of(s),
             needs_update: s.needs_update.clone(),
             other_gaps: s.other_gaps,
+            // In the vault, which this has no hold of: `Query::SyncStatus` reads
+            // it there.
+            forked: Vec::new(),
         }
     }
 

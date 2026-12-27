@@ -49,12 +49,18 @@
 //! 4. The body opens under a key this replica holds at `epoch`.
 //! 5. Every frontier entry this replica's own prefix reaches agrees with its
 //!    own chain root there. A snapshot that disagrees is of a different
-//!    history, and is refused.
+//!    history, and is refused. A device that has to replace or catch up from
+//!    such a record joins its state all the same ([`Engine::join_fork`]).
 //!
 //! The snapshot's state is attested by its writer's signature and by nothing
 //! finer: the ops it folded are gone, so no single write in it can be
 //! re-verified. That is the trust compaction trades for bounded storage, and
 //! the reason only a current member's snapshot is accepted.
+
+mod pin;
+
+use self::pin::{cursor, disagreeing, holds_above_prefix};
+pub(crate) use self::pin::{ForkJoined, PinClaim, PinMemory};
 
 use ciborium::value::Value;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -68,8 +74,8 @@ use sunrise_crypto::{
 };
 use sunrise_storage::{Db, DbError};
 
-use super::chain::{fold_chain, frontier, held_op_hash, root_at, settle_below_floor};
-use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Floor};
+use super::chain::{frontier, held_op_hash, settle_below_floor};
+use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Floor, Reach};
 use super::groups::event_of;
 use super::merge::{dump_stream_state, join_stream_state, refuse_newer_doc_state, to_sql};
 use super::oplog::upsert_sync_cursor;
@@ -470,18 +476,7 @@ impl Engine {
         let Some((epoch, stream_key)) = self.keychain.current_stream_key_tx(tx, stream_id)? else {
             return Ok(None);
         };
-        let above: Option<i64> = tx
-            .query_row(
-                "SELECT 1 FROM ops o
-                 LEFT JOIN sync_cursors c
-                   ON c.stream_id = o.stream_id AND c.device_id = o.device_id
-                 WHERE o.stream_id = ?1 AND o.seq > COALESCE(c.last_applied_seq, 0)
-                 LIMIT 1",
-                params![&stream_id[..]],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if above.is_some() {
+        if holds_above_prefix(tx, stream_id)? {
             tracing::debug!(
                 ev = "core.snapshot.skipped",
                 reason = "gap",
@@ -490,49 +485,9 @@ impl Engine {
             );
             return Ok(None);
         }
-        let mut entries = Vec::new();
-        for e in frontier(tx, stream_id, now_ms)? {
-            let Some(op_hash) = held_op_hash(tx, stream_id, &e.device_id, e.seq)? else {
-                return Ok(None);
-            };
-            let row: Option<(Vec<u8>, i64)> = tx
-                .query_row(
-                    "SELECT envelope, ts_ms FROM ops
-                     WHERE stream_id = ?1 AND device_id = ?2 AND seq = ?3",
-                    params![
-                        &stream_id[..],
-                        &e.device_id[..],
-                        i64::try_from(e.seq).unwrap_or(i64::MAX)
-                    ],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let hlc = match row {
-                Some((envelope, ts_ms)) => decode_envelope(&envelope).map_or(
-                    Hlc {
-                        physical_ms: u64::try_from(ts_ms).unwrap_or(0),
-                        logical: 0,
-                    },
-                    |env| env.hlc,
-                ),
-                None => match floor_of(tx, stream_id, &e.device_id)? {
-                    Some(f) if f.seq == e.seq => f.hlc,
-                    _ => return Ok(None),
-                },
-            };
-            entries.push(Entry {
-                device: e.device_id,
-                floor: Floor {
-                    seq: e.seq,
-                    op_hash,
-                    root: e.root,
-                    hlc,
-                },
-            });
-        }
-        if entries.is_empty() {
+        let Some(entries) = held_entries(tx, stream_id, now_ms)? else {
             return Ok(None);
-        }
+        };
 
         let kinds = compactable_kinds();
         let in_list = kinds
@@ -624,6 +579,26 @@ impl Engine {
             .optional()?)
     }
 
+    /// The latest snapshot record of `stream_id` held here, where `device`
+    /// wrote it.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(super) fn snapshot_by(
+        db: &Db,
+        stream_id: &[u8; 16],
+        device: &[u8; 16],
+    ) -> Result<Option<Vec<u8>>, EngineError> {
+        Ok(db
+            .conn()
+            .query_row(
+                "SELECT record FROM stream_snapshots WHERE stream_id = ?1 AND generated_by = ?2",
+                params![&stream_id[..], &device[..]],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Every stream whose latest snapshot record held here is one this
     /// replica wrote, with that record: what this replica may publish for
     /// the devices that need one (ADR-0068). A stream whose latest record
@@ -664,13 +639,7 @@ impl Engine {
         record: &[u8],
     ) -> Result<bool, EngineError> {
         let me = self.keychain.device_id();
-        let first: Option<i64> = db.conn().query_row(
-            "SELECT MIN(o.seq) FROM outbox b JOIN ops o ON o.op_id = b.op_id
-             WHERE b.acked_at_ms IS NULL AND o.stream_id = ?1 AND o.device_id = ?2",
-            params![&stream_id[..], &me[..]],
-            |r| r.get(0),
-        )?;
-        let Some(first) = first.and_then(|n| u64::try_from(n).ok()) else {
+        let Some(first) = self.first_unsent(db, stream_id)? else {
             return Ok(false);
         };
         Ok(parse(record)?
@@ -713,6 +682,18 @@ impl Engine {
     /// this replica does not hold as revoked, and its digest is its
     /// frontier's.
     fn check_writer(&self, db: &Db, rec: &Record) -> Result<(), EngineError> {
+        self.check_signature(db, rec)?;
+        if self.is_revoked(db.conn(), &rec.generated_by)? {
+            return Err(refused(
+                SnapshotRefusal::RevokedWriter,
+                "the writer is revoked",
+            ));
+        }
+        Ok(())
+    }
+
+    /// [`Self::check_writer`], whether or not the writer is revoked.
+    fn check_signature(&self, db: &Db, rec: &Record) -> Result<(), EngineError> {
         let d_s_pub = self.snapshot_signer(db, rec)?;
         rec.verify(&d_s_pub).map_err(|e| {
             // The id names its key ([`SnapshotRefusal::Forged`]). A cert that
@@ -725,14 +706,7 @@ impl Engine {
                     "the id is not of the cert's key",
                 )
             }
-        })?;
-        if self.is_revoked(db.conn(), &rec.generated_by)? {
-            return Err(refused(
-                SnapshotRefusal::RevokedWriter,
-                "the writer is revoked",
-            ));
-        }
-        Ok(())
+        })
     }
 
     /// Put the `retained` ops of a record through the receive path, which
@@ -787,18 +761,53 @@ impl Engine {
     /// `e`, the receive path's refusal of the retained op `envelope`, as the
     /// record's.
     fn retained_refusal(&self, envelope: &[u8], e: EngineError) -> EngineError {
-        let ahead = || {
-            decode_envelope(envelope).is_ok_and(|env| {
-                env.hlc.physical_ms > self.clock.now_ms().saturating_add(MAX_DRIFT_MS)
-            })
-        };
         let kind = match e {
             EngineError::RemoteOpWrongKey => SnapshotRefusal::WrongKey,
-            EngineError::RemoteOpInvalid(_) if ahead() => SnapshotRefusal::ClockAhead,
+            EngineError::RemoteOpInvalid(_)
+                if decode_envelope(envelope).is_ok_and(|env| self.is_ahead(&env)) =>
+            {
+                SnapshotRefusal::ClockAhead
+            }
             EngineError::RemoteOpInvalid(_) => SnapshotRefusal::Unverified,
             e => return e,
         };
         refused(kind, format!("a retained op: {e}"))
+    }
+
+    /// Whether `env` is stamped further ahead of this device's clock than the
+    /// receive path admits.
+    fn is_ahead(&self, env: &OpEnvelope) -> bool {
+        env.hlc.physical_ms > self.clock.now_ms().saturating_add(MAX_DRIFT_MS)
+    }
+
+    /// Whether `envelope`, an op the receive path refused with `e` and so
+    /// neither logged nor deferred, may apply when it is delivered again: its
+    /// key, its author's cert, the identity that cert is of, or the time was
+    /// missing, or this vault failed and not the op. Only one that is damaged
+    /// never does.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn may_apply_later(
+        &self,
+        db: &Db,
+        envelope: &[u8],
+        e: &EngineError,
+    ) -> Result<bool, EngineError> {
+        Ok(match e {
+            // An author with no cert here is one whose cert was refused, which
+            // is also how a cert under an identity not heard of yet comes back.
+            // One whose stored cert does not read is this vault's damage.
+            EngineError::RemoteOpInvalid(_) => match decode_envelope(envelope) {
+                Ok(env) => {
+                    self.is_ahead(&env)
+                        || Self::lookup_device_cert(db, &env.device_id)?
+                            .is_none_or(|cert| DeviceCert::from_cbor(&cert).is_err())
+                }
+                Err(_) => false,
+            },
+            _ => true,
+        })
     }
 
     /// Read what `rec`, a record of the vault-meta stream whose writer this
@@ -938,11 +947,7 @@ impl Engine {
         }
         // Before any op it carries is applied: a record is refused whole.
         refuse_newer_doc_state(&doc_state)?;
-        if let Some(max) = rec.entries.iter().map(|e| e.floor.hlc).max() {
-            self.hlc
-                .observe(max)
-                .map_err(|e| refused(SnapshotRefusal::ClockAhead, format!("hlc: {e}")))?;
-        }
+        self.observe_frontier(&rec)?;
 
         // A writer whose cert is in another stream, the vault-meta stream's,
         // may not be known yet. No floor rises on a refusal; the record is
@@ -989,6 +994,30 @@ impl Engine {
         record: &[u8],
         now_ms: u64,
     ) -> Result<(usize, Vec<DomainEvent>), EngineError> {
+        let joined = self.join_state(tx, keys, rec, &rec.entries, doc_state, now_ms)?;
+        store(
+            tx,
+            &rec.stream_id,
+            &rec.generated_by,
+            rec.generated_at_ms,
+            &rec.digest,
+            record,
+        )?;
+        Ok(joined)
+    }
+
+    /// Join `rec`'s state into the vault `tx` writes, raise the floor and the
+    /// cursor of each device of `entries` to its entry, and fold every group
+    /// the join completed. Returns the entities re-projected and the events.
+    fn join_state(
+        &self,
+        tx: &Transaction<'_>,
+        keys: LogKeys<'_>,
+        rec: &Record,
+        entries: &[Entry],
+        doc_state: &Value,
+        now_ms: u64,
+    ) -> Result<(usize, Vec<DomainEvent>), EngineError> {
         let stream_id = rec.stream_id;
         let entities = join_stream_state(tx, doc_state).map_err(|e| match e {
             // Its writer signed a `doc_state` this build's version of the
@@ -996,20 +1025,12 @@ impl Engine {
             EngineError::Invalid(why) => malformed(&why),
             e => e,
         })?;
-        for e in &rec.entries {
+        for e in entries {
             if raise_floor(tx, &stream_id, &e.device, &e.floor)? {
                 settle_below_floor(tx, &stream_id, &e.device, &e.floor, now_ms)?;
             }
             upsert_sync_cursor(tx, &stream_id, &e.device, now_ms)?;
         }
-        store(
-            tx,
-            &stream_id,
-            &rec.generated_by,
-            rec.generated_at_ms,
-            &rec.digest,
-            record,
-        )?;
         let mut events: Vec<DomainEvent> =
             entities.iter().map(|t| DomainEvent::Updated(*t)).collect();
         // The join can bring the last members a held group was waiting for,
@@ -1157,6 +1178,20 @@ pub(crate) fn covers(own: &[u8], pinned: &[u8]) -> bool {
         })
 }
 
+/// How far `record` says it reaches, or `None` where it is no record of
+/// `stream_id` this build can read. As in [`covers`], nothing vouches for it.
+pub(crate) fn snapshot_reach(record: &[u8], stream_id: &[u8; 16]) -> Option<Reach> {
+    let rec = parse(record)
+        .ok()
+        .filter(|rec| rec.stream_id == *stream_id)?;
+    Some(
+        rec.entries
+            .iter()
+            .map(|e| (e.device, e.floor.seq))
+            .collect(),
+    )
+}
+
 /// Whether the log `conn` reads holds the op at `env`'s position, applied or
 /// parked, or its floor covers it. A position its own floor covers was folded
 /// here, and the receive path drops an op there as the duplicate it is.
@@ -1173,35 +1208,69 @@ fn held_or_covered(conn: &Connection, env: &OpEnvelope) -> rusqlite::Result<bool
     Ok(held || env.seq <= floor_seq(conn, &env.stream_id, &env.device_id)?)
 }
 
+/// This replica's frontier in `stream_id` as a record states it. `None`
+/// where it holds nothing of the stream, or not enough to state it.
+fn held_entries(
+    tx: &Transaction<'_>,
+    stream_id: &[u8; 16],
+    now_ms: u64,
+) -> Result<Option<Vec<Entry>>, EngineError> {
+    let mut entries = Vec::new();
+    for e in frontier(tx, stream_id, now_ms)? {
+        let Some(op_hash) = held_op_hash(tx, stream_id, &e.device_id, e.seq)? else {
+            return Ok(None);
+        };
+        let row: Option<(Vec<u8>, i64)> = tx
+            .query_row(
+                "SELECT envelope, ts_ms FROM ops
+                 WHERE stream_id = ?1 AND device_id = ?2 AND seq = ?3",
+                params![
+                    &stream_id[..],
+                    &e.device_id[..],
+                    i64::try_from(e.seq).unwrap_or(i64::MAX)
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let hlc = match row {
+            Some((envelope, ts_ms)) => decode_envelope(&envelope).map_or(
+                Hlc {
+                    physical_ms: u64::try_from(ts_ms).unwrap_or(0),
+                    logical: 0,
+                },
+                |env| env.hlc,
+            ),
+            None => match floor_of(tx, stream_id, &e.device_id)? {
+                Some(f) if f.seq == e.seq => f.hlc,
+                _ => return Ok(None),
+            },
+        };
+        entries.push(Entry {
+            device: e.device_id,
+            floor: Floor {
+                seq: e.seq,
+                op_hash,
+                root: e.root,
+                hlc,
+            },
+        });
+    }
+    Ok((!entries.is_empty()).then_some(entries))
+}
+
 /// Step 5 of the module docs: whether `rec` holds anything the vault `tx`
 /// writes lacks, refusing one whose frontier disagrees with its own chain.
 fn adds(tx: &Transaction<'_>, rec: &Record, now_ms: u64) -> Result<bool, EngineError> {
+    let entries = || rec.entries.iter().map(|e| e.frontier_entry());
+    if !disagreeing(tx, &rec.stream_id, entries(), now_ms)?.is_empty() {
+        return Err(refused(
+            SnapshotRefusal::OtherHistory,
+            "its frontier disagrees with this replica's chain",
+        ));
+    }
     let mut adds = false;
-    for e in &rec.entries {
-        let held: i64 = tx
-            .query_row(
-                "SELECT last_applied_seq FROM sync_cursors
-                 WHERE stream_id = ?1 AND device_id = ?2",
-                params![&rec.stream_id[..], &e.device[..]],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or(0);
-        let held = u64::try_from(held).unwrap_or(0);
-        if held < e.floor.seq {
-            adds = true;
-            continue;
-        }
-        if root_at(tx, &rec.stream_id, &e.device, e.floor.seq)?.is_none() {
-            // A prefix from before migration 0034, not folded yet.
-            fold_chain(tx, &rec.stream_id, &e.device, held, now_ms)?;
-        }
-        if root_at(tx, &rec.stream_id, &e.device, e.floor.seq)?.is_some_and(|r| r != e.floor.root) {
-            return Err(refused(
-                SnapshotRefusal::OtherHistory,
-                "its frontier disagrees with this replica's chain",
-            ));
-        }
+    for e in entries() {
+        adds |= cursor(tx, &rec.stream_id, &e.device_id)? < e.seq;
     }
     Ok(adds)
 }

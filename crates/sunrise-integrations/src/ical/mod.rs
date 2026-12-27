@@ -61,18 +61,21 @@
 //! This file holds the component parser and writer. The content-line lexer
 //! (unfolding, folding, property splitting, TEXT escaping) is `lex`, the
 //! `DTSTART` / `DTEND` value grammar is `time`, what a `TZID` names is `zones`,
-//! and `windows` is the table of Windows zone names it looks in.
+//! and `windows` is the table of Windows zone names it looks in. `bounds`
+//! keeps what a file makes this module hold and do in proportion to its size.
 
+mod bounds;
 mod lex;
 mod time;
 mod windows;
 mod zones;
 
 use crate::IntegrationError;
+pub(crate) use bounds::{count_work, quoted, EventNotices, Notices};
 use jiff::{civil, Timestamp};
 use lex::{escape, param, push_line, split_property, unescape, unfold_lines};
 pub(crate) use time::{bare_time_value, parse_bare_time};
-use time::{read_time, write_time};
+use time::{read_time, write_time, TimeParams};
 use zones::Zones;
 
 /// The largest document [`parse`] reads, in bytes: 32 MiB, about a hundred
@@ -176,7 +179,7 @@ impl ICalEvent {
 }
 
 /// Why something in the file did not make it through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NoticeCode {
     /// A whole component this build does not model (`VTODO`, `VALARM`, …).
     UnsupportedComponent,
@@ -215,21 +218,11 @@ impl NoticeCode {
 pub struct ICalNotice {
     /// What kind of loss this is.
     pub code: NoticeCode,
-    /// The `UID` of the event it happened in, when it happened inside one.
+    /// The `UID` of the event it happened in, when it happened inside one,
+    /// cut short when it is long.
     pub uid: Option<String>,
     /// Human-readable detail: the property or component name, and why.
     pub detail: String,
-}
-
-impl ICalNotice {
-    /// Build a notice.
-    fn new(code: NoticeCode, uid: Option<String>, detail: impl Into<String>) -> Self {
-        Self {
-            code,
-            uid,
-            detail: detail.into(),
-        }
-    }
 }
 
 /// A parsed document: what was understood, and what was not.
@@ -237,7 +230,9 @@ impl ICalNotice {
 pub struct Calendar {
     /// One entry per readable `VEVENT`, in file order.
     pub events: Vec<ICalEvent>,
-    /// Everything the parse could not carry.
+    /// Everything the parse could not carry. An event says a thing once,
+    /// however many of its values it is true of, and past fifty different
+    /// things of one kind says how many more there are.
     pub notices: Vec<ICalNotice>,
 }
 
@@ -250,6 +245,17 @@ pub struct Calendar {
 /// than reporting as an import of zero events — and
 /// [`IntegrationError::TooLarge`] past [`MAX_DOCUMENT_BYTES`].
 pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
+    let mut notices = Notices::default();
+    let events = read(input, &mut notices)?;
+    Ok(Calendar {
+        events,
+        notices: notices.into_vec(),
+    })
+}
+
+/// The events of an iCalendar document, as [`parse`] reads them, with what it
+/// could not carry added to `notices`.
+pub(crate) fn read(input: &str, notices: &mut Notices) -> Result<Vec<ICalEvent>, IntegrationError> {
     if input.len() > MAX_DOCUMENT_BYTES {
         return Err(IntegrationError::TooLarge {
             limit: MAX_DOCUMENT_BYTES,
@@ -259,12 +265,12 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
     // the first line.
     let lines = unfold_lines(input.strip_prefix('\u{feff}').unwrap_or(input));
     let mut zones = Zones::read(&lines);
-    let mut out = Calendar::default();
+    let mut events = Vec::new();
     let mut saw_calendar = false;
     // Component names, outermost first. The stack is what distinguishes a
     // `DTSTART` in a VEVENT from one in a VTIMEZONE's DAYLIGHT sub-component.
     let mut stack: Vec<String> = Vec::new();
-    let mut current: Option<ICalEvent> = None;
+    let mut current: Option<(ICalEvent, EventNotices)> = None;
 
     for raw in lines {
         let line = raw.trim_end();
@@ -280,20 +286,21 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
                 saw_calendar = true;
             }
             if comp == "VEVENT" && stack.last().map(String::as_str) == Some("VCALENDAR") {
-                current = Some(ICalEvent::new(String::new()));
+                let unnamed = ICalEvent::new(String::new());
+                if let Some((ev, own)) = current.replace((unnamed, EventNotices::default())) {
+                    notices.of_event(&ev.uid, own);
+                }
             } else if !READ_COMPONENTS.contains(&comp.as_str())
                 // Already read, by `Zones::read`.
                 && comp != "VTIMEZONE"
                 && !inside_unread(&stack)
             {
-                out.notices.push(ICalNotice::new(
-                    NoticeCode::UnsupportedComponent,
-                    current
-                        .as_ref()
-                        .map(|e| e.uid.clone())
-                        .filter(|u| !u.is_empty()),
-                    format!("{comp} is not modelled and was skipped"),
-                ));
+                let code = NoticeCode::UnsupportedComponent;
+                let detail = format!("{} is not modelled and was skipped", quoted(&comp));
+                match current.as_mut() {
+                    Some((_, own)) => own.push(code, &detail),
+                    None => notices.push(code, &detail),
+                }
             }
             stack.push(comp);
             continue;
@@ -301,15 +308,15 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
         if upper == "END" {
             let comp = value.trim().to_ascii_uppercase();
             if comp == "VEVENT" {
-                if let Some(ev) = current.take() {
+                if let Some((ev, own)) = current.take() {
+                    notices.of_event(&ev.uid, own);
                     if ev.uid.is_empty() {
-                        out.notices.push(ICalNotice::new(
+                        notices.push(
                             NoticeCode::Skipped,
-                            None,
                             "a VEVENT with no UID has no stable identity and was skipped",
-                        ));
+                        );
                     } else {
-                        out.events.push(ev);
+                        events.push(ev);
                     }
                 }
             }
@@ -323,21 +330,25 @@ pub fn parse(input: &str) -> Result<Calendar, IntegrationError> {
         if inside_unread(&stack) {
             continue;
         }
-        let Some(ev) = current.as_mut() else {
+        let Some((ev, own)) = current.as_mut() else {
             // A property directly under VCALENDAR (PRODID, VERSION, CALSCALE,
             // METHOD). Calendar-level bookkeeping; nothing to carry.
             continue;
         };
 
-        read_event_property(ev, &upper, params, value, &mut zones, &mut out.notices);
+        read_event_property(ev, &upper, params, value, &mut zones, own);
     }
 
+    // A file cut short ends inside an event.
+    if let Some((ev, own)) = current {
+        notices.of_event(&ev.uid, own);
+    }
     if !saw_calendar {
         return Err(IntegrationError::Decode(
             "no BEGIN:VCALENDAR — this is not an iCalendar document".into(),
         ));
     }
-    Ok(out)
+    Ok(events)
 }
 
 /// Fold one property of an open `VEVENT` into it, or report why it could not
@@ -352,9 +363,11 @@ fn read_event_property(
     params: &str,
     value: &str,
     zones: &mut Zones,
-    notices: &mut Vec<ICalNotice>,
+    notices: &mut EventNotices,
 ) {
-    let uid = || Some(ev.uid.clone()).filter(|u| !u.is_empty());
+    let time = |zones: &mut Zones, notices: &mut EventNotices| {
+        read_time(name, &TimeParams::of(params), value, zones, notices)
+    };
     match name {
         "UID" => ev.uid = unescape(value),
         "SUMMARY" => ev.summary = Some(unescape(value)),
@@ -362,39 +375,42 @@ fn read_event_property(
         "LOCATION" => ev.location = Some(unescape(value)),
         "DURATION" => ev.duration = Some(value.trim().to_string()),
         "RRULE" => ev.rrule = Some(value.trim().to_string()),
-        "DTSTART" => ev.dtstart = read_time(name, params, value, uid(), zones, notices),
-        "DTEND" => ev.dtend = read_time(name, params, value, uid(), zones, notices),
+        "DTSTART" => ev.dtstart = time(zones, notices),
+        "DTEND" => ev.dtend = time(zones, notices),
         // A list: one line may carry several values, and a file may carry
         // several lines.
         "EXDATE" => {
+            let params = TimeParams::of(params);
             for one in value.split(',').filter(|v| !v.trim().is_empty()) {
-                if let Some(t) = read_time(name, params, one, uid(), zones, notices) {
+                if let Some(t) = read_time(name, &params, one, zones, notices) {
                     ev.exdates.push(t);
                 }
             }
         }
         "RECURRENCE-ID" => {
             if param(params, "RANGE").is_some() {
-                notices.push(ICalNotice::new(
+                notices.push(
                     NoticeCode::UnmappedProperty,
-                    uid(),
-                    format!(
-                        "RECURRENCE-ID:{value} has a RANGE, which is not modelled; the override \
-                         applies to that one occurrence only"
+                    &format!(
+                        "RECURRENCE-ID:{} has a RANGE, which is not modelled; the override \
+                         applies to that one occurrence only",
+                        quoted(value)
                     ),
-                ));
+                );
             }
-            ev.recurrence_id = read_time(name, params, value, uid(), zones, notices);
+            ev.recurrence_id = time(zones, notices);
         }
         // The one `STATUS` value that says something about the event rather
         // than about its bookkeeping: an override cancelling its occurrence.
         "STATUS" => ev.cancelled = value.trim().eq_ignore_ascii_case("CANCELLED"),
         other if BOOKKEEPING.contains(&other) => {}
-        other => notices.push(ICalNotice::new(
+        other => notices.push(
             NoticeCode::UnmappedProperty,
-            uid(),
-            format!("{other} is not carried by a Block and was dropped"),
-        )),
+            &format!(
+                "{} is not carried by a Block and was dropped",
+                quoted(other)
+            ),
+        ),
     }
 }
 
