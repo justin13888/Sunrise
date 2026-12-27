@@ -53,6 +53,8 @@
 //!   web client through `vectors/relay-url.json`.
 //! * [`sync_status`] — the sync badge and the sync plan, as codes.
 //! * [`sync_health`] — what the vault knows is missing, forked or skipped.
+//! * [`conflicts`] — a kept conflict's values as something to draw, and the
+//!   command that keeps one of them.
 //! * [`links`] — `sunrise://` deep links, parsed and built.
 //! * [`share`] — what shared text, a link and images become as an Inbox task.
 //! * [`pairing_flow`] — a pairing as a screen walks it: transport, legs,
@@ -110,6 +112,7 @@ pub mod account_session;
 pub mod brief;
 pub mod calendar;
 pub mod civil;
+pub mod conflicts;
 pub mod day_turn;
 pub mod editor;
 pub mod export;

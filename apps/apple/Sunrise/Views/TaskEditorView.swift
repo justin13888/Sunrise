@@ -75,6 +75,8 @@ struct TaskEditorView: View {
     /// The live places, read when the details pane appears; a ref the task
     /// holds that is not here shows as a deleted place.
     @State private var catalogue: [PlaceItem] = []
+    /// The fields another device changed at the same time.
+    @State private var conflicts: TaskConflictsModel?
     /// Bumped by every edit; a save catches `saved` up to it.
     @State private var revision = 0
     @State private var saved = 0
@@ -220,6 +222,8 @@ struct TaskEditorView: View {
                 )
             }
 
+            TaskConflictsSection(model: conflicts)
+
             placesSection(draft)
 
             Section {
@@ -239,6 +243,11 @@ struct TaskEditorView: View {
         // A catalogue that cannot be read leaves every named place reading
         // as deleted until the editor reopens; it never blocks a save.
         .task { catalogue = (try? await bridge.places()) ?? [] }
+        .task(id: task.id) {
+            let model = TaskConflictsModel(bridge: bridge, task: task.id)
+            conflicts = model
+            await model.run()
+        }
     }
 
     /// The places the task requires, any one of which satisfies it, and how

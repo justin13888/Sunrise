@@ -1003,6 +1003,67 @@ relay_behind_stuck = "The relay lost changes to {stream} that this device cannot
 # further on, so that it uses no number twice. Nothing is missing there.
 skipped = "{count, plural, one {A device skipped ahead in numbering its changes after a restore. Nothing is missing there.} other {Devices skipped ahead in numbering their changes after a restore, # times. Nothing is missing there.}}"
 
+[apple.conflicts]
+# A conflict: two devices changed one field of a task without having seen each
+# other's change. Sunrise shows one value and keeps the other. The section's
+# title on a task's page and in Settings, and what it says there.
+title = "Conflicting Changes"
+footer = "Two devices changed this before they had synced. Sunrise shows one value and kept the other."
+# Settings, with no task in conflict, and before the first answer.
+none = "None"
+checking = "Checking…"
+settings_label = "Tasks with conflicting changes"
+# A task with no title, and one that is deleted. {title} is the task's title.
+untitled = "Untitled task"
+deleted_task = "{title} (deleted)"
+# Before each value. The first is the one Sunrise shows now.
+shown_now = "Shown now"
+other_value = "Other value"
+# The button beside each value: keep this one, on every device. {field} is a
+# field below, {value} the value; the second pair is what is read aloud.
+keep = "Keep This"
+use = "Use This"
+keep_spoken = "Keep {field}: {value}"
+use_spoken = "Use {field}: {value}"
+# The question before one is kept: the other is dropped on every device.
+confirm_title = "Use “{value}”?"
+confirm_message = "The other value is removed on all your devices. This cannot be undone."
+# The value of a field that was left empty, of a deleted flag, and one that
+# this version cannot show.
+value_unset = "Nothing"
+value_deleted = "Deleted"
+value_not_deleted = "Not deleted"
+value_other = "Another value"
+# A stream this device has no name for.
+value_unnamed_stream = "A stream not received yet"
+# Under a deletion that won, when another device had edited the task.
+edited_while_deleted = "Another device changed this task before it knew of the deletion."
+# Under a loop of tasks that wait for each other. {tasks} is a joined list.
+cycle = "These tasks wait for each other, so one of the links is ignored: {tasks}. Remove a link to end this."
+# A task in that list whose title this device does not have.
+cycle_unknown = "a task not received yet"
+
+[apple.conflicts.field]
+# The fields of a task, as the heading of a conflict.
+title = "Title"
+body = "Notes"
+stream = "Stream"
+state = "Status"
+planned = "Planned"
+target = "Target"
+due = "Due"
+constraints = "Scheduling Rules"
+assignee = "Assigned To"
+deleted = "Deletion"
+blocked_by = "Waiting For"
+
+[apple.conflicts.state]
+# A task's state as a value.
+todo = "To do"
+in_progress = "In progress"
+done = "Done"
+cancelled = "Cancelled"
+
 [apple.platform]
 # iOS checklist tick's accessibility label: whether the item is done.
 checklist_done = "Done"
