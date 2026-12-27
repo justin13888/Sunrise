@@ -215,6 +215,40 @@ fn attachments_list_oldest_first_and_only_for_their_own_task() {
     assert_eq!(attachments_of(&e, &db, b_task).len(), 1);
 }
 
+/// What a list marks its rows from: every task with a live attachment, and
+/// how many. A removed one stops counting, a redone one counts again, and a
+/// task left with none is not in the answer at all.
+#[test]
+fn attachment_counts_hold_the_live_ones_of_every_task() {
+    let mut db = db();
+    let e = engine();
+    let counts = |db: &Db| match e.query(db, Query::AttachmentCounts).unwrap() {
+        QueryResult::AttachmentCounts(c) => c.into_iter().collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(counts(&db), []);
+
+    let two = new_task(&e, &mut db, "File the expenses");
+    let one = new_task(&e, &mut db, "Scan the lease");
+    new_task(&e, &mut db, "Nothing attached");
+    let attach = |db: &mut Db, task| {
+        e.apply(db, Command::AttachFile(attachment_draft(task)))
+            .unwrap()
+            .entity
+    };
+    attach(&mut db, two);
+    let second = attach(&mut db, two);
+    let only = attach(&mut db, one);
+    let mut both = vec![(two, 2), (one, 1)];
+    both.sort_unstable();
+    assert_eq!(counts(&db), both);
+
+    for id in [second, only] {
+        e.apply(&mut db, Command::DetachFile(id)).unwrap();
+    }
+    assert_eq!(counts(&db), [(two, 1)]);
+}
+
 #[test]
 fn task_attachments_rejects_a_non_task_id() {
     let db = db();
