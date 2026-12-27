@@ -16,12 +16,15 @@ use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::Span;
 use sunrise_core::{Command, Core, CoreError, Query, QueryResult};
-use sunrise_domain::{Block, BlockDraft, BlockPatch, ValidationError, Weekday};
+use sunrise_domain::planner::EndPick;
+use sunrise_domain::{Block, BlockDraft, BlockPatch, SunriseTime, ValidationError, Weekday};
 use sunrise_id::EntityRef;
 use thiserror::Error;
 
-use crate::civil::{instant, value_at, CivilError, TimeKind};
-use crate::editor::{block_form, block_patch, EditorError};
+use crate::civil::{instant, same_kind_at, stored_end, value_at, CivilError, TimeKind};
+use crate::editor::{
+    block_form, block_patch, keeps_kind_on_grid, series_edit, series_patch, EditorError,
+};
 
 pub mod chip;
 mod clock;
@@ -122,10 +125,32 @@ pub fn step_anchor(
         .map_err(|_| CivilError::OutOfRange { ms: anchor_ms })
 }
 
-/// A new block's draft from a range on the grid, both bounds in `kind`.
+/// The start of something moved to `ms` on the grid, in the kind `stored` has.
+///
+/// The grid gives it a time of day, so an all-day value, one of a kind this
+/// build cannot write and an absent one are written as a new block is
+/// ([`NEW_BLOCK_KIND`]).
 ///
 /// # Errors
 /// [`CivilError::OutOfRange`] for milliseconds no timestamp holds.
+pub fn moved_start(
+    stored: Option<&SunriseTime>,
+    ms: i64,
+    reader: &TimeZone,
+) -> Result<SunriseTime, CivilError> {
+    let kept = match stored.filter(|t| keeps_kind_on_grid(t)) {
+        Some(t) => same_kind_at(t, ms, reader)?,
+        None => None,
+    };
+    kept.map_or_else(|| value_at(ms, NEW_BLOCK_KIND, reader), Ok)
+}
+
+/// A new block's draft from a range on the grid, both bounds in `kind`. The
+/// block is never shorter than the range ([`stored_end`]).
+///
+/// # Errors
+/// [`EditorError::EndNotAfterStart`] for an empty or backward range, and
+/// [`EditorError::Time`] when a bound cannot be written.
 pub fn new_block_draft(
     from_ms: i64,
     to_ms: i64,
@@ -134,11 +159,14 @@ pub fn new_block_draft(
     title: Option<String>,
     tasks: Vec<EntityRef>,
     reader: &TimeZone,
-) -> Result<BlockDraft, CivilError> {
+) -> Result<BlockDraft, EditorError> {
+    if to_ms <= from_ms {
+        return Err(EditorError::EndNotAfterStart);
+    }
     Ok(BlockDraft {
         stream_id,
         starts_at: value_at(from_ms, kind, reader)?,
-        ends_at: value_at(to_ms, kind, reader)?,
+        ends_at: stored_end(&value_at(to_ms, kind, reader)?, to_ms, reader)?,
         title: title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()),
         title_track_task: false,
         tasks,
@@ -146,7 +174,11 @@ pub fn new_block_draft(
 }
 
 /// The patch a drag that moved or resized `block` to `[start_ms, end_ms)`
-/// makes.
+/// makes, or with no `end_ms`, one that moved it whole and kept its length.
+///
+/// A length kept is the time the block lasts. A repeating block keeps the one
+/// its clock times say, which every other event has: 01:00 to 02:00 lasts two
+/// hours on a night the hour repeats, and the series does not.
 ///
 /// Only a bound that moved is sent, and it keeps its kind: a floating block
 /// dragged an hour later stays floating, and a zoned one stays in its own
@@ -154,7 +186,8 @@ pub fn new_block_draft(
 /// bounds become zoned in the reader's zone; so does a kind this build does
 /// not know, which the drag explicitly replaces. These are the block
 /// editor's rules ([`crate::editor::block_patch`]) with the form untouched
-/// but for the two times.
+/// but for the two times. A repeating block is moved with every event of its
+/// series ([`series_patch`]).
 ///
 /// # Errors
 /// [`EditorError::EndNotAfterStart`] for an empty or backward range, and
@@ -162,12 +195,22 @@ pub fn new_block_draft(
 pub fn moved_block_patch(
     block: &Block,
     start_ms: i64,
-    end_ms: i64,
+    end_ms: Option<i64>,
     reader: &TimeZone,
 ) -> Result<BlockPatch, EditorError> {
     let mut form = block_form(block, reader);
+    let lasts = form.ends_at_ms - form.starts_at_ms;
     form.starts_at_ms = start_ms;
-    form.ends_at_ms = end_ms;
+    // A night that skips an hour can show an event with no length, which is
+    // moved like any other.
+    form.ends_at_ms = end_ms.unwrap_or(start_ms.saturating_add(lasts.max(1)));
+    if block.rrule.is_some() {
+        return if end_ms.is_some() {
+            series_patch(block, block, &form, reader)
+        } else {
+            series_edit(block, block, &form, EndPick::KeepsLength, reader)
+        };
+    }
     block_patch(block, &form, reader)
 }
 

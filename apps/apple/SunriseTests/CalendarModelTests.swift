@@ -165,11 +165,14 @@ struct CalendarModelTests {
             new.scheduledAt = at
             return try await vault.bridge.submit(.createTask(draft: new)).entity
         }
-        _ = try await plan("Timed", model.timeValue(ms: hour(model, 10), kind: .zoned))
-        _ = try await plan("Tomorrow", model.timeValue(ms: hour(model, 34), kind: .zoned))
+        func zoned(_ hours: Int) throws -> TimeValue {
+            try scheduledTimeValue(ms: hour(model, hours), kind: .zoned, tz: model.timeZone)
+        }
+        _ = try await plan("Timed", zoned(10))
+        _ = try await plan("Tomorrow", zoned(34))
         let date = DayScheduleModel.civilDate(ms: hour(model, 12), timeZone: model.timeZone)
         _ = try await plan("All day", .allDay(date: date))
-        let done = try await plan("Done", model.timeValue(ms: hour(model, 11), kind: .zoned))
+        let done = try await plan("Done", zoned(11))
         _ = try await vault.bridge.submit(.completeTask(id: done))
 
         await model.refresh()
@@ -193,7 +196,9 @@ extension CalendarModelTests {
         model.span = .week
         await model.step(-2)
         let at = model.dayStartMs(offset: 6) + 10 * 3_600_000
-        _ = try await plannedTask("Late in the week", at: model.timeValue(ms: at, kind: .zoned), in: vault)
+        _ = try await plannedTask(
+            "Late in the week", at: scheduledTimeValue(ms: at, kind: .zoned, tz: model.timeZone), in: vault
+        )
 
         await model.refresh()
 
@@ -211,7 +216,10 @@ extension CalendarModelTests {
         await model.step(-3)
         let at = hour(model, -40)
         _ = try await plannedTask(
-            "Long haul", at: model.timeValue(ms: at, kind: .zoned), estimateS: 3 * 86_400, in: vault
+            "Long haul",
+            at: scheduledTimeValue(ms: at, kind: .zoned, tz: model.timeZone),
+            estimateS: 3 * 86_400,
+            in: vault
         )
 
         await model.refresh()
@@ -233,7 +241,9 @@ extension CalendarModelTests {
         )
         let model = await model(vault)
         let at = hour(model, 10)
-        _ = try await plannedTask("Unestimated", at: model.timeValue(ms: at, kind: .zoned), in: vault)
+        _ = try await plannedTask(
+            "Unestimated", at: scheduledTimeValue(ms: at, kind: .zoned, tz: model.timeZone), in: vault
+        )
 
         await model.refresh()
 
