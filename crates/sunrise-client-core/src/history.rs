@@ -3,8 +3,8 @@
 //! [`crate::undo`] builds an inverse from rows it is handed; this module is
 //! the rest of what a client needs to offer undo: the two stacks and the rule
 //! that binds them, the rows read **from the vault** before a write lands, and
-//! the replay that re-binds a create to the entity it minted. It used to live
-//! in the `UniFFI` seam, where only the Apple clients could reach it.
+//! the replay that leaves what other devices have since taken over. It used to
+//! live in the `UniFFI` seam, where only the Apple clients could reach it.
 //!
 //! # Undo is a new write
 //!
@@ -17,8 +17,9 @@
 //! * **Undoing a create deletes what it made**, and that step is recorded
 //!   *after* the write rather than before it — the id to delete is the one the
 //!   core just minted, and it does not exist a moment earlier. Redoing it
-//!   creates a fresh entity with a fresh id, so the step is re-bound to that
-//!   id as it is replayed; see [`crate::undo::rebind_creates`].
+//!   restores that entity, with whatever another device has written to it
+//!   since, so the steps after it still name it. Only an attachment is made
+//!   again; see [`crate::undo::redo_of_create`].
 //! * **Undoing a delete restores the entity** (`Command::Restore`, ADR-0065
 //!   §3), a later write of `deleted = false`. A step that cannot be inverted
 //!   (a conflict resolution, a detached attachment) is refused with
@@ -38,13 +39,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use sunrise_core::queries::{ContextRow, StreamRow};
 use sunrise_core::{
     BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Facet, Query,
     QueryResult, Submitted,
 };
-use sunrise_domain::{Routine, Task, TaskPatch};
-use sunrise_id::EntityRef;
+use sunrise_domain::{Context, Routine, Stream, Task, TaskPatch};
+use sunrise_id::{EntityKind, EntityRef};
 
 mod occurrence;
 pub mod persist;
@@ -52,7 +52,8 @@ mod reconcile;
 
 use self::occurrence::{also_restoring, occurrence_of, skips_nothing, task_of};
 use self::reconcile::{
-    entry_of, facets, hold_created, is_skip, pairs, replay, Part, Renewed, Replayed,
+    entry_of, facets, hold_created, is_skip, pairs, renewed, replay, Facets, Part, Renewed,
+    Replayed,
 };
 
 use crate::undo::{
@@ -155,6 +156,13 @@ impl UndoStacks {
         }
     }
 
+    /// What the steps hold.
+    fn watched(&self) -> Facets {
+        let steps = self.done.iter().chain(&self.undone);
+        let held = steps.flat_map(|step| &step.held);
+        held.map(|h| (h.id, h.facet)).collect()
+    }
+
     /// The labels of the two tops.
     #[must_use]
     pub fn labels(&self) -> UndoLabels {
@@ -182,8 +190,8 @@ pub struct VaultRows {
     saved_views: BTreeMap<EntityRef, sunrise_domain::SavedView>,
     places: BTreeMap<EntityRef, sunrise_domain::Place>,
     shifts: BTreeMap<EntityRef, sunrise_domain::Shift>,
-    streams: Vec<StreamRow>,
-    contexts: Vec<ContextRow>,
+    streams: BTreeMap<EntityRef, Stream>,
+    contexts: BTreeMap<EntityRef, Context>,
     routines: BTreeMap<EntityRef, Routine>,
 }
 
@@ -191,11 +199,11 @@ impl EntityLookup for VaultRows {
     fn task(&self, id: EntityRef) -> Option<&Task> {
         self.tasks.get(&id)
     }
-    fn stream(&self, id: EntityRef) -> Option<&StreamRow> {
-        self.streams.iter().find(|s| s.id == id)
+    fn stream(&self, id: EntityRef) -> Option<&Stream> {
+        self.streams.get(&id)
     }
-    fn context(&self, id: EntityRef) -> Option<&ContextRow> {
-        self.contexts.iter().find(|c| c.id == id)
+    fn context(&self, id: EntityRef) -> Option<&Context> {
+        self.contexts.get(&id)
     }
     fn routine(&self, id: EntityRef) -> Option<&Routine> {
         self.routines.get(&id)
@@ -218,8 +226,8 @@ struct Wanted {
     saved_views: Vec<EntityRef>,
     places: Vec<EntityRef>,
     shifts: Vec<EntityRef>,
-    streams: bool,
-    contexts: bool,
+    streams: Vec<EntityRef>,
+    contexts: Vec<EntityRef>,
     routines: Vec<EntityRef>,
 }
 
@@ -246,8 +254,8 @@ fn wanted(cmds: &[Command]) -> Wanted {
             Command::UpdateShift { id, .. } | Command::EndShift { id, .. } => {
                 wanted.shifts.push(*id);
             }
-            Command::UpdateStream { .. } => wanted.streams = true,
-            Command::UpdateContext { .. } => wanted.contexts = true,
+            Command::UpdateStream { id, .. } => wanted.streams.push(*id),
+            Command::UpdateContext { id, .. } => wanted.contexts.push(*id),
             Command::UpdateRoutine { id, .. }
             | Command::SkipRoutineOccurrence { id, .. }
             | Command::UnskipRoutineOccurrence { id, .. } => wanted.routines.push(*id),
@@ -301,14 +309,14 @@ pub async fn snapshot_for(core: &Core, cmds: &[Command]) -> Result<VaultRows, Co
             rows.routines.insert(id, r.routine);
         }
     }
-    if wanted.streams {
-        if let QueryResult::Streams(s) = core.query(Query::StreamList).await? {
-            rows.streams = s;
+    for id in wanted.streams {
+        if let QueryResult::Stream(s) = core.query(Query::EntityById(id)).await? {
+            rows.streams.insert(id, *s);
         }
     }
-    if wanted.contexts {
-        if let QueryResult::Contexts(c) = core.query(Query::Contexts).await? {
-            rows.contexts = c;
+    for id in wanted.contexts {
+        if let QueryResult::Context(c) = core.query(Query::EntityById(id)).await? {
+            rows.contexts.insert(id, *c);
         }
     }
     Ok(rows)
@@ -407,7 +415,7 @@ impl UndoHistory {
         // values the write is about to overwrite, and a create's inverse names
         // the entity the write is about to mint.
         let (res, entry) = if is_create(&cmd) {
-            let res = core.submit(cmd.clone()).await?;
+            let res = self.submit_marked(core, cmd.clone(), &[]).await?.result;
             let mut recorded = record_create(label, cmd, res.entity);
             if let Ok(entry) = &mut recorded {
                 // Held as a redo's create is: facing the way it was written.
@@ -427,7 +435,7 @@ impl UndoHistory {
                     found = task_of(core, task).await;
                 }
             }
-            let done = core.submit_marked(cmd, &written).await?;
+            let done = self.submit_marked(core, cmd, &written).await?;
             if recorded.is_ok() && done.result.logged_nothing() {
                 return Ok((done.result, None));
             }
@@ -442,6 +450,28 @@ impl UndoHistory {
         };
         let not_undoable = entry.map(|entry| self.lock().push(entry)).err();
         Ok((res, not_undoable))
+    }
+
+    /// Submit `cmd`, with the marks of what it writes before and after it.
+    /// Of the older steps' it changed, only a routine's occurrences stay theirs,
+    /// as when deleting the routine takes back the one a step gave back.
+    async fn submit_marked(
+        &self,
+        core: &Core,
+        cmd: Command,
+        written: &[(EntityRef, Facet)],
+    ) -> Result<Submitted, CoreError> {
+        let mut watched = self.lock().watched();
+        watched.retain(|facet| facet.0.kind() == EntityKind::Task && !written.contains(facet));
+        let all: Vec<_> = written.iter().copied().chain(watched).collect();
+        let mut done = core.submit_marked(cmd, &all).await?;
+        let before = done.before.split_off(written.len());
+        let after = done.after.split_off(written.len());
+        let moved: Vec<_> = renewed(sunrise_core::moved_marks(before, after)).collect();
+        if done.result.entity.kind() == EntityKind::Routine {
+            self.lock().renew(&moved);
+        }
+        Ok(done)
     }
 
     /// Reverse the most recent recorded step, or `None` when there is nothing
@@ -464,7 +494,8 @@ impl UndoHistory {
             return Ok(None);
         };
         let label = entry.label.clone();
-        let replayed = replay(core, entry).await;
+        let watched = self.lock().watched();
+        let replayed = replay(core, entry, &watched).await;
         self.settle(
             label,
             replayed,
@@ -482,7 +513,8 @@ impl UndoHistory {
             return Ok(None);
         };
         let label = entry.label.clone();
-        let replayed = replay(core, entry).await;
+        let watched = self.lock().watched();
+        let replayed = replay(core, entry, &watched).await;
         self.settle(
             label,
             replayed,
@@ -609,7 +641,6 @@ async fn keys_of(core: &Core, ids: &[EntityRef]) -> Result<Command, CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sunrise_id::EntityKind;
 
     fn entry(label: &str) -> UndoEntry {
         UndoEntry {

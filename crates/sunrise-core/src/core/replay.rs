@@ -61,15 +61,23 @@ impl Core {
     /// A command the vault refuses as it stands is an answer, not an error:
     /// what is left of [`CoreError`] may pass, so the step is worth keeping.
     ///
+    /// The answer names each facet of `watched` that `cmd` changed as well, as
+    /// a routine's deletion does its occurrences.
+    ///
     /// # Errors
     /// [`CoreError::Closed`] after close, and any failure that is not a
     /// refusal ([`crate::FailureClass`]).
-    pub async fn replay(&self, cmd: &Command, expected: &[Marked]) -> Result<Replay, CoreError> {
+    pub async fn replay(
+        &self,
+        cmd: &Command,
+        expected: &[Marked],
+        watched: &[(EntityRef, Facet)],
+    ) -> Result<Replay, CoreError> {
         self.ensure_open()?;
         self.ensure_writable()?;
         let replay = {
             let mut db = self.db.lock();
-            self.engine.replay(&mut db, cmd, expected)?
+            self.engine.replay(&mut db, cmd, expected, watched)?
         };
         if let Replay::Applied { result, .. } = &replay {
             self.applied(cmd, result);
