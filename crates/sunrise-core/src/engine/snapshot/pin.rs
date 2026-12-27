@@ -518,12 +518,13 @@ impl PinMemory {
     /// # Errors
     /// Storage failures.
     pub(crate) fn forked_streams(db: &Db) -> rusqlite::Result<Vec<[u8; 16]>> {
-        let mut stmt = db.conn().prepare(
+        let mut stmt = db.conn().prepare(&format!(
             "SELECT stream_id FROM pin_repairs WHERE length(forked) > 0
              UNION SELECT stream_id FROM fork_evidence
-             UNION SELECT stream_id FROM chain_divergence
+             UNION SELECT stream_id FROM chain_divergence WHERE {}
              ORDER BY 1",
-        )?;
+            is_peer("peer_device_id")
+        ))?;
         let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
         rows.filter_map(|r| {
             r.map(|v| <[u8; 16]>::try_from(v.as_slice()).ok())

@@ -226,3 +226,36 @@ async fn a_compactor_whose_own_record_is_due_says_that_the_relay_was_behind() {
     let pinned = relay.lock().pinned.clone().expect("a record is pinned");
     assert!(crate::engine::covers(&pinned, &record_of(compactor, INBOX)));
 }
+
+/// The relay's rate limit is waited out without a word, and then for longer than
+/// the pass may wait. The relay is said to be behind through both, until the
+/// repair that follows has reached it.
+#[tokio::test(start_paused = true)]
+async fn a_repair_the_rate_limit_holds_up_is_said_to_be_under_way() {
+    let account = Account::of(2).await;
+    let (writer, holder) = (&account.devices[0], &account.devices[1]);
+    read(holder, &write(writer, "Lost").await).await;
+    let relay = relay_without(holder, writer, 1);
+    relay.lock().limited = vec![Duration::from_secs(40); 2];
+    connect(holder, &relay);
+    wait_behind(holder, &inbox_is(RelayRepair::Sending)).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(relay.lock().limited.len(), 1, "it waits");
+    assert_eq!(
+        status(holder).await.relay_behind,
+        inbox_is(RelayRepair::Sending)
+    );
+
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(relay.lock().limited.is_empty(), "it gave up for now");
+    assert!(relay.lock().pinned.is_none());
+    assert_eq!(
+        status(holder).await.relay_behind,
+        inbox_is(RelayRepair::Sending)
+    );
+
+    account.pass(HOUR);
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    wait_behind(holder, &inbox_is(RelayRepair::Restored)).await;
+    assert!(relay.lock().pinned.is_some());
+}

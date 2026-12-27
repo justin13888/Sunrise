@@ -227,3 +227,79 @@ async fn a_fork_elsewhere_holds_no_file_back() {
     elsewhere(f.twin.device_id());
     assert_eq!(f.asked(1).await, 1);
 }
+
+/// What a join brought is kept as a disagreement with a device that does not
+/// exist. No list of forks, of conflicts or of missing ops takes it for one.
+#[tokio::test]
+async fn a_joined_fork_names_no_device_that_does_not_exist() {
+    let f = Forked::new().await;
+    let holder = f.device(2);
+    let task = f
+        .device(0)
+        .submit(Command::CreateTask(TaskDraft {
+            title: "Shared".into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .entity;
+    let shared = sent(f.device(0));
+    for core in [f.device(1), holder, &f.twin] {
+        read(core, &shared).await;
+    }
+    let title = |to: &str| Command::UpdateTask {
+        id: task,
+        patch: sunrise_domain::TaskPatch {
+            title: Some(to.into()),
+            ..Default::default()
+        },
+    };
+    f.device(0).submit(title("One")).await.unwrap();
+    read(holder, &sent(f.device(0))).await;
+    read(holder, &write(f.device(1), "One side").await).await;
+    f.twin.submit(title("Other")).await.unwrap();
+    read(holder, &sent(&f.twin)).await;
+    holder.join_fork(&record_of(&f.twin, INBOX)).unwrap();
+    f.unname();
+    let rows: Vec<Vec<u8>> = {
+        let db = holder.db();
+        let mut rows = db
+            .conn()
+            .prepare("SELECT peer_device_id FROM chain_divergence")
+            .unwrap();
+        let rows = rows.query_map([], |r| r.get(0)).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    };
+    assert_eq!(rows, [vec![0; 16]], "only the note of the join is left");
+
+    let QueryResult::SyncStatus(health) = holder.query(Query::SyncStatus).await.unwrap() else {
+        panic!("not a status")
+    };
+    assert_eq!((health.forked, health.relay_behind), (vec![], vec![]));
+    assert_eq!((health.missing_ops, health.skipped), (0, 0));
+    assert_eq!(
+        holder.chain_integrity().unwrap(),
+        crate::ChainIntegrity::default()
+    );
+    let known = crate::engine::Engine::known_forks(&holder.db(), &INBOX).unwrap();
+    assert!(known.is_empty(), "{known:?}");
+
+    let conflicts = holder.query(Query::Conflicts {
+        entity: None,
+        include_quiet: true,
+    });
+    let QueryResult::Conflicts(conflicts) = conflicts.await.unwrap() else {
+        panic!("not conflicts")
+    };
+    let title = conflicts.iter().find(|c| c.field == "title");
+    let title = title.expect("both sides changed the title");
+    let mut writers: Vec<_> = [&title.winner]
+        .into_iter()
+        .chain(&title.losers)
+        .map(|write| write.device)
+        .collect();
+    writers.sort_unstable();
+    let mut devices = [f.device(0).device_id(), f.device(1).device_id()];
+    devices.sort_unstable();
+    assert_eq!(writers, devices);
+}
