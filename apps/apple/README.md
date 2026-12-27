@@ -51,19 +51,19 @@ The list is `ipad_tests` in the `ios-app` task:
 
 - the accessibility audits of Calendar, Browse and Upcoming's three grids. An iPad lays the first two
   out differently, and only an iPad draws the grids;
-- four of `PadKeyboardUITests`, the hardware keyboard's keys, which an iPhone skips: a view key, a
-  row key, `?` and ⌘K.
+- two of `PadKeyboardUITests`, the hardware keyboard's keys, which an iPhone skips: a view key right
+  after a capture, and `?` in a list.
 
-CI's job has an hour, and all but the iPad's pass takes 36 to 48 minutes of it, most often about 40. The iPad's pass
-adds about nine: near five for the boot and the start of the first test, the rest for the tests. The task prints
-what it took. A longer list took fourteen and ran the job out of its hour (run 52140941713), so these
-are left out:
+CI's job has an hour, and all but the iPad's pass takes 36 to 49 minutes of it, most often about 40. The iPad's pass
+is estimated to add eight, its boot included, and the task prints what it took. Longer lists took eleven and
+fourteen, and the second ran the job out of its hour (runs 52177547050 and 52140941713), so these are
+left out:
 
 - `TimeSettingsUITests`. It passes on an iPad, but takes three and a half minutes there on a laptop,
   and the iPhone's pass runs it.
 - The audits of Onboarding, Today and Focus, which pass on an iPad and which the iPhone's pass runs.
 - The span chips of Upcoming's grids. The grids' audit presses the same chips.
-- The other five of `PadKeyboardUITests`, `PadCoveredRowsUITests` and `PadLongListUITests`, for their time
+- The other seven of `PadKeyboardUITests`, `PadCoveredRowsUITests` and `PadLongListUITests`, for their time
   alone. No other pass runs them, so run them on an iPad after a change to its keys or to who has the
   keyboard (`docs/08-features/keyboard.md`).
 
