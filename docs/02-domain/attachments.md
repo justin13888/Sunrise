@@ -430,7 +430,10 @@ wrong at every start and put right after each adds nothing.
 be the next op to arrive. A device erases only while its session is live, and
 checks again, in the transaction that erases, that the file is still removed. It
 asks for nothing while it knows of an op it has not applied: one held back for a
-key, one a newer version wrote, or one the relay could not supply.
+key, one a newer version wrote, or one the relay could not supply. The same goes
+for a stream in which one device wrote two histories (a fork) of which this
+device has only one: the other can hold the restore (§When it takes longer than
+30 days).
 The exception is a vault no other device has joined and that has nothing on a
 relay to wait for: it erases at launch, after 31 days it has witnessed.
 
@@ -489,6 +492,15 @@ somebody restored:
   file. It keeps its own copy of every removed file until it is updated, and
   while it is in use the relay keeps them too, because it never says that it told
   of its restores. Update or revoke it.
+- **A device was restored from an old copy by a version before
+  [ADR-0079](../11-adr/0079-a-restore-never-reuses-a-sequence-number.md)**, so
+  that it wrote two histories. A device that knows of the fork and has not joined
+  the other side erases nothing in that stream, and asks the relay for nothing.
+  Reading a snapshot record of the other side joins it
+  ([`../04-storage/compaction.md`](../04-storage/compaction.md)), and the wait is
+  over once everything that other side is known to have written is in. If no
+  device has the other side any more, the files of that stream that were removed
+  are kept.
 - **The relay's operator keeps copies.** A backup of the relay, or a versioned
   bucket under an object store, still holds the ciphertext of an erased file
   until that copy is rotated out. The relay cannot reach those copies. They stay

@@ -18,9 +18,9 @@ use sunrise_domain::Attachment;
 use sunrise_sync::RemovingOp;
 
 use super::{
-    keep_latest, live_blob, named_blob, read_op, relay_name, removed_blob, removed_sql, stamp_sql,
-    Decided, Return, Stamp, AT_ONCE, HOUR_MS, LOOK_EVERY_MS, LOST_EVERY_MS, MAX_WITNESSED_MS,
-    NAMED_FROM, REFUSED_RETURN_EVERY_MS,
+    forked_sql, keep_latest, live_blob, named_blob, read_op, relay_name, removed_blob, removed_sql,
+    stamp_sql, Decided, Return, Stamp, AT_ONCE, HOUR_MS, LOOK_EVERY_MS, LOST_EVERY_MS,
+    MAX_WITNESSED_MS, NAMED_FROM, REFUSED_RETURN_EVERY_MS,
 };
 use crate::blob_cache::BlobRef;
 use crate::bytes::to16;
@@ -247,19 +247,22 @@ impl Core {
     pub(super) fn note_settled(&self, asked: bool) -> Result<(), CoreError> {
         let now_ms = self.wall_ms();
         let next: Option<i64> = self.db().conn().query_row(
-            "SELECT MIN(due) FROM (
+            &format!(
+                "SELECT MIN(due) FROM (
                  SELECT looked_at_ms + ?1 AS due FROM blob_removals
                   WHERE lost_at_ms IS NULL AND NOT (collected AND erased_at_ms IS NOT NULL)
                  UNION ALL
-                 SELECT COALESCE(asked_at_ms + ask_after_ms, 0) FROM blob_removals
+                 SELECT COALESCE(asked_at_ms + ask_after_ms, 0) FROM blob_removals r
                   WHERE ?2 AND lost_at_ms IS NULL AND relay_id IS NOT NULL AND seq IS NOT NULL
-                    AND NOT (collected AND erased_at_ms IS NOT NULL)
+                    AND NOT (collected AND erased_at_ms IS NOT NULL) AND NOT {}
                  UNION ALL
                  SELECT COALESCE(asked_at_ms + ?3, 0) FROM blob_returns WHERE NOT settled
                  UNION ALL
                  SELECT b.asked_at_ms + ?4 FROM blob_returns b
                    JOIN blob_removals r ON r.blob_id = b.blob_id
                   WHERE b.settled AND r.lost_at_ms IS NOT NULL)",
+                forked_sql("r")
+            ),
             params![LOOK_EVERY_MS, asked, REFUSED_RETURN_EVERY_MS, LOST_EVERY_MS],
             |r| r.get(0),
         )?;

@@ -56,6 +56,7 @@ use sunrise_crypto::{
 
 use super::compaction::{floor_of, floor_seq, record_peer_frontier, Floor};
 use super::ids::i64_of;
+use super::joined_fork::{follow, is_peer};
 use super::{Engine, EngineError};
 use crate::bytes::{hex_short, to32};
 use crate::inner_op::{encode_inner_op, FrontierWire, InnerOp, StreamDigestPayload};
@@ -729,7 +730,7 @@ pub(super) fn fold_chain(
 /// an agreement at or above a recorded disagreement clears it, because roots
 /// chain and two replicas that agree at `n` agree at every seq below it.
 #[allow(clippy::too_many_arguments)]
-fn judge(
+pub(super) fn judge(
     tx: &Transaction<'_>,
     stream_id: &[u8; 16],
     device_id: &[u8; 16],
@@ -772,7 +773,7 @@ fn judge(
         seq,
         "a peer holds different ops for a device than this replica does"
     );
-    Ok(())
+    follow(tx, stream_id, device_id, seq, peer_root)
 }
 
 /// This replica's frontier in `stream_id`: each device with a non-empty
@@ -1118,9 +1119,12 @@ const DIGEST_KIND: &str = "stream.digest";
 /// Counts for [`ChainIntegrity`].
 pub(super) fn integrity(conn: &rusqlite::Connection) -> rusqlite::Result<ChainIntegrity> {
     conn.query_row(
-        "SELECT (SELECT COUNT(*) FROM fork_evidence),
-                (SELECT COUNT(*) FROM chain_divergence),
+        &format!(
+            "SELECT (SELECT COUNT(*) FROM fork_evidence),
+                (SELECT COUNT(*) FROM chain_divergence WHERE {}),
                 (SELECT COUNT(*) FROM chain_expected) + (SELECT COUNT(*) FROM chain_claims)",
+            is_peer("peer_device_id")
+        ),
         [],
         |r| {
             let n = |i: usize| -> rusqlite::Result<u64> {

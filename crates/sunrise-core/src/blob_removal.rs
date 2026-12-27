@@ -40,7 +40,9 @@
 //!
 //! Nothing is erased while this device may be behind: the restore could be the
 //! next op to arrive. So a pass runs only in a session that is `Live`, and asks
-//! for nothing while an op this device knows of has not been applied. The one
+//! for nothing while an op this device knows of has not been applied. Nor does it
+//! let a file go that was removed in a stream where one device has two histories,
+//! until it has joined the one it does not hold ([`forked_sql`]). The one
 //! exception is a vault no other device has ever joined, which may never have a
 //! session at all. It erases at launch, on witnessed time alone.
 //!
@@ -72,7 +74,7 @@ use crate::blob_cache::BlobRef;
 use crate::blob_upload::queue_upload;
 use crate::bytes::{hex_short, to16};
 use crate::core::{Core, CoreError};
-use crate::engine::read_attachment;
+use crate::engine::{read_attachment, UNJOINED_STREAMS};
 
 mod look;
 mod settle;
@@ -137,6 +139,27 @@ pub(crate) fn removed_sql(blob: &str) -> String {
            OR EXISTS (SELECT 1 FROM attachments a WHERE a.thumbnail_blob_id = {blob}))
           AND NOT {})",
         live_sql(blob)
+    )
+}
+
+/// SQL for "the removal in the row `r` of `blob_removals` may have been undone in
+/// a history this device does not hold": the op that removed the file, or the
+/// task it is on, is in a stream with a fork whose other side was not joined.
+/// Where no op is on record, a fork in any stream counts.
+fn forked_sql(r: &str) -> String {
+    let task_streams = |column: &str| {
+        format!(
+            "SELECT t.stream_id FROM attachments a
+             JOIN tasks t ON a.parent_kind = 'task' AND t.id = a.parent_id
+             WHERE a.{column} = {r}.blob_id"
+        )
+    };
+    format!(
+        "EXISTS (SELECT 1 FROM ({UNJOINED_STREAMS}) f
+                 WHERE {r}.stream_id IS NULL OR f.stream_id = {r}.stream_id
+                    OR f.stream_id IN ({}) OR f.stream_id IN ({}))",
+        task_streams("blob_id"),
+        task_streams("thumbnail_blob_id")
     )
 }
 
@@ -312,7 +335,8 @@ impl Core {
     }
 
     /// The first [`AT_ONCE`] recorded removals of blobs that are still removed,
-    /// where `condition` holds of the row `r`.
+    /// as far as this device can tell ([`forked_sql`]), where `condition` holds
+    /// of the row `r`.
     fn removals_where(
         &self,
         condition: &str,
@@ -323,9 +347,10 @@ impl Core {
             "SELECT r.blob_id, r.relay_id, r.stream_id, r.device_id, r.seq,
                     r.removed_at_ms, r.kept_ms
              FROM blob_removals r
-             WHERE r.lost_at_ms IS NULL AND {condition} AND {}
+             WHERE r.lost_at_ms IS NULL AND {condition} AND {} AND NOT {}
              ORDER BY r.blob_id LIMIT {AT_ONCE}",
-            removed_sql("r.blob_id")
+            removed_sql("r.blob_id"),
+            forked_sql("r")
         ))?;
         let rows = stmt
             .query_map(params, |r| {
