@@ -78,6 +78,7 @@ use crate::engine::{read_attachment, UNJOINED_STREAMS};
 
 mod look;
 mod settle;
+pub(crate) mod shared;
 use look::note_return;
 pub(crate) use look::{note_change, Live};
 pub(crate) use settle::settle_removals;
@@ -238,9 +239,18 @@ fn read_op(r: &Row<'_>, at: usize) -> rusqlite::Result<Option<RemovingOp>> {
         }))
 }
 
+/// What a fork whose other side was not joined says of a removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Forks {
+    /// The other side may have the restore, and may still come ([`forked_sql`]).
+    HoldBack,
+    /// Nothing more comes, so nothing is waited for.
+    Ignore,
+}
+
 /// A removed blob this device has a record of.
 #[derive(Debug, Clone)]
-struct Removal {
+pub(crate) struct Removal {
     blob_id: [u8; 16],
     relay_id: Option<[u8; 16]>,
     removed_by: Option<RemovingOp>,
@@ -252,7 +262,7 @@ struct Removal {
 impl Removal {
     /// Whether the 30 days are over as far as this device can tell: since the
     /// deletion by its own clock, or in time it witnessed.
-    const fn is_over(&self, now_ms: i64) -> bool {
+    pub(crate) const fn is_over(&self, now_ms: i64) -> bool {
         now_ms.saturating_sub(self.removed_at_ms) >= REMOVED_FILE_KEPT_MS
             || self.kept_ms >= REMOVED_FILE_KEPT_MS + CLOCK_MARGIN_MS
     }
@@ -324,6 +334,7 @@ impl Core {
              AND (r.asked_at_ms IS NULL
                   OR NOT (?2 - r.asked_at_ms BETWEEN 0 AND r.ask_after_ms - 1))",
             params![&after[..], now_ms],
+            Forks::HoldBack,
         )?;
         let Some(last) = page.last() else {
             return Ok(None);
@@ -338,7 +349,8 @@ impl Core {
     /// Whether `removal` still says what the vault does, in a session that has
     /// everything there is to have.
     fn still_removed(&self, removal: &Removal) -> Result<bool, CoreError> {
-        Ok(self.sync_state() == SyncState::Live && is_current(self.db().conn(), removal)?)
+        Ok(self.sync_state() == SyncState::Live
+            && is_current(self.db().conn(), removal, Forks::HoldBack)?)
     }
 
     /// The relay's answer to a request about `removal`: when to ask next, and
@@ -349,9 +361,9 @@ impl Core {
         let store = self.blob_store()?;
         let mut db = self.db();
         // The wait for the answer let ops in, and one of them may have been
-        // the restore. The lock is held until the bytes are gone, so that none
+        // the restore, or told of a fork. The lock is held until the bytes are gone, so that none
         // can come in between either.
-        if !is_current(db.conn(), removal)? {
+        if !is_current(db.conn(), removal, Forks::HoldBack)? {
             return Ok(());
         }
         let over = answer.period_ends_in_ms == 0;
@@ -391,7 +403,7 @@ impl Core {
         let now_ms = self.wall_ms();
         let store = self.blob_store()?;
         let mut db = self.db();
-        if is_current(db.conn(), removal)? {
+        if is_current(db.conn(), removal, Forks::HoldBack)? {
             erase(&mut db, &store, &removal.blob_id, now_ms)?;
         }
         Ok(())
@@ -436,6 +448,7 @@ impl Core {
                 "r.blob_id > ?1 AND r.erased_at_ms IS NULL AND r.kept_ms >= ?2
                  AND (?3 OR NOT EXISTS (SELECT 1 FROM blob_uploads u WHERE u.blob_id = r.blob_id))",
                 params![&after[..], REMOVED_FILE_KEPT_MS + CLOCK_MARGIN_MS, !synced],
+                Forks::HoldBack,
             )?;
             let Some(last) = due.last() else {
                 return Ok(());
@@ -525,21 +538,25 @@ impl Core {
 }
 
 /// The first [`AT_ONCE`] recorded removals in the vault `conn` reads of blobs
-/// that are still removed, as far as it can tell ([`forked_sql`]), where
+/// that are still removed, as far as it can tell and `forks` counts, where
 /// `condition` holds of the row `r`.
 fn removals_where(
     conn: &Connection,
     condition: &str,
     params: impl rusqlite::Params,
+    forks: Forks,
 ) -> rusqlite::Result<Vec<Removal>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT r.blob_id, r.relay_id, r.stream_id, r.device_id, r.seq,
                 r.removed_at_ms, r.kept_ms
          FROM blob_removals r
-         WHERE r.lost_at_ms IS NULL AND {condition} AND {} AND NOT {}
+         WHERE r.lost_at_ms IS NULL AND {condition} AND {} AND NOT ({})
          ORDER BY r.blob_id LIMIT {AT_ONCE}",
         removed_sql("r.blob_id"),
-        forked_sql("r")
+        match forks {
+            Forks::HoldBack => forked_sql("r"),
+            Forks::Ignore => "0".to_owned(),
+        }
     ))?;
     let rows = stmt
         .query_map(params, |r| {
@@ -558,50 +575,6 @@ fn removals_where(
     Ok(rows.into_iter().flatten().collect())
 }
 
-/// Erase from `store` this device's copy of each file that the owner of a
-/// Stream shared with this account removed 30 days ago, as the share's `replica`
-/// has it (#1581).
-///
-/// Nobody is asked, and one clock decides: it is a copy, which this device
-/// downloads again if the file comes back while its owner's relay has it, and
-/// which nobody can restore the file from. So a clock that is wrong costs a
-/// download.
-pub(crate) fn erase_shared_copies(
-    replica: &mut Db,
-    store: &BlobStore,
-    now_ms: i64,
-) -> Result<(), CoreError> {
-    while look::look_at_noted(replica, now_ms)? == AT_ONCE {}
-    while look::witness(replica.conn(), now_ms)? {}
-    // The owner's devices tell the relay what came back. Here it only ends the
-    // removal.
-    replica.with_tx(|tx| {
-        tx.execute("DELETE FROM blob_returns", [])?;
-        tx.execute(
-            &format!(
-                "DELETE FROM blob_removals WHERE NOT {}",
-                removed_sql("blob_removals.blob_id")
-            ),
-            [],
-        )
-    })?;
-    let mut after = [0; 16];
-    loop {
-        let page = removals_where(
-            replica.conn(),
-            "r.blob_id > ?1 AND r.erased_at_ms IS NULL",
-            params![&after[..]],
-        )?;
-        let Some(last) = page.last() else {
-            return Ok(());
-        };
-        after = last.blob_id;
-        for removal in page.iter().filter(|r| r.is_over(now_ms)) {
-            erase(replica, store, &removal.blob_id, now_ms)?;
-        }
-    }
-}
-
 fn is_removed(conn: &Connection, blob_id: &[u8; 16]) -> rusqlite::Result<bool> {
     conn.query_row(
         &format!("SELECT {}", removed_sql("?1")),
@@ -611,9 +584,10 @@ fn is_removed(conn: &Connection, blob_id: &[u8; 16]) -> rusqlite::Result<bool> {
 }
 
 /// Whether `removal`'s blob is still removed, by the op it was removed by when
-/// `removal` was read.
-fn is_current(conn: &Connection, removal: &Removal) -> rusqlite::Result<bool> {
-    if !is_removed(conn, &removal.blob_id)? {
+/// `removal` was read, and no fork that `forks` counts was learned of since.
+fn is_current(conn: &Connection, removal: &Removal, forks: Forks) -> rusqlite::Result<bool> {
+    let still = removals_where(conn, "r.blob_id = ?1", params![&removal.blob_id[..]], forks)?;
+    if still.is_empty() {
         return Ok(false);
     }
     let by = removed_blob(conn, &removal.blob_id)?.and_then(|(_, by)| by);

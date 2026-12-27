@@ -520,9 +520,11 @@ its copy 30 days after the owner removed the file, as the viewer's replica of th
 stream has it, and it asks nobody
 (`crates/sunrise-core/src/core/shared_replica/erasure.rs`). Restored before that,
 the copy stays. Restored later, it is downloaded again if the owner's relay still
-has the file. A device erases nothing in a stream it may be behind on. A share
-that expired or was ended brings no more ops, so what had been removed by then is
-erased as well.
+has the file. A device erases nothing in a stream it may be behind on. Nor does it
+in one where a device of the owner's wrote two histories, as far as the replica
+knows: it has no way to join the one it does not hold, so it keeps the removed
+files for as long as it reads the share. A share that expired or was ended brings
+no more ops, so what had been removed by then is erased, with a fork or without.
 
 This happens on the viewer's device when it is next online, so an owner cannot
 count on it: whoever could read a file could also have saved it elsewhere.

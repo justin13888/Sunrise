@@ -77,6 +77,17 @@ impl Shared {
         up_pass(&self.recipient, &mut self.relay).await.unwrap();
     }
 
+    /// The replica learns that a device of the owner's has two histories.
+    fn fork(&self) {
+        on_replica(
+            &self.recipient,
+            &self.owner,
+            self.stream,
+            "INSERT INTO fork_evidence
+             SELECT stream_id, device_id, 1, 'seq', x'00', x'01', x'02', 0 FROM ops LIMIT 1",
+        );
+    }
+
     fn is_here(&self) -> bool {
         self.recipient
             .shared_blob_store((self.owner.identity_id(), *self.stream.bytes()))
@@ -172,4 +183,52 @@ async fn a_replica_that_may_be_behind_erases_nothing() {
         .unwrap();
     it.pass_after(30 * DAY).await;
     assert!(!it.is_here());
+}
+
+/// The owner's device has a second history, and this replica holds one. The
+/// restore may be in the other, for as long as ops of the share arrive.
+#[tokio::test]
+async fn a_fork_keeps_a_viewers_copy_while_the_share_is_read() {
+    let mut it = Shared::new().await;
+    it.owner_does(Command::DeleteTask(it.task)).await;
+    it.catch_up();
+    it.fork();
+    it.pass_after(31 * DAY).await;
+    assert!(it.is_here(), "the share is read");
+    it.recipient
+        .record_shared_grant_revoked(it.owner.identity_id(), *it.stream.bytes())
+        .unwrap();
+    it.pass_after(DAY).await;
+    assert!(!it.is_here(), "no op of it comes any more");
+}
+
+/// The locks are let go between the look and each file, and what comes in there
+/// counts: a restore, or a fork that may have one.
+#[tokio::test]
+async fn what_arrives_between_two_steps_of_a_pass_keeps_the_copy() {
+    for restored in [true, false] {
+        let mut it = Shared::new().await;
+        it.owner_does(Command::DeleteTask(it.task)).await;
+        it.catch_up();
+        it.pass_after(0).await;
+        *it.clock.0.lock() += 31 * DAY;
+        let key = (it.owner.identity_id(), *it.stream.bytes());
+        let page = it.recipient.removed_copies(key, &mut [0; 16]).unwrap();
+        let [removal] = &page.unwrap()[..] else {
+            panic!("one file was removed")
+        };
+        let now_ms = i64::try_from(it.recipient.now_ms()).unwrap();
+        assert!(removal.is_over(now_ms));
+        if restored {
+            it.owner_does(Command::Restore(it.task)).await;
+            it.catch_up();
+        } else {
+            it.fork();
+        }
+        let store = it.recipient.shared_blob_store(key).unwrap();
+        it.recipient
+            .erase_removed_copy(key, &store, removal, now_ms)
+            .unwrap();
+        assert!(it.is_here(), "restored: {restored}");
+    }
 }

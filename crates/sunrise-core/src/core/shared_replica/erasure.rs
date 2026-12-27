@@ -8,20 +8,23 @@
 //! A replica that may be behind erases nothing, since the restore could be the
 //! next op to arrive: a pass runs only in a session that has read every share it
 //! subscribes to, and leaves out one with an op it could not apply or knows it
-//! lacks. A share that is no longer read, because it expired or the owner ended
-//! it, is as current as it will ever be. Its removed files go too.
+//! lacks, and a file removed where a device of the owner's has two histories: a
+//! replica joins no other one. A share that is no longer read, because it expired
+//! or the owner ended it, is as current as it will ever be. Its removed files go
+//! too, with a fork or without.
 
 use super::{held_shares, load_reader, ShareKey};
-use crate::blob_removal::erase_shared_copies;
+use crate::blob_removal::{shared, Forks, Removal};
 use crate::core::{Core, CoreError};
 use rusqlite::params;
-use sunrise_storage::Db;
+use sunrise_storage::{BlobStore, Db};
+use sunrise_sync::SyncState;
 
 impl Core {
     /// Look, once an hour, at the files in every share's blob store, and erase
     /// those that were removed 30 days ago. One share that cannot be looked at
     /// holds up no other.
-    pub(crate) fn erase_removed_shared_files(&self) {
+    pub(crate) async fn erase_removed_shared_files(&self) {
         let now_ms = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
         if !self.removals().shares_due(now_ms) {
             return;
@@ -36,26 +39,82 @@ impl Core {
             Err(e) => return note_failed(&e.into()),
         };
         for key in each {
-            if let Err(e) = self.erase_removed_files_of(key, now_ms) {
+            if let Err(e) = self.erase_removed_files_of(key, now_ms).await {
                 note_failed(&e);
             }
         }
     }
 
-    fn erase_removed_files_of(&self, key: ShareKey, now_ms: i64) -> Result<(), CoreError> {
-        if !self.replica_path(key).exists() || !self.shared_blob_dir(key).exists() {
+    async fn erase_removed_files_of(&self, key: ShareKey, now_ms: i64) -> Result<(), CoreError> {
+        if !self.shared_blob_dir(key).exists() {
             return Ok(());
         }
         let store = self.shared_blob_store(key)?;
-        // The locks are held until the bytes are gone, so that no restore can
-        // come in between.
+        while self
+            .with_erasable(key, |replica, _| shared::note_removals(replica, now_ms))?
+            .unwrap_or(false)
+        {
+            tokio::task::yield_now().await;
+        }
+        let mut after = [0; 16];
+        while let Some(page) = self.removed_copies(key, &mut after)? {
+            for removal in page.iter().filter(|r| r.is_over(now_ms)) {
+                self.erase_removed_copy(key, &store, removal, now_ms)?;
+                tokio::task::yield_now().await;
+            }
+        }
+        Ok(())
+    }
+
+    /// The next few removals in the share `key` ([`shared::next_removals`]).
+    pub(in crate::core) fn removed_copies(
+        &self,
+        key: ShareKey,
+        after: &mut [u8; 16],
+    ) -> Result<Option<Vec<Removal>>, CoreError> {
+        let page = self.with_erasable(key, |replica, forks| {
+            shared::next_removals(replica.conn(), after, forks)
+        })?;
+        Ok(page.flatten())
+    }
+
+    /// Erase one of them, if it still is one. The locks are held until its bytes
+    /// are gone, so that no restore can come in between.
+    pub(in crate::core) fn erase_removed_copy(
+        &self,
+        key: ShareKey,
+        store: &BlobStore,
+        removal: &Removal,
+        now_ms: i64,
+    ) -> Result<(), CoreError> {
+        self.with_erasable(key, |replica, forks| {
+            shared::erase_copy(replica, store, removal, forks, now_ms)
+        })?;
+        Ok(())
+    }
+
+    /// Run `step` on the replica of the share `key`, unless it is gone or may be
+    /// behind. Typing waits for the locks this holds, so a step is short, and
+    /// whatever one step concluded is asked again in the next.
+    fn with_erasable<T>(
+        &self,
+        key: ShareKey,
+        step: impl FnOnce(&mut Db, Forks) -> Result<T, CoreError>,
+    ) -> Result<Option<T>, CoreError> {
         let db = self.db.lock();
+        if self.sync_state() != SyncState::Live || !self.replica_path(key).exists() {
+            return Ok(None);
+        }
         let mut replicas = self.shared_replicas.lock();
         let replica = self.share_replica(&db, &mut replicas, key)?;
-        if self.is_read(&db, key)? && self.is_behind(&db, replica, key)? {
-            return Ok(());
-        }
-        erase_shared_copies(replica, &store, now_ms)
+        let forks = if !self.is_read(&db, key)? {
+            Forks::Ignore
+        } else if self.is_behind(&db, replica, key)? {
+            return Ok(None);
+        } else {
+            Forks::HoldBack
+        };
+        step(replica, forks).map(Some)
     }
 
     /// Whether ops of the share `key` still arrive.
