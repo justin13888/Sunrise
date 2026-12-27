@@ -13,6 +13,7 @@ mod blobs;
 mod body_bounds;
 mod buffer;
 mod handshake;
+mod heads;
 mod mapping;
 mod readers;
 mod relay;

@@ -4,7 +4,7 @@
 use super::http::{protocol, MAX_EVENT_BYTES};
 use super::SseTransport;
 use crate::transport::{
-    BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome,
+    BlobCommit, IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome, RelayHeads,
     RevokeOutcome, SnapshotPin, SnapshotPinned, Transport, TransportError,
 };
 use async_trait::async_trait;
@@ -371,6 +371,10 @@ impl Transport for SseTransport {
         device_id: [u8; 16],
     ) -> Result<ReinstateOutcome, TransportError> {
         self.reinstate(device_id).await
+    }
+
+    async fn relay_heads(&mut self, streams: &[[u8; 16]]) -> Result<RelayHeads, TransportError> {
+        self.heads_of(streams).await
     }
 
     async fn blob_init(

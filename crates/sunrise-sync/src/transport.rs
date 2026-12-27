@@ -115,6 +115,10 @@ pub struct SnapshotPin {
     pub size_bytes: u64,
 }
 
+/// The highest `seq` of each device the relay ever stored of a stream, by
+/// stream and device ([`Transport::relay_heads`]).
+pub type RelayHeads = std::collections::HashMap<[u8; 16], std::collections::HashMap<[u8; 16], u64>>;
+
 /// What [`Transport::snapshot_pin`] came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotPinned {
@@ -226,6 +230,19 @@ pub trait Transport: Send + Sync {
         &mut self,
         _device_id: [u8; 16],
     ) -> Result<ReinstateOutcome, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
+    /// `POST /api/v1/sync/heads`: how far the relay's log of each of `streams`
+    /// reaches, per originating device, evicted ops included (ADR-0086). Every
+    /// stream asked is in the answer; a device left out of one never had an op
+    /// in it here.
+    ///
+    /// Read before anything is sent in a session. A head is a maximum, so a
+    /// later op hides what the relay lost below it.
+    ///
+    /// [`TransportError::Unsupported`] from a relay older than the route.
+    async fn relay_heads(&mut self, _streams: &[[u8; 16]]) -> Result<RelayHeads, TransportError> {
         Err(TransportError::Unsupported)
     }
 

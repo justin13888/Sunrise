@@ -27,8 +27,8 @@
 //! supplies one, and so is every other request this module makes. The route
 //! families reached from here are:
 //!
-//! - `/sync`: the four `POST`s above and the `GET /sync/events` that opens the
-//!   stream;
+//! - `/sync`: the four `POST`s above, the `POST /sync/heads` that asks how far
+//!   the relay's log reaches, and the `GET /sync/events` that opens the stream;
 //! - `/devices/by-vault-id/{id}`: the revocation `DELETE`;
 //! - `/blobs`: upload init, chunk `PUT`, finalize, and the blob `GET`;
 //! - `/snapshots/{stream}`: `GET` and `PUT`;
@@ -75,6 +75,7 @@
 mod account;
 mod blobs;
 mod events;
+mod heads;
 mod http;
 mod rest;
 mod session;
