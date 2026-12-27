@@ -147,6 +147,7 @@ struct KeymapTests {
             KeyBinding(chord: press(.returnKey), action: .placeTask, scope: .tray),
             KeyBinding(chord: press(.escape), action: .taskTray, scope: .tray),
             KeyBinding(chord: press("d"), action: .triageDefer, scope: .triage),
+            KeyBinding(chord: press("d", [.shift]), action: .triageDeferTo, scope: .triage),
             KeyBinding(chord: press("x"), action: .triageDone, scope: .triage),
             KeyBinding(chord: press("x", [.shift]), action: .triageDoneAt, scope: .triage),
             KeyBinding(chord: press(.deleteKey), action: .triageDrop, scope: .triage),

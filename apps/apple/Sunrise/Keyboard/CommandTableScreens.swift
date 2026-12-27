@@ -93,6 +93,11 @@ extension CommandTable {
             .triageDefer, L10n.Triage.deferAction, "arrow.turn.up.right", .triage,
             keys(.triage, KeyChord("d")), runsFromPalette: false
         ),
+        // ⇧ asks for the date first, as it does for Already done.
+        CommandSpec(
+            .triageDeferTo, L10n.Triage.deferToDate, "calendar.badge.clock", .triage,
+            keys(.triage, KeyChord("d", [.shift])), runsFromPalette: false
+        ),
         CommandSpec(
             .triageDone, Words.triageDone, "checkmark.circle", .triage,
             keys(.triage, KeyChord("x")), runsFromPalette: false
@@ -110,6 +115,11 @@ extension CommandTable {
         CommandSpec(
             .triageKeep, L10n.Triage.keep, "hand.raised", .triage,
             keys(.triage, KeyChord("k", [.shift])), runsFromPalette: false
+        ),
+        // No key to begin with: later than Undo, only the task's editor takes
+        // it back.
+        CommandSpec(
+            .triageNever, L10n.Triage.never, "bell.slash", .triage, keys(.triage), runsFromPalette: false
         )
     ]
 

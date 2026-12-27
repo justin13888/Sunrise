@@ -135,6 +135,8 @@ final class CommandPaletteModel {
 
     /// Whether a row is under the list cursor, which decides what is runnable.
     private(set) var hasSelection = false
+    /// Whether that row is in the Inbox, the one list a task is kept out of.
+    private(set) var inInbox = false
 
     /// The vault's streams, contexts and saved views.
     var places: [PaletteEntry] = []
@@ -161,7 +163,7 @@ final class CommandPaletteModel {
     var results: [PaletteEntry] {
         let trimmed = query.trimmed
         let commands = CommandPaletteModel.catalogue.map {
-            PaletteEntry(action: $0, isEnabled: hasSelection || !$0.needsSelection)
+            PaletteEntry(action: $0, isEnabled: canRun($0))
         }
         let ranked = (commands + places).compactMap { entry -> (PaletteEntry, Int)? in
             PaletteMatch.score(trimmed, against: entry.title).map { (entry, $0) }
@@ -190,8 +192,14 @@ final class CommandPaletteModel {
         return entry.isEnabled ? entry.target : nil
     }
 
-    func present(hasSelection: Bool) {
+    private func canRun(_ action: AppAction) -> Bool {
+        if action == .keepWithoutStream { return hasSelection && inInbox }
+        return hasSelection || !action.needsSelection
+    }
+
+    func present(hasSelection: Bool, inInbox: Bool = false) {
         self.hasSelection = hasSelection
+        self.inInbox = inInbox
         query = ""
         found = ("", [])
         highlighted = 0

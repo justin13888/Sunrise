@@ -294,10 +294,10 @@ fn list_violations_same_kind_or() {
         ConstraintSeverity::Hard,
     );
     let list = [morning, evening];
-    assert!(list_violations(&list, &zoned(2026, 8, 3, 10, 0)).is_empty());
+    assert!(list_violations(&list, &PlannedFor::Moment(zoned(2026, 8, 3, 10, 0))).is_empty());
     // At 14:00 neither is satisfied → both violated.
     assert_eq!(
-        list_violations(&list, &zoned(2026, 8, 3, 14, 0)),
+        list_violations(&list, &PlannedFor::Moment(zoned(2026, 8, 3, 14, 0))),
         vec![0, 1]
     );
 }
@@ -329,11 +329,17 @@ fn list_violations_different_kind_and() {
     };
     let list = [after_six, weekdays];
     // Mon 19:00: both satisfied → no violations.
-    assert!(list_violations(&list, &zoned(2026, 8, 3, 19, 0)).is_empty());
+    assert!(list_violations(&list, &PlannedFor::Moment(zoned(2026, 8, 3, 19, 0))).is_empty());
     // Mon 12:00: weekday ok but time fails → only index 0 violated.
-    assert_eq!(list_violations(&list, &zoned(2026, 8, 3, 12, 0)), vec![0]);
+    assert_eq!(
+        list_violations(&list, &PlannedFor::Moment(zoned(2026, 8, 3, 12, 0))),
+        vec![0]
+    );
     // Sat 19:00: time ok but weekday fails → only index 1 violated.
-    assert_eq!(list_violations(&list, &zoned(2026, 8, 8, 19, 0)), vec![1]);
+    assert_eq!(
+        list_violations(&list, &PlannedFor::Moment(zoned(2026, 8, 8, 19, 0))),
+        vec![1]
+    );
 }
 
 #[test]
@@ -357,7 +363,7 @@ fn list_violations_same_kind_or_within_failing_group() {
         ConstraintSeverity::Hard,
     );
     assert_eq!(
-        list_violations(&[a, b], &zoned(2026, 8, 3, 12, 0)),
+        list_violations(&[a, b], &PlannedFor::Moment(zoned(2026, 8, 3, 12, 0))),
         vec![0, 1]
     );
 }
@@ -389,16 +395,16 @@ fn violations_split_by_severity() {
         ConstraintSeverity::Soft,
     );
     let list = [weekdays.clone(), evening.clone()];
-    let (hard, soft) = violations_by_severity(&list, &zoned(2026, 8, 8, 12, 0));
+    let (hard, soft) = violations_by_severity(&list, &PlannedFor::Moment(zoned(2026, 8, 8, 12, 0)));
     assert_eq!(hard, vec![weekdays]);
     assert_eq!(soft, vec![evening.clone()]);
 
     // Monday 19:00 satisfies both.
-    let (hard, soft) = violations_by_severity(&list, &zoned(2026, 8, 3, 19, 0));
+    let (hard, soft) = violations_by_severity(&list, &PlannedFor::Moment(zoned(2026, 8, 3, 19, 0)));
     assert!(hard.is_empty() && soft.is_empty());
 
     // Monday 12:00 breaks only the soft one.
-    let (hard, soft) = violations_by_severity(&list, &zoned(2026, 8, 3, 12, 0));
+    let (hard, soft) = violations_by_severity(&list, &PlannedFor::Moment(zoned(2026, 8, 3, 12, 0)));
     assert!(hard.is_empty());
     assert_eq!(soft, vec![evening]);
 }
@@ -448,7 +454,10 @@ fn an_unknown_day_token_is_kept_and_lifts_the_day_restriction() {
     // cannot read, so it does not block the Saturday.
     assert!(!c.days_of_week.restricts());
     assert!(c.is_satisfied_at(&zoned(2026, 8, 8, 12, 0)));
-    let (hard, _) = violations_by_severity(std::slice::from_ref(&c), &zoned(2026, 8, 8, 12, 0));
+    let (hard, _) = violations_by_severity(
+        std::slice::from_ref(&c),
+        &PlannedFor::Moment(zoned(2026, 8, 8, 12, 0)),
+    );
     assert!(hard.is_empty(), "an unknown day never invents a hard block");
 }
 
@@ -507,7 +516,10 @@ fn a_constraint_of_only_unknown_fields_validates_and_never_blocks() {
     let c: ScheduleConstraint = serde_json::from_value(j).unwrap();
     c.validate().unwrap();
     assert!(c.is_satisfied_at(&zoned(2026, 8, 8, 3, 0)));
-    let (hard, soft) = violations_by_severity(std::slice::from_ref(&c), &zoned(2026, 8, 8, 3, 0));
+    let (hard, soft) = violations_by_severity(
+        std::slice::from_ref(&c),
+        &PlannedFor::Moment(zoned(2026, 8, 8, 3, 0)),
+    );
     assert!(hard.is_empty() && soft.is_empty());
 }
 
@@ -568,18 +580,27 @@ fn time_evaluation_ignores_at_place() {
         TimeOfDayRange::new(time(9, 0, 0, 0), time(17, 0, 0, 0)),
         ConstraintSeverity::Hard,
     );
-    let plain = list_violations(std::slice::from_ref(&window), &night);
+    let plain = list_violations(
+        std::slice::from_ref(&window),
+        &PlannedFor::Moment(night.clone()),
+    );
     window.at_place = vec![place_ref(2)];
     assert_eq!(
-        list_violations(std::slice::from_ref(&window), &night),
+        list_violations(
+            std::slice::from_ref(&window),
+            &PlannedFor::Moment(night.clone())
+        ),
         plain,
         "the place does not change the window's verdict"
     );
     // The place-only constraint does not join the window's kind group, so
     // it cannot satisfy it.
     let list = [window, place_only];
-    assert_eq!(list_violations(&list, &night), vec![0]);
-    let (hard, soft) = violations_by_severity(&list, &night);
+    assert_eq!(
+        list_violations(&list, &PlannedFor::Moment(night.clone())),
+        vec![0]
+    );
+    let (hard, soft) = violations_by_severity(&list, &PlannedFor::Moment(night));
     assert_eq!((hard.len(), soft.len()), (1, 0));
 }
 
@@ -626,4 +647,69 @@ fn every_weekday_admits_its_own_date_and_no_other() {
             );
         }
     }
+}
+
+/// `day` in New York, read as an all-day plan by `c`.
+fn holds_on(c: &ScheduleConstraint, day: Date) -> bool {
+    let tz = TimeZone::get("America/New_York").unwrap();
+    list_violations(std::slice::from_ref(c), &PlannedFor::Day(day, tz)).is_empty()
+}
+
+fn window(from: (i8, i8), to: (i8, i8)) -> ScheduleConstraint {
+    tod(
+        TimeOfDayRange::new(time(from.0, from.1, 0, 0), time(to.0, to.1, 0, 0)),
+        ConstraintSeverity::Hard,
+    )
+}
+
+/// #1474: an all-day plan names a day, so a window any part of it falls in is
+/// satisfied, where testing the day's first instant broke nearly every one.
+#[test]
+fn an_all_day_plan_satisfies_a_window_any_part_of_the_day_is_in() {
+    let friday = date(2026, 8, 7);
+    assert!(holds_on(&window((9, 0), (12, 0)), friday));
+    assert!(
+        holds_on(&window((23, 59), (0, 1)), friday),
+        "wraps midnight"
+    );
+    assert!(
+        holds_on(&window((0, 0), (0, 1)), friday),
+        "the first minute"
+    );
+}
+
+/// The weekday and the date still judge the day itself, with a window beside
+/// them or not, and the after-midnight part of a wrapping window does not
+/// stand in for the day before.
+#[test]
+fn an_all_day_plans_weekday_and_date_are_the_day_itself() {
+    let mut friday_night = window((22, 0), (2, 0));
+    friday_night.days_of_week = WeekdaySet::from_days([Weekday::Fr]);
+    assert!(holds_on(&friday_night, date(2026, 8, 7)));
+    assert!(!holds_on(&friday_night, date(2026, 8, 8)), "a Saturday");
+
+    let mut trip = window((9, 0), (12, 0));
+    trip.date_range = Some(DateRange::new(date(2026, 8, 3), Some(date(2026, 8, 6))));
+    assert!(holds_on(&trip, date(2026, 8, 6)), "inclusive end");
+    assert!(!holds_on(&trip, date(2026, 8, 7)));
+}
+
+/// New York skips 02:00-03:00 on 2026-03-08 and runs 01:00-02:00 twice on
+/// 2026-11-01: a window the gap swallows whole is on no part of that day.
+#[test]
+fn a_dst_day_is_judged_by_the_times_its_clock_shows() {
+    let spring = date(2026, 3, 8);
+    assert!(!holds_on(&window((2, 0), (3, 0)), spring));
+    assert!(!holds_on(&window((2, 15), (2, 45)), spring));
+    assert!(holds_on(&window((2, 0), (3, 0)), date(2026, 3, 9)));
+    assert!(holds_on(&window((2, 30), (3, 1)), spring), "past the gap");
+    assert!(
+        holds_on(&window((1, 59), (2, 30)), spring),
+        "before the gap"
+    );
+    assert!(holds_on(&window((23, 0), (2, 30)), spring), "wraps");
+    assert!(
+        holds_on(&window((1, 0), (2, 0)), date(2026, 11, 1)),
+        "a fold"
+    );
 }

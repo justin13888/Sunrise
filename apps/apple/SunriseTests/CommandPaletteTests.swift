@@ -73,6 +73,18 @@ struct CommandPaletteTests {
         #expect(model.chosen == nil)
     }
 
+    /// Keeping a task out of the Inbox needs a row that is in it.
+    @Test
+    func keepWithoutAStreamRunsOnlyInTheInbox() {
+        let model = CommandPaletteModel()
+        for (inInbox, runs) in [(false, false), (true, true)] {
+            model.present(hasSelection: true, inInbox: inInbox)
+            model.query = "keep without"
+            #expect(model.results.first?.action == .keepWithoutStream)
+            #expect(model.results.first?.isEnabled == runs)
+        }
+    }
+
     /// Every row prints its binding, which is what the spec asks the palette to
     /// do — it is how the keymap becomes discoverable without a manual.
     @Test

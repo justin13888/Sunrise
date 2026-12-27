@@ -229,8 +229,8 @@ These rules are normative for any client that adds a widget.
   `widget-snapshot.json`, from the App Group container. The app writes it
   (`WidgetSnapshot`, in `apps/apple/Widgets/Shared/`).
 - **What is on the widget is the core's decision.** The rows are the open tasks
-  of `Query::Today`, in the order it returns them. Each row's section
-  (overdue / due / scheduled) comes from `today_section` and is carried as
+  of `Query::TodayView`, in the order it returns them. Each row's section
+  (planned / carried over / due today / late) is the group it returns, carried as
   data, so the widget never re-derives the start-of-day boundary. A stream's
   rows are its open tasks from `Query::StreamTasks`, in the order it returns
   them, and the streams are the stream list's, Inbox first and none archived

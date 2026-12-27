@@ -121,6 +121,20 @@ struct KeymapReachTests {
         #expect(AppAction.allCases.filter(\.isDestructive) == [.triageDrop])
     }
 
+    /// Every action the triage queue offers is a command of its own in the
+    /// table, called there what its button is called, and has a key of its own
+    /// or a slot for one.
+    @Test
+    func everyTriageActionIsACommand() {
+        let commands = TriageView.Action.allCases.map(\.command)
+        #expect(Set(commands).count == commands.count)
+        for action in TriageView.Action.allCases {
+            #expect(action.command.title == action.title)
+            #expect(KeySlot.all.contains { $0.action == action.command && $0.scope == .triage })
+        }
+        #expect(Keymap.standard.chords(for: .triageNever).isEmpty)
+    }
+
     /// Print is offered on both platforms; Export as PDF on the Mac only,
     /// because iOS's print sheet already saves the PDF. Offered greyed on an
     /// iPad it would be a command nothing on that device can ever make work.

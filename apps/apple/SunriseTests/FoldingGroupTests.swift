@@ -22,8 +22,40 @@ struct FoldingGroupTests {
         }
     }
 
+    /// A task's rule, whose label is two lines (#1474).
+    private struct RuleHost: View {
+        @State private var model = {
+            var model = ConstraintsModel(constraints: [])
+            model.addRule(.weekdays)
+            return model
+        }()
+
+        var body: some View {
+            Form { ConstraintSections(model: $model, catalogue: []) }
+                .formStyle(.grouped)
+                .frame(width: 400, height: 300)
+        }
+    }
+
     @Test
     func aPressUnfoldsTheGroup() async throws {
+        try await expectAPressUnfolds(Host()) { element in
+            Self.attribute(element, kAXValueAttribute) as? String == "Inside"
+        }
+    }
+
+    @Test
+    func aPressUnfoldsARule() async throws {
+        try await expectAPressUnfolds(RuleHost()) { element in
+            Self.attribute(element, kAXDescriptionAttribute) as? String == L10n.Constraints.remove
+                || Self.attribute(element, kAXTitleAttribute) as? String == L10n.Constraints.remove
+        }
+    }
+
+    private func expectAPressUnfolds(
+        _ host: some View,
+        isInside: (AXUIElement) -> Bool
+    ) async throws {
         let title = "FoldingGroupTests \(UUID().uuidString)"
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
@@ -31,7 +63,7 @@ struct FoldingGroupTests {
         )
         window.isReleasedWhenClosed = false
         window.title = title
-        window.contentView = NSHostingView(rootView: Host())
+        window.contentView = NSHostingView(rootView: host)
         window.orderFrontRegardless()
         defer { window.close() }
 
@@ -43,9 +75,7 @@ struct FoldingGroupTests {
         #expect((actions as? [String])?.contains(kAXPressAction) == true)
 
         AXUIElementPerformAction(triangle, kAXPressAction as CFString)
-        let inside = await Self.element(in: title) { element in
-            Self.attribute(element, kAXValueAttribute) as? String == "Inside"
-        }
+        let inside = await Self.element(in: title, where: isInside)
         #expect(inside != nil, "the press drew the group's content")
     }
 

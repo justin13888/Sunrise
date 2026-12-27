@@ -404,7 +404,8 @@ extension VaultTabs {
     private func present(_ action: AppAction) -> Bool {
         let keyboard = KeyboardClass.isDesktopClass
         switch action {
-        case .commandPalette where keyboard: palette.present(hasSelection: !rows.isEmpty && screen.hasRows)
+        case .commandPalette where keyboard:
+            palette.present(hasSelection: !rows.isEmpty && screen.hasRows, inInbox: activeList.kind == .inbox)
         case .cheatSheet where keyboard: showCheatSheet()
         case .commandPalette, .cheatSheet: break
         case .newStream: creatingStream = true

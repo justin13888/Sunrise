@@ -675,3 +675,19 @@ fn a_v64_vaults_attachments_are_whole_and_none_is_being_written_or_removed() {
         queued
     );
 }
+
+/// Migration 0067 (#1473) over a real v64 vault: every task the fixture held
+/// survives, and none of them is exempt from going stale.
+#[test]
+fn a_v64_vault_gains_tasks_that_can_go_stale() {
+    let (_dir, db) = open_migrated(&fixture_name(64));
+    let tasks = row_count(&db, "tasks");
+    assert!(tasks > 0, "the fixture's tasks survive");
+    let exempt: i64 = db
+        .conn()
+        .query_row("SELECT count(*) FROM tasks WHERE never_stale", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(exempt, 0);
+}

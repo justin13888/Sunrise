@@ -179,6 +179,7 @@ pub fn task_patch_is_empty(patch: &TaskPatch) -> bool {
         archived,
         sort_order,
         late_acknowledged_at,
+        never_stale,
         completed_at,
         cancel_reason,
     } = patch;
@@ -200,6 +201,7 @@ pub fn task_patch_is_empty(patch: &TaskPatch) -> bool {
         && archived.is_none()
         && sort_order.is_none()
         && late_acknowledged_at.is_none()
+        && never_stale.is_none()
         && completed_at.is_none()
         && cancel_reason.is_none()
 }
@@ -575,6 +577,55 @@ pub fn routine_form(stored: &RoutineFields) -> RoutineForm {
         timezone: stored.timezone.clone(),
         catchup_policy: stored.catchup_policy.clone(),
         ends_at: stored.ends_at.clone(),
+    }
+}
+
+/// `form`, opened on `opened` and saved over `stored`: a field the form left
+/// as it opened takes the routine's value now. The patch writes the template
+/// whole, so without this a save would put back every field of it another
+/// device changed while the editor was open.
+#[must_use]
+pub fn routine_form_onto(
+    form: RoutineForm,
+    opened: &RoutineFields,
+    stored: &RoutineFields,
+) -> RoutineForm {
+    fn pick<T: PartialEq>(form: T, opened: &T, stored: T) -> T {
+        if form == *opened {
+            stored
+        } else {
+            form
+        }
+    }
+    let (opened, stored) = (routine_form(opened), routine_form(stored));
+    RoutineForm {
+        title: pick(form.title, &opened.title, stored.title),
+        stream_id: pick(form.stream_id, &opened.stream_id, stored.stream_id),
+        priority: pick(form.priority, &opened.priority, stored.priority),
+        energy: pick(form.energy, &opened.energy, stored.energy),
+        estimated_duration_s: pick(
+            form.estimated_duration_s,
+            &opened.estimated_duration_s,
+            stored.estimated_duration_s,
+        ),
+        target_offset: pick(
+            form.target_offset,
+            &opened.target_offset,
+            stored.target_offset,
+        ),
+        hard_due_offset: pick(
+            form.hard_due_offset,
+            &opened.hard_due_offset,
+            stored.hard_due_offset,
+        ),
+        rrule: pick(form.rrule, &opened.rrule, stored.rrule),
+        timezone: pick(form.timezone, &opened.timezone, stored.timezone),
+        catchup_policy: pick(
+            form.catchup_policy,
+            &opened.catchup_policy,
+            stored.catchup_policy,
+        ),
+        ends_at: pick(form.ends_at, &opened.ends_at, stored.ends_at),
     }
 }
 

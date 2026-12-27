@@ -148,6 +148,7 @@ Defaults follow platform conventions.
 | Defer | `D` | same | same |
 | Schedule | `S` | same | same |
 | Move to Stream | `M` | same | same |
+| Keep without a stream (an Inbox row) | — | — | — |
 | Focus mode | `F` | same | same |
 | Up/Down in list | `↑/↓` or `j/k` | same | same |
 | Open detail | `Enter`, `→` or `Cmd+↓` | same | same |
@@ -159,7 +160,9 @@ Defaults follow platform conventions.
 | Redo | `Cmd+Shift+Z` | `Ctrl+Y` | `Ctrl+Y` |
 
 Unplanned, Focus, Routines, Review and Here Now have no key to begin with. The
-palette and the menus reach them, and each can be given one.
+palette and the menus reach them, and each can be given one. So can Keep without
+a stream, which the palette runs on an Inbox row, and the triage queue's Never
+ask again, which has none because only the task's editor takes it back later.
 
 ### Keys of one screen
 
@@ -169,11 +172,13 @@ palette and the menus reach them, and each can be given one.
 | Calendar: previous / next day or week | `Cmd+←` / `Cmd+→` | `Ctrl+←` / `Ctrl+→` | [Calendar](#calendar) |
 | Calendar: day / week | `Cmd+Opt+1` / `Cmd+Opt+2` | `Ctrl+Alt+1` / `Ctrl+Alt+2` | [Calendar](#calendar) |
 | Triage: up / down a row | `↑` / `↓` | same | [`planning-views.md`](./planning-views.md) |
-| Triage: Defer | `D` | same | [`planning-views.md`](./planning-views.md) |
+| Triage: Defer to the next free day | `D` | same | [`planning-views.md`](./planning-views.md) |
+| Triage: Defer to a chosen day | `Shift+D` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Already done, now | `X` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Already done at… | `Shift+X` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Drop | `Backspace` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Keep | `Shift+K` | same | [`planning-views.md`](./planning-views.md) |
+| Triage: Never ask again | — | — | [`planning-views.md`](./planning-views.md) |
 | Save search | `Cmd+S` (in search) | `Ctrl+S` | [`search.md`](./search.md) |
 | Out of a field, back to the rows | `Esc` or `Cmd+.` | `Esc` | [Mobile keyboards](#mobile-keyboards) |
 

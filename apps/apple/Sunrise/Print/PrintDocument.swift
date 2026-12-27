@@ -147,7 +147,7 @@ extension PrintDocument {
     /// Any task list — Today, the Inbox, a stream, a context, a search result.
     ///
     /// Sectioned exactly as the screen is, because a printed Today that lost
-    /// the Overdue heading would be a different document from the one the user
+    /// the Late heading would be a different document from the one the user
     /// was looking at when they pressed ⌘P.
     static func taskList(_ model: TaskListModel) -> PrintDocument {
         if model.kind.isUpcoming { return upcoming(model) }
@@ -155,7 +155,7 @@ extension PrintDocument {
             ? [unplanned(model)] + model.groups.map { group in
                 PrintSection(
                     heading: L10n.Print.sectionCount(
-                        heading: group.section.heading,
+                        heading: group.group.heading,
                         count: group.tasks.count
                     ),
                     rows: group.tasks.map { row(model.facets(for: $0)) }
@@ -411,7 +411,10 @@ extension PrintDocument {
         if let stream = facets.streamName { chips.append("#\(stream)") }
         chips.append(contentsOf: facets.contextNames.map { "@\($0)" })
         if let due = facets.due { chips.append(L10n.Print.dueChip(date: due.text)) }
-        if let scheduled = facets.scheduled, facets.due == nil { chips.append(scheduled.text) }
+        if let target = facets.target { chips.append(L10n.Print.targetChip(date: target.text)) }
+        if let scheduled = facets.scheduled, facets.due == nil, facets.target == nil {
+            chips.append(scheduled.text)
+        }
         if let estimate = facets.estimate { chips.append(estimate) }
         if let energy = facets.energy { chips.append(energy) }
         if facets.isBlocked { chips.append(L10n.Print.waiting) }

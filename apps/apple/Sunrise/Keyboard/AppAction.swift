@@ -56,6 +56,8 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
     case deferTask
     case schedule
     case moveToStream
+    /// Out of the Inbox, with no stream: only on an open row there.
+    case keepWithoutStream
     case focusMode
 
     // The calendar.
@@ -82,10 +84,12 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
 
     // The triage queue.
     case triageDefer
+    case triageDeferTo
     case triageDone
     case triageDoneAt
     case triageDrop
     case triageKeep
+    case triageNever
 
     // The search field.
     case saveSearch

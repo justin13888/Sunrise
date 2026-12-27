@@ -38,6 +38,10 @@ Composition, in order:
    ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)). Folded by default,
    with a count badge, and a link to **Needs decision**.
 
+A row names a date by its planner day, so at 00:30 with a 01:00 bedtime a task
+under **Due today** still reads "today". It colours a target or deadline late
+once the core calls it missed, which can be earlier the same day.
+
 Above them, the pinned **Unplanned** section (§Unplanned) lists the open
 tasks that carry no date at all.
 
@@ -56,10 +60,9 @@ default*).
 > hard ones, oldest first. The day is bounded by the day schedule
 > ([`../02-domain/day-schedule.md`](../02-domain/day-schedule.md), #338), and
 > is the civil day without one. `sunrise today` prints it. `Query::Today`
-> returns the same set as a flat list, and `sunrise_domain::today_section_in`
-> still classifies it on the plan and the hard deadline into the Scheduled,
-> Due and Overdue sections the shipped Apple client draws, until its Mac pass
-> reads `CoreQuery.todayView`. Blocks in Today are the calendar's.
+> returns the same set as a flat list. The Apple apps, their widget and their
+> menu bar draw the same groups (`CoreQuery.todayView`). Blocks in Today are the
+> calendar's.
 
 ## Upcoming
 
@@ -223,20 +226,22 @@ from the toolbar or the More menu and on ⌘4.
   the folded Late section of Today links to it; the morning brief's **Open
   Triage** action opens it ([`notifications.md`](./notifications.md)).
 - **Rows** show the task, its lateness state and since when, and its Stream.
-- **Four actions**, each on a single row or a multi-selection, each with its key
+- **Five actions**, each on a single row or a multi-selection, each with its key
   hint:
-  - **Defer** (`D`): pick a day, or "next free slot" from the planner, previewed
-    like any drag. It writes `planned_at` and `+1` on `deferred_count`, whether
-    issued as `Command::Triage` or committed from the preview with
-    `plan_commit` ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
+  - **Defer** (`D` for the next free day, `Shift+D` to pick a day or a time):
+    writes `planned_at` and `+1` on `deferred_count`, whether issued as
+    `Command::Triage` or committed from a planner preview with `plan_commit`
+    ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
   - **Already done** (`X`, with `Shift+X` to choose when): completes with a backdated
     `completed_at`.
   - **Drop** (`Backspace`): cancels, with an optional reason.
   - **Keep** (`Shift+K`; plain `k` is vim's "up"): acknowledges; the task
     leaves the tray until its next lateness transition.
+  - **Never ask again** (no key to begin with): stops asking about a task for
+    lying untouched. Offered only on tasks with no target or deadline.
 - **Bulk is one command.** A multi-selection issues one `Command::Triage` over
   all its ids, validated all-or-nothing, and is one undo step.
-- **Nothing is automatic.** Nothing leaves the tray except by one of these four
+- **Nothing is automatic.** Nothing leaves the tray except by one of these
   actions or by the task changing.
 
 ## Stream view

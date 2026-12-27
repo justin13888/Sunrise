@@ -153,7 +153,7 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     /// contents depend on the clock.
     func query(nowMs: UInt64) -> CoreQuery {
         switch self {
-        case let .today(contexts): .today(nowMs: nowMs, contexts: contexts)
+        case let .today(contexts): .todayView(nowMs: nowMs, contexts: contexts)
         case .inbox: .inbox
         case let .stream(id, _): .streamTasks(stream: id)
         case let .context(id, _): .contextTasks(context: id)
@@ -215,6 +215,7 @@ extension CoreQueryResult {
     var taskRows: [TaskItem]? {
         switch self {
         case let .tasks(tasks): tasks
+        case let .todayView(rows): rows.map(\.task)
         case let .unplanned(report): report.tasks
         case let .savedView(evaluated): evaluated.tasks
         default: nil

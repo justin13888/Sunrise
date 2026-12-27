@@ -63,7 +63,7 @@ struct TaskRows: View {
     @State private var vim = VimNormalMode()
     /// Which row a drag is over, for the drop-target treatment.
     @State private var targeted: EntityRef?
-    @State private var foldedSections: Set<Int> = [TodaySection.overdue.rank]
+    @State private var foldedSections: Set<TodayGroupItem> = [.late]
     /// The task a phone tapped, pushed onto the stack this list is in.
     @State private var pushed: TaskItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -92,7 +92,7 @@ struct TaskRows: View {
     private var visible: [TaskItem] {
         guard model.kind.isToday else { return model.tasks }
         return model.unplannedVisible + model.groups
-            .filter { !foldedSections.contains($0.section.rank) }
+            .filter { !foldedSections.contains($0.group) }
             .flatMap(\.tasks)
     }
 
@@ -307,7 +307,7 @@ struct TaskRows: View {
 
     @ViewBuilder
     private func section(_ group: TodayGroup) -> some View {
-        let isFolded = foldedSections.contains(group.section.rank)
+        let isFolded = foldedSections.contains(group.group)
         Section {
             if !isFolded {
                 ForEach(group.tasks, id: \.id) { row($0) }
@@ -315,15 +315,15 @@ struct TaskRows: View {
         } header: {
             Button {
                 if isFolded {
-                    foldedSections.remove(group.section.rank)
+                    foldedSections.remove(group.group)
                 } else {
-                    foldedSections.insert(group.section.rank)
+                    foldedSections.insert(group.group)
                 }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: isFolded ? "chevron.right" : "chevron.down")
                         .font(.caption2)
-                    Text(group.section.heading)
+                    Text(group.group.heading)
                     Text("\(group.tasks.count)")
                         .monospacedDigit()
                 }
@@ -335,7 +335,7 @@ struct TaskRows: View {
             }
             .buttonStyle(.plain)
             .modifier(RowCover(sight: sight))
-            .accessibilityIdentifier("today-section-\(group.section.rank)")
+            .accessibilityIdentifier("today-section-\(group.group)")
         }
     }
 
@@ -355,6 +355,7 @@ struct TaskRows: View {
                 // open one.
                 offered: TaskRowAction.offered(
                     isDone: facets.isDone,
+                    inInbox: model.kind == .inbox,
                     editable: editGate?.allows(.task) ?? true
                 ),
                 perform: { perform($0, on: task) }
@@ -415,6 +416,15 @@ struct TaskRows: View {
             }
             .disabledUnlessEditable(.task)
         }
+        .swipeActions(edge: .leading) {
+            if model.kind == .inbox, !facets.isDone {
+                Button(L10n.TaskRow.actionKeepWithoutStream, systemImage: "tray.and.arrow.up") {
+                    Task { await model.keepWithoutStream([task]) }
+                }
+                .tint(.accentColor)
+                .disabledUnlessEditable(.task)
+            }
+        }
     }
 
     /// The context menu, which is also the visible affordance every row
@@ -441,6 +451,11 @@ struct TaskRows: View {
             Button(L10n.Tasks.deferWeek) { Task { await model.defer_(task, byDays: 7) } }
             Button(labelled(L10n.Tasks.scheduleEllipsis, .schedule)) { perform(.schedule, on: task) }
             Button(labelled(L10n.Tasks.moveToStreamEllipsis, .moveToStream)) { perform(.move, on: task) }
+            if model.kind == .inbox, task.state != .done, task.state != .cancelled {
+                Button(labelled(L10n.TaskRow.actionKeepWithoutStream, .keepWithoutStream)) {
+                    perform(.keepWithoutStream, on: task)
+                }
+            }
         }
         .disabledUnlessEditable(.task)
         Button(labelled(L10n.Tasks.startFocus, .focusMode)) {
@@ -465,6 +480,7 @@ struct TaskRows: View {
         case .deferTomorrow: Task { await model.defer_(task, byDays: 1) }
         case .schedule: sheets.scheduling = TaskBatch([task])
         case .move: sheets.moving = TaskBatch([task])
+        case .keepWithoutStream: Task { await model.keepWithoutStream([task]) }
         }
     }
 

@@ -504,7 +504,7 @@ reported as erased.
 ### What people are told
 
 The attachments of a task and Settings › Storage say it in the Apple apps, and
-the CLI says it after `sunrise attachment remove` and after `sunrise drop` of a
+the CLI says it after `sunrise attachment remove` and after `sunrise delete` of a
 task with files: the file is erased for good 30 days after deletion, later while
 a device is away, and restoring brings it back until then.
 

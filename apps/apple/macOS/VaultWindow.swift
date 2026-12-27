@@ -344,7 +344,8 @@ struct VaultWindow: View {
         switch action {
         case .quickCaptureGlobal: surfaces.openQuickCapture()
         case .quickCapture: openCapture()
-        case .commandPalette: palette.present(hasSelection: !rows.isEmpty && screen.hasRows)
+        case .commandPalette:
+            palette.present(hasSelection: !rows.isEmpty && screen.hasRows, inInbox: activeList.kind == .inbox)
         case .newStream: creatingStream = true
         case .cheatSheet: showCheatSheet()
         case .undo: Task { await undo.undo() }

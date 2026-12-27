@@ -1,20 +1,22 @@
-//! The two place editors, lowered onto UniFFI:
+//! The place editors and the scheduling rules, lowered onto UniFFI:
 //! [`sunrise_client_core::places::requirement`] (the task editor's `at_place`
-//! requirement) and [`sunrise_client_core::places::editor`] (the Place
-//! editor's form and its fixed point).
+//! requirement), with [`sunrise_client_core::constraint_rules`] over the same
+//! list, and [`sunrise_client_core::places::editor`] (the Place editor's form
+//! and its fixed point).
 //!
 //! Both are values across the seam: each edit takes the state and returns
 //! the next one, so a client that keeps the state in view state sees every
 //! change. Nothing is computed here.
 
+use sunrise_client_core::constraint_rules::{self, RuleKind, RuleProblem};
 use sunrise_client_core::places::editor::{self, PlaceFields, PlaceForm, PlaceWrite};
 use sunrise_client_core::places::requirement::{
     self, PlaceAddLimit, PlaceRequirement, RequiredPlace,
 };
-use sunrise_domain::{ConstraintSeverity, ScheduleConstraint};
+use sunrise_domain::{ConstraintSeverity, PlannedFor, ScheduleConstraint, Weekday};
 use sunrise_id::EntityRef;
 
-use crate::dto::Constraint;
+use crate::dto::{Constraint, TimeValue};
 use crate::places::{ApproxPosition, PlaceDraftIn, PlaceEdit, PlaceItem};
 
 /// See [`sunrise_client_core::places::requirement::PlaceAddLimit`].
@@ -22,6 +24,19 @@ use crate::places::{ApproxPosition, PlaceDraftIn, PlaceEdit, PlaceItem};
 pub enum PlaceAddLimit {
     Places,
     Constraints,
+}
+
+/// Where a task is planned, for the rules that must allow it. See
+/// [`sunrise_domain::PlannedFor::new`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RequirementPlan {
+    /// The task's `planned_at`.
+    pub planned_at: TimeValue,
+    /// Whether the task is a routine's occurrence.
+    pub of_routine: bool,
+    /// The reader's zone. One the tzdb does not know checks nothing here; the
+    /// core still does.
+    pub tz: String,
 }
 
 /// A task's place requirement as the editor holds it. See
@@ -35,6 +50,9 @@ pub struct PlaceRequirementState {
     pub constraints: Vec<Constraint>,
     /// The severity a first place is added with.
     pub pending_severity: ConstraintSeverity,
+    /// Where the task is planned; absent for one with no plan and for a
+    /// routine.
+    pub plan: Option<RequirementPlan>,
 }
 
 impl From<PlaceRequirementState> for PlaceRequirement {
@@ -47,16 +65,21 @@ impl From<PlaceRequirementState> for PlaceRequirement {
                 .map(ScheduleConstraint::from)
                 .collect(),
             pending_severity: s.pending_severity,
+            plan: s.plan.and_then(|p| {
+                let reader = crate::editing::zone(&p.tz).ok()?;
+                PlannedFor::new(Some(&p.planned_at.into()), p.of_routine, &reader)
+            }),
         }
     }
 }
 
-impl From<&PlaceRequirement> for PlaceRequirementState {
-    fn from(r: &PlaceRequirement) -> Self {
+impl PlaceRequirementState {
+    fn new(r: &PlaceRequirement, plan: Option<RequirementPlan>) -> Self {
         Self {
             seed: r.seed.iter().map(Constraint::from).collect(),
             constraints: r.constraints.iter().map(Constraint::from).collect(),
             pending_severity: r.pending_severity.clone(),
+            plan,
         }
     }
 }
@@ -74,7 +97,12 @@ pub struct PlaceRequirementSummary {
     pub is_hard_elsewhere: bool,
     /// The limit that stops another place; absent while there is room.
     pub add_limit: Option<PlaceAddLimit>,
-    /// The constraint list to write; absent when nothing changed.
+    /// Whether the list is not what the task held.
+    pub changed: bool,
+    /// Whether there is room for another rule.
+    pub can_add_rule: bool,
+    /// The constraint list to write; absent when nothing changed, or while a
+    /// rule in it is not finished or does not allow the task's plan.
     pub edited: Option<Vec<Constraint>>,
 }
 
@@ -113,17 +141,21 @@ fn edit(
     state: PlaceRequirementState,
     f: impl FnOnce(&mut PlaceRequirement),
 ) -> PlaceRequirementState {
+    let plan = state.plan.clone();
     let mut r = PlaceRequirement::from(state);
     f(&mut r);
-    PlaceRequirementState::from(&r)
+    PlaceRequirementState::new(&r, plan)
 }
 
-/// The editor opened on a task holding `constraints`.
+/// The editor opened on a task holding `constraints` and planned at `plan`.
 #[uniffi::export]
 #[must_use]
-pub fn place_requirement_new(constraints: Vec<Constraint>) -> PlaceRequirementState {
+pub fn place_requirement_new(
+    constraints: Vec<Constraint>,
+    plan: Option<RequirementPlan>,
+) -> PlaceRequirementState {
     let r = PlaceRequirement::new(constraints.into_iter().map(Into::into).collect());
-    PlaceRequirementState::from(&r)
+    PlaceRequirementState::new(&r, plan)
 }
 
 /// What the editor shows for `state`.
@@ -137,6 +169,8 @@ pub fn place_requirement_summary(state: PlaceRequirementState) -> PlaceRequireme
         has_owned_places: r.has_owned_places(),
         is_hard_elsewhere: r.is_hard_elsewhere(),
         add_limit: r.add_limit(),
+        changed: r.is_changed(),
+        can_add_rule: constraint_rules::can_add_rule(&r.constraints),
         edited: r
             .edited()
             .map(|list| list.iter().map(Constraint::from).collect()),
@@ -171,6 +205,26 @@ pub fn place_requirement_addable(
         .collect()
 }
 
+/// The task's list and plan changed under the editor. See
+/// [`PlaceRequirement::rebase`].
+#[uniffi::export]
+#[must_use]
+pub fn place_requirement_rebase(
+    state: PlaceRequirementState,
+    constraints: Vec<Constraint>,
+    plan: Option<RequirementPlan>,
+) -> PlaceRequirementState {
+    let state = PlaceRequirementState { plan, ..state };
+    edit(state, |r| {
+        r.rebase(
+            constraints
+                .into_iter()
+                .map(ScheduleConstraint::from)
+                .collect(),
+        );
+    })
+}
+
 /// Set the picker's severity.
 #[uniffi::export]
 #[must_use]
@@ -199,6 +253,117 @@ pub fn place_requirement_remove(
     place: EntityRef,
 ) -> PlaceRequirementState {
     edit(state, |r| r.remove(&place))
+}
+
+/// See [`sunrise_client_core::constraint_rules::RuleKind`].
+#[uniffi::remote(Enum)]
+pub enum RuleKind {
+    TimeOfDay,
+    Weekdays,
+    Dates,
+}
+
+/// See [`sunrise_client_core::constraint_rules::RuleProblem`].
+#[uniffi::remote(Enum)]
+pub enum RuleProblem {
+    Empty,
+    SameTimes,
+    DatesReversed,
+    Invalid,
+    OutsidePlan,
+}
+
+/// One rule of the list, as the editor shows it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SchedulingRuleRow {
+    /// Where it is in the list, which names it to the calls below.
+    pub index: u32,
+    /// The rule.
+    pub rule: Constraint,
+    /// It in words, places named: `09:00–12:00, weekdays`.
+    pub phrase: String,
+    /// What stops it from being saved.
+    pub problem: Option<RuleProblem>,
+}
+
+/// Every rule in the list: each constraint that is not a place on its own.
+/// `unnamed` is what a place `catalogue` lacks is called.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rules(
+    state: PlaceRequirementState,
+    catalogue: Vec<PlaceItem>,
+    unnamed: String,
+) -> Vec<SchedulingRuleRow> {
+    let held = PlaceRequirement::from(state);
+    let outside = constraint_rules::outside_plan(&held.constraints, held.plan.as_ref());
+    let list = held.constraints;
+    let name = |id: EntityRef| {
+        catalogue
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| unnamed.clone(), |p| p.name.clone())
+    };
+    constraint_rules::rules(&list)
+        .into_iter()
+        .map(|i| SchedulingRuleRow {
+            index: u32::try_from(i).unwrap_or(u32::MAX),
+            phrase: sunrise_domain::phrase::constraint_phrase(&list[i], &name),
+            problem: constraint_rules::rule_problem(&list[i])
+                .or_else(|| outside.contains(&i).then_some(RuleProblem::OutsidePlan)),
+            rule: Constraint::from(&list[i]),
+        })
+        .collect()
+}
+
+/// Add a rule of `kind`, starting from the commonest answer; dates start on
+/// `today`. Unchanged when there is no room.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rule_add(
+    state: PlaceRequirementState,
+    kind: RuleKind,
+    today: jiff::civil::Date,
+) -> PlaceRequirementState {
+    edit(state, |r| {
+        r.constraints = constraint_rules::add_rule(std::mem::take(&mut r.constraints), kind, today);
+    })
+}
+
+/// Replace the rule at `index`.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rule_set(
+    state: PlaceRequirementState,
+    index: u32,
+    rule: Constraint,
+) -> PlaceRequirementState {
+    edit(state, |r| {
+        r.constraints = constraint_rules::set_rule(
+            std::mem::take(&mut r.constraints),
+            index as usize,
+            rule.into(),
+        );
+    })
+}
+
+/// Take the rule at `index` out. A place it also names stays required.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rule_remove(state: PlaceRequirementState, index: u32) -> PlaceRequirementState {
+    edit(state, |r| {
+        r.constraints =
+            constraint_rules::remove_rule(std::mem::take(&mut r.constraints), index as usize);
+    })
+}
+
+/// `rule` with `day` added to its days, or taken out when it is there.
+#[uniffi::export]
+#[must_use]
+pub fn scheduling_rule_toggle_day(rule: Constraint, day: Weekday) -> Constraint {
+    let mut rule = ScheduleConstraint::from(rule);
+    rule.days_of_week = constraint_rules::toggle_day(&rule.days_of_week, &day);
+    Constraint::from(&rule)
 }
 
 /// The core's limits on a requirement, for the editor's message.
@@ -412,7 +577,7 @@ mod tests {
     fn a_requirement_round_trips_and_edits_across_the_seam() {
         let gym = place(1, "Gym");
         let office = place(2, "Office");
-        let state = place_requirement_new(vec![]);
+        let state = place_requirement_new(vec![], None);
         assert!(place_requirement_summary(state.clone()).edited.is_none());
         let state = place_requirement_set_severity(state, ConstraintSeverity::Soft);
         let state = place_requirement_add(state, gym.id);

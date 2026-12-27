@@ -236,6 +236,7 @@ enum CommandTable {
         CommandSpec(.deferTask, Words.deferTask, "clock.arrow.circlepath", .task, row(KeyChord("d"))),
         CommandSpec(.schedule, Words.schedule, "calendar", .task, row(KeyChord("s"))),
         CommandSpec(.moveToStream, Words.moveToStream, "arrow.right.circle", .task, row(KeyChord("m"))),
+        CommandSpec(.keepWithoutStream, Words.keepWithoutStream, "tray.and.arrow.up", .task, row()),
         CommandSpec(.focusMode, Words.focusMode, "timer", .task, row(KeyChord("f")))
     ]
 

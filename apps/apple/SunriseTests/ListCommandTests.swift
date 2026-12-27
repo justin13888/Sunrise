@@ -441,3 +441,32 @@ struct InspectorPreferenceTests {
 private final class Box {
     var value = false
 }
+
+extension ListCommandTests {
+    /// Kept, the ticked rows leave the Inbox in one step; in any other list
+    /// the command is not the list's to run.
+    @Test
+    func keepWithoutAStreamEmptiesTheInboxInOneStep() async throws {
+        let vault = try await TestVault()
+        let scene = await fixture(vault.bridge)
+        let inbox = TaskListModel(bridge: vault.bridge, kind: .inbox)
+        await inbox.refresh()
+        #expect(inbox.tasks.count == 3)
+        scene.selection.selectAll()
+        func keep(in list: TaskListModel) -> Bool {
+            ListCommand.perform(
+                .keepWithoutStream, list: list, selection: scene.selection,
+                sheets: scene.sheets, escapes: ListEscapes()
+            )
+        }
+
+        #expect(!keep(in: scene.list))
+        #expect(keep(in: inbox))
+        for _ in 0..<200 where !inbox.tasks.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+
+        #expect(inbox.tasks.isEmpty)
+        await scene.list.refresh()
+        #expect(scene.list.tasks.count == 3)
+        await vault.bridge.shutdown()
+    }
+}
