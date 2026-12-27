@@ -141,16 +141,12 @@ struct TaskRows: View {
     /// that is set for it, on the Mac either.
     private var list: some View {
         ScrollViewReader { proxy in
-            rows
-                .onChange(of: selection.cursor) { _, cursor in
-                    if let cursor { sight.scroll(to: cursor) }
+            let start = selection.cursor
+            rows.task(id: [ObjectIdentifier(selection), ObjectIdentifier(model)]) {
+                await sight.follow(selection, from: start) { row in
+                    for target in scrollTargets(of: row) { proxy.scrollTo(target) }
                 }
-                .onChange(of: sight.request) { _, request in
-                    guard let request else { return }
-                    sight.bring(request.row, among: selection.ids) {
-                        for target in scrollTargets(of: request.row) { proxy.scrollTo(target) }
-                    }
-                }
+            }
         }
     }
 
