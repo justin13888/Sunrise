@@ -11,32 +11,52 @@ import UIKit
 /// accessibility audits of Browse it never did, and the app hung (#1585). So
 /// the bar keeps the text size it appeared with, and its height.
 struct TabContent: ViewModifier {
-    /// The text size outside the tab view, where nothing holds it.
-    let textSize: DynamicTypeSize
     /// Only the iPad's bar grows with the text.
     var holdsBar = UIDevice.current.userInterfaceIdiom == .pad
 
     func body(content: Content) -> some View {
         content
             .tint(ThemedColor.accent)
-            .dynamicTypeSize(textSize)
             .background { if holdsBar { BarTextSizeHolder() } }
     }
 }
 
-/// Holds the text size of the tab bar controller it is put in.
+/// Holds the text size of the tab bar controller it is put in, and gives the
+/// tab it is in the window's.
+///
+/// By traits and not `dynamicTypeSize(_:)`: the content then changes size in
+/// the same update as the rest of the app, not one of SwiftUI's later.
 private struct BarTextSizeHolder: UIViewControllerRepresentable {
     func makeUIViewController(context _: Context) -> Holder { Holder() }
     func updateUIViewController(_: Holder, context _: Context) {}
 
     final class Holder: UIViewController {
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            guard let tabs = tabBarController,
-                  !tabs.traitOverrides.contains(UITraitPreferredContentSizeCategory.self)
-            else { return }
-            tabs.traitOverrides.preferredContentSizeCategory =
-                tabs.traitCollection.preferredContentSizeCategory
+        private weak var window: UIWindow?
+        private var watching: (any UITraitChangeRegistration)?
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            guard let tabs = tabBarController, let window = view.window else { return }
+            if !tabs.traitOverrides.contains(UITraitPreferredContentSizeCategory.self) {
+                tabs.traitOverrides.preferredContentSizeCategory =
+                    tabs.traitCollection.preferredContentSizeCategory
+            }
+            follow(window)
+            guard window !== self.window else { return }
+            if let watching { self.window?.unregisterForTraitChanges(watching) }
+            self.window = window
+            watching = window.registerForTraitChanges(
+                [UITraitPreferredContentSizeCategory.self]
+            ) { [weak self] (window: UIWindow, _) in self?.follow(window) }
+        }
+
+        /// Give the whole of this tab the window's text size.
+        private func follow(_ window: UIWindow) {
+            var tab: UIViewController = self
+            while let parent = tab.parent, !(parent is UITabBarController) { tab = parent }
+            guard tab.parent != nil else { return }
+            tab.traitOverrides.preferredContentSizeCategory =
+                window.traitCollection.preferredContentSizeCategory
         }
     }
 }

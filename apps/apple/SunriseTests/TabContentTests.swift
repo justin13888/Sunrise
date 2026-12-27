@@ -22,7 +22,13 @@ struct TabContentTests {
         let tabs = try #require(Self.tabs(in: window.rootViewController))
         #expect(seen.size == .xLarge)
 
+        // The content's controller has the size as soon as the window does. The
+        // accessibility auditor waits a fixed tenth of a second after each size,
+        // and on a slow machine missed one that came by way of SwiftUI.
         window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        window.updateTraitsIfNeeded()
+        let content = try #require(tabs.selectedViewController)
+        #expect(content.traitCollection.preferredContentSizeCategory == .accessibilityExtraLarge)
         await Stage.settle()
 
         #expect(tabs.traitCollection.preferredContentSizeCategory == .extraLarge)
@@ -41,12 +47,11 @@ struct TabContentTests {
 
     private struct Shell: View {
         let seen: Seen
-        @Environment(\.dynamicTypeSize) private var textSize
 
         var body: some View {
             TabView {
                 Tab("One", systemImage: "1.circle") {
-                    Probe(seen: seen).modifier(TabContent(textSize: textSize, holdsBar: true))
+                    Probe(seen: seen).modifier(TabContent(holdsBar: true))
                 }
                 Tab("Two", systemImage: "2.circle") { Text(verbatim: "Two") }
             }

@@ -16,7 +16,6 @@ struct VaultTabs: View {
     let session: SessionModel
     let surfaces: AppSurfaces
 
-    @Environment(\.dynamicTypeSize) private var textSize
     @State private var models: VaultModels
     @State private var tab: AppTab = .today
     @State private var todayPath: [Destination] = []
@@ -69,7 +68,7 @@ struct VaultTabs: View {
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab(AppTab.today.title, systemImage: AppTab.today.symbol, value: AppTab.today) {
-                NavigationStack(path: $todayPath) { todayRoot }.modifier(TabContent(textSize: textSize))
+                NavigationStack(path: $todayPath) { todayRoot }.modifier(TabContent())
             }
             // Capture belongs on these two for the same reason it is on Today
             // and Browse, and `openCapture` has always assumed it was there:
@@ -83,10 +82,10 @@ struct VaultTabs: View {
                         .toolbar { captureButton }
                         .dateHoursMenu(models)
                 }
-                .modifier(TabContent(textSize: textSize))
+                .modifier(TabContent())
             }
             Tab(AppTab.browse.title, systemImage: AppTab.browse.symbol, value: AppTab.browse) {
-                NavigationStack(path: $browsePath) { browseRoot }.modifier(TabContent(textSize: textSize))
+                NavigationStack(path: $browsePath) { browseRoot }.modifier(TabContent())
             }
             Tab(AppTab.focus.title, systemImage: AppTab.focus.symbol, value: AppTab.focus) {
                 NavigationStack {
@@ -94,13 +93,13 @@ struct VaultTabs: View {
                         .navigationTitle(L10n.Tabs.focus)
                         .toolbar { captureButton }
                 }
-                .modifier(TabContent(textSize: textSize))
+                .modifier(TabContent())
             }
             // The search tab counts toward the bar's capacity even though the
             // system positions it, so there are four tabs above and not five.
             // See ``AppTab``.
             Tab(value: AppTab.search, role: .search) {
-                NavigationStack { searchRoot }.modifier(TabContent(textSize: textSize))
+                NavigationStack { searchRoot }.modifier(TabContent())
             }
         }
         .tabViewStyle(.sidebarAdaptable)
