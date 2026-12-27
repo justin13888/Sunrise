@@ -443,22 +443,39 @@ the last nightly that tested its own (`cargo mutants --in-diff`, from the commit
 at a time limit. It has no floor and no survivor fails it: a rate over one day's
 diff compares with nothing.
 
+A day can change more than those shards have time for: a night tests about 380
+mutants, or some 5,500 added lines. It then tests a sample.
+`.github/scripts/mutants-sample.py` shuffles the mutants of the whole diff, so
+no file is left out by its place in the list. The seed is the run's id, which the
+shards' logs and the run's summary print.
+
 The `Changed core report` job after the shards writes the run's summary: how
-many mutants were tested and how many were not, the survivors, and every
-untested mutant by name. What a night can come to:
+many mutants were tested and how many were not, the survivors, the tested share
+of each file with an untested mutant, and every such mutant by name. What a night
+can come to:
 
 | The night | Its jobs | The next night starts from |
 |---|---|---|
 | tested every mutant | green | this night's commit |
-| ran out of time | the shards green, the report red | this night's commit |
-| had a shard that could not measure (its unmutated tests failed, its runner died, or its limit ran out before the first mutant) | the shard and the report red | the same commit as this one |
+| ran out of time | green, with a warning that has the counts and the files with none or few tested | this night's commit |
+| ran out of time with fewer than 60 tested, ten a shard | the shards green, the report red | this night's commit |
+| had a shard that could not measure (its build or its unmutated tests failed, its runner died, or its limit ran out before the first mutant) | the shard and the report red | the same commit as this one |
 | never wrote its report | the report red | the same commit as this one |
 
-So a day too large for the limit is red for one night and holds no later one.
-The shards deal the mutants out in turn, so what such a night leaves is spread
-over the whole diff. No later night tests it unless its lines change again: to
-test it, run `mise run mutants sunrise-core --base <base>`, with the base that
-night's `Changed core lines` job printed.
+Sixty is under a sixth of what a night tests, and ten a shard under a quarter of
+what the slowest one did on the night that was measured. Fewer than that says the
+suite or the runners broke, not that the day was large.
+
+Nothing is carried over, so no later night tests the rest unless its lines change
+again. To test it, run `mise run mutants sunrise-core --base <base>`, with the
+base that night's `Changed core lines` job printed. To repeat a shard of that
+night in its order, check out its commit and run
+
+```bash
+git diff <base> HEAD -- crates/sunrise-core > /tmp/changed.diff
+PROPTEST_CASES=8 .github/scripts/mutants-sample.py <seed> <k>/6 <new directory> \
+  cargo mutants -p sunrise-core --all-features --jobs 1 --in-diff /tmp/changed.diff
+```
 
 Each mutant pays for the crate's whole test suite, and two property tests are
 over half of its wall clock. A changed-lines run, nightly or `--base`, therefore
