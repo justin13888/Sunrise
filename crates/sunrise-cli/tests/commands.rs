@@ -204,6 +204,41 @@ fn an_undo_says_what_it_left_and_the_older_step_is_still_there() {
     assert!(undid.contains("errands"), "{undid}");
 }
 
+/// A deleted stream comes back with its task, each command its own process,
+/// but for a task another device has moved since.
+#[test]
+fn undoing_a_streams_deletion_puts_its_tasks_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    for name in ["Home", "Work", "Third"] {
+        ok(v, &["streams", "create", name]);
+    }
+    let ids = ["A", "B"].map(|t| first_id(&ok(v, &["capture", &format!("{t} #home")])));
+    let [theirs, ours] = [ids[0].as_str(), ids[1].as_str()];
+    let holds = |name: &str, id: &str| ok(v, &["stream", name]).contains(id);
+    for delete in [
+        &["streams", "delete", "Home"][..],
+        &["streams", "delete", "Home", "--move-to", "Work"],
+    ] {
+        ok(v, delete);
+        assert!(!ok(v, &["streams"]).contains("Home"));
+        let undid = json_of(v, &["undo"]);
+        assert_eq!(undid["wrote"], true, "{undid}");
+        assert_eq!(undid["left_out"], 0, "{undid}");
+        assert_eq!(undid["stream_alone"], false, "{undid}");
+        assert!(holds("Home", ours) && holds("Home", theirs));
+        ok(v, &["redo"]);
+        assert!(!ok(v, &["streams"]).contains("Home"));
+        ok(v, &["undo"]);
+        assert!(holds("Home", ours) && holds("Home", theirs));
+    }
+    ok(v, &["streams", "delete", "Home"]);
+    elsewhere(v, &["edit", theirs, "#third"]);
+    let undid = ok(v, &["undo"]);
+    assert!(undid.contains("1 item was left as it is"), "{undid}");
+    assert!(holds("Home", ours) && holds("Third", theirs));
+}
+
 #[test]
 fn defer_counts_civil_days_and_keeps_the_plans_wall_clock_and_kind() {
     let dir = tempfile::tempdir().unwrap();

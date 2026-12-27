@@ -3543,6 +3543,10 @@ not_redone = "nothing was left to redo of {action}"
 # stdout, the line after any of the four: how many tasks or other things the
 # step no longer applied to, wholly or in part.
 left_out = "{count, plural, one {# item was left as it is, because the vault has changed since} other {# items were left as they are, because the vault has changed since}}"
+# stdout, a line of its own after `undid` or `redid`: a deleted stream was
+# brought back empty, because an older version of the app recorded the step
+# and did not write down what the deletion had moved out.
+stream_alone = "what the stream held was not put back: an older version recorded this step without it"
 # stderr, at open, when the saved history could not be read. {reason} says why.
 discarded = "the undo history could not be read ({reason}); starting a new one"
 # stderr, at exit. {error} says why the history was not written.

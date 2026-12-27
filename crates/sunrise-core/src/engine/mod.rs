@@ -510,6 +510,7 @@ impl Engine {
             Command::BulkTasks(items) => self.bulk_tasks(db, items),
             Command::Triage { ids, action } => self.triage(db, &ids, &action),
             Command::Restore(id) => self.restore(db, id),
+            Command::RestoreStream { id, items } => self.restore_stream(db, id, &items),
             Command::ResolveConflict {
                 entity,
                 field,
