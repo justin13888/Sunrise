@@ -11,7 +11,7 @@ use sunrise_core::{Query, QueryResult};
 use sunrise_domain::{Task, TaskState};
 use sunrise_id::EntityRef;
 
-use super::{stream_names, Archived, CmdResult, Ctx};
+use super::{files, stream_names, Archived, CmdResult, Ctx};
 
 /// `upcoming [7|14|30]`.
 pub(super) async fn upcoming(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
@@ -34,8 +34,9 @@ pub(super) async fn upcoming(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         return Err(strings::general::unexpected_result().into());
     };
     let reader = ctx.reader();
+    let counts = files::counts(ctx).await?;
     if ctx.json {
-        sunrise_cli::json::print(&sunrise_cli::json::upcoming(&view, &reader));
+        sunrise_cli::json::print(&sunrise_cli::json::upcoming(&view, &reader, Some(&counts)));
         return Ok(());
     }
 
@@ -48,7 +49,8 @@ pub(super) async fn upcoming(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                 None => format!("  {text}"),
             }
         });
-        format!("[{mark}] {}  {}{when}", t.id.to_str(), t.title)
+        let files = files::mark(&counts, t.id);
+        format!("[{mark}] {}  {}{when}{files}", t.id.to_str(), t.title)
     };
     let due = || Some(strings::upcoming::due());
     let target = || Some(strings::upcoming::target());

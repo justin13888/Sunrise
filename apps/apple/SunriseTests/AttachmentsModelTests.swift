@@ -147,7 +147,7 @@ struct AttachmentsModelTests {
         try FileManager.default.removeItem(at: file)
         await model.attach(contentsOf: file)
         #expect(model.rows.isEmpty)
-        #expect(model.errorMessage != nil)
+        #expect(model.attachReport?.failed.map(\.name) == ["gone.pdf"])
         #expect(!model.isBusy)
         await vault.bridge.shutdown()
     }
@@ -198,7 +198,7 @@ struct AttachmentsModelTests {
         await model.attach(contentsOf: file)
 
         #expect(model.rows.isEmpty)
-        #expect(model.errorMessage != nil)
+        #expect(model.attachReport?.failed.map(\.name) == ["empty.txt"])
         await vault.bridge.shutdown()
     }
 

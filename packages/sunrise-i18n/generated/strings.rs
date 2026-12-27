@@ -4435,6 +4435,23 @@ pub mod ical {
 pub mod attachments {
     use super::rt;
 
+    /// {count, plural, one {# attachment} other {# attachments}}
+    #[must_use]
+    pub fn marker(count: i64) -> String {
+        let mut out = String::new();
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" attachment");
+            }
+            _ => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" attachments");
+            }
+        }
+        out
+    }
+
     /// ```text
     /// usage: attachments <task-id>
     /// ```
@@ -4629,11 +4646,11 @@ pub mod attachments {
         out
     }
 
-    /// its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back
+    /// its files are erased for good 30 days after deletion, or later while one of your devices is away, though a device not heard from for 60 days is no longer waited for; until they are erased `sunrise restore` brings them back
     #[must_use]
     pub fn erased_later() -> String {
         let mut out = String::new();
-        out.push_str("its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back");
+        out.push_str("its files are erased for good 30 days after deletion, or later while one of your devices is away, though a device not heard from for 60 days is no longer waited for; until they are erased `sunrise restore` brings them back");
         out
     }
 

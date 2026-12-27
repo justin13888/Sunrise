@@ -259,22 +259,13 @@ pub fn refuse_with(
     who: Who<'_>,
     retry_after_ms: u64,
 ) -> RateLimited {
-    let subject = match (scope, who) {
-        (Scope::Relay, _) => String::new(),
-        (_, Who::Address(client)) => address_key(client),
-        (Scope::Device, Who::Caller(caller)) => subject_of(caller).1.to_owned(),
-        (_, Who::Caller(caller)) => caller.principal.account.account_id.clone(),
-    };
-    let key = format!("{reason}|{}:{subject}", scope.as_str());
-    let now_ms = state.clock.now_ms();
-    let first = state.limiter.runs.begins(key, retry_after_ms, now_ms);
     refuse(
         state,
         endpoint,
         scope,
         reason,
         &who,
-        Outcome::refused(retry_after_ms, first),
+        Outcome::refused(retry_after_ms),
     )
 }
 
@@ -315,11 +306,21 @@ fn refuse(
         ],
     );
     let refusal = RateLimited::after_secs(outcome.retry_after_secs());
+    let subject = match (scope, who) {
+        (Scope::Relay, _) => String::new(),
+        (_, Who::Address(client)) => address_key(*client),
+        (Scope::Device, Who::Caller(caller)) => subject_of(caller).1.to_owned(),
+        (_, Who::Caller(caller)) => caller.principal.account.account_id.clone(),
+    };
+    let key = format!("{reason}|{}:{subject}", scope.as_str());
+    let delay_ms = outcome.retry_after_ms;
     // One line per run of refusals, not per request: a flood would otherwise
-    // be a log flood, and the counter above already has the volume.
-    if outcome.first_refusal {
+    // be a log flood, and the counter above already has the volume. A bucket
+    // under a flood admits a request with every unit that refills, so an
+    // admission ends no run.
+    let now_ms = state.clock.now_ms();
+    if state.limiter.runs.begins(key, delay_ms, now_ms) {
         let endpoint = crate::api::observe::templated(endpoint);
-        let delay_ms = outcome.retry_after_ms;
         match who {
             Who::Address(client) => tracing::info!(
                 ev = "srv.ratelimit.rejected",

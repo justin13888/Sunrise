@@ -2,7 +2,7 @@
 //! `flavor = "multi_thread"` for the reason `seam.rs` gives.
 
 use sunrise_core_bindings::dto::AttachPreviewIn;
-use sunrise_core_bindings::{BindingError, CoreCommand};
+use sunrise_core_bindings::{BindingError, CoreCommand, CoreQuery, CoreQueryResult};
 
 mod support;
 use support::{draft, open_core};
@@ -63,5 +63,51 @@ async fn a_file_attaches_and_is_saved_by_path_across_the_seam() {
     assert!(
         matches!(missing, Err(BindingError::Attachment(_))),
         "{missing:?}"
+    );
+}
+
+/// The marker on a list's rows, in one read, by the task ids the list holds.
+/// A removed file stops counting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lists_attachment_counts_cross_the_seam() {
+    let (_dir, core) = open_core().await;
+    let mut tasks = Vec::new();
+    for title in ["File the tax return", "Nothing attached"] {
+        let create = CoreCommand::CreateTask {
+            draft: draft(title),
+        };
+        tasks.push(core.submit(create).await.expect("create").entity);
+    }
+    let att = core
+        .attach_file(
+            tasks[0],
+            "return.pdf".into(),
+            "application/pdf".into(),
+            b"%PDF-1.7 return".to_vec(),
+            AttachPreviewIn::default(),
+        )
+        .await
+        .expect("attach");
+
+    let CoreQueryResult::AttachmentCounts { counts } = core
+        .query(CoreQuery::AttachmentCounts)
+        .await
+        .expect("counts")
+    else {
+        panic!("wrong result variant");
+    };
+    assert_eq!(counts.get(&tasks[0].to_str()), Some(&1));
+    assert_eq!(counts.len(), 1);
+
+    core.submit(CoreCommand::DetachFile { id: att.id })
+        .await
+        .expect("detach");
+    let after = core
+        .query(CoreQuery::AttachmentCounts)
+        .await
+        .expect("counts");
+    assert!(
+        matches!(&after, CoreQueryResult::AttachmentCounts { counts } if counts.is_empty()),
+        "{after:?}"
     );
 }

@@ -1048,7 +1048,8 @@ every operation, because the limiter covers every operation.
 
 Every refusal increments `sunrise_ratelimit_rejected_total{endpoint,scope,reason}`
 ([`metrics.md`](./metrics.md)); the first refusal of a run on one key logs
-`srv.ratelimit.rejected` ([`log-events.md`](../10-cross-cutting/log-events.md)).
+`srv.ratelimit.rejected`, at most one line per key per minute
+([`log-events.md`](../10-cross-cutting/log-events.md)).
 
 ### Per client address, before anything else
 

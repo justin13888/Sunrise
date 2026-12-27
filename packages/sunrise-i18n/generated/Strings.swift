@@ -2247,6 +2247,10 @@ enum L10n {
         }
         /// Waiting on another task
         static var waiting: String { L10n.tr("apple.task_row.waiting") }
+        /// {count, plural, one {# attachment} other {# attachments}}
+        static func attachments(count: Int) -> String {
+            L10n.tr("apple.task_row.attachments", count)
+        }
         /// Selected
         static var selected: String { L10n.tr("apple.task_row.selected") }
         /// due {when}
@@ -2549,10 +2553,50 @@ enum L10n {
         static var title: String { L10n.tr("apple.attachments.title") }
         /// No attachments
         static var emptyTitle: String { L10n.tr("apple.attachments.empty_title") }
-        /// Drop a file here, or use Attach.
+        /// Drop or paste a file here, or use Attach.
         static var emptyMessage: String { L10n.tr("apple.attachments.empty_message") }
+        /// Use Attach to add files or photos.
+        static var emptyMessageTouch: String { L10n.tr("apple.attachments.empty_message_touch") }
         /// Attach…
         static var attach: String { L10n.tr("apple.attachments.attach") }
+        /// Choose Files…
+        static var chooseFiles: String { L10n.tr("apple.attachments.choose_files") }
+        /// Choose Photos…
+        static var choosePhotos: String { L10n.tr("apple.attachments.choose_photos") }
+        /// Pasted image {when}
+        static func pastedImage(when: String) -> String {
+            L10n.tr("apple.attachments.pasted_image", when)
+        }
+        /// Photo {when}
+        static func photoTaken(when: String) -> String {
+            L10n.tr("apple.attachments.photo_taken", when)
+        }
+        /// Pasted file
+        static var pastedFile: String { L10n.tr("apple.attachments.pasted_file") }
+        /// Photo {number, number}
+        static func photoNumber(number: Int) -> String {
+            L10n.tr("apple.attachments.photo_number", number)
+        }
+        /// {filename} was not added: {reason}
+        static func notAdded(filename: String, reason: String) -> String {
+            L10n.tr("apple.attachments.not_added", filename, reason)
+        }
+        /// Added: {filenames}
+        static func added(filenames: String) -> String {
+            L10n.tr("apple.attachments.added", filenames)
+        }
+        /// Adding files to “{title}”:
+        static func addingTo(title: String) -> String {
+            L10n.tr("apple.attachments.adding_to", title)
+        }
+        /// it could not be read
+        static var unavailable: String { L10n.tr("apple.attachments.unavailable") }
+        /// {filename} is a Live Photo. Its still picture was added, without its motion.
+        static func livePhoto(filename: String) -> String {
+            L10n.tr("apple.attachments.live_photo", filename)
+        }
+        /// Photos keep their location. To leave it out, use Options in the photo picker.
+        static var photoLocation: String { L10n.tr("apple.attachments.photo_location") }
         /// Open in…
         static var `open`: String { L10n.tr("apple.attachments.open") }
         /// Download
@@ -2601,7 +2645,7 @@ enum L10n {
         static func progress(filename: String) -> String {
             L10n.tr("apple.attachments.progress", filename)
         }
-        /// A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back.
+        /// A removed file is erased for good 30 days after you delete it or its task. Until it is erased, restoring brings the file back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for.
         static var erasedLater: String { L10n.tr("apple.attachments.erased_later") }
         /// {filename} is not on this device yet. Use Download.
         static func notLocal(filename: String) -> String {
@@ -3345,7 +3389,7 @@ enum L10n {
         static var cellular: String { L10n.tr("apple.storage.cellular") }
         /// Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular.
         static var cellularHint: String { L10n.tr("apple.storage.cellular_hint") }
-        /// The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back.
+        /// The files of a deleted task or attachment are erased for good 30 days after deletion. Until they are erased, restoring brings them back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for.
         static var erasedLater: String { L10n.tr("apple.storage.erased_later") }
         /// Clear cache
         static var clear: String { L10n.tr("apple.storage.clear") }
