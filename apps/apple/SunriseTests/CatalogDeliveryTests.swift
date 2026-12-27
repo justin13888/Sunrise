@@ -13,8 +13,14 @@ import Testing
 /// wind-down and always raises the zone notice.
 @MainActor
 struct CatalogDeliveryTests {
-    private let tokyo = "Asia/Tokyo"
     private let vancouver = "America/Vancouver"
+    private let travel = Travel()
+
+    /// The zone the OS says the device is in, which starts in Tokyo.
+    @MainActor
+    private final class Travel {
+        var zone = "Asia/Tokyo"
+    }
 
     private func makeScheduler(
         _ vault: borrowing TestVault,
@@ -28,7 +34,8 @@ struct CatalogDeliveryTests {
         let scheduler = ReminderScheduler(
             bridge: vault.bridge,
             preferences: preferences,
-            center: center
+            center: center,
+            currentZone: { [travel] in travel.zone }
         )
         return (scheduler, preferences)
     }
@@ -49,7 +56,6 @@ struct CatalogDeliveryTests {
         _ name: String,
         center: FakeNotificationCenter
     ) async throws -> (ReminderScheduler, NotificationPreferences) {
-        _ = try await vault.bridge.reportTimeZone(tokyo)
         let (scheduler, preferences) = makeScheduler(vault, name, center: center)
         await scheduler.start()
         scheduler.stopObservingTimeChanges()
@@ -71,7 +77,6 @@ struct CatalogDeliveryTests {
         for day: Weekday in [.su, .mo, .tu, .we, .th, .fr, .sa] {
             await days.set(.weekday(day: day), window: window)
         }
-        _ = try await vault.bridge.reportTimeZone(tokyo)
         let (scheduler, _) = makeScheduler(vault, name, center: center)
         await scheduler.start()
         scheduler.stopObservingTimeChanges()
@@ -81,7 +86,7 @@ struct CatalogDeliveryTests {
         let identifier = first.identifier
         #expect(await center.scheduled.count { $0.identifier == identifier } == 1)
 
-        _ = try await vault.bridge.reportTimeZone(vancouver)
+        travel.zone = vancouver
         await scheduler.reconcile()
         let handed = await center.scheduled.filter { $0.identifier == identifier }
         #expect(handed.count == 2, "a moved wind-down is handed over again")
@@ -92,7 +97,7 @@ struct CatalogDeliveryTests {
         #expect(await center.cancelled.contains(identifier))
         #expect(await !center.pending.contains(identifier))
         #expect(!scheduler.scheduled.contains { $0.category == ReminderCategory(.windDown) })
-        #expect(scheduler.errorMessage == nil)
+        #expect(scheduler.problems.isEmpty)
         await vault.bridge.shutdown()
     }
 
@@ -108,7 +113,7 @@ struct CatalogDeliveryTests {
         let device = await vault.bridge.deviceId()
         #expect(await zoneNotices(center).isEmpty, "the first zone seen is no news")
 
-        _ = try await vault.bridge.reportTimeZone(vancouver)
+        travel.zone = vancouver
         await scheduler.reconcile()
 
         let notice = try #require(await zoneNotices(center).first)
@@ -131,7 +136,7 @@ struct CatalogDeliveryTests {
         let center = FakeNotificationCenter()
         let (scheduler, _) = try await plannedInTokyo(vault, name, center: center)
 
-        _ = try await vault.bridge.reportTimeZone(vancouver)
+        travel.zone = vancouver
         async let first: Void = scheduler.reconcile()
         async let second: Void = scheduler.reconcile()
         _ = await (first, second)
@@ -152,7 +157,7 @@ struct CatalogDeliveryTests {
         let device = await vault.bridge.deviceId()
 
         await center.refuse(prefix: NotificationCatalog.prefixes.alert)
-        _ = try await vault.bridge.reportTimeZone(vancouver)
+        travel.zone = vancouver
         await scheduler.reconcile()
         #expect(scheduler.errorMessage != nil)
         #expect(await zoneNotices(center).isEmpty)
@@ -162,7 +167,7 @@ struct CatalogDeliveryTests {
         await scheduler.reconcile()
         #expect(await zoneNotices(center).count == 1)
         #expect(preferences.ledger(for: device)?.contains(vancouver) == true)
-        #expect(scheduler.errorMessage == nil)
+        #expect(scheduler.problems.isEmpty)
         await vault.bridge.shutdown()
     }
 
@@ -189,7 +194,7 @@ struct CatalogDeliveryTests {
         #expect(stalled.value == .bool(value: false))
         #expect(zone.source == .vault)
         #expect(zone.vaultSet)
-        #expect(scheduler.errorMessage == nil)
+        #expect(scheduler.problems.isEmpty)
         await vault.bridge.shutdown()
     }
 }

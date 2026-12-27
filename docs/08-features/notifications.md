@@ -146,9 +146,10 @@ What exists today, read from the tree:
   vault. A new one adopts what the vault already holds without posting it.
 - **The Apple clients** share `ReminderScheduler`
   (`apps/apple/Sunrise/Notifications/ReminderScheduler.swift`). It re-plans on
-  every change batch, on a clock or calendar-day change, on a zone change, when
-  a notification setting changes, and whenever something other than a window has
-  had the vault: a notification's button, an iOS background run
+  every change batch for as long as the vault is open, with a window or without,
+  on a clock or calendar-day change, on a zone change, when a notification
+  setting changes, and whenever something other than a window has had the vault:
+  a notification's button, an iOS background run
   ([`mobile-ios.md`](../07-clients/mobile-ios.md#background-sync)), an App Intent
   and a Focus filter. Each re-plan asks the OS for its permission first. How soon
   a background run comes is the OS's choice, and on iOS an event from a peer
@@ -163,8 +164,16 @@ What exists today, read from the tree:
   ([ADR-0085](../11-adr/0085-every-device-reminds.md) §6). Once the removal has
   reached it, everything it holds or shows is taken down, nothing is scheduled,
   and one alert says it was removed and that reminders have stopped there. It
-  plans again if it is reinstated. A device that was offline when it was removed
-  goes on until the removal reaches it.
+  plans again if it is reinstated.
+
+  A device that was not connected when it was removed normally never learns of it
+  by sync. The relay refuses its next session before any op is sent, with the
+  answer it gives a sign-in that is no longer good (`AUTH_TOKEN_INVALID`), so the
+  device shows itself as offline and keeps trying. It goes on planning and
+  showing reminders, task titles included, whether or not anyone opens it, until
+  someone signs out, locks the vault or turns its switch off on it. The dialog
+  that removes a device says so. A single-user self-hosted relay checks no
+  device, so there it goes quiet once the removal arrives.
 - **Wind-down's Time Sensitive entitlement** is on the Mac's Release build and
   both iOS builds. The App ID capability and the provisioning profiles that
   grant it to a signed build are not in place yet
@@ -356,8 +365,10 @@ delivery state (permission, time-sensitive allowed). A kind nothing sends yet
 has no row: #16 gets its switch when it is built. Also: this device's own
 switch, global lead times and quiet hours. Under how many are scheduled it says
 what is not: how many reminders could not be placed and why, that the device's
-time zone is not known, or that the device was removed from the account. On
-desktop, each row's action shows its shortcut hint where one exists ([`keyboard.md`](./keyboard.md)).
+time zone is not known, or that the device was removed from the account. It also
+says when what was last asked of a notification's button, a task link or a kind's
+switch was not saved, until a later one is. On desktop, each row's action shows
+its shortcut hint where one exists ([`keyboard.md`](./keyboard.md)).
 
 ## Preference keys
 

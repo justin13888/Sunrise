@@ -164,7 +164,8 @@ actor CoreBridge {
     func nowMs() -> UInt64 { core.nowMs() }
 
     /// Tell the core which zone the OS says this device is in. See
-    /// ``TimeZoneWatch``, the one caller.
+    /// ``TimeZoneWatch``, and ``ReminderScheduler``, which plans with no window
+    /// open.
     func reportTimeZone(_ zone: String) throws -> TimeZoneChange {
         try core.onTimeZoneChanged(zone: zone)
     }

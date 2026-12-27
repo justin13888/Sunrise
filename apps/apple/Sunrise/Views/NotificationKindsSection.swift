@@ -142,19 +142,21 @@ struct NotificationKindsSection: View {
 }
 
 /// How many reminders are scheduled, and what is not and why: one that will
-/// not ring, or may ring at the wrong time, is never left unsaid.
+/// not ring, or may ring at the wrong time, is never left unsaid. Nor is a
+/// button whose write was lost.
 struct ScheduledReminderRows: View {
     let count: Int
-    let gaps: ReminderGaps
+    let reminders: ReminderScheduler?
 
     var body: some View {
+        let gaps = reminders?.gaps ?? ReminderGaps()
         LabeledContent(L10n.Account.Notifications.scheduledNow, value: "\(count)")
             .foregroundStyle(.muted)
         if !gaps.reasons.isEmpty {
             LabeledContent(L10n.Account.Notifications.unplaced, value: "\(gaps.reasons.count)")
                 .accessibilityIdentifier("notifications.unplaced")
         }
-        ForEach(gaps.captions, id: \.self) { caption in
+        ForEach((reminders?.problems ?? []) + gaps.captions, id: \.self) { caption in
             Label(caption, systemImage: "exclamationmark.triangle")
                 .font(.caption)
                 .foregroundStyle(.muted)

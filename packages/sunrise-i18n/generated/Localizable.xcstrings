@@ -716,6 +716,17 @@
         }
       }
     },
+    "apple.account.notifications.not_saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last change made from a notification or here was not saved: %1$@"
+          }
+        }
+      }
+    },
     "apple.account.notifications.not_stored": {
       "extractionState": "manual",
       "localizations": {
@@ -4330,7 +4341,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync."
+            "value": "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync. A device that is not connected when you remove it usually never learns of it: it goes on showing reminders, task titles included, even when it is opened, until someone signs out or turns reminders off on it."
           }
         }
       }

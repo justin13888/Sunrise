@@ -19,6 +19,12 @@ struct NotificationHoldTests: ShellTesting {
         return (surfaces, name)
     }
 
+    /// Whether everything that held an object has let go of it.
+    private final class Released {
+        weak var object: AnyObject?
+        init(_ object: AnyObject?) { self.object = object }
+    }
+
     private struct ClosedVault {
         let session: SessionModel
         let task: EntityRef
@@ -209,6 +215,32 @@ struct NotificationHoldTests: ShellTesting {
         #expect(await center.delivered.isEmpty)
         await first.bridge.shutdown()
         await next.bridge.shutdown()
+    }
+
+    /// The schedule follows the vault for as long as it is attached, with no
+    /// window to ask it to (#1582): what the capture hotkey or a sync brings
+    /// in rings, and what is done elsewhere does not. It stops with the vault.
+    @Test
+    func theScheduleFollowsTheVaultWithNoWindowOpen() async throws {
+        let vault = try await TestVault()
+        let (surfaces, name) = surfaces()
+        defer { SystemSurfaceFixture.discard(name) }
+        surfaces.attach(bridge: vault.bridge)
+        let soon = Int64(await vault.bridge.nowMs()) + 600_000
+
+        let task = try await SystemSurfaceFixture.task("Call back", scheduledAtMs: soon, in: vault.bridge)
+        #expect(try await eventually { await center.pendingReminders.count == 1 })
+        _ = try await vault.bridge.submit(.completeTask(id: task))
+        #expect(try await eventually { await center.pendingReminders.isEmpty })
+
+        let following = Released(surfaces.reminders)
+        surfaces.releaseVault()
+        await surfaces.reminderWithdrawal?.value
+        #expect(try await eventually { following.object == nil }, "something still follows a vault let go of")
+        _ = try await SystemSurfaceFixture.task("Afterwards", scheduledAtMs: soon, in: vault.bridge)
+        try await settle()
+        #expect(await center.pending.isEmpty)
+        await vault.bridge.shutdown()
     }
 
     /// Signing out quiets the device, and what a later change re-plans stays

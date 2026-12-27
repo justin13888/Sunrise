@@ -33,7 +33,7 @@ struct CaptureFieldTests: ShellTesting {
             appVersion: "test",
             account: AccountModel(store: StubCredentialStore())
         )
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.open(.capture(text: "Buy milk"))
         await session.start()
         beforeTheVault(session)
@@ -62,7 +62,7 @@ struct CaptureFieldTests: ShellTesting {
     @Test
     func everyHeldCaptureTextReachesTheField() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         for text in ["One", "Two", "Three", "Two"] { surfaces.open(.capture(text: text)) }
         surfaces.attach(bridge: vault.bridge)
         let window = HostedShell(bridge: vault.bridge, surfaces: surfaces)
@@ -90,7 +90,7 @@ struct CaptureFieldTests: ShellTesting {
     @Test
     func aCaptureLinkWaitsForTheLineBeingTyped() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         surfaces.openQuickCapture()
         let field = try #require(surfaces.capture)
@@ -113,7 +113,7 @@ struct CaptureFieldTests: ShellTesting {
     func captureTextsNobodyAddedOutliveTheVault() async throws {
         let vault = try await TestVault()
         let next = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         surfaces.open(.capture(text: "Buy milk"))
         surfaces.open(.capture(text: "Buy eggs"))
@@ -134,7 +134,7 @@ struct CaptureFieldTests: ShellTesting {
     @Test
     func aLinksTextSomeoneEditedGoesWithTheVault() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         surfaces.open(.capture(text: "Buy milk"))
         surfaces.capture?.text = "Buy milk for Alex"
@@ -150,7 +150,7 @@ struct CaptureFieldTests: ShellTesting {
     @Test
     func aLinkThatFilledTheFieldDuringAWriteOutlivesTheVault() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         surfaces.openQuickCapture()
         let field = try #require(surfaces.capture)

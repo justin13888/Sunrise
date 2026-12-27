@@ -18,6 +18,15 @@ struct StringCatalogTests {
         #expect(L10n.Common.productName == "Sunrise")
     }
 
+    /// Whoever removes a lost phone is told that it may go on showing tasks,
+    /// and what ends that (ADR-0085, Consequences).
+    @Test
+    func removingADeviceSaysWhatOneOutOfReachGoesOnShowing() {
+        let message = L10n.Devices.removeConfirmMessage
+        #expect(message.contains("goes on showing reminders, task titles included, even when it is opened"))
+        #expect(message.contains("until someone signs out or turns reminders off on it"))
+    }
+
     @Test
     func pluralsSelectTheirArm() {
         #expect(L10n.Devices.unwound(count: 1).contains("one other device, because"))

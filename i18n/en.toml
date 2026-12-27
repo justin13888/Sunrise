@@ -127,8 +127,10 @@ remove_confirm_title_unnamed = "Remove this device?"
 # identity-signed, ADR-0058, or rotates the identity, ADR-0056 §4), that the relay
 # is told on the next sync and a withdrawal then asks it to let the device back
 # in, and that re-pairing is the only way back when the relay refuses
-# (ADR-0056 §1, §4, §5).
-remove_confirm_message = "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync."
+# (ADR-0056 §1, §4, §5). Must also keep that a device not connected at that
+# moment goes on showing reminders with task titles, that opening it does not
+# end that, and the two things done on it that do (ADR-0085, Consequences).
+remove_confirm_message = "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync. A device that is not connected when you remove it usually never learns of it: it goes on showing reminders, task titles included, even when it is opened, until someone signs out or turns reminders off on it."
 # The four removal reasons, as confirmation dialog buttons.
 reason_lost = "I lost it"
 reason_stolen = "It was stolen"
@@ -333,6 +335,11 @@ zone_unknown = "The time zone of this {device} is not known, so reminders may ri
 # When this device was removed from the account. Must keep that no reminders are
 # scheduled here.
 device_removed = "This {device} was removed from your account, so no reminders are scheduled here."
+# Under that caption, until a later one works, when what a notification's
+# button, a task link or a switch in this section asked for was not written to
+# the vault. The notification is already gone by then. Must keep that nothing
+# was saved. {reason} is the error.
+not_saved = "The last change made from a notification or here was not saved: {reason}"
 # Under that caption when the settings could not be read from or
 # written to the vault. {reason} is the error. Must keep that the values shown
 # may not be the ones in effect.

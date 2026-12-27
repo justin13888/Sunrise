@@ -180,7 +180,7 @@ struct ReminderButtonTests {
         let rings = try #require(scheduler.scheduled.first { $0.category == due })
 
         await scheduler.press(NotificationPress(of: rings, .skip))
-        #expect(scheduler.errorMessage == nil)
+        #expect(scheduler.problems.isEmpty)
         #expect(!scheduler.scheduled.contains { $0.identifier == rings.identifier })
         let label = await vault.bridge.undoState().undoLabel
         #expect(label?.contains("Stretch") == true)

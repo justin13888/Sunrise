@@ -225,11 +225,6 @@ struct VaultWindow: View {
         // lacks at any moment, by sync; the gate follows the change feed.
         .task { await models.editGate.follow(bridge) }
         .environment(\.editGate, models.editGate)
-        // The schedule is only correct until the next write. A task created on
-        // the phone and synced here has to reach this Mac's notification
-        // centre without anybody opening a screen — so this follows the change
-        // feed rather than waking on a timer.
-        .task { await surfaces.reminders?.follow() }
         .task { await undo.follow() }
         .task { await savedViews.load() }
         .following(models.time).modifier(RowKeyboardHost(keyboard: keyboard))

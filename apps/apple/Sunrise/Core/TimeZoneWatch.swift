@@ -115,10 +115,15 @@ final class TimeZoneWatch {
 
     /// Report the zone the OS gives this process now.
     func report() async {
-        // `TimeZone.current` is cached per process; the reset is what makes it
-        // read the zone the OS has just changed to.
+        _ = try? await bridge.reportTimeZone(Self.currentZone())
+    }
+
+    /// The zone the OS gives this process now. `TimeZone.current` is cached
+    /// per process; the reset is what makes it read the zone the OS has just
+    /// changed to.
+    static func currentZone() -> String {
         NSTimeZone.resetSystemTimeZone()
-        _ = try? await bridge.reportTimeZone(TimeZone.current.identifier)
+        return TimeZone.current.identifier
     }
 }
 

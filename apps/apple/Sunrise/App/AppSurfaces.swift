@@ -68,6 +68,10 @@ final class AppSurfaces {
     /// same reason the menu bar is: there is nothing to remind anyone about
     /// until there is something to read it from.
     private(set) var reminders: ReminderScheduler?
+    /// The schedule following the vault, from its first attach to its release
+    /// and whatever windows are open: the menu bar keeps a vault open, and in
+    /// sync, with none (#1582).
+    @ObservationIgnored private var followingReminders: _Concurrency.Task<Void, Never>?
     /// The notification service the schedule is kept in, and what a tap or a
     /// button on a notification reaches. See ``receiveNotifications(for:)``.
     @ObservationIgnored let notificationCenter: any NotificationCenterClient
@@ -200,12 +204,7 @@ final class AppSurfaces {
         timeZone = TimeZoneWatch(bridge: bridge)
         if !isAlreadyOpen { makeCaptureField(for: bridge) }
         // One for the vault, not one per window: two would each post an alert.
-        let reminders = reminders ?? ReminderScheduler(
-            bridge: bridge,
-            preferences: notifications,
-            center: notificationCenter,
-            after: reminderWithdrawal
-        )
+        let reminders = reminders ?? followedReminders(for: bridge)
         self.reminders = reminders
         // Hand the live vault to the App Intents surface. Without this an
         // intent fired while Sunrise is open finds the one-vault-per-process
@@ -235,6 +234,17 @@ final class AppSurfaces {
         #endif
         answerPendingCaptureRequest()
         openHeldLinks()
+    }
+
+    private func followedReminders(for bridge: CoreBridge) -> ReminderScheduler {
+        let reminders = ReminderScheduler(
+            bridge: bridge,
+            preferences: notifications,
+            center: notificationCenter,
+            after: reminderWithdrawal
+        )
+        followingReminders = _Concurrency.Task { await reminders.follow() }
+        return reminders
     }
 
     private func makeCaptureField(for bridge: CoreBridge) {
@@ -378,6 +388,8 @@ final class AppSurfaces {
         isCapturing = false
         capture = nil
         // What the OS holds and shows carries this vault's titles.
+        followingReminders?.cancel()
+        followingReminders = nil
         if let reminders { reminderWithdrawal = reminders.withdraw() }
         reminders = nil
         releaseServices()

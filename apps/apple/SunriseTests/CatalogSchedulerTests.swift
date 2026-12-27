@@ -99,7 +99,7 @@ struct CatalogSchedulerTests {
         #expect(!NotificationCatalog.isOn(.morningBrief, in: policy))
         #expect(!pending.contains(morning.identifier))
         #expect(scheduler.scheduled.contains { $0.category == ReminderCategory(.eveningPlan) })
-        #expect(scheduler.errorMessage == nil)
+        #expect(scheduler.problems.isEmpty)
         await vault.bridge.shutdown()
     }
 
@@ -169,7 +169,7 @@ struct CatalogSchedulerTests {
         #expect(moved.fireAtMs >= Int64(now) + 15 * 60_000)
         #expect(moved.fireAtMs != windDown.fireAtMs)
         #expect(scheduler.scheduled.count == before.count)
-        #expect(scheduler.errorMessage == nil)
+        #expect(scheduler.problems.isEmpty)
         await vault.bridge.shutdown()
     }
 

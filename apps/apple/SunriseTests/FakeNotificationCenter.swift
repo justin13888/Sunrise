@@ -124,6 +124,15 @@ actor FakeNotificationCenter: NotificationCenterClient {
     }
 }
 
+extension AppSurfaces {
+    /// Surfaces over a notification service of their own. A vault's schedule
+    /// is followed from the moment it is attached, and the real service's
+    /// pending list is the machine's.
+    static func isolated(widgets: WidgetFeed? = nil) -> AppSurfaces {
+        AppSurfaces(widgets: widgets, notificationCenter: FakeNotificationCenter())
+    }
+}
+
 extension ReminderScheduler {
     /// The task reminders alone: a fresh vault also has the two briefs
     /// planned, at the default 08:00 and 20:00.

@@ -34,7 +34,19 @@ final class ReminderScheduler {
     /// that will not ring has to be said somewhere.
     private(set) var gaps = ReminderGaps()
 
+    /// What the last reconcile could not read or hand over.
     private(set) var errorMessage: String?
+
+    /// Why the last button, task link or switch here wrote nothing. Apart from
+    /// ``errorMessage``, which the re-plan that follows each of them sets
+    /// again: by then the OS has taken the notification down, so this is all
+    /// that is left to say the write was lost.
+    private(set) var writeError: String?
+
+    /// What went wrong, for Settings → Notifications: one line each.
+    var problems: [String] {
+        [writeError.map { L10n.Account.Notifications.notSaved(reason: $0) }, errorMessage].compactMap { $0 }
+    }
 
     /// How often the *authorization status* is re-read.
     ///
@@ -61,6 +73,12 @@ final class ReminderScheduler {
     /// The Focus filter in force. Reminders from streams outside its scope
     /// are withdrawn while it is on; see ``FocusFilter``.
     private let focusFilter: FocusFilterStore
+    /// The zone the OS says this device is in, told to the core before each plan.
+    private let currentZone: @MainActor () -> String
+    /// The core's answer. A test gives one no single device can bring about.
+    private let plan: Planner
+    typealias Planner = @Sendable (CoreBridge, NotificationScheduleRequest) async throws
+        -> NotificationSchedule
     /// What ``observeTimeChanges()`` installed.
     private let clockChanges = ClockChangeObserver()
     /// The last pass asked for, which the next one waits for.
@@ -76,12 +94,16 @@ final class ReminderScheduler {
         preferences: NotificationPreferences,
         center: any NotificationCenterClient = SystemNotificationCenter(),
         focusFilter: FocusFilterStore = .shared,
+        currentZone: @escaping @MainActor () -> String = TimeZoneWatch.currentZone,
+        plan: @escaping Planner = { try await $0.scheduleNotifications($1) },
         after previous: _Concurrency.Task<Void, Never>? = nil
     ) {
         self.bridge = bridge
         self.preferences = preferences
         self.center = center
         self.focusFilter = focusFilter
+        self.currentZone = currentZone
+        self.plan = plan
         lastPass = previous
     }
 
@@ -160,10 +182,13 @@ final class ReminderScheduler {
         // A switch flipped a moment ago is in the vault before the plan reads
         // it there.
         await preferences.saved()
+        // A vault opened by an App Intent, a Focus filter, a button or a
+        // background run has no window's ``TimeZoneWatch`` to do this.
+        _ = try? await bridge.reportTimeZone(currentZone())
         var failure: String?
         do {
             let device = await bridge.deviceId()
-            let plan = try await bridge.scheduleNotifications(NotificationScheduleRequest(
+            let plan = try await plan(bridge, NotificationScheduleRequest(
                 nowMs: await bridge.nowMs(),
                 authorized: authorization.allowsScheduling && !preferences.isSilenced,
                 focusScope: Array(focusFilter.streams ?? []),
@@ -242,7 +267,9 @@ final class ReminderScheduler {
         )
     }
 
-    /// Reconcile on every change batch, for as long as the app is open.
+    /// Reconcile on every change batch, for as long as the vault is attached:
+    /// ``AppSurfaces`` runs this, because a Mac keeps its vault open with
+    /// every window closed.
     ///
     /// This used to be a five-minute poll, and not by choice: `changes()` kept
     /// a single subscription and cancelled the previous one, so a scheduler
@@ -298,7 +325,6 @@ final class ReminderScheduler {
     func press(_ press: NotificationPress) async {
         do {
             let outcome = try await bridge.pressNotification(press)
-            errorMessage = nil
             switch outcome {
             case let .completeTask(task):
                 await perform(.complete, on: task)
@@ -313,8 +339,9 @@ final class ReminderScheduler {
                 )
             case .done, .stale: break
             }
+            writeError = nil
         } catch {
-            errorMessage = error.localizedDescription
+            writeError = error.localizedDescription
         }
         await reconcile()
     }
@@ -334,9 +361,9 @@ final class ReminderScheduler {
             }
             let command = CoreCommand.setPreference(key: key, value: .bool(value: enabled), target: target)
             _ = try await bridge.submit(command)
-            errorMessage = nil
+            writeError = nil
         } catch {
-            errorMessage = error.localizedDescription
+            writeError = error.localizedDescription
         }
         await reconcile()
     }
@@ -379,9 +406,9 @@ final class ReminderScheduler {
                     label: L10n.Undo.deferTask(title: task.title)
                 )
             }
-            errorMessage = nil
+            writeError = nil
         } catch {
-            errorMessage = error.localizedDescription
+            writeError = error.localizedDescription
         }
         await reconcile()
     }
