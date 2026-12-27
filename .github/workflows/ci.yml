@@ -1484,6 +1484,8 @@ jobs:
       # Here because these are the nightly's jobs, and this one has no `if:`.
       - name: Trigger contract
         run: python3 .github/scripts/test_ci_triggers.py
+      - name: Fuzz plan contract
+        run: python3 .github/scripts/test_fuzz_pr_plan.py
 
   apple-preflight-contract:
     name: Apple preflight contract
@@ -2956,10 +2958,10 @@ jobs:
   fuzz-pr-plan:
     name: Fuzz plan (pull request)
     runs-on: ubuntu-latest
-    # A depth-2 checkout and one `git diff`. Seconds.
+    # A checkout with history and one `git diff`. Seconds.
     timeout-minutes: 5
     # Off the pull-request path (#1117), with `rust-macos`'s condition; the
-    # job keeps its name. It now reads the commit a push to `master` landed,
+    # job keeps its name. It now reads what a push to `master` landed,
     # and a skip here skips `fuzz-pr` with it.
     if: >-
       github.event_name == 'schedule'
@@ -2970,54 +2972,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # Depth 2 reaches HEAD's first parent, so `HEAD^1..HEAD` is what the
-          # head commit changed: the whole pull request for the squash or
-          # merge commit a merge lands on `master`, and the last commit on a
-          # dispatched branch. A multi-commit direct push to `master` is read
-          # only for its head commit; the nightly `fuzz` job runs every target.
-          fetch-depth: 2
+          # A dispatched branch is compared with where it left `master`, and a
+          # push with the commit it moved `master` from.
+          fetch-depth: 0
       - name: Name the targets the changed paths reach
         id: plan
-        # The path list is #365's; each maps to the targets that drive that
-        # code through its public API. `sunrise-http-sig` triggers the plan and
-        # maps to nothing: no harness drives it yet, and testing.md says so.
-        # `all` is the `[[bin]]` entries of `fuzz/Cargo.toml`, read as the
-        # nightly `fuzz-plan` reads them, and every one must match
-        # `[A-Za-z0-9_]+`. A name is only ever emitted from `all`, so a file
-        # name in the diff never reaches a shell command in the job below.
+        # The rule, and why it is not every target that compiles a changed
+        # crate: the script's docstring. A name is only ever one of
+        # `fuzz/Cargo.toml`'s, so a file name in the diff never reaches a shell
+        # command in the job below.
         env:
-          # As in `fuzz-plan`: the preinstalled stable reads the manifest.
-          RUSTUP_TOOLCHAIN: stable
-        run: |
-          set -euo pipefail
-          all=$(cargo metadata --manifest-path fuzz/Cargo.toml --format-version 1 --no-deps |
-            jq -r '[.packages[].targets[] | select(.kind == ["bin"]) | .name]
-              | if length > 0 and all(test("^[A-Za-z0-9_]+$")) then join(" ")
-                else error("fuzz/Cargo.toml: no [[bin]] target, or a name outside [A-Za-z0-9_]+") end')
-          crypto="op_envelope recovery_blob identity_transition device_cert key_envelope key_bundle identity_chain share_grant"
-          picked=""
-          while IFS= read -r path; do
-            case "$path" in
-              crates/sunrise-cbor/*)            picked="$picked op_envelope recovery_blob identity_transition device_cert key_bundle identity_chain wire_frame pairing_messages" ;;
-              crates/sunrise-crypto/*)          picked="$picked $crypto" ;;
-              crates/sunrise-pairing/*)         picked="$picked pairing_messages" ;;
-              crates/sunrise-wire-protocol/*)   picked="$picked wire_frame" ;;
-              crates/sunrise-core/*)            picked="$picked core_snapshot" ;;
-              crates/sunrise-server/src/auth/*) picked="$picked oauth_state" ;;
-              fuzz/Cargo.toml|fuzz/Cargo.lock)  picked="$picked $all" ;;
-              fuzz/fuzz_targets/*.rs)           t="${path#fuzz/fuzz_targets/}"; picked="$picked ${t%.rs}" ;;
-              fuzz/seeds/*/*)                   t="${path#fuzz/seeds/}"; picked="$picked ${t%%/*}" ;;
-            esac
-          done < <(git diff --name-only HEAD^1 HEAD)
-          selected=""
-          for t in $all; do
-            case " $picked " in *" $t "*) selected="$selected $t" ;; esac
-          done
-          # Unquoted on purpose: `selected` holds only names from `all`.
-          # shellcheck disable=SC2086
-          json=$(printf '%s\n' $selected | jq -Rsc 'split("\n") | map(select(length > 0))')
-          echo "Targets: $json"
-          echo "targets=$json" >> "$GITHUB_OUTPUT"
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: .github/scripts/fuzz-pr-plan.py >> "$GITHUB_OUTPUT"
 
   fuzz-pr:
     name: Fuzz pull request (${{ matrix.target }})
