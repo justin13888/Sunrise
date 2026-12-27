@@ -21,7 +21,7 @@ const KINDS: [EntityKind; 8] = [
 
 impl Vault {
     /// Carry the history over as a client whose session spans processes does.
-    fn restart(&mut self) {
+    pub(super) fn restart(&mut self) {
         let (json, dropped) = persist::to_json(&self.history.snapshot()).unwrap();
         assert_eq!(dropped, 0, "every step is written");
         self.history = UndoHistory::from_stacks(persist::from_json(&json).unwrap());
