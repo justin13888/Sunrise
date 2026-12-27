@@ -49,21 +49,23 @@ on. The iPad's result bundle is `out/test-results/ipad.xcresult`, beside the iPh
 
 The list is `ipad_tests` in the `ios-app` task:
 
-- the accessibility audits of Onboarding, Today, Today at the largest text size, Calendar, Browse,
-  Focus and Upcoming's three grids. An iPad lays most of these out differently, and only an iPad draws
-  the grids;
-- `PadKeyboardUITests`, the hardware keyboard's keys, which an iPhone skips;
-- the span chips of Upcoming's grids.
+- the accessibility audits of Calendar, Browse and Upcoming's three grids. An iPad lays the first two
+  out differently, and only an iPad draws the grids;
+- four of `PadKeyboardUITests`, the hardware keyboard's keys, which an iPhone skips: a view key, a
+  row key, `?` and ⌘K.
 
-CI's job has an hour, and the build and the iPhone's pass take 36 to 43 minutes of it. The iPad's pass
-is estimated to add nine, its boot included, and the task prints what it took. To stay near 50 minutes
-these are left out:
+CI's job has an hour, and all but the iPad's pass takes 36 to 48 minutes of it, most often about 40. The iPad's pass
+adds about nine: near five for the boot and the start of the first test, the rest for the tests. The task prints
+what it took. A longer list took fourteen and ran the job out of its hour (run 52140941713), so these
+are left out:
 
 - `TimeSettingsUITests`. It passes on an iPad, but takes three and a half minutes there on a laptop,
   and the iPhone's pass runs it.
-- The audits of Today with a task and with the Unplanned section, which the iPhone's pass runs.
-- `PadCoveredRowsUITests` and `PadLongListUITests`, for their time alone. No other pass runs them, so run
-  them on an iPad after a change to who has the keyboard (`docs/08-features/keyboard.md`).
+- The audits of Onboarding, Today and Focus, which pass on an iPad and which the iPhone's pass runs.
+- The span chips of Upcoming's grids. The grids' audit presses the same chips.
+- The other five of `PadKeyboardUITests`, `PadCoveredRowsUITests` and `PadLongListUITests`, for their time
+  alone. No other pass runs them, so run them on an iPad after a change to its keys or to who has the
+  keyboard (`docs/08-features/keyboard.md`).
 
 The rest of the UI suite drives the phone's tab bar, so it does not run on an iPad at all.
 
