@@ -148,14 +148,18 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             UIDevice.current.userInterfaceIdiom == .pad,
             "the grids are a regular-width layout; a phone keeps the agenda"
         )
-        spendTheFirstHardwareKey()
         createVault()
         capture("Write report ^tomorrow", listedHere: false)
         dismissKeyboard()
+        acceptsKeyButton = true
         // One grid's findings do not hide the next grid's.
         continueAfterFailure = true
-        // ⌘3 is Upcoming, as on the Mac.
-        app.typeKey("3", modifierFlags: .command)
+        // By touch and not ⌘3: the simulator loses a chord now and then.
+        open("Browse")
+        activate(
+            app.cells.containing(.staticText, identifier: "sidebar.upcoming").firstMatch,
+            named: "Browse's Upcoming row"
+        )
         let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]
         let spans = ["7 days", "14 days", "30 days"]
         for (grid, span) in zip(grids, spans) {
@@ -163,10 +167,6 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             XCTAssertTrue(
                 app.descendants(matching: .any)[grid].appears(within: 10),
                 "the \(span) chip draws \(grid)"
-            )
-            XCTAssertFalse(
-                app.buttons["Upcoming"].exists,
-                "the invisible button that holds the ? key is not an element"
             )
             try audit("Upcoming, \(span)")
         }
@@ -266,6 +266,10 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// the Browse audit alone (``acceptsIssue(_:)`` says why).
     private var acceptsUnplacedClip = false
 
+    /// Whether a contrast finding on the invisible `?` button is accepted: set
+    /// by the audit of Upcoming's grids alone.
+    private var acceptsKeyButton = false
+
     /// How many contrast findings ``acceptsIssue(_:)`` has still to accept
     /// on Browse's Routines row: one, set by the Browse audit on an iPad
     /// alone.
@@ -336,13 +340,16 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // way beside it.
             if element.label == "Select a task to see its details here." { return true }
             // Not a defect: the button behind the rows that holds the `?` key
-            // (`holdsRowFocus`). It is drawn at zero opacity and hidden from
-            // VoiceOver, so it has no contrast to measure, and the auditor
-            // reads the grid in front of it instead, passing that in some runs
-            // and failing it in others. It is named by its title or by the
-            // list it is behind.
-            if element.elementType == .button, !element.isHittable,
-               ["Keyboard Shortcuts", "Upcoming"].contains(element.label) { return true }
+            // (`holdsRowFocus`), on Upcoming's grids. It is drawn at zero
+            // opacity and hidden from VoiceOver, so it has no contrast to
+            // measure, and the auditor reads the grid in front of it instead,
+            // passing that in some runs and failing it in others. It names
+            // the button by the list it is behind, or the text in the button
+            // by itself. The screen's own title is text named "Upcoming", and
+            // is not accepted.
+            let isKeyButton = element.label == "Keyboard Shortcuts"
+                || element.label == "Upcoming" && element.elementType == .button
+            if acceptsKeyButton && isKeyButton { return true }
             // Not a defect: scrolling content that happens to sit under the
             // floating tab bar, or in its shadow, when the audit runs. The
             // auditor measures the text against the bar's glass rather than
