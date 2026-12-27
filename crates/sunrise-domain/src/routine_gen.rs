@@ -544,8 +544,7 @@ pub fn expand(
 /// Whether [`expand`] over a window that ends at `end`, in UTC, looks at every
 /// period up to it before [`MAX_PERIODS`] stops it.
 pub(crate) fn within_reach(rrule: &RRule, anchor: DateTime, end: Timestamp) -> bool {
-    let wkst = rrule.wkst.as_ref().and_then(Weekday::to_jiff);
-    let wkst = wkst.unwrap_or(JiffWeekday::Monday);
+    let wkst = week_starts_on(rrule);
     let interval = i64::from(rrule.interval.max(1));
     let last = i64::try_from(MAX_PERIODS - 1).unwrap_or(i64::MAX);
     let day = end.to_zoned(TimeZone::UTC).date();
