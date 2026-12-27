@@ -93,52 +93,7 @@ async fn pass(state: &ServerState, now_ms: u64, dry_run: bool) -> Result<Report,
         }
     }
 
-    let collectable = state
-        .store
-        .collectable_blobs(
-            now_ms.saturating_sub(retention.gc_grace_ms),
-            now_ms.saturating_sub(retention.device_active_window_ms),
-        )
-        .await?;
-    for (account_id, blob) in collectable {
-        report.blobs_collected += 1;
-        if dry_run {
-            continue;
-        }
-        // Unreadable first, then out of the bytes at rest, then the tombstone:
-        // a failure part-way leaves the tombstone, so the next pass retries
-        // the whole collection.
-        let collected = match state
-            .blobs
-            .delete_committed(account_key(&account_id), blob)
-            .await
-        {
-            Ok(()) => match state.store.forget_blob(&account_id, &blob).await {
-                Ok(()) => state
-                    .store
-                    .clear_tombstone(&account_id, &blob)
-                    .await
-                    .map_err(|e| e.to_string()),
-                Err(e) => Err(e.to_string()),
-            },
-            Err(e) => Err(e.to_string()),
-        };
-        match collected {
-            Ok(()) => {
-                state.metrics.incr("sunrise_blob_gc_deleted_total");
-                tracing::info!(
-                    ev = "srv.blob.gc_deleted",
-                    account_h = %crate::logging::account_h(&account_id),
-                    blob_h = %crate::logging::id_h(&blob),
-                    "tombstoned blob collected"
-                );
-            }
-            Err(e) => {
-                report.blobs_collected -= 1;
-                failed(&mut report, "blob_collect", &e);
-            }
-        }
-    }
+    collect_blobs(state, now_ms, dry_run, &mut report).await?;
 
     if !dry_run {
         if let Err(e) = backfill_ledger(state).await {
@@ -179,6 +134,83 @@ async fn pass(state: &ServerState, now_ms: u64, dry_run: bool) -> Result<Report,
         sweep_orphans(state, now_ms, ttl, dry_run, &mut report).await?;
     }
     Ok(report)
+}
+
+/// Delete the ciphertext of every removal confirmed long enough ago.
+///
+/// Each blob is claimed first, so that a restore that arrives while its bytes
+/// are going hears that they are gone, and an upload of the same bytes waits
+/// for this to finish. A failure part-way leaves the claim, which the next
+/// pass past its age takes over: the bytes may be half gone, so the blob is
+/// never handed back.
+async fn collect_blobs(
+    state: &ServerState,
+    now_ms: u64,
+    dry_run: bool,
+    report: &mut Report,
+) -> Result<(), MetadataError> {
+    let retention = state.config.retention();
+    let confirmed_by_ms = now_ms.saturating_sub(retention.gc_confirmed_ms);
+    let claimed_since_ms = now_ms.saturating_sub(retention.gc_claim_ms);
+    let due = state
+        .store
+        .collectable_blobs(confirmed_by_ms, claimed_since_ms)
+        .await?;
+    for (account_id, blob) in due {
+        if dry_run {
+            report.blobs_collected += 1;
+            continue;
+        }
+        let collected = async {
+            if !state
+                .store
+                .claim_blob(
+                    &account_id,
+                    &blob,
+                    now_ms,
+                    confirmed_by_ms,
+                    claimed_since_ms,
+                )
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                return Ok(false);
+            }
+            // Unreadable first, then out of the bytes at rest.
+            state
+                .blobs
+                .delete_committed(account_key(&account_id), blob)
+                .await
+                .map_err(|e| e.to_string())?;
+            state
+                .store
+                .forget_blob(&account_id, &blob)
+                .await
+                .map_err(|e| e.to_string())?;
+            state
+                .store
+                .blob_collected(&account_id, &blob, now_ms)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok::<_, String>(true)
+        };
+        match collected.await {
+            // Restored between the list and the claim.
+            Ok(false) => {}
+            Ok(true) => {
+                report.blobs_collected += 1;
+                state.metrics.incr("sunrise_blob_gc_deleted_total");
+                tracing::info!(
+                    ev = "srv.blob.gc_deleted",
+                    account_h = %crate::logging::account_h(&account_id),
+                    blob_h = %crate::logging::id_h(&blob),
+                    "removed blob collected"
+                );
+            }
+            Err(e) => failed(report, "blob_collect", &e),
+        }
+    }
+    Ok(())
 }
 
 /// Erase one account now: its rows and relay log in one transaction, then its

@@ -196,15 +196,15 @@ enum PreviewFiles {
         }
     }
 
-    /// Write `bytes` under this launch's directory as `filename`, in a folder
-    /// of its own so two attachments with one name do not collide.
-    static func write(_ bytes: Data, id: EntityRef, filename: String) throws -> URL {
+    /// Where a copy called `filename` goes under this launch's directory: in a
+    /// folder of its own, made here, so two attachments with one name do not
+    /// collide.
+    static func place(id: String, filename: String) throws -> URL {
         let url = launch.appending(path: id).appending(path: filename)
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        try bytes.write(to: url, options: .atomic)
         return url
     }
 

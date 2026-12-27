@@ -10,6 +10,7 @@ fn status(state: SyncState, outbox_pending: u32) -> SyncStatus {
         replay_remaining: None,
         needs_update: Vec::new(),
         other_gaps: false,
+        relay_keeps_files: false,
         forked: Vec::new(),
     }
 }
@@ -182,15 +183,38 @@ impl Transport for Echo {
     ) -> Result<BlobCommit, TransportError> {
         Err(echoed("blob_finalize"))
     }
-    async fn blob_fetch(&mut self, _blob_id: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
-        Err(echoed("blob_fetch"))
+    async fn blob_upload_status(
+        &mut self,
+        _upload_id: &str,
+    ) -> Result<Option<Vec<u32>>, TransportError> {
+        Err(echoed("blob_upload_status"))
     }
-    async fn blob_fetch_granted(
+    async fn blob_fetch_chunk(
         &mut self,
         _blob_id: &[u8; 16],
-        _grant: &[u8; 16],
-    ) -> Result<Option<Vec<u8>>, TransportError> {
-        Err(echoed("blob_fetch_granted"))
+        _chunk_idx: u32,
+        _grant: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::BlobChunk, TransportError> {
+        Err(echoed("blob_fetch_chunk"))
+    }
+    async fn blob_delete(
+        &mut self,
+        _blob_id: &[u8; 16],
+        _removed: &sunrise_sync::RemovedBlob,
+    ) -> Result<sunrise_sync::BlobRemoval, TransportError> {
+        Err(echoed("blob_delete"))
+    }
+    async fn blob_restore(
+        &mut self,
+        _blob_id: &[u8; 16],
+    ) -> Result<sunrise_sync::BlobRestored, TransportError> {
+        Err(echoed("blob_restore"))
+    }
+    async fn blob_restores_told(&mut self, _as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        Err(echoed("blob_restores_told"))
+    }
+    fn blob_channel(&self, _bearer: Option<&str>) -> Option<sunrise_core::BoxTransport> {
+        Some(Box::new(Echo))
     }
     async fn snapshot_latest_granted(
         &mut self,
@@ -255,7 +279,10 @@ fn transport_trait_methods() -> Vec<String> {
         .expect("the trait body is closed at column 0")
         .0;
     body.lines()
-        .filter_map(|line| line.strip_prefix("    async fn "))
+        .filter_map(|line| {
+            line.strip_prefix("    async fn ")
+                .or_else(|| line.strip_prefix("    fn "))
+        })
         .map(|rest| {
             rest.split(['(', '<'])
                 .next()
@@ -279,6 +306,15 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
     let mut t = link.wrap(Box::new(Echo));
     let id = [7u8; 16];
     let digest = [9u8; 32];
+    let removed = sunrise_sync::RemovedBlob {
+        removed_by: sunrise_sync::RemovingOp {
+            stream_id: id,
+            device_id: id,
+            seq: 1,
+        },
+        removed_for_ms: 0,
+        period_over: false,
+    };
     let answers: Vec<(&str, Result<(), TransportError>)> = vec![
         ("send_frame", t.send_frame(vec![1]).await),
         ("recv_frame", t.recv_frame().await.map(drop)),
@@ -291,10 +327,26 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
             "blob_finalize",
             t.blob_finalize("u", &digest, &[digest]).await.map(drop),
         ),
-        ("blob_fetch", t.blob_fetch(&id).await.map(drop)),
         (
-            "blob_fetch_granted",
-            t.blob_fetch_granted(&id, &id).await.map(drop),
+            "blob_upload_status",
+            t.blob_upload_status("u").await.map(drop),
+        ),
+        (
+            "blob_fetch_chunk",
+            t.blob_fetch_chunk(&id, 0, Some(&id)).await.map(drop),
+        ),
+        ("blob_delete", t.blob_delete(&id, &removed).await.map(drop)),
+        ("blob_restore", t.blob_restore(&id).await.map(drop)),
+        (
+            "blob_restores_told",
+            t.blob_restores_told(None).await.map(drop),
+        ),
+        (
+            "blob_channel",
+            // It has no error to answer with: `Echo` is the one that has a
+            // channel to give.
+            t.blob_channel(None)
+                .map_or(Ok(()), |_| Err(echoed("blob_channel"))),
         ),
         (
             "snapshot_latest_granted",
