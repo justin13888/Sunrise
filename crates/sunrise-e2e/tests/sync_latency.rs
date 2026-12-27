@@ -11,7 +11,9 @@
 //! ```
 //!
 //! `SUNRISE_SYNC_LATENCY_OPS`, `SUNRISE_SYNC_LATENCY_INTERVAL_MS` and
-//! `SUNRISE_SYNC_LATENCY_RTTS_MS` narrow a local run; `SUNRISE_FUZZ_SEED` sets
+//! `SUNRISE_SYNC_LATENCY_RTTS_MS` narrow a local run, and
+//! `SUNRISE_SYNC_LATENCY_FILE_MIB` runs it beside a large upload;
+//! `SUNRISE_FUZZ_SEED` sets
 //! the links' jitter seed, as it does for every chaos scenario; `RUST_LOG`
 //! turns on the logs.
 //!
@@ -71,6 +73,18 @@ fn ops_from_env() -> usize {
     })
 }
 
+/// `SUNRISE_SYNC_LATENCY_FILE_MIB` attaches a file of that many MiB first, so
+/// the ops are timed while it uploads. CI leaves it unset.
+fn file_bytes_from_env() -> usize {
+    std::env::var("SUNRISE_SYNC_LATENCY_FILE_MIB").map_or(0, |raw| {
+        raw.trim()
+            .parse::<usize>()
+            .expect("SUNRISE_SYNC_LATENCY_FILE_MIB is a number of MiB")
+            * 1024
+            * 1024
+    })
+}
+
 /// `SUNRISE_SYNC_LATENCY_RTTS_MS`, comma-separated, narrows a local run to
 /// the RTTs it is about; CI leaves it unset.
 fn rtts_from_env() -> Vec<u64> {
@@ -102,6 +116,7 @@ async fn sync_propagation_meets_the_p99_budget() {
     let seed = seed_from_env().unwrap_or(DEFAULT_FUZZ_SEED);
     sunrise_test_seed::announce("sync-latency", seed);
     let (ops, interval) = (ops_from_env(), interval_from_env());
+    let file_bytes = file_bytes_from_env();
 
     // The legs run side by side, each with its own relay and its own pair of
     // devices: at ten commits a second a leg is mostly waiting, and in
@@ -113,6 +128,7 @@ async fn sync_propagation_meets_the_p99_budget() {
                 rtt: Duration::from_millis(rtt),
                 ops,
                 interval,
+                file_bytes,
                 seed,
             }))
         })
@@ -152,6 +168,7 @@ async fn the_harness_measures_every_op() {
         rtt: Duration::from_millis(20),
         ops: 40,
         interval: INTERVAL,
+        file_bytes: 0,
         seed: DEFAULT_FUZZ_SEED,
     })
     .await;

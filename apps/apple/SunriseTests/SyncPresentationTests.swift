@@ -75,6 +75,21 @@ struct SyncPresentationTests {
         #expect(SyncPresentation(snapshot(.live)).updateDetail == nil)
     }
 
+    /// A relay too old to erase a file is said beside the badge, which still
+    /// says how sync is: nothing is missing here.
+    @Test
+    func aRelayThatKeepsDeletedFilesIsSaid() {
+        var old = snapshot(.live)
+        old.relayKeepsFiles = true
+        let shown = SyncPresentation(old)
+        #expect(shown.relayKeepsFiles)
+        #expect(shown.label == "Synced")
+        #expect(!shown.isKnownIncomplete)
+        #expect(!SyncPresentation(snapshot(.live)).relayKeepsFiles)
+        #expect(L10n.Sync.relayKeepsFilesDetail.contains("until it is updated"))
+        #expect(L10n.Storage.erasedLater.contains("30 days after deletion"))
+    }
+
     /// Being offline is not being degraded. An offline vault is complete as
     /// far as it knows and catches up on reconnect; a degraded one has already
     /// been told it will not.

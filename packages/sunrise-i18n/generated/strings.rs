@@ -4400,6 +4400,22 @@ pub mod attachments {
         out
     }
 
+    /// here, not uploaded yet (the relay is limiting uploads)
+    #[must_use]
+    pub fn here_upload_limited() -> String {
+        let mut out = String::new();
+        out.push_str("here, not uploaded yet (the relay is limiting uploads)");
+        out
+    }
+
+    /// here, not uploaded (the relay refused it)
+    #[must_use]
+    pub fn here_upload_refused() -> String {
+        let mut out = String::new();
+        out.push_str("here, not uploaded (the relay refused it)");
+        out
+    }
+
     /// downloading
     #[must_use]
     pub fn downloading() -> String {
@@ -4408,11 +4424,11 @@ pub mod attachments {
         out
     }
 
-    /// partial (interrupted; `attachment get` restarts it)
+    /// partial (interrupted; `attachment get` goes on with it)
     #[must_use]
     pub fn partial() -> String {
         let mut out = String::new();
-        out.push_str("partial (interrupted; `attachment get` restarts it)");
+        out.push_str("partial (interrupted; `attachment get` goes on with it)");
         out
     }
 
@@ -4475,6 +4491,46 @@ pub mod attachments {
     pub fn cancelled() -> String {
         let mut out = String::new();
         out.push_str("download cancelled; marked partial");
+        out
+    }
+
+    /// downloading {filename}: {percent}%
+    #[must_use]
+    pub fn downloading_part(filename: &str, percent: &str) -> String {
+        let mut out = String::new();
+        out.push_str("downloading ");
+        out.push_str(filename);
+        out.push_str(": ");
+        out.push_str(percent);
+        out.push('%');
+        out
+    }
+
+    /// uploading {filename}: {percent}%
+    #[must_use]
+    pub fn uploading_part(filename: &str, percent: &str) -> String {
+        let mut out = String::new();
+        out.push_str("uploading ");
+        out.push_str(filename);
+        out.push_str(": ");
+        out.push_str(percent);
+        out.push('%');
+        out
+    }
+
+    /// its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back
+    #[must_use]
+    pub fn erased_later() -> String {
+        let mut out = String::new();
+        out.push_str("its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back");
+        out
+    }
+
+    /// attachments are still on their way: `sunrise sync --once` goes on with them
+    #[must_use]
+    pub fn transfers_unfinished() -> String {
+        let mut out = String::new();
+        out.push_str("attachments are still on their way: `sunrise sync --once` goes on with them");
         out
     }
 }
@@ -4576,6 +4632,14 @@ pub mod sync {
     pub fn account_records() -> String {
         let mut out = String::new();
         out.push_str("your account's records");
+        out
+    }
+
+    /// sync: the relay is too old to erase deleted files, and keeps them until it is updated
+    #[must_use]
+    pub fn relay_keeps_files() -> String {
+        let mut out = String::new();
+        out.push_str("sync: the relay is too old to erase deleted files, and keeps them until it is updated");
         out
     }
 

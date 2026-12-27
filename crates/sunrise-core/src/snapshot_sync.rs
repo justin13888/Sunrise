@@ -40,6 +40,8 @@ use std::collections::{HashMap, HashSet};
 use sunrise_error::ErrorCode;
 use sunrise_sync::{SnapshotPin, SyncState, Transport, TransportError};
 
+use crate::blob_transfer::{read_record, RATE_LIMIT_WAIT_TOTAL};
+use crate::blob_upload::put_chunk_within_budget;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError, MetaRead};
 use crate::engine::{EngineError, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM};
@@ -74,6 +76,11 @@ pub(crate) fn blob_id_of(record: &[u8]) -> [u8; 16] {
 ///
 /// Shared with the key bundle's publish (ADR-0069), which travels the same
 /// way.
+///
+/// Attachments spend the same byte budget at the relay, in chunks sent beside
+/// the session, so a refusal for its rate limit is waited out here as it is
+/// there. None of them is sent meanwhile: the session polls those transfers
+/// only while it does nothing else, so the budget this waits for is its own.
 pub(crate) async fn upload<T: Transport + ?Sized>(
     transport: &mut T,
     stream: &[u8; 16],
@@ -84,9 +91,10 @@ pub(crate) async fn upload<T: Transport + ?Sized>(
     let upload = transport
         .blob_init(stream, count, bytes.len() as u64)
         .await?;
+    let mut patience = RATE_LIMIT_WAIT_TOTAL;
     for (idx, chunk) in chunks.iter().enumerate() {
         let idx = u32::try_from(idx).unwrap_or(u32::MAX);
-        transport.blob_put_chunk(&upload, idx, chunk).await?;
+        put_chunk_within_budget(transport, &upload, idx, chunk, &mut patience).await?;
     }
     let hashes: Vec<[u8; 32]> = chunks
         .iter()
@@ -162,7 +170,7 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
         }
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match transport.blob_fetch(&pin.blob_id).await {
+    let record = match read_record(transport, &pin.blob_id, None).await {
         Ok(Some(bytes)) => bytes,
         // Replaced by a newer pin between the two reads; the next gap asks
         // again and finds that one.
@@ -265,7 +273,7 @@ pub(crate) async fn recover_shared<T: Transport + ?Sized>(
         Err(e) if is_grant_refusal(&e) => return refused(tried, "grant_revoked"),
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match transport.blob_fetch_granted(&pin.blob_id, &grant).await {
+    let record = match read_record(transport, &pin.blob_id, Some(&grant)).await {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Recovery::Deferred("not_on_relay"),
         Err(TransportError::Unsupported) => return Recovery::Failed("unsupported"),

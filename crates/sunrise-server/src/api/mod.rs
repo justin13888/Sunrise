@@ -137,8 +137,12 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
             blobs::init,
             blobs::finalize,
             blobs::put_chunk,
+            blobs::upload_status,
             blobs::fetch::fetch,
-            blobs::delete::delete
+            blobs::fetch::fetch_chunk,
+            blobs::delete::delete,
+            blobs::delete::restore,
+            blobs::delete::told
         ])
         .mount(kynos::routes![snapshots::pin, snapshots::latest])
         .mount(kynos::routes![key_bundle::pin, key_bundle::latest])

@@ -136,6 +136,38 @@ struct AttachmentsModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// A file that is gone by the time it is attached, as one on a card that
+    /// was pulled out is, is reported and leaves no row.
+    @Test
+    func aFileThatCannotBeReadIsReported() async throws {
+        let vault = try await TestVault()
+        let task = try await aTask(vault)
+        let model = AttachmentsModel(bridge: vault.bridge, task: task, syncs: false)
+        let file = try temporaryFile(named: "gone.pdf", bytes: Data("%PDF".utf8))
+        try FileManager.default.removeItem(at: file)
+        await model.attach(contentsOf: file)
+        #expect(model.rows.isEmpty)
+        #expect(model.errorMessage != nil)
+        #expect(!model.isBusy)
+        await vault.bridge.shutdown()
+    }
+
+    /// Nothing moves in a vault with no session, so there is no progress to
+    /// draw and nothing for a row to say the relay held up.
+    @Test
+    func aRowWithNoTransferDrawsNoProgress() async throws {
+        let vault = try await TestVault()
+        let task = try await aTask(vault)
+        let model = AttachmentsModel(bridge: vault.bridge, task: task, syncs: true)
+        let file = try temporaryFile(named: "lease.pdf", bytes: Data("%PDF-1.7 lease".utf8))
+        await model.attach(contentsOf: file)
+        let row = try #require(model.rows.first)
+        #expect(model.transfers.isEmpty)
+        #expect(model.progress(row) == nil)
+        #expect(row.uploadHold == nil)
+        await vault.bridge.shutdown()
+    }
+
     @Test
     func removingAnAttachmentTakesItOffTheList() async throws {
         let vault = try await TestVault()

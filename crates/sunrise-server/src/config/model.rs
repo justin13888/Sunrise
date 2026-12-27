@@ -180,8 +180,8 @@ pub struct ServerConfig {
     /// that erases the account. `[storage] account_delete_grace_days`.
     #[serde(default = "default_thirty_days")]
     pub account_delete_grace_days: u64,
-    /// Days a tombstoned blob is kept before it may be collected, quorum
-    /// permitting. `[storage] gc_grace_days`, the name
+    /// Days a removed blob is kept before it may be collected, quorum
+    /// permitting; under 30 counts as 30. `[storage] gc_grace_days`, the name
     /// `docs/06-server/relay-and-blob-storage.md` §Retention gives it.
     #[serde(default = "default_thirty_days")]
     pub gc_grace_days: u64,
@@ -373,13 +373,18 @@ impl ServerConfig {
         const DAY_MS: u64 = 24 * 60 * 60 * 1000;
         Retention {
             account_delete_grace_ms: self.account_delete_grace_days.saturating_mul(DAY_MS),
-            gc_grace_ms: self.gc_grace_days.saturating_mul(DAY_MS),
+            gc_grace_ms: if self.gc_grace_days < 30 {
+                30 * DAY_MS
+            } else {
+                self.gc_grace_days.saturating_mul(DAY_MS)
+            },
+            gc_confirmed_ms: 60 * 60 * 1000,
+            gc_claim_ms: 60 * 60 * 1000,
             pending_upload_ttl_ms: self.pending_upload_ttl_hours.saturating_mul(60 * 60 * 1000),
-            // `attachments.md` §Deletion: a device silent for more than 30
-            // days is abandoned and leaves the quorum. Not configurable: it is
-            // the same window the relay log keeps ops for, so a device gone
-            // longer must re-pair whatever this says.
-            device_active_window_ms: 30 * DAY_MS,
+            // Not configurable: `attachments.md` §Deletion says for how long
+            // an absent device's restore is safe.
+            removal_device_wait_ms: 60 * DAY_MS,
+            removal_unsigned_wait_ms: 30 * DAY_MS,
         }
     }
 
@@ -424,13 +429,25 @@ impl ServerConfig {
 pub struct Retention {
     /// From a deletion request to the account's erasure.
     pub account_delete_grace_ms: u64,
-    /// From a blob's tombstone to the earliest it may be collected.
+    /// How long a removed blob is kept. Never under 30 days, which is how
+    /// long the apps say a removed file can be brought back.
     pub gc_grace_ms: u64,
+    /// From the confirmation of a removal to the collection: time for a
+    /// restore made just before it to arrive.
+    pub gc_confirmed_ms: u64,
+    /// How long a pass may be deleting one blob before another takes it for
+    /// dead.
+    pub gc_claim_ms: u64,
     /// How long an upload may go untouched before its chunks are swept.
     pub pending_upload_ttl_ms: u64,
-    /// How recently a device must have declared a cursor to count toward a
-    /// tombstone's quorum.
-    pub device_active_window_ms: u64,
+    /// How recently a device must have declared a cursor for the collection of
+    /// a removed blob to wait for it. Twice the grace period, so that a device
+    /// that left on the day of a removal is still waited for a month after the
+    /// period ends: it may be bringing a restore back.
+    pub removal_device_wait_ms: u64,
+    /// How much longer than its period a removed blob is kept where no device
+    /// signs its requests, so that none can be waited for by name.
+    pub removal_unsigned_wait_ms: u64,
 }
 
 /// Whether two listener addresses name the same socket, so the second bind

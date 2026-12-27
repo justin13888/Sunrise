@@ -70,7 +70,10 @@ pub mod alerts;
 pub mod attach;
 mod blob_cache;
 mod blob_fetch;
+mod blob_removal;
 mod blob_sync;
+mod blob_transfer;
+mod blob_upload;
 mod bytes;
 pub mod commands;
 pub mod config;
@@ -99,9 +102,11 @@ pub mod unlock;
 pub mod vault_lock;
 
 pub use alerts::{DeadlineCandidate, SecurityEvent, SecurityEventKind};
-pub use attach::{AttachError, AttachPreview, ThumbnailImage};
+pub use attach::{AttachError, AttachPreview, NewAttachment, ThumbnailImage};
 pub use blob_cache::{auto_fetch_policy, AutoFetchPolicy, CacheUsage, NetworkClass};
 pub use blob_sync::AUTO_FETCH_MAX_BYTES;
+pub use blob_transfer::{AttachmentTransfer, TransferDirection};
+pub use blob_upload::UploadHold;
 pub use commands::{
     BulkTaskAction, BulkTaskItem, Command, CommandResult, FocusStartDraft, ImportedFields,
     TimeZoneChange, Withdrawal, WithdrawalOutcome,

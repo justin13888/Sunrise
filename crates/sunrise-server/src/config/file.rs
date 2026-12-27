@@ -537,11 +537,17 @@ mod file_tests {
             ),
             (30, 30, 24, 3600)
         );
-        let one = FileConfig::parse("[storage]\ngc_grace_days = 1", "t.toml")
+        let mut one = FileConfig::parse("[storage]\ngc_grace_days = 1", "t.toml")
             .unwrap()
             .apply(ServerConfig::default());
         assert_eq!(one.account_delete_grace_days, 30);
-        assert_eq!(one.retention().gc_grace_ms, 24 * 60 * 60 * 1000);
+        assert_eq!(
+            one.retention().gc_grace_ms,
+            30 * 24 * 60 * 60 * 1000,
+            "the apps promise a removed file 30 days"
+        );
+        one.gc_grace_days = 31;
+        assert_eq!(one.retention().gc_grace_ms, 31 * 24 * 60 * 60 * 1000);
     }
 
     /// Encryption is off unless the file turns it on, and both keys reach the

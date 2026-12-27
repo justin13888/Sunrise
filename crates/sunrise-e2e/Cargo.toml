@@ -51,6 +51,9 @@ sunrise-auth = { workspace = true }
 sunrise-cli = { workspace = true }
 
 [dev-dependencies]
+# `tests/attachment_memory.rs` counts the bytes its whole process holds: a
+# global allocator is `unsafe` to write, which this workspace forbids.
+cap = { version = "0.1.2", features = ["stats"] }
 parking_lot = { workspace = true }
 # The scenarios create and recover accounts without being about the KDF: the
 # cheap Argon2id set (`sunrise-crypto`'s `test-cheap-kdf`). The `sunrise`

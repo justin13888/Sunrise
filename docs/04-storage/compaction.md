@@ -490,7 +490,9 @@ twice as long each time, up to `repair_every_ms`. Uploads that other devices
 kept overtaking count as a failure. The compactor's own record waits the same
 way. When the next look and the next attempt are due is kept in `pin_repairs`, so
 a restart brings neither forward. A clock put back does not put them off for
-longer than `repair_every_ms`.
+longer than `repair_every_ms`. A chunk refused for the relay's rate limit is not
+such a failure: attachments spend the same byte budget, so the upload waits as
+long as the relay asks, up to a minute in all, and goes on.
 
 **A forked device.** Two chains of one device that differ from some place on are
 a fork. A build from before
