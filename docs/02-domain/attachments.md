@@ -532,7 +532,9 @@ count on it: whoever could read a file could also have saved it elsewhere.
 The attachments of a task and Settings › Storage say it in the Apple apps, and
 the CLI says it after `sunrise attachment remove` and after `sunrise drop` of a
 task with files: the file is erased for good 30 days after deletion, later while
-a device is away, and restoring brings it back until then.
+a device is away, and restoring brings it back until it is erased. They also say
+where that wait ends: a device not heard from for 60 days is no longer waited
+for, so a restore it made while it was away can come too late.
 
 ### What a pass costs
 

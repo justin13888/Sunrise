@@ -4518,11 +4518,11 @@ pub mod attachments {
         out
     }
 
-    /// its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back
+    /// its files are erased for good 30 days after deletion, or later while one of your devices is away, though a device not heard from for 60 days is no longer waited for; until they are erased `sunrise restore` brings them back
     #[must_use]
     pub fn erased_later() -> String {
         let mut out = String::new();
-        out.push_str("its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back");
+        out.push_str("its files are erased for good 30 days after deletion, or later while one of your devices is away, though a device not heard from for 60 days is no longer waited for; until they are erased `sunrise restore` brings them back");
         out
     }
 
