@@ -19,9 +19,10 @@ use sunrise_crypto::{decode_envelope, op_hash, FrontierEntry};
 use sunrise_storage::Db;
 
 use super::{adds, held_entries, in_tx, malformed, parse, refused, Entry, Record, SnapshotRefusal};
-use crate::engine::chain::{fold_chain, held_op_hash, root_at};
+use crate::engine::chain::{fold_chain, held_op_hash, judge, root_at};
 use crate::engine::compaction::{raise_floor, CompactionPolicy, Reach};
 use crate::engine::ids::i64_of;
+use crate::engine::joined_fork::{is_peer, note_joined};
 use crate::engine::merge::{
     dump_stream_state, entities_of, long_held_entities, refuse_newer_doc_state,
 };
@@ -238,10 +239,11 @@ impl Engine {
         db: &Db,
         stream_id: &[u8; 16],
     ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
-        let mut stmt = db.conn().prepare(
+        let mut stmt = db.conn().prepare(&format!(
             "SELECT device_id FROM fork_evidence WHERE stream_id = ?1
-             UNION SELECT device_id FROM chain_divergence WHERE stream_id = ?1",
-        )?;
+             UNION SELECT device_id FROM chain_divergence WHERE stream_id = ?1 AND {}",
+            is_peer("peer_device_id")
+        ))?;
         let rows = stmt.query_map([&stream_id[..]], |r| r.get::<_, Vec<u8>>(0))?;
         rows.filter_map(|id| id.map(|id| <[u8; 16]>::try_from(id).ok()).transpose())
             .collect()
@@ -322,6 +324,17 @@ impl Engine {
                     let hash = op_hash(&env).map_err(|_| malformed("retained op"))?;
                     let held = held_op_hash(tx, &env.stream_id, &env.device_id, env.seq)?;
                     joined.whole &= held == Some(hash);
+                }
+            }
+            // What the record states of a chain it has otherwise: joined below,
+            // or known of and not yet joined.
+            for e in entries().filter(|e| joined.forks.contains(&e.device_id)) {
+                let (stream, device) = (&rec.stream_id, &e.device_id);
+                if joined.missing == 0 {
+                    note_joined(tx, stream, device, e.seq, &e.root, now_ms)?;
+                } else if let Some(held) = root_at(tx, stream, device, e.seq)? {
+                    let by = &rec.generated_by;
+                    judge(tx, stream, device, by, e.seq, &e.root, &held, now_ms)?;
                 }
             }
             if joined.missing > 0 {

@@ -430,7 +430,10 @@ wrong at every start and put right after each adds nothing.
 be the next op to arrive. A device erases only while its session is live, and
 checks again, in the transaction that erases, that the file is still removed. It
 asks for nothing while it knows of an op it has not applied: one held back for a
-key, one a newer version wrote, or one the relay could not supply.
+key, one a newer version wrote, or one the relay could not supply. The same goes
+for a stream in which one device wrote two histories (a fork) of which this
+device has only one: the other can hold the restore (§When it takes longer than
+30 days).
 The exception is a vault no other device has joined and that has nothing on a
 relay to wait for: it erases at launch, after 31 days it has witnessed.
 
@@ -489,6 +492,19 @@ somebody restored:
   file. It keeps its own copy of every removed file until it is updated, and
   while it is in use the relay keeps them too, because it never says that it told
   of its restores. Update or revoke it.
+- **A device was restored from an old copy by a version before
+  [ADR-0079](../11-adr/0079-a-restore-never-reuses-a-sequence-number.md)**, so
+  that it wrote two histories. A device that knows of the fork and has not joined
+  the other side erases nothing in that stream, and asks the relay for nothing.
+  Reading a snapshot record of the other side joins it
+  ([`../04-storage/compaction.md`](../04-storage/compaction.md)), and the wait is
+  over once everything that other side is known to have written is in. Only a
+  record whose frontier states the other history counts. The same edits can also
+  come in a record that states this device's own history, written by a device that
+  had joined the other, or one that states a longer history than this device
+  holds. Such a record does not say that both sides are in it, so the device keeps
+  the files, for good if no other record comes. It also keeps them if no device
+  has the other side any more.
 - **The relay's operator keeps copies.** A backup of the relay, or a versioned
   bucket under an object store, still holds the ciphertext of an erased file
   until that copy is rotated out. The relay cannot reach those copies. They stay
@@ -501,12 +517,30 @@ A device silent for more than 60 days that comes back with a restore uploads the
 file again if it, or any other device, still holds it. If none does, the file is
 reported as erased.
 
+### Files in a stream shared with you
+
+A viewer's device keeps its own copy of the files in a shared stream. It erases
+its copy 30 days after the owner removed the file, as the viewer's replica of the
+stream has it, and it asks nobody
+(`crates/sunrise-core/src/core/shared_replica/erasure.rs`). Restored before that,
+the copy stays. Restored later, it is downloaded again if the owner's relay still
+has the file. A device erases nothing in a stream it may be behind on. Nor does it
+in one where a device of the owner's wrote two histories, as far as the replica
+knows: it has no way to join the one it does not hold, so it keeps the removed
+files for as long as it reads the share. A share that expired or was ended brings
+no more ops, so what had been removed by then is erased, with a fork or without.
+
+This happens on the viewer's device when it is next online, so an owner cannot
+count on it: whoever could read a file could also have saved it elsewhere.
+
 ### What people are told
 
 The attachments of a task and Settings › Storage say it in the Apple apps, and
 the CLI says it after `sunrise attachment remove` and after `sunrise delete` of a
 task with files: the file is erased for good 30 days after deletion, later while
-a device is away, and restoring brings it back until then.
+a device is away, and restoring brings it back until it is erased. They also say
+where that wait ends: a device not heard from for 60 days is no longer waited
+for, so a restore it made while it was away can come too late.
 
 ### What a pass costs
 

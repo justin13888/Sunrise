@@ -38,8 +38,10 @@ use http_body_util::BodyExt as _;
 use kynos::http::body::Body;
 use kynos::http::{HeaderName, HeaderValue, Method, Request, StatusCode};
 use kynos::router::service::Service;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use sunrise_log::{build_subscriber, Capture, LogConfig, LogFormat, LogTarget};
-use sunrise_server::{ServerConfig, ServerState};
+use sunrise_server::{Clock, ServerConfig, ServerState};
 
 /// A bearer-shaped string that must never appear in a log line.
 const QUERY_TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.SENTINELINQUERYSTRING.sig";
@@ -551,6 +553,43 @@ fn a_rate_limit_refusal_is_logged_once_per_run_with_its_network() {
     // name; a socket-borne one carries its /24 or /48
     // (`api::ratelimit::policy::address_net`).
     assert_eq!(rec["client_net"], "none");
+}
+
+/// A flood on a bucket is one run although the bucket admits a request with
+/// every unit that refills: one line a minute, and not one per refill (#1542).
+#[test]
+fn a_sustained_flood_is_logged_once_a_minute() {
+    #[derive(Debug)]
+    struct Hand(AtomicU64);
+    impl Clock for Hand {
+        fn now_ms(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+    let clock = Arc::new(Hand(AtomicU64::new(1_704_067_200_000)));
+    let config = ServerConfig {
+        limits: sunrise_server::config::LimitsConfig {
+            meta_per_min: 60,
+            ..sunrise_server::config::LimitsConfig::default()
+        },
+        ..ServerConfig::default()
+    };
+    let state = ServerState::with_clock(config, clock.clone());
+    let out = captured_with("info", state, |server| async move {
+        for _ in 0..60 {
+            server.send(Method::GET, "/api/v1/meta", None, &[]).await;
+        }
+        let mut admitted = 0;
+        for _ in 0..3 * 60 {
+            for _ in 0..3 {
+                let status = server.send(Method::GET, "/api/v1/meta", None, &[]).await.0;
+                admitted += u32::from(status == StatusCode::OK);
+            }
+            clock.0.fetch_add(1_000, Ordering::SeqCst);
+        }
+        assert_eq!(admitted, 3 * 60 - 1, "one with every second's refill");
+    });
+    assert_eq!(out.matches("srv.ratelimit.rejected").count(), 3, "{out}");
 }
 
 /// The limits no bucket keeps log the first refusal of a run too: a client

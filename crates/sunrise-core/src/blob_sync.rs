@@ -269,11 +269,16 @@ pub(crate) async fn down_pass<T: Transport + ?Sized>(
     Ok(())
 }
 
-/// Whether trying the next blob would meet the same failure: the link is down
-/// or the relay is limiting this account, neither of which is about one blob.
+/// Whether trying the next blob would meet the same failure: the link is down,
+/// a gateway cannot reach the relay, or the relay is limiting this account, none
+/// of which is about one blob.
 fn ends_the_pass(e: &TransportError) -> bool {
     match e {
-        TransportError::Server { code, .. } => *code == ErrorCode::RateLimited.as_str(),
+        TransportError::Server { code, .. } => [
+            ErrorCode::RateLimited.as_str(),
+            ErrorCode::SyncNetworkUnavailable.as_str(),
+        ]
+        .contains(code),
         _ => true,
     }
 }
