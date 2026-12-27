@@ -273,10 +273,15 @@ and the macOS app groups them by code:
   one.
 - The whole file lists, of each kind, its first 500 different texts, and up to
   500 repeats of them about other events. When there are more, one last notice
-  of that code, which names no event, says how many are not listed, in place of
-  the events' own counts. The lines and the counts add up to every loss.
-  Repeats have a limit of their own so that "`ATTENDEE` was not kept", said of
+  of that code, which names no event, says how many are not listed. From the
+  first notice the file does not list, that count also takes in what later
+  events would count for themselves; an event counted before it keeps its own
+  count. The lines and the counts add up to every loss.
+- Repeats have a limit of their own so that "`ATTENDEE` was not kept", said of
   ten thousand meetings, does not hide the one meeting whose rule was dropped.
+  A text is repeated only while it has taken fewer of the 500 than are left, so
+  one text takes half of them at most and leaves room to name the meetings that
+  lost a rule.
 
 Text a notice repeats from the file (a zone name, a value, a `UID`) is cut at
 120 bytes, and a whole notice at 1,000. Without these limits a file of a few
@@ -284,7 +289,7 @@ hundred KB could fill gigabytes with notices.
 
 So an import never holds more than 1,001 notices of a kind, or 6,006 in all,
 however large the file. Measured on 1,000 events of a 120-byte `UID` and 50
-unknown properties each, a 480 KB file, the notices take 0.7 times the file;
+unknown properties each, a 480 KB file, the notices take 0.6 times the file;
 without the limit for the file they took 24 times. A 32 MiB file of the same
 events holds no more of them than the small one.
 

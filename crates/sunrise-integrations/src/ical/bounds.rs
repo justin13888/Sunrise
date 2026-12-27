@@ -9,8 +9,8 @@
 //!
 //! The file has limits of its own, so that many small events hold no more than
 //! one large one: of each kind it lists [`MAX_LISTED_IN_FILE`] different texts,
-//! and as many that repeat one of those about something else. The rest are
-//! counted for the file, by kind.
+//! and as many that repeat one of those about something else, which no one text
+//! uses up. The rest are counted for the file, by kind.
 
 use super::{ICalNotice, NoticeCode};
 use std::collections::{HashMap, HashSet};
@@ -132,21 +132,25 @@ impl EventNotices {
 /// What a file has listed of one kind, and how many it did not.
 #[derive(Default)]
 struct Kind {
-    /// The different texts listed, by hash.
-    texts: HashSet<u64>,
+    /// The different texts listed, by hash, and how often each was repeated.
+    texts: HashMap<u64, usize>,
     repeats: usize,
     unlisted: usize,
 }
 
 impl Kind {
     /// Whether the file lists another notice of this kind, one that says
-    /// `thing`.
+    /// `thing`. A text is repeated while it has taken fewer of the repeats than
+    /// are left, so no one text leaves none for those that come later.
     fn list(&mut self, thing: u64) -> bool {
-        if self.texts.contains(&thing) {
-            self.repeats += 1;
-            return self.repeats <= MAX_LISTED_IN_FILE;
+        let full = self.texts.len() == MAX_LISTED_IN_FILE;
+        if let Some(repeats) = self.texts.get_mut(&thing) {
+            let room = *repeats < MAX_LISTED_IN_FILE - self.repeats;
+            *repeats += usize::from(room);
+            self.repeats += usize::from(room);
+            return room;
         }
-        self.texts.len() < MAX_LISTED_IN_FILE && self.texts.insert(thing)
+        !full && self.texts.insert(thing, 0).is_none()
     }
 }
 
@@ -179,8 +183,8 @@ impl Listed {
     }
 
     /// Say that the event `uid` did not list `more` of a kind. Once the file
-    /// has not listed one either, which may be this event's, there is one count
-    /// for all of them.
+    /// has not listed one either, which may be this event's, the file's count
+    /// takes it in. An event counted before that keeps its own, which is exact.
     fn count(&mut self, code: NoticeCode, uid: Option<&str>, more: usize) {
         let detail = format!("{more} more of this kind in this event, not listed");
         let kind = self.kind(code);

@@ -548,10 +548,13 @@ fn a_file_lists_each_kind_to_its_limit_and_counts_the_rest() {
 
     // The first to say it, and the repeats that have room.
     assert_eq!(stood_for(&all, NoticeCode::Skipped), 700);
-    assert_eq!(of_kind(&all, NoticeCode::Skipped), MAX_LISTED_IN_FILE + 2);
+    assert_eq!(
+        of_kind(&all, NoticeCode::Skipped),
+        MAX_LISTED_IN_FILE / 2 + 2
+    );
     assert_eq!(
         last(NoticeCode::Skipped),
-        (None, "199 more of this kind in this file, not listed")
+        (None, "449 more of this kind in this file, not listed")
     );
     assert_eq!(last(NoticeCode::BadValue), (None, "alone"));
 }
@@ -579,6 +582,23 @@ fn what_many_events_repeat_does_not_hide_what_one_says() {
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].uid.as_deref(), Some("9999"));
     assert_eq!(stood_for(&notices, NoticeCode::UnmappedProperty), 10_001);
+}
+
+/// Nor do three hundred with attendees and an organizer hide forty that all lose
+/// the same rule: what two texts repeat leaves room for a third.
+#[test]
+fn what_most_events_repeat_does_not_hide_what_some_repeat() {
+    let meetings = events(300, |i| {
+        let rule = if i < 260 { "" } else { "RRULE:FREQ=HOURLY\n" };
+        format!(
+            "BEGIN:VEVENT\nUID:{i}\nDTSTART:20260302T090000Z\nDTEND:20260302T100000Z\n\
+             ATTENDEE:mailto:a@example.com\nORGANIZER:mailto:b@example.com\n{rule}END:VEVENT\n"
+        )
+    });
+    let (_, notices) = imported(&meetings);
+    let rules = notices.iter().filter(|n| n.detail.starts_with("RRULE"));
+    assert_eq!(rules.filter(|n| n.uid.is_some()).count(), 40);
+    assert_eq!(stood_for(&notices, NoticeCode::UnmappedProperty), 640);
 }
 
 /// A file cut short inside an event still says what it had found there.

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::feature::BLOCK_RECURRENCE_FEATURE;
+use sunrise_domain::planner::{PlanIntent, PlanPosition};
 use sunrise_domain::{split_block_id, Block, EditScope};
 
 /// Give block `id` the rule `rule`, as a build that writes series would:
@@ -1058,6 +1059,17 @@ fn a_block_synced_with_a_rule_that_repeats_after_completion_shows_once_everywher
         assert!(day(e, db, 4).is_empty());
         assert_eq!(day(e, db, 5), vec![(id, Some("Moved".into()), None)]);
         e.assert_rebuild_identity(db);
+        // A drag names no occurrence, and moves the whole block.
+        let drag = PlanIntent::MoveBlock {
+            block: id,
+            occurrence: None,
+            to_start: at(5, 11),
+        };
+        let diff = e.plan_preview(db, &drag, T0 + 3_000).unwrap();
+        assert!(diff.committable, "{diff:?}");
+        let moved: Vec<_> = diff.moves.iter().map(|m| (m.item, &m.after)).collect();
+        let (start, end) = (at(5, 11), at(5, 12));
+        assert_eq!(moved, [(id, &PlanPosition::Slot { start, end })]);
     }
     let on = |db: &Db| read_block(db.conn(), id.bytes()).unwrap().unwrap();
     assert_eq!(on(&p.dba), on(&p.dbb));
