@@ -32,9 +32,10 @@ spec:
         - name: {{ $fullname }}
           port: {{ .Values.service.port }}
 ---
-# Attachment downloads: `GET /api/v1/blobs/{blob_id}` streams a whole blob of
-# up to 100 MB in one response, so the API's request timeout would cut every
-# download slower than about 13 Mbps. Uploads stay on the API route: they
+# Attachment downloads. A client reads one chunk of up to 1 MiB a request, but
+# a core-v0.2.0 client asks for a whole blob of up to 100 MB in one response
+# (`GET /api/v1/blobs/{blob_id}`), which the API's request timeout would cut on
+# any link slower than about 13 Mbps. Uploads stay on the API route: they
 # arrive in chunks of 1 MiB, one request each.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

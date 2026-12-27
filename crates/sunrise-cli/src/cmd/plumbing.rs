@@ -80,25 +80,40 @@ async fn sync_status(core: &Core) -> CmdResult<sunrise_core::SyncStatus> {
     }
 }
 
-/// What to call a stream that needs an update: its name here, or what it is.
-fn stream_label(stream: &sunrise_core::StreamNeedsUpdate) -> String {
-    if stream.granter_identity_id.is_none() && stream.stream_id == sunrise_domain::META_DOMAIN_BYTES
-    {
+/// What to call a stream of the status: its name here, or what it is. `shared`
+/// is whether another account shares it.
+fn stream_label(stream_id: [u8; 16], name: Option<&String>, shared: bool) -> String {
+    if !shared && stream_id == sunrise_domain::META_DOMAIN_BYTES {
         return strings::sync::account_records();
     }
-    stream
-        .name
-        .clone()
-        .unwrap_or_else(|| EntityRef::new(EntityKind::Stream, stream.stream_id).to_str())
+    name.cloned()
+        .unwrap_or_else(|| EntityRef::new(EntityKind::Stream, stream_id).to_str())
 }
 
 /// One line per stream whose changes wait for an update of Sunrise
-/// (ADR-0083 §4).
+/// (ADR-0083 §4), and one where the relay itself is too old to erase a file.
 fn update_lines(status: &sunrise_core::SyncStatus) -> Vec<String> {
     status
         .needs_update
         .iter()
-        .map(|s| strings::sync::needs_update(&stream_label(s)))
+        .map(|s| {
+            let shared = s.granter_identity_id.is_some();
+            strings::sync::needs_update(&stream_label(s.stream_id, s.name.as_ref(), shared))
+        })
+        .chain(
+            status
+                .relay_keeps_files
+                .then(strings::sync::relay_keeps_files),
+        )
+        .collect()
+}
+
+/// One line per stream one device wrote two histories in (ADR-0084 §3).
+fn forked_lines(status: &sunrise_core::SyncStatus) -> Vec<String> {
+    status
+        .forked
+        .iter()
+        .map(|s| strings::sync::forked(&stream_label(s.stream_id, s.name.as_ref(), false)))
         .collect()
 }
 
@@ -134,18 +149,33 @@ async fn status(ctx: &super::Ctx<'_>) -> CmdResult {
                 })
             })
             .collect();
+        let forked: Vec<_> = status
+            .forked
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "stream": EntityRef::new(EntityKind::Stream, s.stream_id).to_str(),
+                    "name": s.name,
+                })
+            })
+            .collect();
         sunrise_cli::json::print(&serde_json::json!({
             "badge": badge_code(b.kind),
             "pending": b.pending,
             "known_incomplete": b.known_incomplete,
             "needs_update": needs_update,
+            "relay_keeps_files": status.relay_keeps_files,
+            "forked": forked,
         }));
     } else {
         println!(
             "{}",
             strings::sync::status(badge_code(b.kind), i64::from(b.pending))
         );
-        for line in update_lines(&status) {
+        for line in update_lines(&status)
+            .into_iter()
+            .chain(forked_lines(&status))
+        {
             println!("{line}");
         }
     }
@@ -236,6 +266,17 @@ async fn once(core: &Core) -> CmdResult {
     match waited {
         Ok(()) => {
             println!("{}", strings::sync::live());
+            // Attachments move beside the session, and exiting ends it.
+            let transfers = tokio::time::timeout(
+                super::files::TRANSFER_DEADLINE,
+                core.attachment_transfers_settled(),
+            );
+            if super::files::showing_transfers(core, transfers)
+                .await
+                .is_err()
+            {
+                eprintln!("{}", strings::attachments::transfers_unfinished());
+            }
             // A shared stream's does not hold the account's own sync back.
             for line in update_lines(&sync_status(core).await?) {
                 println!("{line}");
@@ -284,6 +325,8 @@ mod tests {
             replay_remaining: None,
             needs_update: Vec::new(),
             other_gaps: false,
+            relay_keeps_files: false,
+            forked: Vec::new(),
         }
     }
 
@@ -337,6 +380,41 @@ mod tests {
                  sync: update Sunrise to receive changes to your account's records, which a newer version wrote\n\
                  sync: update Sunrise to receive changes to {unnamed}, which a newer version wrote"
             )
+        );
+    }
+
+    /// A relay too old to erase a file is said where sync problems are.
+    #[test]
+    fn a_relay_that_keeps_deleted_files_is_named() {
+        let mut last = status(SyncState::Live, 0);
+        assert!(update_lines(&last).is_empty());
+        last.relay_keeps_files = true;
+        assert_eq!(
+            update_lines(&last),
+            ["sync: the relay is too old to erase deleted files, and keeps them until it is updated"]
+        );
+    }
+
+    /// A stream one device wrote two histories in is named by its name, its id or
+    /// what it is.
+    #[test]
+    fn a_forked_stream_is_named() {
+        let mut last = status(SyncState::Live, 0);
+        assert!(forked_lines(&last).is_empty());
+        let forked = |stream_id, name: Option<&str>| sunrise_core::ForkedStream {
+            stream_id,
+            name: name.map(str::to_owned),
+        };
+        last.forked = vec![
+            forked([1; 16], Some("Garden")),
+            forked(sunrise_domain::META_DOMAIN_BYTES, None),
+        ];
+        assert_eq!(
+            forked_lines(&last),
+            [
+                strings::sync::forked("Garden"),
+                strings::sync::forked(&strings::sync::account_records()),
+            ]
         );
     }
 

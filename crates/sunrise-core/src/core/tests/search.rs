@@ -244,9 +244,13 @@ async fn a_snapshot_view_searches_on_its_own_connection() {
 fn age(path: &std::path::Path) {
     let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
     db.conn()
+        .execute_batch(crate::test_support::UNDO_0066)
+        .unwrap();
+    db.conn()
         .execute_batch(
             "DROP TABLE search_terms;
              ALTER TABLE tasks DROP COLUMN never_stale;
+             DROP TABLE pin_repairs;
              DELETE FROM schema_history WHERE storage_v >= 63;
              ALTER TABLE routines ADD COLUMN streak_counter INTEGER NOT NULL DEFAULT 0;
              ALTER TABLE routines ADD COLUMN last_completed_at_ms INTEGER;

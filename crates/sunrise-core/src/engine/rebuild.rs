@@ -183,6 +183,9 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("compaction_floor", Source),
         // What a restored vault's log no longer shows (ADR-0079).
         ("own_seq_floor", Source),
+        // When this device may look at a stream's pin again, and the forks it
+        // found in one (ADR-0084). No op carries either.
+        ("pin_repairs", Source),
         ("peer_frontiers", Source),
         ("stream_snapshots", Source),
         ("chain_heads_sent", Source),
@@ -230,6 +233,12 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("persons", Source),
         ("blob_uploads", Source),
         ("blob_fetches", Source),
+        ("blob_staging", Source),
+        ("blob_removals", Source),
+        ("blob_returns", Source),
+        // The blobs an op may have removed or brought back since this device
+        // last looked. A refold notes every one of them again.
+        ("blob_checks", Source),
         ("blob_cache", Source),
         ("blob_cache_backfill", Source),
         // The inverse of each planner commit, which `plan_undo` reads.

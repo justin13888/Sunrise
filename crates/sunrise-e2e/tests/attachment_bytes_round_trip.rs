@@ -3,7 +3,7 @@
 //!
 //! Two real `Core`s, the real `sunrise-server` relay, the real SSE + `POST`
 //! transport, and the relay's real `blobs/init` → `PUT` → `finalize` and
-//! `GET /blobs/{id}` routes. Nothing is mocked and nothing is shared between
+//! `GET /blobs/{id}/chunks/{i}` routes. Nothing is mocked and nothing is shared between
 //! the two vault directories, so the only path the ciphertext can take from one
 //! to the other is over TCP through the relay.
 //!

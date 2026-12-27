@@ -611,9 +611,14 @@ pub(super) async fn delete(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     }
     let mut items = Vec::with_capacity(rest.len());
     let mut titles = Vec::with_capacity(rest.len());
+    let mut has_files = false;
     for raw in rest {
         let id = task_id(raw)?;
         titles.push(read_task(ctx.core, id).await?.title);
+        has_files |= matches!(
+            ctx.core.query(Query::TaskAttachments(id)).await?,
+            QueryResult::Attachments(rows) if !rows.is_empty()
+        );
         items.push(BulkTaskItem {
             id,
             action: BulkTaskAction::Delete,
@@ -623,6 +628,9 @@ pub(super) async fn delete(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     ctx.submit(one_or_bulk(items), label).await?;
     for raw in rest {
         println!("deleted  {raw}");
+    }
+    if has_files {
+        eprintln!("{}", strings::attachments::erased_later());
     }
     Ok(())
 }

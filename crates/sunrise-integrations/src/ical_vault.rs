@@ -20,8 +20,8 @@
 //! refusing the other 200 events over it would make the feature useless. Each
 //! refusal is counted and reported instead.
 
-use crate::ical::{self, ICalNotice, NoticeCode};
-use crate::ical_map::{block_to_events, event_to_block, group_events};
+use crate::ical::{self, EventNotices, ICalNotice, NoticeCode, Notices};
+use crate::ical_map::{block_to_events, group_events, map_event, EventGroup, MAX_RULE_STEPS};
 use crate::IntegrationError;
 use sunrise_core::queries::BlockRow;
 use sunrise_core::{Command, Core, CoreError, EngineError, ImportedFields, Query, QueryResult};
@@ -54,7 +54,8 @@ pub struct ImportedBlock {
 pub struct ImportReport {
     /// The Blocks written, in file order.
     pub blocks: Vec<ImportedBlock>,
-    /// Events this build could not turn into a Block. Each has a notice.
+    /// Events this build could not turn into a Block. Each has a notice,
+    /// which events of one `UID` refused for one reason share.
     pub failed: u32,
     /// Everything the import could not carry, from every layer.
     pub notices: Vec<ICalNotice>,
@@ -92,85 +93,92 @@ pub async fn import(
     stream_id: Option<EntityRef>,
     source: &str,
 ) -> Result<ImportReport, IntegrationError> {
-    let calendar = ical::parse(text)?;
-    let mut report = ImportReport {
-        notices: calendar.notices,
-        ..ImportReport::default()
-    };
+    let mut notices = Notices::default();
+    let events = ical::read(text, &mut notices)?;
+    let mut report = ImportReport::default();
+    let mut steps = MAX_RULE_STEPS;
 
-    for group in group_events(&calendar.events) {
-        let mapped = match event_to_block(group.event, &group.overrides, stream_id) {
-            Ok(m) => m,
-            Err(notice) => {
+    for group in group_events(&events) {
+        let mut own = EventNotices::default();
+        match import_group(core, &group, stream_id, source, &mut steps, &mut own).await? {
+            Ok(block) => report.blocks.push(block),
+            Err(why) => {
                 report.failed += 1;
-                report.notices.push(notice);
-                continue;
-            }
-        };
-        report.notices.extend(mapped.notices);
-
-        // Asked before the write, because after it the answer is always
-        // "present". Only the reporting depends on it: the write itself is the
-        // same command either way.
-        let id = sunrise_domain::imported_block_id(source, &mapped.uid);
-        let created = !block_exists(core, id).await;
-        let title = mapped.draft.title.clone().unwrap_or_default();
-
-        let submit = |fields: ImportedFields| {
-            core.submit(Command::ImportBlock {
-                source: source.to_string(),
-                uid: mapped.uid.clone(),
-                draft: mapped.draft.clone(),
-                fields,
-            })
-        };
-        let mut written = submit(mapped.fields.clone()).await;
-        // A paired device that cannot draw a series yet would show its
-        // anchor alone, so the vault refuses one until every device can
-        // (ADR-0045 §7). The event then imports as its first occurrence, as
-        // it did before series, and a re-import once they can brings the
-        // series.
-        if let Err(CoreError::Engine(EngineError::FeatureUnsupportedByDevices { .. })) = &written {
-            if mapped.fields.has_series() {
-                report.notices.push(ICalNotice {
-                    code: NoticeCode::UnmappedProperty,
-                    uid: Some(mapped.uid.clone()),
-                    detail: "RRULE was dropped: a paired device cannot show a recurring block \
-                             until it is updated; only the first occurrence was imported"
-                        .into(),
-                });
-                written = submit(ImportedFields {
-                    rrule: None,
-                    exceptions: std::collections::BTreeMap::new(),
-                    ..mapped.fields.clone()
-                })
-                .await;
+                own.push(NoticeCode::Skipped, &why);
             }
         }
-        let res = match written {
-            Ok(res) => res,
-            // The core refused this one event's draft (a range whose order
-            // depends on the reader's zone, inverted in this one): that is the
-            // event's, reported like a mapper refusal, not the import's.
-            Err(CoreError::Engine(EngineError::Validation(e))) => {
-                report.failed += 1;
-                report.notices.push(ICalNotice {
-                    code: NoticeCode::Skipped,
-                    uid: Some(mapped.uid),
-                    detail: format!("the vault refused this event: {e}"),
-                });
-                continue;
-            }
-            Err(e) => return Err(IntegrationError::Core(e.to_string())),
-        };
-        report.blocks.push(ImportedBlock {
+        notices.of_event(&group.event.uid, own);
+    }
+    report.notices = notices.into_vec();
+    Ok(report)
+}
+
+/// Import one event with its overrides, or say why it has no Block. What the
+/// Block could not carry goes to `notices`; `steps` is the file's
+/// ([`MAX_RULE_STEPS`]).
+async fn import_group(
+    core: &Core,
+    group: &EventGroup<'_>,
+    stream_id: Option<EntityRef>,
+    source: &str,
+    steps: &mut usize,
+    notices: &mut EventNotices,
+) -> Result<Result<ImportedBlock, String>, IntegrationError> {
+    let mapped = match map_event(group.event, &group.overrides, stream_id, steps, notices) {
+        Ok(mapped) => mapped,
+        Err(why) => return Ok(Err(why)),
+    };
+
+    // Asked before the write, because after it the answer is always
+    // "present". Only the reporting depends on it: the write itself is the
+    // same command either way.
+    let id = sunrise_domain::imported_block_id(source, &mapped.uid);
+    let created = !block_exists(core, id).await;
+    let title = mapped.draft.title.clone().unwrap_or_default();
+
+    let submit = |fields: ImportedFields| {
+        core.submit(Command::ImportBlock {
+            source: source.to_string(),
+            uid: mapped.uid.clone(),
+            draft: mapped.draft.clone(),
+            fields,
+        })
+    };
+    let mut written = submit(mapped.fields.clone()).await;
+    // A paired device that cannot draw a series yet would show its anchor
+    // alone, so the vault refuses one until every device can (ADR-0045 §7).
+    // The event then imports as its first occurrence, as it did before
+    // series, and a re-import once they can brings the series.
+    if let Err(CoreError::Engine(EngineError::FeatureUnsupportedByDevices { .. })) = &written {
+        if mapped.fields.has_series() {
+            notices.push(
+                NoticeCode::UnmappedProperty,
+                "RRULE was dropped: a paired device cannot show a recurring block until it \
+                 is updated; only the first occurrence was imported",
+            );
+            written = submit(ImportedFields {
+                rrule: None,
+                exceptions: std::collections::BTreeMap::new(),
+                ..mapped.fields.clone()
+            })
+            .await;
+        }
+    }
+    match written {
+        Ok(res) => Ok(Ok(ImportedBlock {
             block: res.entity,
             uid: mapped.uid,
             title,
             created,
-        });
+        })),
+        // The core refused this one event's draft (a range whose order depends
+        // on the reader's zone, inverted in this one): that is the event's,
+        // reported like a mapper refusal, not the import's.
+        Err(CoreError::Engine(EngineError::Validation(e))) => {
+            Ok(Err(format!("the vault refused this event: {e}")))
+        }
+        Err(e) => Err(IntegrationError::Core(e.to_string())),
     }
-    Ok(report)
 }
 
 /// Render the Blocks in one window as an iCalendar document.

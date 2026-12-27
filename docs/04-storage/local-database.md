@@ -154,6 +154,15 @@ projections.
 * **Blob cache** — `blob_cache`, `blob_cache_backfill` (migration 0038). This
   device's index of its sealed blobs for the LRU, never an op and never synced.
   See [`blob-store.md`](./blob-store.md) §Cache eviction.
+* **Blob lifecycle** — `blob_staging`, `blob_removals`, `blob_returns`,
+  `blob_checks` (migration 0066). The
+  blobs an attach is still writing, whose chunks a launch deletes when it finds
+  the row; the ones nothing live names, with the op that removed each, how long
+  this device has witnessed that, and which copies have been erased; and the ones
+  an op brought back, with whether the relay has been told; and the ones an op
+  may have removed or brought back since this device last looked. Local to this
+  device. See
+  [`../02-domain/attachments.md`](../02-domain/attachments.md) §Deletion.
 * **Devices** — `devices`, `device_revocations`, `device_revoke_ops`,
   `device_read_bounds`, `device_features`, `device_preferences`. The known
   devices, the revocation register, the ledger it is derived from, the monotone
@@ -166,6 +175,12 @@ projections.
 signing seed sealed under the vault root. `outbox` tracks ops still to push
 (`acked_at_ms IS NULL` = pending). `sync_cursors` records the highest applied
 `seq` per `(stream_id, device_id)` for gap detection and pull resumption.
+
+`pin_repairs` (migration 0065) is what this device remembers of the snapshot
+record the relay pins for each stream: when it may look at it again, how often
+that failed, and the forks it found in one
+([`compaction.md`](./compaction.md) §Transport, Repairing a pin). No op carries
+it.
 
 ### Wrapped stream keys — `stream_keys`
 

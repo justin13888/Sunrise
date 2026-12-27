@@ -4,10 +4,11 @@
 use super::lex::{param, split_property, unescape};
 use super::time::{offset_value, parse_bare_time};
 use super::windows::{self, ZONES};
-use super::ICalTime;
+use super::{count_work, ICalTime};
 use jiff::civil::{Date, DateTime, Weekday};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, Timestamp};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 /// The most changes of offset one `VTIMEZONE` may list, a rule counting as 20. A full
@@ -19,9 +20,21 @@ const MAX_LISTED_ONSETS: usize = 1_000;
 /// every known zone. A real file defines a handful of zones.
 const MAX_MATCHES: usize = 64;
 
+/// How many times one document may have a definition of its own compared with
+/// the zone it is named for. Past this, the name is kept and nothing is said:
+/// a real file has a few zones, and a few old years in each.
+const MAX_JUDGED: usize = 256;
+
+/// The longest `TZID` that is looked up, in bytes. No real name is near it, and
+/// one is looked up again for every date it is given to.
+const MAX_TZID: usize = 255;
+
 /// How many changes of a known zone's offset are looked at, from 1970 on:
 /// past every one a database lists, and into the rule that repeats after them.
 const MAX_CHANGES: usize = 400;
+
+/// How many years of a rule's onsets [`Observance::ruled_onsets`] looks at.
+const RULED_YEARS: usize = 3;
 
 /// What a `TZID` means for one wall-clock time.
 pub(super) enum Reading {
@@ -87,15 +100,25 @@ impl Zones {
     /// history and future are in the database. Where the two are plainly
     /// different zones, the reading says so.
     pub(super) fn resolve(&mut self, tzid: &str, at: DateTime) -> Reading {
+        if tzid.len() > MAX_TZID {
+            return Reading::Unknown;
+        }
+        count_work(tzid.len());
         let defined = self.defined.get(tzid);
         let named = known_name(tzid).or_else(|| defined?.location.clone());
         if let Some(name) = named {
             let contradicted = defined.is_some_and(|definition| {
+                let key = (tzid.to_string(), at.year());
                 definition.reads_apart(&name, at)
-                    && *self
-                        .foreign
-                        .entry((tzid.to_string(), at.year()))
-                        .or_insert_with(|| definition.contradicts(&name, at.year()))
+                    && match self.foreign.get(&key) {
+                        Some(found) => *found,
+                        None if self.foreign.len() >= MAX_JUDGED => false,
+                        None => {
+                            let found = definition.contradicts(&name, at.year());
+                            self.foreign.insert(key, found);
+                            found
+                        }
+                    }
             });
             return if contradicted {
                 Reading::Contradicted(name)
@@ -167,39 +190,77 @@ fn offsets_kept(name: &str) -> Vec<Offset> {
 struct Definition {
     /// `X-LIC-LOCATION`: the IANA name libical writes beside its own `TZID`.
     location: Option<String>,
-    /// `STANDARD` and `DAYLIGHT` alike: nothing here needs to know which.
-    observances: Vec<Observance>,
+    /// The offset before every change. `None` when `X-LIC-LOCATION` was all
+    /// there was to read.
+    before: Option<Offset>,
+    /// The changes given one by one, by when they have happened.
+    listed: Vec<Listed>,
+    /// The `STANDARD`s and `DAYLIGHT`s with a rule, and where in the file each
+    /// comes: nothing here needs to know which of the two it is.
+    ruled: Vec<(usize, Observance)>,
+}
+
+/// A change of offset, ordered by the onset it is for. Of two for one moment
+/// the first in the file counts.
+type Change = (DateTime, Reverse<usize>, Offset);
+
+/// The change in force from one listed onset to the next.
+struct Listed {
+    /// When clocks read as if the onset has happened.
+    from: DateTime,
+    latest: Change,
 }
 
 impl Definition {
+    fn new(location: Option<String>, observances: Vec<Observance>) -> Self {
+        let first = observances.iter().min_by_key(|o| o.start);
+        let mut listed: Vec<Listed> = Vec::new();
+        for (i, o) in observances.iter().enumerate() {
+            for onset in std::iter::once(&o.start).chain(&o.listed) {
+                if let Ok(from) = onset.checked_add(o.skipped()) {
+                    let latest = (*onset, Reverse(i), o.to);
+                    listed.push(Listed { from, latest });
+                }
+            }
+        }
+        listed.sort_by_key(|l| l.from);
+        for i in 1..listed.len() {
+            listed[i].latest = listed[i].latest.max(listed[i - 1].latest);
+        }
+        Self {
+            location,
+            before: first.map(|o| o.from),
+            listed,
+            ruled: observances
+                .into_iter()
+                .enumerate()
+                .filter(|(_, o)| o.yearly.is_some())
+                .collect(),
+        }
+    }
+
     /// The offset in force when the zone's clocks read `at`. A time the clocks
     /// skip is read at the offset before the change, and one they repeat as
     /// the first of the two (RFC 5545 §3.3.5).
     fn offset_at(&self, at: DateTime) -> Offset {
-        let mut latest: Option<(DateTime, Offset)> = None;
-        for o in &self.observances {
-            for onset in o.onsets_before(at) {
-                if latest.is_none_or(|(seen, _)| onset > seen) {
-                    latest = Some((onset, o.to));
-                }
-            }
-        }
-        latest.map_or_else(
-            || {
-                self.observances
-                    .iter()
-                    .min_by_key(|o| o.start)
-                    .map_or(Offset::UTC, |o| o.from)
-            },
-            |(_, offset)| offset,
+        let halvings = self.listed.len().checked_ilog2().unwrap_or(0);
+        count_work(halvings as usize + RULED_YEARS * self.ruled.len());
+        let begun = self.listed.partition_point(|l| l.from <= at);
+        let listed = begun.checked_sub(1).map(|i| self.listed[i].latest);
+        let ruled = self.ruled.iter().flat_map(|(i, o)| {
+            o.ruled_onsets(at)
+                .map(move |onset| (onset, Reverse(*i), o.to))
+        });
+        listed.into_iter().chain(ruled).max().map_or_else(
+            || self.before.unwrap_or(Offset::UTC),
+            |(_, _, offset)| offset,
         )
     }
 
     /// Whether the zone `name` and this definition of it read `at` as two
     /// different moments.
     fn reads_apart(&self, name: &str, at: DateTime) -> bool {
-        // `X-LIC-LOCATION` may have been all there was to read.
-        !self.observances.is_empty()
+        self.before.is_some()
             && TimeZone::get(name).is_ok_and(|tz| {
                 tz.to_timestamp(at).ok() != self.offset_at(at).to_timestamp(at).ok()
             })
@@ -214,6 +275,7 @@ impl Definition {
     /// in a file with nothing wrong in it. Such a definition is old or
     /// simplified, and its offsets are ones the zone did keep.
     fn contradicts(&self, name: &str, year: i16) -> bool {
+        count_work(MAX_CHANGES);
         let kept = offsets_kept(name);
         (1..=12)
             .filter_map(|month| Date::new(year, month, 1).ok())
@@ -267,13 +329,16 @@ struct Observance {
 }
 
 impl Observance {
-    /// The onsets that have happened when the clocks read `at`: every listed
-    /// one, and the last ones the rule gives.
-    fn onsets_before(&self, at: DateTime) -> impl Iterator<Item = DateTime> + '_ {
-        // Clocks put forward skip from the onset to this much after it, and a
-        // time in between is still read on the old clock.
-        let skipped =
-            SignedDuration::from_secs(i64::from((self.to.seconds() - self.from.seconds()).max(0)));
+    /// How much clocks put forward skip from the onset: a time in between is
+    /// still read on the old clock.
+    fn skipped(&self) -> SignedDuration {
+        SignedDuration::from_secs(i64::from((self.to.seconds() - self.from.seconds()).max(0)))
+    }
+
+    /// The last onsets the rule gives that have happened when the clocks read
+    /// `at`.
+    fn ruled_onsets(&self, at: DateTime) -> impl Iterator<Item = DateTime> + '_ {
+        let skipped = self.skipped();
         let ruled = self.yearly.iter().flat_map(move |rule| {
             let last = rule
                 .until
@@ -284,10 +349,7 @@ impl Observance {
             // before the onset of the year it names.
             (last.saturating_sub(2)..=last).filter_map(|year| self.ruled_onset(rule, year))
         });
-        std::iter::once(self.start)
-            .chain(self.listed.iter().copied())
-            .chain(ruled)
-            .filter(move |onset| onset.checked_add(skipped).is_ok_and(|begun| begun <= at))
+        ruled.filter(move |onset| onset.checked_add(skipped).is_ok_and(|begun| begun <= at))
     }
 
     /// The rule's onset in `year`, if the rule was in force then.
@@ -418,13 +480,7 @@ impl OpenZone {
             .location
             .as_deref()
             .is_some_and(|l| known_name(l).is_some());
-        (usable || named).then_some((
-            self.id?,
-            Definition {
-                location: self.location,
-                observances: self.observances,
-            },
-        ))
+        (usable || named).then_some((self.id?, Definition::new(self.location, self.observances)))
     }
 }
 

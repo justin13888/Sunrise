@@ -9,7 +9,11 @@
 //!   blob routes, chunked at the relay's chunk ceiling, and pins it as the
 //!   stream's latest. A record is a blob and not a frame because it outgrows
 //!   the 4 MiB frame cap past a few thousand tasks. A pinned record that states
-//!   more than its own is applied first ([`replace_pin`]).
+//!   more than its own is applied first ([`pins`]).
+//! - **Repair.** A device that is not the compactor does the same for a pin
+//!   that has lacked ops it holds for days (ADR-0084).
+//!   [`pins::repair_pin`] is that repair for one stream, for a caller with evidence
+//!   of its own.
 //! - **Recover.** A device the relay answers with `SYNC_CURSOR_GAP` — one
 //!   offline past the relay's op retention, or a new device joining an old
 //!   account, whose empty cursors are below everything retained — fetches the
@@ -27,16 +31,20 @@
 //! writer, its frontier against this replica's own chain. This module checks
 //! only that the bytes are the ones the relay pinned.
 
+mod pins;
+
+pub(crate) use self::pins::{publish, Withheld};
+
 use std::collections::{HashMap, HashSet};
 
 use sunrise_error::ErrorCode;
-use sunrise_sync::{SnapshotPin, SnapshotPinned, SyncState, Transport, TransportError};
+use sunrise_sync::{SnapshotPin, SyncState, Transport, TransportError};
 
+use crate::blob_transfer::{read_record, RATE_LIMIT_WAIT_TOTAL};
+use crate::blob_upload::put_chunk_within_budget;
 use crate::bytes::hex_short;
-use crate::core::{Core, CoreError, MetaRead, PinRead, PinReadiness};
-use crate::engine::{
-    covers, EngineError, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM,
-};
+use crate::core::{Core, CoreError, MetaRead};
+use crate::engine::{EngineError, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM};
 use crate::sync_driver::{encode_subscribe_all, note_shared_gap as note_gap, Outgoing, SyncShared};
 
 /// The largest chunk a record is uploaded in: the relay's per-chunk ceiling
@@ -63,290 +71,16 @@ pub(crate) fn blob_id_of(record: &[u8]) -> [u8; 16] {
     id
 }
 
-/// Publish every snapshot record this replica should (see
-/// [`Core::snapshots_to_publish`]). Returns whether reading a pinned record
-/// taught this vault anything: its cursors moved, so the session has to
-/// re-subscribe.
-///
-/// `meta` is how much of the vault-meta stream this session has read. Failures
-/// are logged and left for the next tick, which asks again: nothing is queued,
-/// because the record itself is the durable state and the relay's pin is what
-/// says whether it arrived.
-pub(crate) async fn publish<T: Transport + ?Sized>(
-    core: &Core,
-    transport: &mut T,
-    withheld: &mut Withheld,
-    meta: MetaRead,
-) -> bool {
-    let Ok(due) = core.snapshots_to_publish() else {
-        return false;
-    };
-    let mut learned = false;
-    for own in due {
-        let stream = own.stream;
-        let outcome = replace_pin(core, transport, own, meta, withheld, &mut learned).await;
-        match outcome {
-            Ok(()) => {}
-            Err(TransportError::Unsupported) => break,
-            Err(e) => tracing::warn!(
-                ev = "sync.snapshot.publish_failed",
-                err_code = "SYNC_NETWORK_UNAVAILABLE",
-                err_kind = "transient",
-                retryable = true,
-                stream_h = hex_short(&stream),
-                cause = %e,
-                "a snapshot record did not reach the relay; the next tick tries again"
-            ),
-        }
-    }
-    learned
-}
-
-/// A record a session kept back, because the relay pins one it could not read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Held {
-    /// This replica's record, and the pinned one it does not cover. Neither
-    /// changes under its id.
-    own: [u8; 16],
-    pinned: [u8; 16],
-    /// What this vault held when it last read the pin. The same pair is
-    /// fetched again only once that has changed.
-    readiness: PinReadiness,
-    /// The refusal the vault-meta stream could still overturn, where that is
-    /// why the pin was kept.
-    doubt: Option<Doubt>,
-}
-
-/// A pin refused for a reason an op of the vault-meta stream can make untrue
-/// ([`PinRead::Doubted`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Doubt {
-    /// [`PinRead::Doubted::read`].
-    read: bool,
-}
-
-impl Doubt {
-    /// Whether nothing that could overturn the refusal is still to come, for a
-    /// vault that has read `meta` of the vault-meta stream.
-    ///
-    /// With a gap on that stream something may be, in a record another device
-    /// pins, so a record of any other stream waits for the gap to close. The
-    /// vault-meta stream's own record cannot wait for that, since it is what
-    /// would close it: once the ops it carries have been read, waiting for
-    /// longer brings nothing.
-    fn settled(self, meta: MetaRead) -> bool {
-        match meta {
-            MetaRead::Behind => false,
-            MetaRead::Gapped => self.read,
-            MetaRead::Whole => true,
-        }
-    }
-}
-
-/// The records a session kept back, by stream.
-pub(crate) type Withheld = HashMap<[u8; 16], Held>;
-
-/// How often [`replace_pin`] starts over because the pin changed under it. The
-/// next tick goes on from there.
-const PIN_ROUNDS: u32 = 3;
-
-/// Make `own` its stream's pinned record, without losing what the one it
-/// replaces holds. Sets `learned` when that one was applied here.
-///
-/// A device back from an absence elects itself compactor again if its id is the
-/// least, and writes a record on its first tick, which can come before it has
-/// read what it missed. The relay deletes the blob a new pin replaces, so
-/// pinning that record would destroy the only copy of ops the relay no longer
-/// keeps, for this device and for every other behind it (#1530). So a pin `own`
-/// does not cover is read first:
-///
-/// - one this vault can apply, or holds already, is applied, and the record
-///   published is a new one that covers both;
-/// - one refused for a reason that can never become untrue is replaced;
-/// - one refused for what an op of the vault-meta stream can overturn, such as
-///   its writer's revocation, stays until this vault has read that stream and a
-///   second look agrees ([`Doubt::settled`]). Then it is replaced;
-/// - one that may be read later stays, and is read again once something it may
-///   wait for has changed ([`PinReadiness`]).
-///
-/// It does not ask who the stream's compactor is.
-async fn replace_pin<T: Transport + ?Sized>(
-    core: &Core,
-    transport: &mut T,
-    mut own: Publishable,
-    meta: MetaRead,
-    withheld: &mut Withheld,
-    learned: &mut bool,
-) -> Result<(), TransportError> {
-    let stream = own.stream;
-    // The pin `own` was written again to cover.
-    let mut covered = None;
-    for _ in 0..PIN_ROUNDS {
-        let pin = transport.snapshot_latest(&stream).await?.map(|p| p.blob_id);
-        if pin == Some(own.blob_id) {
-            core.note_snapshot_published(stream, own.blob_id);
-            return Ok(());
-        }
-        if let Some(pinned) = pin.filter(|p| covered != Some(*p)) {
-            let readiness = core.pin_readiness(meta).map_err(local)?;
-            let before = withheld.get(&stream).filter(|h| h.pinned == pinned);
-            if before.is_some_and(|h| {
-                h.own == own.blob_id
-                    && h.readiness == readiness
-                    && !h.doubt.is_some_and(|d| d.settled(readiness.meta))
-            }) {
-                return Ok(());
-            }
-            let doubted_before = before.is_some_and(|h| h.doubt.is_some());
-            match weigh(core, transport, &own, &pinned).await? {
-                Weighed::Replace => {}
-                Weighed::Moved => continue,
-                Weighed::Read(read) => {
-                    let mut hold = |reason, doubt| {
-                        withheld.insert(
-                            stream,
-                            Held {
-                                own: own.blob_id,
-                                pinned,
-                                readiness,
-                                doubt,
-                            },
-                        );
-                        tracing::info!(
-                            ev = "sync.snapshot.withheld",
-                            stream_h = hex_short(&stream),
-                            blob_h = hex_short(&pinned),
-                            reason,
-                            "the relay pins a snapshot record this device's cannot replace yet, so it stays"
-                        );
-                    };
-                    match read {
-                        PinRead::Applied | PinRead::Held => {
-                            *learned |= read == PinRead::Applied;
-                            let Some(both) = core.rewrite_snapshot(stream).map_err(local)? else {
-                                hold("gap", None);
-                                return Ok(());
-                            };
-                            // This vault's own unsent op is in it: the tick
-                            // after the relay has that op publishes it.
-                            if core.covers_unsent(&both).map_err(local)? {
-                                return Ok(());
-                            }
-                            own = both;
-                            covered = Some(pinned);
-                            continue;
-                        }
-                        PinRead::Refused(kind) => note_refused(&stream, &pinned, kind),
-                        PinRead::Doubted { kind, read } => {
-                            let doubt = Doubt { read };
-                            if !(doubted_before && doubt.settled(readiness.meta)) {
-                                hold(kind.reason(), Some(doubt));
-                                return Ok(());
-                            }
-                            note_refused(&stream, &pinned, kind);
-                        }
-                        PinRead::NotYet(reason) => {
-                            hold(reason, None);
-                            return Ok(());
-                        }
-                    }
-                }
-            }
-        }
-        let committed = upload(transport, &stream, &own.record).await?;
-        // A relay that knows no `replaces` pins whatever it is sent, so the
-        // upload is not left between the comparison and the pin.
-        if transport.snapshot_latest(&stream).await?.map(|p| p.blob_id) != pin {
-            continue;
-        }
-        match transport
-            .snapshot_pin(&stream, &committed, pin.as_ref())
-            .await?
-        {
-            SnapshotPinned::Pinned => {
-                withheld.remove(&stream);
-                core.note_snapshot_published(stream, own.blob_id);
-                tracing::info!(
-                    ev = "sync.snapshot.published",
-                    stream_h = hex_short(&stream),
-                    blob_h = hex_short(&own.blob_id),
-                    n_bytes = own.record.len() as u64,
-                    "this stream's snapshot record is pinned on the relay for devices that need it"
-                );
-                return Ok(());
-            }
-            // Another device pinned first: its record is weighed like any other.
-            SnapshotPinned::Superseded => {}
-        }
-    }
-    Ok(())
-}
-
-/// What a pinned record means for the one that would replace it.
-enum Weighed {
-    /// It holds nothing the other lacks, or nothing at all.
-    Replace,
-    /// It states more than the other does, and was read.
-    Read(PinRead),
-    /// It is not the pin any more.
-    Moved,
-}
-
-/// Fetch the record the relay pins as `pinned`, and read it if `own` does not
-/// cover it.
-async fn weigh<T: Transport + ?Sized>(
-    core: &Core,
-    transport: &mut T,
-    own: &Publishable,
-    pinned: &[u8; 16],
-) -> Result<Weighed, TransportError> {
-    // Twice, so that one damaged transfer does not cost the record.
-    for _ in 0..2 {
-        match transport.blob_fetch(pinned).await? {
-            Some(record) if blob_id_of(&record) == *pinned => {
-                return if covers(&own.record, &record) {
-                    Ok(Weighed::Replace)
-                } else {
-                    core.read_pinned_snapshot(&record)
-                        .map(Weighed::Read)
-                        .map_err(local)
-                };
-            }
-            Some(_) => {}
-            None => break,
-        }
-    }
-    // Its pin stands over a blob that is gone, or is not the one it names: it
-    // helps no device.
-    let now = transport.snapshot_latest(&own.stream).await?;
-    if now.is_some_and(|p| p.blob_id == *pinned) {
-        Ok(Weighed::Replace)
-    } else {
-        Ok(Weighed::Moved)
-    }
-}
-
-/// Say that a pin was refused, and is about to be replaced.
-fn note_refused(stream: &[u8; 16], pinned: &[u8; 16], kind: SnapshotRefusal) {
-    tracing::warn!(
-        ev = "sync.snapshot.replaced_refused",
-        stream_h = hex_short(stream),
-        blob_h = hex_short(pinned),
-        reason = kind.reason(),
-        "the relay pins a snapshot record this device refuses; replacing it"
-    );
-}
-
-/// A failure of this vault's own while it published: the next tick tries again.
-fn local(e: impl std::fmt::Display) -> TransportError {
-    TransportError::Protocol(e.to_string())
-}
-
 /// Upload `bytes` through the blob routes in chunks of at most the relay's
 /// ceiling, filed under `stream`, and return the committed blob id.
 ///
 /// Shared with the key bundle's publish (ADR-0069), which travels the same
 /// way.
+///
+/// Attachments spend the same byte budget at the relay, in chunks sent beside
+/// the session, so a refusal for its rate limit is waited out here as it is
+/// there. None of them is sent meanwhile: the session polls those transfers
+/// only while it does nothing else, so the budget this waits for is its own.
 pub(crate) async fn upload<T: Transport + ?Sized>(
     transport: &mut T,
     stream: &[u8; 16],
@@ -357,9 +91,10 @@ pub(crate) async fn upload<T: Transport + ?Sized>(
     let upload = transport
         .blob_init(stream, count, bytes.len() as u64)
         .await?;
+    let mut patience = RATE_LIMIT_WAIT_TOTAL;
     for (idx, chunk) in chunks.iter().enumerate() {
         let idx = u32::try_from(idx).unwrap_or(u32::MAX);
-        transport.blob_put_chunk(&upload, idx, chunk).await?;
+        put_chunk_within_budget(transport, &upload, idx, chunk, &mut patience).await?;
     }
     let hashes: Vec<[u8; 32]> = chunks
         .iter()
@@ -435,7 +170,7 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
         }
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match transport.blob_fetch(&pin.blob_id).await {
+    let record = match read_record(transport, &pin.blob_id, None).await {
         Ok(Some(bytes)) => bytes,
         // Replaced by a newer pin between the two reads; the next gap asks
         // again and finds that one.
@@ -454,6 +189,10 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
         Ok(SnapshotApplied::Pending { .. }) => Recovery::Deferred("pending"),
         Err(CoreError::Engine(EngineError::UnknownDevice)) => Recovery::Deferred("unknown_device"),
         Err(CoreError::Engine(EngineError::NewerBuild(_))) => Recovery::NeedsUpdate,
+        Err(CoreError::Engine(EngineError::SnapshotRefused {
+            kind: SnapshotRefusal::OtherHistory,
+            ..
+        })) => join_other_history(core, stream, &record),
         Err(CoreError::Engine(EngineError::SnapshotRefused { kind, .. }))
             if kind.revised_by() != RevisedBy::Nothing =>
         {
@@ -478,6 +217,31 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
         Recovery::NeedsUpdate | Recovery::Failed(_) | Recovery::Unchanged => {}
     }
     outcome
+}
+
+/// Catch up from `record`, whose frontier disagrees with this vault's chain of
+/// some device (`crate::engine::ForkJoined`): what it states of every other
+/// device closes a gap as any record does.
+fn join_other_history(core: &Core, stream: [u8; 16], record: &[u8]) -> Recovery {
+    match core.join_fork(record) {
+        Ok(fork) if fork.missing > 0 => Recovery::Deferred("pending"),
+        Ok(fork) => {
+            core.note_pin_forked(stream, &fork.forks);
+            if fork.raised {
+                Recovery::Applied
+            } else {
+                Recovery::Failed("covered")
+            }
+        }
+        Err(CoreError::Engine(EngineError::UnknownDevice)) => Recovery::Deferred("unknown_device"),
+        Err(CoreError::Engine(EngineError::NewerBuild(_))) => Recovery::NeedsUpdate,
+        Err(CoreError::Engine(EngineError::SnapshotRefused { kind, .. }))
+            if kind.revised_by() != RevisedBy::Nothing =>
+        {
+            Recovery::Deferred(kind.reason())
+        }
+        Err(_) => Recovery::Failed("rejected"),
+    }
 }
 
 /// Fetch, check and apply the owner's pinned snapshot record of `stream`, a
@@ -509,7 +273,7 @@ pub(crate) async fn recover_shared<T: Transport + ?Sized>(
         Err(e) if is_grant_refusal(&e) => return refused(tried, "grant_revoked"),
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match transport.blob_fetch_granted(&pin.blob_id, &grant).await {
+    let record = match read_record(transport, &pin.blob_id, Some(&grant)).await {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Recovery::Deferred("not_on_relay"),
         Err(TransportError::Unsupported) => return Recovery::Failed("unsupported"),
@@ -594,11 +358,12 @@ pub(crate) struct GapRecovery {
     tried: TriedPins,
     /// Streams the relay reported a gap on, in a replay that has not ended.
     gapped: HashSet<[u8; 16]>,
-    /// Whether an op of the vault-meta stream was refused because no key held
-    /// here opens it, since the relay last finished replaying the stream, and
-    /// in the replay before that. It is not in the log, and the relay sends it
-    /// again with every replay until it opens.
-    meta_unopened: [bool; 2],
+    /// Whether an op of the vault-meta stream was refused for something that
+    /// may still come ([`Core::may_apply_later`]), since the relay last
+    /// finished replaying the stream, and in the replay before that. It is not
+    /// in the log, and the relay sends it again with every replay until it
+    /// applies.
+    meta_unread: [bool; 2],
     /// Whether this session already fetched the account's key bundle
     /// (ADR-0069). Once per session: the relay pins one, and asking again
     /// inside the session cannot produce another.
@@ -618,8 +383,10 @@ impl GapRecovery {
             || [&self.gapped, &self.deferred, &self.failed]
                 .iter()
                 .any(|open| open.contains(&META_STREAM));
-        if !replayed || self.meta_unopened != [false; 2] {
+        if !replayed {
             MetaRead::Behind
+        } else if self.meta_unread != [false; 2] {
+            MetaRead::Unread
         } else if gapped {
             MetaRead::Gapped
         } else {
@@ -627,10 +394,16 @@ impl GapRecovery {
         }
     }
 
-    /// The receive path refused an op of `stream` with `e`.
-    pub(crate) fn op_refused(&mut self, stream: &[u8; 16], e: &CoreError) {
-        if *stream == META_STREAM && matches!(e, CoreError::Engine(EngineError::RemoteOpWrongKey)) {
-            self.meta_unopened[0] = true;
+    /// The receive path refused `envelope`, an op of `stream`, with `e`.
+    pub(crate) fn op_refused(
+        &mut self,
+        core: &Core,
+        stream: &[u8; 16],
+        envelope: &[u8],
+        e: &CoreError,
+    ) {
+        if *stream == META_STREAM && core.may_apply_later(envelope, e) {
+            self.meta_unread[0] = true;
         }
     }
 
@@ -646,7 +419,7 @@ impl GapRecovery {
     /// released ones already held.
     pub(crate) fn replay_ended(&mut self, shared: &SyncShared, stream: [u8; 16]) {
         if stream == META_STREAM {
-            self.meta_unopened = [false, self.meta_unopened[0]];
+            self.meta_unread = [false, self.meta_unread[0]];
         }
         if self.gapped.remove(&stream) {
             return;

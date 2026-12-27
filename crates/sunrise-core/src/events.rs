@@ -59,6 +59,28 @@ pub struct SyncStatus {
     /// [`Self::needs_update`], which no update fills.
     #[serde(default)]
     pub other_gaps: bool,
+    /// Whether the relay is too old to erase a file, so that it keeps every
+    /// one that was deleted until it is updated.
+    #[serde(default)]
+    pub relay_keeps_files: bool,
+    /// Streams in which a device of the account wrote two histories, as the
+    /// snapshot the relay pinned has shown (ADR-0084 §3). Each holds the edits
+    /// of both here. An op of either that is not one of the stream's items, such
+    /// as a focus record, is only on the devices that received it.
+    ///
+    /// [`crate::Query::SyncStatus`] answers it. It is empty in what
+    /// [`crate::Core::sync_status`] broadcasts.
+    #[serde(default)]
+    pub forked: Vec<ForkedStream>,
+}
+
+/// A stream a device wrote two histories in ([`SyncStatus::forked`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForkedStream {
+    /// The stream.
+    pub stream_id: [u8; 16],
+    /// Its name here, or `None` where it has none, as the vault-meta stream.
+    pub name: Option<String>,
 }
 
 /// A stream whose snapshot a newer build wrote, so this build cannot catch it
@@ -91,8 +113,8 @@ pub enum AttachmentFetchState {
     /// state the Cancel button belongs to.
     Requested,
     /// The document's `partial: true`: a transfer was started and abandoned,
-    /// by a cancel or by a relay that could not serve it. Re-asking restarts
-    /// from byte 0.
+    /// by a cancel or by a relay that could not serve it. Re-asking goes on
+    /// from the chunks that arrived.
     Partial,
 }
 
@@ -113,9 +135,8 @@ pub enum AttachmentFetchOutcome {
 /// One finished attachment fetch, broadcast inside the crate to the
 /// [`crate::Core::fetch_attachment`] call waiting on it.
 ///
-/// Only *finished* ones. There is no progress event, because there is no
-/// progress to report: the relay's `GET /blobs/{id}` is one response body, and
-/// a client that drew a percentage from anything would be drawing a guess.
+/// Only *finished* ones. How far a running one is, a client reads from
+/// [`crate::Core::attachment_transfers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AttachmentFetch {
     /// The attachment whose bytes were asked for.
