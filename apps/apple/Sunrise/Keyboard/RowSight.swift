@@ -94,6 +94,12 @@ final class RowSight {
         let row: EntityRef
     }
 
+    /// Which way a row that is not drawn is, and how far to go at a time.
+    private struct Bearing {
+        weak var list: PlatformScroller?
+        var distance: CGFloat
+    }
+
     /// The last row the list was asked to scroll to.
     private(set) var request: Request?
     /// A marker behind each row drawn, and more than one for a task that
@@ -102,6 +108,7 @@ final class RowSight {
     /// A marker behind each thing drawn over the rows.
     @ObservationIgnored private let covers = NSHashTable<CoverMarker>.weakObjects()
     @ObservationIgnored private var scrolling: Task<Void, Never>?
+    @ObservationIgnored private var bearing: Bearing?
 
     init() {
         #if os(iOS)
@@ -121,6 +128,33 @@ final class RowSight {
     }
 
     func scroll(to row: EntityRef) { request = Request(row: row) }
+
+    /// Scroll to the cursor each time it moves, and to every row asked for,
+    /// until cancelled. `start` is the cursor the list was drawn with, and
+    /// `draw` what ``bring(_:among:draw:)`` takes.
+    ///
+    /// Not a view's `onChange`: SwiftUI runs one of those only once in a
+    /// frame, and drops what changes later in it ("tried to update multiple
+    /// times per frame"). Two moves within a frame, from a held key or on a
+    /// busy machine, would leave the list on the row the first one reached.
+    func follow(
+        _ selection: ListSelection, from start: EntityRef?, draw: @escaping (EntityRef) -> Void
+    ) async {
+        let (changes, change) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        func watched() -> (cursor: EntityRef?, request: Request?) {
+            withObservationTracking { (selection.cursor, request) } onChange: { change.yield() }
+        }
+        var last = (cursor: start, request: request)
+        change.yield()
+        for await _ in changes {
+            let now = watched()
+            let row = now.cursor == last.cursor ? nil : now.cursor
+            let asked = now.request == last.request ? nil : now.request?.row
+            last = now
+            guard let row = row ?? asked else { continue }
+            bring(row, among: selection.ids) { draw(row) }
+        }
+    }
 
     /// Whether a key may act on the cursor's row. If the user cannot read the
     /// row, it may not, and the list scrolls to it.
@@ -154,6 +188,7 @@ final class RowSight {
     /// taller than was guessed, only once they have been scrolled to.
     func bring(_ row: EntityRef, among order: [EntityRef], draw: @escaping () -> Void) {
         scrolling?.cancel()
+        takeBearing(of: row, among: order)
         if !step(to: row, first: true) { draw() }
         scrolling = Task { [weak self] in
             var (still, waited, asked) = (0, 0, 1)
@@ -183,7 +218,19 @@ final class RowSight {
 
     /// Most of a screenful towards a row that is not drawn, from the row that
     /// is and comes nearest to it in the list.
+    ///
+    /// At a large text size the headings of a few empty days fill the screen.
+    /// With no row drawn there, it goes on the way it was going, and turns
+    /// back at the end of the list.
     private func page(towards row: EntityRef, among order: [EntityRef]) {
+        takeBearing(of: row, among: order)
+        guard let bearing, let list = bearing.list else { return }
+        let before = list.offset
+        list.inside.scroll(by: bearing.distance)
+        if list.offset == before { self.bearing?.distance.negate() }
+    }
+
+    private func takeBearing(of row: EntityRef, among order: [EntityRef]) {
         let places = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         guard let wanted = places[row] else { return }
         let drawn = markers.allObjects.compactMap { marker in
@@ -192,7 +239,7 @@ final class RowSight {
         guard let (marker, index, height) = drawn.min(by: { abs($0.1 - wanted) < abs($1.1 - wanted) }) else {
             return
         }
-        marker.scroll(by: height * (wanted < index ? -0.8 : 0.8))
+        bearing = Bearing(list: marker.scroller, distance: height * (wanted < index ? -0.8 : 0.8))
     }
 
     /// One scroll towards the nearest place `row` is drawn. `false` if it is
@@ -324,6 +371,7 @@ final class RowMarker: SightMarker {
 #if os(macOS)
 typealias PlatformView = NSView
 typealias PlatformWindow = NSWindow
+typealias PlatformScroller = NSScrollView
 
 private struct Marker<Drawn: SightMarker>: NSViewRepresentable {
     let make: () -> Drawn
@@ -383,6 +431,7 @@ private extension NSView {
 private extension NSScrollView {
     /// The view its content is in.
     var inside: NSView { contentView }
+    var offset: CGFloat { contentView.bounds.minY }
 }
 
 private extension NSWindow {
@@ -401,6 +450,7 @@ private extension NSWindow {
 #else
 typealias PlatformView = UIView
 typealias PlatformWindow = UIWindow
+typealias PlatformScroller = UIScrollView
 
 private struct Marker<Drawn: SightMarker>: UIViewRepresentable {
     let make: () -> Drawn
@@ -454,39 +504,7 @@ private extension UIView {
 private extension UIScrollView {
     /// The view its content is in.
     var inside: UIView { self }
-}
-
-/// Where the software keyboard is, while it is up. The lists are inset for it,
-/// but only once they have been laid out again, and not for one that floats.
-@MainActor
-private final class SoftwareKeyboard: NSObject {
-    static let shared = SoftwareKeyboard()
-    /// In the screen's coordinates.
-    private(set) var frame = CGRect.zero
-
-    override private init() {
-        super.init()
-        let moves = [
-            UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification
-        ]
-        for name in moves {
-            NotificationCenter.default.addObserver(self, selector: #selector(moved), name: name, object: nil)
-        }
-        let ends = [UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification]
-        for name in ends {
-            NotificationCenter.default.addObserver(self, selector: #selector(left), name: name, object: nil)
-        }
-    }
-
-    @objc private func moved(_ note: Notification) {
-        frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
-    }
-
-    /// With a hardware keyboard the last frame said before it goes is not the
-    /// one it goes to: a strip along the bottom that is not on screen.
-    @objc private func left(_ note: Notification) {
-        frame = .zero
-    }
+    var offset: CGFloat { contentOffset.y }
 }
 
 private extension UIWindow {

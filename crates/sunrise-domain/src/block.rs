@@ -147,14 +147,24 @@ impl Block {
         BlockKind::acted_on(self.kind.as_ref(), self.source.as_ref())
     }
 
+    /// Whether the block repeats: it has a rule, and one a block can repeat
+    /// by. A rule that repeats after completion (ADR-0082) is a routine's. No
+    /// command writes one on a block, but another device may have, so it is
+    /// kept and the block reads as a single one, at its own times.
+    #[must_use]
+    pub fn recurs(&self) -> bool {
+        self.rrule.as_ref().is_some_and(series::repeats_a_block)
+    }
+
     /// The series a recurring block holds: its anchor range, rule and
-    /// exceptions, for [`expand_block`]. `None` for a block with no `rrule`.
+    /// exceptions, for [`expand_block`]. `None` for a block that does not
+    /// recur ([`Self::recurs`]).
     #[must_use]
     pub fn series(&self) -> Option<BlockSeries> {
         Some(BlockSeries {
             starts_at: self.starts_at.clone(),
             ends_at: self.ends_at.clone(),
-            rrule: self.rrule.clone()?,
+            rrule: self.rrule.clone().filter(series::repeats_a_block)?,
             exceptions: self.exceptions.clone(),
         })
     }
@@ -648,6 +658,24 @@ mod tests {
             .map(|o| o.key)
             .collect();
         assert_eq!(keys, ["2026-03-04T09:00", "2026-03-06T09:00"]);
+    }
+
+    /// A rule that repeats after completion is kept and leaves the block a
+    /// single one, valid as it stands (#1584).
+    #[test]
+    fn a_block_with_a_rule_for_routines_does_not_recur() {
+        let b = Block {
+            rrule: Some(RRule::parse("FREQ=AFTER_COMPLETION;UNIT=day").unwrap()),
+            ..block()
+        };
+        assert_eq!(b.series(), None);
+        assert!(!b.recurs());
+        b.validate_invariants(&TimeZone::UTC).unwrap();
+        let weekly = Block {
+            rrule: Some(RRule::parse("FREQ=WEEKLY").unwrap()),
+            ..block()
+        };
+        assert!(weekly.recurs() && !block().recurs());
     }
 
     #[test]

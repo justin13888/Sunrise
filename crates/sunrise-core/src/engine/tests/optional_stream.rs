@@ -4,6 +4,7 @@
 use super::*;
 use crate::engine::block::read_block;
 use crate::engine::routine::read_routine;
+use crate::engine::{Facet, Replay};
 use proptest::prelude::*;
 use sunrise_domain::{Disposition, StreamId, PRIVATE_DOMAIN_BYTES};
 
@@ -634,6 +635,173 @@ fn a_stream_deletion_is_never_half_visible() {
             break;
         }
     }
+}
+
+fn restore(e: &Engine, db: &mut Db, id: EntityRef, items: &[EntityRef]) {
+    let items = items.to_vec();
+    e.apply(db, Command::RestoreStream { id, items }).unwrap();
+}
+
+/// A restore of a stream with its items is one group: a replica that holds
+/// some of its members shows none of them, and once it holds the last it
+/// shows the stream with every item in it, sealed under its domain again.
+#[test]
+fn a_stream_restored_with_its_items_is_never_half_visible() {
+    let mut withheld = 0;
+    loop {
+        let mut p = pair_in();
+        let h = holding(&p.ea, &mut p.dba, "Old");
+        let into = stream(&p.ea, &mut p.dba, "New");
+        let items = Engine::stream_items(p.dba.conn(), h.stream).unwrap();
+        delete(&p.ea, &mut p.dba, h.stream, Disposition::MoveTo(into));
+        sync(&mut p);
+        let before = own_envelopes(&p.ea, &p.dba).len();
+        restore(&p.ea, &mut p.dba, h.stream, &items);
+        assert_eq!(sealed_under(&p.dba, h.task), *h.stream.bytes());
+        let envs = own_envelopes(&p.ea, &p.dba);
+        let members = &envs[before..];
+        assert_eq!(
+            members.len(),
+            items.len() + 1,
+            "one write each, and no more"
+        );
+        for (i, env) in members.iter().enumerate() {
+            if i != withheld {
+                p.eb.apply_remote_all(&mut p.dbb, env).unwrap();
+            }
+        }
+        assert!(stream_row(&p.dbb, h.stream).deleted, "{withheld}");
+        assert_eq!(home(&p.dbb, h.task), Some(into), "{withheld}");
+        p.eb.apply_remote_all(&mut p.dbb, &members[withheld])
+            .unwrap();
+        for db in [&p.dba, &p.dbb] {
+            assert!(!stream_row(db, h.stream).deleted, "{withheld}");
+            assert_eq!(home(db, h.task), Some(h.stream), "{withheld}");
+            assert_eq!(block_home(db, h.block), Some(h.stream), "{withheld}");
+            assert_eq!(routine_home(db, h.routine), Some(h.stream), "{withheld}");
+            assert_eq!(stream_row(db, h.child).parent_id, Some(h.stream));
+        }
+        converged(&p);
+        withheld += 1;
+        if withheld == members.len() {
+            break;
+        }
+    }
+}
+
+/// An item B moved offline, before A deleted its stream, is moved as far as
+/// A's undo is concerned: B's home lost to the deletion's, and the conflict
+/// that keeps it is not written over. What B sent where the deletion did is
+/// in no conflict, and goes back.
+#[test]
+fn an_undo_leaves_an_item_whose_home_is_in_conflict() {
+    let mut p = pair_in();
+    let h = holding(&p.ea, &mut p.dba, "Old");
+    let agreed = task_in(&p.ea, &mut p.dba, "agreed", Some(h.stream));
+    let third = stream(&p.ea, &mut p.dba, "Third");
+    sync(&mut p);
+    set_clock(&p.cb, T0 + 1_000);
+    let theirs = [h.child, h.task, h.block, h.routine];
+    let moves = theirs.map(|item| (item, Some(third)));
+    for (item, to) in moves.into_iter().chain([(agreed, None)]) {
+        let op = Engine::refiled(p.dbb.conn(), item, to, ms_to_ts(NOW)).unwrap();
+        let domain = match item.kind() {
+            EntityKind::Task | EntityKind::Block => domain_bytes(to),
+            _ => META_STREAM,
+        };
+        p.dbb
+            .with_tx(|tx| p.eb.append_and_fold(tx, &op, &domain, T0 + 1_000))
+            .unwrap();
+    }
+    set_clock(&p.ca, T0 + 2_000);
+    let id = h.stream;
+    let items = Engine::stream_items(p.dba.conn(), id).unwrap();
+    delete(&p.ea, &mut p.dba, id, Disposition::Detach);
+    let homes: Vec<_> = items.iter().map(|i| (*i, Facet::Home)).collect();
+    let held = p.ea.marks(&p.dba, &homes).unwrap();
+    sync(&mut p);
+    assert_eq!(p.ea.marks(&p.dba, &homes).unwrap(), held, "B's moves lost");
+    let before = super::conflicts::conflicts_of(&p.ea, &p.dba, true);
+    let undo = Command::RestoreStream { id, items };
+    match p.ea.replay(&mut p.dba, &undo, &held, &[]).unwrap() {
+        Replay::Superseded(left) => {
+            let left: BTreeSet<_> = left.into_iter().collect();
+            assert_eq!(left, theirs.map(|id| (id, Facet::Home)).into());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(super::conflicts::conflicts_of(&p.ea, &p.dba, true), before);
+}
+
+/// An occurrence generated while the stream was gone was filed where the
+/// routine had been sent, and comes back with the routine. One a user has
+/// edited since stays.
+#[test]
+fn an_occurrence_made_since_a_deletion_follows_its_routine_back() {
+    let (e, mut db) = (engine(), db());
+    let h = holding(&e, &mut db, "Gym");
+    let items = Engine::stream_items(db.conn(), h.stream).unwrap();
+    delete(&e, &mut db, h.stream, Disposition::Detach);
+    let now_ms = (NOW + 3 * DAY_MS) as u64;
+    e.apply(&mut db, Command::MaterializeRoutines { now_ms })
+        .unwrap();
+    let made: Vec<EntityRef> = Engine::open_occurrences(db.conn(), h.routine, "1")
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .filter(|id| !items.contains(id))
+        .collect();
+    assert!(made.len() >= 2, "{made:?}");
+    let edited = made[0];
+    let patch = TaskPatch {
+        title: Some("mine".into()),
+        ..Default::default()
+    };
+    update(&e, &mut db, edited, patch);
+    restore(&e, &mut db, h.stream, &items);
+    assert_eq!(home(&db, edited), None);
+    for id in &made[1..] {
+        assert_eq!(home(&db, *id), Some(h.stream));
+    }
+    e.assert_rebuild_identity(&db);
+}
+
+/// A restore that names what cannot go back is refused with nothing written:
+/// an item that is deleted, unknown, named twice or held by no stream, and a
+/// stream that is live.
+#[test]
+fn a_restore_with_an_item_that_cannot_go_back_writes_nothing() {
+    let (e, mut db) = (engine(), db());
+    let h = holding(&e, &mut db, "Old");
+    let try_restore = |db: &mut Db, items: &[EntityRef]| {
+        let items = items.to_vec();
+        let id = h.stream;
+        e.apply(db, Command::RestoreStream { id, items })
+    };
+    invalid(try_restore(&mut db, &[]), "is not deleted");
+    delete(&e, &mut db, h.stream, Disposition::Detach);
+    for kind in [
+        EntityKind::Task,
+        EntityKind::Block,
+        EntityKind::Routine,
+        EntityKind::Stream,
+    ] {
+        let missing = EntityRef::new(kind, [0x66; 16]);
+        assert!(matches!(
+            try_restore(&mut db, &[h.child, missing]),
+            Err(EngineError::NotFound(_))
+        ));
+    }
+    let context = EntityRef::new(EntityKind::Context, [0x66; 16]);
+    invalid(try_restore(&mut db, &[context]), "is in no stream");
+    invalid(try_restore(&mut db, &[h.task, h.task]), "appears twice");
+    e.apply(&mut db, Command::DeleteTask(h.task)).unwrap();
+    assert!(matches!(
+        try_restore(&mut db, &[h.block, h.task]),
+        Err(EngineError::NotFound(_))
+    ));
+    assert!(stream_row(&db, h.stream).deleted);
+    assert_eq!(block_home(&db, h.block), None);
 }
 
 /// The convergence the issue asks for: A deletes a stream into another

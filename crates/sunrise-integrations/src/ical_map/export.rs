@@ -35,10 +35,9 @@ pub fn block_to_event(block: &Block, title: Option<&str>) -> ICalEvent {
         duration: None,
         description: block.notes.as_ref().and_then(description_of),
         location: block.location.clone(),
-        rrule: block
-            .rrule
+        rrule: series
             .as_ref()
-            .map(|r| rrule_value(r, &block.starts_at)),
+            .map(|s| rrule_value(&s.rrule, &block.starts_at)),
         exdates,
         recurrence_id: None,
         cancelled: false,
@@ -130,6 +129,19 @@ mod tests {
         assert_eq!(back.draft.starts_at, m.draft.starts_at);
         assert_eq!(back.draft.ends_at, m.draft.ends_at);
         assert_eq!(back.draft.title, m.draft.title);
+    }
+
+    /// A rule no calendar can read is not written to one (#1584).
+    #[test]
+    fn a_block_with_a_rule_for_routines_exports_as_a_single_event() {
+        let m = event_to_block(&event(), &[], Some(stream())).expect("mapped");
+        let block = Block {
+            rrule: Some(sunrise_domain::RRule::parse("FREQ=AFTER_COMPLETION;UNIT=day").unwrap()),
+            ..block_from(&m, imported_block_id("ics", &m.uid))
+        };
+        let events = block_to_events(&block, None);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].rrule, None);
     }
 
     #[test]
