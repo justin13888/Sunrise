@@ -15,7 +15,7 @@ extension IncomingFile {
     @MainActor
     static func photos(_ items: [PhotosPickerItem], at date: Date = .now) -> [Self] {
         items.enumerated().map { index, item in
-            let isLive = item.supportedContentTypes.contains { $0.conforms(to: .livePhoto) }
+            let types = item.supportedContentTypes
             return Self(name: L10n.Attachments.photoNumber(number: index + 1)) {
                 guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else {
                     throw Failure.unavailable
@@ -23,10 +23,7 @@ extension IncomingFile {
                 let name = photoName(photo.received, at: date, number: index + 1)
                 let url = photo.copy.deletingLastPathComponent().appending(path: name)
                 if url != photo.copy { try FileManager.default.moveItem(at: photo.copy, to: url) }
-                return Opened(
-                    url: url, isCopy: true,
-                    note: isLive ? L10n.Attachments.livePhoto(filename: name) : nil
-                )
+                return Opened(url: url, isCopy: true, note: photoNote(types, name: name))
             }
         }
     }

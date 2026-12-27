@@ -93,6 +93,11 @@ struct IncomingFile {
         return L10n.Attachments.photoTaken(when: stamp(date, number)) + type
     }
 
+    /// What a photo offered as `types` leaves behind: a Live Photo its motion.
+    static func photoNote(_ types: [UTType], name: String) -> String? {
+        types.contains { $0.conforms(to: .livePhoto) } ? L10n.Attachments.livePhoto(filename: name) : nil
+    }
+
     /// `2026-12-27 14.03.05`, on this device's clock, with ` (2)` after it for
     /// the second of one paste. Digits and stops only: it is a file name.
     static func stamp(_ date: Date, _ number: Int, in zone: TimeZone = .current) -> String {

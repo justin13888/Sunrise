@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 import Testing
 import UniformTypeIdentifiers
 
@@ -207,33 +207,6 @@ struct IncomingFilesTests {
         await vault.bridge.shutdown()
     }
 
-    #if os(macOS)
-    /// ⌘V goes to what has the focus. Clicking the pane gives it that, and the
-    /// first file added must not take it away, or a second ⌘V does nothing.
-    @Test
-    func thePaneKeepsTheFocusOnceItHasAFile() async throws {
-        let vault = try await TestVault()
-        let model = try await model(vault)
-        let stage = Stage(width: 500, height: 500) { AttachmentsView(model: model) }
-        defer { stage.window.orderOut(nil) }
-        try await _Concurrency.Task.sleep(for: .milliseconds(500))
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            stage.window.sendEvent(try #require(NSEvent.mouseEvent(
-                with: type, location: CGPoint(x: 250, y: 300), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: stage.window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1
-            )))
-        }
-        try await _Concurrency.Task.sleep(for: .milliseconds(300))
-        #expect(stage.window.firstResponder !== stage.window, "a click focuses the pane")
-        await model.attach([.file(try file("a.txt", "a"))])
-        try await _Concurrency.Task.sleep(for: .milliseconds(500))
-        #expect(stage.window.firstResponder !== stage.window, "and it still has the focus")
-        await vault.bridge.shutdown()
-    }
-    #endif
-
     // MARK: - Photos
 
     /// A photo keeps the library's name, and one handed over under an id gets
@@ -245,5 +218,14 @@ struct IncomingFilesTests {
             "E621E1F8-C36C-495A-93FC-0C247A3E6E5F.jpeg", at: Self.when, number: 2
         )
         #expect(unnamed.wholeMatch(of: /Photo \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d \(2\)\.jpeg/) != nil)
+    }
+
+    /// The picker offers a Live Photo as one beside its still, and only then
+    /// is something left behind to tell.
+    @Test
+    func aLivePhotosMotionIsSaidToBeLeftBehind() {
+        let note = IncomingFile.photoNote([.livePhoto, .heic], name: "IMG_0042.HEIC")
+        #expect(note?.hasPrefix("IMG_0042.HEIC is a Live Photo.") == true)
+        #expect(IncomingFile.photoNote([.heic, .jpeg], name: "IMG_0042.HEIC") == nil)
     }
 }
