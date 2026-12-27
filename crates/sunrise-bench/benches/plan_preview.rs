@@ -223,6 +223,7 @@ fn seed(v: &mut BenchVault) -> Week {
                 .checked_add(jiff::Span::new().days(3))
                 .expect("in range"),
             not_before: None,
+            pinned: Vec::new(),
         },
         occurrence: PlanIntent::MoveBlock {
             block: standup,

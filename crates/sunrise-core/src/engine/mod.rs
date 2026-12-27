@@ -708,6 +708,7 @@ impl Engine {
             Query::Preferences => self.query_preferences(db).map(QueryResult::Preferences),
             Query::DaySchedule { at_ms } => self.query_day_schedule(db, at_ms),
             Query::TodayView { now_ms, contexts } => self.query_today_view(db, now_ms, &contexts),
+            Query::DayToPlan { now_ms } => self.query_day_to_plan(db, now_ms),
             Query::Lateness { ids } => self.query_lateness(db, &ids),
             Query::Triage => self.query_triage(db),
             Query::Blocked => Self::query_blocked(db),

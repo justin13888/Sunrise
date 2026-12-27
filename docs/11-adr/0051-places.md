@@ -106,7 +106,11 @@ but now. So:
 - `at_place` is **never used to place, move or refuse work**: the planner
   (ADR-0048) does not read it when it chooses positions, and no write is
   rejected for it. A planner preview **may annotate** a slot with
-  `PlaceUnknown` or `PlaceMismatch` at `Info` severity, and never higher;
+  `PlaceUnknown` or `PlaceMismatch` at `Info` severity, and never higher.
+  *Upheld (2026-12, [#1482](https://github.com/justin13888/Sunrise/issues/1482)):
+  the Plan My Day preview names a task's places beside it, and placing a day or
+  spreading a selection reads none of them. Two tasks at one place are not put
+  together, and none is left out for its place*;
 - views may filter to "here now" (every open task whose place requirement
   evaluates `Satisfied`);
 - a region **enter** event may fire a local notification for open tasks that

@@ -74,8 +74,8 @@ ordinary submit and `plan_commit` is not a way around it
 ([`scheduling-constraints.md`](../02-domain/scheduling-constraints.md) §Hard and
 soft). The drop is shown as refused. A Place requirement is never a placement
 input and never more than an `Info` annotation
-([ADR-0051](./0051-places.md) §4). `PlanIntent` covers move, resize, bulk defer, unschedule and
-auto-place (the full shape is in the feature spec).
+([ADR-0051](./0051-places.md) §4). `PlanIntent` covers move, resize, bulk defer, unschedule,
+auto-place and spread (the full shape is in the feature spec).
 
 **4. The objective is lexicographic.** Among placements of the items it is
 allowed to move, the solver picks the one that minimizes, in order:

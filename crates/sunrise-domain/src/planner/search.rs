@@ -511,62 +511,9 @@ impl Search<'_, '_> {
 /// start anywhere in `room` seconds: one for as many as the default snap has
 /// there, and one more for each time as many again. So a budget lets a search
 /// at a fine snap look at no more slots than one at the default snap.
-fn evals_for(slots: usize, room: i64) -> u32 {
+pub(super) fn evals_for(slots: usize, room: i64) -> u32 {
     let at_default = usize::try_from(room.max(0) / i64::from(DEFAULT_SNAP_S)).unwrap_or(0) + 1;
     u32::try_from(slots.div_ceil(at_default).max(1)).unwrap_or(u32::MAX)
-}
-
-/// Place each of `order` in the first free slot of window day `d`, in order,
-/// at or after `not_before` and now. `None` for a task with no room.
-pub(crate) fn auto_place(
-    world: &World<'_>,
-    order: &[usize],
-    d: usize,
-    not_before: Option<i64>,
-) -> Vec<(usize, Option<(i64, i64)>)> {
-    let day = &world.window[d];
-    let (day_lo, day_hi) = (day.day.0.as_second(), day.day.1.as_second());
-    let listed: BTreeSet<usize> = order.iter().copied().collect();
-    let mut busy: Vec<(i64, i64)> = world
-        .items
-        .iter()
-        .enumerate()
-        .filter(|(j, item)| !listed.contains(j) && item.class != Class::Off)
-        .filter_map(|(_, item)| item.before.slot())
-        .filter(|&(s, e)| s < day_hi && e > day_lo)
-        .collect();
-    busy.sort_unstable();
-    let lo = day
-        .plannable
-        .0
-        .as_second()
-        .max(world.inputs.now.as_second())
-        .max(not_before.unwrap_or(i64::MIN));
-    let lo = ceil_snap(lo, world.snap);
-    let hi = day.plannable.1.as_second();
-    let mut out = Vec::with_capacity(order.len());
-    for &i in order {
-        let dur = world.items[i].dur;
-        let mut c = lo;
-        let mut found = None;
-        while c + dur <= hi {
-            let (s, e) = (c, c + dur);
-            if !overlaps_any(&busy, s - world.gap, e + world.gap)
-                && world.reads_back(i, s, e)
-                && !blocks_at(world, i, s)
-            {
-                found = Some((s, e));
-                break;
-            }
-            c += world.snap;
-        }
-        if let Some(slot) = found {
-            let at = busy.partition_point(|b| *b < slot);
-            busy.insert(at, slot);
-        }
-        out.push((i, found));
-    }
-    out
 }
 
 /// Whether `[s, e)` overlaps any interval of `sorted` (sorted by start).
@@ -577,7 +524,7 @@ fn overlaps_any(sorted: &[(i64, i64)], s: i64, e: i64) -> bool {
     sorted[..upto].iter().any(|&(_, be)| be > s)
 }
 
-fn ceil_snap(x: i64, snap: i64) -> i64 {
+pub(super) fn ceil_snap(x: i64, snap: i64) -> i64 {
     x.div_euclid(snap) * snap + if x.rem_euclid(snap) == 0 { 0 } else { snap }
 }
 

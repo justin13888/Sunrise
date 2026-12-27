@@ -19,6 +19,7 @@
 
 mod civil;
 mod encode;
+mod place;
 mod rules;
 mod search;
 mod series_edit;
@@ -37,9 +38,10 @@ use sunrise_id::{EntityKind, EntityRef};
 
 pub use civil::stored_end;
 pub use encode::plan_base;
+pub use place::{spread_days, PlanPin, PlanUnplaced, UnplacedReason, SPREAD_DAYS};
 pub use rules::{PlanRule, PlanSeverity};
 pub use series_edit::{carried, edited_event, EndPick, SeriesPick};
-use world::{Class, Pos, World};
+use world::{Changes, Class, Pos, World};
 
 /// How many placements one solve evaluates before it keeps the best it has
 /// (`docs/08-features/planner.md` §Solver, step 5).
@@ -110,14 +112,27 @@ pub enum PlanIntent {
         /// What they keep.
         keep: UnscheduleKeep,
     },
-    /// Put tasks into the first free slots of a day, in the given order.
+    /// Put tasks into the free time of a day ("Plan My Day"), the nearest
+    /// deadline first and none before a task it waits on. One that does not
+    /// fit stays as it is ([`PlanDiff::unplaced`]).
     AutoPlace {
-        /// The tasks, in order.
+        /// The tasks: of two equally urgent, the first listed goes first.
         tasks: Vec<EntityRef>,
         /// The day.
         day: Date,
         /// No slot starts before this.
         not_before: Option<SunriseTime>,
+        /// Those of them the user gave a time.
+        pinned: Vec<PlanPin>,
+    },
+    /// Defer tasks into the free time of [`SPREAD_DAYS`] planner days from
+    /// `from`, as [`PlanIntent::AutoPlace`] places them on one: none earlier
+    /// than it is planned now, and none past its deadline.
+    Spread {
+        /// The tasks: of two equally urgent, the first listed goes first.
+        tasks: Vec<EntityRef>,
+        /// The first day.
+        from: Date,
     },
 }
 
@@ -419,6 +434,9 @@ pub struct PlanDiff {
     pub moves: Vec<PlanMove>,
     /// Items moved to their day's no-time lane, by id.
     pub unscheduled: Vec<PlanUnscheduled>,
+    /// Listed tasks an [`PlanIntent::AutoPlace`] or a [`PlanIntent::Spread`]
+    /// found no slot for, by id: they stay as they are.
+    pub unplaced: Vec<PlanUnplaced>,
     /// Every violation after the diff, by (severity desc, item, rule, with).
     pub violations: Vec<PlanViolation>,
     /// False when a Blocking violation is introduced by the diff or stands on
@@ -493,6 +511,7 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
     let mut unscheduled: BTreeMap<usize, UnscheduleReason> = BTreeMap::new();
     let mut truncated = false;
     let mut invalid_subject = None;
+    let mut unplaced = Vec::new();
 
     match intent {
         PlanIntent::MoveTask { task, to } => {
@@ -598,35 +617,25 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
                 out_after.insert(i, PlanPosition::Day(*to));
             }
         }
-        PlanIntent::BulkDefer {
-            tasks,
-            to: day,
-            place: true,
-        }
-        | PlanIntent::AutoPlace {
-            tasks,
-            day,
-            not_before: _,
-        } => {
-            let not_before = match intent {
-                PlanIntent::AutoPlace {
-                    not_before: Some(t),
-                    ..
-                } => Some(resolve(t, &inputs.zone)?),
-                _ => None,
-            };
-            let d = world.day_index(*day)?;
-            let order: Vec<usize> = tasks
-                .iter()
-                .map(|id| world.subject_index(*id))
-                .collect::<Result<_, _>>()?;
-            for (i, pos) in search::auto_place(&world, &order, d, not_before) {
-                if let Some((s, e)) = pos {
-                    after[i] = Pos::Slot(s, e);
-                    out_after.insert(i, world.slot_out(i, s, e));
-                } else {
-                    after[i] = Pos::Day(*day);
-                    unscheduled.insert(i, UnscheduleReason::NoRoomInDay);
+        PlanIntent::BulkDefer { place: true, .. }
+        | PlanIntent::AutoPlace { .. }
+        | PlanIntent::Spread { .. } => {
+            let placed = place::solve(&world, intent)?;
+            truncated = placed.truncated;
+            for (i, slot) in placed.slots {
+                match (slot, intent) {
+                    (Ok((s, e)), _) => {
+                        after[i] = Pos::Slot(s, e);
+                        out_after.insert(i, place::slot_out(&world, intent, i, (s, e)));
+                    }
+                    (Err(why), PlanIntent::BulkDefer { to, .. }) => {
+                        after[i] = Pos::Day(*to);
+                        unscheduled.insert(i, why.unscheduled());
+                    }
+                    (Err(reason), _) => unplaced.push(PlanUnplaced {
+                        item: world.items[i].id,
+                        reason,
+                    }),
                 }
             }
         }
@@ -684,14 +693,13 @@ pub fn solve(inputs: &PlanInputs, intent: &PlanIntent) -> Result<PlanDiff, PlanI
         }
     }
 
-    Ok(world.report(
-        intent,
-        &after,
-        &out_after,
-        &unscheduled,
-        invalid_subject,
-        truncated,
-    ))
+    let changes = Changes {
+        after: &after,
+        out_after: &out_after,
+        unscheduled: &unscheduled,
+        unplaced,
+    };
+    Ok(world.report(intent, changes, invalid_subject, truncated))
 }
 
 /// Every item an intent names, refusing a list that is empty or repeats one.
@@ -709,7 +717,9 @@ fn intent_items(intent: &PlanIntent) -> Result<BTreeSet<EntityRef>, PlanIntentEr
             }
             vec![*block]
         }
-        PlanIntent::BulkDefer { tasks, .. } | PlanIntent::AutoPlace { tasks, .. } => {
+        PlanIntent::BulkDefer { tasks, .. }
+        | PlanIntent::AutoPlace { tasks, .. }
+        | PlanIntent::Spread { tasks, .. } => {
             if let Some(bad) = tasks.iter().find(|t| t.kind() != EntityKind::Task) {
                 return Err(PlanIntentError::WrongKind(*bad));
             }

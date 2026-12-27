@@ -7,7 +7,7 @@ use super::series_edit::{edited_event, SeriesPick};
 use super::{
     intent_items, rules, to_ts, Edge, MoveRole, OccurrenceScope, PlanDay, PlanDiff, PlanDiffId,
     PlanInputs, PlanIntent, PlanIntentError, PlanMove, PlanOccurrence, PlanPosition, PlanRule,
-    PlanSeverity, PlanTask, PlanUnscheduled, PlanViolation, UnscheduleReason,
+    PlanSeverity, PlanTask, PlanUnplaced, PlanUnscheduled, PlanViolation, UnscheduleReason,
 };
 use crate::time::SunriseTime;
 use jiff::civil::Date;
@@ -73,6 +73,15 @@ pub(crate) struct Item<'a> {
 /// The second passes of repeated time on an item's start's clock, and on its
 /// end's ([`second_passes`]).
 type Passes = (Vec<(i64, i64)>, Vec<(i64, i64)>);
+
+/// What a solve decided: every item's position after it, those that changed
+/// as they are written, and the items it could not place.
+pub(super) struct Changes<'c> {
+    pub(super) after: &'c [Pos],
+    pub(super) out_after: &'c BTreeMap<usize, PlanPosition>,
+    pub(super) unscheduled: &'c BTreeMap<usize, UnscheduleReason>,
+    pub(super) unplaced: Vec<PlanUnplaced>,
+}
 
 #[derive(Debug)]
 pub(crate) struct World<'a> {
@@ -419,12 +428,16 @@ impl<'a> World<'a> {
     pub(super) fn report(
         &self,
         intent: &PlanIntent,
-        after: &[Pos],
-        out_after: &BTreeMap<usize, PlanPosition>,
-        unscheduled: &BTreeMap<usize, UnscheduleReason>,
+        changes: Changes<'_>,
         invalid_subject: Option<usize>,
         truncated: bool,
     ) -> PlanDiff {
+        let Changes {
+            after,
+            out_after,
+            unscheduled,
+            unplaced,
+        } = changes;
         let before: Vec<Pos> = self.items.iter().map(|i| i.before.clone()).collect();
         let was = rules::all_violations(self, &before, None);
         let now = rules::all_violations(self, after, invalid_subject);
@@ -492,6 +505,7 @@ impl<'a> World<'a> {
             intent: intent.clone(),
             moves,
             unscheduled,
+            unplaced,
             violations,
             committable,
             truncated,

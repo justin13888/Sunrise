@@ -125,6 +125,31 @@ pub fn today_group(
     None
 }
 
+/// Why "Plan My Day" gives `task` a time on `today`, or `None` where it does
+/// not (`docs/08-features/planner.md` §Plan My Day): planned for today with
+/// no time, carried over from an earlier day, or with a deadline today and no
+/// plan for today. One planned at a time today keeps it, and a task with no
+/// date is planned only where the user adds it.
+///
+/// Lateness plays no part: a task whose deadline was missed on an earlier day
+/// and that has no plan is one for triage to decide.
+#[must_use]
+pub fn to_plan(
+    task: &Task,
+    today: Date,
+    tz: &TimeZone,
+    schedule: &DaySchedule,
+) -> Option<TodayGroup> {
+    let day = |v: &Option<SunriseTime>| v.as_ref().and_then(|v| planner_day_of(schedule, v, tz));
+    match day(&task.planned_at) {
+        Some(d) if d == today => matches!(task.planned_at, Some(SunriseTime::AllDay { .. }))
+            .then_some(TodayGroup::Planned),
+        Some(d) if d < today => Some(TodayGroup::CarriedOver),
+        _ => (day(&task.hard_due_at) == Some(today) || day(&task.target_at) == Some(today))
+            .then_some(TodayGroup::DueToday),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +250,39 @@ mod tests {
             archived: false,
             deleted: false,
             unknown: crate::Unknowns::new(),
+        }
+    }
+
+    #[test]
+    fn plan_my_day_takes_what_today_asks_for_and_has_no_time() {
+        let today = civil::date(2026, 3, 10);
+        let all_day = |d: i8| Some(SunriseTime::all_day(civil::date(2026, 3, d)));
+        let at = |d: i8, h: i8| {
+            let time = civil::date(2026, 3, d).at(h, 0, 0, 0);
+            Some(SunriseTime::zoned(time, "America/New_York"))
+        };
+        let rows = [
+            (task(all_day(10), None, None), Some(TodayGroup::Planned)),
+            (task(at(10, 20), None, all_day(10)), None),
+            (task(at(10, 9), None, None), None),
+            (task(all_day(9), None, None), Some(TodayGroup::CarriedOver)),
+            (
+                task(at(9, 9), None, all_day(9)),
+                Some(TodayGroup::CarriedOver),
+            ),
+            (task(None, None, all_day(10)), Some(TodayGroup::DueToday)),
+            (task(None, at(10, 21), None), Some(TodayGroup::DueToday)),
+            (
+                task(at(11, 9), None, at(10, 22)),
+                Some(TodayGroup::DueToday),
+            ),
+            (task(None, None, all_day(9)), None),
+            (task(all_day(11), None, all_day(11)), None),
+            (task(None, None, None), None),
+        ];
+        for (n, (t, want)) in rows.into_iter().enumerate() {
+            let got = to_plan(&t, today, &ny(), &DaySchedule::default());
+            assert_eq!(got, want, "row {n}");
         }
     }
 

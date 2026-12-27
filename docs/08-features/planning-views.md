@@ -227,8 +227,8 @@ core's `Query::Triage` and `Command::Triage`, and `sunrise triage
 - **Rows** show the task, its lateness state and since when, and its Stream.
 - **Four actions**, each on a single row or a multi-selection, each with its key
   hint:
-  - **Defer** (`D`): pick a day, or "next free slot" from the planner, previewed
-    like any drag. It writes `planned_at` and `+1` on `deferred_count`, whether
+  - **Defer** (`D`): pick a day, or "next free slot" from the planner
+    ([`planner.md`](./planner.md) §Placing tasks). It writes `planned_at` and `+1` on `deferred_count`, whether
     issued as `Command::Triage` or committed from the preview with
     `plan_commit` ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
   - **Already done** (`X`, with `Shift+X` to choose when): completes with a backdated
